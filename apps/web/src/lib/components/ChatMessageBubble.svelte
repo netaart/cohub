@@ -711,7 +711,7 @@ function handleCopy() {
 
     {#if showMeta && ((message.role === 'assistant' && (message.meta?.model || hasUsage || hasDuration || timeDisplay || harnessLabel)) || (message.role === 'user' && timeDisplay))}
       <!-- Meta bar: copy | identity/model | tokens | time -->
-      <div class="@container mt-1 flex items-center gap-1 px-[var(--chat-msg-inset)] text-[11px] text-text-placeholder/50 select-none">
+      <div class={`${isUserMessage ? '' : '@container '}mt-1 flex items-center gap-1 px-[var(--chat-msg-inset)] text-[11px] text-text-placeholder/50 select-none`}>
         <!-- Copy button -->
         <button
           type="button"
