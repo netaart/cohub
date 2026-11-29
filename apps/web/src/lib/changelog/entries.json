@@ -1,5 +1,21 @@
 [
 	{
+		"version": "2.116",
+		"date": "2026-11-29",
+		"tags": ["v2.116.0"],
+		"highlights": [
+			"**Unified inbox with multi-channel notifications**: Notifications now reach recipients over independently selectable channels — inbox, Web Push/FCM, and digest email — with per-kind preferences, @mention support (`@[Name](cohub://users/<uuid>)`), merged inbox rows, one-click unsubscribe, and `inbox.changed`/`notification.sent` realtime events. Exposed via `client.inbox`, `client.notifications`, `cohub inbox`, and `cohub notifications prefs`, with the web inbox living at Library › Inbox.",
+			"**Generated, forward-compatible host bridge**: The native host bridge now drops unknown fields instead of rejecting them, so newer pages work against older hosts (including `cohub host serve`). A new `generate:host-bridge` step emits each host's `HostProtocol` (Swift, Kotlin, C#) plus iOS xcconfigs from a single `native-apps.json` source of app identities, deployments and navigation paths, with shared envelope fixtures and formatting/lint gates across every native build.",
+			"**Usage attributed by credential source**: LLM usage is now recorded and billed by whether the resolved model ran on `platform` or `user` credentials, gating only platform calls on the Cohub balance across turns, scheduled prompts, compaction, image-to-text and raw completions. Hourly token usage gains `credential` and `host` dimensions, and model rankings surface both through API, SDK, CLI and web.",
+			"**Subagent sessions in the runtime**: Subagent threads from local harnesses (Claude Code, Codex `spawn_agent`, Cursor, nested Antigravity) now sync as their own Sessions, created by an agent and linked from the calling Turn and tool call via existing origin/message records."
+		],
+		"fixes": [
+			"**Android sign-in**: Sign-in now returns to the app reliably via Auth Tab on `<applicationId>://auth/callback`, persists the in-flight request so a process death no longer loses the PKCE verifier, and uses `intent:` fallback links that open the app without App Link verification.",
+			"**Cross-Space file copies**: `cohub spaces files cp` falls back to download-and-re-upload when the server rejects a copy involving a local Runtime, cleaning up staging per source and creating empty directories on copy.",
+			"**Native file downloads**: In-page downloads no longer round-trip through base64 — iOS fetches the object URL directly and Android receives flow-controlled binary frames (`writeHostFile`), with incoming shares streamed from a host URL."
+		]
+	},
+	{
 		"version": "2.115",
 		"date": "2026-11-28",
 		"tags": ["v2.115.0"],
