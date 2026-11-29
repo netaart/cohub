@@ -6,6 +6,9 @@ All notable changes to Cohub are documented in this file.
 
 ## v2.116 — 2026-11-29
 
+- **Instant @-mention space suggestions**: space candidates now come from a prewarmed, in-memory corpus instead of an IndexedDB round trip on every keystroke — the composer loads local space signals on focus, ranks them synchronously (with a 150ms hold so results never flash as people-only), and soft-retries once if IndexedDB is dropped after backgrounding
+- **Endpoint host attribution for local harness usage**: a new harness endpoint-resolution layer reads each CLI's own configuration to record the hostname a Turn's calls actually go to — Claude Code `settings.json` `env` plus managed settings and drop-in files, Codex `config.toml` `openai_base_url`/provider `base_url` across profiles, and Pi/WorkBuddy `models.json` — resolving alongside Turn preparation under a 1s best-effort budget and skipping cloud-provider flags and `${VAR}` placeholders
+- **Replay-safe usage attribution**: the recorded host is excluded from message and completion digests, so resending an already-completed Turn that newly carries a host is treated as an idempotent replay rather than an immutability conflict, while hostnames are validated server-side against a DNS-label/bracketed-IPv6 pattern
 - **Unified inbox with multi-channel notifications**: Notifications now reach recipients over independently selectable channels — inbox, Web Push/FCM, and digest email — with per-kind preferences, @mention support (`@[Name](cohub://users/<uuid>)`), merged inbox rows, one-click unsubscribe, and `inbox.changed`/`notification.sent` realtime events. Exposed via `client.inbox`, `client.notifications`, `cohub inbox`, and `cohub notifications prefs`, with the web inbox living at Library › Inbox.
 - **Generated, forward-compatible host bridge**: The native host bridge now drops unknown fields instead of rejecting them, so newer pages work against older hosts (including `cohub host serve`). A new `generate:host-bridge` step emits each host's `HostProtocol` (Swift, Kotlin, C#) plus iOS xcconfigs from a single `native-apps.json` source of app identities, deployments and navigation paths, with shared envelope fixtures and formatting/lint gates across every native build.
 - **Usage attributed by credential source**: LLM usage is now recorded and billed by whether the resolved model ran on `platform` or `user` credentials, gating only platform calls on the Cohub balance across turns, scheduled prompts, compaction, image-to-text and raw completions. Hourly token usage gains `credential` and `host` dimensions, and model rankings surface both through API, SDK, CLI and web.
@@ -13,6 +16,8 @@ All notable changes to Cohub are documented in this file.
 
 ### Bug Fixes
 
+- Space mention ranking now shares the command palette's personal-activity ordering, so a just-opened space sorts to the top in both surfaces
+- Mention keyboard selection no longer sticks to a stale index when the candidate list shrinks or the corpus is still loading
 - **Android sign-in**: Sign-in now returns to the app reliably via Auth Tab on `<applicationId>://auth/callback`, persists the in-flight request so a process death no longer loses the PKCE verifier, and uses `intent:` fallback links that open the app without App Link verification.
 - **Cross-Space file copies**: `cohub spaces files cp` falls back to download-and-re-upload when the server rejects a copy involving a local Runtime, cleaning up staging per source and creating empty directories on copy.
 - **Native file downloads**: In-page downloads no longer round-trip through base64 — iOS fetches the object URL directly and Android receives flow-controlled binary frames (`writeHostFile`), with incoming shares streamed from a host URL.
