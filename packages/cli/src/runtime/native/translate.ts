@@ -1,5 +1,6 @@
 import type { ContentBlock, NativeTurnProgress, RuntimeExecutionEvent, RuntimeMessage } from "@neta-art/cohub";
 import { codexContext, codexTokenTotals, codexUsage, subtractCodexTokens, type CodexTokenTotals } from "../codex-usage.js";
+import { endpointHost, type ConfiguredEndpoints } from "../harnesses/endpoints.js";
 import { epochSecondsIso, identifiable, runningTool } from "../harnesses/process.js";
 import { record, type JsonRecord } from "../json-rpc.js";
 
@@ -49,7 +50,7 @@ export type Translator = {
 };
 
 /** Pi emits the same event shapes to its extensions as over RPC. */
-export function piTranslator(emit: (event: RuntimeExecutionEvent) => void): Translator {
+export function piTranslator(emit: (event: RuntimeExecutionEvent) => void, endpoints?: ConfiguredEndpoints | null): Translator {
   let ordinal = -1;
   let current: ContentBlock[] = [];
   let last: RuntimeMessage = { ordinal: 0, content: [] };
@@ -89,7 +90,9 @@ export function piTranslator(emit: (event: RuntimeExecutionEvent) => void): Tran
           if (hasToolCall(content, id)) content.push({ type: "tool_result", tool_use_id: id, content: typeof result.content === "string" ? result.content : piContent(result.content), is_error: Boolean(result.isError) });
         }
         const stopReason = text(message.stopReason);
-        last = { ordinal: Math.max(0, ordinal), content, provider: text(message.provider) || null, model: text(message.model) || null, usage: message.usage as RuntimeMessage["usage"], stopReason: stopReason === "toolUse" ? "tool_use" : stopReason || "stop", errorMessage: text(message.errorMessage) || null };
+        const provider = text(message.provider) || null, model = text(message.model) || null;
+        const host = endpointHost(endpoints, { provider, model });
+        last = { ordinal: Math.max(0, ordinal), content, provider, ...(host ? { host } : {}), model, usage: message.usage as RuntimeMessage["usage"], stopReason: stopReason === "toolUse" ? "tool_use" : stopReason || "stop", errorMessage: text(message.errorMessage) || null };
         emit({ type: "content.replace", ordinal: last.ordinal, content });
         if (last.stopReason === "tool_use") emit({ type: "message.commit", message: last });
       }

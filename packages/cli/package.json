@@ -51,6 +51,7 @@
     "@types/ws": "^8.18.2",
     "commander": "^15.1.0",
     "pixi.js": "^8.23.0",
+    "smol-toml": "^1.9.1",
     "tsdown": "^0.23.7",
     "typescript": "catalog:",
     "ws": "^8.23.0"

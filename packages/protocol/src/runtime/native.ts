@@ -36,6 +36,7 @@ export type NativeCaller = z.infer<typeof nativeCaller>;
 export const nativeTurnMessageSchema = z.object({
   content,
   provider: z.string().max(100).nullable().optional(),
+  host: z.string().max(255).nullable().optional(),
   model: z.string().max(255).nullable().optional(),
   usage: usage.nullable().optional(),
   stopReason: z.string().max(64).nullable().optional(),

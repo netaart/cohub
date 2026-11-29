@@ -1,10 +1,13 @@
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { record } from "../json-rpc.js";
 import { copyNativeArchive } from "../native/archive.js";
 import { projectChainedSession, projectionMeta, projectionToolId, rebindSessionId, toolResultText } from "./chained-projection.js";
 import { chainedSessionHeader, projectDirectory as projectFolder, projectTranscript } from "./chained-transcript.js";
 import { readWorkbuddyTranscript, WORKBUDDY_REPLY_ENDED } from "./workbuddy-transcript.js";
 import { DEFAULT_MODEL, runStreamJson, streamJsonHelp, streamJsonModel, type StreamJsonProfile } from "./stream-json.js";
+import { configuredHost, readConfigs, type ConfiguredEndpoints } from "./endpoints.js";
+import { array } from "./process.js";
 import type { LocalHarnessAdapter } from "./types.js";
 
 /** WorkBuddy's CLI is CodeBuddy Code; both share its data root. */
@@ -37,6 +40,17 @@ const projectsRoot = () => join(dataRoot(), "projects");
 /** Every subdirectory's project name starts with this, hashed long names included. */
 const projectPrefix = (cwd: string) => truncated(projectBase(cwd));
 
+export async function workbuddyEndpoints(cwd: string): Promise<ConfiguredEndpoints> {
+  const { values, since } = await readConfigs([join(cwd, ".codebuddy", "models.json"), join(dataRoot(), "models.json")], JSON.parse);
+  return {
+    since,
+    host({ model }) {
+      const entry = model ? values.map((value) => array(record(value).models).map(record).find((candidate) => candidate.id === model)).find(Boolean) : undefined;
+      return configuredHost(entry?.url);
+    },
+  };
+}
+
 const profile: StreamJsonProfile = {
   harness: "workbuddy",
   label: "WorkBuddy",
@@ -46,6 +60,7 @@ const profile: StreamJsonProfile = {
   projectDirectory,
   effortLevels: ["minimal", "low", "medium", "high", "xhigh", "max"],
   promptUuid: false,
+  endpoints: workbuddyEndpoints,
 };
 
 /** The CLI lists selectable models (built-in and `models.json`) in its `--model` help. */
@@ -111,6 +126,7 @@ export const workbuddyHarness: LocalHarnessAdapter = {
     acceptsTranscript: (path, cwd) => projectTranscript(path, projectsRoot(), projectPrefix(cwd)),
     header: (path, signal) => chainedSessionHeader(path, "workbuddy", signal),
     read: (path, signal) => readWorkbuddyTranscript(path, basename(path, ".jsonl"), signal),
+    endpoints: workbuddyEndpoints,
     boundaries: ['"role":"user"', '"role":"assistant"', '"type":"turn-metrics"'],
     turnEndRecorded: false,
     replyEnded: (turn) => WORKBUDDY_REPLY_ENDED.includes(turn.messages.at(-1)?.stopReason ?? ""),

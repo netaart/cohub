@@ -11,6 +11,7 @@ import { copyNativeArchive } from "../native/archive.js";
 import { readFirstRecord, readNativeTranscript } from "../native/transcript.js";
 import { piTranslator } from "../native/translate.js";
 import { array, closeHost, harnessCommand, inlineImage, text, turnEnvironment } from "./process.js";
+import { bestEffort, configuredHost, readConfigs, type ConfiguredEndpoints } from "./endpoints.js";
 import type { HarnessRun, HarnessTurn, LocalHarnessAdapter } from "./types.js";
 
 /** A stop request that the harness does not honour within this long ends its private process. */
@@ -21,6 +22,11 @@ const PI_BUSY_RETRY_MS = 100;
 const PI_ENDED = ["stop", "length", "error", "aborted"];
 
 const agentDirectory = () => process.env.PI_CODING_AGENT_DIR?.trim() || join(homedir(), ".pi", "agent");
+export async function piEndpoints(): Promise<ConfiguredEndpoints> {
+  const { values: [models], since } = await readConfigs([join(agentDirectory(), "models.json")], JSON.parse);
+  const providers = record(record(models).providers);
+  return { since, host: ({ provider }) => provider ? configuredHost(record(providers[provider]).baseUrl) : null };
+}
 const sessionRoot = () => process.env.PI_CODING_AGENT_SESSION_DIR?.trim() || join(agentDirectory(), "sessions");
 
 /** Pi's encoding of a project directory into its session folder name. */
@@ -72,11 +78,11 @@ async function runPi(executor: Executor, turn: HarnessTurn): Promise<HarnessRun>
     session = { ...session, nativeSessionId: piSession.sessionId };
     // Never interleave with a Turn a terminal user is running; follow it instead.
     await executor.pi.idle(piSession.sessionId, signal);
-    const content = await piPrompt(input);
+    const [content, endpoints] = await Promise.all([piPrompt(input), bestEffort(piEndpoints)]);
     signal.throwIfAborted();
     await turn.started(session);
     begun = true;
-    const translator = piTranslator(turn.emit);
+    const translator = piTranslator(turn.emit, endpoints);
     const model = !host && input.model && input.provider ? { provider: input.provider, id: input.model } : null;
     await new Promise<void>((resolve, reject) => {
       let escalation: ReturnType<typeof setTimeout> | undefined;
@@ -205,6 +211,7 @@ export const piHarness: LocalHarnessAdapter = {
     },
     // A Pi Turn's end is inferred by the caller, so the tail is parsed as settled here.
     read: (path, signal) => readNativeTranscript(path, "pi", { settled: true, signal }),
+    endpoints: piEndpoints,
     boundaries: ['"role":"user"', ...PI_ENDED.map((reason) => `"stopReason":"${reason}"`)],
     turnEndRecorded: false,
     replyEnded: (turn) => PI_ENDED.includes(turn.messages.at(-1)?.stopReason ?? ""),

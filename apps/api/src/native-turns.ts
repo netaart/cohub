@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { hasPermission } from "./permissions.js";
 import { sessionMessages, sessionTurnSegments, sessionTurns, spaceSessions } from "@cohub/db";
-import { NATIVE_SYNC_SOURCE, SETTLED_TURN_STATUSES, isNativeClientTurn, type NativeTurnStart, type NativeTurnBinding, type NativeTurnComplete, type NativeTurnMessage, type NativeTurnMessages, type NativeTurnMessagesResult, type NativeIngest, type NativeIngestResult, type NativeKnownResult } from "@cohub/protocol";
+import { NATIVE_SYNC_SOURCE, SETTLED_TURN_STATUSES, isNativeClientTurn, readUsageHost, type NativeTurnStart, type NativeTurnBinding, type NativeTurnComplete, type NativeTurnMessage, type NativeTurnMessages, type NativeTurnMessagesResult, type NativeIngest, type NativeIngestResult, type NativeKnownResult } from "@cohub/protocol";
 import { addSessionParticipantMeta, deriveMessagePreviewText, deriveSessionFallbackTitle, recordSentTurn, resolveSessionTurnOrigin, runtimeResolutionOpen } from "@cohub/core/sessions";
 import { turnTriggerReference } from "@cohub/core/references";
 import { enqueueReferences } from "./reference-index-queue.js";
@@ -22,6 +22,9 @@ import type { RealtimeSessionFork } from "@cohub/protocol/realtime";
 const nativeLogger = createLogger({ serviceName: "cohub-api" });
 const terminal = new Set<string>(SETTLED_TURN_STATUSES);
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+/** `host` is attribution, not content: a replay that newly carries it is the same message. */
+const withoutHost = ({ host: _, ...message }: NativeTurnMessage) => message;
+const messageDigest = (message: NativeTurnMessage) => digest(withoutHost(message));
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" ? value as Record<string, unknown> : {};
 export class NativeTurnError extends Error {
   constructor(readonly status: 403 | 404 | 409, message: string) { super(message); }
@@ -333,11 +336,13 @@ async function stagedDigests(tx: Tx, turnId: string): Promise<string[]> {
 function nativeMessageRow(turn: NativeTurnRow, userId: string, message: NativeTurnMessage, ordinal: number, kind: MessageKind, completedAt: Date | null): MessageRow {
   const meta = record(turn.meta), imported = record(meta.nativeSync).origin === "local_import";
   const content = sanitizeContentBlocksForPostgresJson(message.content);
+  const host = readUsageHost(message);
   return {
     id: messageId(turn.id, ordinal), sessionId: turn.sessionId, turnId: turn.id, role: "assistant", content, text: deriveMessagePreviewText({ content }) || null,
     sequence: ordinal, idempotencyKey: `native:${turn.id}:${ordinal}`, provider: message.provider ?? null, model: message.model ?? null,
     stopReason: message.stopReason ?? null, errorMessage: message.errorMessage ? sanitizePostgresJsonValue(message.errorMessage) : null, usage: message.usage ?? null,
-    meta: { turnId: turn.id, messageOrdinal: ordinal, nativeDigest: digest(message), harness: meta.harness, runtime: "local", source: NATIVE_SYNC_SOURCE, actorUserId: userId, anchorUserMessageId: meta.userMessageId,
+    meta: { turnId: turn.id, messageOrdinal: ordinal, nativeDigest: messageDigest(message), harness: meta.harness, runtime: "local", source: NATIVE_SYNC_SOURCE, actorUserId: userId, anchorUserMessageId: meta.userMessageId,
+      ...(host ? { host } : {}),
       ...(imported && completedAt ? { origin: "local_import", originalStartedAt: turn.startedAt, originalCompletedAt: completedAt.toISOString() } : {}),
       messageKind: kind },
     startedAt: turn.startedAt, completedAt, durationMs: null, usageAggregatedAt: null, createdAt: completedAt ?? new Date(),
@@ -361,7 +366,7 @@ export async function stageNativeMessages(spaceId: string, userId: string, sessi
     if (input.from > staged.length) return { count: staged.length };
     input.messages.forEach((message, index) => {
       const ordinal = input.from + index;
-      if (ordinal < staged.length && staged[ordinal] !== digest(message)) conflict("Staged Turn messages are immutable");
+      if (ordinal < staged.length && staged[ordinal] !== messageDigest(message)) conflict("Staged Turn messages are immutable");
     });
     const fresh = input.messages.slice(staged.length - input.from).map((message, index) => nativeMessageRow(turn, userId, message, staged.length + index, "assistant_intermediate", null));
     await insertNativeMessages(tx, sessionId, fresh);
@@ -381,11 +386,11 @@ export async function completeNativeTurn(spaceId: string, userId: string, sessio
     const staged = await stagedDigests(tx, turnId);
     // A plain error, not a conflict: the Runtime resends after asking where the staged messages end.
     if (from > staged.length) throw new Error(`Staged messages end at ${staged.length}; resend from there`);
-    const digests = [...staged.slice(0, from), ...input.messages.map((message) => digest(message))];
+    const digests = [...staged.slice(0, from), ...input.messages.map(messageDigest)];
     // Independent of how the messages were split across frames. Turns finalized before staging hold `digest(input)`.
     const thinking = input.thinkingLevel ? { thinkingLevel: input.thinkingLevel } : {};
     const completionDigest = digest({ ...thinking, messages: digests, status: input.status, completedAt: input.completedAt });
-    const replay = receipt.completionDigest === completionDigest || receipt.completionDigest === digest(input);
+    const replay = receipt.completionDigest === completionDigest || receipt.completionDigest === digest({ ...input, messages: input.messages.map(withoutHost) });
     if (receipt.completionDigest && !replay) conflict("Turn result is immutable");
     if (terminal.has(turn.status)) {
       // Replay of the exact same completion: only the artifact snapshot may still be missing.

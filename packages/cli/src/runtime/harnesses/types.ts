@@ -7,6 +7,7 @@ import type { RuntimeDiagnosticContext } from "../diagnostics.js";
 import type { Executor } from "../native/execution.js";
 import type { NativeSession, ResumeKind } from "../native/sessions.js";
 import type { NativeTranscript, NativeTranscriptTurn } from "../native/transcript.js";
+import type { ConfiguredEndpoints } from "./endpoints.js";
 
 export type HarnessExecutables = Partial<Record<LocalHarness, string>>;
 export type HarnessModel = RuntimeCapabilities["models"][number];
@@ -84,6 +85,7 @@ export type NativeTranscriptFormat = {
   marksCohubTurns: boolean;
   /** Plain JSONL bytes for archival when the file itself is stored differently. */
   archiveSource?(path: string, cacheDirectory: string): Promise<string>;
+  endpoints?(cwd: string): Promise<ConfiguredEndpoints>;
 };
 
 export type LocalHarnessAdapter = {

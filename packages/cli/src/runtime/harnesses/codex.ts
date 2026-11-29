@@ -1,7 +1,8 @@
 import { homedir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { basename, join } from "node:path";
-import { baseUrlHost, projectNativeSession, type ContentBlock, type RuntimeMessage, type RuntimeTurnInput } from "@neta-art/cohub";
+import { projectNativeSession, type ContentBlock, type RuntimeMessage, type RuntimeTurnInput } from "@neta-art/cohub";
+import { parse as parseToml } from "smol-toml";
 import { JsonRpcProcess, record, type JsonRecord } from "../json-rpc.js";
 import { codexModelCatalog } from "../model-catalog.js";
 import { describeError } from "../../network-error.js";
@@ -15,6 +16,7 @@ import { codexTranslator } from "../native/translate.js";
 import { atLeast, harnessVersion } from "../native/version.js";
 import { codexApprovalMode, codexApprovalModes, codexApprovalRequest, codexDecision, resolveCodexApproval } from "./codex-approval.js";
 import { array, closeHost, harnessCommand, inlineImage, text, turnEnvironment } from "./process.js";
+import { configFilesIn, configuredHost, readConfigs, type ConfiguredEndpoints } from "./endpoints.js";
 import type { HarnessRun, HarnessTurn, LocalHarnessAdapter, ThreadKind } from "./types.js";
 
 /** A stop request that the harness does not honour within this long ends its private process. */
@@ -22,12 +24,33 @@ const ABORT_ESCALATION_MS = 5_000;
 
 const CONFIG_READ_TIMEOUT_MS = 2_000;
 
-function codexProviderHost(config: JsonRecord | null, provider: string): string | null {
-  return baseUrlHost(record(record(record(config?.config).model_providers)[provider]).base_url);
+const codexHome = () => process.env.CODEX_HOME?.trim() || join(homedir(), ".codex");
+const FIXED_CODEX_PROVIDERS = new Set(["ollama", "lmstudio", "amazon-bedrock", "amazon-bedrock-runtime"]);
+
+const codexProviderUrl = (config: unknown, provider: string): unknown => provider === "openai"
+  ? record(config).openai_base_url
+  : record(record(record(config).model_providers)[provider]).base_url;
+
+export function codexProviderHost(config: unknown, provider: string | null): string | null {
+  return provider && !FIXED_CODEX_PROVIDERS.has(provider) ? configuredHost(codexProviderUrl(config, provider)) : null;
+}
+
+export async function codexEndpoints(): Promise<ConfiguredEndpoints> {
+  const home = codexHome();
+  const { values: [user, system, ...profileFiles], since } = await readConfigs([join(home, "config.toml"), "/etc/codex/config.toml", ...await configFilesIn(home, ".config.toml")], parseToml);
+  const profiles = [...[user, system].flatMap((layer) => Object.values(record(record(layer).profiles))), ...profileFiles];
+  return {
+    since,
+    host({ provider }) {
+      if (!provider || FIXED_CODEX_PROVIDERS.has(provider)) return null;
+      const host = configuredHost([user, system].map((layer) => codexProviderUrl(layer, provider)).find((url) => url !== undefined));
+      return profiles.every((profile) => { const url = codexProviderUrl(profile, provider); return url === undefined || configuredHost(url) === host; }) ? host : null;
+    },
+  };
 }
 
 function codexSessionPath(nativeSessionId: string): string {
-  const home = process.env.CODEX_HOME?.trim() || join(homedir(), ".codex");
+  const home = codexHome();
   const day = new Date().toISOString().replace(/\.\d{3}Z$/, "").replaceAll(":", "-");
   return join(home, "sessions", day.slice(0, 4), day.slice(5, 7), day.slice(8, 10), `rollout-${day}-${nativeSessionId}.jsonl`);
 }
@@ -96,7 +119,7 @@ async function runCodex(executor: Executor, turn: HarnessTurn): Promise<HarnessR
       executor.ingest.adopt(session, input.sessionId);
     }
     const provider = text(opened.modelProvider) || "codex";
-    const translator = codexTranslator(turn.emit, { provider, host: codexProviderHost(await config, provider), model: text(opened.model) || input.model || null });
+    const translator = codexTranslator(turn.emit, { provider, host: codexProviderHost((await config)?.config, provider), model: text(opened.model) || input.model || null });
     const content = await codexPrompt(input);
     signal.throwIfAborted();
     await turn.started(session);
@@ -242,6 +265,7 @@ export const codexHarness: LocalHarnessAdapter = {
       return { harness: "codex", nativeSessionId: text(payload.id), cwd: text(payload.cwd), thread, ...(thread === "spawned" && parent ? { parent: { nativeSessionId: parent } } : {}) };
     },
     read: (path, signal) => readNativeTranscript(path, "codex", { signal }),
+    endpoints: codexEndpoints,
     boundaries: ['"UserMessage"', '"user_message"', '"turn_complete"', '"task_complete"', '"turn_aborted"'],
     turnEndRecorded: true,
     userFinalMarked: true,

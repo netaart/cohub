@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { baseUrlHost, type ApprovalMode, type CanonicalProjectionMessage, type ContentBlock, type NativeProjection } from "@neta-art/cohub";
+import type { ApprovalMode, CanonicalProjectionMessage, ContentBlock, NativeProjection } from "@neta-art/cohub";
 import { JsonRpcProcess, record, type JsonRecord } from "../json-rpc.js";
 import { copyNativeArchive } from "../native/archive.js";
 import { projectChainedSession, projectionMeta, projectionToolId, rebindSessionId } from "./chained-projection.js";
@@ -10,6 +10,7 @@ import { answerClaudeApproval, claudeApprovalMode, claudeApprovalModes, claudePe
 import { CLAUDE_REPLY_ENDED, claudeSessionHeader, claudeSubagent, readClaudeTranscript } from "./claude-transcript.js";
 import { array, harnessCommand, text } from "./process.js";
 import { DEFAULT_MODEL, READ_ONLY_ARGS, runStreamJson, streamJsonHelp, streamJsonModel, type StreamJsonProfile } from "./stream-json.js";
+import { configFilesIn, configuredHost, readConfigs, type ConfiguredEndpoints } from "./endpoints.js";
 import type { HarnessModel, LocalHarnessAdapter } from "./types.js";
 
 const MAX_PROJECT_NAME = 200;
@@ -27,6 +28,33 @@ export function claudeProjectName(cwd: string) {
   for (let index = 0; index < cwd.length; index++) hash = (hash * 31 + cwd.charCodeAt(index)) | 0;
   return `${name.slice(0, MAX_PROJECT_NAME)}-${Math.abs(hash).toString(36)}`;
 }
+const MANAGED_SETTINGS: Partial<Record<NodeJS.Platform, string>> = {
+  darwin: "/Library/Application Support/ClaudeCode/managed-settings.json",
+  linux: "/etc/claude-code/managed-settings.json",
+  win32: "C:\\Program Files\\ClaudeCode\\managed-settings.json",
+};
+const CLOUD_PROVIDER_FLAGS = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"];
+const enabled = (value: unknown) => typeof value === "string" && !["", "0", "false", "no", "off"].includes(value.trim().toLowerCase());
+
+export function claudeEnvHost(env: Record<string, unknown>): string | null {
+  return CLOUD_PROVIDER_FLAGS.some((flag) => enabled(env[flag])) ? null : configuredHost(env.ANTHROPIC_BASE_URL);
+}
+
+async function claudeSettingsEnv(cwd: string): Promise<{ env: Record<string, unknown>; since: number }> {
+  const managed = MANAGED_SETTINGS[process.platform];
+  const dropins = managed ? join(dirname(managed), "managed-settings.d") : null;
+  const paths = [join(dataRoot(), "settings.json"), join(cwd, ".claude", "settings.json"), join(cwd, ".claude", "settings.local.json"),
+    ...(managed && dropins ? [managed, dropins, ...await configFilesIn(dropins, ".json")] : [])];
+  const { values, since } = await readConfigs(paths, JSON.parse);
+  return { env: Object.assign({}, ...values.map((value) => record(record(value).env))), since };
+}
+
+export async function claudeEndpoints(cwd: string): Promise<ConfiguredEndpoints> {
+  const { env, since } = await claudeSettingsEnv(cwd);
+  const host = claudeEnvHost(env);
+  return { since, host: () => host };
+}
+
 export const claudeProjectDirectory = (cwd: string) => join(dataRoot(), "projects", claudeProjectName(cwd));
 const projectsRoot = () => join(dataRoot(), "projects");
 const SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -62,7 +90,11 @@ const profile: StreamJsonProfile = {
   binary: "claude",
   provider: "anthropic",
   endpoint: (named) => claudeEndpoint(named),
-  host: () => baseUrlHost(process.env.ANTHROPIC_BASE_URL),
+  async endpoints(cwd) {
+    const settings = await claudeSettingsEnv(cwd);
+    const host = claudeEnvHost(process.env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST ? process.env : { ...process.env, ...settings.env });
+    return { since: settings.since, host: () => host };
+  },
   dataRoot,
   projectDirectory: claudeProjectDirectory,
   effortLevels: ["low", "medium", "high", "xhigh", "max"],
@@ -228,5 +260,6 @@ export const claudeHarness: LocalHarnessAdapter = {
     userFinalMarked: false,
     globalTurnKeys: false,
     marksCohubTurns: true,
+    endpoints: claudeEndpoints,
   },
 };

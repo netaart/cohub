@@ -5,6 +5,7 @@ import { acceptsDirectory, acceptsTranscript, readSessionHeader, readTranscript,
 import { SizeLimitError } from "./transcript.js";
 import { nativeTurnId } from "./identity.js";
 import type { RuntimeArchiveStore } from "../archive-store.js";
+import { bestEffort, endpointHost, type ConfiguredEndpoints } from "../harnesses/endpoints.js";
 import { harnessAdapter, transcriptFormat } from "../harnesses/index.js";
 import { containsNativePath } from "./paths.js";
 
@@ -790,6 +791,10 @@ export class NativeIngest {
     let lastSettled: Candidate | null = null;
     const controllable = this.options.hooks?.controllable?.(state);
     const callers = state.parent ? await this.callers(state, todo.filter((item) => !known.has(item.turnId)), transport, parentTranscript) : null;
+    // Only live Turns started after their config last changed are attributed.
+    const { endpoints } = transcriptFormat(state.harness);
+    const configured = endpoints && todo.some((item) => item.settled && !this.imported(item.turn)) ? await bestEffort(() => endpoints(state.cwd)) : null;
+    const endpointsOf = (turn: NativeTranscriptTurn) => configured && !this.imported(turn) && Date.parse(turn.startedAt) >= configured.since ? configured : null;
     const payloads = todo.map((item) => ({
       item,
       turn: {
@@ -800,7 +805,7 @@ export class NativeIngest {
         ...(this.imported(item.turn) ? { origin: "local_import" as const } : {}),
         ...(callers?.has(item.turnId) ? { caller: callers.get(item.turnId) } : {}),
         ...(!item.settled && controllable !== undefined ? { controllable } : {}),
-        result: item.settled ? this.complete(item.turn.result ?? this.cutOff(item, turns)) : null,
+        result: item.settled ? this.complete(item.turn.result ?? this.cutOff(item, turns), endpointsOf(item.turn)) : null,
       },
     }));
     const sizes = new Map(payloads.map((payload) => [payload, frameBytes(payload.turn)]));
@@ -940,10 +945,12 @@ export class NativeIngest {
     }
   }
 
-  private message(message: NativeTranscriptTurn["messages"][number]): NativeTurnMessage {
+  private message(message: NativeTranscriptTurn["messages"][number], endpoints: ConfiguredEndpoints | null): NativeTurnMessage {
+    const host = endpointHost(endpoints, message);
     return {
       content: message.content,
       provider: message.provider ?? null,
+      ...(host ? { host } : {}),
       model: message.model ?? null,
       usage: (message.usage ?? null) as NativeTurnMessage["usage"],
       stopReason: message.stopReason ?? null,
@@ -951,8 +958,8 @@ export class NativeIngest {
     };
   }
 
-  private complete(result: NonNullable<NativeTranscriptTurn["result"]>): NativeTurnComplete {
-    return { ...result, messages: result.messages.map((message) => this.message(message)) };
+  private complete(result: NonNullable<NativeTranscriptTurn["result"]>, endpoints: ConfiguredEndpoints | null): NativeTurnComplete {
+    return { ...result, messages: result.messages.map((message) => this.message(message, endpoints)) };
   }
 
   private markDirty(path: string): void {

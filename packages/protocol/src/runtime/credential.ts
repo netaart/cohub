@@ -3,12 +3,14 @@ export const USAGE_CREDENTIALS = ["platform", "user"] as const;
 export type UsageCredential = typeof USAGE_CREDENTIALS[number];
 
 const MAX_HOST_LENGTH = 255;
+/** DNS labels or a bracketed IPv6 address; rejects what URL parsing lets through, such as `${HOST}`. */
+const HOSTNAME = /^(?:[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?|\[[0-9a-f:.]+\])$/;
 
 export function baseUrlHost(baseUrl: unknown): string | null {
   if (typeof baseUrl !== "string" || !baseUrl.trim()) return null;
   try {
     const host = new URL(baseUrl.trim()).hostname.toLowerCase();
-    return host && host.length <= MAX_HOST_LENGTH ? host : null;
+    return host.length <= MAX_HOST_LENGTH && HOSTNAME.test(host) ? host : null;
   } catch {
     return null;
   }

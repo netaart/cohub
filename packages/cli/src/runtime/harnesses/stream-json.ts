@@ -8,6 +8,7 @@ import { describeError } from "../../network-error.js";
 import type { Executor } from "../native/execution.js";
 import type { TranscriptState } from "../native/ingest.js";
 import { array, closeHost, epochSecondsIso, harnessCommand, identifiable, inlineImage, missing, probe, runningTool, text, toolTiming, turnEnvironment } from "./process.js";
+import { bestEffort, endpointHost, type ConfiguredEndpoints } from "./endpoints.js";
 import type { HarnessModel, HarnessRun, HarnessTurn } from "./types.js";
 
 const REDACTED_THINKING = "[Reasoning redacted]";
@@ -32,7 +33,7 @@ export type StreamJsonProfile = {
   binary: string;
   provider: string;
   endpoint?(named?: string | null): string;
-  host?(): string | null;
+  endpoints?(cwd: string): Promise<ConfiguredEndpoints>;
   /** Root holding `projects/<project>/<session>.jsonl`. */
   dataRoot(): string;
   projectDirectory(cwd: string): string;
@@ -138,7 +139,7 @@ const nativeModel = (value: unknown) => { const model = text(value); return mode
 
 /** Maps stream-json output onto Cohub's streaming protocol; sub-agent traffic stays in the native transcript. */
 /** `spent`: the cumulative `total_cost_usd` a kept process already reported. */
-export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => void, identity: { provider: string; host?: string | null; model: string | null }, spent = 0) {
+export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => void, identity: { provider: string; endpoints?: ConfiguredEndpoints | null; model: string | null }, spent = 0) {
   const messages = new Map<string, Message>();
   const owners = new Map<string, Message>();
   /** A complete call is already running: the CLI starts each tool as its block completes. */
@@ -153,14 +154,17 @@ export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => voi
   let model = identity.model;
   let final: RuntimeMessage | null = null;
   let rejected: RuntimeMessage["usageLimit"] = null;
-  const host = identity.host ? { host: identity.host } : {};
+  const source = (messageModel: string | null) => {
+    const host = endpointHost(identity.endpoints, { provider: identity.provider, model: messageModel });
+    return { provider: identity.provider, ...(host ? { host } : {}), model: messageModel };
+  };
   const merge = (usage: JsonRecord | undefined, value: unknown): JsonRecord => {
     const merged = { ...usage };
     for (const [key, count] of Object.entries(record(value))) if (typeof count === "number") merged[key] = Math.max(count, Number(merged[key]) || 0);
     return merged;
   };
   const snapshot = (message: Message): RuntimeMessage => ({
-    ordinal: message.ordinal, content: [...message.content, ...message.partial.values()], provider: identity.provider, ...host, model: message.model ?? model,
+    ordinal: message.ordinal, content: [...message.content, ...message.partial.values()], ...source(message.model ?? model),
     usage: streamUsage(message.usage, undefined),
     stopReason: message.content.some((block) => block.type === "tool_use") ? "tool_use" : "stop",
   });
@@ -175,7 +179,7 @@ export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => voi
     emit({ type: "message.start", ordinal: message.ordinal });
     return message;
   };
-  const last = (): RuntimeMessage => current ? snapshot(current) : { ordinal: 0, content: [], provider: identity.provider, ...host, model };
+  const last = (): RuntimeMessage => current ? snapshot(current) : { ordinal: 0, content: [], ...source(model) };
   return {
     /** The final `result`, or `null` while the Turn runs. */
     result: () => final,
@@ -295,14 +299,16 @@ export async function runStreamJson(profile: StreamJsonProfile, executor: Execut
     ...(prepared.resume === "new" ? ["--session-id", session.nativeSessionId] : ["--resume", session.nativeSessionId]),
     ...settings,
   ];
-  const content = await prompt(profile, input);
+  const { endpoints: lookup } = profile;
+  const [content, endpoints] = await Promise.all([prompt(profile, input), lookup ? bestEffort(() => lookup(executor.cwd)) : null]);
   signal.throwIfAborted();
   const kept = profile.warm ? await executor.warm.take(input.sessionId, prepared.resume === "native" ? session.nativeSessionId : "", launch) : null;
   const { COHUB_TURN_ID: _turnId, ...sessionEnvironment } = turnEnvironment(input);
   const host = kept ?? new JsonRpcProcess(...harnessCommand(executable, args, executor.cwd), executor.cwd, "stream", profile.warm ? sessionEnvironment : turnEnvironment(input));
   turn.spawned(host);
   let background = false;
-  const translator = streamJsonTranslator(turn.emit, { provider: profile.endpoint?.(input.provider) || input.provider || profile.provider, host: profile.host?.(), model: input.model && input.model !== DEFAULT_MODEL ? input.model : null }, spentBy.get(host));
+  const model = input.model && input.model !== DEFAULT_MODEL ? input.model : null;
+  const translator = streamJsonTranslator(turn.emit, { provider: profile.endpoint?.(input.provider) || input.provider || profile.provider, endpoints, model }, spentBy.get(host));
   let message: RuntimeMessage = { ordinal: 0, content: [] };
   let begun = false;
   // Open approvals close with the process, not only when the Turn is stopped.

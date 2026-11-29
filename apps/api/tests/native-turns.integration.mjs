@@ -112,6 +112,22 @@ test("start and completion are idempotent; original IDs cannot be hijacked or ch
   assert.equal(turn.status, "completed"); assert.equal(turn.meta.runtime, "local");
 });
 
+test("a message's endpoint host is kept for usage, and a replay that newly carries it is the same result", async () => {
+  const spaceId = crypto.randomUUID();
+  const withHost = (host) => ({ ...result, messages: result.messages.map((message) => ({ ...message, host })) });
+  const metaOf = async (turnId) => (await database.select().from(sessionMessages).where(and(eq(sessionMessages.turnId, turnId), eq(sessionMessages.role, "assistant"))))[0].meta;
+  const legacy = await startNativeTurn(spaceId, "owner", start());
+  await completeNativeTurn(spaceId, "owner", legacy.binding.sessionId, legacy.binding.turnId, result);
+  assert.equal((await completeNativeTurn(spaceId, "owner", legacy.binding.sessionId, legacy.binding.turnId, withHost("gateway.example.com"))).changed, false);
+  assert.equal((await metaOf(legacy.binding.turnId)).host, undefined);
+  const attributed = await startNativeTurn(spaceId, "owner", start());
+  await completeNativeTurn(spaceId, "owner", attributed.binding.sessionId, attributed.binding.turnId, withHost("gateway.example.com"));
+  assert.equal((await metaOf(attributed.binding.turnId)).host, "gateway.example.com");
+  const invalid = await startNativeTurn(spaceId, "owner", start());
+  await completeNativeTurn(spaceId, "owner", invalid.binding.sessionId, invalid.binding.turnId, withHost("not a host"));
+  assert.equal((await metaOf(invalid.binding.turnId)).host, undefined);
+});
+
 test("staged messages persist while running and seal with a completion of only the rest", async () => {
   const spaceId = crypto.randomUUID(), { binding } = await startNativeTurn(spaceId, "owner", start());
   const message = (text) => ({ content: content(text), usage: { input: 1, output: 1 } });

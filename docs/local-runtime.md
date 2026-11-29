@@ -796,8 +796,16 @@ Never infer that a disconnected execution has stopped.
   postprocessing and bound external channels are best effort; durable Session data remains
   authoritative and reloadable when a notification fails.
 - Messages keep the provider the Harness reported (a gateway host, or none for transcript-synced
-  Claude Code), since replaying signed thinking depends on it. Claude Code and Codex also report the
-  hostname they call (`ANTHROPIC_BASE_URL`, or the Codex provider's `base_url`). Hourly usage keeps
+  Claude Code), since replaying signed thinking depends on it. Messages also record the hostname
+  the Harness's own config routes them to: Claude Code's settings `env` (`ANTHROPIC_BASE_URL`, none
+  once a cloud provider such as Bedrock is switched on), Codex's `openai_base_url` or provider `base_url`, Pi's
+  `models.json` provider `baseUrl` and WorkBuddy's `models.json` model `url`. Cursor and Antigravity
+  call only their own services and record none. A transcript-synced Turn records it only when that
+  config is unchanged since the Turn started, and imported history never; a value only the shell or
+  a per-run flag sets is invisible, so such Turns stay without one, except that a cloud provider
+  switched on only in the shell is still attributed to the settings' `ANTHROPIC_BASE_URL`. A lookup
+  runs alongside a Turn's preparation; one that fails or takes over a second records no host and
+  never fails the Turn. Hourly usage keeps
   both under credential `user`, masked in public views as [model credentials](model-credentials.md#billing-and-usage)
   describes. `scripts/rebuild-local-token-usage.ts` restores the reported provider of usage recorded
   as `local` before migration `0090`. Usage jobs that run on a worker mismatched with migration
