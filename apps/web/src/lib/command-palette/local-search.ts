@@ -17,7 +17,6 @@ import {
 	type LabelTreeCacheRecord,
 	type SessionListCacheRecord,
 	type SessionTurnsCacheRecord,
-	type SpaceRecordCacheRecord,
 } from "#lib/cache/db.ts";
 import { getCacheUserKey } from "#lib/cache/keys.ts";
 import { getSpacePublicProfile } from "#lib/space-profile.ts";
@@ -27,8 +26,8 @@ import {
 	buildSpaceLandingRoute,
 	buildSpaceSessionRoute,
 } from "#lib/space-routes.ts";
-import { getCachedSpaceList } from "#lib/stores/space-list-cache.ts";
 import { chatHref, chatTitle } from "./chat-items.ts";
+import { getLocalSpaces } from "./default-items.ts";
 import { commandItemKey } from "./merge-results.ts";
 import { allowsResourceType, type CommandPaletteSearchPlan } from "./scope.ts";
 import {
@@ -346,6 +345,19 @@ async function yieldToUi() {
 	await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
 }
 
+export function searchLocalSpaceItems(
+	spaces: Iterable<SpaceRecord>,
+	query: string,
+	viewerUserUuid: string | null,
+): CommandPaletteItem[] {
+	const items: CommandPaletteItem[] = [];
+	for (const space of spaces) {
+		const item = spaceToItem(space, query, viewerUserUuid);
+		if (item) items.push(item);
+	}
+	return sortCommandItems(items).slice(0, LOCAL_LIMIT);
+}
+
 export async function searchLocalCommandItems(
 	query: string,
 	options?: {
@@ -372,26 +384,12 @@ export async function searchLocalCommandItems(
 	const spacesById = new Map<string, SpaceRecord>();
 	const items: CommandPaletteItem[] = [];
 
-	for (const space of getCachedSpaceList() ?? [])
+	for (const space of await getLocalSpaces(userKey, options))
 		spacesById.set(space.id, space);
-
-	const spaceRecords = await idbGetAllByIndex<SpaceRecordCacheRecord>(
-		"space_records",
-		"by_updated_at",
-		IDBKeyRange.lowerBound(0),
-	);
-	shouldAbort(options?.signal);
-	// Per-space records are refreshed from server reads; the legacy list is not,
-	// so it only fills gaps and must never shadow a record (e.g. after a rename).
-	for (const record of spaceRecords) {
-		if (record.userKey !== userKey) continue;
-		spacesById.set(record.spaceId, record.space);
-	}
 	if (includeSpaces) {
-		for (const space of spacesById.values()) {
-			const item = spaceToItem(space, normalized, viewerUserUuid);
-			if (item) items.push(item);
-		}
+		items.push(
+			...searchLocalSpaceItems(spacesById.values(), normalized, viewerUserUuid),
+		);
 	}
 
 	if (includeChats) {

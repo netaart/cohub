@@ -15,6 +15,7 @@ import {
 const OFFICIAL_SPACE_ID = "cf327f11-5065-4f3a-bfe5-cdb0a70f3377";
 
 let refresh: Promise<SpaceRecord | null> | null = null;
+let latest: SpaceMentionSuggestion | null = null;
 
 function refreshOfficialSpace() {
 	refresh ??= sdk.spaces.get(OFFICIAL_SPACE_ID).then(
@@ -54,11 +55,14 @@ function toOfficialMention(space: SpaceRecord): SpaceMentionSuggestion {
 	};
 }
 
+export const peekOfficialSpaceMention = () => latest;
+
 export async function loadOfficialSpaceMention(): Promise<SpaceMentionSuggestion | null> {
 	const refreshing = refreshOfficialSpace();
 	const cached = await getCachedSpaceRecord(OFFICIAL_SPACE_ID).catch(
 		() => null,
 	);
 	const space = cached?.space ?? (await refreshing);
-	return space ? toOfficialMention(space) : null;
+	if (space) latest = toOfficialMention(space);
+	return latest;
 }

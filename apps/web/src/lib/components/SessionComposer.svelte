@@ -70,7 +70,10 @@ import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { isComposingKeyboardEvent } from "#lib/keyboard.ts";
 import { getCohubAppLinkKey, parseCohubAppUrls } from "#lib/mentions/app.ts";
 import { resolveCohubAppLinkMentionLabels } from "#lib/mentions/app-link-resolve.ts";
-import { loadOfficialSpaceMention } from "#lib/mentions/official-space.ts";
+import {
+	loadOfficialSpaceMention,
+	peekOfficialSpaceMention,
+} from "#lib/mentions/official-space.ts";
 import {
 	type ResourceMentionTextToken,
 	replaceCohubResourceUrls,
@@ -87,7 +90,11 @@ import {
 	resolveCohubLinkMentionLabels,
 } from "#lib/mentions/space-link-resolve.ts";
 import {
+	loadSpaceMentionCorpus,
 	mergeSpaceMentionSuggestions,
+	peekSpaceMentionCorpus,
+	prewarmSpaceMentionCorpus,
+	type SpaceMentionCorpus,
 	searchLocalSpaceMentions,
 	searchRemoteSpaceMentions,
 } from "#lib/mentions/space-search.ts";
@@ -224,16 +231,16 @@ let selectedPromptIndex = $state(0);
 let showSpaceMentions = $state(false);
 let selectedSpaceMentionIndex = $state(0);
 let selectedSpaceMentionId = $state<string | null>(null);
-let localSpaceMentionItems = $state<SpaceMentionSuggestion[]>([]);
+let spaceMentionCorpus = $state.raw<SpaceMentionCorpus | null>(null);
 let remoteSpaceMentionItems = $state<SpaceMentionSuggestion[]>([]);
 let officialSpaceMention = $state<SpaceMentionSuggestion | null>(null);
 let mentionMembers = $state<SpaceMember[]>([]);
-let spaceMentionLocalDone = $state(true);
+let spaceMentionHoldExpired = $state(false);
+let spaceMentionHoldTimer: number | null = null;
 let spaceMentionRemoteDone = $state(true);
 let spaceMentionRemoteError = $state<string | null>(null);
 let spaceMentionSearchToken = 0;
 let activeSpaceMentionSearchKey: string | null = null;
-let spaceMentionLocalController: AbortController | null = null;
 let spaceMentionRemoteController: AbortController | null = null;
 let spaceMentionDebounceTimer: number | null = null;
 let pastedSpaceResolveController: AbortController | null = null;
@@ -273,6 +280,7 @@ const SLASH_COMMAND_QUERY_LIMIT = 80;
 const COMPOSER_MENTION_MIRROR_TEXT_LIMIT = 50_000;
 const BLUR_MENU_CLOSE_MS = 120;
 const LOCAL_MENTION_SEARCH_RETRY_MS = 80;
+const LOCAL_MENTION_HOLD_MS = 150;
 
 let isTextareaFocused = $state(false);
 let resizeFrame: number | null = null;
@@ -420,6 +428,15 @@ const slashCommandLoading = $derived(
 	slashCommandActive && (!promptTemplatesLoaded || !skillsLoaded),
 );
 
+const localSpaceMentionItems = $derived(
+	spaceMentionCorpus && spaceMentionTrigger
+		? searchLocalSpaceMentions(
+				spaceMentionCorpus,
+				spaceMentionTrigger.query,
+				currentSpaceId,
+			)
+		: [],
+);
 const spaceMentionItems = $derived(
 	mergeSpaceMentionSuggestions({
 		local: localSpaceMentionItems,
@@ -439,12 +456,16 @@ const peopleMentionItems = $derived(
 			)
 		: [],
 );
-const mentionItems = $derived<MentionSuggestion[]>([
-	...spaceMentionItems,
-	...peopleMentionItems,
-]);
+const spaceMentionLocalReady = $derived(
+	Boolean(spaceMentionCorpus?.loaded) ||
+		localSpaceMentionItems.length > 0 ||
+		spaceMentionHoldExpired,
+);
+const mentionItems = $derived<MentionSuggestion[]>(
+	spaceMentionLocalReady ? [...spaceMentionItems, ...peopleMentionItems] : [],
+);
 const spaceMentionLoading = $derived(
-	!spaceMentionLocalDone || !spaceMentionRemoteDone,
+	!spaceMentionLocalReady || !spaceMentionRemoteDone,
 );
 const spaceMentionStatus = $derived.by(() => {
 	const query = spaceMentionTrigger?.query.trim() ?? "";
@@ -891,6 +912,7 @@ function handleComposerFocus() {
 	bindSelectionChangeListener();
 	syncCaretFromDom();
 	refreshMentionState();
+	prewarmSpaceMentionCorpus(authStore.userUuid);
 	if (
 		slashCommandActive &&
 		(filteredPromptTemplates.length > 0 || slashCommandLoading)
@@ -920,9 +942,7 @@ function handleDocumentSelectionChange() {
 
 function abortSpaceMentionSearch() {
 	spaceMentionSearchToken += 1;
-	spaceMentionLocalController?.abort();
 	spaceMentionRemoteController?.abort();
-	spaceMentionLocalController = null;
 	spaceMentionRemoteController = null;
 	if (spaceMentionDebounceTimer != null) {
 		window.clearTimeout(spaceMentionDebounceTimer);
@@ -933,9 +953,9 @@ function abortSpaceMentionSearch() {
 function resetSpaceMentionSearch() {
 	abortSpaceMentionSearch();
 	activeSpaceMentionSearchKey = null;
-	localSpaceMentionItems = [];
+	spaceMentionCorpus = null;
 	remoteSpaceMentionItems = [];
-	spaceMentionLocalDone = true;
+	clearSpaceMentionHold();
 	spaceMentionRemoteDone = true;
 	spaceMentionRemoteError = null;
 	selectedSpaceMentionIndex = 0;
@@ -962,9 +982,49 @@ function refreshMentionMembers() {
 }
 
 function refreshOfficialSpaceMention() {
+	officialSpaceMention ??= peekOfficialSpaceMention();
 	void loadOfficialSpaceMention().then((item) => {
 		if (item) officialSpaceMention = item;
 	});
+}
+
+function clearSpaceMentionHold() {
+	spaceMentionHoldExpired = false;
+	if (spaceMentionHoldTimer != null) {
+		window.clearTimeout(spaceMentionHoldTimer);
+		spaceMentionHoldTimer = null;
+	}
+}
+
+function refreshSpaceMentionCorpus(retry = true) {
+	loadSpaceMentionCorpus(authStore.userUuid).then(
+		(corpus) => {
+			if (activeSpaceMentionSearchKey != null) spaceMentionCorpus = corpus;
+		},
+		(error) => {
+			if (error?.name !== "AbortError")
+				console.warn("[space-mentions] local load failed", error);
+			if (!retry) return;
+			// Safari may drop IDB after backgrounding; one delayed soft retry is enough.
+			window.setTimeout(() => {
+				if (activeSpaceMentionSearchKey != null)
+					refreshSpaceMentionCorpus(false);
+			}, LOCAL_MENTION_SEARCH_RETRY_MS);
+		},
+	);
+}
+
+function openSpaceMentionSearch() {
+	refreshOfficialSpaceMention();
+	refreshMentionMembers();
+	spaceMentionCorpus = peekSpaceMentionCorpus(authStore.userUuid);
+	if (!spaceMentionCorpus.loaded) {
+		spaceMentionHoldTimer = window.setTimeout(() => {
+			spaceMentionHoldTimer = null;
+			spaceMentionHoldExpired = true;
+		}, LOCAL_MENTION_HOLD_MS);
+	}
+	refreshSpaceMentionCorpus();
 }
 
 function scheduleSpaceMentionSearch(
@@ -981,57 +1041,14 @@ function scheduleSpaceMentionSearch(
 	const q = trigger.query.trim();
 	const searchKey = `${trigger.start}:${currentSpaceId ?? ""}:${q}`;
 	if (searchKey === activeSpaceMentionSearchKey) return;
-	if (activeSpaceMentionSearchKey == null) {
-		refreshOfficialSpaceMention();
-		refreshMentionMembers();
-	}
+	const opening = activeSpaceMentionSearchKey == null;
 
 	abortSpaceMentionSearch();
 	activeSpaceMentionSearchKey = searchKey;
-	spaceMentionLocalDone = false;
+	if (opening) openSpaceMentionSearch();
 	spaceMentionRemoteDone = q.length < 2;
 	spaceMentionRemoteError = null;
 	const token = spaceMentionSearchToken;
-	spaceMentionLocalController = new AbortController();
-	void searchLocalSpaceMentions(q, {
-		signal: spaceMentionLocalController.signal,
-		currentSpaceId,
-		viewerUserUuid: authStore.userUuid,
-	})
-		.then((items) => {
-			if (token !== spaceMentionSearchToken) return;
-			localSpaceMentionItems = items;
-		})
-		.catch(async (error) => {
-			if (error?.name === "AbortError") return;
-			console.warn("[space-mentions] local search failed", error);
-			// Safari may drop IDB after backgrounding; one delayed soft retry is enough.
-			const signal = spaceMentionLocalController?.signal;
-			if (signal?.aborted) return;
-			await new Promise<void>((resolve) => {
-				window.setTimeout(resolve, LOCAL_MENTION_SEARCH_RETRY_MS);
-			});
-			if (token !== spaceMentionSearchToken || signal?.aborted) return;
-			try {
-				const items = await searchLocalSpaceMentions(q, {
-					signal,
-					currentSpaceId,
-					viewerUserUuid: authStore.userUuid,
-				});
-				if (token !== spaceMentionSearchToken) return;
-				localSpaceMentionItems = items;
-			} catch (retryError) {
-				if ((retryError as { name?: string })?.name !== "AbortError") {
-					console.warn(
-						"[space-mentions] local search retry failed",
-						retryError,
-					);
-				}
-			}
-		})
-		.finally(() => {
-			if (token === spaceMentionSearchToken) spaceMentionLocalDone = true;
-		});
 	if (q.length < 2) {
 		remoteSpaceMentionItems = [];
 		return;
@@ -1284,7 +1301,6 @@ onMount(() => {
 		window.removeEventListener("resize", handleViewportResize);
 		window.visualViewport?.removeEventListener("resize", handleViewportResize);
 		unbindSelectionChangeListener();
-		spaceMentionLocalController?.abort();
 		spaceMentionRemoteController?.abort();
 		pastedSpaceResolveController?.abort();
 		pastedAppResolveController?.abort();
@@ -1293,6 +1309,8 @@ onMount(() => {
 		cancelScheduledCaretSync();
 		if (spaceMentionDebounceTimer != null)
 			window.clearTimeout(spaceMentionDebounceTimer);
+		if (spaceMentionHoldTimer != null)
+			window.clearTimeout(spaceMentionHoldTimer);
 		if (blurCloseTimer != null) window.clearTimeout(blurCloseTimer);
 	};
 });
@@ -1341,27 +1359,11 @@ $effect(() => {
 });
 
 $effect(() => {
-	if (mentionItems.length === 0) {
-		selectedSpaceMentionIndex = 0;
-		selectedSpaceMentionId = null;
-		return;
-	}
-
-	if (selectedSpaceMentionId) {
-		const index = mentionItems.findIndex(
-			(item) => item.id === selectedSpaceMentionId,
-		);
-		if (index !== -1) {
-			selectedSpaceMentionIndex = index;
-			return;
-		}
-	}
-
-	selectedSpaceMentionIndex = Math.min(
-		selectedSpaceMentionIndex,
-		mentionItems.length - 1,
-	);
-	selectedSpaceMentionId = mentionItems[selectedSpaceMentionIndex]?.id ?? null;
+	const index = selectedSpaceMentionId
+		? mentionItems.findIndex((item) => item.id === selectedSpaceMentionId)
+		: -1;
+	if (index === -1) selectedSpaceMentionId = null;
+	selectedSpaceMentionIndex = Math.max(index, 0);
 });
 </script>
 
@@ -1530,7 +1532,7 @@ $effect(() => {
 									return;
 								}
 								if (
-									mentionItems.length > 0 &&
+									(mentionItems.length > 0 || !spaceMentionLocalReady) &&
 									(event.key === 'Tab' ||
 										(event.key === 'Enter' && !isComposingKeyboardEvent(event)))
 								) {

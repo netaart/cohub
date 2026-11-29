@@ -1,17 +1,10 @@
-import type { SessionTurnRecord } from "@cohub/protocol/model";
 import type {
 	PaletteOverviewResponse,
 	PaletteOverviewSpace,
 	SpaceRecord,
 } from "@neta-art/cohub";
-import { getViewerTurnActivityBySpace } from "./personal-activity.ts";
 
 const DEFAULT_SPACE_LIMIT = 50;
-
-export type LocalOverviewTurns = {
-	spaceId: string;
-	turns: Array<Pick<SessionTurnRecord, "userUuid" | "createdAt" | "updatedAt">>;
-};
 
 function timeValue(value: string | null | undefined) {
 	const time = new Date(value ?? 0).getTime();
@@ -24,7 +17,7 @@ function spaceUpdatedAt(space: SpaceRecord) {
 
 export function buildLocalPaletteOverview(input: {
 	spaces: SpaceRecord[];
-	turnRecords: LocalOverviewTurns[];
+	viewerActivityBySpace: ReadonlyMap<string, string>;
 	viewerUserUuid: string | null;
 	spaceLimit?: number;
 }): PaletteOverviewResponse {
@@ -32,11 +25,6 @@ export function buildLocalPaletteOverview(input: {
 	// Later entries win: callers pass fresher sources last.
 	const spaceById = new Map<string, SpaceRecord>();
 	for (const space of input.spaces) spaceById.set(space.id, space);
-
-	const participationBySpace = getViewerTurnActivityBySpace(
-		input.turnRecords,
-		input.viewerUserUuid,
-	);
 
 	const spaces: PaletteOverviewSpace[] = [...spaceById.values()].map(
 		(space) => ({
@@ -50,7 +38,7 @@ export function buildLocalPaletteOverview(input: {
 				space.userUuid && space.userUuid === input.viewerUserUuid
 					? "owner"
 					: "member",
-			lastParticipatedAt: participationBySpace.get(space.id) ?? null,
+			lastParticipatedAt: input.viewerActivityBySpace.get(space.id) ?? null,
 			updatedAt: spaceUpdatedAt(space),
 		}),
 	);

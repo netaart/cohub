@@ -124,10 +124,11 @@ async function getUserSessionLists(
 	return records;
 }
 
-async function getLocalSpaces(
+export async function getLocalSpaces(
 	userKey: string,
 	options?: { signal?: AbortSignal },
 ) {
+	const cachedList = getCachedSpaceList() ?? [];
 	const records = await idbGetAllByIndex<SpaceRecordCacheRecord>(
 		"space_records",
 		"by_updated_at",
@@ -137,8 +138,7 @@ async function getLocalSpaces(
 	// Per-space records are refreshed from server reads; the legacy list is not,
 	// so it only fills gaps and must never shadow a record (e.g. after a rename).
 	const spacesById = new Map<string, SpaceRecord>();
-	for (const space of getCachedSpaceList() ?? [])
-		spacesById.set(space.id, space);
+	for (const space of cachedList) spacesById.set(space.id, space);
 	for (const record of records) {
 		if (record.userKey === userKey)
 			spacesById.set(record.spaceId, record.space);
@@ -146,22 +146,44 @@ async function getLocalSpaces(
 	return [...spacesById.values()];
 }
 
+export type LocalSpaceSignals = {
+	spaces: SpaceRecord[];
+	viewerActivityBySpace: Map<string, string>;
+	viewerUserUuid: string | null;
+};
+
+async function getViewerActivityBySpace(
+	userKey: string,
+	viewerUserUuid: string | null,
+	options?: { signal?: AbortSignal },
+) {
+	if (!viewerUserUuid) return new Map<string, string>();
+	return getViewerTurnActivityBySpace(
+		await getRecentTurnRecords(userKey, options),
+		viewerUserUuid,
+	);
+}
+
+export async function loadLocalSpaceSignals(options?: {
+	signal?: AbortSignal;
+	viewerUserUuid?: string | null;
+}): Promise<LocalSpaceSignals> {
+	const userKey = getCacheUserKey();
+	const viewerUserUuid = options?.viewerUserUuid ?? null;
+	const [spaces, viewerActivityBySpace] = await Promise.all([
+		getLocalSpaces(userKey, options),
+		getViewerActivityBySpace(userKey, viewerUserUuid, options),
+	]);
+	shouldAbort(options?.signal);
+	return { spaces, viewerActivityBySpace, viewerUserUuid };
+}
+
 /** Overview-shaped synthesis from local caches, used before the server payload lands. */
 export async function getLocalPaletteOverview(options?: {
 	signal?: AbortSignal;
 	viewerUserUuid?: string | null;
 }): Promise<PaletteOverviewResponse> {
-	const userKey = getCacheUserKey();
-	const [spaces, turnRecords] = await Promise.all([
-		getLocalSpaces(userKey, options),
-		getRecentTurnRecords(userKey, options),
-	]);
-	shouldAbort(options?.signal);
-	return buildLocalPaletteOverview({
-		spaces,
-		turnRecords,
-		viewerUserUuid: options?.viewerUserUuid ?? null,
-	});
+	return buildLocalPaletteOverview(await loadLocalSpaceSignals(options));
 }
 
 function defaultItemsLimit(
@@ -276,50 +298,54 @@ async function yieldToUi() {
 	await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
 }
 
+export function rankOverviewSpaceItems(
+	overview: PaletteOverviewResponse,
+	viewerActivityBySpace: ReadonlyMap<string, string>,
+	limit = SPACE_DEFAULT_LIMIT,
+): CommandPaletteItem[] {
+	const recentActivityBySpace = new Map(
+		getRecentSpaces(getCacheUserKey()).map((entry) => [
+			entry.spaceId,
+			entry.timestamp,
+		]),
+	);
+	const personalActivityMs = (space: PaletteOverviewSpace) =>
+		Math.max(
+			isoTimestampValue(space.lastParticipatedAt),
+			timestampValue(recentActivityBySpace.get(space.id)),
+			isoTimestampValue(viewerActivityBySpace.get(space.id)),
+		);
+	return [...overview.spaces]
+		.sort((a, b) => personalActivityMs(b) - personalActivityMs(a))
+		.slice(0, limit)
+		.map((space, index) =>
+			overviewSpaceToItem(
+				space,
+				index,
+				isoFromTimestamp(personalActivityMs(space)),
+			),
+		);
+}
+
 async function buildOverviewDefaultItems(
 	plan: CommandPaletteSearchPlan & {
-		currentSpaceId?: string | null;
 		signal?: AbortSignal;
 		viewerUserUuid?: string | null;
 	},
 	overview: PaletteOverviewResponse,
 ): Promise<CommandPaletteItem[]> {
 	shouldAbort(plan.signal);
-	const userKey = getCacheUserKey();
-	const items: CommandPaletteItem[] = [];
-
-	if (allowsResourceType(plan, "space")) {
-		const recentActivityBySpace = new Map(
-			getRecentSpaces(userKey).map((entry) => [entry.spaceId, entry.timestamp]),
-		);
-		const viewerSessionActivityBySpace = plan.viewerUserUuid
-			? getViewerTurnActivityBySpace(
-					await getRecentTurnRecords(userKey, { signal: plan.signal }),
-					plan.viewerUserUuid,
-				)
-			: new Map<string, string>();
-		const personalActivityMs = (space: PaletteOverviewSpace) =>
-			Math.max(
-				isoTimestampValue(space.lastParticipatedAt),
-				timestampValue(recentActivityBySpace.get(space.id)),
-				isoTimestampValue(viewerSessionActivityBySpace.get(space.id)),
-			);
-		// Strictly by personal activity: a just-opened space goes to the top.
-		[...overview.spaces]
-			.sort((a, b) => personalActivityMs(b) - personalActivityMs(a))
-			.forEach((space, index) => {
-				const personalMs = personalActivityMs(space);
-				items.push(
-					overviewSpaceToItem(
-						space,
-						index,
-						personalMs > 0 ? new Date(personalMs).toISOString() : null,
-					),
-				);
-			});
-	}
-
-	return items.slice(0, defaultItemsLimit(plan));
+	if (!allowsResourceType(plan, "space")) return [];
+	const viewerActivityBySpace = await getViewerActivityBySpace(
+		getCacheUserKey(),
+		plan.viewerUserUuid ?? null,
+		{ signal: plan.signal },
+	);
+	return rankOverviewSpaceItems(
+		overview,
+		viewerActivityBySpace,
+		defaultItemsLimit(plan),
+	);
 }
 
 export async function getCommandPaletteDefaultItems(
