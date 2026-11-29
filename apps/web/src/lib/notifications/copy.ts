@@ -19,16 +19,18 @@ export function notificationCopy(notice: Notice, locale: Locale) {
 					? m.notif_mentioned_you_in({ actor, where }, options)
 					: m.notif_mentioned_you({ actor }, options),
 				body: notice.payload.preview ?? "",
+				failed: false,
 			};
 		}
 		case "turn.finished": {
 			const subject = where || m.notif_your_task({}, options);
+			const failed = notice.payload.status === "failed";
 			return {
-				title:
-					notice.payload.status === "failed"
-						? m.notif_turn_failed({ subject }, options)
-						: m.notif_turn_finished({ subject }, options),
+				title: failed
+					? m.notif_turn_failed({ subject }, options)
+					: m.notif_turn_finished({ subject }, options),
 				body: notice.payload.preview ?? "",
+				failed,
 			};
 		}
 	}

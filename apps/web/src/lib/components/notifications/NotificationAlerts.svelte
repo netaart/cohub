@@ -2,6 +2,7 @@
 import { ExternalLink, X } from "lucide-svelte";
 import { untrack } from "svelte";
 import NotificationAvatar from "#lib/components/notifications/NotificationAvatar.svelte";
+import StatusGlyph from "#lib/components/StatusGlyph.svelte";
 import { swipeDismiss } from "#lib/gestures/swipe-dismiss.ts";
 import { syncHostBadge } from "#lib/host-bridge.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
@@ -71,7 +72,10 @@ function keydown(event: KeyboardEvent, toast: NotificationToast) {
 			>
 				<NotificationAvatar notice={toast.notice} size="sm" />
 				<div class="min-w-0 flex-1">
-					<div class="truncate text-[12px] font-medium leading-5 text-text-primary">{copy?.title}</div>
+					<div class="flex items-center gap-1.5 text-[12px] font-medium leading-5 text-text-primary">
+						{#if copy?.failed}<StatusGlyph shape="ring" tone="error" class="[--status-glyph-size:6px]" />{/if}
+						<span class="min-w-0 truncate">{copy?.title}</span>
+					</div>
 					{#if copy?.body}<p class="line-clamp-2 text-[12px] leading-[1.45] text-text-secondary">{copy.body}</p>{/if}
 				</div>
 				<a class="hidden h-6 w-6 shrink-0 items-center justify-center rounded-[5px] text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary sm:inline-flex" href={notificationHref(toast.notice)} target="_blank" rel="noreferrer" title={m.notif_open_new_tab({}, { locale })} onclick={(event) => openNew(event, toast)}>

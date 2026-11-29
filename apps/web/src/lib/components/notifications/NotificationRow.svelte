@@ -2,6 +2,7 @@
 import type { InboxItem } from "@neta-art/cohub";
 import { Check } from "lucide-svelte";
 import NotificationAvatar from "#lib/components/notifications/NotificationAvatar.svelte";
+import StatusGlyph from "#lib/components/StatusGlyph.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { notificationCopy, notificationHref } from "#lib/notifications/copy.ts";
 import { inbox } from "#lib/notifications/inbox.svelte.ts";
@@ -40,6 +41,7 @@ function markRead() {
 			<NotificationAvatar notice={item} />
 			<span class="min-w-0 flex-1">
 				<span class="flex items-baseline gap-2">
+					{#if copy.failed}<StatusGlyph shape="ring" tone="error" class="self-center [--status-glyph-size:6px]" />{/if}
 					<span class="min-w-0 flex-1 truncate text-[13px] leading-5 {unread ? 'font-medium text-text-primary' : 'text-text-secondary'}">{copy.title}</span>
 					<span class="shrink-0 text-[11px] leading-5 text-text-tertiary tabular-nums">{formatTimeAgo(Date.parse(item.updatedAt), now, locale)}</span>
 				</span>
