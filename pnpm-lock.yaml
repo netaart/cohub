@@ -480,27 +480,6 @@ importers:
         specifier: 'catalog:'
         version: 7.0.2
 
-  apps/app-runtime-edge:
-    devDependencies:
-      '@biomejs/biome':
-        specifier: 'catalog:'
-        version: 2.6.8
-      '@cloudflare/workers-types':
-        specifier: 5.20261120.1
-        version: 5.20261120.1
-      '@types/node':
-        specifier: 'catalog:'
-        version: 26.6.6
-      esbuild:
-        specifier: 0.28.2
-        version: 0.28.2
-      typescript:
-        specifier: 'catalog:'
-        version: 7.0.2
-      wrangler:
-        specifier: 'catalog:'
-        version: 4.165.0(@cloudflare/workers-types@5.20261120.1)(@types/node@26.6.6)
-
   apps/gateway:
     dependencies:
       '@cohub/identity':
@@ -2342,12 +2321,6 @@ packages:
 
   '@codemirror/view@6.43.15':
     resolution: {integrity: sha512-HHsfpqFeHyXLs983pSRe38Xajs0vFWZQ2BuX0m7Ki8w3jZ5iD8cuR3lBz2/5/X53Dhf32SBHKh6rtSTB6tKeGw==}
-
-  '@cohub/infra@file:packages/infra':
-    resolution: {directory: packages/infra, type: directory}
-
-  '@cohub/protocol@file:packages/protocol':
-    resolution: {directory: packages/protocol, type: directory}
 
   '@cspotcode/source-map-support@0.8.1':
     resolution: {integrity: sha512-IchNf6dN4tHoMFIn/7OE8LWZ19Y6q/67Bmf6vnGREv8RSbBVb9LPJxEcnwrcwX6ixSvaiGoomAUvu4YSxXrVgw==}
@@ -5826,10 +5799,6 @@ packages:
     resolution: {integrity: sha512-d7kfFfS/tR4Aca+SBvRaQ+MXKNv7d2JiRe5TxaRcFT/kYMh4GGPnW9aKksTIEvyEbA7d/7HYWE4YPDEHxzJj/g==}
     engines: {node: '>=20.0.0'}
 
-  nodemailer@7.0.13:
-    resolution: {integrity: sha512-PNDFSJdP+KFgdsG3ZzMXCgquO7I6McjY2vlqILjtJd0hy8wEvtugS9xKRF2NWlPNGxvLCXlTNIae4serI7dinw==}
-    engines: {node: '>=6.0.0'}
-
   oauth4webapi@3.8.8:
     resolution: {integrity: sha512-8N28E+a/oxfXWBgOMt+ZP/JUf/XR+IFbvkAEPP3gznXOMv9BpAAwiIj0TFNz3tGTPc0ZQ8zmWBNgN1nAys0gng==}
 
@@ -8122,39 +8091,6 @@ snapshots:
       crelt: 1.0.7
       style-mod: 4.1.5
       w3c-keyname: 2.2.8
-
-  '@cohub/infra@file:packages/infra(drizzle-orm@0.45.4(@cloudflare/workers-types@5.20261120.1)(@electric-sql/pglite@0.5.17)(@opentelemetry/api@1.9.1)(kysely@0.28.20)(postgres@4.1.1))(supports-color@10.2.2)':
-    dependencies:
-      '@cohub/protocol': file:packages/protocol
-      '@kubiks/otel-drizzle': 2.1.0(@opentelemetry/api@1.9.1)(drizzle-orm@0.45.4(@cloudflare/workers-types@5.20261120.1)(@electric-sql/pglite@0.5.17)(@opentelemetry/api@1.9.1)(kysely@0.28.20)(postgres@4.1.1))
-      '@neta-art/generation': 0.2.17
-      '@opentelemetry/api': 1.9.1
-      '@opentelemetry/exporter-trace-otlp-proto': 0.223.2(@opentelemetry/api@1.9.1)
-      '@opentelemetry/instrumentation': 0.223.2(@opentelemetry/api@1.9.1)(supports-color@10.2.2)
-      '@opentelemetry/instrumentation-http': 0.223.2(@opentelemetry/api@1.9.1)(supports-color@10.2.2)
-      '@opentelemetry/instrumentation-ioredis': 0.71.0(@opentelemetry/api@1.9.1)(supports-color@10.2.2)
-      '@opentelemetry/instrumentation-undici': 0.33.0(@opentelemetry/api@1.9.1)(supports-color@10.2.2)
-      '@opentelemetry/resources': 2.12.1(@opentelemetry/api@1.9.1)
-      '@opentelemetry/sdk-trace-base': 2.12.1(@opentelemetry/api@1.9.1)
-      '@opentelemetry/sdk-trace-node': 2.12.1(@opentelemetry/api@1.9.1)
-      '@opentelemetry/semantic-conventions': 1.45.0
-      bullmq: 6.7.8(bullmq-otel@2.0.1)(ioredis@6.0.0(supports-color@10.2.2))
-      bullmq-otel: 2.0.1(bullmq@6.7.8)
-      ioredis: 6.0.0(supports-color@10.2.2)
-      nodemailer: 7.0.13
-      web-push: 3.6.7(supports-color@10.2.2)
-      yaml: 2.9.1
-    transitivePeerDependencies:
-      - drizzle-orm
-      - pg
-      - redis
-      - supports-color
-
-  '@cohub/protocol@file:packages/protocol':
-    dependencies:
-      '@neta-art/generation': 0.2.17
-      es-module-lexer: 3.0.5
-      zod: 4.6.7
 
   '@cspotcode/source-map-support@0.8.1':
     dependencies:
@@ -11176,8 +11112,6 @@ snapshots:
   node-releases@2.0.65: {}
 
   nodemailer@10.6.1: {}
-
-  nodemailer@7.0.13: {}
 
   oauth4webapi@3.8.8: {}
 
