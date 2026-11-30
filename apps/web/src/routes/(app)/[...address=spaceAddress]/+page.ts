@@ -8,12 +8,11 @@ import type { PageLoad } from "./$types";
  * `/spaces/:id/...`, so this load only runs when that resolution failed.
  */
 export const load: PageLoad = async ({ params, url }) => {
-	const space = await sdk.spaces
-		.getBySlug(params.username, params.spaceSlug)
-		.catch((err) => {
-			if (err instanceof HttpError) error(err.status, err.message);
-			throw err;
-		});
-	const rest = params.rest ? `/${params.rest}` : "";
-	redirect(307, `/spaces/${space.id}${rest}${url.search}${url.hash}`);
+	const [username = "", spaceSlug = "", ...rest] = params.address.split("/");
+	const space = await sdk.spaces.getBySlug(username, spaceSlug).catch((err) => {
+		if (err instanceof HttpError) error(err.status, err.message);
+		throw err;
+	});
+	const tail = rest.length ? `/${rest.join("/")}` : "";
+	redirect(307, `/spaces/${space.id}${tail}${url.search}${url.hash}`);
 };
