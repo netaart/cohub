@@ -19,7 +19,7 @@ public static partial class HostProtocol
     public const string AuthCallbackPath = "/mobile/auth/callback";
     public static readonly string[] OneShotPaths = ["/callback", "/app-auth", "/mobile"];
     public static readonly string[] LandingPaths = ["/", "/zh"];
-    public static readonly string[] BrowserOnlyPaths = ["/callback", "/app-auth", "/mobile/", "/*/*/w/"];
+    public static readonly string[] BrowserOnlyPaths = ["/callback", "/app-auth", "/mobile/"];
     public static readonly string[] ExternalSchemes = ["https", "http", "mailto", "tel", "sms"];
 
     public static class Capabilities
@@ -60,6 +60,7 @@ public static partial class HostProtocol
         public const string FilesStream = "files.stream";
         public const string ShareFileUrl = "share.fileUrl";
         public const string NotificationsPush = "notifications.push";
+        public const string NavigationOpen = "navigation.open";
     }
 
     public static class Methods
@@ -101,6 +102,7 @@ public static partial class HostProtocol
         public const string FilesWriteCancel = "files.write.cancel";
         public const string AppSetLocale = "app.setLocale";
         public const string NavigationInterceptBack = "navigation.interceptBack";
+        public const string NavigationInterceptOpen = "navigation.interceptOpen";
         public const string ShortcutsPush = "shortcuts.push";
         public const string TabsUpdate = "tabs.update";
         public const string DisplayStatus = "display.status";
@@ -120,6 +122,7 @@ public static partial class HostProtocol
         public const string AuthSignedOut = "auth.signedOut";
         public const string AuthFlow = "auth.flow";
         public const string NavigationBack = "navigation.back";
+        public const string NavigationOpen = "navigation.open";
         public const string AppForeground = "app.foreground";
         public const string AppBackground = "app.background";
         public const string RuntimeChanged = "runtime.changed";

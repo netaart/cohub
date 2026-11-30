@@ -7,7 +7,7 @@ enum HostBridge {
     typealias C = HostProtocol.Capability
 
     static let capabilities = [
-        C.authToken, C.authSignIn, C.authSession, C.authProvider, C.launch, C.appearance, C.navigation, C.share, C.shareIncoming,
+        C.authToken, C.authSignIn, C.authSession, C.authProvider, C.launch, C.appearance, C.navigation, C.navigationOpen, C.share, C.shareIncoming,
         C.shareFileUrl, C.files, C.filesBlobUrl, C.haptics, C.shortcuts, C.mediaCapture, C.permissions, C.appAbout, C.appLocale,
     ]
 
@@ -45,6 +45,10 @@ enum HostBridge {
             M.navigationOpenPath: { [weak surface] params in
                 guard let path = params["path"]?.string, WebOrigin.isInAppPath(path) else { throw BridgeFailure.failed("navigation.openPath requires an in-app path") }
                 surface?.load(path)
+                return true
+            },
+            M.navigationInterceptOpen: { [weak surface] _ in
+                surface?.pageOpensLinks = true
                 return true
             },
             M.shareText: { [weak surface] params in

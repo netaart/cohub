@@ -42,7 +42,7 @@ final class Shell {
 
     func open(_ path: String) {
         guard WebOrigin.isInAppPath(path) else { return }
-        if let surface { surface.load(path) } else { pendingPath = path }
+        if let surface { surface.open(path) } else { pendingPath = path }
     }
 
     func takeStartPath() -> String {

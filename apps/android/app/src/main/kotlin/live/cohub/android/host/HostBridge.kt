@@ -284,6 +284,11 @@ class HostBridge(
             JsonPrimitive(true)
         }
 
+        HostProtocol.Methods.NAVIGATION_INTERCEPT_OPEN -> {
+            actions.interceptOpen()
+            JsonPrimitive(true)
+        }
+
         HostProtocol.Methods.SHORTCUTS_PUSH -> {
             val id = params.string("id")?.takeIf { it.length <= 128 }
                 ?: throw IllegalArgumentException("shortcuts.push requires an id")
@@ -484,6 +489,7 @@ class HostBridge(
             HostProtocol.Methods.APP_ABOUT,
             HostProtocol.Methods.HAPTICS_PERFORM,
             HostProtocol.Methods.NAVIGATION_INTERCEPT_BACK,
+            HostProtocol.Methods.NAVIGATION_INTERCEPT_OPEN,
             HostProtocol.Methods.SHORTCUTS_PUSH,
             HostProtocol.Methods.PERMISSIONS_STATUS,
             HostProtocol.Methods.PERMISSIONS_REQUEST,
@@ -521,6 +527,8 @@ interface HostActions {
     fun performHaptic(kind: HostValues.Haptic): Boolean
 
     fun interceptBack(enabled: Boolean)
+
+    fun interceptOpen()
 
     fun pushShortcut(id: String, label: String, path: String)
 

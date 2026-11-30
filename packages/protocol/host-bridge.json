@@ -37,7 +37,8 @@
     "files.blobUrl",
     "files.stream",
     "share.fileUrl",
-    "notifications.push"
+    "notifications.push",
+    "navigation.open"
   ],
   "methods": [
     "host.describe",
@@ -77,6 +78,7 @@
     "files.write.cancel",
     "app.setLocale",
     "navigation.interceptBack",
+    "navigation.interceptOpen",
     "shortcuts.push",
     "tabs.update",
     "display.status",
@@ -94,6 +96,7 @@
     "auth.signedOut",
     "auth.flow",
     "navigation.back",
+    "navigation.open",
     "app.foreground",
     "app.background",
     "runtime.changed",

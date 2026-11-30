@@ -26,6 +26,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     private var retryPath: String
     private var network: NWPathMonitor?
     private var networkReported = false
+    var pageOpensLinks = false
 
     init(shell: Shell, path: String, dark: Bool) {
         self.shell = shell
@@ -100,9 +101,15 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         guard let url = shell.config.origin.url(for: path) else { return }
         dialogs.cancel()
         needsReload = false
+        pageOpensLinks = false
         if cover.failure != nil { holdCover() }
         retryPath = path
         webView.load(URLRequest(url: url))
+    }
+
+    func open(_ path: String) {
+        guard pageOpensLinks, cover.failure == nil else { return load(path) }
+        emit(HostProtocol.Event.navigationOpen, ["path": .string(path)])
     }
 
     func appReady() {
@@ -287,6 +294,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         dialogs.cancel()
+        pageOpensLinks = false
         committed = true
         if revealDue, cover.failure == nil { lift() }
     }
@@ -302,6 +310,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         logger.warning("Web content process terminated")
         dialogs.cancel()
+        pageOpensLinks = false
         guard foreground else {
             needsReload = true
             return

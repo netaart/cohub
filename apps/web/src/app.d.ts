@@ -15,6 +15,7 @@ declare global {
 		interface PageState {
 			workspacePreview?: string | null;
 			commandPalette?: import("#lib/command-palette/open.ts").CommandPaletteHistoryEntry;
+			hostLink?: boolean;
 		}
 		// interface Platform {}
 	}

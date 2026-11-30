@@ -6,6 +6,7 @@ import {
 	type HostLocale,
 	type HostPlatform,
 	type HostShortcut,
+	hostNavigationOpenSchema,
 } from "@cohub/protocol/host-bridge";
 import {
 	createHostBridge,
@@ -15,6 +16,7 @@ import {
 	type HostBridgeResult,
 	type HostBridgeStatus,
 } from "@neta-art/cohub/host-bridge";
+import { goto } from "$app/navigation";
 
 /**
  * The native host, when this surface runs inside one. Everything native-specific
@@ -147,11 +149,29 @@ export function markHostReady() {
 	requestAnimationFrame(() =>
 		requestAnimationFrame(() => {
 			void readyHost().then(() => {
-				if (!supportsHostCapability("launch")) return;
-				callHost("app.ready").catch(() => {});
+				if (supportsHostCapability("launch"))
+					callHost("app.ready").catch(() => {});
+				takeHostLinks();
 			});
 		}),
 	);
+}
+
+/** Host links push onto the current page instead of reloading the document. */
+function takeHostLinks() {
+	if (!supportsHostCapability("navigation.open")) return;
+	onHostEvent((event) => {
+		if (event.name !== "navigation.open") return;
+		const link = hostNavigationOpenSchema.safeParse(event.payload);
+		if (!link.success) return;
+		const url = new URL(link.data.path, window.location.origin);
+		if (url.origin !== window.location.origin) return;
+		if (url.href === window.location.href) return;
+		goto(url, { state: { hostLink: true } }).catch(() =>
+			window.location.assign(url),
+		);
+	});
+	callHost("navigation.interceptOpen").catch(() => {});
 }
 
 let lastShortcut: string | null = null;

@@ -20,6 +20,7 @@ object HostCapabilities {
         C.LAUNCH,
         C.HAPTICS,
         C.NAVIGATION_BACK,
+        C.NAVIGATION_OPEN,
         C.SHORTCUTS,
         C.MEDIA_CAPTURE,
         C.PERMISSIONS,

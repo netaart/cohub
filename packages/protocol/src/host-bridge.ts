@@ -54,6 +54,7 @@ export const HOST_BRIDGE_CAPABILITIES = [
   "files.stream",
   "share.fileUrl",
   "notifications.push",
+  "navigation.open",
 ] as const;
 export type HostBridgeCapability = (typeof HOST_BRIDGE_CAPABILITIES)[number];
 export const hostBridgeCapabilitySchema = z.enum(HOST_BRIDGE_CAPABILITIES);
@@ -312,6 +313,9 @@ export const HOST_AUTH_FLOW_OUTCOMES = ["signedIn", "canceled", "failed"] as con
 export const hostAuthFlowSchema = z.object({ outcome: z.enum(HOST_AUTH_FLOW_OUTCOMES) });
 export type HostAuthFlow = z.infer<typeof hostAuthFlowSchema>;
 
+export const hostNavigationOpenSchema = z.object({ path: z.string().startsWith("/") });
+export type HostNavigationOpen = z.infer<typeof hostNavigationOpenSchema>;
+
 export const hostAuthChangedSchema = z.object({
   authenticated: z.boolean(),
   redirectPath: inAppPath.optional(),
@@ -427,6 +431,7 @@ export const HOST_BRIDGE_METHODS = {
   "files.write.cancel": { params: z.object({ id: identifier }), result: z.boolean() },
   "app.setLocale": { params: z.object({ locale: z.enum(HOST_LOCALES).nullable() }), result: z.boolean() },
   "navigation.interceptBack": { params: z.object({ enabled: z.boolean() }), result: z.boolean() },
+  "navigation.interceptOpen": { params: none, result: z.boolean() },
   "shortcuts.push": { params: hostShortcutSchema, result: z.boolean() },
   "tabs.update": { params: hostTabStateSchema, result: z.boolean() },
   "display.status": { params: none, result: deviceDisplayStatusSchema },
@@ -448,7 +453,7 @@ export const HOST_BRIDGE_METHODS = {
 } as const;
 export type HostBridgeMethod = keyof typeof HOST_BRIDGE_METHODS;
 
-export const HOST_BRIDGE_EVENTS = ["auth.changed", "auth.signedOut", HOST_AUTH_FLOW_EVENT, "navigation.back", "app.foreground", "app.background", "runtime.changed", "display.changed", "display.open", HOST_FILE_PROGRESS_EVENT] as const;
+export const HOST_BRIDGE_EVENTS = ["auth.changed", "auth.signedOut", HOST_AUTH_FLOW_EVENT, "navigation.back", "navigation.open", "app.foreground", "app.background", "runtime.changed", "display.changed", "display.open", HOST_FILE_PROGRESS_EVENT] as const;
 export type HostBridgeEventName = (typeof HOST_BRIDGE_EVENTS)[number];
 
 export const HOST_BRIDGE_ERROR = {

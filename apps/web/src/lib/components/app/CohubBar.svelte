@@ -1,6 +1,6 @@
 <script lang="ts">
 import type { AppRecord, SpacePublicProfile } from "@neta-art/cohub";
-import { Eye, HandCoins } from "lucide-svelte";
+import { ChevronLeft, Eye, HandCoins } from "lucide-svelte";
 import { onMount, type Snippet } from "svelte";
 import { appDisplayTitle } from "#lib/app-page-meta.ts";
 import AppLikeButton from "#lib/components/app/AppLikeButton.svelte";
@@ -111,6 +111,17 @@ const totalViewsTitle = $derived(
 	class="relative z-40 flex min-h-12 shrink-0 items-center gap-3 border-b border-border-subtle bg-bg-primary px-3 text-[11px] text-text-tertiary sm:px-4"
 >
 	<div class="flex min-w-0 flex-1 items-center gap-2.5 overflow-hidden">
+		{#if page.state.hostLink}
+			<button
+				type="button"
+				class="-mr-1 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary"
+				aria-label={m.nav_back({}, { locale })}
+				title={m.nav_back({}, { locale })}
+				onclick={() => history.back()}
+			>
+				<ChevronLeft class="h-4 w-4" aria-hidden="true" />
+			</button>
+		{/if}
 		<a
 			href={homeHref}
 			class="flex shrink-0 items-center gap-1.5 transition-opacity hover:opacity-80"

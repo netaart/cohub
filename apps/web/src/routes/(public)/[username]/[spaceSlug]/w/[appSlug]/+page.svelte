@@ -424,7 +424,7 @@ $effect(() => {
 			const url = new URL(window.location.href);
 			if (resolvedVersionParam === null) url.searchParams.delete("cohub_v");
 			else url.searchParams.set("cohub_v", String(resolvedVersionParam));
-			void goto(url, { shallow: true, replace: true });
+			void goto(url, { shallow: true, replace: true, state: page.state });
 		})
 		.finally(() => {
 			if (!controller.signal.aborted) switching = false;
@@ -441,7 +441,7 @@ function handleSelectVersion(version: number | null) {
 	const url = new URL(window.location.href);
 	if (version === null) url.searchParams.delete("cohub_v");
 	else url.searchParams.set("cohub_v", String(version));
-	void goto(url, { shallow: true, replace: true });
+	void goto(url, { shallow: true, replace: true, state: page.state });
 }
 </script>
 

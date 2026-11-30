@@ -43,7 +43,7 @@
     "authCallback": "/mobile/auth/callback",
     "oneShot": ["/callback", "/app-auth", "/mobile"],
     "landing": ["/", "/zh"],
-    "browserOnly": ["/callback", "/app-auth", "/mobile/", "/*/*/w/"]
+    "browserOnly": ["/callback", "/app-auth", "/mobile/"]
   },
   "externalSchemes": ["https", "http", "mailto", "tel", "sms"]
 }

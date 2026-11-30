@@ -138,6 +138,7 @@ class MainActivity :
     private var surface: WebSurface? = null
     private var startPath = "/"
     private var surfaceLost = false
+    private var pageOpensLinks = false
 
     private var reportedDrawn = false
     private var committed = false
@@ -168,6 +169,7 @@ class MainActivity :
 
         override fun onPageStarted() {
             layerBack.isEnabled = false
+            pageOpensLinks = false
             app.display?.page?.value = null
             pageDialogs.dismiss()
             bridge.onNewDocument()
@@ -379,6 +381,7 @@ class MainActivity :
         dead.destroy()
         historyBack.isEnabled = false
         layerBack.isEnabled = false
+        pageOpensLinks = false
         startPath = lastPage.read() ?: "/"
         if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             surfaceLost = true
@@ -394,7 +397,13 @@ class MainActivity :
     private fun navigate(path: String) {
         if (cover.failure != null) return start(path)
         retryPath = path
+        pageOpensLinks = false
         surface?.load(path) ?: run { startPath = path }
+    }
+
+    private fun open(path: String) {
+        if (!pageOpensLinks || cover.failure != null) return navigate(path)
+        bridge.emit(HostProtocol.Events.NAVIGATION_OPEN, buildJsonObject { put("path", path) })
     }
 
     override fun onStart() {
@@ -431,7 +440,7 @@ class MainActivity :
         super.onNewIntent(intent)
         if (receiveShare(intent)) return navigate(LauncherShortcuts.NEW_CHAT_PATH)
         val data = intent.data ?: return
-        if (isSignInRedirect(data)) handleSignInRedirect(data) else WebOrigin.pathOf(data)?.let(::navigate)
+        if (isSignInRedirect(data)) handleSignInRedirect(data) else WebOrigin.pathOf(data)?.let(::open)
     }
 
     private fun receiveShare(intent: Intent?): Boolean {
@@ -620,6 +629,10 @@ class MainActivity :
 
     override fun interceptBack(enabled: Boolean) {
         layerBack.isEnabled = enabled
+    }
+
+    override fun interceptOpen() {
+        pageOpensLinks = true
     }
 
     override fun pushShortcut(id: String, label: String, path: String) {

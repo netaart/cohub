@@ -87,6 +87,7 @@ immediately, so a browser pays nothing; with a silent host it gives up after
 | `files.write.begin` / `commit` / `cancel` | `files.stream` | Saves a Blob sent as binary frames; see [Files](#files) |
 | `app.setLocale` | `app.locale` | The language of the host's own copy (`en`, `zh-CN`, or `null` for the system), kept for the next launch |
 | `navigation.interceptBack` | `navigation.back` | While enabled, system back emits `navigation.back` |
+| `navigation.interceptOpen` | `navigation.open` | For the rest of the document, links the host receives arrive as `navigation.open` instead of a reload; see [Links](#links) |
 | `shortcuts.push` | `shortcuts` | Launcher shortcut to an in-app path, ranked by recency |
 | `tabs.update` | `tabs` | Desktop: what only the page knows about its tab. `dirty` asks before the tab closes, `attention` marks it while out of sight, `captureKeys` hands the shell's tab keys to the page while it forwards keys to a remote screen. A new document starts clean |
 | `display.status` | `display` | The Space this screen is shared with, and whether control is on |
@@ -196,6 +197,18 @@ the host to intercept, and each back gesture closes the topmost layer. A new
 document resets interception, so a page that crashed or reloaded mid-dialog
 can never trap back. iOS has no system back and leaves `navigation.back` out; its
 edge swipe stays with the page, whose drawer uses it.
+
+## Links
+
+A link the host receives (an App Link or Universal Link, a notification, a launcher shortcut)
+must not discard what the person was doing. Once its first screen is up, the page sends
+`navigation.interceptOpen`; from then until the document ends, iOS and Android hand each
+link over as `navigation.open { path }`, and the page pushes it as an in-app navigation, so
+back (system back, or the App bar's back on iOS) returns to the page before without a reload;
+what that page keeps is what it keeps across any in-app navigation. Before that, while the
+host itself loads a page, or on a failed or crashed page, the host loads the link itself. Desktop shells
+open links in a tab and leave the capability out. `paths.browserOnly` in `native-apps.json`
+is the only set the system never routes to the app.
 
 ## Files
 

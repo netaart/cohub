@@ -17,7 +17,7 @@ public enum HostProtocol {
     public static let authCallbackPath = "/mobile/auth/callback"
     public static let oneShotPaths = ["/callback", "/app-auth", "/mobile"]
     public static let landingPaths = ["/", "/zh"]
-    public static let browserOnlyPaths = ["/callback", "/app-auth", "/mobile/", "/*/*/w/"]
+    public static let browserOnlyPaths = ["/callback", "/app-auth", "/mobile/"]
     public static let externalSchemes = ["https", "http", "mailto", "tel", "sms"]
 
     public enum Capability {
@@ -57,6 +57,7 @@ public enum HostProtocol {
         public static let filesStream = "files.stream"
         public static let shareFileUrl = "share.fileUrl"
         public static let notificationsPush = "notifications.push"
+        public static let navigationOpen = "navigation.open"
     }
 
     public enum Method {
@@ -97,6 +98,7 @@ public enum HostProtocol {
         public static let filesWriteCancel = "files.write.cancel"
         public static let appSetLocale = "app.setLocale"
         public static let navigationInterceptBack = "navigation.interceptBack"
+        public static let navigationInterceptOpen = "navigation.interceptOpen"
         public static let shortcutsPush = "shortcuts.push"
         public static let tabsUpdate = "tabs.update"
         public static let displayStatus = "display.status"
@@ -115,6 +117,7 @@ public enum HostProtocol {
         public static let authSignedOut = "auth.signedOut"
         public static let authFlow = "auth.flow"
         public static let navigationBack = "navigation.back"
+        public static let navigationOpen = "navigation.open"
         public static let appForeground = "app.foreground"
         public static let appBackground = "app.background"
         public static let runtimeChanged = "runtime.changed"

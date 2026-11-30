@@ -19,7 +19,7 @@ object HostProtocol {
     const val AUTH_CALLBACK_PATH = "/mobile/auth/callback"
     val ONE_SHOT_PATHS = listOf("/callback", "/app-auth", "/mobile")
     val LANDING_PATHS = listOf("/", "/zh")
-    val BROWSER_ONLY_PATHS = listOf("/callback", "/app-auth", "/mobile/", "/*/*/w/")
+    val BROWSER_ONLY_PATHS = listOf("/callback", "/app-auth", "/mobile/")
     val EXTERNAL_SCHEMES = listOf("https", "http", "mailto", "tel", "sms")
 
     object Capabilities {
@@ -59,6 +59,7 @@ object HostProtocol {
         const val FILES_STREAM = "files.stream"
         const val SHARE_FILE_URL = "share.fileUrl"
         const val NOTIFICATIONS_PUSH = "notifications.push"
+        const val NAVIGATION_OPEN = "navigation.open"
     }
 
     object Methods {
@@ -99,6 +100,7 @@ object HostProtocol {
         const val FILES_WRITE_CANCEL = "files.write.cancel"
         const val APP_SET_LOCALE = "app.setLocale"
         const val NAVIGATION_INTERCEPT_BACK = "navigation.interceptBack"
+        const val NAVIGATION_INTERCEPT_OPEN = "navigation.interceptOpen"
         const val SHORTCUTS_PUSH = "shortcuts.push"
         const val TABS_UPDATE = "tabs.update"
         const val DISPLAY_STATUS = "display.status"
@@ -117,6 +119,7 @@ object HostProtocol {
         const val AUTH_SIGNED_OUT = "auth.signedOut"
         const val AUTH_FLOW = "auth.flow"
         const val NAVIGATION_BACK = "navigation.back"
+        const val NAVIGATION_OPEN = "navigation.open"
         const val APP_FOREGROUND = "app.foreground"
         const val APP_BACKGROUND = "app.background"
         const val RUNTIME_CHANGED = "runtime.changed"
