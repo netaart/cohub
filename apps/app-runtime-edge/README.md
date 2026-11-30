@@ -7,8 +7,6 @@ Cloudflare Worker for the Cohub App runtime. It injects a small classic deferred
 | Dev | `cohub-app-runtime-dev` | `https://works.cohub.live/dev/w/*` | `https://works.cohub.live/__cohub_dev/*` |
 | Production | `cohub-app-runtime` | `https://works.cohub.live/w/*` | `https://works.cohub.live/__cohub/*` |
 
-Every response carries `X-Robots-Tag: noindex, nofollow`, and Production also owns `https://works.cohub.live/robots.txt`, which disallows all crawling.
-
 The fixed entries are `/__cohub_dev/runtime.js` and `/__cohub/runtime.js`. The bootstrap initializes an empty `window.__cohub` when absent and prints one styled `cohub.runtime` banner per document. Embedded documents support the opt-in lifecycle and navigation channels below. The SDK authorization/context bridge remains separate.
 
 ## Embedded document lifecycle protocol

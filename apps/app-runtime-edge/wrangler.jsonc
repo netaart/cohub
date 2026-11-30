@@ -21,8 +21,7 @@
       "vars": { "COHUB_ENV": "prod" },
       "routes": [
         { "pattern": "https://works.cohub.live/__cohub/*", "zone_name": "cohub.live" },
-        { "pattern": "https://works.cohub.live/w/*", "zone_name": "cohub.live" },
-        { "pattern": "https://works.cohub.live/robots.txt", "zone_name": "cohub.live" }
+        { "pattern": "https://works.cohub.live/w/*", "zone_name": "cohub.live" }
       ]
     }
   }
