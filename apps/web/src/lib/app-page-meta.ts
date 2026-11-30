@@ -3,6 +3,7 @@ import { getAppFramePreconnectOrigin } from "#lib/app-url.ts";
 import {
 	canonicalUrl,
 	defaultOgImage,
+	PUBLIC_APP_PAGES_INDEXABLE,
 	plainText,
 	siteOrigin,
 	truncate,
@@ -317,7 +318,8 @@ export function buildAppPageMeta(
 	const indexable =
 		typeof options?.indexable === "boolean"
 			? options.indexable
-			: (app?.visibility ?? "public") === "public";
+			: PUBLIC_APP_PAGES_INDEXABLE &&
+				(app?.visibility ?? "public") === "public";
 	const robots = indexable ? "index,follow" : "noindex,nofollow";
 	const origin = siteOrigin(options?.origin);
 	const authorName =

@@ -2,6 +2,9 @@
 
 const DEFAULT_ORIGIN = "https://cohub.live";
 
+/** Public App pages stay out of search engines until this is turned back on. */
+export const PUBLIC_APP_PAGES_INDEXABLE = false;
+
 export function siteOrigin(originFromPage?: string | null): string {
 	const fromPage = (originFromPage ?? "").replace(/\/$/, "");
 	if (

@@ -46,7 +46,7 @@ export const handle: Handle = async ({ event, resolve }) => {
 		response.headers.set("cache-control", PUBLIC_NOT_FOUND_CACHE_CONTROL);
 	}
 
-	const robots = robotsTag(event.route.id);
+	const robots = robotsTag(event.url.pathname, event.route.id);
 	if (robots) response.headers.set("x-robots-tag", robots);
 
 	// The storefront sign-in confirmation must never be framed.
