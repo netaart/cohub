@@ -30,6 +30,7 @@ import {
 	PUBLIC_SITE_HOST_SUFFIXES,
 } from "#worker-entry-deps";
 import { withEdgeCache } from "./src/lib/server/edge-cache.ts";
+import { withDeploymentRobotsTag } from "./src/lib/server/robots.ts";
 import { serveStandaloneHostRequest } from "./src/lib/server/standalone-host-request.ts";
 
 const generatedAssetPaths = new Set(GENERATED_ASSET_PATHS);
@@ -59,4 +60,9 @@ const entry: typeof adapter = {
 	},
 };
 
-export default entry;
+export default {
+	async fetch(request, env, ctx) {
+		const response = await entry.fetch(request, env, ctx);
+		return withDeploymentRobotsTag(response, PUBLIC_COHUB_ENV);
+	},
+} satisfies typeof adapter;

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { robotsTag } from "../lib/server/robots.ts";
+import {
+	robotsTag,
+	robotsTxt,
+	withDeploymentRobotsTag,
+} from "../lib/server/robots.ts";
 import { params } from "../params.ts";
 
 const isSpaceAddress = (path: string) =>
@@ -30,4 +34,24 @@ test("app routes, internal paths and public App pages are noindex", () => {
 	assert.equal(robotsTag("/pricing", "/(public)/pricing"), null);
 	assert.equal(robotsTag("/sessions-fan", null), null);
 	assert.equal(robotsTag("/xxx", null), null);
+});
+
+test("only production lets crawlers in", () => {
+	assert.match(robotsTxt("prod"), /^Disallow: \/spaces\/$/m);
+	assert.match(
+		robotsTxt("prod"),
+		/^Sitemap: https:\/\/cohub\.live\/sitemap\.xml$/m,
+	);
+	assert.equal(robotsTxt("dev"), "User-agent: *\nDisallow: /\n");
+
+	const asset = () =>
+		new Response("x", { headers: { "x-robots-tag": "noindex" } });
+	assert.equal(
+		withDeploymentRobotsTag(asset(), "dev").headers.get("x-robots-tag"),
+		"noindex, nofollow",
+	);
+	assert.equal(
+		withDeploymentRobotsTag(asset(), "prod").headers.get("x-robots-tag"),
+		"noindex",
+	);
 });
