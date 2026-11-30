@@ -3234,7 +3234,7 @@ packages:
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
 
   '@neta-art/generation@0.2.17':
-    resolution: {integrity: sha512-42cxfDIlj3JVcGHbr1KtrnYXy6xUX62CruD7PNFxkBKP2xvWCdGjKUGqJ0i23A/zu/GaWHswkMGpfRyMhOSu+g==}
+    resolution: {integrity: sha512-kbGiOqixPaHIPaLX5q0JMeKdvYJ/v8bBejKnAK9bmDz3oTVAAdCii5RH+Ekq6XanA5bc7emoupWMhXlDLWBc+A==}
     engines: {node: '>=20.0.0'}
     hasBin: true
 
