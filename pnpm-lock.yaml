@@ -401,8 +401,8 @@ importers:
         specifier: ^2.0.2
         version: 2.0.2(bare-buffer@3.7.3)(supports-color@10.2.2)
       '@neta-art/generation':
-        specifier: 0.2.16
-        version: 0.2.16
+        specifier: 0.2.17
+        version: 0.2.17
       '@opentelemetry/api':
         specifier: ^1.9.1
         version: 1.9.1
@@ -806,8 +806,8 @@ importers:
         specifier: ^2.0.2
         version: 2.0.2(bare-buffer@3.7.3)(supports-color@10.2.2)
       '@neta-art/generation':
-        specifier: 0.2.16
-        version: 0.2.16
+        specifier: 0.2.17
+        version: 0.2.17
       '@opentelemetry/api':
         specifier: ^1.9.1
         version: 1.9.1
@@ -1220,8 +1220,8 @@ importers:
         specifier: ^2.1.0
         version: 2.1.0(@opentelemetry/api@1.9.1)(drizzle-orm@0.45.4(@cloudflare/workers-types@5.20261120.1)(@electric-sql/pglite@0.5.17)(@opentelemetry/api@1.9.1)(kysely@0.28.20)(postgres@4.1.1))
       '@neta-art/generation':
-        specifier: 0.2.16
-        version: 0.2.16
+        specifier: 0.2.17
+        version: 0.2.17
       '@opentelemetry/api':
         specifier: ^1.9.1
         version: 1.9.1
@@ -1316,8 +1316,8 @@ importers:
   packages/protocol:
     dependencies:
       '@neta-art/generation':
-        specifier: 0.2.16
-        version: 0.2.16
+        specifier: 0.2.17
+        version: 0.2.17
       es-module-lexer:
         specifier: 3.0.5
         version: 3.0.5
@@ -3233,8 +3233,8 @@ packages:
       '@emnapi/core': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
 
-  '@neta-art/generation@0.2.16':
-    resolution: {integrity: sha512-wgpFEPwu2tERH3V3lUtSHkjtlLnMW4zXEu05F64HQRl1MuRqUYnJe7oxWv0lNFcxaSwfyz2Nor4PIHmPGUZJ0A==}
+  '@neta-art/generation@0.2.17':
+    resolution: {integrity: sha512-kbGiOqixPaHIPaLX5q0JMeKdvYJ/v8bBejKnAK9bmDz3oTVAAdCii5RH+Ekq6XanA5bc7emoupWMhXlDLWBc+A==}
     engines: {node: '>=20.0.0'}
     hasBin: true
 
@@ -8127,7 +8127,7 @@ snapshots:
     dependencies:
       '@cohub/protocol': file:packages/protocol
       '@kubiks/otel-drizzle': 2.1.0(@opentelemetry/api@1.9.1)(drizzle-orm@0.45.4(@cloudflare/workers-types@5.20261120.1)(@electric-sql/pglite@0.5.17)(@opentelemetry/api@1.9.1)(kysely@0.28.20)(postgres@4.1.1))
-      '@neta-art/generation': 0.2.16
+      '@neta-art/generation': 0.2.17
       '@opentelemetry/api': 1.9.1
       '@opentelemetry/exporter-trace-otlp-proto': 0.223.2(@opentelemetry/api@1.9.1)
       '@opentelemetry/instrumentation': 0.223.2(@opentelemetry/api@1.9.1)(supports-color@10.2.2)
@@ -8152,7 +8152,7 @@ snapshots:
 
   '@cohub/protocol@file:packages/protocol':
     dependencies:
-      '@neta-art/generation': 0.2.16
+      '@neta-art/generation': 0.2.17
       es-module-lexer: 3.0.5
       zod: 4.6.7
 
@@ -8918,7 +8918,7 @@ snapshots:
       '@tybys/wasm-util': 0.10.5
     optional: true
 
-  '@neta-art/generation@0.2.16':
+  '@neta-art/generation@0.2.17':
     dependencies:
       '@openrouter/sdk': 1.4.25
       '@typesafe-ai/sdk': 0.6.0
