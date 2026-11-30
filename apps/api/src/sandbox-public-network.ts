@@ -32,10 +32,6 @@ type HttpRouteObject = {
       matches: Array<{
         path: { type: "PathPrefix"; value: "/" };
       }>;
-      filters: Array<{
-        type: "ResponseHeaderModifier";
-        responseHeaderModifier: { set: Array<{ name: string; value: string }> };
-      }>;
       backendRefs: Array<{ name: string; port: SandboxPublicPort }>;
     }>;
   };
@@ -153,13 +149,6 @@ const buildSandboxPublicRoute = (spaceId: string, port: SandboxPublicPort): Http
         path: {
           type: "PathPrefix",
           value: "/",
-        },
-      }],
-      // Sandbox ports serve work in progress, never pages for search engines.
-      filters: [{
-        type: "ResponseHeaderModifier",
-        responseHeaderModifier: {
-          set: [{ name: "X-Robots-Tag", value: "noindex, nofollow" }],
         },
       }],
       backendRefs: [{
