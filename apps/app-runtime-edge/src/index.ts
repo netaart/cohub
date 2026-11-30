@@ -150,10 +150,15 @@ function injectRuntime(upstream: Response, headers: Headers, config: RuntimeConf
     .transform(new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers }));
 }
 
-export default {
+const handler = {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.hostname !== HOST) return new Response("Not found", { status: 404 });
+    if (url.pathname === "/robots.txt") {
+      return new Response("User-agent: *\nDisallow: /\n", {
+        headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "public, max-age=3600" },
+      });
+    }
     if (env.COHUB_ENV !== "dev" && env.COHUB_ENV !== "prod") {
       return new Response("Runtime configuration unavailable", { status: 503, headers: { "Cache-Control": "no-store" } });
     }
@@ -196,5 +201,15 @@ export default {
       return new Response(null, { headers });
     }
     return injectRuntime(upstream, headers, config, url);
+  },
+} satisfies ExportedHandler<Env>;
+
+// Published Apps are user content served for embedding, not pages for search engines.
+export default {
+  async fetch(request, env) {
+    const upstream = await handler.fetch(request, env);
+    const response = new Response(upstream.body, upstream);
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+    return response;
   },
 } satisfies ExportedHandler<Env>;
