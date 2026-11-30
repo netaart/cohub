@@ -2,8 +2,11 @@ import { HttpError } from "@neta-art/cohub";
 import type { HandleClientError } from "@sveltejs/kit/hooks";
 import { shouldReloadForFailedDynamicImport } from "#lib/asset-import-recovery.ts";
 import { installCohubDebuggerConsoleExports } from "#lib/debugger.ts";
+import { loadGoogleTagWhenIdle } from "#lib/google-tag.ts";
+import { PUBLIC_COHUB_ENV } from "$app/env/public";
 
 installCohubDebuggerConsoleExports();
+if (PUBLIC_COHUB_ENV === "prod") loadGoogleTagWhenIdle(window);
 
 // SvelteKit replaces unknown thrown errors with a generic "Internal Error";
 // keep the real SDK HttpError message so error boundaries can classify it.

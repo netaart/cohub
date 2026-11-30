@@ -4,6 +4,7 @@ import {
 	isPublicSharePath,
 	PUBLIC_NOT_FOUND_CACHE_CONTROL,
 } from "#lib/server/public-cache.ts";
+import { robotsTag } from "#lib/server/robots.ts";
 
 function resolveHtmlLang(pathname: string, html: string): string {
 	const urlLocale = resolvePublicLocale(pathname);
@@ -44,6 +45,9 @@ export const handle: Handle = async ({ event, resolve }) => {
 	) {
 		response.headers.set("cache-control", PUBLIC_NOT_FOUND_CACHE_CONTROL);
 	}
+
+	const robots = robotsTag(event.url.pathname, event.route.id);
+	if (robots) response.headers.set("x-robots-tag", robots);
 
 	// The storefront sign-in confirmation must never be framed.
 	if (event.route.id === "/(public)/app-auth")

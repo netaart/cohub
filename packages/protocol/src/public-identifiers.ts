@@ -17,6 +17,7 @@ const SPACE_SLUG_PATTERN = /^[a-z0-9](?:[a-z0-9_-]{0,78}[a-z0-9])?$/;
  * identities. Existing stored values remain readable through parse helpers.
  */
 export const RESERVED_PLATFORM_PATH_SEGMENTS = Object.freeze([
+  "about",
   "admin",
   "api",
   "assets",
@@ -26,6 +27,7 @@ export const RESERVED_PLATFORM_PATH_SEGMENTS = Object.freeze([
   "compare",
   "dev",
   "docs",
+  "en",
   "explore",
   "features",
   "guides",
