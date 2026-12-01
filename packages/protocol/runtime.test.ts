@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { nativeRuntimeEventSchema, runtimeApprovalDecisionSchema } from "./src/runtime/native.js";
-import { fileWatcherStatusSchema, resolveRuntimeServiceTier, resolveRuntimeThinkingLevel, runtimeCapabilitiesSchema, runtimeClientFrameSchema, runtimeCommandSchema, runtimeReadySchema, parseRuntimeRegistration, contextToPiMessages, RUNTIME_MAX_BATCH_MESSAGES } from "./src/runtime/index.js";
+import { fileWatcherStatusSchema, resolveRuntimeServiceTier, resolveRuntimeThinkingLevel, runtimeCapabilitiesSchema, runtimeClientFrameSchema, runtimeCommandSchema, runtimeReadySchema, parseRuntimeRegistration, contextToPiMessages, selectRuntimeContextMessages, RUNTIME_MAX_BATCH_MESSAGES } from "./src/runtime/index.js";
 import { getSessionStreamSnapshotKey, SESSION_STREAM_SNAPSHOT_CLEAR_TURN_LUA } from "./src/realtime/index.js";
 
 test("file watcher telemetry validates codes and drops local details", () => {
@@ -114,6 +114,22 @@ test("Context projection skips compaction rows, pending generation placeholders 
   assert.equal(texts.some((text) => text.includes("placeholder")), false);
   assert.equal(texts.some((text) => text.includes("finished")), true);
   assert.equal(pi.every((message) => message.timestamp === 0), true);
+});
+
+test("Context selection keeps the retained tail of a compaction recorded in its triggering Turn", () => {
+  const text = (id: string, turnId: string) => ({ id, turnId, role: "user" as const, content: [{ type: "text" as const, text: id }] });
+  const compaction = (id: string, turnId: string, compactedAt: string, beforeMessageId?: string) => ({
+    id, turnId, role: "system" as const, content: [{ type: "system_note" as const, note_type: "compacted" as const, text: id }],
+    meta: { compaction: { compactedAt, ...(beforeMessageId ? { placement: { beforeSessionEntryId: "entry", beforeMessageId } } : {}) } },
+  });
+  const ids = (messages: Array<{ id: string }>) => messages.map((message) => message.id);
+  const triggered = [text("old", "t1"), text("kept", "t1"), text("later", "t2"), text("hi", "t3"), compaction("summary", "t3", "2026-01-02T00:00:00Z", "kept")];
+  assert.deepEqual(ids(selectRuntimeContextMessages(triggered)), ["summary", "kept", "later", "hi"]);
+  const legacy = [text("old", "t1"), compaction("summary", "c", "2026-01-02T00:00:00Z", "kept"), text("kept", "t2"), text("hi", "t3")];
+  assert.deepEqual(ids(selectRuntimeContextMessages(legacy)), ["summary", "kept", "hi"]);
+  const unanchored = [text("old", "t1"), compaction("summary", "c", "2026-01-02T00:00:00Z"), text("kept", "t2")];
+  assert.deepEqual(ids(selectRuntimeContextMessages(unanchored)), ["summary", "kept"]);
+  assert.deepEqual(ids(selectRuntimeContextMessages(selectRuntimeContextMessages(triggered))), ids(selectRuntimeContextMessages(triggered)));
 });
 
 test("Runtime capabilities drop thinking levels this build does not know", () => {

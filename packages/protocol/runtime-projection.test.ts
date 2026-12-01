@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ContentBlock } from "./src/core/content.js";
-import { projectNativeMessageMeta, projectNativeSession, serializeProjection, type CanonicalProjectionMessage, type CanonicalProjectionTurn } from "./src/runtime/projection.js";
+import { projectNativeMessageMeta, projectNativeSession, serializeProjection, trimProjectionTurnsToCompaction, type CanonicalProjectionMessage, type CanonicalProjectionTurn } from "./src/runtime/projection.js";
 
 const sessionId = "session";
 const iso = "2026-09-19T00:00:00.000Z";
@@ -86,6 +86,15 @@ test("Pi compaction drops pre-boundary history and points to the first retained 
   const compaction = result.records.find((entry) => entry.record.type === "compaction")?.record;
   const messages = result.records.filter((entry) => entry.record.type === "message");
   assert.equal(compaction?.firstKeptEntryId, messages[0]?.record.id);
+});
+
+test("projection trims to the retained anchor of a compaction recorded in its triggering Turn", () => {
+  const user = (id: string) => message(id, "user", [{ type: "text", text: id }]);
+  const summary = message("summary", "system", [{ type: "system_note", note_type: "compacted", text: "summary" }], {
+    compaction: { compactedAt: iso, placement: { beforeSessionEntryId: "entry", beforeMessageId: "kept" } },
+  });
+  const trimmed = trimProjectionTurnsToCompaction([turn([user("old"), user("kept")], 1), turn([user("later")], 2), turn([user("hi"), summary], 3)]);
+  assert.deepEqual(trimmed.map((entry) => [entry.sequence, entry.messages.map((item) => item.id)]), [[1, ["summary", "kept"]], [2, ["later"]], [3, ["hi"]]]);
 });
 
 test("projection metadata is allowlisted", () => {

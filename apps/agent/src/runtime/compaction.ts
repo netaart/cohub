@@ -5,9 +5,6 @@ import type { SessionHandle } from "../session-handle.js";
 import { persistCompactionEvent } from "../persistence.js";
 import { refreshSessionHandleFileSignature } from "../session-handle.js";
 import { getAgentTracer } from "@cohub/infra/tracing/agent";
-import { db } from "../db.js";
-import { sessionTurns } from "@cohub/db";
-import { and, eq, sql } from "drizzle-orm";
 import { getCurrentToolExecutionContext } from "../tool-context.js";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Api, Model, Models } from "@earendil-works/pi-ai";
@@ -21,7 +18,6 @@ import { getContextTokenBudget, getTokenRatio } from "./token-calibration.js";
 import {
   findFirstKeptEntryId,
   getCompactionSummaryMessageCount,
-  resolveCompactionScope,
   validateCompactionEffect,
 } from "./compaction-plan.js";
 
@@ -33,7 +29,6 @@ export type CompactionOutcome =
       estimatedTokensAfter: number;
       firstKeptEntryId: string;
       archivePath: string | undefined;
-      compactSequence: number | null;
       usage: Usage | undefined;
       durationMs: number;
       attemptCount: number;
@@ -103,7 +98,7 @@ async function restorePreCompactionState(handle: SessionHandle, archivePath: str
  *   1. LLM summarization — if fails, nothing is touched
  *   2. Session file: append compaction entry, archive old file, rewrite trimmed
  *   3. Rebuild agent state from compacted context, measure tokensAfter
- *   4. DB persistence (compact turn + system message, re-sequence) with real tokensAfter + archivePath
+ *   4. DB persistence: one compacted message in the triggering Turn, anchored at the retained tail
  *
  * The caller is responsible for returning the rebuilt session context to the
  * current LLM request after compaction. This keeps the active request aligned
@@ -119,6 +114,9 @@ export async function maybeAutoCompact(
 
   const settings = resolveCompactionSettings(contextWindow);
   if (!settings.enabled) return { compacted: false, reason: "disabled" };
+
+  const triggerTurnId = handle.currentTurnId;
+  if (!triggerTurnId) return { compacted: false, reason: "no_active_turn" };
 
   const force = input.force === true;
   const requested = !force && input.requested === true;
@@ -257,19 +255,15 @@ export async function maybeAutoCompact(
         return { compacted: false, reason: invalidEffect };
       }
 
-      // ── 2. Resolve turn placement before mutating the session file ──
-      // Must run before archiveAndRewrite: for in-turn cuts the current turn's
-      // user message (the only branch entry carrying meta.turnId — assistant
-      // entries never do) sits before the cut and is removed by the rewrite.
-      // Resolving afterwards leaves no entry with a turnId to resolve from,
-      // silently degrading in-turn compactions to "between_turns" and
-      // appending the compact turn at the end of the timeline.
+      // ── 2. Resolve the retained tail's Turn before mutating the session file ──
+      // Must run before archiveAndRewrite: for in-turn cuts the Turn's user
+      // message (the only branch entry carrying meta.turnId — assistant entries
+      // never do) sits before the cut and is removed by the rewrite.
       const firstKeptTurnStartEntryId = handle.sessionManager.findTurnStartEntryId(firstKeptEntryId);
       const firstKeptTurnId =
         (firstKeptTurnStartEntryId
           ? handle.sessionManager.getEntryTurnId(firstKeptTurnStartEntryId)
           : null) ?? handle.sessionManager.getFirstKeptTurnId(firstKeptEntryId);
-      const { scope, ownerTurnId } = resolveCompactionScope(preparation, firstKeptTurnId);
 
       // ── 3. Session file: append compaction entry, archive, rewrite ──
       const compactionEntryId = handle.sessionManager.appendCompaction(
@@ -304,33 +298,14 @@ export async function maybeAutoCompact(
 
       span.setAttribute("agent.compaction.archive_path", archivePath);
 
-      // ── 5. Resolve DB sequence for the compact turn ──
-      let insertBeforeTurnSequence: number | null = null;
-      if (scope === "between_turns") {
-        if (firstKeptTurnId) {
-          const [turnRow] = await db.select({ sequence: sessionTurns.sequence })
-            .from(sessionTurns)
-            .where(and(eq(sessionTurns.id, firstKeptTurnId), eq(sessionTurns.sessionId, handle.sessionId)))
-            .limit(1);
-          insertBeforeTurnSequence = turnRow?.sequence ?? null;
-        }
-        if (insertBeforeTurnSequence == null) {
-          logger.warn(`[Compaction] could not resolve firstKeptTurnId sequence; appending compact turn at end`);
-          const [maxRow] = await db.select({ max: sql<number>`coalesce(max(${sessionTurns.sequence}), 0)::int` })
-            .from(sessionTurns).where(eq(sessionTurns.sessionId, handle.sessionId));
-          insertBeforeTurnSequence = (maxRow?.max ?? 0) + 1;
-        }
-      }
-
-      // ── 6. DB persistence ──
+      // ── 5. DB persistence ──
       const toolContext = getCurrentToolExecutionContext();
       const dbResult = await persistCompactionEvent({
         spaceId: handle.spaceId,
         sessionId: handle.sessionId,
         actorUserId: input.actorUserId,
         compactionId: compactionEntryId,
-        scope,
-        ownerTurnId,
+        triggerTurnId,
         firstKeptTurnId,
         llmRound: handle.currentLlmRound ?? toolContext?.llmRound ?? null,
         triggerReason: force ? "overflow_recovery" : requested ? "requested" : "threshold",
@@ -348,7 +323,6 @@ export async function maybeAutoCompact(
         usage: result.usage,
         durationMs: compactDurationMs,
         archivePath,
-        insertBeforeTurnSequence,
       });
 
       if (!dbResult) {
@@ -369,27 +343,8 @@ export async function maybeAutoCompact(
       archivePathForRecovery = undefined;
       compactionEntryAppended = false;
 
-      if (
-        dbResult.compactSequence != null &&
-        handle.currentTurnSeq != null &&
-        dbResult.compactSequence <= handle.currentTurnSeq
-      ) {
-        handle.currentTurnSeq += 1;
-        if (handle.activeAssistantContext?.turnSeq != null) {
-          handle.activeAssistantContext.turnSeq += 1;
-        }
-      }
-      if (
-        dbResult.compactSequence != null &&
-        toolContext?.sessionId === handle.sessionId &&
-        toolContext.turnSeq != null &&
-        dbResult.compactSequence <= toolContext.turnSeq
-      ) {
-        toolContext.turnSeq += 1;
-      }
-
       logger.info(
-        `[Compaction] done sessionId=${handle.sessionId} scope=${scope} tokensBefore=${result.tokensBefore} estimatedTokensAfter=${estimatedTokensAfter} archive=${archivePath}`,
+        `[Compaction] done sessionId=${handle.sessionId} turnId=${triggerTurnId} tokensBefore=${result.tokensBefore} estimatedTokensAfter=${estimatedTokensAfter} archive=${archivePath}`,
       );
 
       return {
@@ -399,7 +354,6 @@ export async function maybeAutoCompact(
         estimatedTokensAfter,
         firstKeptEntryId,
         archivePath,
-        compactSequence: dbResult.compactSequence,
         usage: result.usage,
         durationMs: compactDurationMs,
         attemptCount: compactAttempt.attemptCount,

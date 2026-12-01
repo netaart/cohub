@@ -1,6 +1,5 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Entry } from "./pi-compaction.js";
-import type { ContextCompactionScope } from "@cohub/protocol/model";
 
 type CompactionPreparationLike = {
   messagesToSummarize: readonly unknown[];
@@ -25,15 +24,6 @@ export function findFirstKeptEntryId(
   const first = retainedTail[0];
   if (!first) return undefined;
   return entries.find((entry) => entry.type === "message" && entry.message === first)?.id;
-}
-
-export function resolveCompactionScope(
-  preparation: Pick<CompactionPreparationLike, "isSplitTurn">,
-  firstKeptTurnId: string | null,
-): { scope: ContextCompactionScope; ownerTurnId: string | null } {
-  return preparation.isSplitTurn && firstKeptTurnId
-    ? { scope: "within_turn", ownerTurnId: firstKeptTurnId }
-    : { scope: "between_turns", ownerTurnId: null };
 }
 
 /**

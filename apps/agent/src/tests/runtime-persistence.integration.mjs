@@ -43,7 +43,7 @@ const db = new Proxy(database, { get(target, key) {
 } });
 mock.module("../db.js", { namedExports: { db } });
 mock.module("../env.js", { namedExports: { env: { ENV: "test", AGENT_STALE_ACTIVE_TURN_MS: 60_000 } } });
-mock.module("../logger.js", { namedExports: { logger: { warn() {}, error() {}, debug() {} } } });
+mock.module("../logger.js", { namedExports: { logger: { info() {}, warn() {}, error() {}, debug() {} } } });
 mock.module("../redis.js", { namedExports: {
   redis: { hget: async () => "gateway-node" }, publishRealtimeEnvelope: async (event) => { publications.push(event); }, clearPersistedSessionStreamSnapshot: async () => {}, getGatewayNodeOutboundStreamKey: () => "test",
   xaddWithMaxlen: async (_redis, _key, ...args) => { if (gatewayUnavailable) throw new Error("gateway unavailable"); gatewayCommands.push(JSON.parse(args.at(-1))); },
@@ -56,7 +56,7 @@ mock.module("../reference-index.js", { namedExports: { indexTurnReferences: () =
 mock.module("../turn-object-storage.js", { namedExports: { buildTurnObjectPrefix: () => "test/", writeTurnObjectJson: async () => ({ sizeBytes: 0 }) } });
 mock.module("../session-lock.js", { namedExports: { acquireSessionLock: async () => null } });
 mock.module("../runtime/remote-runtime.js", { namedExports: { executeRemoteHarnessTurn: async () => {}, markRuntimeRecovery: async () => {} } });
-const { persistAssistantMessage, persistBatchUserMessages, persistUserMessage } = await import("../persistence.js");
+const { persistAssistantMessage, persistBatchUserMessages, persistCompactionEvent, persistUserMessage } = await import("../persistence.js");
 const { claimNextTurnBatch, loadClaimedTurnBatch, resolveBatchAccessMode } = await import("../batch.js");
 const { createRuntimeContextReader } = await import("../runtime/context-reader.js");
 const { scheduleSessionSnapshot } = await import("../session-snapshot.js");
@@ -277,4 +277,35 @@ test("queue failure after confirmed stop does not weaken the terminal database r
   assert(messages.some((message) => message.role === "assistant"));
   await finish(identity, true);
   assert.equal((await database.select().from(schema.sessionMessages).where(eq(schema.sessionMessages.turnId, identity.turnId))).length, 2);
+});
+
+test("compaction is recorded in its triggering Turn and DB context resumes from the retained anchor", async () => {
+  const spaceId = crypto.randomUUID(), sessionId = crypto.randomUUID();
+  await database.insert(schema.spaceSessions).values({ id: sessionId, spaceId, meta: {} });
+  const turnIds = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  await database.insert(schema.sessionTurns).values(turnIds.map((id, index) => ({
+    id, sessionId, sequence: index + 1, status: index === 2 ? "running" : "completed", executionKind: "agent", intent: "followup", userContent: [], meta: { harness: "pi" },
+  })));
+  const rows = [
+    ["old", 0, "user", null], ["kept", 0, "assistant", "entry-kept"], ["later", 1, "user", null], ["hi", 2, "user", null],
+  ].map(([name, turn, role, entry], index) => ({ id: crypto.randomUUID(), name, sessionId, turnId: turnIds[turn], sequence: index + 1, role, content: [{ type: "text", text: name }], meta: entry ? { agentSessionEntryId: entry } : {} }));
+  await database.insert(schema.sessionMessages).values(rows.map(({ name, ...row }) => row));
+  const id = (name) => rows.find((row) => row.name === name).id;
+
+  const persisted = await persistCompactionEvent({
+    spaceId, sessionId, actorUserId: null, compactionId: "compaction-1", triggerTurnId: turnIds[2], firstKeptTurnId: turnIds[0], llmRound: 0,
+    triggerReason: "requested", summary: "summary", tokensBefore: 100, estimatedTokensAfter: 10, firstKeptEntryId: "entry-kept",
+    model: { provider: "fixture", id: "model" }, contextWindow: 1000, keepRecentTokens: 10, summarizedMessageCount: 1, attemptCount: 1,
+    providerCalls: { total: 1, succeeded: 1, failed: 0 }, isSplitTurn: true, usage: null, durationMs: 1, archivePath: undefined,
+  });
+  const stored = await database.select().from(schema.sessionMessages).where(eq(schema.sessionMessages.sessionId, sessionId)).orderBy(asc(schema.sessionMessages.sequence));
+  const compaction = stored.find((row) => row.id === persisted.messageId);
+  assert.equal(compaction.turnId, turnIds[2]);
+  assert.equal(compaction.meta.compaction.placement.beforeMessageId, id("kept"));
+  assert.deepEqual(stored.map((row) => row.id), [...rows.map((row) => row.id), compaction.id], "existing messages keep their sequence");
+  assert.equal((await database.select().from(schema.sessionTurns).where(eq(schema.sessionTurns.sessionId, sessionId))).length, 3, "no compact Turn is inserted");
+
+  await database.update(schema.sessionTurns).set({ status: "completed" }).where(eq(schema.sessionTurns.id, turnIds[2]));
+  const context = await createRuntimeContextReader(database)({ spaceId, sessionId });
+  assert.deepEqual(context.messages.map((message) => message.id), [compaction.id, id("kept"), id("later"), id("hi")]);
 });

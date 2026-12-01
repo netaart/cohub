@@ -53,12 +53,25 @@ export function findLatestCompactionIndex(messages: RuntimeContextMessage[]): nu
   return boundary;
 }
 
+/** First retained message of a compaction; null for records written before anchors existed. */
+export function compactionRetainedAnchor(meta: unknown): string | null {
+  const record = (value: unknown) => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  const anchor = record(record(record(meta).compaction).placement).beforeMessageId;
+  return typeof anchor === "string" && anchor ? anchor : null;
+}
+
+/**
+ * A compaction is recorded in the Turn that triggered it; its summary replaces everything
+ * before the retained anchor. Older records sit directly before their retained tail.
+ */
 export function selectRuntimeContextMessages(messages: RuntimeContextMessage[]): RuntimeContextMessage[] {
   const boundary = findLatestCompactionIndex(messages);
   const compaction = messages[boundary];
   if (!compaction) return messages;
-  // Compression entries are inserted at their retained-tail boundary, not in creation order.
-  return [compaction, ...messages.slice(boundary + 1).filter((message) => !isCompaction(message))];
+  const anchor = compactionRetainedAnchor(compaction.meta);
+  const anchorIndex = anchor ? messages.findIndex((message) => message.id === anchor) : -1;
+  const start = anchorIndex >= 0 && anchorIndex < boundary ? anchorIndex : boundary + 1;
+  return [compaction, ...messages.slice(start).filter((message) => !isCompaction(message))];
 }
 
 /**
