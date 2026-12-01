@@ -400,6 +400,18 @@ function buildLiveMessage(
 	});
 }
 
+export function isCompactionMessage(
+	message: Pick<StoredIntermediateMessage, "meta">,
+) {
+	return message.meta?.messageKind === "compacted";
+}
+
+export function getTurnCompactionCount(
+	turn: Pick<SessionTurnRecord, "intermediateSummary">,
+) {
+	return turn.intermediateSummary?.compaction?.count ?? 0;
+}
+
 function buildProcessItem(input: {
 	turn: SessionTurnRecord;
 	summary?: SessionTurnIntermediateSummary | null;
@@ -410,8 +422,11 @@ function buildProcessItem(input: {
 }): TimelineItem | null {
 	const messages = input.intermediateMessages ?? [];
 	const persistedCount = input.summary?.messageCount ?? 0;
+	// Compactions render at the end of the Turn, not as process steps.
+	const persistedSteps =
+		persistedCount - (input.summary?.compaction?.count ?? 0);
 	if (!input.streaming) {
-		return persistedCount > 0 && input.summary
+		return persistedSteps > 0 && input.summary
 			? {
 					id: `${getTurnRenderKey(input.turn)}:process`,
 					kind: "process",
@@ -420,7 +435,12 @@ function buildProcessItem(input: {
 				}
 			: null;
 	}
-	if (messages.length === 0 && persistedCount === 0 && !input.live) return null;
+	if (
+		!messages.some((message) => !isCompactionMessage(message)) &&
+		persistedSteps <= 0 &&
+		!input.live
+	)
+		return null;
 	return {
 		id: `${getTurnRenderKey(input.turn)}:process`,
 		kind: "process",
@@ -527,6 +547,18 @@ function renderTurnTimelineItems(
 				kind: "message",
 				message: assistant,
 			});
+		} else {
+			// Without a final message the compaction closes the Turn on its own.
+			const liveCompactions = adoptsStream
+				? liveIntermediateMessages.filter(isCompactionMessage)
+				: [];
+			if (liveCompactions.length > 0 || getTurnCompactionCount(turn) > 0)
+				items.push({
+					id: `${turnRenderKey}:compaction`,
+					kind: "turn_compaction",
+					turn,
+					...(liveCompactions.length > 0 ? { messages: liveCompactions } : {}),
+				});
 		}
 		if (hasSentTurns(turn)) {
 			if (isLiveTurn) streamingSentTurn = turn;

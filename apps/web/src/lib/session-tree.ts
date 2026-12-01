@@ -95,6 +95,12 @@ export type TimelineItem =
 			id: string;
 			kind: "compact";
 			turn: SessionTurnRecord;
+	  }
+	| {
+			id: string;
+			kind: "turn_compaction";
+			turn: SessionTurnRecord;
+			messages?: StoredIntermediateMessage[];
 	  };
 
 export const stringifyUnknown = (value: unknown) => {
