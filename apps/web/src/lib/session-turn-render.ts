@@ -173,8 +173,14 @@ export function buildStreamingPreviewBlocks(
 	});
 }
 
-function isQueuedFollowupTurn(turn: SessionTurnRecord) {
-	return turn.status === "queued" && turn.intent === "followup";
+/** Queued follow-ups and steers live in the queue until they start. */
+export function isQueuedMessageTurn(
+	turn: Pick<SessionTurnRecord, "status" | "intent">,
+) {
+	return (
+		turn.status === "queued" &&
+		(turn.intent === "followup" || turn.intent === "steer")
+	);
 }
 
 function countToolUses(messages: StoredIntermediateMessage[]) {
@@ -461,7 +467,7 @@ function renderTurnTimelineItems(
 	const adoptingTurnId =
 		hasStreamingState && !streamingTurnId
 			? (turns.findLast(
-					(turn) => !isQueuedFollowupTurn(turn) && turn.intent !== "compact",
+					(turn) => !isQueuedMessageTurn(turn) && turn.intent !== "compact",
 				)?.id ?? null)
 			: null;
 	for (const turn of turns) {
@@ -469,7 +475,7 @@ function renderTurnTimelineItems(
 		// Keep the active turn visible while the server-side queued record is
 		// reconciling with the local optimistic one. Other queued follow-ups are
 		// rendered by the follow-up queue instead of the main timeline.
-		if (isQueuedFollowupTurn(turn) && turn.id !== streamingTurnId) continue;
+		if (isQueuedMessageTurn(turn) && turn.id !== streamingTurnId) continue;
 		if (turn.intent === "compact") {
 			items.push({
 				id: `${turnRenderKey}:compact`,
@@ -534,7 +540,7 @@ function renderTurnTimelineItems(
 		// A queued follow-up is never the streaming turn; never clone it as
 		// running just because the live turn record is not loaded yet.
 		const turn =
-			fallbackTurn && !isQueuedFollowupTurn(fallbackTurn)
+			fallbackTurn && !isQueuedMessageTurn(fallbackTurn)
 				? { ...fallbackTurn, status: "running" as const }
 				: ({
 						id: input.streaming?.turnId ?? `streaming:${sessionId}`,

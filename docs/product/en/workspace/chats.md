@@ -96,7 +96,7 @@ Useful patterns:
 
 ### Follow-ups
 
-Some queued follow-ups can be steered or cancelled. Use that when the Agent is mid-work and the next instruction should change. Steering lets the Agent finish the tool calls it is running, then puts your message ahead of its next step. Use Stop to interrupt at once.
+Some queued follow-ups can be steered or cancelled. Use that when the Agent is mid-work and the next instruction should change. Steering lets the Agent finish the tool calls it is running, then puts your message ahead of its next step. Use Stop to interrupt at once. On the web, Stop also returns queued steers and follow-ups to the composer, in order and above your draft; they are sent only when you send again. A message the Agent has already picked up keeps running, and one whose attachments cannot go back to the composer stays queued.
 
 ## Forking
 
