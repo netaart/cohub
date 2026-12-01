@@ -12,6 +12,7 @@ import GenerationRuntimeStatusRow from "#lib/components/GenerationRuntimeStatusR
 import ProcessCard from "#lib/components/ProcessCard.svelte";
 import SentTurnsSummary from "#lib/components/SentTurnsSummary.svelte";
 import ToolExecutionCard from "#lib/components/ToolExecutionCard.svelte";
+import TurnCompactionNotice from "#lib/components/TurnCompactionNotice.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import {
 	getModelDisplayName,
@@ -19,6 +20,7 @@ import {
 } from "#lib/model-catalog.ts";
 import { m } from "#lib/paraglide/messages.js";
 import type { ChatMessage, TimelineItem } from "#lib/session-tree.ts";
+import { getTurnCompactionCount } from "#lib/session-turn-render.ts";
 import type { OpenWorkspaceFileTarget } from "#lib/workspace-file-links.ts";
 
 type Props = {
@@ -274,7 +276,13 @@ $effect(() => {
 							onForkTurn={onForkTurn && forkTurn ? () => onForkTurn(forkTurn) : undefined}
 							forkDisabled={Boolean(forkingTurnId)}
 							forking={forkingTurnId === forkTurn?.id}
-					/>
+					>
+						{#snippet beforeMeta()}
+							{#if item.message.role === 'assistant' && forkTurn && getTurnCompactionCount(forkTurn) > 0}
+								<TurnCompactionNotice turn={forkTurn} {onLoadIntermediate} />
+							{/if}
+						{/snippet}
+					</ChatMessageBubble>
 				{:else if item.kind === 'process' && item.turn}
 						<ProcessCard turn={item.turn} summary={item.summary} intermediateMessages={item.intermediateMessages} live={item.live} streaming={item.streaming} running={item.running} {modelsCatalog} {onLoadIntermediate} {onRequestIntermediateSync} {onLoadToolCalls} {onOpenFile} {onOpenUrl} {onMarkdownRenderStart} {onMarkdownRendered} />
 				{:else if item.kind === 'sent'}
@@ -303,6 +311,8 @@ $effect(() => {
 					</div>
 				{:else if item.kind === 'compact'}
 					<CompactionDivider turn={item.turn} />
+				{:else if item.kind === 'turn_compaction'}
+					<TurnCompactionNotice turn={item.turn} messages={item.messages} {onLoadIntermediate} />
 				{/if}
 			</div>
 		{/each}

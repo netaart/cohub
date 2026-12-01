@@ -98,7 +98,7 @@ async function restorePreCompactionState(handle: SessionHandle, archivePath: str
  *   1. LLM summarization — if fails, nothing is touched
  *   2. Session file: append compaction entry, archive old file, rewrite trimmed
  *   3. Rebuild agent state from compacted context, measure tokensAfter
- *   4. DB persistence: one compacted message in the triggering Turn, anchored at the retained tail
+ *   4. DB persistence: one compacted message right before the retained tail
  *
  * The caller is responsible for returning the rebuilt session context to the
  * current LLM request after compaction. This keeps the active request aligned

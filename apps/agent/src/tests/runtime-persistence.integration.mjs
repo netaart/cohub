@@ -279,33 +279,47 @@ test("queue failure after confirmed stop does not weaken the terminal database r
   assert.equal((await database.select().from(schema.sessionMessages).where(eq(schema.sessionMessages.turnId, identity.turnId))).length, 2);
 });
 
-test("compaction is recorded in its triggering Turn and DB context resumes from the retained anchor", async () => {
-  const spaceId = crypto.randomUUID(), sessionId = crypto.randomUUID();
-  await database.insert(schema.spaceSessions).values({ id: sessionId, spaceId, meta: {} });
-  const turnIds = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
-  await database.insert(schema.sessionTurns).values(turnIds.map((id, index) => ({
-    id, sessionId, sequence: index + 1, status: index === 2 ? "running" : "completed", executionKind: "agent", intent: "followup", userContent: [], meta: { harness: "pi" },
-  })));
-  const rows = [
-    ["old", 0, "user", null], ["kept", 0, "assistant", "entry-kept"], ["later", 1, "user", null], ["hi", 2, "user", null],
-  ].map(([name, turn, role, entry], index) => ({ id: crypto.randomUUID(), name, sessionId, turnId: turnIds[turn], sequence: index + 1, role, content: [{ type: "text", text: name }], meta: entry ? { agentSessionEntryId: entry } : {} }));
-  await database.insert(schema.sessionMessages).values(rows.map(({ name, ...row }) => row));
-  const id = (name) => rows.find((row) => row.name === name).id;
+test("compaction is stored right before the retained tail, in the Turn of the message it follows", async () => {
+  async function compact({ firstKeptTurn, firstKeptEntryId, isSplitTurn }) {
+    const spaceId = crypto.randomUUID(), sessionId = crypto.randomUUID();
+    await database.insert(schema.spaceSessions).values({ id: sessionId, spaceId, meta: {} });
+    const turnIds = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    await database.insert(schema.sessionTurns).values(turnIds.map((id, index) => ({
+      id, sessionId, sequence: index + 1, status: index === 2 ? "running" : "completed", executionKind: "agent", intent: "followup", userContent: [], meta: { harness: "pi" },
+    })));
+    const rows = [
+      ["old", 0, "user", null], ["kept", 0, "assistant", "entry-kept"], ["later", 1, "user", "entry-later"], ["hi", 2, "user", null],
+    ].map(([name, turn, role, entry], index) => ({ id: crypto.randomUUID(), name, sessionId, turnId: turnIds[turn], sequence: index + 1, role, content: [{ type: "text", text: name }], meta: entry ? { agentSessionEntryId: entry } : {} }));
+    await database.insert(schema.sessionMessages).values(rows.map(({ name, ...row }) => row));
+    const persisted = await persistCompactionEvent({
+      spaceId, sessionId, actorUserId: null, compactionId: crypto.randomUUID(), triggerTurnId: turnIds[2], firstKeptTurnId: turnIds[firstKeptTurn], llmRound: 0,
+      triggerReason: "requested", summary: "summary", tokensBefore: 100, estimatedTokensAfter: 10, firstKeptEntryId,
+      model: { provider: "fixture", id: "model" }, contextWindow: 1000, keepRecentTokens: 10, summarizedMessageCount: 1, attemptCount: 1,
+      providerCalls: { total: 1, succeeded: 1, failed: 0 }, isSplitTurn, usage: null, durationMs: 1, archivePath: undefined,
+    });
+    const stored = await database.select().from(schema.sessionMessages).where(eq(schema.sessionMessages.sessionId, sessionId)).orderBy(asc(schema.sessionMessages.sequence));
+    const turns = await database.select().from(schema.sessionTurns).where(eq(schema.sessionTurns.sessionId, sessionId));
+    await database.update(schema.sessionTurns).set({ status: "completed" }).where(eq(schema.sessionTurns.id, turnIds[2]));
+    const context = await createRuntimeContextReader(database)({ spaceId, sessionId });
+    const name = (messageId) => messageId === persisted.messageId ? "compaction" : rows.find((row) => row.id === messageId).name;
+    return {
+      ownerTurn: turnIds.indexOf(stored.find((row) => row.id === persisted.messageId).turnId),
+      order: stored.map((row) => name(row.id)),
+      turnCount: turns.length,
+      ownerSummary: turns.find((turn) => turn.id === turnIds[0]).intermediateSummary,
+      context: context.messages.map((message) => name(message.id)),
+    };
+  }
 
-  const persisted = await persistCompactionEvent({
-    spaceId, sessionId, actorUserId: null, compactionId: "compaction-1", triggerTurnId: turnIds[2], firstKeptTurnId: turnIds[0], llmRound: 0,
-    triggerReason: "requested", summary: "summary", tokensBefore: 100, estimatedTokensAfter: 10, firstKeptEntryId: "entry-kept",
-    model: { provider: "fixture", id: "model" }, contextWindow: 1000, keepRecentTokens: 10, summarizedMessageCount: 1, attemptCount: 1,
-    providerCalls: { total: 1, succeeded: 1, failed: 0 }, isSplitTurn: true, usage: null, durationMs: 1, archivePath: undefined,
-  });
-  const stored = await database.select().from(schema.sessionMessages).where(eq(schema.sessionMessages.sessionId, sessionId)).orderBy(asc(schema.sessionMessages.sequence));
-  const compaction = stored.find((row) => row.id === persisted.messageId);
-  assert.equal(compaction.turnId, turnIds[2]);
-  assert.equal(compaction.meta.compaction.placement.beforeMessageId, id("kept"));
-  assert.deepEqual(stored.map((row) => row.id), [...rows.map((row) => row.id), compaction.id], "existing messages keep their sequence");
-  assert.equal((await database.select().from(schema.sessionTurns).where(eq(schema.sessionTurns.sessionId, sessionId))).length, 3, "no compact Turn is inserted");
+  const between = await compact({ firstKeptTurn: 1, firstKeptEntryId: "entry-later", isSplitTurn: false });
+  assert.equal(between.ownerTurn, 0, "a cut between Turns ends the previous Turn");
+  assert.deepEqual(between.order, ["old", "kept", "compaction", "later", "hi"]);
+  assert.equal(between.turnCount, 3, "no compact Turn is inserted");
+  assert.equal(between.ownerSummary.compaction.count, 1, "the settled owner Turn is rebuilt");
+  assert.deepEqual(between.context, ["compaction", "later", "hi"]);
 
-  await database.update(schema.sessionTurns).set({ status: "completed" }).where(eq(schema.sessionTurns.id, turnIds[2]));
-  const context = await createRuntimeContextReader(database)({ spaceId, sessionId });
-  assert.deepEqual(context.messages.map((message) => message.id), [compaction.id, id("kept"), id("later"), id("hi")]);
+  const split = await compact({ firstKeptTurn: 0, firstKeptEntryId: "entry-kept", isSplitTurn: true });
+  assert.equal(split.ownerTurn, 0);
+  assert.deepEqual(split.order, ["old", "compaction", "kept", "later", "hi"]);
+  assert.deepEqual(split.context, ["compaction", "kept", "later", "hi"]);
 });

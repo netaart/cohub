@@ -400,6 +400,18 @@ function buildLiveMessage(
 	});
 }
 
+export function isCompactionMessage(
+	message: Pick<StoredIntermediateMessage, "meta">,
+) {
+	return message.meta?.messageKind === "compacted";
+}
+
+export function getTurnCompactionCount(
+	turn: Pick<SessionTurnRecord, "intermediateSummary">,
+) {
+	return turn.intermediateSummary?.compaction?.count ?? 0;
+}
+
 function buildProcessItem(input: {
 	turn: SessionTurnRecord;
 	summary?: SessionTurnIntermediateSummary | null;
@@ -527,6 +539,18 @@ function renderTurnTimelineItems(
 				kind: "message",
 				message: assistant,
 			});
+		} else {
+			// Without a final message the notice closes the Turn on its own.
+			const liveCompactions = adoptsStream
+				? liveIntermediateMessages.filter(isCompactionMessage)
+				: [];
+			if (liveCompactions.length > 0 || getTurnCompactionCount(turn) > 0)
+				items.push({
+					id: `${turnRenderKey}:compaction`,
+					kind: "turn_compaction",
+					turn,
+					...(liveCompactions.length > 0 ? { messages: liveCompactions } : {}),
+				});
 		}
 		if (hasSentTurns(turn)) {
 			if (isLiveTurn) streamingSentTurn = turn;

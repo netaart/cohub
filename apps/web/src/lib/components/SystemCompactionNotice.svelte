@@ -22,6 +22,8 @@ type Props = {
 	summary: string;
 	usage?: Usage | null;
 	durationMs?: number | null;
+	/** Called on first expand when the summary text is not loaded yet. */
+	onLoadSummary?: () => void;
 };
 
 const {
@@ -30,6 +32,7 @@ const {
 	summary,
 	usage = null,
 	durationMs = null,
+	onLoadSummary,
 }: Props = $props();
 
 const locale = $derived(getLocale());
@@ -107,7 +110,10 @@ const workLabel = $derived.by(() => {
 	<button
 		type="button"
 		class="flex min-h-8 w-full items-center gap-x-2 gap-y-1 py-1.5 text-left text-[12px] text-text-tertiary transition-colors hover:text-text-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/50"
-		onclick={() => (expanded = !expanded)}
+		onclick={() => {
+			expanded = !expanded;
+			if (expanded && !summary) onLoadSummary?.();
+		}}
 		aria-expanded={expanded}
 	>
 		<Archive class="h-3.5 w-3.5 shrink-0" />

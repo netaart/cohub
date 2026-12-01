@@ -24,7 +24,7 @@ import {
 	Loader2,
 	TriangleAlert,
 } from "lucide-svelte";
-import { untrack } from "svelte";
+import { type Snippet, untrack } from "svelte";
 import HarnessIcon from "#lib/components/composer/HarnessIcon.svelte";
 import MessageContentFlow from "#lib/components/MessageContentFlow.svelte";
 import RelatedSessionLink from "#lib/components/RelatedSessionLink.svelte";
@@ -88,6 +88,8 @@ type Props = {
 	onForkTurn?: () => void;
 	forkDisabled?: boolean;
 	forking?: boolean;
+	/** Rendered under the message content, above its meta bar. */
+	beforeMeta?: Snippet;
 };
 
 const {
@@ -102,6 +104,7 @@ const {
 	onForkTurn,
 	forkDisabled = false,
 	forking = false,
+	beforeMeta,
 }: Props = $props();
 
 const locale = $derived(getLocale());
@@ -708,6 +711,8 @@ function handleCopy() {
         </div>
       {/if}
     </div>
+
+    {@render beforeMeta?.()}
 
     {#if showMeta && ((message.role === 'assistant' && (message.meta?.model || hasUsage || hasDuration || timeDisplay || harnessLabel)) || (message.role === 'user' && timeDisplay))}
       <!-- Meta bar: copy | identity/model | tokens | time -->
