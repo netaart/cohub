@@ -15,16 +15,18 @@ const COMPACTED_NOTE = { type: "system_note", note_type: "compacted" } as const;
 const CONTEXT_TURN_PAGE = 200;
 
 /**
- * Position of the compaction `selectRuntimeContextMessages` will keep, so history before it is never read.
+ * First Turn `selectRuntimeContextMessages` keeps for the latest compaction, so history before it is never read:
+ * the Turn holding its retained anchor, or the compaction's own Turn for records written before anchors existed.
  * Candidates come from the small `role = 'system'` partial index and are ranked by the same function.
  * Compact Turns always have their message (same transaction), so the Turn fallback adds no candidates.
  */
 async function findCompactionStart(database: ContextDatabase, ranges: TurnRange[], predicate: (range: TurnRange) => SQL | undefined) {
-  const candidates: Array<RuntimeContextMessage & { rangeIndex: number; turnSequence: number }> = [];
+  const candidates: Array<RuntimeContextMessage & { rangeIndex: number; turnSequence: number; anchor: string | null }> = [];
   for (const [rangeIndex, range] of ranges.entries()) {
     const rows = await database.select({
       id: sessionMessages.id, turnId: sessionTurns.id, turnSequence: sessionTurns.sequence, createdAt: sessionMessages.createdAt,
       compactedAt: sql<unknown>`${sessionMessages.meta}->'compaction'->'compactedAt'`.mapWith(sessionMessages.meta),
+      anchor: sql<string | null>`${sessionMessages.meta}->'compaction'->'placement'->>'beforeMessageId'`,
     }).from(sessionMessages)
       .innerJoin(sessionTurns, eq(sessionMessages.turnId, sessionTurns.id))
       // Literal role keeps the partial index provable for the planner.
@@ -33,10 +35,23 @@ async function findCompactionStart(database: ContextDatabase, ranges: TurnRange[
       .orderBy(asc(sessionTurns.sequence), asc(sessionMessages.sequence));
     candidates.push(...rows.map((row) => ({
       id: row.id, turnId: row.turnId, role: "system" as const, content: [{ ...COMPACTED_NOTE, text: "" }],
-      meta: { compaction: { compactedAt: row.compactedAt }, createdAt: row.createdAt?.toISOString() }, rangeIndex, turnSequence: row.turnSequence,
+      meta: { compaction: { compactedAt: row.compactedAt }, createdAt: row.createdAt?.toISOString() }, rangeIndex, turnSequence: row.turnSequence, anchor: row.anchor,
     })));
   }
-  return candidates[findLatestCompactionIndex(candidates)] ?? null;
+  const latest = candidates[findLatestCompactionIndex(candidates)];
+  if (!latest) return null;
+  if (!latest.anchor) return latest;
+  const [anchor] = await database.select({ sessionId: sessionTurns.sessionId, sequence: sessionTurns.sequence })
+    .from(sessionMessages).innerJoin(sessionTurns, eq(sessionMessages.turnId, sessionTurns.id))
+    .where(eq(sessionMessages.id, latest.anchor)).limit(1);
+  const rangeIndex = anchor ? ranges.findIndex((range) => range.sourceSessionId === anchor.sessionId
+    && anchor.sequence >= range.fromSequence && (range.toSequence == null || anchor.sequence <= range.toSequence)) : -1;
+  // Same fallback as selectRuntimeContextMessages when the anchor is not readable. Older
+  // compact Turns precede their anchor, so the earlier position must be read either way.
+  if (!anchor || rangeIndex < 0) return latest;
+  return rangeIndex < latest.rangeIndex || (rangeIndex === latest.rangeIndex && anchor.sequence < latest.turnSequence)
+    ? { rangeIndex, turnSequence: anchor.sequence }
+    : latest;
 }
 
 type PageTurn = { id: string; sequence: number; status: string; metaIntent: string | null };

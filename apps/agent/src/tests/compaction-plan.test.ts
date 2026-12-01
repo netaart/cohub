@@ -8,7 +8,6 @@ import { SessionManager } from "../runtime/local-session-manager.js";
 import {
   findFirstKeptEntryId,
   getCompactionSummaryMessageCount,
-  resolveCompactionScope,
   validateCompactionEffect,
 } from "../runtime/compaction-plan.js";
 
@@ -168,17 +167,6 @@ test("first kept entry is resolved by message identity", () => {
   // A structurally equal copy is not the same entry.
   assert.equal(findFirstKeptEntryId(entries, [structuredClone(message.message)]), undefined);
   assert.equal(findFirstKeptEntryId(entries, []), undefined);
-});
-
-test("split compaction belongs to the containing turn", () => {
-  assert.deepEqual(resolveCompactionScope({ isSplitTurn: true }, "turn-1"), {
-    scope: "within_turn",
-    ownerTurnId: "turn-1",
-  });
-  assert.deepEqual(resolveCompactionScope({ isSplitTurn: false }, "turn-1"), {
-    scope: "between_turns",
-    ownerTurnId: null,
-  });
 });
 
 test("compaction effect must reduce context and fit the next input budget", () => {

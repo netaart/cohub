@@ -1,6 +1,6 @@
 import type { ContentBlock } from "../core/content.js";
 import type { Usage } from "../core/usage.js";
-import { piThinkingBlock } from "./context.js";
+import { compactionRetainedAnchor, piThinkingBlock } from "./context.js";
 import type { LocalHarness } from "./harnesses.js";
 
 export type CanonicalProjectionMessage = {
@@ -185,10 +185,19 @@ export function trimProjectionTurnsToCompaction(turns: CanonicalProjectionTurn[]
     });
   });
   if (boundaryTurn < 0) return turns;
-  return turns.slice(boundaryTurn).flatMap((turn, index) => {
-    const messages = index === 0
-      ? turn.messages.slice(boundaryMessage).filter((message, messageIndex) => messageIndex === 0 || !isProjectionCompaction(message))
-      : turn.messages.filter((message) => !isProjectionCompaction(message));
+  const compaction = turns[boundaryTurn]!.messages[boundaryMessage]!;
+  const anchor = compactionRetainedAnchor(compaction.meta);
+  let startTurn = boundaryTurn;
+  let startMessage = boundaryMessage + 1;
+  if (anchor) {
+    for (const [turnIndex, turn] of turns.slice(0, boundaryTurn + 1).entries()) {
+      const messageIndex = turn.messages.findIndex((message) => message.id === anchor);
+      if (messageIndex >= 0 && (turnIndex < boundaryTurn || messageIndex < boundaryMessage)) { startTurn = turnIndex; startMessage = messageIndex; break; }
+    }
+  }
+  return turns.slice(startTurn).flatMap((turn, index) => {
+    const retained = (index === 0 ? turn.messages.slice(startMessage) : turn.messages).filter((message) => !isProjectionCompaction(message));
+    const messages = index === 0 ? [compaction, ...retained] : retained;
     return messages.length ? [{ ...turn, messages }] : [];
   });
 }

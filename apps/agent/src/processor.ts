@@ -597,9 +597,6 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
                   "agent.compaction.summary_length": compactOutcome.summary.length,
                   "agent.compaction.duration_ms": compactOutcome.durationMs,
                   "agent.compaction.attempt_count": compactOutcome.attemptCount,
-                  ...(compactOutcome.compactSequence != null
-                    ? { "agent.compaction.compact_sequence": compactOutcome.compactSequence }
-                    : {}),
                 });
               },
             }, async () => {

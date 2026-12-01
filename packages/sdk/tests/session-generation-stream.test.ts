@@ -208,7 +208,7 @@ test("compacted system messages are intermediate generation commits", () => {
 	assert.equal(commit.isFinal, false);
 });
 
-test("snapshot compaction messages are placed before their retained message", async () => {
+test("snapshot compaction messages stay where they ran, not at their retained anchor", async () => {
 	const websocket = new WebsocketClient({
 		url: "ws://localhost",
 		getAccessToken: () => "token",
@@ -230,8 +230,15 @@ test("snapshot compaction messages are placed before their retained message", as
 				content: [{ type: "text", text: "retained" }],
 			},
 			{
+				id: "later-message",
+				sequence: 11,
+				messageId: "later-message",
+				messageOrdinal: 2,
+				content: [{ type: "text", text: "later" }],
+			},
+			{
 				id: "compact-message",
-				sequence: 10,
+				sequence: 12,
 				role: "system" as const,
 				messageId: "compact-message",
 				messageOrdinal: null,
@@ -256,7 +263,7 @@ test("snapshot compaction messages are placed before their retained message", as
 	await delay(0);
 	stop();
 
-	assert.deepEqual(messageIds, ["compact-message", "retained-message"]);
+	assert.deepEqual(messageIds, ["retained-message", "later-message", "compact-message"]);
 });
 
 test("generation subscriptions can seed from a snapshot and replay buffered patches", async () => {

@@ -344,34 +344,21 @@ function mergeMessagesSharingToolUseId(
   return merged;
 }
 
-function getCompactionPlacement(message: GenerationStreamIntermediateMessage) {
+function getCompactionSequence(message: GenerationStreamIntermediateMessage) {
   const meta = isRecord(message.meta) ? message.meta : null;
-  const compaction = isRecord(meta?.compaction) ? meta.compaction : null;
-  const placement = isRecord(compaction?.placement) ? compaction.placement : null;
-  return meta?.messageKind === "compacted"
-    ? {
-        beforeMessageId:
-          typeof placement?.beforeMessageId === "string" ? placement.beforeMessageId : null,
-        sequence: typeof message.sequence === "number" ? message.sequence : null,
-      }
-    : null;
+  if (meta?.messageKind !== "compacted") return undefined;
+  return typeof message.sequence === "number" ? message.sequence : null;
 }
 
+/** Compactions are shown where they ran: in sequence order within the Turn. */
 function placeCompactionMessages(messages: GenerationStreamIntermediateMessage[]) {
-  const result = messages.filter((message) => !getCompactionPlacement(message));
-  const compactions = messages.filter((message) => getCompactionPlacement(message));
-  for (const message of compactions) {
-    const placement = getCompactionPlacement(message);
-    let index = placement?.beforeMessageId
-      ? result.findIndex((candidate) =>
-          candidate.id === placement.beforeMessageId || candidate.messageId === placement.beforeMessageId)
-      : -1;
-    const sequence = placement?.sequence;
-    if (index < 0 && sequence != null) {
-      index = result.findIndex(
-        (candidate) => typeof candidate.sequence === "number" && candidate.sequence >= sequence,
-      );
-    }
+  const result = messages.filter((message) => getCompactionSequence(message) === undefined);
+  for (const message of messages) {
+    const sequence = getCompactionSequence(message);
+    if (sequence === undefined) continue;
+    const index = sequence == null
+      ? -1
+      : result.findIndex((candidate) => typeof candidate.sequence === "number" && candidate.sequence >= sequence);
     result.splice(index < 0 ? result.length : index, 0, message);
   }
   return result;
