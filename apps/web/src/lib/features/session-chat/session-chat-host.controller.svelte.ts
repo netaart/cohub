@@ -174,7 +174,6 @@ import {
 	joinReturnedDraft,
 	type QueuedTurnDraft,
 	queuedTurnDraft,
-	queuedTurnDraftText,
 } from "./queued-turn-draft.ts";
 import {
 	createSessionComposerController,
@@ -2932,22 +2931,18 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			sessionId,
 		});
 		if (returned.length > 0) {
+			const texts = returned.map((draft) => draft.text);
 			if (!disposed && activeComposerDraftKey === draftKey) {
-				composer.input = joinReturnedDraft(
-					returned.map((draft) => draft.text),
-					composer.input,
-				);
+				composer.input = joinReturnedDraft(texts, composer.input);
 				composer.setAttachments([
 					...returned.flatMap((draft) => draft.attachments),
 					...composer.attachments,
 				]);
 			} else {
+				// Stored drafts hold text only; attachments stay on the cancelled turn in the timeline.
 				writeSessionComposerDraftText(
 					draftKey,
-					joinReturnedDraft(
-						returned.map(queuedTurnDraftText),
-						readSessionComposerDraftText(draftKey),
-					),
+					joinReturnedDraft(texts, readSessionComposerDraftText(draftKey)),
 				);
 			}
 		}

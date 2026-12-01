@@ -1,7 +1,4 @@
-import {
-	buildImageReferencesText,
-	parseViewportContextsFromMeta,
-} from "@cohub/protocol";
+import { parseViewportContextsFromMeta } from "@cohub/protocol";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { SessionTurnRecord } from "@cohub/protocol/model";
 import type {
@@ -47,8 +44,7 @@ function textAttachment(
 		name,
 		mediaType: readString(block._meta, "mediaType") ?? "text/plain",
 		text,
-		size:
-			readNumber(block._meta, "size") ?? new TextEncoder().encode(text).length,
+		size: readNumber(block._meta, "size") ?? text.length,
 	};
 }
 
@@ -117,23 +113,6 @@ export function queuedTurnDraft(
 	}
 	if (texts.length === 0 && attachments.length === 0) return null;
 	return { text: texts.join("\n\n"), attachments };
-}
-
-/** Text-only form for a stored draft, which cannot hold attachments. */
-export function queuedTurnDraftText(draft: QueuedTurnDraft) {
-	const images = draft.attachments.flatMap((attachment) =>
-		attachment.kind === "image" && attachment.uploadedUrl
-			? [attachment.uploadedUrl]
-			: [],
-	);
-	const files = draft.attachments.flatMap((attachment) =>
-		attachment.kind === "text"
-			? [`[File: ${attachment.name}]\n${attachment.text}`]
-			: [],
-	);
-	return [draft.text, ...files, buildImageReferencesText(images)]
-		.filter(Boolean)
-		.join("\n\n");
 }
 
 /** Returned messages keep their order; the current draft goes last, unchanged. */
