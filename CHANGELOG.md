@@ -4,6 +4,12 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.118 — 2026-12-01
+
+- **Compaction placement in session history**: compaction entries are now stored immediately before the first retained message and owned by the Turn they follow — the end of the previous Turn for a cut between Turns, the cut point for a split Turn — instead of being appended to the triggering Turn, keeping stored history and restored model context in true execution order.
+- **Turn closing compaction notices**: the chat timeline renders compaction as a notice at the end of its owning Turn, using live compaction messages for running Turns and aggregate stats for settled Turns, with the summary loaded lazily on first expand.
+- **Transactional compaction persistence**: anchor lookup, sequence shifting and owner-Turn resolution now run in a single database transaction, and settled owner Turns are rebuilt in place — intermediate index, usage totals and reference index — followed by a `session.turn.updated` realtime event so other clients stay in sync.
+
 ## v2.117 — 2026-12-01
 
 - **Queued messages return to the composer on Stop**: stopping a session cancels its queued follow-ups and restores their text and attachments as a draft, with a notice for messages that could not be returned and a waiting state for steer turns.
