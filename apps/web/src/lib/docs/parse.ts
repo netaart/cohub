@@ -21,7 +21,7 @@ export function parseDocsFrontmatter(source: string): {
 	const match = source.match(FRONTMATTER_RE);
 	if (!match) {
 		return {
-			frontmatter: { title: "Untitled", description: "" },
+			frontmatter: { title: "Untitled", description: "", seoDescription: "" },
 			body: source.trim(),
 		};
 	}
@@ -40,6 +40,7 @@ export function parseDocsFrontmatter(source: string): {
 		frontmatter: {
 			title: fields.get("title")?.trim() || "Untitled",
 			description: fields.get("description")?.trim() || "",
+			seoDescription: fields.get("seoDescription")?.trim() || "",
 		},
 		body: source.slice(match[0].length).trim(),
 	};

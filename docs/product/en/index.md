@@ -1,6 +1,7 @@
 ---
 title: Overview
 description: Cohub is a living Space where people and agents create, save, share, and build from real context.
+seoDescription: Cohub is a shared workspace where people and agents chat, edit files, run tools in a Sandbox, save checkpoints and publish Apps to the web, all in one Space.
 ---
 
 Cohub is a shared creative workspace for people and agents.

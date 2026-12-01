@@ -104,6 +104,7 @@ export async function loadDocsPage(
 		slug: nav.slug,
 		title,
 		description: frontmatter.description,
+		seoDescription: frontmatter.seoDescription,
 		section: nav.section,
 		sectionTitle: getDocsSectionTitle(nav.section, locale),
 		body,

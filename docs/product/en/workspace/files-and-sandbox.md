@@ -1,6 +1,7 @@
 ---
 title: Files & Sandbox
 description: Use the Space workspace, Sandbox runtime, ports, and previews as the durable project surface.
+seoDescription: The Space workspace filesystem and the Sandbox behind it, covering file uploads, running processes, port previews, hibernation and local Runtime folders.
 ---
 
 Files are the durable state of a Space. The Sandbox is where those files can be executed and previewed.

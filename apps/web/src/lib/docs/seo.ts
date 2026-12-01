@@ -32,6 +32,7 @@ export function docsSeo(doc: DocsPage): DocsSeo {
 	const canonical = canonicalUrl(origin, doc.href);
 	const enHref = canonicalUrl(origin, docsHref(doc.slug, "en"));
 	const zhHref = canonicalUrl(origin, docsHref(doc.slug, "zh"));
+	const description = doc.seoDescription || doc.description;
 	const title =
 		doc.locale === "zh"
 			? `${doc.title} — Cohub 文档`
@@ -43,7 +44,7 @@ export function docsSeo(doc: DocsPage): DocsSeo {
 	const jsonLd = docsJsonLd({
 		origin,
 		title: doc.title,
-		description: doc.description,
+		description,
 		path: doc.href,
 		locale: doc.locale,
 		sectionTitle: doc.sectionTitle,
@@ -51,7 +52,7 @@ export function docsSeo(doc: DocsPage): DocsSeo {
 	});
 	return {
 		title,
-		description: doc.description,
+		description,
 		canonical,
 		enHref,
 		zhHref,

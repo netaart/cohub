@@ -1,6 +1,7 @@
 ---
 title: Spaces
 description: Create, open, configure, and think with Spaces as the main unit of work in Cohub.
+seoDescription: How to create and configure a Space, the unit that holds Chats, files, Saves and Apps. Covers naming, public slug, members, access, channels and Mods in detail.
 ---
 
 A Space is the unit of work in Cohub. Chats, files, Saves, Apps, and settings all belong to a Space.

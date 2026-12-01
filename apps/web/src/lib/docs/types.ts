@@ -28,6 +28,8 @@ export type DocsSection = {
 export type DocsFrontmatter = {
 	title: string;
 	description: string;
+	/** Meta and JSON-LD description; falls back to `description` when empty. */
+	seoDescription: string;
 };
 
 export type DocsTocItem = {
@@ -41,6 +43,7 @@ export type DocsPage = {
 	slug: string;
 	title: string;
 	description: string;
+	seoDescription: string;
 	section: DocsSectionId;
 	sectionTitle: string;
 	body: string;

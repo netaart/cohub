@@ -1,6 +1,7 @@
 ---
 title: Quick start
 description: Create a Space, chat with an Agent, touch files, save a checkpoint, and publish an App.
+seoDescription: Run one full Cohub loop — create a Space, chat with an Agent, edit its files, save a checkpoint when the work is good, and publish it as an App others can open.
 ---
 
 This is the shortest useful loop in Cohub. Aim for one clean pass, not perfection.

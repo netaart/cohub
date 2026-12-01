@@ -1,6 +1,7 @@
 ---
 title: Saves
 description: Capture immutable Space checkpoints, review diffs, restore, and build from known-good states.
+seoDescription: What a Save is — an immutable Space checkpoint with diffs against the previous one, restore and branching, and when to save before publishing an App or forking.
 ---
 
 A Save is an immutable snapshot of a Space workspace. In CLI/API terms it is a **checkpoint**.
