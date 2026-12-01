@@ -43,6 +43,7 @@ import {
 	type ComposerFileAttachment,
 	type ComposerImageAttachment,
 	type ComposerTextAttachment,
+	MAX_COMPOSER_ATTACHMENTS,
 } from "#lib/composer-attachments.ts";
 import type { ComposerMode } from "#lib/composer-mode.ts";
 import {
@@ -94,7 +95,10 @@ import {
 } from "#lib/session-fork-tree.ts";
 import type { SessionRelations } from "#lib/session-relations-context.ts";
 import type { TimelineItem } from "#lib/session-tree.ts";
-import { createTurnTimelineBuilder } from "#lib/session-turn-render.ts";
+import {
+	createTurnTimelineBuilder,
+	isQueuedMessageTurn,
+} from "#lib/session-turn-render.ts";
 import type { NewChatComposerApplyPayload } from "#lib/space-config.ts";
 import { materializeSpaceEntries } from "#lib/space-upload.ts";
 import {
@@ -166,6 +170,12 @@ import {
 	shouldClearActiveSessionForNewDraft,
 	shouldClearResolvedNewSessionOnRoute,
 } from "./new-chat-draft-isolation.ts";
+import {
+	joinReturnedDraft,
+	type QueuedTurnDraft,
+	queuedTurnDraft,
+	queuedTurnDraftText,
+} from "./queued-turn-draft.ts";
 import {
 	createSessionComposerController,
 	revokeComposerAttachmentPreview,
@@ -877,6 +887,31 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				? m.chat_billing_stopped_notice({}, { locale: getLocale() })
 				: ""),
 	);
+	let queueReturnNotice = $state<{
+		sessionId: string;
+		returned: number;
+		kept: number;
+	} | null>(null);
+	const queueReturnMessage = $derived.by(() => {
+		const notice = queueReturnNotice;
+		if (!notice || notice.sessionId !== activeSessionId) return "";
+		const locale = getLocale();
+		const { returned, kept } = notice;
+		return [
+			returned === 1
+				? m.chat_queue_returned_one({}, { locale })
+				: returned > 1
+					? m.chat_queue_returned_many({ count: returned }, { locale })
+					: "",
+			kept === 1
+				? m.chat_queue_kept_one({}, { locale })
+				: kept > 1
+					? m.chat_queue_kept_many({ count: kept }, { locale })
+					: "",
+		]
+			.filter(Boolean)
+			.join(" ");
+	});
 	const composerShowsBillingAction = $derived(
 		activeStreamError || composerError
 			? isBillingAccessBlockedCode(activeStreamErrorCode) ||
@@ -1064,8 +1099,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		dedupeFollowupQueueTurns(
 			(activeSessionState?.turns ?? []).filter(
 				(turn) =>
-					turn.status === "queued" &&
-					turn.intent === "followup" &&
+					isQueuedMessageTurn(turn) &&
 					turn.id !== activeGenerationState?.turnId,
 			),
 		),
@@ -2812,14 +2846,25 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		const opTurnId = hasRunningSessionTurn(activeGenerationState)
 			? (activeGenerationState?.turnId ?? null)
 			: (activeSessionState.session.activeTurn?.id ?? null);
+		const opTurns = activeSessionState.turns;
 		composer.aborting = true;
 		clearComposerError();
+		queueReturnNotice = null;
 		try {
 			await sdk.space(opSpaceId).session(opSessionId).abort({
 				turnId: opTurnId,
 			});
+			// The Stop was accepted, so its queue still comes back after the view moves on.
+			const returning = returnQueuedTurnsToComposer(
+				opSpaceId,
+				opSessionId,
+				opTurns,
+			).catch((error) =>
+				console.warn("[session-chat] failed to return queued messages", error),
+			);
 			if (disposed || spaceId !== opSpaceId) return;
 			interruptGeneration(opSessionId);
+			await returning;
 		} catch (error) {
 			if (disposed || spaceId !== opSpaceId) return;
 			// The Turn now asks to confirm it has stopped, above the composer.
@@ -2829,6 +2874,113 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			);
 		} finally {
 			if (spaceId === opSpaceId) composer.aborting = false;
+		}
+	}
+
+	/** Stop starts nothing new: queued messages go back to the composer instead. */
+	async function returnQueuedTurnsToComposer(
+		opSpaceId: string,
+		sessionId: string,
+		turnsAtStop: SessionTurnRecord[],
+	) {
+		const queued = dedupeFollowupQueueTurns(
+			(sessionStateById[sessionId]?.turns ?? turnsAtStop).filter(
+				(turn) =>
+					isQueuedMessageTurn(turn) &&
+					isAgentTurn(turn) &&
+					!isOptimisticTurn(turn),
+			),
+		);
+		if (queued.length === 0) return;
+		let room = MAX_COMPOSER_ATTACHMENTS - composer.attachments.length;
+		let kept = 0;
+		const returnable: Array<{
+			turn: SessionTurnRecord;
+			draft: QueuedTurnDraft;
+		}> = [];
+		for (const turn of queued) {
+			const draft = queuedTurnDraft(turn);
+			if (!draft || draft.attachments.length > room) {
+				kept += 1;
+				continue;
+			}
+			room -= draft.attachments.length;
+			returnable.push({ turn, draft });
+		}
+		const session = sdk.space(opSpaceId).session(sessionId);
+		const results = await Promise.allSettled(
+			returnable.map(({ turn }) => session.cancelTurn(turn.id)),
+		);
+		const returned: QueuedTurnDraft[] = [];
+		const cancelled: SessionTurnRecord[] = [];
+		const claimedTurnIds: string[] = [];
+		let failure: unknown = null;
+		results.forEach((result, index) => {
+			const { turn, draft } = returnable[index];
+			if (result.status === "fulfilled") {
+				returned.push(draft);
+				cancelled.push(result.value.turn);
+			} else if (
+				result.reason instanceof HttpError &&
+				result.reason.status === 409
+			) {
+				claimedTurnIds.push(turn.id);
+			} else failure ??= result.reason;
+		});
+		const draftKey = sessionComposerDraftKey(opSpaceId, {
+			kind: "session",
+			sessionId,
+		});
+		if (returned.length > 0) {
+			if (!disposed && activeComposerDraftKey === draftKey) {
+				composer.input = joinReturnedDraft(
+					returned.map((draft) => draft.text),
+					composer.input,
+				);
+				composer.setAttachments([
+					...returned.flatMap((draft) => draft.attachments),
+					...composer.attachments,
+				]);
+			} else {
+				writeSessionComposerDraftText(
+					draftKey,
+					joinReturnedDraft(
+						returned.map(queuedTurnDraftText),
+						readSessionComposerDraftText(draftKey),
+					),
+				);
+			}
+		}
+		if (disposed || spaceId !== opSpaceId) return;
+		const current = sessionStateById[sessionId];
+		if (current && cancelled.length > 0) {
+			workspace.sessionStateById = {
+				...sessionStateById,
+				[sessionId]: {
+					...current,
+					turns: mergeTurnsById(
+						cancelled.reduce(removeQueuedFollowupDuplicates, current.turns),
+						cancelled,
+						{ preferIncoming: true },
+					),
+				},
+			};
+		}
+		if (returned.length > 0 || kept > 0)
+			queueReturnNotice = { sessionId, returned: returned.length, kept };
+		if (failure)
+			setComposerError(
+				failure instanceof Error
+					? failure.message
+					: "Failed to cancel follow-up",
+			);
+		if (claimedTurnIds.length > 0) {
+			await syncSessionNewer(sessionId, null).catch(() => undefined);
+			await Promise.all(
+				claimedTurnIds.map((turnId) =>
+					hydrateTurnOnce({ sessionId, turnId, reason: "stale-followup" }),
+				),
+			);
 		}
 	}
 
@@ -3609,6 +3761,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			// Invalidate before the UI-only early return so Recent revalidates later.
 			noteViewerActivity();
 			viewport.markSendSucceeded();
+			queueReturnNotice = null;
 			// Prompt already accepted server-side. If we left the space, skip local
 			// adopt; other hosts / re-enter will load via WS or session fetch.
 			if (disposed || spaceId !== opSpaceId) {
@@ -4967,6 +5120,9 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		},
 		get composerNotice() {
 			return composerNotice;
+		},
+		get queueReturnMessage() {
+			return queueReturnMessage;
 		},
 		get composerShowsBillingAction() {
 			return composerShowsBillingAction;

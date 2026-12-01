@@ -287,7 +287,7 @@ async function cancelQueuedTurn(input: {
     if (!session || session.spaceId !== input.spaceId) throw new Error("session not found");
     const [turn] = await tx.select().from(sessionTurns).where(and(eq(sessionTurns.id, input.turnId), eq(sessionTurns.sessionId, input.sessionId))).for("update").limit(1);
     if (turn?.status !== "queued") throw new Error("turn is not queued");
-    if (turn.intent !== "followup") throw new Error("only follow-up turns can be cancelled");
+    if (turn.intent !== "followup" && turn.intent !== "steer") throw new Error("only follow-up and steer turns can be cancelled");
     const [maxSequenceRow] = await tx.select({ max: sql<number>`coalesce(max(${sessionTurns.sequence}), 0)::int` }).from(sessionTurns).where(eq(sessionTurns.sessionId, input.sessionId));
     return tx.update(sessionTurns).set({
       sequence: (maxSequenceRow?.max ?? turn.sequence) + 1,

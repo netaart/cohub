@@ -893,7 +893,7 @@ test("buildTurnTimelineItems uses total duration and cost for direct generation"
 	);
 });
 
-test("buildTurnTimelineItems never renders a queued follow-up as the streaming turn", () => {
+test("buildTurnTimelineItems never renders a queued follow-up or steer as the streaming turn", () => {
 	const items = buildTurnTimelineItems({
 		sessionId: "s1",
 		// The live turn record is not loaded yet; only a queued follow-up is.
@@ -907,6 +907,33 @@ test("buildTurnTimelineItems never renders a queued follow-up as the streaming t
 				intent: "followup",
 				userContent: [{ type: "text", text: "queued follow-up" }],
 				userText: "queued follow-up",
+				assistantContent: null,
+				assistantText: null,
+				provider: null,
+				model: null,
+				stopReason: null,
+				errorMessage: null,
+				finalUsage: null,
+				totalUsage: null,
+				summary: null,
+				intermediateIndex: null,
+				intermediateSummary: null,
+				meta: null,
+				startedAt: null,
+				durationMs: null,
+				completedAt: null,
+				createdAt: "2026-01-01T00:00:00.000Z",
+				updatedAt: "2026-01-01T00:00:00.000Z",
+			},
+			{
+				id: "turn-steer",
+				sessionId: "s1",
+				userUuid: null,
+				sequence: 3,
+				status: "queued",
+				intent: "steer",
+				userContent: [{ type: "text", text: "queued steer" }],
+				userText: "queued steer",
 				assistantContent: null,
 				assistantText: null,
 				provider: null,
@@ -952,9 +979,14 @@ test("buildTurnTimelineItems never renders a queued follow-up as the streaming t
 		},
 	});
 
-	// The queued follow-up is owned by the queue UI, not the timeline.
+	// Queued follow-ups and steers are owned by the queue UI, not the timeline.
+	const queuedIds = new Set(["turn-queued", "turn-steer"]);
 	assert.equal(
-		items.some((item) => "turn" in item && item.turn.id === "turn-queued"),
+		items.some((item) =>
+			"turn" in item
+				? queuedIds.has(item.turn.id)
+				: item.kind === "message" && queuedIds.has(item.message.sourceId ?? ""),
+		),
 		false,
 	);
 	// The live process still renders, anchored to the real streaming turn.
