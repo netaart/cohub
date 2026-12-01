@@ -3162,5 +3162,22 @@
 	"byok_login_copied": "已复制",
 	"byok_login_waiting": "等待授权…",
 	"byok_login_failed": "登录失败",
-	"byok_start_failed": "无法开始登录。"
+	"byok_start_failed": "无法开始登录。",
+	"byok_status_cooldown": "已达用量上限 · {time} 恢复",
+	"byok_status_owner_reauth": "需要所有者重新登录",
+	"byok_share": "共享",
+	"byok_shared_count": "已共享给 {count} 人",
+	"byok_share_username": "用户名",
+	"byok_share_hint": "对方以 {name} 选择它的模型，看不到你的登录凭证。",
+	"byok_share_failed": "共享失败。",
+	"byok_unshare": "停止与 {user} 共享",
+	"byok_unshare_failed": "停止共享失败。",
+	"byok_usage_heading": "最近 {days} 天",
+	"byok_usage_line": "{requests} 次请求 · {tokens} tokens",
+	"byok_usage_none": "暂无用量",
+	"byok_you": "你",
+	"byok_shared_heading": "共享给你的",
+	"byok_shared_by": "{user} 共享",
+	"byok_leave_confirm": "移除 {name}？之后需要对方再次共享才能使用它的模型。",
+	"byok_set_username": "共享前请先在「通用」设置中设定用户名。"
 }

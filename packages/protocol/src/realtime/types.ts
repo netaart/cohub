@@ -18,7 +18,7 @@ import type { AppDomainRecord, AppDomainRemovedReason } from "../app-domains.js"
 import type { AppRtcPublication } from "../rtc/index.js";
 import type { Actor, ActorKind, ActorModel } from "../provenance.js";
 import type { InboxItem, InboxReadTarget, InboxSummary, Notice } from "../notifications.js";
-import type { ByokProvider } from "../byok.js";
+import type { ByokProviders } from "../byok.js";
 import type {
   BoardAwarenessClientPayload,
   BoardAwarenessUpdate,
@@ -1040,7 +1040,7 @@ export type NotificationSentEvent = NotificationDomainEvent<"notification.sent",
   inbox: boolean;
 }>;
 
-/** The user's BYOK providers changed: signed in, removed, or need to sign in again. */
+/** The user's own or shared BYOK providers changed: connected, shared, removed, limited or signed out. */
 export type ByokProvidersChangedEvent = {
   id: string;
   timestamp: number;
@@ -1050,7 +1050,7 @@ export type ByokProvidersChangedEvent = {
   spaceId?: null;
   sessionId?: null;
   rooms?: RealtimeRoom[];
-  payload: { providers: ByokProvider[] };
+  payload: ByokProviders;
 };
 
 export type RealtimeServerEvent =

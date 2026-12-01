@@ -3282,5 +3282,22 @@
 	"byok_login_copied": "Copied",
 	"byok_login_waiting": "Waiting for approval…",
 	"byok_login_failed": "Sign-in failed",
-	"byok_start_failed": "Couldn't start sign-in."
+	"byok_start_failed": "Couldn't start sign-in.",
+	"byok_status_cooldown": "Limit reached · resets {time}",
+	"byok_status_owner_reauth": "Owner needs to sign in again",
+	"byok_share": "Share",
+	"byok_shared_count": "Shared with {count}",
+	"byok_share_username": "Username",
+	"byok_share_hint": "They pick its models as {name} and never see your sign-in.",
+	"byok_share_failed": "Couldn't share the provider.",
+	"byok_unshare": "Stop sharing with {user}",
+	"byok_unshare_failed": "Couldn't stop sharing.",
+	"byok_usage_heading": "Last {days} days",
+	"byok_usage_line": "{requests} requests · {tokens} tokens",
+	"byok_usage_none": "No usage yet",
+	"byok_you": "You",
+	"byok_shared_heading": "Shared with you",
+	"byok_shared_by": "Shared by {user}",
+	"byok_leave_confirm": "Remove {name}? You can't use its models until it's shared with you again.",
+	"byok_set_username": "Set a username in General settings before sharing."
 }

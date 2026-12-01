@@ -16,6 +16,7 @@ import {
   primaryKey,
   check,
   doublePrecision,
+  date,
   type AnyPgColumn,
 } from "drizzle-orm/pg-core";
 import type { ContentBlock } from "@cohub/protocol/core";
@@ -1581,6 +1582,7 @@ export const byokProviders = v2.table(
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     status: varchar("status", { length: 16 }).$type<ByokProviderStatus>().notNull().default("active"),
     error: text("error"),
+    cooldownUntil: timestamp("cooldown_until", { withTimezone: true }),
     refreshedAt: timestamp("refreshed_at", { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -1589,5 +1591,38 @@ export const byokProviders = v2.table(
     userNameUniqueIdx: uniqueIndex("v2_uq_byok_providers_user_name").on(table.userId, table.name),
     activeExpiresIdx: index("v2_idx_byok_providers_active_expires").on(table.expiresAt).where(sql`${table.status} = 'active'`),
     statusCheck: check("v2_chk_byok_providers_status", sql`${table.status} in ('active', 'needs_reauth')`),
+  }),
+);
+
+/** Users a BYOK provider is shared with. They use it as `<owner username>/<name>` without seeing its credential. */
+export const byokProviderGrants = v2.table(
+  "byok_provider_grants",
+  {
+    providerId: uuid("provider_id").notNull(),
+    granteeId: varchar("grantee_id", { length: 255 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    pk: primaryKey({ name: "v2_pk_byok_provider_grants", columns: [table.providerId, table.granteeId] }),
+    granteeIdx: index("v2_idx_byok_provider_grants_grantee").on(table.granteeId),
+  }),
+);
+
+/** Daily requests and tokens per BYOK provider and user, so owners see who used their subscription. */
+export const byokProviderUsageDaily = v2.table(
+  "byok_provider_usage_daily",
+  {
+    providerId: uuid("provider_id").notNull(),
+    userId: varchar("user_id", { length: 255 }).notNull(),
+    day: date("day", { mode: "string" }).notNull(),
+    requestCount: integer("request_count").notNull().default(0),
+    errorCount: integer("error_count").notNull().default(0),
+    inputTokens: bigint("input_tokens", { mode: "number" }).notNull().default(0),
+    outputTokens: bigint("output_tokens", { mode: "number" }).notNull().default(0),
+    cacheReadTokens: bigint("cache_read_tokens", { mode: "number" }).notNull().default(0),
+    totalTokens: bigint("total_tokens", { mode: "number" }).notNull().default(0),
+  },
+  (table) => ({
+    pk: primaryKey({ name: "v2_pk_byok_provider_usage_daily", columns: [table.providerId, table.day, table.userId] }),
   }),
 );

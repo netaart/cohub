@@ -86,15 +86,24 @@ export function byokModels(kind: ByokProviderKind): Array<{ id: string; name: st
   return KINDS[kind].provider().getModels().map((model) => ({ id: model.id, name: model.name }));
 }
 
-/** Runtime-only marker on a provider config whose auth comes from a BYOK provider. */
-export type ByokProviderRef = { id: string; kind: ByokProviderKind };
+/**
+ * A BYOK provider as one user sees it: their own (`name`), or one shared with
+ * them (`<owner username>/<name>`, with `granteeId` set to the user).
+ * Also the runtime-only marker on its provider config.
+ */
+export type ByokRuntimeProvider = {
+  id: string;
+  kind: ByokProviderKind;
+  name: string;
+  granteeId?: string;
+};
 
-export function getByokProviderRef(config: ProviderConfig | undefined): ByokProviderRef | undefined {
-  const ref = config?.byok as ByokProviderRef | undefined;
+export function getByokProviderRef(config: ProviderConfig | undefined): ByokRuntimeProvider | undefined {
+  const ref = config?.byok as ByokRuntimeProvider | undefined;
   return ref && typeof ref.id === "string" ? ref : undefined;
 }
 
-function byokProviderConfig(ref: ByokProviderRef): ProviderConfig {
+function byokProviderConfig(ref: ByokRuntimeProvider): ProviderConfig {
   const provider = KINDS[ref.kind].provider();
   const models = provider.getModels().map((model): ModelDef => ({
     id: model.id,
@@ -114,8 +123,6 @@ function byokProviderConfig(ref: ByokProviderRef): ProviderConfig {
   return { baseUrl: provider.baseUrl, models, byok: ref };
 }
 
-export type ByokRuntimeProvider = ByokProviderRef & { name: string };
-
 /**
  * Add BYOK providers to a resolved catalog. A BYOK provider replaces a user
  * models.json provider of the same name but never a platform provider.
@@ -129,7 +136,7 @@ export function withByokProviders(
   const providers = { ...config.providers };
   for (const provider of input.providers) {
     if (platformNames.has(provider.name)) continue;
-    providers[provider.name] = byokProviderConfig({ id: provider.id, kind: provider.kind });
+    providers[provider.name] = byokProviderConfig(provider);
   }
   return { providers };
 }
@@ -170,44 +177,60 @@ export function isTerminalRefreshError(error: unknown): boolean {
   return TERMINAL_REFRESH_ERROR.test(error instanceof Error ? error.message : String(error));
 }
 
-export class ByokSignInRequiredError extends Error {
-  constructor(readonly providerName: string) {
-    super(`BYOK provider "${providerName}" needs to sign in again in Settings → BYOK`);
-    this.name = "ByokSignInRequiredError";
+/** A BYOK provider that cannot serve requests right now; retrying does not help. */
+export class ByokUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ByokUnavailableError";
+  }
+
+  static signInRequired(provider: Pick<ByokRuntimeProvider, "name" | "granteeId">) {
+    return new ByokUnavailableError(provider.granteeId
+      ? `BYOK provider "${provider.name}" needs its owner to sign in again`
+      : `BYOK provider "${provider.name}" needs to sign in again in Settings → BYOK`);
+  }
+
+  static revoked(provider: Pick<ByokRuntimeProvider, "name">) {
+    return new ByokUnavailableError(`BYOK provider "${provider.name}" is no longer shared with you`);
+  }
+
+  static coolingDown(provider: Pick<ByokRuntimeProvider, "name">, until: Date) {
+    const minutes = Math.max(1, Math.ceil((until.getTime() - Date.now()) / 60_000));
+    return new ByokUnavailableError(`BYOK provider "${provider.name}" reached its usage limit; try again in ~${minutes} min`);
   }
 }
 
-/** Sealed credential storage, one row per BYOK provider. */
+/** Sealed credential storage. Every call checks that the reader still owns or is granted the provider. */
 export type ByokVault = {
-  /** Throws `ByokSignInRequiredError` when the provider needs a new sign-in. */
-  read(id: string): Promise<OAuthCredential | undefined>;
+  /** Throws `ByokUnavailableError` when the provider is revoked, cooling down or needs a new sign-in. */
+  read(provider: ByokRuntimeProvider): Promise<OAuthCredential | undefined>;
   /** Serialized across processes; `fn` sees the current credential under the lock. */
-  modify(id: string, fn: (current: OAuthCredential) => Promise<OAuthCredential | undefined>): Promise<OAuthCredential | undefined>;
-  markSignInRequired(id: string, error: string): Promise<void>;
+  modify(provider: ByokRuntimeProvider, fn: (current: OAuthCredential) => Promise<OAuthCredential | undefined>): Promise<OAuthCredential | undefined>;
+  markSignInRequired(provider: ByokRuntimeProvider, error: string): Promise<void>;
+  setCooldown(provider: ByokRuntimeProvider, until: Date): Promise<void>;
 };
 
 /** Expose a user's BYOK providers to pi as a credential store keyed by provider name. */
-export function createByokCredentialStore(vault: ByokVault, providers: ReadonlyMap<string, ByokProviderRef>): CredentialStore {
-  const idOf = (name: string) => providers.get(name)?.id;
+export function createByokCredentialStore(vault: ByokVault, providers: ReadonlyMap<string, ByokRuntimeProvider>): CredentialStore {
   return {
     async read(name) {
-      const id = idOf(name);
-      return id ? vault.read(id) : undefined;
+      const provider = providers.get(name);
+      return provider ? vault.read(provider) : undefined;
     },
     async list() {
       return [...providers.keys()].map((providerId): CredentialInfo => ({ providerId, type: "oauth" }));
     },
     async modify(name, fn) {
-      const id = idOf(name);
-      if (!id) return undefined;
+      const provider = providers.get(name);
+      if (!provider) return undefined;
       try {
-        return await vault.modify(id, async (current) => {
+        return await vault.modify(provider, async (current) => {
           const next: Credential | undefined = await fn(current);
           return next?.type === "oauth" ? next : undefined;
         });
       } catch (error) {
         if (isTerminalRefreshError(error)) {
-          await vault.markSignInRequired(id, error instanceof Error ? error.message : String(error));
+          await vault.markSignInRequired(provider, error instanceof Error ? error.message : String(error));
         }
         throw error;
       }
@@ -218,9 +241,20 @@ export function createByokCredentialStore(vault: ByokVault, providers: ReadonlyM
   };
 }
 
+const USAGE_LIMIT = /usage limit/i;
+const USAGE_LIMIT_RESET_MINUTES = /~\s*(\d+)\s*min/i;
+const DEFAULT_COOLDOWN_MS = 10 * 60 * 1000;
+
+/** When a provider error reports a reached subscription usage limit, the time it resets. */
+export function usageLimitResetAt(errorMessage: string | undefined, now = Date.now()): Date | null {
+  if (!errorMessage || !USAGE_LIMIT.test(errorMessage)) return null;
+  const minutes = Number(errorMessage.match(USAGE_LIMIT_RESET_MINUTES)?.[1]);
+  return new Date(now + (Number.isFinite(minutes) && minutes > 0 ? (minutes + 1) * 60_000 : DEFAULT_COOLDOWN_MS));
+}
+
 /** Auth for the BYOK providers in a merged catalog, or undefined when it has none. */
 export function createByokAuthSource(config: ModelsConfig, vault: ByokVault | undefined): ByokAuthSource | undefined {
-  const refs = new Map<string, ByokProviderRef>();
+  const refs = new Map<string, ByokRuntimeProvider>();
   for (const [name, provider] of Object.entries(config.providers)) {
     const ref = getByokProviderRef(provider);
     if (ref) refs.set(name, ref);
@@ -231,6 +265,10 @@ export function createByokAuthSource(config: ModelsConfig, vault: ByokVault | un
     oauth: (name) => {
       const ref = refs.get(name);
       return ref ? byokOAuth(ref.kind) : undefined;
+    },
+    reportUsageLimit: (name, until) => {
+      const ref = refs.get(name);
+      if (ref) void vault.setCooldown(ref, until).catch(() => undefined);
     },
   };
 }

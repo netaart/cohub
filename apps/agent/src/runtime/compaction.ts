@@ -62,7 +62,7 @@ function resolveCompactionSettings(contextWindow: number) {
 }
 
 /** The `contextCompaction` task model summarizes when configured; otherwise the session model does. */
-type SummarizerModel = Model<Api> & { credential?: UsageCredential };
+type SummarizerModel = Model<Api> & { credential?: UsageCredential; byokProviderId?: string };
 
 async function resolveSummarizer(handle: SessionHandle, model: SummarizerModel, actorUserId: string | null): Promise<{ model: SummarizerModel; models: Models } | null> {
   const config = await loadContextCompactionConfig(actorUserId).catch((error) => {
@@ -313,7 +313,7 @@ export async function maybeAutoCompact(
         tokensBefore: result.tokensBefore,
         estimatedTokensAfter,
         firstKeptEntryId,
-        model: { provider: summarizer.model.provider, id: summarizer.model.id, credential: summarizer.model.credential, baseUrl: summarizer.model.baseUrl },
+        model: { provider: summarizer.model.provider, id: summarizer.model.id, credential: summarizer.model.credential, baseUrl: summarizer.model.baseUrl, byokProviderId: summarizer.model.byokProviderId },
         contextWindow,
         keepRecentTokens: settings.keepRecentTokens,
         summarizedMessageCount,

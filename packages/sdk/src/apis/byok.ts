@@ -4,13 +4,34 @@ import type { HttpTransport } from "../transport.js";
 export class ByokApi {
   constructor(private readonly transport: HttpTransport) {}
 
-  /** The user's connected providers and the kinds that can be connected. */
+  /** The user's own providers, the providers shared with them, and the kinds that can be connected. */
   list() {
     return this.transport.request<ByokProvidersResponse>("/api/me/byok/providers");
   }
 
   remove(name: string) {
-    return this.transport.request<{ ok: true }>(`/api/me/byok/providers/${encodeURIComponent(name)}`, { method: "DELETE" });
+    return this.transport.request<ByokProvidersResponse>(`/api/me/byok/providers/${encodeURIComponent(name)}`, { method: "DELETE" });
+  }
+
+  /** Let another user pick this provider's models as `<your username>/<name>`. */
+  share(name: string, username: string) {
+    return this.transport.request<ByokProvidersResponse>(`/api/me/byok/providers/${encodeURIComponent(name)}/grants`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username }),
+    });
+  }
+
+  unshare(name: string, userId: string) {
+    return this.transport.request<ByokProvidersResponse>(
+      `/api/me/byok/providers/${encodeURIComponent(name)}/grants/${encodeURIComponent(userId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  /** Remove a provider someone shared with you, by its `<owner>/<name>`. */
+  leave(name: string) {
+    return this.transport.request<ByokProvidersResponse>(`/api/me/byok/shared/${encodeURIComponent(name)}`, { method: "DELETE" });
   }
 
   /** Start a device-code sign-in. Connecting an existing name of the same kind replaces its credential. */

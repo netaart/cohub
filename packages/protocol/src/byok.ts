@@ -10,6 +10,30 @@ export const BYOK_PROVIDER_NAME_PATTERN = /^[a-z0-9][a-z0-9-]{0,31}$/;
 
 export type ByokProviderStatus = "active" | "needs_reauth";
 
+/** Usage totals are reported over this many days. */
+export const BYOK_USAGE_WINDOW_DAYS = 30;
+
+export type ByokUser = {
+  id: string;
+  username: string | null;
+  displayName: string;
+  avatarUrl: string | null;
+};
+
+export type ByokModel = { id: string; name: string };
+
+export type ByokUsage = {
+  user: ByokUser;
+  requests: number;
+  totalTokens: number;
+};
+
+export type ByokGrant = {
+  user: ByokUser;
+  createdAt: string;
+};
+
+/** A provider the user connected. `usage` covers everyone using it, the owner included. */
 export type ByokProvider = {
   name: string;
   kind: ByokProviderKind;
@@ -17,9 +41,25 @@ export type ByokProvider = {
   plan: string | null;
   status: ByokProviderStatus;
   error: string | null;
-  models: Array<{ id: string; name: string }>;
+  /** Set while the subscription's usage limit is reached; requests fail until then. */
+  cooldownUntil: string | null;
+  models: ByokModel[];
+  grants: ByokGrant[];
+  usage: ByokUsage[];
   createdAt: string;
   updatedAt: string;
+};
+
+/** A provider another user shared, selectable as `<owner username>/<name>`. */
+export type ByokSharedProvider = {
+  name: string;
+  kind: ByokProviderKind;
+  owner: ByokUser;
+  plan: string | null;
+  status: ByokProviderStatus;
+  cooldownUntil: string | null;
+  models: ByokModel[];
+  sharedAt: string;
 };
 
 export type ByokProviderKindInfo = {
@@ -28,8 +68,12 @@ export type ByokProviderKindInfo = {
   defaultName: string;
 };
 
-export type ByokProvidersResponse = {
+export type ByokProviders = {
   providers: ByokProvider[];
+  shared: ByokSharedProvider[];
+};
+
+export type ByokProvidersResponse = ByokProviders & {
   kinds: ByokProviderKindInfo[];
 };
 

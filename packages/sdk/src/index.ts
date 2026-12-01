@@ -50,16 +50,22 @@ export type {
   PushTransport,
 } from "@cohub/protocol";
 export type { InboxChangedEvent, NotificationSentEvent } from "@cohub/protocol/realtime";
-export { BYOK_PROVIDER_KINDS, BYOK_PROVIDER_NAME_PATTERN, isByokProviderKind } from "@cohub/protocol";
+export { BYOK_PROVIDER_KINDS, BYOK_PROVIDER_NAME_PATTERN, BYOK_USAGE_WINDOW_DAYS, isByokProviderKind } from "@cohub/protocol";
 export type {
+  ByokGrant,
   ByokLogin,
   ByokLoginInput,
   ByokLoginState,
+  ByokModel,
   ByokProvider,
   ByokProviderKind,
   ByokProviderKindInfo,
+  ByokProviders,
   ByokProviderStatus,
   ByokProvidersResponse,
+  ByokSharedProvider,
+  ByokUsage,
+  ByokUser,
 } from "@cohub/protocol";
 export type { ByokProvidersChangedEvent } from "@cohub/protocol/realtime";
 export type {

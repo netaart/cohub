@@ -7,7 +7,7 @@ import {
 } from "@cohub/infra/config-runtime/models";
 import type { UsageCredential } from "@cohub/protocol/runtime";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { createByokAuthSource, type ByokVault } from "@cohub/model-runtime/byok";
+import { createByokAuthSource, getByokProviderRef, type ByokVault } from "@cohub/model-runtime/byok";
 import type { ByokAuthSource } from "@cohub/model-runtime/pi-models-adapter";
 
 export type RuntimeLlmModel = Model<Api> & {
@@ -17,6 +17,7 @@ export type RuntimeLlmModel = Model<Api> & {
   /** Discovery hint: hidden models stay resolvable by id but never become implicit defaults. */
   hidden?: boolean;
   credential?: UsageCredential;
+  byokProviderId?: string;
 };
 
 function finiteNumberOrZero(value: unknown): number {
@@ -45,6 +46,7 @@ export class CompletionModelRegistry {
     for (const [provider, providerConfig] of Object.entries(merged.providers ?? {})) {
       const apiKey = providerConfig.apiKey;
       if (apiKey) this.providerApiKeys.set(provider, apiKey);
+      const byokProviderId = getByokProviderRef(providerConfig)?.id;
 
       for (const modelDef of providerConfig.models ?? []) {
         const api = modelDef.api ?? providerConfig.api;
@@ -68,6 +70,7 @@ export class CompletionModelRegistry {
           headers: mergeHeaders(providerConfig.headers, modelDef.headers),
           compat: (modelDef.compat ?? providerConfig.compat) as Model<Api>["compat"],
           credential: modelDef.credential,
+          byokProviderId,
           hidden: modelDef.hidden === true,
         } as RuntimeLlmModel);
       }

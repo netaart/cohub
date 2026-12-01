@@ -1,5 +1,12 @@
 import { Hono, type Context } from "hono";
-import { deleteByokProvider, listByokProviders } from "@cohub/core/byok";
+import {
+  ByokRequestError,
+  deleteByokProvider,
+  grantByokProvider,
+  leaveByokProvider,
+  listByokProviders,
+  revokeByokGrant,
+} from "@cohub/core/byok";
 import { byokProviders } from "@cohub/db";
 import { listByokKinds } from "@cohub/model-runtime/byok";
 import {
@@ -23,6 +30,22 @@ function owner(c: Context): AuthUser | Response {
   return principal ? c.json({ message: "forbidden" }, 403) : c.json({ message: "unauthorized" }, 401);
 }
 
+async function providersResponse(userId: string): Promise<ByokProvidersResponse> {
+  return { ...(await listByokProviders(db, userId)), kinds: listByokKinds() };
+}
+
+/** Run a change, tell everyone affected, and answer with the caller's lists. */
+async function respond(c: Context, userId: string, change: () => Promise<Iterable<string>>) {
+  try {
+    const affected = await change();
+    await publishByokChanged(affected);
+    return c.json(await providersResponse(userId));
+  } catch (error) {
+    if (error instanceof ByokRequestError) return c.json({ message: error.message }, error.status);
+    throw error;
+  }
+}
+
 function parseLoginInput(value: unknown): ByokLoginInput | string {
   const body = value as Partial<ByokLoginInput> | null;
   if (!isByokProviderKind(body?.kind)) return `kind must be one of: ${listByokKinds().map((item) => item.kind).join(", ")}`;
@@ -35,17 +58,44 @@ function parseLoginInput(value: unknown): ByokLoginInput | string {
 router.get("/byok/providers", async (c) => {
   const user = owner(c);
   if (user instanceof Response) return user;
-  const response: ByokProvidersResponse = { providers: await listByokProviders(db, user.uuid), kinds: listByokKinds() };
-  return c.json(response);
+  return c.json(await providersResponse(user.uuid));
 });
 
 router.delete("/byok/providers/:name", async (c) => {
   const user = owner(c);
   if (user instanceof Response) return user;
-  const name = c.req.param("name");
-  if (!(await deleteByokProvider(db, user.uuid, name))) return c.json({ message: `Provider "${name}" not found` }, 404);
-  await publishByokChanged(user.uuid);
-  return c.json({ ok: true });
+  return respond(c, user.uuid, () => deleteByokProvider(db, user.uuid, c.req.param("name")));
+});
+
+router.post("/byok/providers/:name/grants", async (c) => {
+  const user = owner(c);
+  if (user instanceof Response) return user;
+  const body = await c.req.json().catch(() => null) as { username?: unknown } | null;
+  if (typeof body?.username !== "string" || !body.username.trim()) return c.json({ message: "username is required" }, 400);
+  const username = body.username;
+  return respond(c, user.uuid, async () => {
+    const { granteeId } = await grantByokProvider(db, { ownerId: user.uuid, name: c.req.param("name"), username });
+    return [user.uuid, granteeId];
+  });
+});
+
+router.delete("/byok/providers/:name/grants/:userId", async (c) => {
+  const user = owner(c);
+  if (user instanceof Response) return user;
+  const granteeId = c.req.param("userId");
+  return respond(c, user.uuid, async () => {
+    await revokeByokGrant(db, { ownerId: user.uuid, name: c.req.param("name"), granteeId });
+    return [user.uuid, granteeId];
+  });
+});
+
+router.delete("/byok/shared/:name{.+}", async (c) => {
+  const user = owner(c);
+  if (user instanceof Response) return user;
+  return respond(c, user.uuid, async () => {
+    const { ownerId } = await leaveByokProvider(db, { userId: user.uuid, name: c.req.param("name") });
+    return [user.uuid, ownerId];
+  });
 });
 
 router.post("/byok/logins", async (c) => {

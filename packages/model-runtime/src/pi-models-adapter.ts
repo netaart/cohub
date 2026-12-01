@@ -2,6 +2,7 @@ import {
   createModels,
   createProvider,
   type Api,
+  type AssistantMessageEventStream,
   type CredentialStore,
   type Model,
   type Models,
@@ -19,6 +20,7 @@ import { openAICodexResponsesApi } from "@earendil-works/pi-ai/api/openai-codex-
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { piMessagesApi } from "@earendil-works/pi-ai/api/pi-messages.lazy";
+import { usageLimitResetAt } from "./byok.js";
 import { withImageInputs, type ImageInputOptions } from "./image-content.js";
 import { withoutMessageThreads } from "./message-threads.js";
 import { withRequestProfiles } from "./request-profile/index.js";
@@ -35,7 +37,25 @@ export type PiModelAuthSource = {
 export type ByokAuthSource = {
   credentials: CredentialStore;
   oauth(provider: string): OAuthAuth | undefined;
+  /** Record that the provider's subscription is out of usage until `until`. */
+  reportUsageLimit(provider: string, until: Date): void;
 };
+
+/** Watch a BYOK provider's responses for a reached usage limit. */
+function withUsageLimitReports(streams: ProviderStreams, report: (until: Date) => void): ProviderStreams {
+  const watch = <T extends AssistantMessageEventStream>(stream: T): T => {
+    void stream.result().then((message) => {
+      const until = message.stopReason === "error" ? usageLimitResetAt(message.errorMessage) : null;
+      if (until) report(until);
+    }, () => undefined);
+    return stream;
+  };
+  return {
+    ...streams,
+    stream: (model, context, options) => watch(streams.stream(model, context, options)),
+    streamSimple: (model, context, options) => watch(streams.streamSimple(model, context, options)),
+  };
+}
 
 const PI_API_STREAMS = {
   "anthropic-messages": withoutMessageThreads(anthropicMessagesApi()),
@@ -122,7 +142,13 @@ function buildModelsFromRegistry(
     }
     if (Object.keys(apiMap).length === 0) continue;
 
-    const oauth = registry.byok?.oauth(providerId);
+    const byok = registry.byok;
+    const oauth = byok?.oauth(providerId);
+    if (byok && oauth) {
+      for (const [api, streams] of Object.entries(apiMap) as Array<[Api, ProviderStreams]>) {
+        apiMap[api] = withUsageLimitReports(streams, (until) => byok.reportUsageLimit(providerId, until));
+      }
+    }
     models.setProvider(
       createProvider({
         id: providerId,

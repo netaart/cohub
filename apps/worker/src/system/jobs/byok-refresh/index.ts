@@ -18,9 +18,9 @@ const logger = createLogger({ serviceName: "cohub-worker" });
 const BATCH_SIZE = 200;
 
 const vault = createByokVault(db, createByokSecretBox(config.appEncryptionKey), {
-  onSignInRequired: (userId) => {
-    void publishByokProvidersChanged(db, userId, (event) => redisCommandClient.publish(REALTIME_OUTBOUND_CHANNEL, JSON.stringify(event)))
-      .catch((error) => logger.warn("[BYOK] failed to publish provider change", { userId, error }));
+  onChanged: (userIds) => {
+    void publishByokProvidersChanged(db, userIds, (event) => redisCommandClient.publish(REALTIME_OUTBOUND_CHANNEL, JSON.stringify(event)))
+      .catch((error) => logger.warn("[BYOK] failed to publish provider change", { userIds, error }));
   },
 });
 

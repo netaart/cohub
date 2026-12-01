@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
+  byokProviderAudience,
   createByokSecretBox,
   createByokVault,
+  listByokRuntimeProviders,
   publishByokProvidersChanged,
   saveByokProvider,
 } from "@cohub/core/byok";
@@ -17,12 +19,12 @@ const logger = createLogger({ serviceName: "cohub-api" });
 
 const box = createByokSecretBox(config.appEncryptionKey);
 
-export const publishByokChanged = (userId: string) =>
-  publishByokProvidersChanged(db, userId, dispatchRealtimeEvent).catch((error) => {
-    logger.warn("[BYOK] failed to publish provider change", { userId, error });
+export const publishByokChanged = (userIds: Iterable<string>) =>
+  publishByokProvidersChanged(db, userIds, dispatchRealtimeEvent).catch((error) => {
+    logger.warn("[BYOK] failed to publish provider change", { error });
   });
 
-export const byokVault = createByokVault(db, box, { onSignInRequired: (userId) => void publishByokChanged(userId) });
+export const byokVault = createByokVault(db, box, { onChanged: (userIds) => void publishByokChanged(userIds) });
 
 const LOGIN_TTL_SEC = 20 * 60;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -88,7 +90,8 @@ async function runLogin(login: StoredLogin, controller: AbortController, onDevic
     });
     const provider = await saveByokProvider(db, box, { userId: login.userId, name: login.name, kind: login.kind, credential });
     await update({ state: "completed", provider });
-    await publishByokChanged(login.userId);
+    const saved = (await listByokRuntimeProviders(db, login.userId)).find((item) => item.name === login.name);
+    await publishByokChanged(saved ? await byokProviderAudience(db, saved.id) : [login.userId]);
   } catch (error) {
     const stop = controller.signal.reason instanceof LoginStop ? controller.signal.reason : null;
     const message = stop?.message ?? (error instanceof Error ? error.message : String(error));

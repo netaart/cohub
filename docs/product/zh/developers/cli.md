@@ -377,7 +377,7 @@ cohub generate "A calm lake at sunrise" --model <model> --output lake.png
 
 `models ls` 会展示每个 LLM 的百万 token 成本（如 `$3 /M input · $15 /M output`），并隐藏标记为 `hidden` 的模型。`models ls --model-type multimodal` 按分类（`image`、`video`、`audio`、`3d`、`decision`；`--category` 只看其中一类）列出生成模型，并展示每个模型的单位价格（如 `$0.04 / image`、`$0.10–$0.50 / second`）；`--json` 返回原始 `pricing` 对象（`unit`、`amount` 或 `min`/`max`、可选 `note`）。
 
-`byok login` 用设备码连接你自己的订阅：打开输出的页面并输入验证码后，它的模型会以 `--name`（默认 `codex`）提供，用 `-p codex -m <model>` 选择。`byok` 列出已连接的 Provider，`byok rm <name>` 断开连接。
+`byok login` 用设备码连接你自己的订阅：打开输出的页面并输入验证码后，它的模型会以 `--name`（默认 `codex`）提供，用 `-p codex -m <model>` 选择。`byok` 列出你的 Provider 和共享给你的 Provider。`byok share <name> <username>` 让对方以 `<你的用户名>/<name>` 使用它，`byok show <name>` 查看谁在用、用了多少，`byok unshare` 和 `byok leave` 结束共享，`byok rm <name>` 断开连接。
 
 ## 输出约定
 

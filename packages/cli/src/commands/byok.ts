@@ -1,42 +1,149 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { ByokLogin, ByokProvider } from "@neta-art/cohub";
+import { BYOK_USAGE_WINDOW_DAYS, type ByokLogin, type ByokProvider, type ByokUser } from "@neta-art/cohub";
 import type { Command } from "commander";
 import { createClient } from "../client.js";
-import { error, handleHttp, json as outJson, jsonRequested, ok, table } from "../output.js";
+import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok, table } from "../output.js";
 
 const POLL_MS = 2_000;
 
-const statusLabel = (provider: ByokProvider) => provider.status === "active" ? "active" : "sign in again";
+type ProviderState = Pick<ByokProvider, "status" | "cooldownUntil">;
+
+function statusLabel(provider: ProviderState) {
+  if (provider.status !== "active") return "sign in again";
+  if (provider.cooldownUntil) return `limit reached until ${formatLocalDateTime(provider.cooldownUntil)}`;
+  return "active";
+}
+
+const userLabel = (user: ByokUser) => user.username ? `@${user.username}` : user.displayName;
+
+function formatTokens(value: number) {
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1)}k`;
+  return String(value);
+}
+
+async function findProvider(client: ReturnType<typeof createClient>, name: string) {
+  const result = await client.byok.list();
+  const provider = result.providers.find((item) => item.name === name);
+  if (!provider) error(`Provider "${name}" not found`, `Yours: ${result.providers.map((item) => item.name).join(", ") || "none"}`);
+  return provider;
+}
 
 export function registerByok(program: Command): void {
   const cmd = program.command("byok").description("Model providers connected with your own subscription");
 
   cmd
     .command("list", { isDefault: true })
-    .description("List connected providers")
+    .description("List your providers and the ones shared with you")
     .option("--json", "Output as JSON")
     .action(async (opts: { json?: boolean }) => {
       const client = createClient();
       try {
         const result = await client.byok.list();
         if (jsonRequested(opts)) return outJson(result);
-        if (result.providers.length === 0) {
+        if (result.providers.length === 0 && result.shared.length === 0) {
           console.log(`\n  No providers. Connect one: cohub byok login ${result.kinds[0]?.kind ?? ""}\n`);
           return;
         }
-        table(result.providers.map((provider) => ({
-          name: provider.name,
-          kind: provider.kind,
-          account: [provider.account, provider.plan].filter(Boolean).join(" · "),
-          status: statusLabel(provider),
-          models: provider.models.map((model) => model.id).join(", "),
-        })), [
+        table([
+          ...result.providers.map((provider) => ({
+            name: provider.name,
+            owner: "you",
+            account: [provider.account, provider.plan].filter(Boolean).join(" · "),
+            status: statusLabel(provider),
+            shared: provider.grants.map((grant) => userLabel(grant.user)).join(", "),
+          })),
+          ...result.shared.map((provider) => ({
+            name: provider.name,
+            owner: userLabel(provider.owner),
+            account: provider.plan ?? "",
+            status: statusLabel(provider),
+            shared: "",
+          })),
+        ], [
           { key: "name", label: "Provider" },
-          { key: "kind", label: "Kind" },
+          { key: "owner", label: "Owner" },
           { key: "account", label: "Account" },
           { key: "status", label: "Status" },
-          { key: "models", label: "Models" },
+          { key: "shared", label: "Shared with" },
         ]);
+        console.log("\n  Pick a model with -p <provider> -m <model>; `cohub byok show <provider>` lists models and usage.\n");
+      } catch (e: unknown) {
+        handleHttp(e);
+      }
+    });
+
+  cmd
+    .command("show <name>")
+    .description(`Show a provider's models, who it is shared with, and usage over the last ${BYOK_USAGE_WINDOW_DAYS} days`)
+    .option("--json", "Output as JSON")
+    .action(async (name: string, opts: { json?: boolean }) => {
+      const client = createClient();
+      try {
+        const result = await client.byok.list();
+        const own = result.providers.find((item) => item.name === name);
+        const shared = result.shared.find((item) => item.name === name);
+        if (!own && !shared) error(`Provider "${name}" not found`);
+        if (jsonRequested(opts)) return outJson(own ?? shared);
+        const provider = own ?? shared;
+        console.log(`\n  ${name} · ${provider?.kind} · ${statusLabel(provider as ProviderState)}`);
+        if (own?.account) console.log(`  Account: ${[own.account, own.plan].filter(Boolean).join(" · ")}`);
+        if (shared) console.log(`  Shared by ${userLabel(shared.owner)}`);
+        if (own?.error && own.status !== "active") console.log(`  Error: ${own.error}`);
+        console.log(`  Models: ${provider?.models.map((model) => model.id).join(", ")}`);
+        if (own) {
+          console.log(`  Shared with: ${own.grants.map((grant) => userLabel(grant.user)).join(", ") || "nobody"}`);
+          console.log(`\n  Usage, last ${BYOK_USAGE_WINDOW_DAYS} days:`);
+          if (own.usage.length === 0) console.log("    none");
+          for (const item of own.usage) {
+            console.log(`    ${userLabel(item.user)}  ${item.requests} requests · ${formatTokens(item.totalTokens)} tokens`);
+          }
+        }
+        console.log("");
+      } catch (e: unknown) {
+        handleHttp(e);
+      }
+    });
+
+  cmd
+    .command("share <name> <username>")
+    .description("Let a user pick this provider's models as <your username>/<name>; they never see its credential")
+    .action(async (name: string, username: string) => {
+      const client = createClient();
+      try {
+        const result = await client.byok.share(name, username);
+        const provider = result.providers.find((item) => item.name === name);
+        ok(`Shared ${name} with @${username.replace(/^@/, "")} · now shared with ${provider?.grants.length ?? 1}`);
+      } catch (e: unknown) {
+        handleHttp(e);
+      }
+    });
+
+  cmd
+    .command("unshare <name> <username>")
+    .description("Stop sharing a provider with a user")
+    .action(async (name: string, username: string) => {
+      const client = createClient();
+      try {
+        const provider = await findProvider(client, name);
+        const handle = username.replace(/^@/, "").toLowerCase();
+        const grant = provider.grants.find((item) => item.user.username?.toLowerCase() === handle || item.user.id === username);
+        if (!grant) error(`${name} is not shared with ${username}`);
+        await client.byok.unshare(name, grant.user.id);
+        ok(`Stopped sharing ${name} with ${userLabel(grant.user)}`);
+      } catch (e: unknown) {
+        handleHttp(e);
+      }
+    });
+
+  cmd
+    .command("leave <name>")
+    .description("Remove a provider someone shared with you (named <owner>/<name>)")
+    .action(async (name: string) => {
+      const client = createClient();
+      try {
+        await client.byok.leave(name);
+        ok(`Removed ${name}`);
       } catch (e: unknown) {
         handleHttp(e);
       }
@@ -83,7 +190,7 @@ export function registerByok(program: Command): void {
   cmd
     .command("rm <name>")
     .alias("remove")
-    .description("Disconnect a provider and delete its stored sign-in")
+    .description("Disconnect a provider, delete its stored sign-in and stop sharing it")
     .action(async (name: string) => {
       const client = createClient();
       try {
