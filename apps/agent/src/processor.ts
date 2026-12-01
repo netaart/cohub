@@ -12,6 +12,7 @@ import { createSandboxCodingTools } from "./sandbox/tools.js";
 import { CohubModelRegistry } from "./runtime/model-registry.js";
 import { resolveBatchContextWindow } from "./runtime/batch-limit.js";
 import { loadRuntimeModelsConfigs } from "./runtime/models-loader.js";
+import { byokVault } from "./byok.js";
 import { loadImageToTextConfig } from "./runtime/model-tasks-config.js";
 import { loadSpaceEnvSnapshot } from "./runtime/env-cache.js";
 import { CompactionStateRecoveryError, maybeAutoCompact, OverflowRecoveryError, type CompactionOutcome } from "./runtime/compaction.js";
@@ -95,7 +96,7 @@ function warmupSandboxConnection(spaceId: string) {
 
 async function getModelRegistryForUser(userId: string | null | undefined, spaceId?: string | null) {
   const configs = await loadRuntimeModelsConfigs(userId?.trim() || null, spaceId?.trim() || null);
-  const registry = new CohubModelRegistry({ configs });
+  const registry = new CohubModelRegistry({ configs, byokVault });
   if (registry.getError()) {
     logger.warn(`[Agent] Model registry warning for ${userId?.trim() || "__platform__"}:`, registry.getError());
   }

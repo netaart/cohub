@@ -50,6 +50,18 @@ export type {
   PushTransport,
 } from "@cohub/protocol";
 export type { InboxChangedEvent, NotificationSentEvent } from "@cohub/protocol/realtime";
+export { BYOK_PROVIDER_KINDS, BYOK_PROVIDER_NAME_PATTERN, isByokProviderKind } from "@cohub/protocol";
+export type {
+  ByokLogin,
+  ByokLoginInput,
+  ByokLoginState,
+  ByokProvider,
+  ByokProviderKind,
+  ByokProviderKindInfo,
+  ByokProviderStatus,
+  ByokProvidersResponse,
+} from "@cohub/protocol";
+export type { ByokProvidersChangedEvent } from "@cohub/protocol/realtime";
 export type {
   ViewportAppContext, ViewportBoardContext, ViewportContext, ViewportFileContext, ViewportMediaContext, ViewportMediaMark, ViewportPortContext, ViewportSelectedNode, ViewportVisibleRect,
 } from "@cohub/protocol";

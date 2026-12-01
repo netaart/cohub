@@ -50,6 +50,8 @@ The composer is how you steer the Agent.
 
 Pick the model that matches the job. You can change models between turns when the UI allows it.
 
+To use your own subscription, connect it in **Settings → BYOK**. For example, sign in with ChatGPT to use Codex models. Its models appear under the name you chose. Usage counts against your plan, not your Cohub credits.
+
 ### Attachments
 
 Attach images or files when the Agent needs source material that is not already in the Space workspace.

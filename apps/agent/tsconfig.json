@@ -85,6 +85,12 @@
       "@cohub/model-runtime/pi-models-adapter": [
         "../../packages/model-runtime/src/pi-models-adapter.ts"
       ],
+      "@cohub/model-runtime/byok": [
+        "../../packages/model-runtime/src/byok.ts"
+      ],
+      "@cohub/core/byok": [
+        "../../packages/core/src/byok/index.ts"
+      ],
       "@cohub/infra/config-runtime/skills": [
         "../../packages/infra/src/config-runtime/skills.ts"
       ],

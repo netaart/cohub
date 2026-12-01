@@ -12,7 +12,11 @@ import {
   type CachedModelsConfig,
   type ModelsConfig,
 } from "@cohub/infra/config-runtime/models";
+import { listByokRuntimeProviders } from "@cohub/core/byok";
+import { withByokProviders } from "@cohub/model-runtime/byok";
 import type { UsageCredential } from "@cohub/protocol/runtime";
+import { byokVault } from "../byok.js";
+import { db } from "../db/index.js";
 import { config } from "../config.js";
 import { redisCommandClient } from "../redis.js";
 import { CompletionModelRegistry, type RuntimeLlmModel } from "./completion-registry.js";
@@ -85,6 +89,15 @@ async function loadCachedModels(input: {
   }
 }
 
+export async function isPlatformProviderName(name: string): Promise<boolean> {
+  const platform = await loadCachedModels({
+    redisKey: PLATFORM_MODELS_REDIS_KEY,
+    modelsPath: PLATFORM_MODELS_PATH,
+    allowMissing: false,
+  });
+  return Object.hasOwn(platform?.providers ?? {}, name);
+}
+
 export async function loadRuntimeModelsConfigs(userId?: string | null): Promise<ModelsConfig[]> {
   const platform = await loadCachedModels({
     redisKey: PLATFORM_MODELS_REDIS_KEY,
@@ -92,6 +105,7 @@ export async function loadRuntimeModelsConfigs(userId?: string | null): Promise<
     allowMissing: false,
   });
   const trimmedUserId = userId?.trim();
+  const byokPromise = trimmedUserId ? listByokRuntimeProviders(db, trimmedUserId) : Promise.resolve([]);
   const user = trimmedUserId
     ? await loadCachedModels({
         redisKey: getUserModelsRedisKey(trimmedUserId),
@@ -99,7 +113,7 @@ export async function loadRuntimeModelsConfigs(userId?: string | null): Promise<
         allowMissing: true,
       })
     : null;
-  return [resolveRuntimeModelsConfig({ platform, user })];
+  return [withByokProviders(resolveRuntimeModelsConfig({ platform, user }), { platform, providers: await byokPromise })];
 }
 
 export async function resolvePromptModelCredential(input: {
@@ -117,7 +131,7 @@ export async function resolveCompletionModel(input: {
   model?: string | null;
 }) {
   const configs = await loadRuntimeModelsConfigs(input.userId);
-  const registry = new CompletionModelRegistry(configs);
+  const registry = new CompletionModelRegistry(configs, byokVault);
   const provider = input.provider?.trim() || null;
   const modelId = input.model?.trim() || null;
 

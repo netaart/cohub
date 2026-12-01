@@ -2,8 +2,10 @@ import {
   createModels,
   createProvider,
   type Api,
+  type CredentialStore,
   type Model,
   type Models,
+  type OAuthAuth,
   type ProviderStreams,
   type SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
@@ -26,6 +28,13 @@ export type PiModelAuthSource = {
   getAvailable(): Array<Model<Api>>;
   getApiKey(provider: string): string | undefined;
   getHeaders(provider: string, modelId?: string): Record<string, string> | undefined;
+  /** BYOK providers sign in with OAuth; their credentials live in `credentials`. */
+  byok?: ByokAuthSource;
+};
+
+export type ByokAuthSource = {
+  credentials: CredentialStore;
+  oauth(provider: string): OAuthAuth | undefined;
 };
 
 const PI_API_STREAMS = {
@@ -86,7 +95,7 @@ function buildModelsFromRegistry(
   available: readonly Model<Api>[],
   focusModel?: Model<Api>,
 ): Models {
-  const models = createModels();
+  const models = createModels(registry.byok ? { credentials: registry.byok.credentials } : undefined);
   const byProvider = new Map<string, Model<Api>[]>();
 
   for (const model of available) {
@@ -113,12 +122,13 @@ function buildModelsFromRegistry(
     }
     if (Object.keys(apiMap).length === 0) continue;
 
+    const oauth = registry.byok?.oauth(providerId);
     models.setProvider(
       createProvider({
         id: providerId,
         name: providerId,
         models: catalog as readonly Model<Api>[],
-        auth: {
+        auth: oauth ? { oauth } : {
           apiKey: {
             name: `${providerId} API key`,
             // Live provider-scoped lookup; Pi merges the selected model's headers later.

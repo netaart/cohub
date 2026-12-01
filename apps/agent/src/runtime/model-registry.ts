@@ -1,5 +1,7 @@
 import type { UsageCredential } from "@cohub/protocol/runtime";
 import type { Api, Model } from "@earendil-works/pi-ai";
+import { createByokAuthSource, type ByokVault } from "@cohub/model-runtime/byok";
+import type { ByokAuthSource } from "@cohub/model-runtime/pi-models-adapter";
 import {
   DEFAULT_CONTEXT_WINDOW,
   mergeHeaders,
@@ -37,9 +39,12 @@ export class CohubModelRegistry {
   private providerApiKeys = new Map<string, string>();
   private loadError: string | undefined;
   private readonly configs: ModelsConfig[];
+  private readonly byokVault: ByokVault | undefined;
+  byok: ByokAuthSource | undefined;
 
-  constructor(input?: { configs?: Array<ModelsConfig | null | undefined> }) {
+  constructor(input?: { configs?: Array<ModelsConfig | null | undefined>; byokVault?: ByokVault }) {
     this.configs = input?.configs?.filter((item): item is ModelsConfig => Boolean(item)) ?? [];
+    this.byokVault = input?.byokVault;
     this.refresh();
   }
 
@@ -49,6 +54,7 @@ export class CohubModelRegistry {
     this.loadError = undefined;
 
     const mergedConfig = mergeModelsConfigs(...this.configs);
+    this.byok = createByokAuthSource(mergedConfig, this.byokVault);
     const mergedModels = new Map<string, CohubModel>();
 
     for (const [provider, providerConfig] of Object.entries(mergedConfig.providers)) {
@@ -104,6 +110,11 @@ export class CohubModelRegistry {
 
   getApiKey(provider: string): string | undefined {
     return this.providerApiKeys.get(provider);
+  }
+
+  /** Whether requests to `provider` carry credentials: an API key or a BYOK sign-in. */
+  hasAuth(provider: string): boolean {
+    return this.providerApiKeys.has(provider) || this.byok?.oauth(provider) !== undefined;
   }
 
   getHeaders(provider: string, modelId?: string): Record<string, string> | undefined {

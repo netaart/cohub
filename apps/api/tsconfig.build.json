@@ -61,6 +61,12 @@
       "@cohub/model-runtime/pi-models-adapter": [
         "../../packages/model-runtime/dist/pi-models-adapter.d.ts"
       ],
+      "@cohub/model-runtime/byok": [
+        "../../packages/model-runtime/dist/byok.d.ts"
+      ],
+      "@cohub/core/byok": [
+        "../../packages/core/dist/byok/index.d.ts"
+      ],
       "@cohub/infra/tracing/provider": [
         "../../packages/infra/dist/tracing/provider.d.ts"
       ],

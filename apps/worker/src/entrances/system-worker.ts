@@ -34,6 +34,7 @@ import {
 } from "@cohub/protocol";
 
 import { APP_RTC_LIVENESS_INTERVAL_MS, APP_RTC_SWEEP_JOB, APP_RTC_SWEEP_SCHEDULER_ID } from "@cohub/core/app-rtc";
+import { BYOK_REFRESH_INTERVAL_MS, BYOK_REFRESH_JOB, BYOK_REFRESH_SCHEDULER_ID } from "@cohub/core/byok";
 
 import "../system/jobs/index.js";
 
@@ -194,6 +195,23 @@ try {
   });
 } catch (error) {
   logger.error("[SystemWorker] Failed to ensure app RTC sweep schedule", {
+    error: error instanceof Error ? error.message : String(error),
+  });
+}
+
+try {
+  await systemQueue.upsertJobScheduler(
+    BYOK_REFRESH_SCHEDULER_ID,
+    { every: BYOK_REFRESH_INTERVAL_MS },
+    {
+      name: BYOK_REFRESH_JOB,
+      data: {},
+      opts: { attempts: 1, ...defaultJobRetention },
+    },
+  );
+  logger.info("[SystemWorker] Ensured BYOK refresh schedule", { schedulerId: BYOK_REFRESH_SCHEDULER_ID });
+} catch (error) {
+  logger.error("[SystemWorker] Failed to ensure BYOK refresh schedule", {
     error: error instanceof Error ? error.message : String(error),
   });
 }

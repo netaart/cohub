@@ -27,6 +27,7 @@ import {
 	History,
 	Info,
 	Keyboard,
+	KeyRound,
 	Loader2,
 	LogOut,
 	MessageSquareText,
@@ -2131,6 +2132,13 @@ function openReferralsSettings() {
 	});
 }
 
+function openByokSettings() {
+	showUserMenu = false;
+	void handleNavigate(withSettingsReturn("/settings/byok"), {
+		replace: area === "account",
+	});
+}
+
 function returnFromSettings() {
 	onClose?.();
 	// When we opened settings in-app, `from` is set and tab switches use
@@ -3404,6 +3412,7 @@ $effect(() => {
               </div>
             {/if}
             <a href="/settings/referrals" class="rail-menu-item" onclick={(e) => { e.preventDefault(); openReferralsSettings(); }}><Gift class="h-3.5 w-3.5" /><span>{m.nav_referrals({}, { locale })}</span></a>
+            <a href="/settings/byok" class="rail-menu-item" onclick={(e) => { e.preventDefault(); openByokSettings(); }}><KeyRound class="h-3.5 w-3.5" /><span>{m.nav_byok({}, { locale })}</span></a>
             {#if area !== "account"}
               <a href="/settings" class="rail-menu-item" onclick={(e) => { e.preventDefault(); openSettings(); }}><Settings class="h-3.5 w-3.5" /><span>{m.nav_settings({}, { locale })}</span></a>
             {:else}
@@ -3816,6 +3825,14 @@ $effect(() => {
         >
           <Gift class="w-3.5 h-3.5" />
           <span>{m.nav_referrals({}, { locale })}</span>
+        </a>
+        <a
+          href="/settings/byok"
+          class="flex items-center gap-2 px-2.5 py-[7px] text-[12px] text-text-tertiary hover:text-text-secondary hover:bg-bg-hover transition-colors duration-100"
+          onclick={(e) => { e.preventDefault(); openByokSettings(); }}
+        >
+          <KeyRound class="w-3.5 h-3.5" />
+          <span>{m.nav_byok({}, { locale })}</span>
         </a>
         {#if area !== "account"}
           <a

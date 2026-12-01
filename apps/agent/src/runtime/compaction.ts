@@ -75,7 +75,7 @@ async function resolveSummarizer(handle: SessionHandle, model: SummarizerModel, 
     if (apiKey) return { model: taskModel, models };
     logger.warn(`[Compaction] contextCompaction task has no API key; using session model sessionId=${handle.sessionId}`);
   }
-  if (!handle.session.modelRegistry.getApiKey(model.provider)) return null;
+  if (!handle.session.modelRegistry.hasAuth(model.provider)) return null;
   return { model, models: createModelsFromCohubRegistry(handle.session.modelRegistry, model) };
 }
 

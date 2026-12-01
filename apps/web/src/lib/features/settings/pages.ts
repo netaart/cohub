@@ -15,6 +15,7 @@ const loaders: Record<
 	billing: () => import("./BillingSettings.svelte"),
 	rules: () => import("./RulesSettings.svelte"),
 	channels: () => import("./ChannelsSettings.svelte"),
+	byok: () => import("./ByokSettings.svelte"),
 };
 
 const pages = new SvelteMap<SettingsSection, SettingsPage>();

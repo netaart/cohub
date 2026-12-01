@@ -20,7 +20,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { TaskPayload } from "@cohub/protocol/task";
-import type { NotificationChannelSettings, NotificationKind, PushTransport } from "@cohub/protocol";
+import type { ByokProviderKind, ByokProviderStatus, NotificationChannelSettings, NotificationKind, PushTransport } from "@cohub/protocol";
 import type {
   SessionTurnExecutionKind,
   SessionTurnIntent,
@@ -1564,5 +1564,30 @@ export const pushTargets = v2.table(
     transportTokenUniqueIdx: uniqueIndex("v2_uq_push_targets_transport_token").on(table.transport, table.token),
     userActiveIdx: index("v2_idx_push_targets_user_active").on(table.userId).where(sql`${table.disabledAt} is null`),
     transportCheck: check("v2_chk_push_targets_transport", sql`${table.transport} in ('webpush', 'fcm', 'apns')`),
+  }),
+);
+
+/** A model provider a user connected with their own subscription. `secret` is the sealed OAuth credential. */
+export const byokProviders = v2.table(
+  "byok_providers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: varchar("user_id", { length: 255 }).notNull(),
+    name: varchar("name", { length: 32 }).notNull(),
+    kind: varchar("kind", { length: 32 }).$type<ByokProviderKind>().notNull(),
+    account: text("account"),
+    plan: varchar("plan", { length: 32 }),
+    secret: text("secret").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    status: varchar("status", { length: 16 }).$type<ByokProviderStatus>().notNull().default("active"),
+    error: text("error"),
+    refreshedAt: timestamp("refreshed_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    userNameUniqueIdx: uniqueIndex("v2_uq_byok_providers_user_name").on(table.userId, table.name),
+    activeExpiresIdx: index("v2_idx_byok_providers_active_expires").on(table.expiresAt).where(sql`${table.status} = 'active'`),
+    statusCheck: check("v2_chk_byok_providers_status", sql`${table.status} in ('active', 'needs_reauth')`),
   }),
 );
