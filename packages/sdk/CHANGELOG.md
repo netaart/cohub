@@ -1,5 +1,15 @@
 # @neta-art/cohub
 
+## 13.35.0
+
+### Minor Changes
+
+- 5557996: The host bridge adds `navigation.open`: after `navigation.interceptOpen`, a native host hands the links it receives to the page as `navigation.open { path }` events instead of reloading the document, so the page can push them on top of what is on screen.
+
+### Patch Changes
+
+- 4b68310: Context compactions are recorded in the Turn that triggered them. Context selection and native session projection now resume from the compaction's retained anchor (`placement.beforeMessageId`), and live streams keep compaction messages in sequence order.
+
 ## 13.34.1
 
 ### Patch Changes

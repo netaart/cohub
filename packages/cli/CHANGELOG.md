@@ -1,5 +1,14 @@
 # @neta-art/cohub-cli
 
+## 10.41.2
+
+### Patch Changes
+
+- 4b68310: Context compactions are recorded in the Turn that triggered them. Context selection and native session projection now resume from the compaction's retained anchor (`placement.beforeMessageId`), and live streams keep compaction messages in sequence order.
+- Updated dependencies [4b68310]
+- Updated dependencies [5557996]
+  - @neta-art/cohub@13.35.0
+
 ## 10.41.1
 
 ### Patch Changes
