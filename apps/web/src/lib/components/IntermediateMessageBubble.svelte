@@ -1,9 +1,11 @@
 <script lang="ts">
 import type {
+	ContextCompactionMeta,
 	MessageToolCallsFile,
 	StoredIntermediateMessage,
 } from "@cohub/protocol/model";
 import ChatMessageBubble from "#lib/components/ChatMessageBubble.svelte";
+import SystemCompactionNotice from "#lib/components/SystemCompactionNotice.svelte";
 import type { ModelCatalogItem } from "#lib/model-catalog.ts";
 import type { ChatMessage } from "#lib/session-tree.ts";
 import type { OpenWorkspaceFileTarget } from "#lib/workspace-file-links.ts";
@@ -33,6 +35,23 @@ const {
 	onMarkdownRenderStart,
 	onMarkdownRendered,
 }: Props = $props();
+const isCompaction = $derived(message.meta?.messageKind === "compacted");
+const compaction = $derived(
+	(message.meta?.compaction as
+		| (Partial<ContextCompactionMeta> & Record<string, unknown>)
+		| undefined) ?? {},
+);
+const compactionSummary = $derived.by(() => {
+	const block = message.content.find(
+		(
+			block,
+		): block is Extract<
+			(typeof message.content)[number],
+			{ type: "system_note" }
+		> => block.type === "system_note" && block.note_type === "compacted",
+	);
+	return block?.text ?? message.text ?? "";
+});
 const chatMessage = $derived({
 	id: message.id,
 	sourceId: message.id,
@@ -63,4 +82,14 @@ const chatMessage = $derived({
 } satisfies ChatMessage);
 </script>
 
-<ChatMessageBubble message={chatMessage} {showMeta} {modelsCatalog} {onOpenFile} {onOpenUrl} {onMarkdownRenderStart} {onMarkdownRendered} />
+{#if isCompaction}
+	<SystemCompactionNotice
+		variant="turn-inline"
+		{compaction}
+		summary={compactionSummary}
+		usage={message.usage}
+		durationMs={message.durationMs}
+	/>
+{:else}
+	<ChatMessageBubble message={chatMessage} {showMeta} {modelsCatalog} {onOpenFile} {onOpenUrl} {onMarkdownRenderStart} {onMarkdownRendered} />
+{/if}

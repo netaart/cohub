@@ -422,11 +422,8 @@ function buildProcessItem(input: {
 }): TimelineItem | null {
 	const messages = input.intermediateMessages ?? [];
 	const persistedCount = input.summary?.messageCount ?? 0;
-	// Compactions render at the end of the Turn, not as process steps.
-	const persistedSteps =
-		persistedCount - (input.summary?.compaction?.count ?? 0);
 	if (!input.streaming) {
-		return persistedSteps > 0 && input.summary
+		return persistedCount > 0 && input.summary
 			? {
 					id: `${getTurnRenderKey(input.turn)}:process`,
 					kind: "process",
@@ -435,12 +432,7 @@ function buildProcessItem(input: {
 				}
 			: null;
 	}
-	if (
-		!messages.some((message) => !isCompactionMessage(message)) &&
-		persistedSteps <= 0 &&
-		!input.live
-	)
-		return null;
+	if (messages.length === 0 && persistedCount === 0 && !input.live) return null;
 	return {
 		id: `${getTurnRenderKey(input.turn)}:process`,
 		kind: "process",
@@ -548,7 +540,7 @@ function renderTurnTimelineItems(
 				message: assistant,
 			});
 		} else {
-			// Without a final message the compaction closes the Turn on its own.
+			// Without a final message the notice closes the Turn on its own.
 			const liveCompactions = adoptsStream
 				? liveIntermediateMessages.filter(isCompactionMessage)
 				: [];

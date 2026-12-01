@@ -24,6 +24,7 @@ const summary = $derived(
 </script>
 
 <SystemCompactionNotice
+	variant="turn-boundary"
 	{compaction}
 	{summary}
 	usage={turn.finalUsage}

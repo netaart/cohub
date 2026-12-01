@@ -26,11 +26,7 @@ import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import type { ModelCatalogItem } from "#lib/model-catalog.ts";
 import { m } from "#lib/paraglide/messages.js";
 import type { ChatMessage } from "#lib/session-tree.ts";
-import {
-	buildProcessEntries,
-	hasStepText,
-	isCompactionMessage,
-} from "#lib/session-turn-render.ts";
+import { buildProcessEntries, hasStepText } from "#lib/session-turn-render.ts";
 import type { OpenWorkspaceFileTarget } from "#lib/workspace-file-links.ts";
 
 type IntermediateLoadState =
@@ -101,13 +97,10 @@ const effectiveMessages = $derived(
 			: (readyMessages ?? [])
 		: (readyMessages ?? []),
 );
-// Compactions render at the end of the Turn, not as steps.
-const expandedMessages = $derived(
-	effectiveMessages.filter((message) => !isCompactionMessage(message)),
-);
+const expandedMessages = $derived(effectiveMessages);
 const hasLiveMessages = $derived(liveMessages.length > 0);
 const hasPersistedMessages = $derived(
-	(summary?.messageCount ?? 0) - (summary?.compaction?.count ?? 0) > 0,
+	summary?.messageCount != null && summary.messageCount > 0,
 );
 const shouldShowSyncingState = $derived(
 	streaming &&
@@ -222,15 +215,57 @@ const messageCount = $derived(
 		? effectiveMessages.length
 		: Math.max(summary?.messageCount ?? 0, effectiveMessages.length),
 );
+const liveCompactionMessages = $derived(
+	effectiveMessages.filter(
+		(message) => message.meta?.messageKind === "compacted",
+	),
+);
 const compactionCount = $derived(
 	useLiveMetrics
-		? effectiveMessages.length - expandedMessages.length
-		: Math.max(
-				summary?.compaction?.count ?? 0,
-				effectiveMessages.length - expandedMessages.length,
-			),
+		? liveCompactionMessages.length
+		: Math.max(summary?.compaction?.count ?? 0, liveCompactionMessages.length),
 );
 const stepCount = $derived(Math.max(0, messageCount - compactionCount));
+const compactionUsage = $derived.by(() => {
+	if (useLiveMetrics)
+		return liveCompactionMessages.length > 0
+			? sumUsages(liveCompactionMessages.map((message) => message.usage))
+			: null;
+	if (summary?.compaction?.usage) return summary.compaction.usage;
+	if (liveCompactionMessages.length === 0) return null;
+	return sumUsages(liveCompactionMessages.map((message) => message.usage));
+});
+const compactionDurationMs = $derived.by(() => {
+	if (!useLiveMetrics && summary?.compaction?.durationMsTotal != null)
+		return summary.compaction.durationMsTotal;
+	const durations = liveCompactionMessages
+		.map((message) => message.durationMs)
+		.filter((duration): duration is number => typeof duration === "number");
+	return durations.length > 0
+		? durations.reduce((total, duration) => total + duration, 0)
+		: null;
+});
+const compactionDetailLabel = $derived.by(() => {
+	if (compactionCount === 0) return "";
+	const tokens = getUsageTotalTokens(compactionUsage);
+	const cost = getUsageCostTotal(compactionUsage);
+	const parts = [
+		tokens > 0
+			? m.chat_tokens({ count: formatTokenCount(tokens) }, { locale })
+			: "",
+		cost != null ? formatUsageCost(cost, locale) : "",
+		isDisplayableDurationMs(compactionDurationMs)
+			? formatDurationDetail(
+					compactionDurationMs ?? 0,
+					m.chat_duration({}, { locale }),
+					locale,
+				)
+			: "",
+	].filter(Boolean);
+	return parts.length > 0
+		? m.process_compaction_label({ details: parts.join(" · ") }, { locale })
+		: "";
+});
 // Intermediate-only usage. While streaming, live messages are authoritative;
 // persisted summaries may lag behind the current turn.
 const intermediateUsage = $derived.by(() => {
@@ -272,7 +307,11 @@ const durationTitle = $derived(
 		: "",
 );
 const usageTitle = $derived(
-	[formatUsageDetail(intermediateUsage, locale), durationTitle]
+	[
+		formatUsageDetail(intermediateUsage, locale),
+		durationTitle,
+		compactionDetailLabel,
+	]
 		.filter(Boolean)
 		.join(" · "),
 );
@@ -290,6 +329,11 @@ const labelParts = $derived(
 				? m.process_tools_many({ count: toolCallCount }, { locale })
 				: m.process_tools_one({ count: toolCallCount }, { locale })
 			: "",
+		compactionCount > 0
+			? compactionCount > 1
+				? m.process_compactions_many({ count: compactionCount }, { locale })
+				: m.process_compactions_one({ count: compactionCount }, { locale })
+			: "",
 		usageBreakdownLabel ||
 			(usageTokens > 0
 				? m.chat_tokens({ count: formatTokenCount(usageTokens) }, { locale })
@@ -306,7 +350,7 @@ const summaryLabel = $derived(
 );
 
 const showHeader = $derived(
-	!streaming || stepCount > 0 || hasPersistedMessages,
+	!streaming || stepCount > 0 || compactionCount > 0 || hasPersistedMessages,
 );
 const entries = $derived(
 	buildProcessEntries(expanded ? expandedMessages : [], live),

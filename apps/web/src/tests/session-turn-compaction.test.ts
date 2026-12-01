@@ -76,7 +76,7 @@ const kinds = (items: ReturnType<typeof buildTurnTimelineItems>) =>
 		item.kind === "message" ? `${item.message.role}` : item.kind,
 	);
 
-test("a compaction is not a process step and closes the Turn it is stored in", () => {
+test("a compaction stays a process step and also closes the Turn it is stored in", () => {
 	const items = buildTurnTimelineItems({
 		sessionId: "s1",
 		turns: [
@@ -94,13 +94,15 @@ test("a compaction is not a process step and closes the Turn it is stored in", (
 	// The answered Turn shows it inside the final message, above the meta bar.
 	assert.deepEqual(kinds(items), [
 		"user",
+		"process",
 		"assistant",
 		"user",
+		"process",
 		"turn_compaction",
 	]);
 });
 
-test("a live compaction closes the running Turn until its final message arrives", () => {
+test("a live compaction also closes the running Turn until its final message arrives", () => {
 	const items = buildTurnTimelineItems({
 		sessionId: "s1",
 		turns: [turn("live", 1, { status: "running" })],
@@ -120,8 +122,10 @@ test("a live compaction closes the running Turn until its final message arrives"
 			: null,
 		["c1"],
 	);
-	assert.equal(
-		items.some((item) => item.kind === "process"),
-		false,
-	);
+	assert.deepEqual(kinds(items), [
+		"user",
+		"process",
+		"turn_compaction",
+		"turn_footer",
+	]);
 });

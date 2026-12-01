@@ -59,7 +59,8 @@ async function loadSummary() {
 {#if message || stats}
 	<div class="px-[var(--chat-msg-inset)]">
 		<SystemCompactionNotice
-					{compaction}
+			variant="turn-boundary"
+			{compaction}
 			{summary}
 			usage={message ? message.usage : stats?.usage}
 			durationMs={message ? message.durationMs : stats?.durationMsTotal}
