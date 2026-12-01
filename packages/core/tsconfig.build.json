@@ -11,7 +11,7 @@
       "@cohub/db/schema-v2": ["../db/dist/schema-v2.d.ts"],
       "@cohub/infra": ["../infra/dist/index.d.ts"],
       "@cohub/infra/config-runtime/skills": ["../infra/dist/config-runtime/skills.d.ts"],
-      "@cohub/model-runtime/byok": ["../model-runtime/dist/byok.d.ts"],
+      "@cohub/model-runtime/byok": ["../model-runtime/dist/byok/index.d.ts"],
       "@cohub/protocol": ["../protocol/dist/index.d.ts"],
       "@cohub/protocol/core": ["../protocol/dist/core/index.d.ts"],
       "@cohub/protocol/provenance": ["../protocol/dist/provenance.d.ts"],

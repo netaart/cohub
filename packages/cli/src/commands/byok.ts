@@ -6,6 +6,29 @@ import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested,
 
 const POLL_MS = 2_000;
 
+/** Ask for the redirected address until it signs in or fails; a correctable address asks again. */
+async function completeWithLink(client: ReturnType<typeof createClient>, login: ByokLogin): Promise<ByokLogin> {
+  if (!process.stdin.isTTY) error("--link needs an interactive terminal");
+  const { createInterface } = await import("node:readline/promises");
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  rl.on("SIGINT", () => process.emit("SIGINT"));
+  process.stderr.write(`\n  Open this link and sign in:\n  ${login.authorizationUrl}\n\n  The browser then lands on a localhost page that does not load. Copy that page's address.\n`);
+  try {
+    for (;;) {
+      const url = (await rl.question("  Address: ")).trim();
+      if (!url) continue;
+      try {
+        return await client.byok.completeLogin(login.id, url);
+      } catch (e: unknown) {
+        if ((e as { status?: number }).status !== 400) throw e;
+        process.stderr.write(`  ${e instanceof Error ? e.message : String(e)}\n`);
+      }
+    }
+  } finally {
+    rl.close();
+  }
+}
+
 type ProviderState = Pick<ByokProvider, "status" | "cooldownUntil">;
 
 function statusLabel(provider: ProviderState) {
@@ -153,8 +176,9 @@ export function registerByok(program: Command): void {
     .command("login [kind]")
     .description("Connect a provider with a device code, or sign in again to an existing one")
     .option("--name <name>", "Provider name used to pick its models (default: the kind's default name)")
+    .option("--link", "Sign in through a link and paste back the address it redirects to, instead of a device code")
     .option("--json", "Output the final sign-in as JSON")
-    .action(async (kindArg: string | undefined, opts: { name?: string; json?: boolean }) => {
+    .action(async (kindArg: string | undefined, opts: { name?: string; link?: boolean; json?: boolean }) => {
       const client = createClient();
       let loginId: string | null = null;
       const cancel = () => {
@@ -166,8 +190,13 @@ export function registerByok(program: Command): void {
         const kind = kinds.find((item) => item.kind === (kindArg ?? kinds[0]?.kind));
         if (!kind) error(`Unknown provider kind: ${kindArg}`, `Available: ${kinds.map((item) => item.kind).join(", ")}`);
         process.once("SIGINT", cancel);
-        let login: ByokLogin = await client.byok.startLogin({ kind: kind.kind, name: opts.name ?? kind.defaultName });
+        let login: ByokLogin = await client.byok.startLogin({
+          kind: kind.kind,
+          name: opts.name ?? kind.defaultName,
+          method: opts.link ? "callback" : "device",
+        });
         loginId = login.id;
+        if (login.method === "callback") login = await completeWithLink(client, login);
         let announced = false;
         while (login.state === "starting" || login.state === "waiting") {
           if (!announced && login.state === "waiting") {

@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { byokProviderGrants, byokProviders, byokProviderUsageDaily, userProfiles } from "@cohub/db";
 import {
@@ -9,6 +9,7 @@ import {
 } from "@cohub/model-runtime/byok";
 import {
   BYOK_USAGE_WINDOW_DAYS,
+  type ByokDiscoveredModel,
   type ByokGrant,
   type ByokProvider,
   type ByokProviderKind,
@@ -83,7 +84,7 @@ async function describeOwned(db: ByokDb, rows: ProviderRow[]): Promise<ByokProvi
     status: row.status,
     error: row.error,
     cooldownUntil: activeCooldown(row.cooldownUntil),
-    models: byokModels(row.kind),
+    models: byokModels(row.kind, row.models),
     grants: grants
       .filter((grant) => grant.providerId === row.id)
       .map((grant): ByokGrant => ({ user: user(grant.granteeId), createdAt: grant.createdAt.toISOString() })),
@@ -122,7 +123,7 @@ export async function listByokProviders(db: ByokDb, userId: string): Promise<Byo
       plan: provider.plan,
       status: provider.status,
       cooldownUntil: activeCooldown(provider.cooldownUntil),
-      models: byokModels(provider.kind),
+      models: byokModels(provider.kind, provider.models),
       sharedAt: sharedAt.toISOString(),
     })),
   };
@@ -131,7 +132,10 @@ export async function listByokProviders(db: ByokDb, userId: string): Promise<Byo
 /** Providers that join the user's model catalog: their own and the ones shared with them, in any status. */
 export async function listByokRuntimeProviders(db: ByokDb, userId: string): Promise<ByokRuntimeProvider[]> {
   const [owned, shared] = await Promise.all([
-    db.select({ id: byokProviders.id, name: byokProviders.name, kind: byokProviders.kind }).from(byokProviders).where(eq(byokProviders.userId, userId)),
+    db
+      .select({ id: byokProviders.id, name: byokProviders.name, kind: byokProviders.kind, models: byokProviders.models })
+      .from(byokProviders)
+      .where(eq(byokProviders.userId, userId)),
     listShared(db, userId),
   ]);
   return [
@@ -141,16 +145,21 @@ export async function listByokRuntimeProviders(db: ByokDb, userId: string): Prom
       kind: provider.kind,
       name: sharedProviderName(ownerUsername as string, provider.name),
       granteeId: userId,
+      models: provider.models,
     })),
   ];
 }
 
-/** Create a provider, or replace the credential of the same-named provider of the same kind. */
+/**
+ * Create a provider, or replace the sign-in of the same-named provider of the
+ * same kind. `models` is the account's discovered models, or null when discovery failed.
+ */
 export async function saveByokProvider(db: ByokDb, box: ByokSecretBox, input: {
   userId: string;
   name: string;
   kind: ByokProviderKind;
   credential: OAuthCredential;
+  models: ByokDiscoveredModel[] | null;
 }): Promise<ByokProvider> {
   const { account, plan } = describeByokCredential(input.kind, input.credential);
   const now = new Date();
@@ -162,6 +171,9 @@ export async function saveByokProvider(db: ByokDb, box: ByokSecretBox, input: {
     status: "active" as const,
     error: null,
     cooldownUntil: null,
+    refreshClaim: null,
+    refreshClaimedAt: null,
+    ...(input.models ? { models: input.models, modelsSyncedAt: now } : {}),
     refreshedAt: now,
     updatedAt: now,
   };
@@ -253,4 +265,26 @@ export async function listByokProvidersDueForRefresh(db: ByokDb, before: Date, l
     .where(and(eq(byokProviders.status, "active"), lt(byokProviders.expiresAt, before)))
     .orderBy(asc(byokProviders.expiresAt))
     .limit(limit);
+}
+
+/** Active providers whose models were last discovered before `before`, or never. */
+export async function listByokProvidersDueForModelSync(db: ByokDb, before: Date, limit: number): Promise<ByokRuntimeProvider[]> {
+  return db
+    .select({ id: byokProviders.id, name: byokProviders.name, kind: byokProviders.kind })
+    .from(byokProviders)
+    .where(and(eq(byokProviders.status, "active"), or(isNull(byokProviders.modelsSyncedAt), lt(byokProviders.modelsSyncedAt, before))))
+    .orderBy(sql`${byokProviders.modelsSyncedAt} asc nulls first`)
+    .limit(limit);
+}
+
+/** Store a provider's discovered models. Returns whether the list changed. */
+export async function saveByokModels(db: ByokDb, providerId: string, models: ByokDiscoveredModel[]): Promise<boolean> {
+  const [row] = await db
+    .select({ same: sql<boolean>`${byokProviders.models} is not distinct from ${JSON.stringify(models)}::jsonb` })
+    .from(byokProviders)
+    .where(eq(byokProviders.id, providerId))
+    .limit(1);
+  if (!row) return false;
+  await db.update(byokProviders).set({ models, modelsSyncedAt: sql`now()` }).where(eq(byokProviders.id, providerId));
+  return !row.same;
 }

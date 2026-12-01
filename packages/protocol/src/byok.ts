@@ -22,6 +22,17 @@ export type ByokUser = {
 
 export type ByokModel = { id: string; name: string };
 
+/** A model the provider account offers, as discovered from the provider. */
+export type ByokDiscoveredModel = {
+  id: string;
+  name: string;
+  contextWindow: number;
+  input: Array<"text" | "image">;
+  /** Reasoning efforts the model accepts, e.g. `low` … `max`; empty when it does not reason. */
+  reasoningEfforts: string[];
+  defaultReasoningEffort: string | null;
+};
+
 export type ByokUsage = {
   user: ByokUser;
   requests: number;
@@ -77,21 +88,36 @@ export type ByokProvidersResponse = ByokProviders & {
   kinds: ByokProviderKindInfo[];
 };
 
+/**
+ * `device`: the user enters a code on the provider's site (default).
+ * `callback`: the user signs in through a link and pastes back the address the
+ * provider redirected to, for accounts that can't use device codes.
+ */
+export const BYOK_LOGIN_METHODS = ["device", "callback"] as const;
+export type ByokLoginMethod = (typeof BYOK_LOGIN_METHODS)[number];
+
 export type ByokLoginInput = {
   kind: ByokProviderKind;
   name: string;
+  method?: ByokLoginMethod;
 };
 
 export type ByokLoginState = "starting" | "waiting" | "completed" | "failed" | "cancelled";
 
-/** One sign-in attempt. The user approves `userCode` at `verificationUri`. */
+/**
+ * One sign-in attempt. With `device`, the user approves `userCode` at
+ * `verificationUri`. With `callback`, the user opens `authorizationUrl` and
+ * submits the address it redirects to.
+ */
 export type ByokLogin = {
   id: string;
   kind: ByokProviderKind;
   name: string;
+  method: ByokLoginMethod;
   state: ByokLoginState;
   userCode: string | null;
   verificationUri: string | null;
+  authorizationUrl: string | null;
   expiresAt: string;
   error: string | null;
   provider: ByokProvider | null;

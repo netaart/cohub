@@ -34,7 +34,10 @@ export class ByokApi {
     return this.transport.request<ByokProvidersResponse>(`/api/me/byok/shared/${encodeURIComponent(name)}`, { method: "DELETE" });
   }
 
-  /** Start a device-code sign-in. Connecting an existing name of the same kind replaces its credential. */
+  /**
+   * Start a sign-in: a device code by default, or a sign-in link with `method: "callback"`.
+   * Connecting an existing name of the same kind replaces its sign-in.
+   */
   startLogin(input: ByokLoginInput) {
     return this.transport.request<ByokLogin>("/api/me/byok/logins", {
       method: "POST",
@@ -45,6 +48,15 @@ export class ByokApi {
 
   getLogin(id: string) {
     return this.transport.request<ByokLogin>(`/api/me/byok/logins/${encodeURIComponent(id)}`);
+  }
+
+  /** Finish a sign-in link with the address the provider redirected the browser to. */
+  completeLogin(id: string, url: string) {
+    return this.transport.request<ByokLogin>(`/api/me/byok/logins/${encodeURIComponent(id)}/callback`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ url }),
+    });
   }
 
   cancelLogin(id: string) {

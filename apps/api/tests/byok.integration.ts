@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import * as schema from "@cohub/db";
 import {
   createByokSecretBox,
+  saveByokModels,
   createByokVault,
   deleteByokProvider,
   grantByokProvider,
@@ -21,7 +23,14 @@ import {
   type ByokRequestError,
 } from "@cohub/core/byok";
 import {
+  ByokCallbackError,
+  byokOAuth,
+  completeByokAuthorization,
+  createByokAuthorization,
   createByokCredentialStore,
+  describeByokCredential,
+  discoverByokModels,
+  runByokDeviceLogin,
   usageLimitResetAt,
   withByokProviders,
   type OAuthCredential,
@@ -105,8 +114,28 @@ async function runtimeFor(userId: string, oauth: OAuthAuth) {
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 50));
 
+type FetchCall = { url: string; headers: Headers; body: string };
+
+/** Answer every fetch with `respond`; returns the requests made. */
+function stubFetch(t: TestContext, respond: (call: FetchCall) => Response | Promise<Response>) {
+  const calls: FetchCall[] = [];
+  t.mock.method(globalThis, "fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const call = { url: String(input instanceof Request ? input.url : input), headers: new Headers(init?.headers), body: String(init?.body ?? "") };
+    calls.push(call);
+    return respond(call);
+  });
+  return calls;
+}
+
+const idToken = jwt({ email: "ada@example.com", "https://api.openai.com/auth": { chatgpt_plan_type: "plus", chatgpt_account_id: "acct-1" } });
+const tokens = (access: string) => Response.json({ access_token: access, refresh_token: `refresh-${access}`, id_token: idToken, expires_in: 864_000 });
+const stateOf = async (userId: string) => (await client.query<{ status: string; error: string | null; refresh_claim: string | null }>(
+  "SELECT status, error, refresh_claim FROM v2.byok_providers WHERE user_id = $1",
+  [userId],
+)).rows[0];
+
 test("saving a provider seals the credential and lists account details without secrets", async () => {
-  const saved = await saveByokProvider(db, box, { userId: "u-save", name: "codex", kind: "openai-codex", credential: credential(codexAccess, hour()) });
+  const saved = await saveByokProvider(db, box, { userId: "u-save", name: "codex", kind: "openai-codex", credential: credential(codexAccess, hour()), models: null });
   assert.equal(saved.account, "ada@example.com");
   assert.equal(saved.plan, "pro");
   assert.equal(saved.status, "active");
@@ -120,15 +149,15 @@ test("saving a provider seals the credential and lists account details without s
 });
 
 test("connecting a taken name of another kind is a conflict; the same kind replaces the sign-in", async () => {
-  await saveByokProvider(db, box, { userId: "u-reconnect", name: "codex", kind: "openai-codex", credential: credential("old", hour()) });
+  await saveByokProvider(db, box, { userId: "u-reconnect", name: "codex", kind: "openai-codex", credential: credential("old", hour()), models: null });
   await client.query("UPDATE v2.byok_providers SET status = 'needs_reauth', error = 'expired', kind = 'other' WHERE user_id = 'u-reconnect'");
   await assert.rejects(
-    saveByokProvider(db, box, { userId: "u-reconnect", name: "codex", kind: "openai-codex", credential: credential("new", hour()) }),
+    saveByokProvider(db, box, { userId: "u-reconnect", name: "codex", kind: "openai-codex", credential: credential("new", hour()), models: null }),
     (error: ByokRequestError) => error.status === 409,
   );
   await client.query("UPDATE v2.byok_providers SET kind = 'openai-codex' WHERE user_id = 'u-reconnect'");
 
-  const saved = await saveByokProvider(db, box, { userId: "u-reconnect", name: "codex", kind: "openai-codex", credential: credential("new", hour()) });
+  const saved = await saveByokProvider(db, box, { userId: "u-reconnect", name: "codex", kind: "openai-codex", credential: credential("new", hour()), models: null });
   assert.equal(saved.status, "active");
   assert.equal(saved.error, null);
   const { auth } = await runtimeFor("u-reconnect", fakeOAuth().oauth);
@@ -136,7 +165,7 @@ test("connecting a taken name of another kind is a conflict; the same kind repla
 });
 
 test("model requests sign in with the stored token and refresh it once when it expires", async () => {
-  await saveByokProvider(db, box, { userId: "u-runtime", name: "codex", kind: "openai-codex", credential: credential("fresh", hour()) });
+  await saveByokProvider(db, box, { userId: "u-runtime", name: "codex", kind: "openai-codex", credential: credential("fresh", hour()), models: null });
   const { oauth, calls } = fakeOAuth();
   const { auth, vault, refs } = await runtimeFor("u-runtime", oauth);
 
@@ -153,31 +182,64 @@ test("model requests sign in with the stored token and refresh it once when it e
   assert.equal((await vault.read(codex))?.access, "stale-2");
 });
 
-test("a rejected refresh token asks the owner to sign in again; a transient failure keeps the provider", async () => {
-  await saveByokProvider(db, box, { userId: "u-revoked", name: "codex", kind: "openai-codex", credential: credential("stale", Date.now() - 1_000) });
-  let failure = "OpenAI Codex token refresh error: fetch failed";
-  const { oauth } = fakeOAuth(async () => { throw new Error(failure); });
-  const { auth, changed } = await runtimeFor("u-revoked", oauth);
+test("a refresh that never reached OpenAI keeps the sign-in and retries", async (t) => {
+  await saveByokProvider(db, box, { userId: "u-presend", name: "codex", kind: "openai-codex", credential: credential("stale", Date.now() - 1_000), models: null });
+  let reachable = false;
+  const calls = stubFetch(t, () => {
+    if (reachable) return tokens("fresh");
+    throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect ECONNREFUSED"), { code: "ECONNREFUSED" }) });
+  });
+  const { auth } = await runtimeFor("u-presend", byokOAuth("openai-codex"));
 
-  await assert.rejects(auth("codex"), /fetch failed/);
-  assert.equal((await listByokProviders(db, "u-revoked")).providers[0]?.status, "active");
+  await assert.rejects(auth("codex"));
+  assert.deepEqual(await stateOf("u-presend"), { status: "active", error: null, refresh_claim: null });
 
-  failure = 'OpenAI Codex token refresh failed (401): {"error":"refresh_token_reused"}';
-  await assert.rejects(auth("codex"), /refresh_token_reused/);
-  const [provider] = (await listByokProviders(db, "u-revoked")).providers;
-  assert.equal(provider?.status, "needs_reauth");
-  assert.match(provider?.error ?? "", /refresh_token_reused/);
-  await settle();
-  assert.deepEqual(changed, [["u-revoked"]]);
+  reachable = true;
+  assert.equal(await auth("codex"), "fresh");
+  assert.equal(new URLSearchParams(calls.at(-1)?.body).get("refresh_token"), "refresh-stale");
+  const [provider] = (await listByokProviders(db, "u-presend")).providers;
+  assert.deepEqual([provider?.account, provider?.plan], ["ada@example.com", "plus"]);
+});
 
-  await assert.rejects(auth("codex"), /needs to sign in again in Settings/);
+test("a rejected refresh, or one whose outcome is unknown, asks for a new sign-in and is never resent", async (t) => {
+  let answer = () => new Response('{"error":{"code":"refresh_token_reused"}}', { status: 400 });
+  const calls = stubFetch(t, () => answer());
+  for (const [userId, response] of [
+    ["u-rejected", () => new Response('{"error":{"code":"refresh_token_reused"}}', { status: 400 })],
+    ["u-unknown", () => new Response("upstream connect error", { status: 502 })],
+  ] as const) {
+    answer = response;
+    await saveByokProvider(db, box, { userId, name: "codex", kind: "openai-codex", credential: credential("stale", Date.now() - 1_000), models: null });
+    const { auth, changed } = await runtimeFor(userId, byokOAuth("openai-codex"));
+    await assert.rejects(auth("codex"));
+    const state = await stateOf(userId);
+    assert.equal(state?.status, "needs_reauth");
+    assert.equal(state?.refresh_claim, null);
+    await settle();
+    assert.deepEqual(changed, [[userId]]);
+
+    const sent = calls.length;
+    await assert.rejects(auth("codex"), /needs to sign in again in Settings/);
+    assert.equal(calls.length, sent);
+  }
+});
+
+test("a refresh claim left by a process that never reported back requires a new sign-in", async (t) => {
+  await saveByokProvider(db, box, { userId: "u-claimed", name: "codex", kind: "openai-codex", credential: credential("stale", Date.now() - 1_000), models: null });
+  await client.query("UPDATE v2.byok_providers SET refresh_claim = 'x', refresh_claimed_at = now() - interval '2 minutes' WHERE user_id = 'u-claimed'");
+  const calls = stubFetch(t, () => tokens("fresh"));
+  const { auth } = await runtimeFor("u-claimed", byokOAuth("openai-codex"));
+
+  await assert.rejects(auth("codex"), /needs to sign in again/);
+  assert.equal(calls.length, 0);
+  assert.match((await stateOf("u-claimed"))?.error ?? "", /did not report back/);
 });
 
 test("a shared provider works for its grantee as <owner>/<name> until it is revoked or left", async () => {
   await user("u-alice", "alice");
   await user("u-bob", "bob");
   await user("u-carol", "carol");
-  await saveByokProvider(db, box, { userId: "u-alice", name: "codex", kind: "openai-codex", credential: credential("alice-token", hour()) });
+  await saveByokProvider(db, box, { userId: "u-alice", name: "codex", kind: "openai-codex", credential: credential("alice-token", hour()), models: null });
 
   await assert.rejects(grantByokProvider(db, { ownerId: "u-alice", name: "codex", username: "alice" }), /cannot be shared with its owner/);
   await assert.rejects(grantByokProvider(db, { ownerId: "u-alice", name: "codex", username: "nobody" }), (error: ByokRequestError) => error.status === 404);
@@ -208,14 +270,14 @@ test("a shared provider works for its grantee as <owner>/<name> until it is revo
 test("sharing needs the owner's username", async () => {
   await user("u-anon", null);
   await user("u-dave", "dave");
-  await saveByokProvider(db, box, { userId: "u-anon", name: "codex", kind: "openai-codex", credential: credential("t", hour()) });
+  await saveByokProvider(db, box, { userId: "u-anon", name: "codex", kind: "openai-codex", credential: credential("t", hour()), models: null });
   await assert.rejects(grantByokProvider(db, { ownerId: "u-anon", name: "codex", username: "dave" }), /Set a username/);
 });
 
 test("a reached usage limit pauses the provider for everyone until it resets", async () => {
   await user("u-erin", "erin");
   await user("u-finn", "finn");
-  await saveByokProvider(db, box, { userId: "u-erin", name: "codex", kind: "openai-codex", credential: credential("erin-token", hour()) });
+  await saveByokProvider(db, box, { userId: "u-erin", name: "codex", kind: "openai-codex", credential: credential("erin-token", hour()), models: null });
   await grantByokProvider(db, { ownerId: "u-erin", name: "codex", username: "finn" });
 
   const resetAt = usageLimitResetAt("You have hit your ChatGPT usage limit (pro plan). Try again in ~42 min.");
@@ -239,7 +301,7 @@ test("a reached usage limit pauses the provider for everyone until it resets", a
 test("owners see each user's requests and tokens; deleting a provider removes its grants and usage", async () => {
   await user("u-gus", "gus");
   await user("u-hal", "hal");
-  await saveByokProvider(db, box, { userId: "u-gus", name: "codex", kind: "openai-codex", credential: credential("t", hour()) });
+  await saveByokProvider(db, box, { userId: "u-gus", name: "codex", kind: "openai-codex", credential: credential("t", hour()), models: null });
   await grantByokProvider(db, { ownerId: "u-gus", name: "codex", username: "hal" });
   const [provider] = await listByokRuntimeProviders(db, "u-gus");
   assert.ok(provider);
@@ -270,15 +332,15 @@ test("BYOK providers join the catalog as user credentials and never replace a pl
 });
 
 test("a usage-limit response from the provider starts the cooldown", async (t) => {
-  await saveByokProvider(db, box, { userId: "u-ivy", name: "codex", kind: "openai-codex", credential: credential(jwt({ "https://api.openai.com/auth": { chatgpt_account_id: "acct" } }), hour()) });
+  await saveByokProvider(db, box, { userId: "u-ivy", name: "codex", kind: "openai-codex", credential: credential(jwt({ "https://api.openai.com/auth": { chatgpt_account_id: "acct" }, models: null }), hour()) });
   const resetsAt = Math.floor(Date.now() / 1000) + 30 * 60;
-  t.mock.method(globalThis, "fetch", async () => new Response(
-    JSON.stringify({ error: { type: "usage_limit_reached", plan_type: "pro", resets_at: resetsAt } }),
-    { status: 429, headers: { "content-type": "application/json" } },
-  ));
+  const calls = stubFetch(t, () => Response.json({ error: { type: "usage_limit_reached", plan_type: "pro", resets_at: resetsAt } }, { status: 429 }));
   const vault = createByokVault(db, box);
   const refs = new Map((await listByokRuntimeProviders(db, "u-ivy")).map((provider) => [provider.name, provider]));
-  const model = codexModel("codex");
+  const provider = withByokProviders({ providers: {} }, { platform: null, providers: [...refs.values()] }).providers.codex;
+  const def = provider?.models?.find((item) => item.id === "gpt-6-sol");
+  assert.ok(provider && def);
+  const model = { ...codexModel("codex"), headers: provider.headers };
   const { oauth } = fakeOAuth();
   const models = createModelsFromRegistry({
     getAvailable: () => [model],
@@ -297,7 +359,110 @@ test("a usage-limit response from the provider starts the cooldown", async (t) =
   const message = await models.streamSimple(model, { messages: [{ role: "user", content: "hi", timestamp: Date.now() }] }, { transport: "sse" }).result();
   assert.equal(message.stopReason, "error");
   assert.match(message.errorMessage ?? "", /usage limit/);
+  assert.equal(calls[0]?.headers.get("originator"), "codex-tui");
+  assert.match(calls[0]?.headers.get("user-agent") ?? "", /^codex-tui\/0\.169\.0 /);
   await settle();
   const cooldown = (await listByokProviders(db, "u-ivy")).providers[0]?.cooldownUntil;
   assert.ok(cooldown && Math.abs(Date.parse(cooldown) - (resetsAt * 1000 + 60_000)) < 90_000);
+});
+
+const upstreamModel = (slug: string, extra: Record<string, unknown> = {}) => ({
+  slug,
+  display_name: slug.toUpperCase(),
+  visibility: "list",
+  supported_in_api: true,
+  available_in_plans: ["plus", "pro"],
+  minimal_client_version: "0.144.0",
+  priority: 5,
+  context_window: 272_000,
+  input_modalities: ["text", "image"],
+  supported_reasoning_levels: ["low", "medium", "high", "xhigh", "max", "ultra"].map((effort) => ({ effort })),
+  default_reasoning_level: "medium",
+  ...extra,
+});
+
+test("models come from the account: listed, offered on its plan, ordered, with pi's settings or derived ones", async (t) => {
+  const calls = stubFetch(t, () => Response.json({
+    models: [
+      upstreamModel("gpt-6-sol", { priority: 8 }),
+      upstreamModel("gpt-6.2-sol", { priority: 2, minimal_client_version: "0.166.0", context_window: 500_000, default_reasoning_level: "low" }),
+      upstreamModel("gpt-6-chat-thinking", { visibility: "hide" }),
+      upstreamModel("gpt-5.5", { available_in_plans: ["pro"] }),
+      upstreamModel("gpt-7", { minimal_client_version: "0.200.0" }),
+    ],
+  }));
+  const account = { ...credential(jwt({ "https://api.openai.com/auth": { chatgpt_plan_type: "plus", chatgpt_account_id: "acct-1" } }), hour()) };
+  const models = await discoverByokModels("openai-codex", account);
+
+  assert.deepEqual(models.map((model) => model.id), ["gpt-6.2-sol", "gpt-6-sol"]);
+  assert.match(calls[0]?.url ?? "", /\/backend-api\/codex\/models\?client_version=0\.169\.0$/);
+  assert.equal(calls[0]?.headers.get("chatgpt-account-id"), "acct-1");
+  assert.equal(calls[0]?.headers.get("originator"), "codex-tui");
+
+  const saved = await saveByokProvider(db, box, { userId: "u-models", name: "codex", kind: "openai-codex", credential: account, models });
+  assert.deepEqual(saved.models, [{ id: "gpt-6.2-sol", name: "GPT-6.2-SOL" }, { id: "gpt-6-sol", name: "GPT-6-SOL" }]);
+  const [ref] = await listByokRuntimeProviders(db, "u-models");
+  assert.ok(ref);
+  const [derived, known] = withByokProviders({ providers: {} }, { platform: null, providers: [ref] }).providers.codex?.models ?? [];
+  assert.equal(known?.id, "gpt-6-sol");
+  assert.equal(known?.defaultThinkingLevel, "medium");
+  assert.ok(known?.compat);
+  assert.equal(derived?.id, "gpt-6.2-sol");
+  assert.equal(derived?.api, "openai-codex-responses");
+  assert.equal(derived?.contextWindow, 500_000);
+  assert.equal(derived?.defaultThinkingLevel, "low");
+  assert.deepEqual(derived?.thinkingLevelMap, { minimal: "low", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" });
+
+  assert.equal(await saveByokModels(db, ref.id, models), false);
+  assert.equal(await saveByokModels(db, ref.id, models.slice(1)), true);
+  const before = withByokProviders({ providers: {} }, { platform: null, providers: [{ ...ref, models: null }] }).providers.codex?.models;
+  assert.ok(before?.some((model) => model.id === "gpt-6-sol"));
+});
+
+test("a sign-in link completes with the address it redirected to", async (t) => {
+  const authorization = createByokAuthorization("openai-codex");
+  const link = new URL(authorization.url);
+  assert.equal(link.searchParams.get("redirect_uri"), "http://localhost:1455/auth/callback");
+  assert.equal(link.searchParams.get("code_challenge"), createHash("sha256").update(authorization.verifier).digest("base64url"));
+  const calls = stubFetch(t, () => tokens("linked"));
+
+  await assert.rejects(completeByokAuthorization("openai-codex", "code=abc", authorization), ByokCallbackError);
+  await assert.rejects(
+    completeByokAuthorization("openai-codex", "http://localhost:1455/auth/callback?code=abc&state=other", authorization),
+    /different sign-in/,
+  );
+  await assert.rejects(
+    completeByokAuthorization("openai-codex", `http://localhost:1455/auth/callback?error=access_denied&state=${authorization.state}`, authorization),
+    /not approved: access_denied/,
+  );
+  assert.equal(calls.length, 0);
+
+  const signedIn = await completeByokAuthorization("openai-codex", `http://localhost:1455/auth/callback?code=abc&state=${authorization.state}`, authorization);
+  const sent = new URLSearchParams(calls[0]?.body);
+  assert.deepEqual([sent.get("code"), sent.get("code_verifier"), sent.get("redirect_uri")], ["abc", authorization.verifier, "http://localhost:1455/auth/callback"]);
+  assert.equal(signedIn.access, "linked");
+  assert.deepEqual(describeByokCredential("openai-codex", signedIn), { account: "ada@example.com", plan: "plus" });
+});
+
+test("a device code sign-in shows the code, waits for approval and exchanges it", async (t) => {
+  let polls = 0;
+  const calls = stubFetch(t, ({ url }) => {
+    if (url.endsWith("/deviceauth/usercode")) return Response.json({ device_auth_id: "dev-1", user_code: "ABCD-1234", interval: 0.01 });
+    if (url.endsWith("/deviceauth/token")) {
+      polls += 1;
+      return polls < 2 ? new Response("pending", { status: 403 }) : Response.json({ authorization_code: "auth-code", code_verifier: "device-verifier" });
+    }
+    return tokens("device");
+  });
+  const codes: string[] = [];
+  const signedIn = await runByokDeviceLogin("openai-codex", {
+    signal: AbortSignal.timeout(5_000),
+    onDeviceCode: (code) => codes.push(`${code.userCode} ${code.verificationUri}`),
+  });
+
+  assert.deepEqual(codes, ["ABCD-1234 https://auth.openai.com/codex/device"]);
+  assert.equal(polls, 2);
+  const exchange = new URLSearchParams(calls.at(-1)?.body);
+  assert.deepEqual([exchange.get("code"), exchange.get("code_verifier"), exchange.get("redirect_uri")], ["auth-code", "device-verifier", "https://auth.openai.com/deviceauth/callback"]);
+  assert.equal(signedIn.access, "device");
 });

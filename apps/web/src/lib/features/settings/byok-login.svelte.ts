@@ -27,13 +27,19 @@ function withProvider(
 	};
 }
 
-/** One device-code sign-in at a time; it keeps polling while the page is closed. */
+/**
+ * One sign-in at a time. A device-code sign-in keeps polling while the page is
+ * closed; a sign-in link waits for the address the user pastes back.
+ */
 class ByokLoginFlow {
 	/** The provider being signed in to, set from the moment a sign-in starts. */
 	target = $state.raw<ByokLoginInput | null>(null);
 	login = $state.raw<ByokLogin | null>(null);
 	starting = $state(false);
 	error = $state<string | null>(null);
+	completing = $state(false);
+	/** Why a pasted address was not accepted; the sign-in keeps waiting. */
+	addressError = $state<string | null>(null);
 	#timer: ReturnType<typeof setTimeout> | null = null;
 
 	async start(input: ByokLoginInput, fallbackError: string) {
@@ -41,6 +47,7 @@ class ByokLoginFlow {
 		this.target = input;
 		this.login = null;
 		this.error = null;
+		this.addressError = null;
 		this.starting = true;
 		try {
 			const login = await sdk.byok.startLogin(input);
@@ -52,6 +59,25 @@ class ByokLoginFlow {
 				error instanceof Error && error.message ? error.message : fallbackError;
 		} finally {
 			this.starting = false;
+		}
+	}
+
+	async complete(url: string, fallbackError: string) {
+		const login = this.login;
+		if (!login || this.completing) return;
+		this.completing = true;
+		this.addressError = null;
+		try {
+			const next = await sdk.byok.completeLogin(login.id, url);
+			if (this.login?.id === login.id) this.#settle(next);
+		} catch (error) {
+			if (this.login?.id === login.id)
+				this.addressError =
+					error instanceof Error && error.message
+						? error.message
+						: fallbackError;
+		} finally {
+			this.completing = false;
 		}
 	}
 
@@ -67,6 +93,7 @@ class ByokLoginFlow {
 		this.target = null;
 		this.login = null;
 		this.error = null;
+		this.addressError = null;
 	}
 
 	#settle(login: ByokLogin) {
@@ -79,7 +106,7 @@ class ByokLoginFlow {
 			return;
 		}
 		this.login = login;
-		if (isPending(login)) this.#schedule(login.id);
+		if (isPending(login) && login.method === "device") this.#schedule(login.id);
 	}
 
 	#schedule(id: string) {

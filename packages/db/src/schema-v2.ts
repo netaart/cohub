@@ -21,7 +21,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { TaskPayload } from "@cohub/protocol/task";
-import type { ByokProviderKind, ByokProviderStatus, NotificationChannelSettings, NotificationKind, PushTransport } from "@cohub/protocol";
+import type { ByokDiscoveredModel, ByokProviderKind, ByokProviderStatus, NotificationChannelSettings, NotificationKind, PushTransport } from "@cohub/protocol";
 import type {
   SessionTurnExecutionKind,
   SessionTurnIntent,
@@ -1583,6 +1583,12 @@ export const byokProviders = v2.table(
     status: varchar("status", { length: 16 }).$type<ByokProviderStatus>().notNull().default("active"),
     error: text("error"),
     cooldownUntil: timestamp("cooldown_until", { withTimezone: true }),
+    /** Hash of the refresh token a refresh was sent with; cleared when its outcome is stored. */
+    refreshClaim: varchar("refresh_claim", { length: 64 }),
+    refreshClaimedAt: timestamp("refresh_claimed_at", { withTimezone: true }),
+    /** Models the account offers, as last discovered; null until the first discovery. */
+    models: jsonb("models").$type<ByokDiscoveredModel[]>(),
+    modelsSyncedAt: timestamp("models_synced_at", { withTimezone: true }),
     refreshedAt: timestamp("refreshed_at", { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

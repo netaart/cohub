@@ -13,8 +13,8 @@
       "default": "./dist/image-content.js"
     },
     "./byok": {
-      "types": "./dist/byok.d.ts",
-      "default": "./dist/byok.js"
+      "types": "./dist/byok/index.d.ts",
+      "default": "./dist/byok/index.js"
     },
     "./pi-models-adapter": {
       "types": "./dist/pi-models-adapter.d.ts",

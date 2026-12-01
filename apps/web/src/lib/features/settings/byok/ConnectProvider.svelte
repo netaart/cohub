@@ -1,6 +1,7 @@
 <script lang="ts">
 import {
 	BYOK_PROVIDER_NAME_PATTERN,
+	type ByokLoginMethod,
 	type ByokProviderKind,
 	type ByokProviderKindInfo,
 } from "@neta-art/cohub";
@@ -23,6 +24,7 @@ const {
 let kindChoice = $state<ByokProviderKind | null>(null);
 let nameDraft = $state<string | null>(null);
 let copied = $state(false);
+let address = $state("");
 
 const kind = $derived(
 	kinds.find((item) => item.kind === kindChoice) ?? kinds[0] ?? null,
@@ -52,6 +54,22 @@ function connect(event: SubmitEvent) {
 		{ kind: kind.kind, name },
 		m.byok_start_failed({}, { locale }),
 	);
+}
+
+function useMethod(method: ByokLoginMethod) {
+	if (!target) return;
+	address = "";
+	void byokLogin.start(
+		{ ...target, method },
+		m.byok_start_failed({}, { locale }),
+	);
+}
+
+function submitAddress(event: SubmitEvent) {
+	event.preventDefault();
+	const value = address.trim();
+	if (value)
+		void byokLogin.complete(value, m.byok_login_failed({}, { locale }));
 }
 
 async function copyCode(code: string) {
@@ -90,6 +108,31 @@ async function copyCode(code: string) {
 						<button type="button" class="secondary-key h-10 px-3 text-[12px] sm:h-8" onclick={() => void byokLogin.cancel()}>{m.common_cancel({}, { locale })}</button>
 						<span class="flex items-center gap-2 text-[12px] text-text-tertiary sm:ml-auto"><Spinner class="text-[12px]" />{m.byok_login_waiting({}, { locale })}</span>
 					</div>
+					<button type="button" class="mt-2 min-h-8 self-start text-[12px] text-text-tertiary underline-offset-2 transition-colors hover:text-text-secondary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand/50" onclick={() => useMethod("callback")}>{m.byok_login_use_link({}, { locale })}</button>
+				{:else if login.state === "waiting" && login.authorizationUrl}
+					<a class="primary-key mt-3 h-10 w-fit px-3 text-[12px] sm:h-8" href={login.authorizationUrl} target="_blank" rel="noopener noreferrer">
+						<ExternalLink class="h-3.5 w-3.5" />{m.byok_login_open({}, { locale })}
+					</a>
+					<p class="mt-3 max-w-lg text-[12px] leading-5 text-text-tertiary">{m.byok_login_link_step({}, { locale })}</p>
+					<form class="mt-2 flex gap-2" onsubmit={submitAddress}>
+						<input
+							bind:value={address}
+							aria-label={m.byok_login_link_address({}, { locale })}
+							aria-invalid={Boolean(byokLogin.addressError)}
+							placeholder="http://localhost:1455/auth/callback?code=…"
+							autocomplete="off"
+							spellcheck="false"
+							class="h-10 min-w-0 flex-1 rounded-[5px] border bg-bg-input px-2.5 font-mono text-[16px] text-text-primary outline-none transition-colors placeholder:text-text-placeholder focus:border-brand/40 sm:h-8 sm:text-[12px] {byokLogin.addressError ? 'border-error-soft/50' : 'border-border-subtle'}"
+						/>
+						<button type="submit" class="secondary-key h-10 px-3 text-[12px] sm:h-8" disabled={!address.trim() || byokLogin.completing}>
+							{#if byokLogin.completing}<Spinner class="text-[12px]" />{/if}{m.byok_login_link_submit({}, { locale })}
+						</button>
+					</form>
+					{#if byokLogin.addressError}<p class="mt-1.5 text-[12px] leading-5 text-error-soft break-words">{byokLogin.addressError}</p>{/if}
+					<div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+						<button type="button" class="secondary-key h-10 px-3 text-[12px] sm:h-8" onclick={() => void byokLogin.cancel()}>{m.common_cancel({}, { locale })}</button>
+						<button type="button" class="min-h-8 self-start text-[12px] text-text-tertiary underline-offset-2 transition-colors hover:text-text-secondary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand/50" onclick={() => useMethod("device")}>{m.byok_login_use_code({}, { locale })}</button>
+					</div>
 				{:else}
 					<p class="mt-3 text-[12px] font-medium text-error-soft">{m.byok_login_failed({}, { locale })}</p>
 					{#if login.error}<p class="mt-0.5 text-[12px] leading-5 text-error-soft break-words">{login.error}</p>{/if}
@@ -100,6 +143,9 @@ async function copyCode(code: string) {
 							onclick={() => void byokLogin.start(target, m.byok_start_failed({}, { locale }))}
 						>{m.common_retry({}, { locale })}</button>
 						<button type="button" class="secondary-key h-10 px-3 text-[12px] sm:h-8" onclick={() => byokLogin.dismiss()}>{m.common_close({}, { locale })}</button>
+						{#if login.method === "device"}
+							<button type="button" class="min-h-8 self-start text-[12px] text-text-tertiary underline-offset-2 transition-colors hover:text-text-secondary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand/50" onclick={() => useMethod("callback")}>{m.byok_login_use_link({}, { locale })}</button>
+						{/if}
 					</div>
 				{/if}
 			</div>

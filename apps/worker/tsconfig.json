@@ -70,7 +70,7 @@
         "../../packages/model-runtime/src/pi-models-adapter.ts"
       ],
       "@cohub/model-runtime/byok": [
-        "../../packages/model-runtime/src/byok.ts"
+        "../../packages/model-runtime/src/byok/index.ts"
       ],
       "@cohub/core/byok": [
         "../../packages/core/src/byok/index.ts"

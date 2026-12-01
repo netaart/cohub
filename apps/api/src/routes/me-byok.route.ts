@@ -10,13 +10,14 @@ import {
 import { byokProviders } from "@cohub/db";
 import { listByokKinds } from "@cohub/model-runtime/byok";
 import {
+  BYOK_LOGIN_METHODS,
   BYOK_PROVIDER_NAME_PATTERN,
   isByokProviderKind,
   type ByokLoginInput,
   type ByokProvidersResponse,
 } from "@cohub/protocol";
 import { and, eq } from "drizzle-orm";
-import { cancelByokLogin, getByokLogin, publishByokChanged, startByokLogin } from "../byok.js";
+import { cancelByokLogin, completeByokLogin, getByokLogin, publishByokChanged, startByokLogin } from "../byok.js";
 import { db } from "../db/index.js";
 import type { AuthUser, RequestPrincipal } from "../lib/middleware.js";
 import { isPlatformProviderName } from "../llm/models.js";
@@ -52,7 +53,8 @@ function parseLoginInput(value: unknown): ByokLoginInput | string {
   if (typeof body.name !== "string" || !BYOK_PROVIDER_NAME_PATTERN.test(body.name)) {
     return "name must be 1-32 lowercase letters, digits or dashes, starting with a letter or digit";
   }
-  return { kind: body.kind, name: body.name };
+  if (body.method !== undefined && !BYOK_LOGIN_METHODS.includes(body.method)) return `method must be one of: ${BYOK_LOGIN_METHODS.join(", ")}`;
+  return { kind: body.kind, name: body.name, method: body.method ?? "device" };
 }
 
 router.get("/byok/providers", async (c) => {
@@ -122,6 +124,20 @@ router.get("/byok/logins/:id", async (c) => {
   if (user instanceof Response) return user;
   const login = await getByokLogin(user.uuid, c.req.param("id"));
   return login ? c.json(login) : c.json({ message: "Sign-in not found" }, 404);
+});
+
+router.post("/byok/logins/:id/callback", async (c) => {
+  const user = owner(c);
+  if (user instanceof Response) return user;
+  const body = await c.req.json().catch(() => null) as { url?: unknown } | null;
+  if (typeof body?.url !== "string" || !body.url.trim()) return c.json({ message: "url is required" }, 400);
+  try {
+    const login = await completeByokLogin(user.uuid, c.req.param("id"), body.url);
+    return login ? c.json(login) : c.json({ message: "Sign-in not found" }, 404);
+  } catch (error) {
+    if (error instanceof ByokRequestError) return c.json({ message: error.message }, error.status);
+    throw error;
+  }
 });
 
 router.delete("/byok/logins/:id", async (c) => {

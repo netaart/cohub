@@ -1,5 +1,5 @@
 {
-  "id": "5780c8d8-aac2-4170-9b69-bde3a08dbad5",
+  "id": "0d9bdbd3-12df-449e-96d7-7754fe244aca",
   "prevId": "4289925c-b95d-488c-90c3-046b1f77fac5",
   "version": "7",
   "dialect": "postgresql",
@@ -2076,6 +2076,30 @@
         },
         "cooldown_until": {
           "name": "cooldown_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refresh_claim": {
+          "name": "refresh_claim",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "refresh_claimed_at": {
+          "name": "refresh_claimed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "models": {
+          "name": "models",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "models_synced_at": {
+          "name": "models_synced_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
