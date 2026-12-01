@@ -16,7 +16,6 @@ import {
 	type HostBridgeResult,
 	type HostBridgeStatus,
 } from "@neta-art/cohub/host-bridge";
-import { goto } from "$app/navigation";
 
 /**
  * The native host, when this surface runs inside one. Everything native-specific
@@ -167,9 +166,9 @@ function takeHostLinks() {
 		const url = new URL(link.data.path, window.location.origin);
 		if (url.origin !== window.location.origin) return;
 		if (url.href === window.location.href) return;
-		goto(url, { state: { hostLink: true } }).catch(() =>
-			window.location.assign(url),
-		);
+		import("$app/navigation")
+			.then(({ goto }) => goto(url, { state: { hostLink: true } }))
+			.catch(() => window.location.assign(url));
 	});
 	callHost("navigation.interceptOpen").catch(() => {});
 }
