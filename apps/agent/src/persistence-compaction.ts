@@ -1,4 +1,5 @@
 import { resolveWalletMessageEligibility } from "@cohub/core/space-wallet";
+import { interruptedTurnUsage } from "@cohub/core/sessions";
 import { and, asc, eq, gte, sql } from "drizzle-orm";
 import type { Usage } from "@cohub/protocol/core";
 import { usageCredentialMeta, type UsageCredential } from "@cohub/protocol/runtime";
@@ -235,7 +236,7 @@ export async function persistCompactionEvent(
   const ownerTurn = state.ownerTurnRow;
   if (
     ownerTurn &&
-    !["queued", "running", "abort_requested", "interrupted"].includes(ownerTurn.status)
+    !["queued", "running", "abort_requested"].includes(ownerTurn.status)
   ) {
     try {
       const rebuilt = await buildIntermediateObjectsForTurn({
@@ -247,7 +248,9 @@ export async function persistCompactionEvent(
         .set({
           intermediateIndex: rebuilt.index ?? ownerTurn.intermediateIndex,
           intermediateSummary: rebuilt.summary,
-          totalUsage: addUsage(rebuilt.summary.usage, ownerTurn.finalUsage as Usage | null),
+          totalUsage: ownerTurn.status === "interrupted"
+            ? interruptedTurnUsage(rebuilt.summary.usage, [...rebuilt.rows].reverse().find((row) => row.role === "assistant") ?? null)
+            : addUsage(rebuilt.summary.usage, ownerTurn.finalUsage as Usage | null),
           updatedAt: completedAt,
         })
         .where(and(eq(sessionTurns.id, ownerTurn.id), eq(sessionTurns.sessionId, input.sessionId)))
