@@ -4,6 +4,19 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.117 — 2026-12-01
+
+- **Queued messages return to the composer on Stop**: stopping a session cancels its queued follow-ups and restores their text and attachments as a draft, with a notice for messages that could not be returned and a waiting state for steer turns.
+- **Compactions recorded in their triggering turn**: context compaction is now written where it happened and context resumes from the retained-anchor message (`placement.beforeMessageId`), removing synthetic compact turns and message-sequence shifting across agent, protocol, SDK and CLI.
+- **In-app links push instead of reloading**: the host bridge adds `navigation.open`, so iOS and Android hand incoming links to the page to push onto the current stack, keeping back navigation and reopening public App URLs in the app.
+- **Crawl policy and deferred analytics**: internal paths such as sessions, spaces, referrals and trending are noindexed, non-production deployments are blocked from indexing, real 404s are returned, and the Google tag loads only after the page is idle.
+- **Space route matching by address**: the app resolves `:username/:spaceSlug/...` through a dedicated param matcher that rejects reserved platform identifiers, replacing the nested catch-all route.
+
+### Bug Fixes
+
+- Notifications now flag only failed turns with an error glyph instead of showing a status dot on every finished turn.
+- The user message footer sizes its bubble correctly again.
+
 ## v2.116 — 2026-11-29
 
 - **Instant @-mention space suggestions**: space candidates now come from a prewarmed, in-memory corpus instead of an IndexedDB round trip on every keystroke — the composer loads local space signals on focus, ranks them synchronously (with a 150ms hold so results never flash as people-only), and soft-retries once if IndexedDB is dropped after backgrounding
