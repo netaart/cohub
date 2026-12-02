@@ -11,7 +11,15 @@ const isSpaceAddress = (path: string) =>
 	"value" in params.spaceAddress["~standard"].validate(path);
 
 test("unknown paths under platform segments are not Space addresses", () => {
-	for (const path of ["zh/xxx", "en/xxx", "pricing/x", "docs/a/b", "About/x"])
+	for (const path of [
+		"zh/xxx",
+		"en/xxx",
+		"pricing/x",
+		"docs/a/b",
+		"About/x",
+		"apps/genai-hot",
+		"apps/anything",
+	])
 		assert.equal(isSpaceAddress(path), false, path);
 	assert.equal(isSpaceAddress("xxx"), false);
 	assert.equal(isSpaceAddress("foo/bar"), true);
