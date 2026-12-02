@@ -1,6 +1,7 @@
 ---
 title: Spaces
 description: 在 Cohub 中创建、打开、配置 Space，并把它当作主要工作单元。
+seoDescription: Chats、文件、Saves、Apps 和设置都归属于一个 Space，它是 Cohub 的工作单元。创建与命名的建议、公开 slug 与 App URL 的关系、切换 Space 时各自保留的内容，以及成员、访问、Channels 和 Mods 等设置的用途。
 ---
 
 Space 是 Cohub 的工作单元。Chats、文件、Saves、Apps 和设置都属于某个 Space。

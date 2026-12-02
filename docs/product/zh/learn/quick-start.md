@@ -1,6 +1,7 @@
 ---
 title: 快速开始
 description: 创建 Space，与 Agent 对话，处理文件，创建 Save，并发布 App。
+seoDescription: 走一遍 Cohub 的完整闭环，目标是几分钟内干净地走通一次。内容包括创建 Space、开始 Chat 并让 Agent 改文件、用预览检查结果、在成果稳定时创建一个 Save，以及把 HTML 或站点发布为公开 App。
 ---
 
 这是 Cohub 最短、但仍有用的闭环。目标是干净地走通一遍，而不是做到完美。

@@ -1,6 +1,7 @@
 ---
 title: 产品地图
 description: Cohub UI 的简明地图 — 侧栏、Chat、预览与设置。
+seoDescription: Cohub 界面各区域的位置与用途：侧栏里的 Space 切换、Chats、Saves、Apps 与任务，主面板的 Chat 与 composer，文件与预览区，⌘K 命令面板，Space 设置，以及手机上如何把多栏改为抽屉。
 ---
 
 这页对齐产品界面，方便后续文档共用同一套布局语言。

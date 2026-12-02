@@ -1,6 +1,7 @@
 ---
 title: Core concepts
 description: The objects that make up Cohub — Space, Chat, Save, Sandbox, App, and more.
+seoDescription: Definitions of Cohub's core objects — Space, Chat, Agent, Save, Files, Sandbox, App, Channel, Label, Mod, Skill, Task and Permission, with CLI and API names.
 ---
 
 Learn these objects once. The rest of the product is combinations of them.

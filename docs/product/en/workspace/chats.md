@@ -1,6 +1,7 @@
 ---
 title: Chats
 description: Use Chats and the composer to work with Agents — models, turns, forks, skills, and sharing.
+seoDescription: How Chats work in a Space — creating and labeling them, transcript and turns, the composer with models and skills, follow-ups, forks, side panel and sharing.
 ---
 
 A Chat is a conversation context inside a Space. In CLI/API terms it is a **session**.

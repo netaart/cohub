@@ -1,6 +1,7 @@
 ---
 title: Product map
 description: A compact map of the Cohub UI — sidebar, Chat, preview, and settings.
+seoDescription: A map of the Cohub interface — the sidebar with Chats, Saves, Apps and tasks, the Chat transcript and composer, the files and preview pane, and Space settings.
 ---
 
 This page maps the product surface so the rest of the docs have a shared layout language.

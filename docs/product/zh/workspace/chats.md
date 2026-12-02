@@ -1,6 +1,7 @@
 ---
 title: Chats
 description: 使用 Chats 与 composer 和 Agent 协作 — 模型、turns、forks、skills 与分享。
+seoDescription: Space 里的每段对话上下文就是一个 Chat，CLI 与 API 中叫 session。页面讲新建与分叉、右侧栏的产出标签、composer 里的模型、附件、slash 命令和 @space 提及，还有 follow-up 的 steer 与取消，以及 Chat 的访问控制。
 ---
 
 Chat 是 Space 内的对话上下文。在 CLI / API 中，它是 **session**。

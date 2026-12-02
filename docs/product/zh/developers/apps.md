@@ -1,6 +1,7 @@
 ---
 title: App 开发
 description: 构建 Cohub App —— 运行时上下文、权限、提示词、生成、文件、Action、形态与商业化。
+seoDescription: 已发布的 App 在运行时里能调用什么：context、访客授权、Space 文件、Agent 与生成、以 owner 身份运行的 App Action、窗口形态、实时房间和商业化。页内有 API 到 scope 的对照表和常见陷阱。
 ---
 
 Cohub App 是运行在 Cohub 运行时里的已发布网页。在 App 代码里可以与 Agent 对话、生成媒体、读写 Space 文件、运行服务端 Action、在访客间共享实时状态，以及售卖商品。

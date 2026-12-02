@@ -1,6 +1,7 @@
 ---
 title: Files 与 Sandbox
 description: 把 Space 工作区、Sandbox 运行时、端口和预览当作持久的项目表面。
+seoDescription: Space 的 Files 是持久状态，Sandbox 负责执行和预览这些文件。包括浏览、编辑与上传文件的方法，哪些内容适合放进文件，端口预览与休眠规格，本地目录挂作 Runtime，以及虚拟屏幕、手机屏幕共享和游戏开发镜像。
 ---
 
 Files 是 Space 的持久状态。Sandbox 是这些文件可被执行与预览的地方。

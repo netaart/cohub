@@ -1,6 +1,7 @@
 ---
 title: CLI
 description: Install Cohub CLI, sign in, and run the main Space workflows from your terminal.
+seoDescription: Install @neta-art/cohub-cli, sign in, target a Space with -s, and run Chats, files, Apps, Rooms, Boards, displays and model generation from a terminal.
 ---
 
 The Cohub CLI exposes the same product surface from a terminal: Spaces, Chats, files, Saves, Apps, generation, and more.
