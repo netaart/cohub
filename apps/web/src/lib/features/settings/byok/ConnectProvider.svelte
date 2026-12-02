@@ -10,6 +10,7 @@ import Spinner from "#lib/components/Spinner.svelte";
 import { byokLogin } from "#lib/features/settings/byok-login.svelte.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
+import { authStore } from "#lib/stores/auth.svelte.ts";
 
 const {
 	kinds,
@@ -32,6 +33,7 @@ const kind = $derived(
 const name = $derived(nameDraft ?? suggestName(kind?.defaultName ?? ""));
 const nameValid = $derived(BYOK_PROVIDER_NAME_PATTERN.test(name));
 const nameTaken = $derived(takenNames.includes(name));
+const ownerUsername = $derived(authStore.profile?.username ?? null);
 const target = $derived(byokLogin.target);
 const login = $derived(byokLogin.login);
 
@@ -84,7 +86,7 @@ async function copyCode(code: string) {
 
 		{#if target}
 			<div class="mt-3 rounded-md border border-border-subtle bg-bg-surface p-4">
-				<p class="font-mono text-[12px] text-text-secondary">{target.name} · {kindLabel(target.kind)}</p>
+				<p class="font-mono text-[12px] text-text-secondary">{ownerUsername}/{target.name} · {kindLabel(target.kind)}</p>
 				{#if !login || login.state === "starting"}
 					<p class="mt-3 flex items-center gap-2 text-[12px] text-text-tertiary"><Spinner class="text-[12px]" />{m.byok_login_starting({}, { locale })}</p>
 				{:else if login.state === "waiting" && login.userCode && login.verificationUri}
@@ -149,6 +151,8 @@ async function copyCode(code: string) {
 					</div>
 				{/if}
 			</div>
+		{:else if kind && !ownerUsername}
+			<p class="mt-3 text-[12px] text-text-tertiary">{m.byok_set_username({}, { locale })}</p>
 		{:else if kind}
 			<form class="mt-3 flex flex-col gap-3 sm:flex-row sm:items-start" onsubmit={connect}>
 				<label class="flex min-w-0 flex-col gap-1.5 sm:w-52">
@@ -167,15 +171,18 @@ async function copyCode(code: string) {
 				</label>
 				<label class="flex min-w-0 flex-1 flex-col gap-1.5">
 					<span class="text-[12px] text-text-tertiary">{m.byok_name({}, { locale })}</span>
-					<input
-						value={name}
-						oninput={(event) => (nameDraft = event.currentTarget.value.trim().toLowerCase())}
-						maxlength="32"
-						autocomplete="off"
-						spellcheck="false"
-						aria-invalid={!nameValid || nameTaken}
-						class="h-10 min-w-0 rounded-[5px] border bg-bg-input px-2.5 font-mono text-[16px] text-text-primary outline-none transition-colors placeholder:text-text-placeholder focus:border-brand/40 sm:h-8 sm:text-[13px] {nameValid && !nameTaken ? 'border-border-subtle' : 'border-error-soft/50'}"
-					/>
+					<span class="flex h-10 min-w-0 items-center rounded-[5px] border bg-bg-input font-mono text-[16px] transition-colors focus-within:border-brand/40 sm:h-8 sm:text-[13px] {nameValid && !nameTaken ? 'border-border-subtle' : 'border-error-soft/50'}">
+						<span class="shrink-0 pl-2.5 text-text-tertiary">{ownerUsername}/</span>
+						<input
+							value={name}
+							oninput={(event) => (nameDraft = event.currentTarget.value.trim().toLowerCase())}
+							maxlength="32"
+							autocomplete="off"
+							spellcheck="false"
+							aria-invalid={!nameValid || nameTaken}
+							class="h-full min-w-0 flex-1 bg-transparent pr-2.5 text-text-primary outline-none placeholder:text-text-placeholder"
+						/>
+					</span>
 					<span class="text-[11px] leading-4 {nameTaken ? 'text-error-soft' : 'text-text-placeholder'}">
 						{nameTaken ? m.byok_name_taken({ name }, { locale }) : m.byok_name_hint({}, { locale })}
 					</span>

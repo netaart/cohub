@@ -33,8 +33,15 @@ export class ByokRequestError extends Error {
 
 const activeCooldown = (value: Date | null) => value && value.getTime() > Date.now() ? value.toISOString() : null;
 
-/** `<owner username>/<name>`: how a shared provider is named for its grantees. */
-export const sharedProviderName = (ownerUsername: string, name: string) => `${ownerUsername}/${name}`;
+/** `<owner username>/<name>`: how a provider is named in the catalog, for its owner and grantees alike. */
+export const byokProviderName = (ownerUsername: string, name: string) => `${ownerUsername}/${name}`;
+
+/** A provider is named after its owner, so connecting one needs a username. */
+export async function requireByokOwnerUsername(db: ByokDb, userId: string): Promise<string> {
+  const [owner] = await db.select({ username: userProfiles.username }).from(userProfiles).where(eq(userProfiles.userUuid, userId)).limit(1);
+  if (!owner?.username) throw new ByokRequestError(400, "Set a username before connecting a provider");
+  return owner.username;
+}
 
 async function loadUsers(db: ByokDb, ids: Iterable<string>): Promise<Map<string, ByokUser>> {
   const unique = [...new Set(ids)];
@@ -61,9 +68,9 @@ const usageWindowStart = () => {
 };
 
 /**
- * Usage is read from the session usage rollup: the owner's calls are recorded
- * under the provider's name, a grantee's under `<owner username>/<name>`.
- * Calls from before the provider was connected don't count.
+ * Usage is read from the session usage rollup, where every user's calls are
+ * recorded under `<owner username>/<name>`. Calls from before the provider was
+ * connected don't count.
  */
 async function describeOwned(db: ByokDb, rows: ProviderRow[]): Promise<ByokProvider[]> {
   if (rows.length === 0) return [];
@@ -71,15 +78,15 @@ async function describeOwned(db: ByokDb, rows: ProviderRow[]): Promise<ByokProvi
   const owners = await loadUsers(db, rows.map((row) => row.userId));
   const windowStart = usageWindowStart();
   const t = tokenUsageStatsHourly;
-  const usedBy = (row: ProviderRow) => {
+  const catalogName = (row: ProviderRow) => {
     const username = owners.get(row.userId)?.username;
-    return and(
-      gte(t.bucketStartAt, new Date(Math.max(windowStart.getTime(), Math.floor(row.createdAt.getTime() / HOUR_MS) * HOUR_MS))),
-      or(
-        and(eq(t.provider, row.name), eq(t.userId, row.userId)),
-        username ? eq(t.provider, sharedProviderName(username, row.name)) : undefined,
-      ),
-    );
+    return username ? byokProviderName(username, row.name) : null;
+  };
+  const usedBy = (row: ProviderRow) => {
+    const name = catalogName(row);
+    if (!name) return undefined;
+    const connectedHour = Math.floor(row.createdAt.getTime() / HOUR_MS) * HOUR_MS;
+    return and(eq(t.provider, name), gte(t.bucketStartAt, new Date(Math.max(windowStart.getTime(), connectedHour))));
   };
   const [grants, usage] = await Promise.all([
     db.select().from(byokProviderGrants).where(inArray(byokProviderGrants.providerId, ids)).orderBy(asc(byokProviderGrants.createdAt)),
@@ -91,13 +98,9 @@ async function describeOwned(db: ByokDb, rows: ProviderRow[]): Promise<ByokProvi
         totalTokens: sql<number>`sum(${t.totalTokens})::bigint`,
       })
       .from(t)
-      .where(and(eq(t.credential, "user"), isNotNull(t.userId), or(...rows.map(usedBy))))
+      .where(and(eq(t.credential, "user"), isNotNull(t.userId), or(sql`false`, ...rows.map(usedBy))))
       .groupBy(t.provider, t.userId),
   ]);
-  const servedBy = (row: ProviderRow, item: { provider: string; userId: string }) => {
-    const username = owners.get(row.userId)?.username;
-    return item.provider === row.name ? item.userId === row.userId : !!username && item.provider === sharedProviderName(username, row.name);
-  };
   const users = await loadUsers(db, [...grants.map((grant) => grant.granteeId), ...usage.map((item) => item.userId)]);
   const user = (id: string) => users.get(id) as ByokUser;
   return rows.map((row) => ({
@@ -113,7 +116,7 @@ async function describeOwned(db: ByokDb, rows: ProviderRow[]): Promise<ByokProvi
       .filter((grant) => grant.providerId === row.id)
       .map((grant): ByokGrant => ({ user: user(grant.granteeId), createdAt: grant.createdAt.toISOString() })),
     usage: usage
-      .filter((item) => servedBy(row, item))
+      .filter((item) => item.provider === catalogName(row))
       .map((item): ByokUsage => ({ user: user(item.userId), requests: Number(item.requests), totalTokens: Number(item.totalTokens) }))
       .sort((a, b) => b.totalTokens - a.totalTokens),
     createdAt: row.createdAt.toISOString(),
@@ -141,7 +144,7 @@ export async function listByokProviders(db: ByokDb, userId: string): Promise<Byo
   return {
     providers: await describeOwned(db, owned),
     shared: shared.map(({ provider, sharedAt, ownerUsername }): ByokSharedProvider => ({
-      name: sharedProviderName(ownerUsername as string, provider.name),
+      name: byokProviderName(ownerUsername as string, provider.name),
       kind: provider.kind,
       owner: owners.get(provider.userId) as ByokUser,
       plan: provider.plan,
@@ -157,17 +160,18 @@ export async function listByokProviders(db: ByokDb, userId: string): Promise<Byo
 export async function listByokRuntimeProviders(db: ByokDb, userId: string): Promise<ByokRuntimeProvider[]> {
   const [owned, shared] = await Promise.all([
     db
-      .select({ id: byokProviders.id, name: byokProviders.name, kind: byokProviders.kind, models: byokProviders.models })
+      .select({ id: byokProviders.id, name: byokProviders.name, kind: byokProviders.kind, models: byokProviders.models, ownerUsername: userProfiles.username })
       .from(byokProviders)
-      .where(eq(byokProviders.userId, userId)),
+      .innerJoin(userProfiles, eq(userProfiles.userUuid, byokProviders.userId))
+      .where(and(eq(byokProviders.userId, userId), isNotNull(userProfiles.username))),
     listShared(db, userId),
   ]);
   return [
-    ...owned,
+    ...owned.map(({ ownerUsername, ...provider }) => ({ ...provider, name: byokProviderName(ownerUsername as string, provider.name) })),
     ...shared.map(({ provider, ownerUsername }) => ({
       id: provider.id,
       kind: provider.kind,
-      name: sharedProviderName(ownerUsername as string, provider.name),
+      name: byokProviderName(ownerUsername as string, provider.name),
       granteeId: userId,
       models: provider.models,
     })),
@@ -185,6 +189,7 @@ export async function saveByokProvider(db: ByokDb, box: ByokSecretBox, input: {
   credential: OAuthCredential;
   models: string[] | null;
 }): Promise<ByokProvider> {
+  await requireByokOwnerUsername(db, input.userId);
   const { account, plan } = describeByokCredential(input.kind, input.credential);
   const now = new Date();
   const values = {
@@ -272,7 +277,7 @@ export async function revokeByokGrant(db: ByokDb, input: { ownerId: string; name
 
 /** A grantee removes a provider shared with them. Returns the owner, whose grant list changed. */
 export async function leaveByokProvider(db: ByokDb, input: { userId: string; name: string }): Promise<{ ownerId: string }> {
-  const shared = (await listShared(db, input.userId)).find((item) => sharedProviderName(item.ownerUsername as string, item.provider.name) === input.name);
+  const shared = (await listShared(db, input.userId)).find((item) => byokProviderName(item.ownerUsername as string, item.provider.name) === input.name);
   if (!shared) throw new ByokRequestError(404, `No provider named "${input.name}" is shared with you`);
   await db
     .delete(byokProviderGrants)

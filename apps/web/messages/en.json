@@ -3304,5 +3304,5 @@
 	"byok_shared_heading": "Shared with you",
 	"byok_shared_by": "Shared by {user}",
 	"byok_leave_confirm": "Remove {name}? You can't use its models until it's shared with you again.",
-	"byok_set_username": "Set a username in General settings before sharing."
+	"byok_set_username": "Set a username in General settings first. Providers are named after it."
 }

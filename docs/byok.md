@@ -1,6 +1,6 @@
 # BYOK providers
 
-A BYOK provider connects a model provider to a user through that user's own subscription. Its models join the user's model catalog under a provider name the user picks, for example `codex`. The owner can share it with other users, who pick its models as `<owner username>/<name>`, for example `alice/codex`. Calls use `credential: "user"`, so they spend no Cohub credits and skip the balance gate (see [model credentials](model-credentials.md)).
+A BYOK provider connects a model provider to a user through that user's own subscription. Its models join the catalog as `<owner username>/<name>`, for example `alice/codex`, where the user picks the name. The owner can share it with other users, who pick its models under the same name. Calls use `credential: "user"`, so they spend no Cohub credits and skip the balance gate (see [model credentials](model-credentials.md)).
 
 Only `openai-codex` (ChatGPT through Codex) is enabled. Its sign-in, token refresh and model discovery are ported from [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (`packages/model-runtime/src/byok/codex.ts`), which runs the same flows on a server. pi-ai sends the model requests with its own Codex model settings. Requests identify as the Codex CLI like CLIProxyAPI's: `originator: codex-tui` and a `codex-tui/0.169.0 …` user agent, set as provider headers that override pi's. Models are listed at zero per-token cost.
 
@@ -10,7 +10,7 @@ Credentials live in `v2.byok_providers`, one row per `(user_id, name)`. They are
 
 - `secret` holds the OAuth credential (`access`, `refresh`, `expires`, `accountId`, `email`, `plan`) sealed with AES-256-GCM. The key is derived with HKDF from `APP_ENCRYPTION_KEY` (`cohub/byok-providers/v1`). The owner's user ID and the provider name are bound as additional authenticated data, so a sealed value copied to another row does not open.
 - `account` and `plan` come from the ID token's claims. Owners see both; grantees see only the plan. `expires_at` is plaintext so the refresh job can find rows that are due.
-- `status` is `active` or `needs_reauth`. `needs_reauth` means the token can't be refreshed any more. It keeps the models in the catalog so sessions keep their selection. Requests keep using the current access token until `expires_at` (see below), then fail with `BYOK provider "<name>" needs to sign in again in Settings → BYOK`, or `needs its owner to sign in again` for a grantee.
+- `status` is `active` or `needs_reauth`. `needs_reauth` means the token can't be refreshed any more. It keeps the models in the catalog so sessions keep their selection. Requests keep using the current access token until `expires_at` (see below), then fail with `BYOK provider "<owner>/<name>" needs to sign in again in Settings → BYOK`, or `needs its owner to sign in again` for a grantee.
 - `cooldown_until` is set when the subscription reports a reached usage limit (see below).
 - `refresh_claim` and `refresh_claimed_at` mark a refresh in flight (see below).
 - `models` holds the IDs of the account's discovered models and `models_synced_at` when they were discovered.
@@ -20,7 +20,7 @@ Secrets are opened only in the API (on sign-in), the agent (per LLM request), th
 
 ## Names
 
-An owner's provider name is 1–32 lowercase letters, digits or dashes. `cohub`, `local` and the platform catalog's provider names are reserved. A grantee sees `<owner username>/<name>`. That name follows the owner's current username, so a renamed owner breaks saved references the same way a renamed platform provider does.
+An owner's provider name is 1–32 lowercase letters, digits or dashes. `cohub`, `local` and the platform catalog's provider names are reserved. Owner and grantees alike see `<owner username>/<name>`, so connecting a provider needs a username. The name follows the owner's current username: a renamed owner breaks saved references the same way a renamed platform provider does, and an owner who clears their username drops their providers from every catalog until they set one.
 
 A BYOK provider replaces a user `models.json` provider with the same name. It never replaces a platform provider, even if the platform later adds that name. Signing in again with an existing name and the same kind replaces that provider's credential and clears its error and cooldown. A different kind is a conflict.
 
@@ -42,13 +42,13 @@ Discovery only decides which models a provider lists and in what order. Every mo
 
 ## Sharing
 
-The owner shares by username: `POST /api/me/byok/providers/:name/grants { username }`. Sharing needs the owner to have a username, and a provider can't be shared with its owner. The owner revokes a grant with `DELETE …/grants/:userId`. A grantee removes a shared provider with `DELETE /api/me/byok/shared/:owner%2F:name`. Deleting a provider removes its grants.
+The owner shares by username: `POST /api/me/byok/providers/:name/grants { username }`. A provider can't be shared with its owner. The owner revokes a grant with `DELETE …/grants/:userId`. A grantee removes a shared provider with `DELETE /api/me/byok/shared/:owner%2F:name`. Deleting a provider removes its grants.
 
 Every credential read and refresh re-checks the grant inside the same query. A revoked grant therefore fails the grantee's next LLM request with `BYOK provider "<owner>/<name>" is no longer shared with you`, even mid-turn. A grantee's requests can refresh the owner's token under the same row lock, so they never cause a second refresh.
 
 ## Usage
 
-BYOK usage has no table of its own. Like any user-credential model, messages served by a BYOK provider, compactions included, land in `token_usage_stats_hourly` with `credential = 'user'` and the provider as the session's catalog names it: the owner's calls under `<name>`, a grantee's under `<owner username>/<name>`. The owner's provider list sums those rows by user over the last 30 days (`BYOK_USAGE_WINDOW_DAYS`), counting from the hour the provider was connected. Rows whose user is unknown are left out. After the owner changes username, grantee usage recorded under the old name no longer shows.
+BYOK usage has no table of its own. Like any user-credential model, messages served by a BYOK provider, compactions included, land in `token_usage_stats_hourly` with `credential = 'user'` and provider `<owner username>/<name>`, whoever made them. The owner's provider list sums those rows by user over the last 30 days (`BYOK_USAGE_WINDOW_DAYS`), counting from the hour the provider was connected. Rows whose user is unknown are left out. After the owner changes username, usage recorded under the old name no longer shows.
 
 Only Agent Session usage is counted. Raw completions (`cohub completion`, `/completions`) have no Session, so they never reach the hourly table. They still check grants and cooldowns and count against the subscription's plan.
 

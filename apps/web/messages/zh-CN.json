@@ -3184,5 +3184,5 @@
 	"byok_shared_heading": "共享给你的",
 	"byok_shared_by": "{user} 共享",
 	"byok_leave_confirm": "移除 {name}？之后需要对方再次共享才能使用它的模型。",
-	"byok_set_username": "共享前请先在「通用」设置中设定用户名。"
+	"byok_set_username": "请先在「通用」设置中设定用户名，Provider 会以它命名。"
 }

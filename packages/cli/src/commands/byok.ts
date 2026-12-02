@@ -62,7 +62,7 @@ export function registerByok(program: Command): void {
     .action(async (opts: { json?: boolean }) => {
       const client = createClient();
       try {
-        const result = await client.byok.list();
+        const [result, me] = await Promise.all([client.byok.list(), client.user.getMe()]);
         if (jsonRequested(opts)) return outJson(result);
         if (result.providers.length === 0 && result.shared.length === 0) {
           console.log(`\n  No providers. Connect one: cohub byok login ${result.kinds[0]?.kind ?? ""}\n`);
@@ -90,7 +90,7 @@ export function registerByok(program: Command): void {
           { key: "status", label: "Status" },
           { key: "shared", label: "Shared with" },
         ]);
-        console.log("\n  Pick a model with -p <provider> -m <model>; `cohub byok show <provider>` lists models and usage.\n");
+        console.log(`\n  Pick a model with -p <owner>/<provider> -m <model>, -p ${me.profile.username ?? "<you>"}/<provider> for yours; \`cohub byok show <provider>\` lists models and usage.\n`);
       } catch (e: unknown) {
         handleHttp(e);
       }
@@ -210,7 +210,8 @@ export function registerByok(program: Command): void {
         if (login.state !== "completed") error(`Sign-in ${login.state}`, login.error ?? undefined);
         if (jsonRequested(opts)) return outJson(login);
         const provider = login.provider;
-        ok(`Connected ${provider?.name ?? login.name}${provider?.account ? ` (${provider.account})` : ""} · use -p ${login.name} -m ${provider?.models[0]?.id ?? "<model>"}`);
+        const me = await client.user.getMe();
+        ok(`Connected ${login.name}${provider?.account ? ` (${provider.account})` : ""} · use -p ${me.profile.username}/${login.name} -m ${provider?.models[0]?.id ?? "<model>"}`);
       } catch (e: unknown) {
         handleHttp(e);
       }

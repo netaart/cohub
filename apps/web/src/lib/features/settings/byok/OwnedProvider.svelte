@@ -115,7 +115,7 @@ async function remove() {
 	<div class="flex items-start gap-3">
 		<div class="min-w-0 flex-1">
 			<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-				<span class="truncate font-mono text-[13px] font-medium text-text-primary">{provider.name}</span>
+				<span class="truncate font-mono text-[13px] font-medium text-text-primary">{ownerUsername ? `${ownerUsername}/${provider.name}` : provider.name}</span>
 				{#if !active}
 					<span class="tag" data-tone="warning">{m.byok_status_needs_reauth({}, { locale })}</span>
 				{:else if provider.cooldownUntil}

@@ -1,10 +1,8 @@
 import { randomUUID } from "node:crypto";
 import {
   ByokRequestError,
-  byokProviderAudience,
   createByokSecretBox,
   createByokVault,
-  listByokRuntimeProviders,
   publishByokProvidersChanged,
   saveByokProvider,
 } from "@cohub/core/byok";
@@ -72,8 +70,7 @@ async function finishLogin(login: StoredLogin, credential: OAuthCredential) {
     return null;
   });
   const provider = await saveByokProvider(db, box, { userId: login.userId, name: login.name, kind: login.kind, credential, models });
-  const saved = (await listByokRuntimeProviders(db, login.userId)).find((item) => item.name === login.name);
-  await publishByokChanged(saved ? await byokProviderAudience(db, saved.id) : [login.userId]);
+  await publishByokChanged([login.userId, ...provider.grants.map((grant) => grant.user.id)]);
   return provider;
 }
 
