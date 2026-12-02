@@ -1,6 +1,7 @@
 ---
 title: CLI
 description: 安装 Cohub CLI，登录，并在终端运行主要 Space 工作流。
+seoDescription: 用 npm 安装 @neta-art/cohub-cli，登录后就能在终端操作 Spaces、Chats、文件、Saves、Apps、房间和模型生成。全局 flags、环境变量与 Space 目标的解析顺序，以及 prompt、决策和发布命令的用法都在本页。
 ---
 
 Cohub CLI 把同一套产品表面带到终端：Spaces、Chats、files、Saves、Apps、generation 等。

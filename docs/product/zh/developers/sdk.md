@@ -1,6 +1,7 @@
 ---
 title: SDK
 description: 使用 Cohub TypeScript SDK 处理 Spaces、Chats、Apps、实时更新与 App runtime API。
+seoDescription: 通过 @neta-art/cohub 在 TypeScript 里创建 client，操作 Space 与 Chat，订阅 session 的实时事件。页面还涵盖账号级事件、App runtime 的鉴权方式、各个 client 表面的分组，以及自部署时怎样配置 API 与实时连接地址。
 ---
 
 Cohub SDK 是面向产品 API 与实时协作的 TypeScript 客户端。

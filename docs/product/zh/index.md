@@ -1,6 +1,7 @@
 ---
 title: 概览
 description: Cohub 是人和 Agent 共同创作、保存、分享，并基于真实上下文继续构建的 living Space。
+seoDescription: 人和 Agent 在同一个 Space 中对话、编辑文件、在 Sandbox 里运行工具、保存有价值的时刻，再把成果发布为可分享的 App。Web、CLI 和 SDK 使用的是同一套能力。这一页是进入文档的起点，之后可按学习、工作区、创作和开发者四个部分继续。
 ---
 
 Cohub 是一个让人和 Agent 共同创作的共享工作区。

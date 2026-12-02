@@ -1,6 +1,7 @@
 ---
 title: Apps
 description: 把 Space 中的文件、目录或端口发布为可分享的 Cohub App，支持版本与权限。
+seoDescription: 公开 App 可以是 Space 里的单个 HTML 文件、一个静态目录，或一个运行中的端口。目录必须带 index.html，文件大小与数量各有上限；发布时可设置版本与权限，也可绑定自定义域名，每条域名绑定在生效时一次性收 5 美元。
 ---
 
 App 是从 Space 发布出来的可分享表面。

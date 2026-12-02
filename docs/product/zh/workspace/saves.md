@@ -1,6 +1,7 @@
 ---
 title: Saves
 description: 捕获不可变 Space checkpoints，查看 diffs，恢复，并从已知良好状态继续。
+seoDescription: 工作区在某一时刻的不可变快照叫 Save，CLI 与 API 里叫 checkpoint。适合在什么时候创建，怎样读待处理变更和文件级 diff，如何恢复或从某个 Save 继续，以及 Saves、Chats、Apps 三者的分工。
 ---
 
 Save 是 Space 工作区的不可变快照。在 CLI / API 中，它是 **checkpoint**。

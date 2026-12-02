@@ -1,6 +1,7 @@
 ---
 title: 核心概念
 description: 构成 Cohub 的对象 — Space、Chat、Save、Sandbox、App 等。
+seoDescription: Space、Chat、Agent、Save、Files、Sandbox、App、Channel、Label、Mod、Skill、Task、Scheduled prompt 和 Permission，是 Cohub 的核心对象。每一个都写明它的职责，并给出它在 CLI 与 API 里的对应名称。
 ---
 
 先记住这些对象。后面的产品能力都是它们的组合。
