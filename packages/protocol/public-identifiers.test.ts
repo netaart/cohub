@@ -41,6 +41,14 @@ describe("public identifier assignment", () => {
     });
   });
 
+  it("reserves apps as a username so /apps/<space> stays a platform path", () => {
+    assert.equal(isReservedPublicIdentifier("username", "apps"), true);
+    assert.deepEqual(validatePublicIdentifierAssignment("username", "apps"), {
+      value: null,
+      reason: "reserved",
+    });
+  });
+
   it("reserves nested public route discriminators only for space slugs", () => {
     assert.equal(isReservedPublicIdentifier("spaceSlug", "join"), true);
     assert.equal(isReservedPublicIdentifier("spaceSlug", "w"), true);

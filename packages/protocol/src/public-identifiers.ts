@@ -20,6 +20,7 @@ export const RESERVED_PLATFORM_PATH_SEGMENTS = Object.freeze([
   "about",
   "admin",
   "api",
+  "apps",
   "assets",
   "auth",
   "callback",
