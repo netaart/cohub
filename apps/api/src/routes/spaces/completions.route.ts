@@ -15,10 +15,8 @@ import type {
   SpaceCompletionResult,
   SpaceCompletionStreamEvent,
 } from "@cohub/protocol";
-import { recordByokUsage } from "@cohub/core/byok";
 import { normalizeContentBlocksSafe } from "@cohub/core/content/normalize";
 import { createLogger } from "@cohub/infra/logging";
-import { db } from "../../db/index.js";
 import { authzDenied, requireValidId, useAuth } from "../../lib/middleware.js";
 import {
   formatZodIssues,
@@ -424,16 +422,6 @@ router.post("/", async (c) => {
       error: outcome.error,
       price,
     });
-    if (model.byokProviderId && !outcome.aborted) {
-      await recordByokUsage(db, {
-        providerId: model.byokProviderId,
-        userId: user.uuid,
-        at: completedAt,
-        requests: 1,
-        errors: outcome.error ? 1 : 0,
-        usage: outcome.usage,
-      }).catch((error) => logger.warn("[BYOK] failed to record raw completion usage", { completionId, error }));
-    }
     await Promise.all(outcome.imageToTextCalls.map((call, index) => call.status === "succeeded" && imageToTextConfig?.model.credential !== "user"
       ? recordCompletionBilling({
           spaceId,

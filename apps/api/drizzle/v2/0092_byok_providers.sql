@@ -5,19 +5,6 @@ CREATE TABLE "v2"."byok_provider_grants" (
 	CONSTRAINT "v2_pk_byok_provider_grants" PRIMARY KEY("provider_id","grantee_id")
 );
 --> statement-breakpoint
-CREATE TABLE "v2"."byok_provider_usage_daily" (
-	"provider_id" uuid NOT NULL,
-	"user_id" varchar(255) NOT NULL,
-	"day" date NOT NULL,
-	"request_count" integer DEFAULT 0 NOT NULL,
-	"error_count" integer DEFAULT 0 NOT NULL,
-	"input_tokens" bigint DEFAULT 0 NOT NULL,
-	"output_tokens" bigint DEFAULT 0 NOT NULL,
-	"cache_read_tokens" bigint DEFAULT 0 NOT NULL,
-	"total_tokens" bigint DEFAULT 0 NOT NULL,
-	CONSTRAINT "v2_pk_byok_provider_usage_daily" PRIMARY KEY("provider_id","day","user_id")
-);
---> statement-breakpoint
 CREATE TABLE "v2"."byok_providers" (
 	"id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
 	"user_id" varchar(255) NOT NULL,

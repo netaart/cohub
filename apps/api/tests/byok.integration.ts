@@ -7,6 +7,7 @@ import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-code
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
+import { recordTokenUsage, tokenUsageIncrements } from "@cohub/core/sessions";
 import * as schema from "@cohub/db";
 import {
   createByokSecretBox,
@@ -17,7 +18,6 @@ import {
   leaveByokProvider,
   listByokProviders,
   listByokRuntimeProviders,
-  recordByokUsage,
   revokeByokGrant,
   saveByokProvider,
   type ByokDb,
@@ -299,7 +299,7 @@ test("a reached usage limit pauses the provider for everyone until it resets", a
   assert.equal((await listByokProviders(db, "u-finn")).shared[0]?.cooldownUntil, null);
 });
 
-test("owners see each user's requests and tokens; deleting a provider removes its grants and usage", async () => {
+test("owners see each user's session requests and tokens; a provider connected again starts without them", async () => {
   await user("u-gus", "gus");
   await user("u-hal", "hal");
   await saveByokProvider(db, box, { userId: "u-gus", name: "codex", kind: "openai-codex", credential: credential("t", hour()), models: null });
@@ -307,18 +307,37 @@ test("owners see each user's requests and tokens; deleting a provider removes it
   const [provider] = await listByokRuntimeProviders(db, "u-gus");
   assert.ok(provider);
 
-  const at = new Date();
-  await recordByokUsage(db, { providerId: provider.id, userId: "u-hal", at, requests: 1, errors: 0, usage: { input: 100, output: 20, totalTokens: 120 } });
-  await recordByokUsage(db, { providerId: provider.id, userId: "u-hal", at, requests: 2, errors: 1, usage: { input: 10, output: 5, totalTokens: 15 } });
-  await recordByokUsage(db, { providerId: provider.id, userId: "u-gus", at, requests: 1, errors: 0, usage: { totalTokens: 7 } });
+  const space = "00000000-0000-4000-8000-000000000001";
+  const session = "00000000-0000-4000-8000-00000000000a";
+  const record = (userId: string | null, totalTokens: number, message: { role?: string; meta?: Record<string, unknown>; errorMessage?: string } = {}) => Promise.all(
+    tokenUsageIncrements(
+      {
+        sessionId: session,
+        role: message.role ?? "assistant",
+        provider: "codex",
+        model: "gpt-6-sol",
+        usage: { totalTokens },
+        meta: { credential: "user", byokProviderId: provider.id, ...message.meta },
+        errorMessage: message.errorMessage ?? null,
+        stopReason: message.errorMessage ? "error" : "stop",
+        createdAt: new Date(),
+      },
+      { spaceId: space, userId },
+    ).map((increment) => recordTokenUsage(db, increment)),
+  );
+  await record("u-hal", 120);
+  await record("u-hal", 15, { errorMessage: "failed" });
+  await record("u-hal", 30, { role: "system", meta: { messageKind: "compacted", compaction: { providerCallCount: 2 } } });
+  await record("u-gus", 7);
+  await record(null, 1_000);
 
   const usage = (await listByokProviders(db, "u-gus")).providers[0]?.usage;
-  assert.deepEqual(usage?.map((item) => [item.user.username, item.requests, item.totalTokens]), [["hal", 3, 135], ["gus", 1, 7]]);
+  assert.deepEqual(usage?.map((item) => [item.user.username, item.requests, item.totalTokens]), [["hal", 4, 165], ["gus", 1, 7]]);
 
   assert.deepEqual((await deleteByokProvider(db, "u-gus", "codex")).sort(), ["u-gus", "u-hal"]);
   assert.deepEqual(await listByokRuntimeProviders(db, "u-hal"), []);
-  const [left] = (await client.query<{ count: number }>("SELECT count(*)::int AS count FROM v2.byok_provider_usage_daily WHERE provider_id = $1", [provider.id])).rows;
-  assert.equal(left?.count, 0);
+  await saveByokProvider(db, box, { userId: "u-gus", name: "codex", kind: "openai-codex", credential: credential("t", hour()), models: null });
+  assert.deepEqual((await listByokProviders(db, "u-gus")).providers[0]?.usage, []);
 });
 
 test("BYOK providers join the catalog as user credentials and never replace a platform provider", () => {

@@ -1,6 +1,6 @@
 import { sessionMessages, tokenUsageStatsHourly } from "@cohub/db";
 import type { Usage } from "@cohub/protocol/core";
-import { readUsageCredential, readUsageHost, resolveHarness, type HarnessKind, type UsageCredential } from "@cohub/protocol/runtime";
+import { readUsageByokProviderId, readUsageCredential, readUsageHost, resolveHarness, type HarnessKind, type UsageCredential } from "@cohub/protocol/runtime";
 import { and, eq, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { readImageToTextCalls } from "./image-to-text.js";
@@ -29,6 +29,7 @@ export type TokenUsageIncrement = LlmRequestStats & {
   provider: string | null;
   host: string | null;
   model: string | null;
+  byokProviderId: string | null;
   usage: Usage | null;
 };
 
@@ -95,6 +96,7 @@ export function tokenUsageIncrements(
       provider: message.provider,
       host: readUsageHost(meta),
       model: message.model,
+      byokProviderId: readUsageByokProviderId(meta),
       usage: asRecord(message.usage) as Usage | null,
       ...resolveLlmRequestStats(message),
     },
@@ -104,6 +106,7 @@ export function tokenUsageIncrements(
       provider: call.provider,
       host: call.host,
       model: call.model,
+      byokProviderId: null,
       usage: call.usage,
       requestCount: 1,
       successCount: call.status === "succeeded" ? 1 : 0,
@@ -139,6 +142,7 @@ export async function recordTokenUsage(db: Executor, increment: TokenUsageIncrem
     provider: increment.provider,
     host: increment.host,
     model: increment.model,
+    byokProviderId: increment.byokProviderId,
     requestCount: increment.requestCount,
     successCount: increment.successCount,
     errorCount: increment.errorCount,
@@ -146,7 +150,7 @@ export async function recordTokenUsage(db: Executor, increment: TokenUsageIncrem
     ...costs,
     updatedAt: new Date(),
   }).onConflictDoUpdate({
-    target: [t.bucketStartAt, t.userId, t.spaceId, t.sessionId, t.harness, t.credential, t.provider, t.host, t.model],
+    target: [t.bucketStartAt, t.userId, t.spaceId, t.sessionId, t.harness, t.credential, t.provider, t.host, t.model, t.byokProviderId],
     set: {
       requestCount: sql`${t.requestCount} + ${increment.requestCount}`,
       successCount: sql`${t.successCount} + ${increment.successCount}`,

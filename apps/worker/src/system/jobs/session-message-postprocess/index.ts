@@ -1,5 +1,4 @@
 import { billingOperations, spaceWalletBillingOperations, COHUB_BILLING_TOKEN_TYPES, COHUB_BILLING_USAGE_TYPES, normalizePositiveUsd } from "@cohub/billing";
-import { recordByokUsage } from "@cohub/core/byok";
 import { claimMessageWalletBilling } from "@cohub/core/space-wallet";
 import { readImageToTextCalls, recordTokenUsage, resolveUsageActorUserId, tokenUsageIncrements } from "@cohub/core/sessions";
 import { sessionMessages, spaceSessions } from "@cohub/db";
@@ -9,7 +8,7 @@ import {
   type SessionMessagePostprocessJobData,
   type Usage,
 } from "@cohub/protocol";
-import { readUsageByokProviderId, readUsageCredential } from "@cohub/protocol/runtime";
+import { readUsageCredential } from "@cohub/protocol/runtime";
 import type { Job } from "bullmq";
 import { and, eq, isNull } from "drizzle-orm";
 import { createLogger } from "@cohub/infra/logging";
@@ -83,18 +82,6 @@ const aggregateUsage = async (message: typeof sessionMessages.$inferSelect, spac
       .returning({ id: sessionMessages.id });
     if (!claimed) return;
     for (const increment of increments) await recordTokenUsage(tx, increment);
-    const byokProviderId = readUsageByokProviderId(message.meta);
-    const [own] = increments;
-    if (byokProviderId && userId && own) {
-      await recordByokUsage(tx, {
-        providerId: byokProviderId,
-        userId,
-        at: own.bucketStartAt,
-        requests: own.requestCount,
-        errors: own.errorCount,
-        usage: own.usage,
-      });
-    }
   });
 };
 

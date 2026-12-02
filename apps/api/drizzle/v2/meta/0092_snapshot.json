@@ -1,5 +1,5 @@
 {
-  "id": "0d9bdbd3-12df-449e-96d7-7754fe244aca",
+  "id": "44866824-0b58-4c88-9ad6-6ab7e63acf89",
   "prevId": "4289925c-b95d-488c-90c3-046b1f77fac5",
   "version": "7",
   "dialect": "postgresql",
@@ -1918,88 +1918,6 @@
           "columns": [
             "provider_id",
             "grantee_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "v2.byok_provider_usage_daily": {
-      "name": "byok_provider_usage_daily",
-      "schema": "v2",
-      "columns": {
-        "provider_id": {
-          "name": "provider_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "varchar(255)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "day": {
-          "name": "day",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "request_count": {
-          "name": "request_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "error_count": {
-          "name": "error_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "input_tokens": {
-          "name": "input_tokens",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "output_tokens": {
-          "name": "output_tokens",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "cache_read_tokens": {
-          "name": "cache_read_tokens",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "total_tokens": {
-          "name": "total_tokens",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "v2_pk_byok_provider_usage_daily": {
-          "name": "v2_pk_byok_provider_usage_daily",
-          "columns": [
-            "provider_id",
-            "day",
-            "user_id"
           ]
         }
       },

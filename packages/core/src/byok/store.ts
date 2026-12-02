@@ -1,6 +1,6 @@
-import { and, asc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import { byokProviderGrants, byokProviders, byokProviderUsageDaily, userProfiles } from "@cohub/db";
+import { byokProviderGrants, byokProviders, tokenUsageStatsHourly, userProfiles } from "@cohub/db";
 import {
   byokModels,
   describeByokCredential,
@@ -53,8 +53,9 @@ async function loadUsers(db: ByokDb, ids: Iterable<string>): Promise<Map<string,
 
 const usageWindowStart = () => {
   const day = new Date();
+  day.setUTCHours(0, 0, 0, 0);
   day.setUTCDate(day.getUTCDate() - (BYOK_USAGE_WINDOW_DAYS - 1));
-  return day.toISOString().slice(0, 10);
+  return day;
 };
 
 async function describeOwned(db: ByokDb, rows: ProviderRow[]): Promise<ByokProvider[]> {
@@ -64,14 +65,18 @@ async function describeOwned(db: ByokDb, rows: ProviderRow[]): Promise<ByokProvi
     db.select().from(byokProviderGrants).where(inArray(byokProviderGrants.providerId, ids)).orderBy(asc(byokProviderGrants.createdAt)),
     db
       .select({
-        providerId: byokProviderUsageDaily.providerId,
-        userId: byokProviderUsageDaily.userId,
-        requests: sql<number>`sum(${byokProviderUsageDaily.requestCount})::int`,
-        totalTokens: sql<number>`sum(${byokProviderUsageDaily.totalTokens})::bigint`,
+        providerId: sql<string>`${tokenUsageStatsHourly.byokProviderId}`,
+        userId: sql<string>`${tokenUsageStatsHourly.userId}`,
+        requests: sql<number>`sum(${tokenUsageStatsHourly.requestCount})::int`,
+        totalTokens: sql<number>`sum(${tokenUsageStatsHourly.totalTokens})::bigint`,
       })
-      .from(byokProviderUsageDaily)
-      .where(and(inArray(byokProviderUsageDaily.providerId, ids), gte(byokProviderUsageDaily.day, usageWindowStart())))
-      .groupBy(byokProviderUsageDaily.providerId, byokProviderUsageDaily.userId),
+      .from(tokenUsageStatsHourly)
+      .where(and(
+        inArray(tokenUsageStatsHourly.byokProviderId, ids),
+        gte(tokenUsageStatsHourly.bucketStartAt, usageWindowStart()),
+        isNotNull(tokenUsageStatsHourly.userId),
+      ))
+      .groupBy(tokenUsageStatsHourly.byokProviderId, tokenUsageStatsHourly.userId),
   ]);
   const users = await loadUsers(db, [...grants.map((grant) => grant.granteeId), ...usage.map((item) => item.userId)]);
   const user = (id: string) => users.get(id) as ByokUser;
@@ -207,13 +212,12 @@ export async function byokProviderAudience(db: ByokDb, providerId: string): Prom
   return [...(owner ? [owner.userId] : []), ...grantees.map((grantee) => grantee.id)];
 }
 
-/** Delete a provider with its grants and usage. Returns the users whose lists changed. */
+/** Delete a provider with its grants. Returns the users whose lists changed. */
 export async function deleteByokProvider(db: ByokDb, userId: string, name: string): Promise<string[]> {
   const row = await findOwned(db, userId, name);
   const audience = await byokProviderAudience(db, row.id);
   await db.transaction(async (tx) => {
     await tx.delete(byokProviderGrants).where(eq(byokProviderGrants.providerId, row.id));
-    await tx.delete(byokProviderUsageDaily).where(eq(byokProviderUsageDaily.providerId, row.id));
     await tx.delete(byokProviders).where(eq(byokProviders.id, row.id));
   });
   return audience;

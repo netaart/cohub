@@ -1,7 +1,6 @@
 export * from "./crypto.js";
 export * from "./events.js";
 export * from "./store.js";
-export * from "./usage.js";
 export * from "./vault.js";
 
 export const BYOK_REFRESH_JOB = "byok.refresh";

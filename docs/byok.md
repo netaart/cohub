@@ -14,7 +14,7 @@ Credentials live in `v2.byok_providers`, one row per `(user_id, name)`. They are
 - `cooldown_until` is set when the subscription reports a reached usage limit (see below).
 - `refresh_claim` and `refresh_claimed_at` mark a refresh in flight (see below).
 - `models` holds the IDs of the account's discovered models and `models_synced_at` when they were discovered.
-- `v2.byok_provider_grants` holds `(provider_id, grantee_id)`. `v2.byok_provider_usage_daily` holds requests and tokens per provider, UTC day and user.
+- `v2.byok_provider_grants` holds `(provider_id, grantee_id)`.
 
 Secrets are opened only in the API (on sign-in), the agent (per LLM request), the API raw-completion path, and the system worker (refresh). They never enter a sandbox, Redis, a file or an API response, and grantees never receive them. A sign-in link's PKCE verifier waits in Redis sealed the same way.
 
@@ -48,7 +48,9 @@ Every credential read and refresh re-checks the grant inside the same query. A r
 
 ## Usage
 
-Messages served by a BYOK provider record `meta.byokProviderId` next to `credential` and `host`. The worker's session-message post-processing adds each message's requests and tokens to `byok_provider_usage_daily` for the user who made it. This runs in the same transaction as the hourly token aggregation, which is claimed once per message. Raw completions record their usage directly. The owner's provider list includes each user's requests and tokens over the last 30 days (`BYOK_USAGE_WINDOW_DAYS`), the owner included.
+Messages served by a BYOK provider, compactions included, record `meta.byokProviderId` next to `credential` and `host`. The worker's session-message post-processing writes it to `token_usage_stats_hourly.byok_provider_id`, a dimension of the hourly token aggregation, so BYOK usage has no table of its own. The owner's provider list sums that table by user over the last 30 days (`BYOK_USAGE_WINDOW_DAYS`), the owner included. Rows whose user is unknown are left out. The rows outlive a deleted provider, but a provider connected again gets a new ID and starts from zero.
+
+Only Agent Session usage is counted. Raw completions (`cohub completion`, `/completions`) have no Session, so they never reach the hourly table. They still check grants and cooldowns and count against the subscription's plan.
 
 ## Usage limits
 
