@@ -22,17 +22,6 @@ export type ByokUser = {
 
 export type ByokModel = { id: string; name: string };
 
-/** A model the provider account offers, as discovered from the provider. */
-export type ByokDiscoveredModel = {
-  id: string;
-  name: string;
-  contextWindow: number;
-  input: Array<"text" | "image">;
-  /** Reasoning efforts the model accepts, e.g. `low` … `max`; empty when it does not reason. */
-  reasoningEfforts: string[];
-  defaultReasoningEffort: string | null;
-};
-
 export type ByokUsage = {
   user: ByokUser;
   requests: number;

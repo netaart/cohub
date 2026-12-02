@@ -9,7 +9,6 @@ import {
 } from "@cohub/model-runtime/byok";
 import {
   BYOK_USAGE_WINDOW_DAYS,
-  type ByokDiscoveredModel,
   type ByokGrant,
   type ByokProvider,
   type ByokProviderKind,
@@ -159,7 +158,7 @@ export async function saveByokProvider(db: ByokDb, box: ByokSecretBox, input: {
   name: string;
   kind: ByokProviderKind;
   credential: OAuthCredential;
-  models: ByokDiscoveredModel[] | null;
+  models: string[] | null;
 }): Promise<ByokProvider> {
   const { account, plan } = describeByokCredential(input.kind, input.credential);
   const now = new Date();
@@ -278,7 +277,7 @@ export async function listByokProvidersDueForModelSync(db: ByokDb, before: Date,
 }
 
 /** Store a provider's discovered models. Returns whether the list changed. */
-export async function saveByokModels(db: ByokDb, providerId: string, models: ByokDiscoveredModel[]): Promise<boolean> {
+export async function saveByokModels(db: ByokDb, providerId: string, models: string[]): Promise<boolean> {
   const [row] = await db
     .select({ same: sql<boolean>`${byokProviders.models} is not distinct from ${JSON.stringify(models)}::jsonb` })
     .from(byokProviders)

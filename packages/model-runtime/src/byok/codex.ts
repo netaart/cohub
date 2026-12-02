@@ -5,7 +5,6 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import type { OAuthAuth, OAuthCredential } from "@earendil-works/pi-ai";
-import type { ByokDiscoveredModel } from "@cohub/protocol";
 import { ByokCallbackError, ByokRefreshError } from "./errors.js";
 
 const CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -271,20 +270,15 @@ function compareVersions(a: string, b: string): number {
 
 type UpstreamModel = {
   slug?: unknown;
-  display_name?: unknown;
   visibility?: unknown;
   supported_in_api?: unknown;
   available_in_plans?: unknown;
   minimal_client_version?: unknown;
   priority?: unknown;
-  context_window?: unknown;
-  input_modalities?: unknown;
-  supported_reasoning_levels?: unknown;
-  default_reasoning_level?: unknown;
 };
 
-/** The listed models an account's plan offers, from the Codex models endpoint's payload. */
-export function parseCodexModels(payload: unknown, plan: string | null): ByokDiscoveredModel[] {
+/** IDs of the listed models an account's plan offers, in the Codex models endpoint's order. */
+export function parseCodexModels(payload: unknown, plan: string | null): string[] {
   const models = (payload as { models?: unknown } | null)?.models;
   if (!Array.isArray(models)) throw new Error("Codex models response has no models");
   return (models as UpstreamModel[])
@@ -295,27 +289,11 @@ export function parseCodexModels(payload: unknown, plan: string | null): ByokDis
       return !minimal || compareVersions(minimal, CLIENT_VERSION) <= 0;
     })
     .sort((a, b) => (Number(a.priority) || 0) - (Number(b.priority) || 0))
-    .map((model): ByokDiscoveredModel => {
-      const id = text(model.slug) as string;
-      const levels = Array.isArray(model.supported_reasoning_levels) ? model.supported_reasoning_levels : [];
-      const input = Array.isArray(model.input_modalities)
-        ? model.input_modalities.filter((item): item is "text" | "image" => item === "text" || item === "image")
-        : [];
-      return {
-        id,
-        name: text(model.display_name) ?? id,
-        contextWindow: Number(model.context_window) || 272_000,
-        input: input.length > 0 ? input : ["text"],
-        reasoningEfforts: levels
-          .map((level) => text((level as { effort?: unknown } | null)?.effort))
-          .filter((effort): effort is string => Boolean(effort)),
-        defaultReasoningEffort: text(model.default_reasoning_level) ?? null,
-      };
-    });
+    .map((model) => text(model.slug) as string);
 }
 
 /** Ask the Codex models endpoint which models the signed-in account offers. */
-export async function discoverCodexModels(credential: OAuthCredential, signal?: AbortSignal): Promise<ByokDiscoveredModel[]> {
+export async function discoverCodexModels(credential: OAuthCredential, signal?: AbortSignal): Promise<string[]> {
   const account = accountId(credential);
   const response = await fetch(`${CODEX_BASE_URL}/codex/models?client_version=${CLIENT_VERSION}`, {
     headers: {

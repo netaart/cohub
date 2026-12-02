@@ -2,7 +2,7 @@
 
 A BYOK provider connects a model provider to a user through that user's own subscription. Its models join the user's model catalog under a provider name the user picks, for example `codex`. The owner can share it with other users, who pick its models as `<owner username>/<name>`, for example `alice/codex`. Calls use `credential: "user"`, so they spend no Cohub credits and skip the balance gate (see [model credentials](model-credentials.md)).
 
-Only `openai-codex` (ChatGPT through Codex) is enabled. Its sign-in, token refresh and model discovery are ported from [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (`packages/model-runtime/src/byok/codex.ts`), which runs the same flows on a server. pi-ai only sends the model requests. Requests identify as the Codex CLI like CLIProxyAPI's: `originator: codex-tui` and a `codex-tui/0.169.0 …` user agent, set as provider headers that override pi's. Models are listed at zero per-token cost.
+Only `openai-codex` (ChatGPT through Codex) is enabled. Its sign-in, token refresh and model discovery are ported from [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (`packages/model-runtime/src/byok/codex.ts`), which runs the same flows on a server. pi-ai sends the model requests with its own Codex model settings. Requests identify as the Codex CLI like CLIProxyAPI's: `originator: codex-tui` and a `codex-tui/0.169.0 …` user agent, set as provider headers that override pi's. Models are listed at zero per-token cost.
 
 ## Storage
 
@@ -13,7 +13,7 @@ Credentials live in `v2.byok_providers`, one row per `(user_id, name)`. They are
 - `status` is `active` or `needs_reauth`. `needs_reauth` keeps the models in the catalog so sessions keep their selection. A request then fails with `BYOK provider "<name>" needs to sign in again in Settings → BYOK`, or `needs its owner to sign in again` for a grantee.
 - `cooldown_until` is set when the subscription reports a reached usage limit (see below).
 - `refresh_claim` and `refresh_claimed_at` mark a refresh in flight (see below).
-- `models` holds the account's discovered models and `models_synced_at` when they were discovered.
+- `models` holds the IDs of the account's discovered models and `models_synced_at` when they were discovered.
 - `v2.byok_provider_grants` holds `(provider_id, grantee_id)`. `v2.byok_provider_usage_daily` holds requests and tokens per provider, UTC day and user.
 
 Secrets are opened only in the API (on sign-in), the agent (per LLM request), the API raw-completion path, and the system worker (refresh). They never enter a sandbox, Redis, a file or an API response, and grantees never receive them. A sign-in link's PKCE verifier waits in Redis sealed the same way.
@@ -38,7 +38,7 @@ Either way, the API then discovers the account's models (see below), saves the p
 
 The Codex models endpoint (`GET chatgpt.com/backend-api/codex/models?client_version=0.169.0`) reports which models an account offers. The API calls it at sign-in, and the system worker calls it again every 3 hours. A model is kept when it is listed (`visibility: "list"`), usable over the API, offered on the account's plan (`available_in_plans`) and supported by client version 0.169.0. Models are ordered by the endpoint's `priority`.
 
-Each discovered model takes its request settings from pi-ai's Codex catalog when pi knows it, so pi calls it the way it was tested. A model pi doesn't know yet gets the settings of pi's Codex models with the discovered name, context window, input types and reasoning efforts. pi thinking levels the model doesn't support map to `null`, and `minimal` maps to the lowest effort. The model's default effort becomes its `defaultThinkingLevel`. Until the first discovery succeeds, the provider lists pi's whole Codex catalog.
+Discovery only decides which models a provider lists and in what order. Every model's settings (name, context window, thinking levels, compat) come from pi-ai's Codex catalog, which is written and tested for subscription requests. The platform catalog's Codex models are not used: they go through a different endpoint and API. A discovered model pi doesn't know yet is left out and appears once pi-ai adds it; the stored IDs make it show up without waiting for the next discovery. Until the first discovery succeeds, the provider lists pi's whole Codex catalog.
 
 ## Sharing
 

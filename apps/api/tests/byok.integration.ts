@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
@@ -368,55 +369,48 @@ test("a usage-limit response from the provider starts the cooldown", async (t) =
 
 const upstreamModel = (slug: string, extra: Record<string, unknown> = {}) => ({
   slug,
-  display_name: slug.toUpperCase(),
   visibility: "list",
   supported_in_api: true,
   available_in_plans: ["plus", "pro"],
   minimal_client_version: "0.144.0",
   priority: 5,
-  context_window: 272_000,
-  input_modalities: ["text", "image"],
-  supported_reasoning_levels: ["low", "medium", "high", "xhigh", "max", "ultra"].map((effort) => ({ effort })),
-  default_reasoning_level: "medium",
   ...extra,
 });
 
-test("models come from the account: listed, offered on its plan, ordered, with pi's settings or derived ones", async (t) => {
+test("models are pi's catalog entries for what the account lists on its plan, in its order", async (t) => {
   const calls = stubFetch(t, () => Response.json({
     models: [
       upstreamModel("gpt-6-sol", { priority: 8 }),
-      upstreamModel("gpt-6.2-sol", { priority: 2, minimal_client_version: "0.166.0", context_window: 500_000, default_reasoning_level: "low" }),
-      upstreamModel("gpt-6-chat-thinking", { visibility: "hide" }),
-      upstreamModel("gpt-5.5", { available_in_plans: ["pro"] }),
-      upstreamModel("gpt-7", { minimal_client_version: "0.200.0" }),
+      upstreamModel("gpt-6.1-terra", { priority: 2, minimal_client_version: "0.166.0" }),
+      upstreamModel("gpt-6-luna", { visibility: "hide" }),
+      upstreamModel("gpt-5.6-sol", { available_in_plans: ["pro"] }),
+      upstreamModel("gpt-6-astra", { minimal_client_version: "0.200.0" }),
+      upstreamModel("gpt-9-unknown", { priority: 1 }),
     ],
   }));
-  const account = { ...credential(jwt({ "https://api.openai.com/auth": { chatgpt_plan_type: "plus", chatgpt_account_id: "acct-1" } }), hour()) };
+  const account = credential(jwt({ "https://api.openai.com/auth": { chatgpt_plan_type: "plus", chatgpt_account_id: "acct-1" } }), hour());
   const models = await discoverByokModels("openai-codex", account);
 
-  assert.deepEqual(models.map((model) => model.id), ["gpt-6.2-sol", "gpt-6-sol"]);
+  assert.deepEqual(models, ["gpt-9-unknown", "gpt-6.1-terra", "gpt-6-sol"]);
   assert.match(calls[0]?.url ?? "", /\/backend-api\/codex\/models\?client_version=0\.169\.0$/);
   assert.equal(calls[0]?.headers.get("chatgpt-account-id"), "acct-1");
   assert.equal(calls[0]?.headers.get("originator"), "codex-tui");
 
   const saved = await saveByokProvider(db, box, { userId: "u-models", name: "codex", kind: "openai-codex", credential: account, models });
-  assert.deepEqual(saved.models, [{ id: "gpt-6.2-sol", name: "GPT-6.2-SOL" }, { id: "gpt-6-sol", name: "GPT-6-SOL" }]);
+  assert.deepEqual(saved.models, [{ id: "gpt-6.1-terra", name: "GPT-6.1 Terra" }, { id: "gpt-6-sol", name: "GPT-6 Sol" }]);
   const [ref] = await listByokRuntimeProviders(db, "u-models");
   assert.ok(ref);
-  const [derived, known] = withByokProviders({ providers: {} }, { platform: null, providers: [ref] }).providers.codex?.models ?? [];
-  assert.equal(known?.id, "gpt-6-sol");
-  assert.equal(known?.defaultThinkingLevel, "medium");
-  assert.ok(known?.compat);
-  assert.equal(derived?.id, "gpt-6.2-sol");
-  assert.equal(derived?.api, "openai-codex-responses");
-  assert.equal(derived?.contextWindow, 500_000);
-  assert.equal(derived?.defaultThinkingLevel, "low");
-  assert.deepEqual(derived?.thinkingLevelMap, { minimal: "low", low: "low", medium: "medium", high: "high", xhigh: "xhigh", max: "max" });
+  const sol = withByokProviders({ providers: {} }, { platform: null, providers: [ref] }).providers.codex?.models?.[1];
+  const piSol = openaiCodexProvider().getModels().find((model) => model.id === "gpt-6-sol");
+  assert.deepEqual(
+    [sol?.api, sol?.contextWindow, sol?.thinkingLevelMap, sol?.compat],
+    [piSol?.api, piSol?.contextWindow, piSol?.thinkingLevelMap, piSol?.compat],
+  );
 
   assert.equal(await saveByokModels(db, ref.id, models), false);
   assert.equal(await saveByokModels(db, ref.id, models.slice(1)), true);
-  const before = withByokProviders({ providers: {} }, { platform: null, providers: [{ ...ref, models: null }] }).providers.codex?.models;
-  assert.ok(before?.some((model) => model.id === "gpt-6-sol"));
+  const beforeDiscovery = withByokProviders({ providers: {} }, { platform: null, providers: [{ ...ref, models: null }] }).providers.codex?.models;
+  assert.equal(beforeDiscovery?.length, openaiCodexProvider().getModels().length);
 });
 
 test("a sign-in link completes with the address it redirected to", async (t) => {

@@ -8,10 +8,9 @@ import type {
   OAuthCredential,
 } from "@earendil-works/pi-ai";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
-import type { ModelDef, ModelsConfig, ProviderConfig, ThinkingLevelMap } from "@cohub/infra/config-runtime/models";
+import type { ModelDef, ModelsConfig, ProviderConfig } from "@cohub/infra/config-runtime/models";
 import {
   BYOK_PROVIDER_KINDS,
-  type ByokDiscoveredModel,
   type ByokModel,
   type ByokProviderKind,
   type ByokProviderKindInfo,
@@ -43,7 +42,8 @@ type ByokKindDefinition = {
   headers: Record<string, string>;
   oauth: OAuthAuth;
   describe(credential: OAuthCredential): { account: string | null; plan: string | null };
-  discoverModels(credential: OAuthCredential, signal?: AbortSignal): Promise<ByokDiscoveredModel[]>;
+  /** IDs of the models the account offers, in the provider's order. */
+  discoverModels(credential: OAuthCredential, signal?: AbortSignal): Promise<string[]>;
   deviceLogin(input: {
     signal: AbortSignal;
     onDeviceCode(code: { userCode: string; verificationUri: string; expiresAt: Date }): void;
@@ -107,21 +107,6 @@ export function completeByokAuthorization(kind: ByokProviderKind, callbackUrl: s
   return KINDS[kind].completeAuthorization(callbackUrl, authorization, signal);
 }
 
-const PI_THINKING_LEVELS = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
-type PiThinkingLevel = (typeof PI_THINKING_LEVELS)[number];
-const isPiThinkingLevel = (value: string | null): value is PiThinkingLevel =>
-  (PI_THINKING_LEVELS as readonly (string | null)[]).includes(value);
-
-/** pi's thinking levels mapped onto the efforts a model accepts; unsupported levels are `null`. */
-function thinkingLevelMap(efforts: readonly string[]): ThinkingLevelMap {
-  const map: ThinkingLevelMap = {};
-  for (const level of PI_THINKING_LEVELS) {
-    if (efforts.includes(level)) map[level] = level;
-    else map[level] = level === "minimal" && efforts[0] ? efforts[0] : null;
-  }
-  return map;
-}
-
 function catalogModelDef(model: Model<Api>): ModelDef {
   return {
     id: model.id,
@@ -138,33 +123,19 @@ function catalogModelDef(model: Model<Api>): ModelDef {
 }
 
 /**
- * The provider's models: the account's discovered models, with pi's request
- * settings where pi knows the model and settings derived from discovery where
- * it does not yet. Before the first discovery, pi's catalog.
+ * The provider's models: pi's catalog entries for the models the account
+ * offers, in the account's order. Models pi doesn't know yet are left out
+ * until pi-ai adds them. Before the first discovery, pi's whole catalog.
  */
-function byokModelDefs(kind: ByokProviderKind, discovered: readonly ByokDiscoveredModel[] | null | undefined): ModelDef[] {
+function byokModelDefs(kind: ByokProviderKind, discovered: readonly string[] | null | undefined): ModelDef[] {
   const catalog = KINDS[kind].catalog();
-  if (!discovered) return catalog.map(catalogModelDef);
-  const template = catalog[0];
-  return discovered.flatMap((model): ModelDef[] => {
-    const known = catalog.find((item) => item.id === model.id);
-    const defaultThinkingLevel = isPiThinkingLevel(model.defaultReasoningEffort) ? { defaultThinkingLevel: model.defaultReasoningEffort } : {};
-    if (known) return [{ ...catalogModelDef(known), name: model.name, ...defaultThinkingLevel }];
-    if (!template) return [];
-    return [{
-      ...catalogModelDef(template),
-      id: model.id,
-      name: model.name,
-      input: [...model.input],
-      contextWindow: model.contextWindow,
-      reasoning: model.reasoningEfforts.length > 0,
-      thinkingLevelMap: thinkingLevelMap(model.reasoningEfforts),
-      ...defaultThinkingLevel,
-    }];
-  });
+  const models = discovered
+    ? discovered.flatMap((id) => catalog.find((model) => model.id === id) ?? [])
+    : catalog;
+  return models.map(catalogModelDef);
 }
 
-export function byokModels(kind: ByokProviderKind, discovered: readonly ByokDiscoveredModel[] | null | undefined): ByokModel[] {
+export function byokModels(kind: ByokProviderKind, discovered: readonly string[] | null | undefined): ByokModel[] {
   return byokModelDefs(kind, discovered).map((model) => ({ id: model.id, name: model.name ?? model.id }));
 }
 
@@ -178,7 +149,8 @@ export type ByokRuntimeProvider = {
   kind: ByokProviderKind;
   name: string;
   granteeId?: string;
-  models?: ByokDiscoveredModel[] | null;
+  /** IDs of the models the account offers; `null` before the first discovery. */
+  models?: string[] | null;
 };
 
 export function getByokProviderRef(config: ProviderConfig | undefined): ByokRuntimeProvider | undefined {
