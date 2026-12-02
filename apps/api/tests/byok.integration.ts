@@ -311,25 +311,23 @@ test("a reached usage limit pauses the provider for everyone until it resets", a
   assert.equal((await listByokProviders(db, "u-finn")).shared[0]?.cooldownUntil, null);
 });
 
-test("owners see each user's session requests and tokens; a provider connected again starts without them", async () => {
+test("owners see session usage recorded under the provider's name and <owner>/<name>; a provider connected again starts without it", async () => {
   await user("u-gus", "gus");
   await user("u-hal", "hal");
   await saveByokProvider(db, box, { userId: "u-gus", name: "codex", kind: "openai-codex", credential: credential("t", hour()), models: null });
   await grantByokProvider(db, { ownerId: "u-gus", name: "codex", username: "hal" });
-  const [provider] = await listByokRuntimeProviders(db, "u-gus");
-  assert.ok(provider);
 
   const space = "00000000-0000-4000-8000-000000000001";
   const session = "00000000-0000-4000-8000-00000000000a";
-  const record = (userId: string | null, totalTokens: number, message: { role?: string; meta?: Record<string, unknown>; errorMessage?: string } = {}) => Promise.all(
+  const record = (userId: string | null, provider: string, totalTokens: number, message: { role?: string; meta?: Record<string, unknown>; errorMessage?: string } = {}) => Promise.all(
     tokenUsageIncrements(
       {
         sessionId: session,
         role: message.role ?? "assistant",
-        provider: "codex",
+        provider,
         model: "gpt-6-sol",
         usage: { totalTokens },
-        meta: { credential: "user", byokProviderId: provider.id, ...message.meta },
+        meta: { credential: "user", ...message.meta },
         errorMessage: message.errorMessage ?? null,
         stopReason: message.errorMessage ? "error" : "stop",
         createdAt: new Date(),
@@ -337,17 +335,19 @@ test("owners see each user's session requests and tokens; a provider connected a
       { spaceId: space, userId },
     ).map((increment) => recordTokenUsage(db, increment)),
   );
-  await record("u-hal", 120);
-  await record("u-hal", 15, { errorMessage: "failed" });
-  await record("u-hal", 30, { role: "system", meta: { messageKind: "compacted", compaction: { providerCallCount: 2 } } });
-  await record("u-gus", 7);
-  await record(null, 1_000);
+  await record("u-hal", "gus/codex", 120);
+  await record("u-hal", "gus/codex", 15, { errorMessage: "failed" });
+  await record("u-hal", "gus/codex", 30, { role: "system", meta: { messageKind: "compacted", compaction: { providerCallCount: 2 } } });
+  await record("u-gus", "codex", 7);
+  await record("u-hal", "codex", 500);
+  await record(null, "gus/codex", 1_000);
 
   const usage = (await listByokProviders(db, "u-gus")).providers[0]?.usage;
   assert.deepEqual(usage?.map((item) => [item.user.username, item.requests, item.totalTokens]), [["hal", 4, 165], ["gus", 1, 7]]);
 
   assert.deepEqual((await deleteByokProvider(db, "u-gus", "codex")).sort(), ["u-gus", "u-hal"]);
   assert.deepEqual(await listByokRuntimeProviders(db, "u-hal"), []);
+  await client.query("UPDATE v2.token_usage_stats_hourly SET bucket_start_at = bucket_start_at - interval '1 hour'");
   await saveByokProvider(db, box, { userId: "u-gus", name: "codex", kind: "openai-codex", credential: credential("t", hour()), models: null });
   assert.deepEqual((await listByokProviders(db, "u-gus")).providers[0]?.usage, []);
 });

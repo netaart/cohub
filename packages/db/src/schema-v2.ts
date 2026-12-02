@@ -968,8 +968,6 @@ export const tokenUsageStatsHourly = v2.table(
     provider: varchar("provider", { length: 100 }),
     host: varchar("host", { length: 255 }),
     model: varchar("model", { length: 255 }),
-    /** The BYOK provider that served the calls, so its owner can see who used it. */
-    byokProviderId: uuid("byok_provider_id"),
     requestCount: integer("request_count").notNull().default(0),
     successCount: integer("success_count").notNull().default(0),
     errorCount: integer("error_count").notNull().default(0),
@@ -997,7 +995,6 @@ export const tokenUsageStatsHourly = v2.table(
       table.provider,
       table.host,
       table.model,
-      table.byokProviderId,
     ).nullsNotDistinct(),
     credentialCheck: check("v2_chk_token_usage_stats_hourly_credential", sql`${table.credential} in ('platform', 'user')`),
     bucketIdx: index("v2_idx_token_usage_stats_hourly_bucket").on(table.bucketStartAt),
@@ -1005,9 +1002,6 @@ export const tokenUsageStatsHourly = v2.table(
     spaceBucketIdx: index("v2_idx_token_usage_stats_hourly_space_bucket").on(table.spaceId, table.bucketStartAt),
     sessionBucketIdx: index("v2_idx_token_usage_stats_hourly_session_bucket").on(table.sessionId, table.bucketStartAt),
     providerModelBucketIdx: index("v2_idx_token_usage_stats_hourly_provider_model_bucket").on(table.provider, table.model, table.bucketStartAt),
-    byokBucketIdx: index("v2_idx_token_usage_stats_hourly_byok_bucket")
-      .on(table.byokProviderId, table.bucketStartAt)
-      .where(sql`${table.byokProviderId} is not null`),
   }),
 );
 

@@ -42,13 +42,13 @@ Discovery only decides which models a provider lists and in what order. Every mo
 
 ## Sharing
 
-The owner shares by username: `POST /api/me/byok/providers/:name/grants { username }`. Sharing needs the owner to have a username, and a provider can't be shared with its owner. The owner revokes a grant with `DELETE …/grants/:userId`. A grantee removes a shared provider with `DELETE /api/me/byok/shared/:owner%2F:name`. Deleting a provider removes its grants and usage.
+The owner shares by username: `POST /api/me/byok/providers/:name/grants { username }`. Sharing needs the owner to have a username, and a provider can't be shared with its owner. The owner revokes a grant with `DELETE …/grants/:userId`. A grantee removes a shared provider with `DELETE /api/me/byok/shared/:owner%2F:name`. Deleting a provider removes its grants.
 
 Every credential read and refresh re-checks the grant inside the same query. A revoked grant therefore fails the grantee's next LLM request with `BYOK provider "<owner>/<name>" is no longer shared with you`, even mid-turn. A grantee's requests can refresh the owner's token under the same row lock, so they never cause a second refresh.
 
 ## Usage
 
-Messages served by a BYOK provider, compactions included, record `meta.byokProviderId` next to `credential` and `host`. The worker's session-message post-processing writes it to `token_usage_stats_hourly.byok_provider_id`, a dimension of the hourly token aggregation, so BYOK usage has no table of its own. The owner's provider list sums that table by user over the last 30 days (`BYOK_USAGE_WINDOW_DAYS`), the owner included. Rows whose user is unknown are left out. The rows outlive a deleted provider, but a provider connected again gets a new ID and starts from zero.
+BYOK usage has no table of its own. Like any user-credential model, messages served by a BYOK provider, compactions included, land in `token_usage_stats_hourly` with `credential = 'user'` and the provider as the session's catalog names it: the owner's calls under `<name>`, a grantee's under `<owner username>/<name>`. The owner's provider list sums those rows by user over the last 30 days (`BYOK_USAGE_WINDOW_DAYS`), counting from the hour the provider was connected. Rows whose user is unknown are left out. After the owner changes username, grantee usage recorded under the old name no longer shows.
 
 Only Agent Session usage is counted. Raw completions (`cohub completion`, `/completions`) have no Session, so they never reach the hourly table. They still check grants and cooldowns and count against the subscription's plan.
 

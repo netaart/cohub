@@ -51,6 +51,8 @@ async function loadUsers(db: ByokDb, ids: Iterable<string>): Promise<Map<string,
   return users;
 }
 
+const HOUR_MS = 60 * 60 * 1000;
+
 const usageWindowStart = () => {
   const day = new Date();
   day.setUTCHours(0, 0, 0, 0);
@@ -58,26 +60,44 @@ const usageWindowStart = () => {
   return day;
 };
 
+/**
+ * Usage is read from the session usage rollup: the owner's calls are recorded
+ * under the provider's name, a grantee's under `<owner username>/<name>`.
+ * Calls from before the provider was connected don't count.
+ */
 async function describeOwned(db: ByokDb, rows: ProviderRow[]): Promise<ByokProvider[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((row) => row.id);
+  const owners = await loadUsers(db, rows.map((row) => row.userId));
+  const windowStart = usageWindowStart();
+  const t = tokenUsageStatsHourly;
+  const usedBy = (row: ProviderRow) => {
+    const username = owners.get(row.userId)?.username;
+    return and(
+      gte(t.bucketStartAt, new Date(Math.max(windowStart.getTime(), Math.floor(row.createdAt.getTime() / HOUR_MS) * HOUR_MS))),
+      or(
+        and(eq(t.provider, row.name), eq(t.userId, row.userId)),
+        username ? eq(t.provider, sharedProviderName(username, row.name)) : undefined,
+      ),
+    );
+  };
   const [grants, usage] = await Promise.all([
     db.select().from(byokProviderGrants).where(inArray(byokProviderGrants.providerId, ids)).orderBy(asc(byokProviderGrants.createdAt)),
     db
       .select({
-        providerId: sql<string>`${tokenUsageStatsHourly.byokProviderId}`,
-        userId: sql<string>`${tokenUsageStatsHourly.userId}`,
-        requests: sql<number>`sum(${tokenUsageStatsHourly.requestCount})::int`,
-        totalTokens: sql<number>`sum(${tokenUsageStatsHourly.totalTokens})::bigint`,
+        provider: sql<string>`${t.provider}`,
+        userId: sql<string>`${t.userId}`,
+        requests: sql<number>`sum(${t.requestCount})::int`,
+        totalTokens: sql<number>`sum(${t.totalTokens})::bigint`,
       })
-      .from(tokenUsageStatsHourly)
-      .where(and(
-        inArray(tokenUsageStatsHourly.byokProviderId, ids),
-        gte(tokenUsageStatsHourly.bucketStartAt, usageWindowStart()),
-        isNotNull(tokenUsageStatsHourly.userId),
-      ))
-      .groupBy(tokenUsageStatsHourly.byokProviderId, tokenUsageStatsHourly.userId),
+      .from(t)
+      .where(and(eq(t.credential, "user"), isNotNull(t.userId), or(...rows.map(usedBy))))
+      .groupBy(t.provider, t.userId),
   ]);
+  const servedBy = (row: ProviderRow, item: { provider: string; userId: string }) => {
+    const username = owners.get(row.userId)?.username;
+    return item.provider === row.name ? item.userId === row.userId : !!username && item.provider === sharedProviderName(username, row.name);
+  };
   const users = await loadUsers(db, [...grants.map((grant) => grant.granteeId), ...usage.map((item) => item.userId)]);
   const user = (id: string) => users.get(id) as ByokUser;
   return rows.map((row) => ({
@@ -93,7 +113,7 @@ async function describeOwned(db: ByokDb, rows: ProviderRow[]): Promise<ByokProvi
       .filter((grant) => grant.providerId === row.id)
       .map((grant): ByokGrant => ({ user: user(grant.granteeId), createdAt: grant.createdAt.toISOString() })),
     usage: usage
-      .filter((item) => item.providerId === row.id)
+      .filter((item) => servedBy(row, item))
       .map((item): ByokUsage => ({ user: user(item.userId), requests: Number(item.requests), totalTokens: Number(item.totalTokens) }))
       .sort((a, b) => b.totalTokens - a.totalTokens),
     createdAt: row.createdAt.toISOString(),

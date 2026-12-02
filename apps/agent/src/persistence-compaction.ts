@@ -34,7 +34,7 @@ type PersistCompactionEventInput = {
   tokensBefore: number;
   estimatedTokensAfter: number | null;
   firstKeptEntryId: string;
-  model: { provider: string; id: string; credential?: UsageCredential; baseUrl?: string; byokProviderId?: string };
+  model: { provider: string; id: string; credential?: UsageCredential; baseUrl?: string };
   contextWindow: number;
   keepRecentTokens: number;
   summarizedMessageCount: number;

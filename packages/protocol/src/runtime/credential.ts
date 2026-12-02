@@ -29,20 +29,8 @@ export function readUsageCredential(meta: unknown): UsageCredential {
   return record?.runtime === "local" || record?.credential === "user" ? "user" : "platform";
 }
 
-export function usageCredentialMeta(
-  model: { credential?: UsageCredential; baseUrl?: string; byokProviderId?: string } | null | undefined,
-): { credential: UsageCredential; host?: string; byokProviderId?: string } {
+export function usageCredentialMeta(model: { credential?: UsageCredential; baseUrl?: string } | null | undefined): { credential: UsageCredential; host?: string } {
   if (model?.credential !== "user") return { credential: "platform" };
   const host = baseUrlHost(model.baseUrl);
-  return {
-    credential: "user",
-    ...(host ? { host } : {}),
-    ...(model.byokProviderId ? { byokProviderId: model.byokProviderId } : {}),
-  };
-}
-
-/** The BYOK provider that served a message, so its owner can see who used it. */
-export function readUsageByokProviderId(meta: unknown): string | null {
-  const id = asRecord(meta)?.byokProviderId;
-  return typeof id === "string" && id ? id : null;
+  return host ? { credential: "user", host } : { credential: "user" };
 }

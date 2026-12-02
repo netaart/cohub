@@ -1,6 +1,6 @@
 import type { UsageCredential } from "@cohub/protocol/runtime";
 import type { Api, Model } from "@earendil-works/pi-ai";
-import { createByokAuthSource, getByokProviderRef, type ByokVault } from "@cohub/model-runtime/byok";
+import { createByokAuthSource, type ByokVault } from "@cohub/model-runtime/byok";
 import type { ByokAuthSource } from "@cohub/model-runtime/pi-models-adapter";
 import {
   DEFAULT_CONTEXT_WINDOW,
@@ -19,7 +19,6 @@ export type CohubModel<TApi extends Api = Api> = Model<TApi> & {
   contextWindowLimit?: number;
   contextWindowSource?: ModelDef["contextWindowSource"];
   credential?: UsageCredential;
-  byokProviderId?: string;
 };
 
 function finiteNumberOrZero(value: unknown): number {
@@ -61,7 +60,6 @@ export class CohubModelRegistry {
     for (const [provider, providerConfig] of Object.entries(mergedConfig.providers)) {
       const apiKey = providerConfig.apiKey;
       if (apiKey) this.providerApiKeys.set(provider, apiKey);
-      const byokProviderId = getByokProviderRef(providerConfig)?.id;
 
       for (const modelDef of providerConfig.models ?? []) {
         const api = modelDef.api ?? providerConfig.api;
@@ -87,7 +85,6 @@ export class CohubModelRegistry {
           headers: mergeHeaders(providerConfig.headers, modelDef.headers),
           compat: (modelDef.compat ?? providerConfig.compat) as Model<Api>["compat"],
           credential: modelDef.credential,
-          byokProviderId,
         } as CohubModel);
       }
     }
