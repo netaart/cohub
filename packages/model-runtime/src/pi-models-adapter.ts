@@ -9,6 +9,7 @@ import {
   type OAuthAuth,
   type ProviderStreams,
   type SimpleStreamOptions,
+  type StreamOptions,
 } from "@earendil-works/pi-ai";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { azureOpenAIResponsesApi } from "@earendil-works/pi-ai/api/azure-openai-responses.lazy";
@@ -39,21 +40,34 @@ export type ByokAuthSource = {
   oauth(provider: string): OAuthAuth | undefined;
   /** Record that the provider's subscription is out of usage until `until`. */
   reportUsageLimit(provider: string, until: Date): void;
+  /** Record that the provider answered HTTP 401 to `accessToken`. */
+  reportUnauthorized(provider: string, accessToken: string): void;
 };
 
-/** Watch a BYOK provider's responses for a reached usage limit. */
-function withUsageLimitReports(streams: ProviderStreams, report: (until: Date) => void): ProviderStreams {
+/** Watch a BYOK provider's responses for a reached usage limit or a rejected access token. */
+function withByokReports(streams: ProviderStreams, provider: string, byok: ByokAuthSource): ProviderStreams {
   const watch = <T extends AssistantMessageEventStream>(stream: T): T => {
     void stream.result().then((message) => {
       const until = message.stopReason === "error" ? usageLimitResetAt(message.errorMessage) : null;
-      if (until) report(until);
+      if (until) byok.reportUsageLimit(provider, until);
     }, () => undefined);
     return stream;
   };
+  const observe = <O extends { apiKey?: string; onResponse?: StreamOptions["onResponse"] }>(options: O | undefined): O | undefined => {
+    const accessToken = options?.apiKey;
+    if (!accessToken) return options;
+    return {
+      ...options,
+      onResponse: (response, model) => {
+        if (response.status === 401) byok.reportUnauthorized(provider, accessToken);
+        return options.onResponse?.(response, model);
+      },
+    } as O;
+  };
   return {
     ...streams,
-    stream: (model, context, options) => watch(streams.stream(model, context, options)),
-    streamSimple: (model, context, options) => watch(streams.streamSimple(model, context, options)),
+    stream: (model, context, options) => watch(streams.stream(model, context, observe(options))),
+    streamSimple: (model, context, options) => watch(streams.streamSimple(model, context, observe(options))),
   };
 }
 
@@ -146,7 +160,7 @@ function buildModelsFromRegistry(
     const oauth = byok?.oauth(providerId);
     if (byok && oauth) {
       for (const [api, streams] of Object.entries(apiMap) as Array<[Api, ProviderStreams]>) {
-        apiMap[api] = withUsageLimitReports(streams, (until) => byok.reportUsageLimit(providerId, until));
+        apiMap[api] = withByokReports(streams, providerId, byok);
       }
     }
     models.setProvider(

@@ -213,16 +213,21 @@ export class ByokUnavailableError extends Error {
 
 /** Sealed credential storage. Every call checks that the reader still owns or is granted the provider. */
 export type ByokVault = {
-  /** Throws `ByokUnavailableError` when the provider is revoked, cooling down or needs a new sign-in. */
+  /**
+   * Throws `ByokUnavailableError` when the provider is revoked or cooling down, or
+   * needs a new sign-in and its access token is no longer usable.
+   */
   read(provider: ByokRuntimeProvider): Promise<OAuthCredential | undefined>;
   /**
    * Serialized across processes by a refresh claim stored before `fn` runs, so a
    * refresh token is sent at most once. When `fn` fails with a `ByokRefreshError`
    * whose outcome is `rejected` or `unknown`, or a claim is left behind, the
-   * provider needs a new sign-in.
+   * provider needs a new sign-in; only a rejection also stops its access token.
    */
   modify(provider: ByokRuntimeProvider, fn: (current: OAuthCredential) => Promise<OAuthCredential | undefined>): Promise<OAuthCredential | undefined>;
   setCooldown(provider: ByokRuntimeProvider, until: Date): Promise<void>;
+  /** The provider answered HTTP 401 to `accessToken`: refresh once if possible, else stop using it. */
+  rejectAccess(provider: ByokRuntimeProvider, accessToken: string): Promise<void>;
 };
 
 /** Expose a user's BYOK providers to pi as a credential store keyed by provider name. */
@@ -277,6 +282,10 @@ export function createByokAuthSource(config: ModelsConfig, vault: ByokVault | un
     reportUsageLimit: (name, until) => {
       const ref = refs.get(name);
       if (ref) void vault.setCooldown(ref, until).catch(() => undefined);
+    },
+    reportUnauthorized: (name, accessToken) => {
+      const ref = refs.get(name);
+      if (ref) void vault.rejectAccess(ref, accessToken).catch(() => undefined);
     },
   };
 }

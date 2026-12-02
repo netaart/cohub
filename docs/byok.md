@@ -10,7 +10,7 @@ Credentials live in `v2.byok_providers`, one row per `(user_id, name)`. They are
 
 - `secret` holds the OAuth credential (`access`, `refresh`, `expires`, `accountId`, `email`, `plan`) sealed with AES-256-GCM. The key is derived with HKDF from `APP_ENCRYPTION_KEY` (`cohub/byok-providers/v1`). The owner's user ID and the provider name are bound as additional authenticated data, so a sealed value copied to another row does not open.
 - `account` and `plan` come from the ID token's claims. Owners see both; grantees see only the plan. `expires_at` is plaintext so the refresh job can find rows that are due.
-- `status` is `active` or `needs_reauth`. `needs_reauth` keeps the models in the catalog so sessions keep their selection. A request then fails with `BYOK provider "<name>" needs to sign in again in Settings → BYOK`, or `needs its owner to sign in again` for a grantee.
+- `status` is `active` or `needs_reauth`. `needs_reauth` means the token can't be refreshed any more. It keeps the models in the catalog so sessions keep their selection. Requests keep using the current access token until `expires_at` (see below), then fail with `BYOK provider "<name>" needs to sign in again in Settings → BYOK`, or `needs its owner to sign in again` for a grantee.
 - `cooldown_until` is set when the subscription reports a reached usage limit (see below).
 - `refresh_claim` and `refresh_claimed_at` mark a refresh in flight (see below).
 - `models` holds the IDs of the account's discovered models and `models_synced_at` when they were discovered.
@@ -66,11 +66,17 @@ Codex refresh tokens rotate. Sending one twice counts as reuse, and OpenAI then 
 
 - Before a refresh is sent, `CredentialStore.modify` stores a claim on the row: a hash of the refresh token and the time. The claim is only stored if no other claim exists and the credential is unchanged. Concurrent requests in any process wait for the claim to clear and then use the new credential, so a refresh token is sent at most once. No database transaction stays open during the network call.
 - A refresh that fails before anything reaches OpenAI (DNS, connection refused, TLS) releases the claim. The provider keeps its token and the next request retries.
-- A rejected refresh token (`401`, `invalid_grant`, `invalid_client`, `refresh_token_reused|expired|invalidated`, `token_revoked`) marks the provider `needs_reauth`.
-- A refresh whose outcome is unknown also marks the provider `needs_reauth` and is never retried, because the token may already be used. That covers a lost response, any other error status and an unreadable body. A claim older than 60 seconds means its process died mid-refresh and is treated the same way.
+- A rejected refresh token (`401`, `invalid_grant`, `invalid_client`, `refresh_token_reused|expired|invalidated`, `token_revoked`) marks the provider `needs_reauth` and sets `expires_at` to now, so requests stop at once. OpenAI revokes the whole sign-in on reuse, which includes the access token.
+- A refresh whose outcome is unknown also marks the provider `needs_reauth` and is never retried, because the token may already be used. That covers a lost response, any other error status and an unreadable body. A claim older than 60 seconds means its process died mid-refresh and is treated the same way. Like CLIProxyAPI, the current access token keeps serving until it expires, minus pi's 5-minute refresh margin. With the 96-hour lead, that usually leaves days to sign in again.
 - A successful refresh stores the new credential and clears the claim in one update.
 
-Marking a provider `needs_reauth` stores the error and notifies owner and grantees.
+When the provider answers HTTP 401 to a request, the access token was rejected. The stream wrapper that watches for usage limits reports it with the token that was sent, and the vault handles it like CLIProxyAPI:
+
+- If the provider is `active` and the rejected token is still the current one, the vault refreshes once under the usual claim. Concurrent 401s for the same token refresh only once. The failed request isn't retried; the next one uses the new token.
+- If the token came from such a refresh and is rejected again, refreshing won't help. The provider becomes `needs_reauth` with `expires_at` set to now.
+- If the provider is already `needs_reauth`, or the refresh fails with a rejected or unknown outcome, `expires_at` is set to now. A refresh that never reached OpenAI leaves the provider as it was.
+
+Marking a provider `needs_reauth`, or stopping its access token, stores the error and notifies owner and grantees.
 
 ## Surfaces
 

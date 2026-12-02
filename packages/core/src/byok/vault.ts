@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { byokProviderGrants, byokProviders } from "@cohub/db";
 import {
+  byokOAuth,
   ByokRefreshError,
   ByokUnavailableError,
   describeByokCredential,
@@ -18,8 +19,13 @@ type ProviderRow = typeof byokProviders.$inferSelect;
 /** A refresh claim older than this lost its process or its response; see `ByokRefreshError`. */
 export const BYOK_REFRESH_CLAIM_STALE_MS = 60_000;
 const CLAIM_POLL_MS = 250;
+const REFRESH_TIMEOUT_MS = 15_000;
 
 const UNKNOWN_REFRESH_OUTCOME = "A token refresh did not report back, so the refresh token may already be used. Sign in again.";
+const REJECTED_AFTER_REFRESH = "ChatGPT rejected the access token again right after it was refreshed. Sign in again.";
+
+/** Set on a credential refreshed because its predecessor was rejected; refreshing again would not help. */
+type RefreshedAfterRejection = OAuthCredential & { refreshedAfterRejection?: true };
 
 function parseCredential(text: string): OAuthCredential {
   const value = JSON.parse(text) as Partial<OAuthCredential>;
@@ -32,7 +38,12 @@ function parseCredential(text: string): OAuthCredential {
 const grantHash = (refreshToken: string) => createHash("sha256").update(refreshToken).digest("hex");
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** The provider row, if the reader still owns it or is still granted it. */
+/**
+ * The provider row, if the reader still owns it or is still granted it. A
+ * provider that needs a new sign-in still serves its access token until
+ * `expires_at`, like CLIProxyAPI after a refresh with an unknown outcome; a
+ * rejected refresh or access token sets `expires_at` to the time it was rejected.
+ */
 async function loadAccessible(db: ByokDb, provider: ByokRuntimeProvider): Promise<ProviderRow | undefined> {
   const [row] = await db.select().from(byokProviders).where(eq(byokProviders.id, provider.id)).limit(1);
   if (provider.granteeId) {
@@ -45,7 +56,7 @@ async function loadAccessible(db: ByokDb, provider: ByokRuntimeProvider): Promis
       : [];
     if (!grant) throw ByokUnavailableError.revoked(provider);
   }
-  if (row?.status === "needs_reauth") throw ByokUnavailableError.signInRequired(provider);
+  if (row?.status === "needs_reauth" && row.expiresAt.getTime() <= Date.now()) throw ByokUnavailableError.signInRequired(provider);
   return row;
 }
 
@@ -53,6 +64,8 @@ async function loadAccessible(db: ByokDb, provider: ByokRuntimeProvider): Promis
  * Credential access for one process. Refreshes follow CLIProxyAPI's refresh
  * journal: a claim on the refresh token is committed before it is sent, so no
  * process sends it twice, and a refresh whose outcome is unknown is never retried.
+ * A rejected refresh stops the provider at once; after an unknown outcome its
+ * access token keeps serving until it expires.
  * `onChanged` receives the users whose provider lists changed when a provider
  * needs a new sign-in or hits its usage limit.
  */
@@ -64,10 +77,17 @@ export function createByokVault(db: ByokDb, box: ByokSecretBox, options: {
     if (!options.onChanged) return;
     void byokProviderAudience(db, providerId).then(options.onChanged, () => undefined);
   };
-  const requireSignIn = async (provider: ByokRuntimeProvider, error: string) => {
+  const requireSignIn = async (provider: ByokRuntimeProvider, error: string, accessRejected: boolean) => {
     const rows = await db
       .update(byokProviders)
-      .set({ status: "needs_reauth", error: error.slice(0, 1000), refreshClaim: null, refreshClaimedAt: null, updatedAt: sql`now()` })
+      .set({
+        status: "needs_reauth",
+        error: error.slice(0, 1000),
+        refreshClaim: null,
+        refreshClaimedAt: null,
+        ...(accessRejected ? { expiresAt: sql`least(${byokProviders.expiresAt}, now())` } : {}),
+        updatedAt: sql`now()`,
+      })
       .where(and(eq(byokProviders.id, provider.id), eq(byokProviders.status, "active")))
       .returning({ id: byokProviders.id });
     if (rows.length > 0) changed(provider.id);
@@ -77,64 +97,92 @@ export function createByokVault(db: ByokDb, box: ByokSecretBox, options: {
     .set({ refreshClaim: null, refreshClaimedAt: null })
     .where(and(eq(byokProviders.id, provider.id), eq(byokProviders.refreshClaim, claim)));
 
+  const modify: ByokVault["modify"] = async (provider, fn) => {
+    for (;;) {
+      const row = await loadAccessible(db, provider);
+      if (!row) return undefined;
+      if (row.status === "needs_reauth") throw ByokUnavailableError.signInRequired(provider);
+      if (row.refreshClaim) {
+        // Another process is refreshing; wait for its result unless it went silent.
+        if (Date.now() - (row.refreshClaimedAt?.getTime() ?? 0) > BYOK_REFRESH_CLAIM_STALE_MS) {
+          await requireSignIn(provider, UNKNOWN_REFRESH_OUTCOME, false);
+          throw ByokUnavailableError.signInRequired(provider);
+        }
+        await sleep(CLAIM_POLL_MS);
+        continue;
+      }
+      const current = open(row);
+      const claim = grantHash(current.refresh);
+      const claimed = await db
+        .update(byokProviders)
+        .set({ refreshClaim: claim, refreshClaimedAt: sql`now()` })
+        .where(and(eq(byokProviders.id, provider.id), isNull(byokProviders.refreshClaim), eq(byokProviders.secret, row.secret)))
+        .returning({ id: byokProviders.id });
+      if (claimed.length === 0) continue;
+
+      let next: OAuthCredential | undefined;
+      try {
+        next = await fn(current);
+      } catch (error) {
+        const refresh = findCause(error, ByokRefreshError);
+        // Anything the refresh did not classify failed before it sent the token.
+        if (!refresh || refresh.outcome === "pre-send") await release(provider, claim);
+        else await requireSignIn(provider, refresh.message, refresh.outcome === "rejected");
+        throw error;
+      }
+      if (!next) {
+        await release(provider, claim);
+        return current;
+      }
+      const { account, plan } = describeByokCredential(row.kind, next);
+      const now = new Date();
+      await db.update(byokProviders).set({
+        secret: box.seal(JSON.stringify(next), row),
+        expiresAt: new Date(next.expires),
+        account: account ?? row.account,
+        plan: plan ?? row.plan,
+        error: null,
+        refreshClaim: null,
+        refreshClaimedAt: null,
+        refreshedAt: now,
+        updatedAt: now,
+      }).where(and(eq(byokProviders.id, provider.id), eq(byokProviders.refreshClaim, claim)));
+      return next;
+    }
+  };
+
   return {
+    modify,
     async read(provider) {
       const row = await loadAccessible(db, provider);
       if (!row) return undefined;
       if (row.cooldownUntil && row.cooldownUntil.getTime() > Date.now()) throw ByokUnavailableError.coolingDown(provider, row.cooldownUntil);
       return open(row);
     },
-    async modify(provider, fn) {
-      for (;;) {
-        const row = await loadAccessible(db, provider);
-        if (!row) return undefined;
-        if (row.refreshClaim) {
-          // Another process is refreshing; wait for its result unless it went silent.
-          if (Date.now() - (row.refreshClaimedAt?.getTime() ?? 0) > BYOK_REFRESH_CLAIM_STALE_MS) {
-            await requireSignIn(provider, UNKNOWN_REFRESH_OUTCOME);
-            throw ByokUnavailableError.signInRequired(provider);
-          }
-          await sleep(CLAIM_POLL_MS);
-          continue;
-        }
-        const current = open(row);
-        const claim = grantHash(current.refresh);
-        const claimed = await db
-          .update(byokProviders)
-          .set({ refreshClaim: claim, refreshClaimedAt: sql`now()` })
-          .where(and(eq(byokProviders.id, provider.id), isNull(byokProviders.refreshClaim), eq(byokProviders.secret, row.secret)))
-          .returning({ id: byokProviders.id });
-        if (claimed.length === 0) continue;
-
-        let next: OAuthCredential | undefined;
-        try {
-          next = await fn(current);
-        } catch (error) {
-          const refresh = findCause(error, ByokRefreshError);
-          // Anything the refresh did not classify failed before it sent the token.
-          if (!refresh || refresh.outcome === "pre-send") await release(provider, claim);
-          else await requireSignIn(provider, refresh.message);
-          throw error;
-        }
-        if (!next) {
-          await release(provider, claim);
-          return current;
-        }
-        const { account, plan } = describeByokCredential(row.kind, next);
-        const now = new Date();
-        await db.update(byokProviders).set({
-          secret: box.seal(JSON.stringify(next), row),
-          expiresAt: new Date(next.expires),
-          account: account ?? row.account,
-          plan: plan ?? row.plan,
-          error: null,
-          refreshClaim: null,
-          refreshClaimedAt: null,
-          refreshedAt: now,
-          updatedAt: now,
-        }).where(and(eq(byokProviders.id, provider.id), eq(byokProviders.refreshClaim, claim)));
-        return next;
+    async rejectAccess(provider, accessToken) {
+      const [row] = await db.select().from(byokProviders).where(eq(byokProviders.id, provider.id)).limit(1);
+      if (!row) return;
+      const rejected = open(row) as RefreshedAfterRejection;
+      if (rejected.access !== accessToken) return;
+      // Like CLIProxyAPI: refresh once while the refresh token is usable, then
+      // stop serving the rejected token if no new one replaced it.
+      if (row.status === "active" && rejected.refreshedAfterRejection) {
+        await requireSignIn(provider, REJECTED_AFTER_REFRESH, true);
+        return;
       }
+      if (row.status === "active") {
+        const refresh = async (current: OAuthCredential): Promise<RefreshedAfterRejection | undefined> => current.access === accessToken
+          ? { ...await byokOAuth(row.kind).refresh(current, AbortSignal.timeout(REFRESH_TIMEOUT_MS)), refreshedAfterRejection: true }
+          : undefined;
+        const replaced = await modify(provider, refresh).then(() => true, () => false);
+        if (replaced) return;
+      }
+      const rows = await db
+        .update(byokProviders)
+        .set({ expiresAt: sql`least(${byokProviders.expiresAt}, now())`, updatedAt: sql`now()` })
+        .where(and(eq(byokProviders.id, provider.id), eq(byokProviders.status, "needs_reauth"), eq(byokProviders.secret, row.secret)))
+        .returning({ id: byokProviders.id });
+      if (rows.length > 0) changed(provider.id);
     },
     async setCooldown(provider, until) {
       const rows = await db
