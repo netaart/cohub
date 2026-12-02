@@ -3281,6 +3281,7 @@
 	"byok_login_copy": "Copy code",
 	"byok_login_copied": "Copied",
 	"byok_login_waiting": "Waiting for approval…",
+	"byok_cancel_failed": "Couldn't cancel the sign-in. Try again.",
 	"byok_login_failed": "Sign-in failed",
 	"byok_login_use_link": "Use a sign-in link instead",
 	"byok_login_use_code": "Use a code instead",

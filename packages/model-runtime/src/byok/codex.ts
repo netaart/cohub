@@ -26,8 +26,6 @@ export const CODEX_HEADERS: Record<string, string> = {
   "User-Agent": `codex-tui/${CLIENT_VERSION} (Mac OS 26.5.2; arm64) iTerm.app/3.6.11 (codex-tui; ${CLIENT_VERSION})`,
 };
 
-/** Refresh a little before the provider's expiry so no request starts with a token about to lapse. */
-const EXPIRY_MARGIN_MS = 5 * 60_000;
 const AUTH_CLAIM = "https://api.openai.com/auth";
 const PROFILE_CLAIM = "https://api.openai.com/profile";
 
@@ -84,7 +82,7 @@ function credentialFrom(body: TokenResponse, previous?: CodexCredential): CodexC
     type: "oauth",
     access,
     refresh,
-    expires: Date.now() + expiresIn * 1000 - EXPIRY_MARGIN_MS,
+    expires: Date.now() + expiresIn * 1000,
     accountId: claim(id, AUTH_CLAIM, "chatgpt_account_id") ?? claim(jwtClaims(access), AUTH_CLAIM, "chatgpt_account_id") ?? previous?.accountId,
     email: text(id.email) ?? claim(jwtClaims(access), PROFILE_CLAIM, "email") ?? previous?.email,
     plan: plan ?? previous?.plan ?? "free",
@@ -203,6 +201,7 @@ export async function completeCodexAuthorization(
 const PRE_SEND_CODES = new Set([
   "ENOTFOUND", "EAI_AGAIN", "ECONNREFUSED", "ENETUNREACH", "EHOSTUNREACH", "UND_ERR_CONNECT_TIMEOUT",
   "CERT_HAS_EXPIRED", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "DEPTH_ZERO_SELF_SIGNED_CERT", "ERR_TLS_CERT_ALTNAME_INVALID",
+  "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "CERT_NOT_YET_VALID", "CERT_REVOKED",
 ]);
 
 function preSendFailure(error: unknown): boolean {
@@ -232,7 +231,7 @@ export async function refreshCodexCredential(credential: OAuthCredential, signal
   try {
     body = await response.text();
   } catch (error) {
-    throw new ByokRefreshError("unknown", "Codex token refresh response was lost", { cause: error });
+    throw new ByokRefreshError(response.status === 401 ? "rejected" : "unknown", "Codex token refresh response was lost", { cause: error });
   }
   if (!response.ok) {
     const outcome = response.status === 401 || REJECTED_REFRESH.test(body) ? "rejected" : "unknown";

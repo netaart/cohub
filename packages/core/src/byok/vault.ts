@@ -23,9 +23,11 @@ const REFRESH_TIMEOUT_MS = 15_000;
 
 const UNKNOWN_REFRESH_OUTCOME = "A token refresh did not report back, so the refresh token may already be used. Sign in again.";
 const REJECTED_AFTER_REFRESH = "ChatGPT rejected the access token again right after it was refreshed. Sign in again.";
+/** A token rejected this soon after a 401 made us refresh it won't be helped by another refresh. */
+const RECOVERY_WINDOW_MS = 10 * 60 * 1000;
 
-/** Set on a credential refreshed because its predecessor was rejected; refreshing again would not help. */
-type RefreshedAfterRejection = OAuthCredential & { refreshedAfterRejection?: true };
+/** Set on a credential refreshed because its predecessor got a 401; with `refreshed_at` it bounds the recovery window. */
+type RecoveredCredential = OAuthCredential & { recoveredFrom401?: true };
 
 function parseCredential(text: string): OAuthCredential {
   const value = JSON.parse(text) as Partial<OAuthCredential>;
@@ -77,7 +79,8 @@ export function createByokVault(db: ByokDb, box: ByokSecretBox, options: {
     if (!options.onChanged) return;
     void byokProviderAudience(db, providerId).then(options.onChanged, () => undefined);
   };
-  const requireSignIn = async (provider: ByokRuntimeProvider, error: string, accessRejected: boolean) => {
+  /** Only if the row still holds what the caller observed: `secret`, and `claim` when it held one. */
+  const requireSignIn = async (provider: ByokRuntimeProvider, error: string, accessRejected: boolean, observed: { secret: string; claim: string | null }) => {
     const rows = await db
       .update(byokProviders)
       .set({
@@ -88,7 +91,12 @@ export function createByokVault(db: ByokDb, box: ByokSecretBox, options: {
         ...(accessRejected ? { expiresAt: sql`least(${byokProviders.expiresAt}, now())` } : {}),
         updatedAt: sql`now()`,
       })
-      .where(and(eq(byokProviders.id, provider.id), eq(byokProviders.status, "active")))
+      .where(and(
+        eq(byokProviders.id, provider.id),
+        eq(byokProviders.status, "active"),
+        eq(byokProviders.secret, observed.secret),
+        observed.claim ? eq(byokProviders.refreshClaim, observed.claim) : undefined,
+      ))
       .returning({ id: byokProviders.id });
     if (rows.length > 0) changed(provider.id);
   };
@@ -101,12 +109,13 @@ export function createByokVault(db: ByokDb, box: ByokSecretBox, options: {
     for (;;) {
       const row = await loadAccessible(db, provider);
       if (!row) return undefined;
-      if (row.status === "needs_reauth") throw ByokUnavailableError.signInRequired(provider);
+      // No more refreshes; loadAccessible already refused an expired token.
+      if (row.status === "needs_reauth") return open(row);
       if (row.refreshClaim) {
         // Another process is refreshing; wait for its result unless it went silent.
         if (Date.now() - (row.refreshClaimedAt?.getTime() ?? 0) > BYOK_REFRESH_CLAIM_STALE_MS) {
-          await requireSignIn(provider, UNKNOWN_REFRESH_OUTCOME, false);
-          throw ByokUnavailableError.signInRequired(provider);
+          await requireSignIn(provider, UNKNOWN_REFRESH_OUTCOME, false, { secret: row.secret, claim: row.refreshClaim });
+          continue;
         }
         await sleep(CLAIM_POLL_MS);
         continue;
@@ -116,7 +125,12 @@ export function createByokVault(db: ByokDb, box: ByokSecretBox, options: {
       const claimed = await db
         .update(byokProviders)
         .set({ refreshClaim: claim, refreshClaimedAt: sql`now()` })
-        .where(and(eq(byokProviders.id, provider.id), isNull(byokProviders.refreshClaim), eq(byokProviders.secret, row.secret)))
+        .where(and(
+          eq(byokProviders.id, provider.id),
+          eq(byokProviders.status, "active"),
+          isNull(byokProviders.refreshClaim),
+          eq(byokProviders.secret, row.secret),
+        ))
         .returning({ id: byokProviders.id });
       if (claimed.length === 0) continue;
 
@@ -126,9 +140,14 @@ export function createByokVault(db: ByokDb, box: ByokSecretBox, options: {
       } catch (error) {
         const refresh = findCause(error, ByokRefreshError);
         // Anything the refresh did not classify failed before it sent the token.
-        if (!refresh || refresh.outcome === "pre-send") await release(provider, claim);
-        else await requireSignIn(provider, refresh.message, refresh.outcome === "rejected");
-        throw error;
+        if (!refresh || refresh.outcome === "pre-send") {
+          await release(provider, claim);
+          throw error;
+        }
+        await requireSignIn(provider, refresh.message, refresh.outcome === "rejected", { secret: row.secret, claim });
+        if (refresh.outcome === "rejected") throw error;
+        // Unknown: read again, which serves the access token while it lasts.
+        continue;
       }
       if (!next) {
         await release(provider, claim);
@@ -162,20 +181,21 @@ export function createByokVault(db: ByokDb, box: ByokSecretBox, options: {
     async rejectAccess(provider, accessToken) {
       const [row] = await db.select().from(byokProviders).where(eq(byokProviders.id, provider.id)).limit(1);
       if (!row) return;
-      const rejected = open(row) as RefreshedAfterRejection;
+      const rejected = open(row) as RecoveredCredential;
       if (rejected.access !== accessToken) return;
       // Like CLIProxyAPI: refresh once while the refresh token is usable, then
       // stop serving the rejected token if no new one replaced it.
-      if (row.status === "active" && rejected.refreshedAfterRejection) {
-        await requireSignIn(provider, REJECTED_AFTER_REFRESH, true);
+      const recovering = rejected.recoveredFrom401 && row.refreshedAt && Date.now() - row.refreshedAt.getTime() < RECOVERY_WINDOW_MS;
+      if (row.status === "active" && recovering) {
+        await requireSignIn(provider, REJECTED_AFTER_REFRESH, true, { secret: row.secret, claim: null });
         return;
       }
       if (row.status === "active") {
-        const refresh = async (current: OAuthCredential): Promise<RefreshedAfterRejection | undefined> => current.access === accessToken
-          ? { ...await byokOAuth(row.kind).refresh(current, AbortSignal.timeout(REFRESH_TIMEOUT_MS)), refreshedAfterRejection: true }
+        const refresh = async (current: OAuthCredential): Promise<RecoveredCredential | undefined> => current.access === accessToken
+          ? { ...await byokOAuth(row.kind).refresh(current, AbortSignal.timeout(REFRESH_TIMEOUT_MS)), recoveredFrom401: true }
           : undefined;
-        const replaced = await modify(provider, refresh).then(() => true, () => false);
-        if (replaced) return;
+        const next = await modify(provider, refresh).catch(() => undefined);
+        if (next && next.access !== accessToken) return;
       }
       const rows = await db
         .update(byokProviders)

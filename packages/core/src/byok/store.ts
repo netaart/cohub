@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { byokProviderGrants, byokProviders, tokenUsageStatsHourly, userProfiles } from "@cohub/db";
 import {
@@ -202,7 +202,9 @@ export async function saveByokProvider(db: ByokDb, box: ByokSecretBox, input: {
     cooldownUntil: null,
     refreshClaim: null,
     refreshClaimedAt: null,
-    ...(input.models ? { models: input.models, modelsSyncedAt: now } : {}),
+    // A sign-in whose discovery failed may be another account: list nothing until the worker discovers it.
+    models: input.models,
+    modelsSyncedAt: input.models ? now : null,
     refreshedAt: now,
     updatedAt: now,
   };
@@ -285,24 +287,35 @@ export async function leaveByokProvider(db: ByokDb, input: { userId: string; nam
   return { ownerId: shared.provider.userId };
 }
 
-/** Active providers whose access token expires before `before`, soonest first. */
-export async function listByokProvidersDueForRefresh(db: ByokDb, before: Date, limit: number): Promise<ByokRuntimeProvider[]> {
+/** A page of due providers in ID order, after the `after` ID, so a sweep visits each once even when some keep failing. */
+type DuePage = { limit: number; after?: string };
+
+/** Active providers whose access token expires before `before`. */
+export async function listByokProvidersDueForRefresh(db: ByokDb, before: Date, page: DuePage): Promise<ByokRuntimeProvider[]> {
   return db
     .select({ id: byokProviders.id, name: byokProviders.name, kind: byokProviders.kind })
     .from(byokProviders)
-    .where(and(eq(byokProviders.status, "active"), lt(byokProviders.expiresAt, before)))
-    .orderBy(asc(byokProviders.expiresAt))
-    .limit(limit);
+    .where(and(
+      eq(byokProviders.status, "active"),
+      lt(byokProviders.expiresAt, before),
+      page.after ? gt(byokProviders.id, page.after) : undefined,
+    ))
+    .orderBy(asc(byokProviders.id))
+    .limit(page.limit);
 }
 
 /** Active providers whose models were last discovered before `before`, or never. */
-export async function listByokProvidersDueForModelSync(db: ByokDb, before: Date, limit: number): Promise<ByokRuntimeProvider[]> {
+export async function listByokProvidersDueForModelSync(db: ByokDb, before: Date, page: DuePage): Promise<ByokRuntimeProvider[]> {
   return db
     .select({ id: byokProviders.id, name: byokProviders.name, kind: byokProviders.kind })
     .from(byokProviders)
-    .where(and(eq(byokProviders.status, "active"), or(isNull(byokProviders.modelsSyncedAt), lt(byokProviders.modelsSyncedAt, before))))
-    .orderBy(sql`${byokProviders.modelsSyncedAt} asc nulls first`)
-    .limit(limit);
+    .where(and(
+      eq(byokProviders.status, "active"),
+      or(isNull(byokProviders.modelsSyncedAt), lt(byokProviders.modelsSyncedAt, before)),
+      page.after ? gt(byokProviders.id, page.after) : undefined,
+    ))
+    .orderBy(asc(byokProviders.id))
+    .limit(page.limit);
 }
 
 /** Store a provider's discovered models. Returns whether the list changed. */

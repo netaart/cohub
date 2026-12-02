@@ -51,11 +51,9 @@ function kindLabel(value: ByokProviderKind) {
 function connect(event: SubmitEvent) {
 	event.preventDefault();
 	if (!kind || !nameValid || nameTaken) return;
+	const input = { kind: kind.kind, name };
 	nameDraft = null;
-	void byokLogin.start(
-		{ kind: kind.kind, name },
-		m.byok_start_failed({}, { locale }),
-	);
+	void byokLogin.start(input, m.byok_start_failed({}, { locale }));
 }
 
 function useMethod(method: ByokLoginMethod) {
@@ -107,7 +105,7 @@ async function copyCode(code: string) {
 						<a class="primary-key h-10 px-3 text-[12px] sm:h-8" href={login.verificationUri} target="_blank" rel="noopener noreferrer">
 							<ExternalLink class="h-3.5 w-3.5" />{m.byok_login_open({}, { locale })}
 						</a>
-						<button type="button" class="secondary-key h-10 px-3 text-[12px] sm:h-8" onclick={() => void byokLogin.cancel()}>{m.common_cancel({}, { locale })}</button>
+						<button type="button" class="secondary-key h-10 px-3 text-[12px] sm:h-8" onclick={() => void byokLogin.cancel(m.byok_cancel_failed({}, { locale }))}>{m.common_cancel({}, { locale })}</button>
 						<span class="flex items-center gap-2 text-[12px] text-text-tertiary sm:ml-auto"><Spinner class="text-[12px]" />{m.byok_login_waiting({}, { locale })}</span>
 					</div>
 					<button type="button" class="mt-2 min-h-8 self-start text-[12px] text-text-tertiary underline-offset-2 transition-colors hover:text-text-secondary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand/50" onclick={() => useMethod("callback")}>{m.byok_login_use_link({}, { locale })}</button>
@@ -132,7 +130,7 @@ async function copyCode(code: string) {
 					</form>
 					{#if byokLogin.addressError}<p class="mt-1.5 text-[12px] leading-5 text-error-soft break-words">{byokLogin.addressError}</p>{/if}
 					<div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-						<button type="button" class="secondary-key h-10 px-3 text-[12px] sm:h-8" onclick={() => void byokLogin.cancel()}>{m.common_cancel({}, { locale })}</button>
+						<button type="button" class="secondary-key h-10 px-3 text-[12px] sm:h-8" onclick={() => void byokLogin.cancel(m.byok_cancel_failed({}, { locale }))}>{m.common_cancel({}, { locale })}</button>
 						<button type="button" class="min-h-8 self-start text-[12px] text-text-tertiary underline-offset-2 transition-colors hover:text-text-secondary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand/50" onclick={() => useMethod("device")}>{m.byok_login_use_code({}, { locale })}</button>
 					</div>
 				{:else}
@@ -150,6 +148,7 @@ async function copyCode(code: string) {
 						{/if}
 					</div>
 				{/if}
+				{#if byokLogin.cancelError}<p class="mt-2 text-[12px] leading-5 text-error-soft break-words">{byokLogin.cancelError}</p>{/if}
 			</div>
 		{:else if kind && !ownerUsername}
 			<p class="mt-3 text-[12px] text-text-tertiary">{m.byok_set_username({}, { locale })}</p>

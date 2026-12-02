@@ -4,6 +4,7 @@ import {
   deleteByokProvider,
   grantByokProvider,
   leaveByokProvider,
+  byokProviderName,
   listByokProviders,
   requireByokOwnerUsername,
   revokeByokGrant,
@@ -24,7 +25,6 @@ import type { AuthUser, RequestPrincipal } from "../lib/middleware.js";
 import { isPlatformProviderName } from "../llm/models.js";
 
 const router = new Hono();
-const RESERVED_NAMES = new Set(["cohub", "local"]);
 
 function owner(c: Context): AuthUser | Response {
   const principal = c.get("principal") as RequestPrincipal | null | undefined;
@@ -106,14 +106,16 @@ router.post("/byok/logins", async (c) => {
   if (user instanceof Response) return user;
   const input = parseLoginInput(await c.req.json().catch(() => null));
   if (typeof input === "string") return c.json({ message: input }, 400);
+  let username: string;
   try {
-    await requireByokOwnerUsername(db, user.uuid);
+    username = await requireByokOwnerUsername(db, user.uuid);
   } catch (error) {
     if (error instanceof ByokRequestError) return c.json({ message: error.message }, error.status);
     throw error;
   }
-  if (RESERVED_NAMES.has(input.name) || await isPlatformProviderName(input.name)) {
-    return c.json({ message: `Provider name "${input.name}" is reserved by the platform` }, 409);
+  const catalogName = byokProviderName(username, input.name);
+  if (await isPlatformProviderName(catalogName)) {
+    return c.json({ message: `Provider name "${catalogName}" is reserved by the platform` }, 409);
   }
   const [existing] = await db
     .select({ kind: byokProviders.kind })

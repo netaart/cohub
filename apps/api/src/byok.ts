@@ -40,7 +40,10 @@ const STALE_AFTER_MS = 20_000;
 const DEVICE_CODE_WAIT_MS = 15_000;
 
 const loginKey = (id: string) => `byok:login:v1:${id}`;
-const cancelKey = (id: string) => `byok:login:v1:${id}:cancel`;
+/** Set once, by whichever comes first: a cancel (`cancelled`) or a signed-in credential about to be saved (`saving`). */
+const outcomeKey = (id: string) => `byok:login:v1:${id}:outcome`;
+const claimOutcome = async (id: string, outcome: "cancelled" | "saving") =>
+  await redis.set(outcomeKey(id), outcome, "EX", LOGIN_TTL_SEC, "NX") === "OK";
 const userLoginKey = (userId: string) => `byok:login:v1:user:${userId}`;
 
 /** `authorization` is the sealed state of a sign-in link. */
@@ -63,12 +66,16 @@ const authorizationOwner = (login: StoredLogin) => ({ userId: login.userId, name
 const completingKey = (id: string) => `byok:login:v1:${id}:completing`;
 const MODEL_DISCOVERY_TIMEOUT_MS = 10_000;
 
-/** Save the signed-in provider with its discovered models; discovery failing keeps pi's catalog. */
+/**
+ * Save the signed-in provider with its discovered models; if discovery fails, it lists none until the
+ * worker's next sync. Null when the sign-in was cancelled before the save.
+ */
 async function finishLogin(login: StoredLogin, credential: OAuthCredential) {
   const models = await discoverByokModels(login.kind, credential, AbortSignal.timeout(MODEL_DISCOVERY_TIMEOUT_MS)).catch((error) => {
     logger.warn("[BYOK] model discovery failed at sign-in", { loginId: login.id, kind: login.kind, error: error instanceof Error ? error.message : String(error) });
     return null;
   });
+  if (!await claimOutcome(login.id, "saving")) return null;
   const provider = await saveByokProvider(db, box, { userId: login.userId, name: login.name, kind: login.kind, credential, models });
   await publishByokChanged([login.userId, ...provider.grants.map((grant) => grant.user.id)]);
   return provider;
@@ -83,11 +90,6 @@ async function read(id: string): Promise<StoredLogin | null> {
   return raw ? JSON.parse(raw) as StoredLogin : null;
 }
 
-/** Ask a running sign-in to stop; the process running it settles the state. */
-async function requestCancel(id: string) {
-  await redis.set(cancelKey(id), "1", "EX", LOGIN_TTL_SEC);
-}
-
 async function runLogin(login: StoredLogin, controller: AbortController, onDeviceCode: () => void) {
   let current = login;
   const update = async (patch: Partial<StoredLogin>) => {
@@ -96,7 +98,7 @@ async function runLogin(login: StoredLogin, controller: AbortController, onDevic
   };
   const heartbeat = setInterval(() => {
     void (async () => {
-      if (await redis.get(cancelKey(login.id))) controller.abort(new LoginStop("cancelled", "Sign-in cancelled"));
+      if (await redis.get(outcomeKey(login.id)) === "cancelled") controller.abort(new LoginStop("cancelled", "Sign-in cancelled"));
       else await update({});
     })().catch((error) => logger.warn("[BYOK] sign-in heartbeat failed", { loginId: login.id, error }));
   }, HEARTBEAT_MS);
@@ -107,11 +109,15 @@ async function runLogin(login: StoredLogin, controller: AbortController, onDevic
       signal: controller.signal,
       onDeviceCode: (code) => {
         void update({ state: "waiting", userCode: code.userCode, verificationUri: code.verificationUri, expiresAt: code.expiresAt.toISOString() })
+          .catch((error) => {
+            logger.warn("[BYOK] sign-in could not show its code", { loginId: login.id, error });
+            controller.abort(new LoginStop("failed", "Sign-in could not start. Try again."));
+          })
           .finally(onDeviceCode);
       },
     });
     const provider = await finishLogin(login, credential);
-    await update({ state: "completed", provider });
+    await update(provider ? { state: "completed", provider } : { state: "cancelled" });
   } catch (error) {
     const stop = controller.signal.reason instanceof LoginStop ? controller.signal.reason : null;
     const message = stop?.message ?? (error instanceof Error ? error.message : String(error));
@@ -124,10 +130,15 @@ async function runLogin(login: StoredLogin, controller: AbortController, onDevic
   }
 }
 
-/** Stop a user's pending sign-in: a device-code one through the process running it, a link at once. */
-async function cancel(login: StoredLogin) {
+/**
+ * Stop a user's pending sign-in: a device-code one through the process running it, a link at once.
+ * Returns false when the sign-in already got its credential and is saving it.
+ */
+async function cancel(login: StoredLogin): Promise<boolean> {
+  if (!await claimOutcome(login.id, "cancelled")) return false;
+  // A device-code sign-in stops at its next heartbeat.
   if (login.method === "callback") await save({ ...login, state: "cancelled" });
-  else await requestCancel(login.id);
+  return true;
 }
 
 /** Start a sign-in. A user has at most one pending sign-in; a new one cancels the previous. */
@@ -200,6 +211,7 @@ export async function completeByokLogin(userId: string, id: string, callbackUrl:
     const authorization = JSON.parse(box.open(login.authorization, authorizationOwner(login))) as ByokAuthorization;
     const credential = await completeByokAuthorization(login.kind, callbackUrl, authorization, AbortSignal.timeout(30_000));
     const provider = await finishLogin(login, credential);
+    if (!provider) return toView({ ...login, state: "cancelled", authorization: undefined });
     const completed: StoredLogin = { ...login, state: "completed", provider, authorization: undefined };
     await save(completed);
     return toView(completed);
@@ -220,6 +232,5 @@ export async function cancelByokLogin(userId: string, id: string): Promise<ByokL
   if (!login || login.userId !== userId) return null;
   const view = await getByokLogin(userId, id);
   if (!view || !isPending(view)) return view;
-  await cancel(login);
-  return { ...view, state: "cancelled" };
+  return await cancel(login) ? { ...view, state: "cancelled" } : view;
 }

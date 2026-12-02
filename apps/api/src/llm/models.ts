@@ -105,15 +105,17 @@ export async function loadRuntimeModelsConfigs(userId?: string | null): Promise<
     allowMissing: false,
   });
   const trimmedUserId = userId?.trim();
-  const byokPromise = trimmedUserId ? listByokRuntimeProviders(db, trimmedUserId) : Promise.resolve([]);
-  const user = trimmedUserId
-    ? await loadCachedModels({
-        redisKey: getUserModelsRedisKey(trimmedUserId),
-        modelsPath: getUserModelsPath(trimmedUserId),
-        allowMissing: true,
-      })
-    : null;
-  return [withByokProviders(resolveRuntimeModelsConfig({ platform, user }), { platform, providers: await byokPromise })];
+  const [user, byok] = await Promise.all([
+    trimmedUserId
+      ? loadCachedModels({
+          redisKey: getUserModelsRedisKey(trimmedUserId),
+          modelsPath: getUserModelsPath(trimmedUserId),
+          allowMissing: true,
+        })
+      : null,
+    trimmedUserId ? listByokRuntimeProviders(db, trimmedUserId) : [],
+  ]);
+  return [withByokProviders(resolveRuntimeModelsConfig({ platform, user }), { platform, providers: byok })];
 }
 
 export async function resolvePromptModelCredential(input: {
@@ -144,7 +146,8 @@ export async function resolveCompletionModel(input: {
   }
 
   if (modelId && !provider) {
-    const matches = registry.getAvailable().filter((item) => item.id === modelId);
+    // BYOK models share IDs with platform ones; they are picked with their provider name.
+    const matches = registry.getAvailable().filter((item) => item.id === modelId && !registry.byok?.oauth(item.provider));
     const only = matches[0];
     if (matches.length === 1 && only) return { registry, model: only, error: null };
     if (matches.length > 1) {

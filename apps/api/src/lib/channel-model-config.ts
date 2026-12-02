@@ -10,7 +10,9 @@ import {
   resolveModelsConfigContext,
   type ModelsConfig,
 } from "@cohub/infra/config-runtime/models";
+import { listByokRuntimeProviders } from "@cohub/core/byok";
 import { loadSpaceModModelLayers } from "@cohub/core/space-mods";
+import { withByokProviders } from "@cohub/model-runtime/byok";
 import { createLogger } from "@cohub/infra/logging";
 import type { ChannelConfig } from "@cohub/protocol/gateway";
 import type { InferSelectModel } from "drizzle-orm";
@@ -94,7 +96,7 @@ export async function loadMergedModelsCatalog(db: DbClient, spaceOrId: Pick<Spac
     modelsPath: PLATFORM_MODELS_PATH,
     allowMissing: false,
   });
-  const [userModels, mods] = await Promise.all([
+  const [userModels, mods, byok] = await Promise.all([
     space?.userUuid
       ? loadModelsConfig({
           redisKey: getUserModelsRedisKey(space.userUuid),
@@ -106,29 +108,21 @@ export async function loadMergedModelsCatalog(db: DbClient, spaceOrId: Pick<Spac
       checkpointCacheRoot: config.checkpointCacheRoot,
       warn: (message) => logger.warn(`[Models] ${message}`),
     }),
+    space?.userUuid ? listByokRuntimeProviders(db, space.userUuid) : [],
   ]);
-  return resolveModelsConfigContext({ platform: platformModels, mods, user: userModels });
-}
-
-export function splitProviderModelInput(value: string): { provider: string | null; id: string } {
-  const trimmed = value.trim();
-  const separatorIndex = trimmed.indexOf("/");
-  if (separatorIndex < 0) return { provider: null, id: trimmed };
-  return {
-    provider: trimmed.slice(0, separatorIndex).trim() || null,
-    id: trimmed.slice(separatorIndex + 1).trim(),
-  };
+  return withByokProviders(resolveModelsConfigContext({ platform: platformModels, mods, user: userModels }), { platform: platformModels, providers: byok });
 }
 
 export async function resolveChannelModelSelection(db: DbClient, spaceId: string, rawInput: string): Promise<ResolvedChannelModelSelection | null> {
   const query = rawInput.trim();
   if (!query) return null;
   const catalog = await loadMergedModelsCatalog(db, spaceId);
-  const { provider: providerFilter, id: modelId } = splitProviderModelInput(query);
   const matches: ResolvedChannelModelSelection[] = [];
 
+  // Provider names may contain a slash (`<owner>/<name>` BYOK providers), so match them as prefixes.
   for (const [provider, providerConfig] of Object.entries(catalog.providers)) {
-    if (providerFilter && provider !== providerFilter) continue;
+    const modelId = query.startsWith(`${provider}/`) ? query.slice(provider.length + 1).trim() : query.includes("/") ? null : query;
+    if (!modelId) continue;
     for (const model of providerConfig.models ?? []) {
       if (model.id !== modelId) continue;
       matches.push({ provider, id: model.id, display: `${provider}/${model.name || model.id}` });

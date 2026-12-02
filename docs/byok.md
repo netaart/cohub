@@ -20,7 +20,7 @@ Secrets are opened only in the API (on sign-in), the agent (per LLM request), th
 
 ## Names
 
-An owner's provider name is 1–32 lowercase letters, digits or dashes. `cohub`, `local` and the platform catalog's provider names are reserved. Owner and grantees alike see `<owner username>/<name>`, so connecting a provider needs a username. The name follows the owner's current username: a renamed owner breaks saved references the same way a renamed platform provider does, and an owner who clears their username drops their providers from every catalog until they set one.
+An owner's provider name is 1–32 lowercase letters, digits or dashes. Owner and grantees alike see `<owner username>/<name>`, so connecting a provider needs a username. The name follows the owner's current username: a renamed owner breaks saved references the same way a renamed platform provider does, and an owner who clears their username drops their providers from every catalog until they set one.
 
 A BYOK provider replaces a user `models.json` provider with the same name. It never replaces a platform provider, even if the platform later adds that name. Signing in again with an existing name and the same kind replaces that provider's credential and clears its error and cooldown. A different kind is a conflict.
 
@@ -38,7 +38,7 @@ Either way, the API then discovers the account's models (see below), saves the p
 
 The Codex models endpoint (`GET chatgpt.com/backend-api/codex/models?client_version=0.169.0`) reports which models an account offers. The API calls it at sign-in, and the system worker calls it again every 3 hours. A model is kept when it is listed (`visibility: "list"`), usable over the API, offered on the account's plan (`available_in_plans`) and supported by client version 0.169.0. Models are ordered by the endpoint's `priority`.
 
-Discovery only decides which models a provider lists and in what order. Every model's settings (name, context window, thinking levels, compat) come from pi-ai's Codex catalog, which is written and tested for subscription requests. The platform catalog's Codex models are not used: they go through a different endpoint and API. A discovered model pi doesn't know yet is left out and appears once pi-ai adds it; the stored IDs make it show up without waiting for the next discovery. Until the first discovery succeeds, the provider lists pi's whole Codex catalog.
+Discovery only decides which models a provider lists and in what order. Every model's settings (name, context window, thinking levels, compat) come from pi-ai's Codex catalog, which is written and tested for subscription requests. The platform catalog's Codex models are not used: they go through a different endpoint and API. A discovered model pi doesn't know yet is left out and appears once pi-ai adds it; the stored IDs make it show up without waiting for the next discovery. Until the first discovery succeeds, the provider lists no models; the worker retries it every hour. A sign-in whose discovery fails clears the previous list, since it may be another account.
 
 ## Sharing
 
@@ -54,7 +54,7 @@ Only Agent Session usage is counted. Raw completions (`cohub completion`, `/comp
 
 ## Usage limits
 
-When the provider answers with its subscription usage limit (pi-ai reports `You have hit your ChatGPT usage limit … Try again in ~N min.`), the adapter watching the provider's responses sets `cooldown_until` to that time plus a minute. Without a reset time, it uses 10 minutes. Until then every request through the provider fails at once with `BYOK provider "<name>" reached its usage limit; try again in ~N min`. Owner and grantees are notified. The agent does not retry usage-limit, revoked or sign-in errors. Token refresh continues during a cooldown.
+When the provider answers with its subscription usage limit (pi-ai reports `You have hit your ChatGPT usage limit … Try again in ~N min.`), the adapter watching the provider's responses sets `cooldown_until` to that time plus a minute. Without a reset time it is ordinary rate limiting, which pi already retried, and no cooldown starts. Until then every request through the provider fails at once with `BYOK provider "<name>" reached its usage limit; try again in ~N min`. Owner and grantees are notified. The agent does not retry usage-limit, revoked or sign-in errors. Token refresh continues during a cooldown.
 
 ## Runtime and refresh
 
@@ -67,13 +67,13 @@ Codex refresh tokens rotate. Sending one twice counts as reuse, and OpenAI then 
 - Before a refresh is sent, `CredentialStore.modify` stores a claim on the row: a hash of the refresh token and the time. The claim is only stored if no other claim exists and the credential is unchanged. Concurrent requests in any process wait for the claim to clear and then use the new credential, so a refresh token is sent at most once. No database transaction stays open during the network call.
 - A refresh that fails before anything reaches OpenAI (DNS, connection refused, TLS) releases the claim. The provider keeps its token and the next request retries.
 - A rejected refresh token (`401`, `invalid_grant`, `invalid_client`, `refresh_token_reused|expired|invalidated`, `token_revoked`) marks the provider `needs_reauth` and sets `expires_at` to now, so requests stop at once. OpenAI revokes the whole sign-in on reuse, which includes the access token.
-- A refresh whose outcome is unknown also marks the provider `needs_reauth` and is never retried, because the token may already be used. That covers a lost response, any other error status and an unreadable body. A claim older than 60 seconds means its process died mid-refresh and is treated the same way. Like CLIProxyAPI, the current access token keeps serving until it expires, minus pi's 5-minute refresh margin. With the 96-hour lead, that usually leaves days to sign in again.
+- A refresh whose outcome is unknown also marks the provider `needs_reauth` and is never retried, because the token may already be used. That covers a lost response, any other error status and an unreadable body. A claim older than 60 seconds means its process died mid-refresh and is treated the same way. Like CLIProxyAPI, the current access token keeps serving until it expires, including the request that hit the unknown outcome. With the 96-hour lead, that usually leaves days to sign in again.
 - A successful refresh stores the new credential and clears the claim in one update.
 
 When the provider answers HTTP 401 to a request, the access token was rejected. The stream wrapper that watches for usage limits reports it with the token that was sent, and the vault handles it like CLIProxyAPI:
 
 - If the provider is `active` and the rejected token is still the current one, the vault refreshes once under the usual claim. Concurrent 401s for the same token refresh only once. The failed request isn't retried; the next one uses the new token.
-- If the token came from such a refresh and is rejected again, refreshing won't help. The provider becomes `needs_reauth` with `expires_at` set to now.
+- If the token came from such a refresh less than 10 minutes ago and is rejected again, refreshing won't help. The provider becomes `needs_reauth` with `expires_at` set to now.
 - If the provider is already `needs_reauth`, or the refresh fails with a rejected or unknown outcome, `expires_at` is set to now. A refresh that never reached OpenAI leaves the provider as it was.
 
 Marking a provider `needs_reauth`, or stopping its access token, stores the error and notifies owner and grantees.
@@ -88,4 +88,4 @@ Marking a provider `needs_reauth`, or stopping its access token, stores the erro
 | Web | Settings → BYOK (`/settings/byok`), also in the account menu |
 | Realtime | `byok.providers.changed` (domain `byok`) with the recipient's `{ providers, shared }` |
 
-The endpoints accept user principals only, not Agent execution tokens. Pick a BYOK model like any other: `cohub spaces prompt -p codex -m gpt-6-sol …`, `-p alice/codex` for a shared one, or choose the provider group in the model picker.
+The endpoints accept user principals only, not Agent execution tokens. Pick a BYOK model like any other: `cohub spaces prompt -p alice/codex -m gpt-6-sol …`, `-p alice/codex` for a shared one, or choose the provider group in the model picker.

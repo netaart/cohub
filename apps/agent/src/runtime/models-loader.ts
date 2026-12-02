@@ -73,15 +73,18 @@ export async function loadRuntimeModelsConfigs(
   });
 
   const trimmedUserId = userId?.trim();
-  const byokPromise = trimmedUserId ? listByokRuntimeProviders(db, trimmedUserId) : Promise.resolve([]);
-  const user = trimmedUserId
-    ? await loadCachedModels({
-        redisKey: getUserModelsRedisKey(trimmedUserId),
-        modelsPath: getAgentUserModelsPath(trimmedUserId),
-        allowMissing: true,
-      })
-    : null;
+  const [user, byok, mods] = await Promise.all([
+    trimmedUserId
+      ? loadCachedModels({
+          redisKey: getUserModelsRedisKey(trimmedUserId),
+          modelsPath: getAgentUserModelsPath(trimmedUserId),
+          allowMissing: true,
+        })
+      : null,
+    trimmedUserId ? listByokRuntimeProviders(db, trimmedUserId) : [],
+    modsPromise,
+  ]);
 
-  const resolved = resolveRuntimeModelsConfig({ platform, mods: await modsPromise, user });
-  return [withByokProviders(resolved, { platform, providers: await byokPromise })];
+  const resolved = resolveRuntimeModelsConfig({ platform, mods, user });
+  return [withByokProviders(resolved, { platform, providers: byok })];
 }

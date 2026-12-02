@@ -28,6 +28,7 @@ import {
   ByokCallbackError,
   byokOAuth,
   completeByokAuthorization,
+  createByokAuthSource,
   createByokAuthorization,
   createByokCredentialStore,
   describeByokCredential,
@@ -149,11 +150,11 @@ const stateOf = async (userId: string) => (await client.query<{ status: string; 
 )).rows[0];
 
 test("saving a provider seals the credential and lists account details without secrets", async () => {
-  const saved = await connect({ userId: "u-save", name: "codex", kind: "openai-codex", credential: credential(codexAccess, hour()), models: null });
+  const saved = await connect({ userId: "u-save", name: "codex", kind: "openai-codex", credential: credential(codexAccess, hour()), models: ["gpt-6-sol"] });
   assert.equal(saved.account, "ada@example.com");
   assert.equal(saved.plan, "pro");
   assert.equal(saved.status, "active");
-  assert.ok(saved.models.length > 0);
+  assert.deepEqual(saved.models.map((model) => model.id), ["gpt-6-sol"]);
   assert.ok(!JSON.stringify(saved).includes(codexAccess));
 
   const [row] = (await client.query<{ secret: string }>("SELECT secret FROM v2.byok_providers WHERE user_id = 'u-save'")).rows;
@@ -221,14 +222,15 @@ test("a rejected refresh stops the provider at once; after an unknown outcome it
   for (const [userId, response, expires, serves] of [
     ["u-rejected", () => new Response('{"error":{"code":"refresh_token_reused"}}', { status: 400 }), hour(), false],
     ["u-unknown", () => new Response("upstream connect error", { status: 502 }), hour(), true],
-    ["u-unknown-expiring", () => new Response("upstream connect error", { status: 502 }), Date.now() + 3 * 60_000, false],
+    ["u-unknown-expiring", () => new Response("upstream connect error", { status: 502 }), Date.now() + 3 * 60_000, true],
+    ["u-unknown-expired", () => new Response("upstream connect error", { status: 502 }), Date.now() - 1_000, false],
   ] as const) {
     answer = response;
     await connect({ userId, name: "codex", kind: "openai-codex", credential: credential("live", expires), models: null });
     const { auth, vault, refs, changed } = await runtimeFor(userId, byokOAuth("openai-codex"));
     const ref = refs.get(`${userId}/codex`);
     assert.ok(ref);
-    await assert.rejects(refreshByokProvider(vault, ref, BYOK_REFRESH_LEAD_MS));
+    await refreshByokProvider(vault, ref, BYOK_REFRESH_LEAD_MS).catch(() => false);
     const state = await stateOf(userId);
     assert.equal(state?.status, "needs_reauth");
     assert.equal(state?.refresh_claim, null);
@@ -238,12 +240,12 @@ test("a rejected refresh stops the provider at once; after an unknown outcome it
     const sent = calls.length;
     if (serves) assert.equal(await auth(`${userId}/codex`), "live");
     else await assert.rejects(auth(`${userId}/codex`), /needs to sign in again in Settings/);
-    await assert.rejects(refreshByokProvider(vault, ref, BYOK_REFRESH_LEAD_MS), /needs to sign in again/);
+    await refreshByokProvider(vault, ref, BYOK_REFRESH_LEAD_MS).catch(() => false);
     assert.equal(calls.length, sent);
   }
 });
 
-test("a refresh claim left by a process that never reported back requires a new sign-in", async (t) => {
+test("a refresh claim left by a process that never reported back requires a new sign-in; a live token still serves", async (t) => {
   await connect({ userId: "u-claimed", name: "codex", kind: "openai-codex", credential: credential("stale", Date.now() - 1_000), models: null });
   await client.query("UPDATE v2.byok_providers SET refresh_claim = 'x', refresh_claimed_at = now() - interval '2 minutes' WHERE user_id = 'u-claimed'");
   const calls = stubFetch(t, () => tokens("fresh"));
@@ -252,6 +254,13 @@ test("a refresh claim left by a process that never reported back requires a new 
   await assert.rejects(auth("u-claimed/codex"), /needs to sign in again/);
   assert.equal(calls.length, 0);
   assert.match((await stateOf("u-claimed"))?.error ?? "", /did not report back/);
+
+  await connect({ userId: "u-claimed-live", name: "codex", kind: "openai-codex", credential: credential("live", Date.now() + 3 * 60_000), models: null });
+  await client.query("UPDATE v2.byok_providers SET refresh_claim = 'x', refresh_claimed_at = now() - interval '2 minutes' WHERE user_id = 'u-claimed-live'");
+  const live = await runtimeFor("u-claimed-live", byokOAuth("openai-codex"));
+  assert.equal(await live.auth("u-claimed-live/codex"), "live");
+  assert.equal((await stateOf("u-claimed-live"))?.status, "needs_reauth");
+  assert.equal(calls.length, 0);
 });
 
 test("a shared provider works for its grantee as <owner>/<name> until it is revoked or left", async () => {
@@ -311,6 +320,7 @@ test("a reached usage limit pauses the provider for everyone until it resets", a
   const resetAt = usageLimitResetAt("You have hit your ChatGPT usage limit (pro plan). Try again in ~42 min.");
   assert.ok(resetAt && Math.abs(resetAt.getTime() - (Date.now() + 43 * 60_000)) < 5_000);
   assert.equal(usageLimitResetAt("rate limited by upstream"), null);
+  assert.equal(usageLimitResetAt("You have hit your ChatGPT usage limit."), null);
 
   const finn = await runtimeFor("u-finn", fakeOAuth().oauth);
   const shared = finn.refs.get("erin/codex");
@@ -371,15 +381,22 @@ test("BYOK providers join the catalog as user credentials and never replace a pl
   const platform = { providers: { cohub: { models: [{ id: "m" }] } } };
   const merged = withByokProviders(
     { providers: { cohub: { models: [{ id: "m", credential: "platform" as const }] }, codex: { apiKey: "user-key", models: [{ id: "x" }] } } },
-    { platform, providers: [{ id: "p1", name: "codex", kind: "openai-codex" }, { id: "p2", name: "cohub", kind: "openai-codex" }] },
+    { platform, providers: [{ id: "p1", name: "codex", kind: "openai-codex", models: ["gpt-6-sol"] }, { id: "p2", name: "cohub", kind: "openai-codex" }] },
   );
   assert.deepEqual(merged.providers.cohub?.models, [{ id: "m", credential: "platform" }]);
   assert.equal(merged.providers.codex?.apiKey, undefined);
-  assert.ok(merged.providers.codex?.models?.every((item) => item.credential === "user" && item.cost?.input === 0));
+  assert.deepEqual(merged.providers.codex?.models?.map((item) => [item.id, item.credential, item.cost?.input]), [["gpt-6-sol", "user", 0]]);
+  assert.ok(createByokAuthSource(merged, createByokVault(db, box))?.oauth("codex"));
+});
+
+test("a byok reference written into a models.json is not trusted", () => {
+  const forged = JSON.parse(JSON.stringify(withByokProviders({ providers: {} }, { platform: null, providers: [{ id: "p1", name: "codex", kind: "openai-codex" }] })));
+  assert.ok(forged.providers.codex.byok.id);
+  assert.equal(createByokAuthSource(forged, createByokVault(db, box)), undefined);
 });
 
 test("a usage-limit response from the provider starts the cooldown", async (t) => {
-  await connect({ userId: "u-ivy", name: "codex", kind: "openai-codex", credential: credential(jwt({ "https://api.openai.com/auth": { chatgpt_account_id: "acct" } }), hour()), models: null });
+  await connect({ userId: "u-ivy", name: "codex", kind: "openai-codex", credential: credential(jwt({ "https://api.openai.com/auth": { chatgpt_account_id: "acct" } }), hour()), models: ["gpt-6-sol"] });
   const resetsAt = Math.floor(Date.now() / 1000) + 30 * 60;
   const calls = stubFetch(t, () => Response.json({ error: { type: "usage_limit_reached", plan_type: "pro", resets_at: resetsAt } }, { status: 429 }));
   const vault = createByokVault(db, box);
@@ -427,7 +444,7 @@ const upstreamModel = (slug: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-test("models are pi's catalog entries for what the account lists on its plan, in its order", async (t) => {
+test("models are pi's catalog entries for what the account lists on its plan, in its order, and none until discovered", async (t) => {
   const calls = stubFetch(t, () => Response.json({
     models: [
       upstreamModel("gpt-6-sol", { priority: 8 }),
@@ -459,8 +476,8 @@ test("models are pi's catalog entries for what the account lists on its plan, in
 
   assert.equal(await saveByokModels(db, ref.id, models), false);
   assert.equal(await saveByokModels(db, ref.id, models.slice(1)), true);
-  const beforeDiscovery = withByokProviders({ providers: {} }, { platform: null, providers: [{ ...ref, models: null }] }).providers["u-models/codex"]?.models;
-  assert.equal(beforeDiscovery?.length, openaiCodexProvider().getModels().length);
+  const undiscovered = await connect({ userId: "u-models", name: "codex", kind: "openai-codex", credential: account, models: null });
+  assert.deepEqual(undiscovered.models, []);
 });
 
 test("a sign-in link completes with the address it redirected to", async (t) => {

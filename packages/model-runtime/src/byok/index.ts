@@ -125,14 +125,11 @@ function catalogModelDef(model: Model<Api>): ModelDef {
 /**
  * The provider's models: pi's catalog entries for the models the account
  * offers, in the account's order. Models pi doesn't know yet are left out
- * until pi-ai adds them. Before the first discovery, pi's whole catalog.
+ * until pi-ai adds them. None before the first discovery, which the worker retries.
  */
 function byokModelDefs(kind: ByokProviderKind, discovered: readonly string[] | null | undefined): ModelDef[] {
   const catalog = KINDS[kind].catalog();
-  const models = discovered
-    ? discovered.flatMap((id) => catalog.find((model) => model.id === id) ?? [])
-    : catalog;
-  return models.map(catalogModelDef);
+  return (discovered ?? []).flatMap((id) => catalog.find((model) => model.id === id) ?? []).map(catalogModelDef);
 }
 
 export function byokModels(kind: ByokProviderKind, discovered: readonly string[] | null | undefined): ByokModel[] {
@@ -153,9 +150,15 @@ export type ByokRuntimeProvider = {
   models?: string[] | null;
 };
 
+/**
+ * Refs made by `withByokProviders` from server rows. A `byok` field that arrives
+ * any other way, such as from a user's or a mod's models.json, is not one.
+ */
+const trustedRefs = new WeakSet<object>();
+
 export function getByokProviderRef(config: ProviderConfig | undefined): ByokRuntimeProvider | undefined {
-  const ref = config?.byok as ByokRuntimeProvider | undefined;
-  return ref && typeof ref.id === "string" ? ref : undefined;
+  const ref = config?.byok;
+  return ref && typeof ref === "object" && trustedRefs.has(ref) ? ref as ByokRuntimeProvider : undefined;
 }
 
 function byokProviderConfig(ref: ByokRuntimeProvider): ProviderConfig {
@@ -167,6 +170,7 @@ function byokProviderConfig(ref: ByokRuntimeProvider): ProviderConfig {
     credential: "user",
   }));
   const { models: _models, ...marker } = ref;
+  trustedRefs.add(marker);
   return { baseUrl: kind.baseUrl, headers: { ...kind.headers }, models, byok: marker };
 }
 
@@ -254,15 +258,13 @@ export function createByokCredentialStore(vault: ByokVault, providers: ReadonlyM
   };
 }
 
-const USAGE_LIMIT = /usage limit/i;
-const USAGE_LIMIT_RESET_MINUTES = /~\s*(\d+)\s*min/i;
-const DEFAULT_COOLDOWN_MS = 10 * 60 * 1000;
+/** pi's text for a 429 whose body carried `resets_at`, which plain rate limiting doesn't. */
+const USAGE_LIMIT_RESET = /usage limit\b.*\bTry again in ~\s*(\d+)\s*min/is;
 
 /** When a provider error reports a reached subscription usage limit, the time it resets. */
 export function usageLimitResetAt(errorMessage: string | undefined, now = Date.now()): Date | null {
-  if (!errorMessage || !USAGE_LIMIT.test(errorMessage)) return null;
-  const minutes = Number(errorMessage.match(USAGE_LIMIT_RESET_MINUTES)?.[1]);
-  return new Date(now + (Number.isFinite(minutes) && minutes > 0 ? (minutes + 1) * 60_000 : DEFAULT_COOLDOWN_MS));
+  const minutes = Number(errorMessage?.match(USAGE_LIMIT_RESET)?.[1]);
+  return Number.isFinite(minutes) && errorMessage ? new Date(now + (minutes + 1) * 60_000) : null;
 }
 
 /** Auth for the BYOK providers in a merged catalog, or undefined when it has none. */
@@ -297,12 +299,18 @@ export async function refreshByokProvider(
   minValidityMs: number,
 ): Promise<boolean> {
   const oauth = byokOAuth(provider.kind);
-  const store = createByokCredentialStore(vault, new Map([[provider.name, provider]]));
   let refreshed = false;
-  await store.modify(provider.name, async (current) => {
-    if (current?.type !== "oauth" || current.expires - Date.now() > minValidityMs) return undefined;
+  let failure: unknown;
+  await vault.modify(provider, async (current) => {
+    if (current.expires - Date.now() > minValidityMs) return undefined;
+    const next = await oauth.refresh(current, AbortSignal.timeout(30_000)).catch((error: unknown) => {
+      failure = error;
+      throw error;
+    });
     refreshed = true;
-    return oauth.refresh(current, AbortSignal.timeout(30_000));
+    return next;
   });
+  // The vault serves a still-valid token after an unknown outcome; the refresh itself still failed.
+  if (failure) throw failure;
   return refreshed;
 }

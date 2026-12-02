@@ -3161,6 +3161,7 @@
 	"byok_login_copy": "复制验证码",
 	"byok_login_copied": "已复制",
 	"byok_login_waiting": "等待授权…",
+	"byok_cancel_failed": "未能取消登录，请重试。",
 	"byok_login_failed": "登录失败",
 	"byok_login_use_link": "改用登录链接",
 	"byok_login_use_code": "改用验证码",

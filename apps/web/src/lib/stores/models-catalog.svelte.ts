@@ -11,8 +11,10 @@ class ModelsCatalogStore {
 	error = $state<string | null>(null);
 	private loadPromise: Promise<ModelCatalogItem[]> | null = null;
 	private loadedAt = 0;
+	private watching = false;
 
 	async load(options: { force?: boolean } = {}) {
+		this.watch();
 		if (this.items && !options.force) {
 			// A stale catalog answers at once and refreshes silently.
 			if (!this.loadPromise && Date.now() - this.loadedAt >= STALE_MS)
@@ -21,6 +23,20 @@ class ModelsCatalogStore {
 		}
 		if (this.loadPromise && !options.force) return this.loadPromise;
 		return this.fetch();
+	}
+
+	/** BYOK providers joining or leaving the user's catalog refresh a loaded catalog. */
+	private watch() {
+		if (this.watching) return;
+		this.watching = true;
+		sdk.onUserEvent((event) => {
+			if (
+				event.type === "byok.providers.changed" &&
+				this.items &&
+				!this.loadPromise
+			)
+				void this.fetch().catch(() => undefined);
+		});
 	}
 
 	private fetch() {

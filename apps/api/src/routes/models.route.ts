@@ -116,16 +116,19 @@ async function fetchModelsCatalog(userId: string, spaceId?: string | null): Prom
   });
   if (!platformModels) throw new Error("Models catalog file not found");
 
-  const byokPromise = listByokRuntimeProviders(db, userId);
-  const userModels = await loadCachedModels({
-    redisKey: getUserModelsRedisKey(userId),
-    modelsPath: getUserModelsPath(userId),
-    allowMissing: true,
-  });
+  const [userModels, byok, mods] = await Promise.all([
+    loadCachedModels({
+      redisKey: getUserModelsRedisKey(userId),
+      modelsPath: getUserModelsPath(userId),
+      allowMissing: true,
+    }),
+    listByokRuntimeProviders(db, userId),
+    modsPromise,
+  ]);
 
   const resolved = withByokProviders(
-    resolveModelsConfigContext({ platform: platformModels, mods: await modsPromise, user: userModels }),
-    { platform: platformModels, providers: await byokPromise },
+    resolveModelsConfigContext({ platform: platformModels, mods, user: userModels }),
+    { platform: platformModels, providers: byok },
   );
   return flattenModelsCatalog(resolved).map((entry) => entry.model.contextWindow === undefined
     ? { ...entry, model: { ...entry.model, contextWindow: DEFAULT_CONTEXT_WINDOW, contextWindowSource: "default" } }
