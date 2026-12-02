@@ -27,8 +27,8 @@ overrides:
   "workbox-build@7.4.1>glob": ^14.0.6
 
 catalog:
-  "@earendil-works/pi-agent-core": 1.5.2
-  "@earendil-works/pi-ai": 1.5.2
+  "@earendil-works/pi-agent-core": 1.7.0
+  "@earendil-works/pi-ai": 1.7.0
   "@biomejs/biome": 2.6.8
   "@sveltejs/vite-plugin-svelte": 7.3.1
   "@tailwindcss/vite": 4.3.5
