@@ -255,6 +255,7 @@
           "type": "function_call",
           "call_id": "call_1",
           "name": "echo",
+          "status": "completed",
           "arguments": "{\"text\":\"x\"}"
         },
         {
