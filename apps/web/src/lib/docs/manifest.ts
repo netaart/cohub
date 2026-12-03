@@ -83,6 +83,12 @@ const NAV_ITEMS: DocsNavItem[] = [
 		file: "create/boards.md",
 	},
 	{
+		slug: "create/media-and-models",
+		title: "Models & Generation",
+		section: "create",
+		file: "create/media-and-models.md",
+	},
+	{
 		slug: "account/byok",
 		title: "BYOK",
 		section: "account",
@@ -144,6 +150,7 @@ const NAV_TITLES: Record<DocsLocale, Record<string, string>> = {
 		"workspace/displays": "屏幕与显示",
 		"create/apps": "Apps",
 		"create/boards": "画板",
+		"create/media-and-models": "模型与多模态生成",
 		"account/byok": "BYOK",
 		"developers/apps": "App 开发",
 		"developers/cli": "CLI",
