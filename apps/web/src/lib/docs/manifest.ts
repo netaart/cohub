@@ -149,6 +149,12 @@ const NAV_ITEMS: DocsNavItem[] = [
 		file: "account/inbox-and-notifications.md",
 	},
 	{
+		slug: "account/profile-labels-and-referrals",
+		title: "Profile, Labels & Referrals",
+		section: "account",
+		file: "account/profile-labels-and-referrals.md",
+	},
+	{
 		slug: "developers/apps",
 		title: "App development",
 		section: "developers",
@@ -215,6 +221,7 @@ const NAV_TITLES: Record<DocsLocale, Record<string, string>> = {
 		"account/byok": "BYOK",
 		"account/billing-and-wallet": "计费、Space 钱包与商业化",
 		"account/inbox-and-notifications": "收件箱与通知",
+		"account/profile-labels-and-referrals": "个人资料、标签与推荐",
 		"developers/apps": "App 开发",
 		"developers/cli": "CLI",
 		"developers/sdk": "SDK",
