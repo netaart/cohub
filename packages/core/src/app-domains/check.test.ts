@@ -14,7 +14,9 @@ const APP_B = "22222222-2222-4222-8222-222222222222";
 const SPACE = "33333333-3333-4333-8333-333333333333";
 const VERSION = "44444444-4444-4444-8444-444444444444";
 
-async function setup() {
+let seeded: Promise<File | Blob> | undefined;
+
+async function seed() {
   const engine = new PGlite();
   await engine.exec("CREATE SCHEMA v2;");
   await engine.exec(readFileSync(MIGRATION, "utf8").replaceAll("--> statement-breakpoint", ""));
@@ -24,6 +26,14 @@ async function setup() {
     INSERT INTO v2.app_versions VALUES ('${VERSION}', 'web');
     INSERT INTO v2.apps VALUES ('${APP_A}', 'published', 'public', '${VERSION}'), ('${APP_B}', 'published', 'public', '${VERSION}');
   `);
+  const dump = await engine.dumpDataDir("none");
+  await engine.close();
+  return dump;
+}
+
+async function setup() {
+  seeded ??= seed();
+  const engine = await PGlite.create({ loadDataDir: await seeded });
   const txt: string[] = [];
   const hostnames = new Map<string, CustomHostname>();
   const calls: string[] = [];

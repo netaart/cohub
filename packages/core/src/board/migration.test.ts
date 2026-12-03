@@ -16,14 +16,23 @@ const journalOf = () => JSON.parse(readFileSync(join(migrations, "meta/_journal.
 
 const readItems = async (client: PGlite) => (await client.query<{ id: string; data: unknown }>(`SELECT "id", jsonb_build_object('board', jsonb_build_object(), 'items', jsonb_build_object("id", "data"), 'animations', jsonb_build_object()) AS data FROM "v2"."board_items"`)).rows;
 
-async function fixture() {
+let preBoardV3: Promise<File | Blob> | undefined;
+
+async function replayUpToBoardV3() {
 	const client = new PGlite({ extensions: { pg_trgm } });
 	const journal = journalOf();
 	const upTo = journal.entries.findIndex((entry) => entry.tag === "0067_board_v3");
 	for (const entry of journal.entries.slice(0, upTo)) {
 		await client.exec(readFileSync(join(migrations, `${entry.tag}.sql`), "utf8").replaceAll("--> statement-breakpoint", ""));
 	}
-	return client;
+	const dump = await client.dumpDataDir("none");
+	await client.close();
+	return dump;
+}
+
+async function fixture() {
+	preBoardV3 ??= replayUpToBoardV3();
+	return PGlite.create({ loadDataDir: await preBoardV3, extensions: { pg_trgm } });
 }
 
 async function applyBoard(client: PGlite, nodes: Array<Record<string, unknown>>, clips: Array<Record<string, unknown>> = []) {
