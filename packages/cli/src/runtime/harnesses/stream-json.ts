@@ -9,6 +9,7 @@ import type { Executor } from "../native/execution.js";
 import type { TranscriptState } from "../native/ingest.js";
 import { array, closeHost, epochSecondsIso, harnessCommand, identifiable, inlineImage, missing, probe, runningTool, text, toolTiming, turnEnvironment } from "./process.js";
 import { bestEffort, endpointHost, type ConfiguredEndpoints } from "./endpoints.js";
+import { signsNarration } from "./narration.js";
 import type { HarnessModel, HarnessRun, HarnessTurn } from "./types.js";
 
 const REDACTED_THINKING = "[Reasoning redacted]";
@@ -91,6 +92,7 @@ export function streamContent(value: unknown): ContentBlock[] {
   return array(value).flatMap((entry): ContentBlock[] => {
     const block = record(entry);
     if (block.type === "text") return [{ type: "text", text: text(block.text) }];
+    if (block.type === "thinking" && text(block.thinking).trim() && signsNarration(text(block.signature))) return [{ type: "text", text: text(block.thinking) }];
     if (block.type === "thinking") return [{ type: "thinking", thinking: text(block.thinking), ...(text(block.signature) ? { signature: text(block.signature) } : {}) }];
     if (block.type === "redacted_thinking") return text(block.data) ? [{ type: "thinking", thinking: REDACTED_THINKING, signature: text(block.data), redacted: true }] : [];
     if (block.type === "tool_use") return identifiable(block.id) && identifiable(block.name) ? [{ type: "tool_use", id: block.id, name: block.name, input: record(block.input) }] : [];
@@ -243,6 +245,7 @@ export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => voi
       const failed = event.is_error === true || event.subtype !== "success";
       const usageLimit = failed ? rejected ?? (event.api_error_status === 429 ? { resetAt: null } : null) : null;
       const reply = last();
+      if (!failed && text(event.result).trim() && !reply.content.some((block) => block.type === "text" && block.text.trim())) reply.content.push({ type: "text", text: text(event.result) });
       if (reply.usage) reply.usage.contextTokens = (reply.usage.input ?? 0) + (reply.usage.cacheRead ?? 0) + (reply.usage.cacheWrite ?? 0);
       const cost = typeof event.total_cost_usd === "number" ? event.total_cost_usd - spent : 0;
       if (cost > 0) reply.usage = { ...reply.usage, cost: { total: cost } };

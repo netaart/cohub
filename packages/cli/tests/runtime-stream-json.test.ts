@@ -13,7 +13,7 @@ import { NativeRuntime } from "../src/runtime/native/daemon.js";
 import { executeTurn } from "../src/runtime/native/execution.js";
 import { discoverHarnesses, refreshHarnesses } from "../src/runtime/harnesses/index.js";
 import { claudeProjectName } from "../src/runtime/harnesses/claude.js";
-import { streamJsonTranslator } from "../src/runtime/harnesses/stream-json.js";
+import { streamContent, streamJsonTranslator } from "../src/runtime/harnesses/stream-json.js";
 import { workbuddyProjectName } from "../src/runtime/harnesses/workbuddy.js";
 import { runtimeProjectionSource } from "./fixtures/runtime-projection-source.js";
 import { archiveStorageFixture } from "./fixtures/runtime-archive-storage.js";
@@ -219,6 +219,21 @@ test("Claude Code attributes token counts to calls and charges the turn once", a
     { input: 2, cacheRead: 30339, cacheWrite: 2129, output: 293, totalTokens: 32763 },
     { input: 2, cacheRead: 32468, cacheWrite: 519, output: 133, totalTokens: 33122, contextTokens: 32989, cost: { total: 0.1041776 } },
   ]);
+});
+
+const signature = (kind: string) => {
+  const field = (number: number, bytes: number[]) => [(number << 3) | 2, bytes.length, ...bytes];
+  const block = [0x08, 0x14, 0x18, 0x02, ...field(8, [...Buffer.from(kind)])];
+  return Buffer.from([0x08, 0x04, ...field(2, [...field(1, block), 0x12, 0x01, 0x00]), 0x1a, 0x02, 0x01, 0x02]).toString("base64");
+};
+
+test("Claude narration reads as text; other thinking stays reasoning", () => {
+  const narration = signature("narration");
+  assert.deepEqual(streamContent([
+    { type: "thinking", thinking: "Tests are still running.", signature: narration },
+    { type: "thinking", thinking: "Let me check.", signature: signature("thinking") },
+    { type: "thinking", thinking: "Legacy", signature: "not base64!" },
+  ]).map((block) => block.type), ["text", "thinking", "thinking"]);
 });
 
 test("project directories match the names Claude Code and CodeBuddy give long paths", () => {

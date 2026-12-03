@@ -71,7 +71,7 @@ async function persistMessageNode(input: PersistMessageInput & { message: Persis
   const isAborted = input.message.stopReason === "aborted";
   const hasError = Boolean(input.message.errorMessage) || input.message.stopReason === "error";
   const isUnsuccessful = hasError || isAborted;
-  if (messageRole === "assistant" && content.length === 0 && !text?.trim() && !isUnsuccessful) throw new Error("Refusing to persist empty assistant message");
+  if (messageRole === "assistant" && content.length === 0 && !text?.trim() && !isUnsuccessful && !finalizeLocal) throw new Error("Refusing to persist empty assistant message");
 
   const requestedMessageKind = input.message.meta?.messageKind;
   // Explicit intermediate/final kinds win over inference so local streamed commits stay intermediate.
@@ -245,7 +245,8 @@ export async function persistAssistantMessage(input: { spaceId: string; spaceSes
   const stopReason = typeof assistant.stopReason === "string" ? assistant.stopReason : null;
   const errorMessage = typeof assistant.errorMessage === "string" ? assistant.errorMessage : null;
   const hasAssistantError = stopReason === "error" || stopReason === "aborted" || Boolean(errorMessage);
-  const isEmptySuccessfulAssistant = normalized.content.length === 0 && !hasAssistantError;
+  const local = normalizeRecord(assistant.meta)?.runtime === "local";
+  const isEmptySuccessfulAssistant = normalized.content.length === 0 && !hasAssistantError && !local;
   const effectiveStopReason = isEmptySuccessfulAssistant ? "error" : stopReason;
   const effectiveErrorMessage = isEmptySuccessfulAssistant ? EMPTY_ASSISTANT_MESSAGE_ERROR : errorMessage;
   const timing = completeMessageTiming({ startedAt: input.startedAt, completedAt: input.completedAt });
@@ -272,7 +273,6 @@ export async function persistAssistantMessage(input: { spaceId: string; spaceSes
     usage: normalizeUsage(assistant.usage as PersistMessageInput["message"]["usage"]),
     ...timing,
   };
-  const local = message.meta?.runtime === "local";
   const localFinal = local && (message.meta?.messageKind === "assistant_final" || message.meta?.messageKind === "assistant_error");
   if (local && input.idempotencyKey) {
     const [existing] = await db.select().from(sessionMessages).where(and(eq(sessionMessages.sessionId, input.spaceSessionId), eq(sessionMessages.idempotencyKey, input.idempotencyKey))).limit(1);
