@@ -113,6 +113,12 @@ const NAV_ITEMS: DocsNavItem[] = [
 		file: "collaborate/rooms.md",
 	},
 	{
+		slug: "extend/mods-skills-and-prompts",
+		title: "Mods, Skills & Prompts",
+		section: "extend",
+		file: "extend/mods-skills-and-prompts.md",
+	},
+	{
 		slug: "account/byok",
 		title: "BYOK",
 		section: "account",
@@ -179,6 +185,7 @@ const NAV_TITLES: Record<DocsLocale, Record<string, string>> = {
 		"collaborate/members-and-access": "成员、邀请与权限",
 		"collaborate/channels": "外部消息渠道",
 		"collaborate/rooms": "实时房间与音视频",
+		"extend/mods-skills-and-prompts": "Mods、Skills 与提示模板",
 		"account/byok": "BYOK",
 		"developers/apps": "App 开发",
 		"developers/cli": "CLI",
