@@ -1,0 +1,34 @@
+name: Set up workspace
+description: Install Node.js, pnpm and dependencies, and write the dev web environment.
+
+runs:
+  using: composite
+  steps:
+    - name: Setup pnpm and Node.js
+      uses: pnpm/setup@v3
+      with:
+        cache: true
+        install: false
+
+    - name: Install dependencies
+      shell: bash
+      run: pnpm install --frozen-lockfile
+
+    # apps/web/src/env.ts requires its non-optional variables at build and
+    # typecheck time. Same dev values as web-deploy-cloudflare.yml.
+    - name: Setup web environment
+      shell: bash
+      working-directory: apps/web
+      run: |
+        cat > .env <<ENV
+        PUBLIC_COHUB_ENV=dev
+        PUBLIC_APP_STANDALONE_HOST_TEMPLATE=
+        PUBLIC_API_ORIGIN=https://api-dev.cohub.live
+        PUBLIC_GATEWAY_ORIGIN=https://gateway-dev.cohub.live
+        PUBLIC_PREVIEW_ORIGIN=https://preview-dev.cohub.live
+        PUBLIC_FILES_ORIGIN=https://public.cohub.live
+        PUBLIC_LOGTO_ENDPOINT=https://dev-auth.neta.art/
+        PUBLIC_LOGTO_APP_ID=vpikk7sl9zwvefiptowtn
+        PUBLIC_LOGTO_API_RESOURCE=https://api.talesofai
+        PUBLIC_MARKETPLACE_APP_ID=899432b9-7976-4bd1-a7b9-b9b83ea11f32
+        ENV
