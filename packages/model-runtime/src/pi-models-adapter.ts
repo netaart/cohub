@@ -2,10 +2,14 @@ import {
   createModels,
   createProvider,
   type Api,
+  type AssistantMessageEventStream,
+  type CredentialStore,
   type Model,
   type Models,
+  type OAuthAuth,
   type ProviderStreams,
   type SimpleStreamOptions,
+  type StreamOptions,
 } from "@earendil-works/pi-ai";
 import { anthropicMessagesApi } from "@earendil-works/pi-ai/api/anthropic-messages.lazy";
 import { azureOpenAIResponsesApi } from "@earendil-works/pi-ai/api/azure-openai-responses.lazy";
@@ -17,6 +21,7 @@ import { openAICodexResponsesApi } from "@earendil-works/pi-ai/api/openai-codex-
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.lazy";
 import { piMessagesApi } from "@earendil-works/pi-ai/api/pi-messages.lazy";
+import { usageLimitResetAt } from "./byok/index.js";
 import { withImageInputs, type ImageInputOptions } from "./image-content.js";
 import { withoutMessageThreads } from "./message-threads.js";
 import { withRequestProfiles } from "./request-profile/index.js";
@@ -26,7 +31,45 @@ export type PiModelAuthSource = {
   getAvailable(): Array<Model<Api>>;
   getApiKey(provider: string): string | undefined;
   getHeaders(provider: string, modelId?: string): Record<string, string> | undefined;
+  /** BYOK providers sign in with OAuth; their credentials live in `credentials`. */
+  byok?: ByokAuthSource;
 };
+
+export type ByokAuthSource = {
+  credentials: CredentialStore;
+  oauth(provider: string): OAuthAuth | undefined;
+  /** Record that the provider's subscription is out of usage until `until`. */
+  reportUsageLimit(provider: string, until: Date): void;
+  /** Record that the provider answered HTTP 401 to `accessToken`. */
+  reportUnauthorized(provider: string, accessToken: string): void;
+};
+
+/** Watch a BYOK provider's responses for a reached usage limit or a rejected access token. */
+function withByokReports(streams: ProviderStreams, provider: string, byok: ByokAuthSource): ProviderStreams {
+  const watch = <T extends AssistantMessageEventStream>(stream: T): T => {
+    void stream.result().then((message) => {
+      const until = message.stopReason === "error" ? usageLimitResetAt(message.errorMessage) : null;
+      if (until) byok.reportUsageLimit(provider, until);
+    }, () => undefined);
+    return stream;
+  };
+  const observe = <O extends { apiKey?: string; onResponse?: StreamOptions["onResponse"] }>(options: O | undefined): O | undefined => {
+    const accessToken = options?.apiKey;
+    if (!accessToken) return options;
+    return {
+      ...options,
+      onResponse: (response, model) => {
+        if (response.status === 401) byok.reportUnauthorized(provider, accessToken);
+        return options.onResponse?.(response, model);
+      },
+    } as O;
+  };
+  return {
+    ...streams,
+    stream: (model, context, options) => watch(streams.stream(model, context, observe(options))),
+    streamSimple: (model, context, options) => watch(streams.streamSimple(model, context, observe(options))),
+  };
+}
 
 const PI_API_STREAMS = {
   "anthropic-messages": withoutMessageThreads(anthropicMessagesApi()),
@@ -86,7 +129,7 @@ function buildModelsFromRegistry(
   available: readonly Model<Api>[],
   focusModel?: Model<Api>,
 ): Models {
-  const models = createModels();
+  const models = createModels(registry.byok ? { credentials: registry.byok.credentials } : undefined);
   const byProvider = new Map<string, Model<Api>[]>();
 
   for (const model of available) {
@@ -113,12 +156,19 @@ function buildModelsFromRegistry(
     }
     if (Object.keys(apiMap).length === 0) continue;
 
+    const byok = registry.byok;
+    const oauth = byok?.oauth(providerId);
+    if (byok && oauth) {
+      for (const [api, streams] of Object.entries(apiMap) as Array<[Api, ProviderStreams]>) {
+        apiMap[api] = withByokReports(streams, providerId, byok);
+      }
+    }
     models.setProvider(
       createProvider({
         id: providerId,
         name: providerId,
         models: catalog as readonly Model<Api>[],
-        auth: {
+        auth: oauth ? { oauth } : {
           apiKey: {
             name: `${providerId} API key`,
             // Live provider-scoped lookup; Pi merges the selected model's headers later.

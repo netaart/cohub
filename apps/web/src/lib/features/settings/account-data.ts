@@ -46,3 +46,7 @@ export const channels = new AccountResource("channels", () =>
 export const rules = new AccountResource("home-rules", () =>
 	sdk.user.getRules(),
 );
+
+export const byok = new AccountResource("byok-providers", () =>
+	sdk.byok.list(),
+);

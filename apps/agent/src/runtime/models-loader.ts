@@ -10,7 +10,9 @@ import {
   type CachedModelsConfig,
   type ModelsConfig,
 } from "@cohub/infra/config-runtime/models";
+import { listByokRuntimeProviders } from "@cohub/core/byok";
 import { loadSpaceModModelLayers } from "@cohub/core/space-mods";
+import { withByokProviders } from "@cohub/model-runtime/byok";
 import { db } from "../db.js";
 import { logger } from "../logger.js";
 import { redis } from "../redis.js";
@@ -71,13 +73,18 @@ export async function loadRuntimeModelsConfigs(
   });
 
   const trimmedUserId = userId?.trim();
-  const user = trimmedUserId
-    ? await loadCachedModels({
-        redisKey: getUserModelsRedisKey(trimmedUserId),
-        modelsPath: getAgentUserModelsPath(trimmedUserId),
-        allowMissing: true,
-      })
-    : null;
+  const [user, byok, mods] = await Promise.all([
+    trimmedUserId
+      ? loadCachedModels({
+          redisKey: getUserModelsRedisKey(trimmedUserId),
+          modelsPath: getAgentUserModelsPath(trimmedUserId),
+          allowMissing: true,
+        })
+      : null,
+    trimmedUserId ? listByokRuntimeProviders(db, trimmedUserId) : [],
+    modsPromise,
+  ]);
 
-  return [resolveRuntimeModelsConfig({ platform, mods: await modsPromise, user })];
+  const resolved = resolveRuntimeModelsConfig({ platform, mods, user });
+  return [withByokProviders(resolved, { platform, providers: byok })];
 }

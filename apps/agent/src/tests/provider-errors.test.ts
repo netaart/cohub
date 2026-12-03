@@ -46,3 +46,15 @@ test("keeps terminal errors terminal when they mention upstream failures", () =>
     }
   }
 });
+
+test("BYOK states a retry can't fix stop retries without changing other providers' usage-limit errors", () => {
+  for (const errorMessage of [
+    'BYOK provider "alice/codex" reached its usage limit; try again in ~42 min',
+    'BYOK provider "alice/codex" is no longer shared with you',
+    'BYOK provider "alice/codex" needs its owner to sign in again',
+    "You have hit your ChatGPT usage limit (pro plan). Try again in ~42 min.",
+  ]) {
+    assert.equal(isRetryableProviderError(assistantError(errorMessage)), false, errorMessage);
+  }
+  assert.equal(isRetryableProviderError(assistantError("503 upstream usage limit reached, please retry")), true);
+});

@@ -20,6 +20,8 @@ The name `cohub` is reserved for platform connections. Users may adjust paramete
 
 Raw file/cache values stay unresolved. Runtime resolution returns an in-memory copy and does not mutate or republish the cached config. Existing raw Redis cache entries are checked on use, so no cache schema change or flush is required for this fix.
 
+Users can also connect a subscription as a [BYOK provider](byok.md). Its OAuth credential is stored encrypted in the database rather than in `models.json`, and its models count as `user` credentials.
+
 ## Billing and usage
 
 Every resolved model carries a runtime-only `credential`: `platform` when it calls through platform configuration (the platform catalog, a parameter-only override, a platform task model), `user` for a user-owned provider. Local Harness Turns are always `user`. Only `platform` calls spend Cohub credits; `user` calls are neither charged nor gated on the Cohub balance, whether a chat Turn, scheduled prompt, compaction, image-to-text call or raw completion. A prompt without a model keeps the Session's current one (its latest Cohub agent Turn's, skipping compaction), so the gate checks that model, or the default when the user can no longer run it. Generation and decision calls always run on platform credentials.

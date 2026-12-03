@@ -7,6 +7,8 @@ import {
 } from "@cohub/infra/config-runtime/models";
 import type { UsageCredential } from "@cohub/protocol/runtime";
 import type { Api, Model } from "@earendil-works/pi-ai";
+import { createByokAuthSource, type ByokVault } from "@cohub/model-runtime/byok";
+import type { ByokAuthSource } from "@cohub/model-runtime/pi-models-adapter";
 
 export type RuntimeLlmModel = Model<Api> & {
   defaultThinkingLevel?: ModelDef["defaultThinkingLevel"];
@@ -33,9 +35,11 @@ function normalizeModelCost(cost: ModelDef["cost"] | undefined): Model<Api>["cos
 export class CompletionModelRegistry {
   private models: RuntimeLlmModel[] = [];
   private providerApiKeys = new Map<string, string>();
+  readonly byok: ByokAuthSource | undefined;
 
-  constructor(configs: Array<ModelsConfig | null | undefined>) {
+  constructor(configs: Array<ModelsConfig | null | undefined>, byokVault?: ByokVault) {
     const merged = mergeModelsConfigs(...configs.filter((item): item is ModelsConfig => Boolean(item)));
+    this.byok = createByokAuthSource(merged, byokVault);
     const mergedModels = new Map<string, RuntimeLlmModel>();
 
     for (const [provider, providerConfig] of Object.entries(merged.providers ?? {})) {

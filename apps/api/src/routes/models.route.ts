@@ -16,7 +16,9 @@ import {
   type ModelCatalogEntry,
   type ModelsConfig,
 } from "@cohub/infra/config-runtime/models";
+import { listByokRuntimeProviders } from "@cohub/core/byok";
 import { loadSpaceModModelLayers } from "@cohub/core/space-mods";
+import { withByokProviders } from "@cohub/model-runtime/byok";
 import { COHUB_BILLING_USAGE_TYPES, resolveGenerationUsageType } from "@cohub/billing";
 import type { ModelOffer } from "@cohub/protocol";
 import { toPublicGenerationDeclaration } from "@cohub/infra/config-runtime/generation-declarations";
@@ -114,13 +116,20 @@ async function fetchModelsCatalog(userId: string, spaceId?: string | null): Prom
   });
   if (!platformModels) throw new Error("Models catalog file not found");
 
-  const userModels = await loadCachedModels({
-    redisKey: getUserModelsRedisKey(userId),
-    modelsPath: getUserModelsPath(userId),
-    allowMissing: true,
-  });
+  const [userModels, byok, mods] = await Promise.all([
+    loadCachedModels({
+      redisKey: getUserModelsRedisKey(userId),
+      modelsPath: getUserModelsPath(userId),
+      allowMissing: true,
+    }),
+    listByokRuntimeProviders(db, userId),
+    modsPromise,
+  ]);
 
-  const resolved = resolveModelsConfigContext({ platform: platformModels, mods: await modsPromise, user: userModels });
+  const resolved = withByokProviders(
+    resolveModelsConfigContext({ platform: platformModels, mods, user: userModels }),
+    { platform: platformModels, providers: byok },
+  );
   return flattenModelsCatalog(resolved).map((entry) => entry.model.contextWindow === undefined
     ? { ...entry, model: { ...entry.model, contextWindow: DEFAULT_CONTEXT_WINDOW, contextWindowSource: "default" } }
     : entry);

@@ -11,8 +11,11 @@ import {
   resolveRuntimeModelsConfig,
   type ModelsConfig,
 } from "@cohub/infra/config-runtime/models";
+import { listByokRuntimeProviders } from "@cohub/core/byok";
+import { withByokProviders } from "@cohub/model-runtime/byok";
 import type { UsageCredential } from "@cohub/protocol/runtime";
 import { config } from "./config.js";
+import { db } from "./db.js";
 import { redisCommandClient } from "./redis.js";
 
 type ModelsCacheClient = Pick<typeof redisCommandClient, "get" | "set">;
@@ -50,7 +53,7 @@ export async function loadConfig(
 }
 
 export async function resolvePromptModelCredential(input: { userId: string; provider: string; model: string }): Promise<UsageCredential | null> {
-  const [platform, user] = await Promise.all([
+  const [platform, user, byok] = await Promise.all([
     loadConfig(
       PLATFORM_MODELS_REDIS_KEY,
       join(config.platformConfigRoot, "platform", ".cohub", "models.json"),
@@ -61,6 +64,8 @@ export async function resolvePromptModelCredential(input: { userId: string; prov
       join(config.platformConfigRoot, "users", input.userId, ".cohub", "models.json"),
       true,
     ),
+    listByokRuntimeProviders(db, input.userId),
   ]);
-  return findRuntimeModelCredential([resolveRuntimeModelsConfig({ platform, user })], input.provider, input.model);
+  const resolved = withByokProviders(resolveRuntimeModelsConfig({ platform, user }), { platform, providers: byok });
+  return findRuntimeModelCredential([resolved], input.provider, input.model);
 }

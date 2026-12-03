@@ -108,6 +108,10 @@
       "types": "./dist/sandbox-lifecycle/index.d.ts",
       "default": "./dist/sandbox-lifecycle/index.js"
     },
+    "./byok": {
+      "types": "./dist/byok/index.d.ts",
+      "default": "./dist/byok/index.js"
+    },
     "./notifications": {
       "types": "./dist/notifications/index.d.ts",
       "default": "./dist/notifications/index.js"
@@ -162,6 +166,7 @@
     "@cohub/billing": "workspace:*",
     "@cohub/db": "workspace:*",
     "@cohub/infra": "workspace:*",
+    "@cohub/model-runtime": "workspace:*",
     "@cohub/protocol": "workspace:*",
     "@cohub/sandbox-controller": "workspace:*",
     "drizzle-orm": "^0.45.4",

@@ -12,7 +12,11 @@ import {
   type CachedModelsConfig,
   type ModelsConfig,
 } from "@cohub/infra/config-runtime/models";
+import { listByokRuntimeProviders } from "@cohub/core/byok";
+import { withByokProviders } from "@cohub/model-runtime/byok";
 import type { UsageCredential } from "@cohub/protocol/runtime";
+import { byokVault } from "../byok.js";
+import { db } from "../db/index.js";
 import { config } from "../config.js";
 import { redisCommandClient } from "../redis.js";
 import { CompletionModelRegistry, type RuntimeLlmModel } from "./completion-registry.js";
@@ -85,6 +89,15 @@ async function loadCachedModels(input: {
   }
 }
 
+export async function isPlatformProviderName(name: string): Promise<boolean> {
+  const platform = await loadCachedModels({
+    redisKey: PLATFORM_MODELS_REDIS_KEY,
+    modelsPath: PLATFORM_MODELS_PATH,
+    allowMissing: false,
+  });
+  return Object.hasOwn(platform?.providers ?? {}, name);
+}
+
 export async function loadRuntimeModelsConfigs(userId?: string | null): Promise<ModelsConfig[]> {
   const platform = await loadCachedModels({
     redisKey: PLATFORM_MODELS_REDIS_KEY,
@@ -92,14 +105,17 @@ export async function loadRuntimeModelsConfigs(userId?: string | null): Promise<
     allowMissing: false,
   });
   const trimmedUserId = userId?.trim();
-  const user = trimmedUserId
-    ? await loadCachedModels({
-        redisKey: getUserModelsRedisKey(trimmedUserId),
-        modelsPath: getUserModelsPath(trimmedUserId),
-        allowMissing: true,
-      })
-    : null;
-  return [resolveRuntimeModelsConfig({ platform, user })];
+  const [user, byok] = await Promise.all([
+    trimmedUserId
+      ? loadCachedModels({
+          redisKey: getUserModelsRedisKey(trimmedUserId),
+          modelsPath: getUserModelsPath(trimmedUserId),
+          allowMissing: true,
+        })
+      : null,
+    trimmedUserId ? listByokRuntimeProviders(db, trimmedUserId) : [],
+  ]);
+  return [withByokProviders(resolveRuntimeModelsConfig({ platform, user }), { platform, providers: byok })];
 }
 
 export async function resolvePromptModelCredential(input: {
@@ -117,7 +133,7 @@ export async function resolveCompletionModel(input: {
   model?: string | null;
 }) {
   const configs = await loadRuntimeModelsConfigs(input.userId);
-  const registry = new CompletionModelRegistry(configs);
+  const registry = new CompletionModelRegistry(configs, byokVault);
   const provider = input.provider?.trim() || null;
   const modelId = input.model?.trim() || null;
 
@@ -130,7 +146,8 @@ export async function resolveCompletionModel(input: {
   }
 
   if (modelId && !provider) {
-    const matches = registry.getAvailable().filter((item) => item.id === modelId);
+    // BYOK models share IDs with platform ones; they are picked with their provider name.
+    const matches = registry.getAvailable().filter((item) => item.id === modelId && !registry.byok?.oauth(item.provider));
     const only = matches[0];
     if (matches.length === 1 && only) return { registry, model: only, error: null };
     if (matches.length > 1) {

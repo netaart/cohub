@@ -369,12 +369,15 @@ cohub -s <spaceId> boards preset float --targets ship   # 纯 tracks，可自行
 cohub search "release notes"
 cohub models ls
 cohub models ls --model-type multimodal --category video
+cohub byok login openai-codex --name codex
 cohub generate "A calm lake at sunrise" --model <model> --output lake.png
 ```
 
 `search` 可搜索 Space、对话（按标题或对话中发送的消息）和标签条目。`--types chat,space,label` 用于限定结果类型，`--space-id` 可搜索某个 Space 中你有权查看的全部对话；对话行会显示命中的消息。
 
 `models ls` 会展示每个 LLM 的百万 token 成本（如 `$3 /M input · $15 /M output`），并隐藏标记为 `hidden` 的模型。`models ls --model-type multimodal` 按分类（`image`、`video`、`audio`、`3d`、`decision`；`--category` 只看其中一类）列出生成模型，并展示每个模型的单位价格（如 `$0.04 / image`、`$0.10–$0.50 / second`）；`--json` 返回原始 `pricing` 对象（`unit`、`amount` 或 `min`/`max`、可选 `note`）。
+
+`byok login` 用设备码连接你自己的订阅：打开输出的页面并输入验证码后，你的套餐提供的模型会以 `<你的用户名>/<name>` 提供，`--name` 默认 `codex`；需要先设定用户名。如果你的账号用不了设备码，加上 `--link`：打开输出的链接登录，再把浏览器最后停留的地址粘贴回来。用 `-p <你的用户名>/codex -m <model>` 选择。`byok` 列出你的 Provider 和共享给你的 Provider。`byok share <name> <username>` 让对方以同样的名称使用它，`byok show <name>` 查看谁在用、用了多少，`byok unshare` 和 `byok leave` 结束共享，`byok rm <name>` 断开连接。
 
 ## 输出约定
 

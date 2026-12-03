@@ -20,7 +20,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { TaskPayload } from "@cohub/protocol/task";
-import type { NotificationChannelSettings, NotificationKind, PushTransport } from "@cohub/protocol";
+import type { ByokProviderKind, ByokProviderStatus, NotificationChannelSettings, NotificationKind, PushTransport } from "@cohub/protocol";
 import type {
   SessionTurnExecutionKind,
   SessionTurnIntent,
@@ -1564,5 +1564,51 @@ export const pushTargets = v2.table(
     transportTokenUniqueIdx: uniqueIndex("v2_uq_push_targets_transport_token").on(table.transport, table.token),
     userActiveIdx: index("v2_idx_push_targets_user_active").on(table.userId).where(sql`${table.disabledAt} is null`),
     transportCheck: check("v2_chk_push_targets_transport", sql`${table.transport} in ('webpush', 'fcm', 'apns')`),
+  }),
+);
+
+/** A model provider a user connected with their own subscription. `secret` is the sealed OAuth credential. */
+export const byokProviders = v2.table(
+  "byok_providers",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: varchar("user_id", { length: 255 }).notNull(),
+    name: varchar("name", { length: 32 }).notNull(),
+    kind: varchar("kind", { length: 32 }).$type<ByokProviderKind>().notNull(),
+    account: text("account"),
+    plan: varchar("plan", { length: 32 }),
+    secret: text("secret").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    status: varchar("status", { length: 16 }).$type<ByokProviderStatus>().notNull().default("active"),
+    error: text("error"),
+    cooldownUntil: timestamp("cooldown_until", { withTimezone: true }),
+    /** Hash of the refresh token a refresh was sent with; cleared when its outcome is stored. */
+    refreshClaim: varchar("refresh_claim", { length: 64 }),
+    refreshClaimedAt: timestamp("refresh_claimed_at", { withTimezone: true }),
+    /** Models the account offers, as last discovered; null until the first discovery. */
+    models: jsonb("models").$type<string[]>(),
+    modelsSyncedAt: timestamp("models_synced_at", { withTimezone: true }),
+    refreshedAt: timestamp("refreshed_at", { withTimezone: true }).notNull().defaultNow(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    userNameUniqueIdx: uniqueIndex("v2_uq_byok_providers_user_name").on(table.userId, table.name),
+    activeExpiresIdx: index("v2_idx_byok_providers_active_expires").on(table.expiresAt).where(sql`${table.status} = 'active'`),
+    statusCheck: check("v2_chk_byok_providers_status", sql`${table.status} in ('active', 'needs_reauth')`),
+  }),
+);
+
+/** Users a BYOK provider is shared with. They use it as `<owner username>/<name>` without seeing its credential. */
+export const byokProviderGrants = v2.table(
+  "byok_provider_grants",
+  {
+    providerId: uuid("provider_id").notNull(),
+    granteeId: varchar("grantee_id", { length: 255 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    pk: primaryKey({ name: "v2_pk_byok_provider_grants", columns: [table.providerId, table.granteeId] }),
+    granteeIdx: index("v2_idx_byok_provider_grants_grantee").on(table.granteeId),
   }),
 );

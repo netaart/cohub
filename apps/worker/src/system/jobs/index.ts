@@ -1,3 +1,4 @@
+import "./byok-refresh/index.js";
 import "./checkpoint-compact/index.js";
 import "./checkpoint-storage-backfill/index.js";
 import "./fs-cdn-cache/index.js";
