@@ -1,10 +1,10 @@
 ---
 title: 产品地图
 description: 快速定位 Cohub Web 界面的顶层分区、资源库 4 个视图、对话右侧 5 个标签页、Space 设置 5 分区与账户设置 8 个分组。
-seoDescription: Cohub Web 界面完整导航地图：桌面端与移动端顶层分区、资源库 4 个视图（Space/App/定时任务/通知）、对话右侧 5 个标签页、Space 设置 5 分区与钱包/商务入口、账户设置 8 个分组，以及与七大文档分区的对应关系。
+seoDescription: Cohub Web 界面完整导航地图：桌面端与移动端顶层分区、资源库 4 个视图（Space/App/定时任务/通知）、对话右侧 5 个标签页、Space 设置 5 分区与钱包/商务入口、账户设置 8 个分组，以及与产品文档分区的对应关系。
 ---
 
-这页用于快速定位 Cohub Web 端各个导航区域、侧栏标签页和设置分组，并说明七个文档分区分别对应哪些产品表面。
+这页用于快速定位 Cohub Web 端各个导航区域、侧栏标签页和设置分组，并说明当前产品文档各分区分别对应哪些页面。
 
 ## 顶层导航（桌面端与移动端）
 
@@ -95,17 +95,15 @@ Cohub 按屏幕尺寸划分顶层导航入口：
 - **公开 App 页面：** `/:username/:spaceSlug/w/:appSlug`
 - **公开 Space 资助页：** `/spaces/:id/fund`（由 Space Host 开启公开资助后可访问）
 
-## 七大文档分区对照
+## 文档导航分区对照
 
-产品文档按以下七个分区组织，与界面结构保持对应：
+产品文档当前按以下五个分区组织，与界面结构保持对应：
 
-1. **入门** —— 概览、快速开始、核心概念、产品地图
-2. **工作区** —— Spaces、Chats、Files 与 Sandbox、Saves，以及规划中的本地 Runtime 与屏幕显示页
-3. **创作与分享** —— Apps，以及规划中的画板、模型与多模态生成、公共文件页
-4. **协作** —— 规划中的成员与权限、外部消息渠道、实时房间页
-5. **扩展** —— 规划中的 Mods/Skills/提示模板、任务与定时调度、Space Hooks 与 Webhook 页
-6. **账户** —— BYOK，以及规划中的计费/Space 钱包/商业化、收件箱与通知、个人资料与标签页
-7. **开发者** —— CLI、SDK、App 开发，以及规划中的自部署页
+1. **入门** —— [概览](/zh/docs)、[快速开始](/zh/docs/learn/quick-start)、[核心概念](/zh/docs/learn/core-concepts)、[产品地图](/zh/docs/learn/product-map)
+2. **工作区** —— [Spaces](/zh/docs/workspace/spaces)、[Chats](/zh/docs/workspace/chats)、[Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox)、[Saves](/zh/docs/workspace/saves)
+3. **创作与分享** —— [Apps](/zh/docs/create/apps)
+4. **账户** —— [BYOK](/zh/docs/account/byok)
+5. **开发者** —— [App 开发](/zh/docs/developers/apps)、[CLI](/zh/docs/developers/cli)、[SDK](/zh/docs/developers/sdk)
 
 ## 边界与常见界面问题
 

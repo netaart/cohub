@@ -45,14 +45,14 @@ A Sandbox is the cloud execution environment backing a Space. It runs shell comm
 A Local Runtime connects a directory on your own machine to a Space via `cohub runtime up`, letting Agents run through a local Harness (`cohub`, `pi`, `codex`, `claude`, `workbuddy`, `cursor`, or `antigravity`) against local files.
 
 - **Constraint:** A Space holds at most one active Local Runtime connection at a time; users choose a Harness rather than a host machine.
-- Dedicated guide planned under **Workspace → Local Runtime** (see [Files & Sandbox](/docs/workspace/files-and-sandbox) and [CLI](/docs/developers/cli) for current usage).
+- See [Files & Sandbox](/docs/workspace/files-and-sandbox) and [CLI](/docs/developers/cli) for Local Runtime usage.
 
 ## Board
 
 A Board is a `.board` JSON document with three top-level collections: `board` (canvas settings), `items` (frames, text, shapes, draw paths, arrows, media, and cards), and `animations` (keyframed property tracks).
 
 - **Constraints:** Only `frame` items can act as parents for child items; items can attach scripts for local interaction, and a `.board` file can be published as a Board App.
-- Dedicated guide planned under **Create & Share → Boards** (see [Apps](/docs/create/apps) and [CLI](/docs/developers/cli) for current publishing and CLI commands).
+- See [Apps](/docs/create/apps) and [CLI](/docs/developers/cli) for publishing Boards and Board CLI commands.
 
 ## App
 
@@ -68,7 +68,7 @@ A Channel connects an external messaging platform to a Space so incoming message
 
 - **Supported external platforms:** **Discord**, **Feishu / Lark**, **WeChat**, and **QQ**.
 - **Constraint:** Telegram is not supported. Channels are created under Account Settings → **Channels** (`/settings/channels`) and bound to a Space under Space Settings → **Channels**.
-- Dedicated guide planned under **Collaborate → Channels** (see [Product map](/docs/learn/product-map) for settings locations).
+- See [Product map](/docs/learn/product-map) for Channel settings locations.
 
 ## Label
 
@@ -100,14 +100,13 @@ A Scheduled prompt sends a prompt later — once via `--delay-ms` or `--at <iso>
 A Space Hook declares asynchronous Space automation in `.cohub/hooks/*.yml`, `.cohub/hooks/*.yaml`, or `.cohub/hooks/*.json` (`schema: cohub.space-hook.v1`).
 
 - **Constraints:** One file defines one hook (its file path is its identity); each hook reacts to a Space event (such as `space.fs.changed`, `checkpoint.created`, or `session.turn.finalized`) and must specify exactly one action: `run`, `prompt`, or `uses`.
-- Dedicated guide planned under **Extend → Space Hooks & Webhooks**.
 
 ## Space Wallet
 
 A Space Wallet holds a per-Space usage balance separate from Space Commerce, funded by signed-in users with `space.view` (or any signed-in user via `/spaces/:id/fund` when the host enables public funding).
 
 - **Constraints:** Usage settlement is all-or-nothing (if the Space Wallet covers the full charge, it pays; otherwise the triggering user pays in full — no split payments), withdrawals are not supported, and funding grants no additional Space access.
-- Dedicated guide planned under **Account → Billing, Wallet & Commerce** (see [Product map](/docs/learn/product-map) for the Space Settings header entry).
+- See [Product map](/docs/learn/product-map) for the Space Wallet entry in Space Settings.
 
 ## Permission and roles
 

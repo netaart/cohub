@@ -45,14 +45,14 @@ Sandbox 是云端 Space 背后的隔离执行环境，负责运行进程与服�
 本地 Runtime 通过 `cohub runtime up` 把本机目录连接到 Space，让 Agent 通过本地 Harness（`cohub`、`pi`、`codex`、`claude`、`workbuddy`、`cursor` 或 `antigravity`）直接操作本地文件。
 
 - **约束：** 一个 Space 同时只能保持一条本地 Runtime 连接；用户在对话中选择的是 Harness，而不是特定机器。
-- 独立专题页规划在 **工作区 → 本地 Runtime** 分区（当前用法可先查阅 [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox) 和 [CLI](/zh/docs/developers/cli)）。
+- 相关用法见 [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox) 和 [CLI](/zh/docs/developers/cli)。
 
 ## Board（画板）
 
 Board 是 `.board` 格式的 JSON 文档，包含三个顶层集合：`board`（画布设置）、`items`（frame、文本、图形、手绘路径、箭头、媒体与卡片）和 `animations`（按属性路径驱动的关键帧轨道）。
 
 - **约束：** 只有 `frame` 类型元素可以作为父容器容纳子元素；元素可挂载脚本实现本地交互，整个 `.board` 文件可直接发布为 Board App。
-- 独立专题页规划在 **创作与分享 → 画板** 分区（当前发布与命令可先查阅 [Apps](/zh/docs/create/apps) 和 [CLI](/zh/docs/developers/cli)）。
+- 发布方式与命令见 [Apps](/zh/docs/create/apps) 和 [CLI](/zh/docs/developers/cli)。
 
 ## App
 
@@ -68,7 +68,7 @@ Channel 将外部消息平台接入 Space，使外部消息映射为 Chat，并�
 
 - **实际支持的平台：** **Discord**、**飞书 / Lark**、**微信**、**QQ**。
 - **约束：** 不支持 Telegram。渠道需先在账户设置 → **渠道**（`/settings/channels`）创建，再在 Space 设置 → **渠道** 绑定到目标 Space。
-- 独立专题页规划在 **协作 → 外部消息渠道** 分区（界面位置见 [产品地图](/zh/docs/learn/product-map)）。
+- 设置位置见 [产品地图](/zh/docs/learn/product-map)。
 
 ## Label（标签）
 
@@ -100,14 +100,13 @@ Scheduled prompt 负责延迟或周期性发送提示：通过 `--delay-ms` 或 
 Space Hook 是声明式异步自动化规则，配置文件放在 `.cohub/hooks/*.yml`、`.cohub/hooks/*.yaml` 或 `.cohub/hooks/*.json`（`schema: cohub.space-hook.v1`）。
 
 - **约束：** 每个文件定义一个 Hook（文件路径即其标识），监听指定 Space 事件（如 `space.fs.changed`、`checkpoint.created`、`session.turn.finalized`），且必须在 `run`、`prompt`、`uses` 三种动作中严格指定其一。
-- 独立专题页规划在 **扩展 → Space Hooks 与 Webhook** 分区。
 
 ## Space 钱包（Space Wallet）
 
 Space 钱包是按 Space 独立结算的用量余额，与 Space 商务（Commerce）相互独立。拥有 `space.view` 权限的登录用户可为其充值；当 Host 开启公开资助后，任意登录用户均可通过 `/spaces/:id/fund` 资助。
 
 - **约束：** 结算采用整笔扣费（余额足够则全额由 Space 钱包支付，否则全额由触发用户支付，不支持拆分支付）；不支持提现；向 Space 钱包充值不会授予额外的 Space 访问权限。
-- 独立专题页规划在 **账户 → 计费、Space 钱包与商业化** 分区（界面入口见 [产品地图](/zh/docs/learn/product-map)）。
+- Space 设置顶栏中的入口位置见 [产品地图](/zh/docs/learn/product-map)。
 
 ## 权限与角色
 

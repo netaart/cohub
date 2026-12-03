@@ -4,7 +4,7 @@ description: Where to find every area, Library view, Chat right-panel tab, Space
 seoDescription: Map of the Cohub web UI: Chats and Library areas, 4 Library views, 5 chat panel tabs, 5 Space Settings sections plus Wallet/Commerce, and 8 Account sections.
 ---
 
-This page maps the Cohub web interface — top-level areas, Library views, the Space workspace, the five Chat side-panel tabs, Space Settings, Account Settings, and how the seven documentation sections align with them.
+This page maps the Cohub web interface — top-level areas, Library views, the Space workspace, the five Chat side-panel tabs, Space Settings, Account Settings, and how the documentation sections align with them.
 
 ## Top-level navigation
 
@@ -95,17 +95,15 @@ Outside a single Space settings view, Cohub also serves:
 - **Public App page:** `/:username/:spaceSlug/w/:appSlug`
 - **Public Space funding page:** `/spaces/:id/fund` (when public funding is enabled by the Space host)
 
-## Documentation navigation map (7 sections)
+## Documentation navigation map
 
-The product docs are structured into seven sections matching these surfaces:
+The product docs are organized into five active sections matching these surfaces:
 
-1. **Learn** — Overview, Quick start, Core concepts, Product map
-2. **Workspace** — Spaces, Chats, Files & Sandbox, Saves, plus planned Local Runtime and Displays guides
-3. **Create & Share** — Apps, plus planned Boards, Models & Generation, and Public files guides
-4. **Collaborate** — Planned guides for Members/access, Channels, and Realtime Rooms
-5. **Extend** — Planned guides for Mods/Skills/Prompts, Tasks & Scheduled prompts, and Space Hooks & Webhooks
-6. **Account** — BYOK, plus planned Billing/Wallet/Commerce, Inbox & Notifications, and Profile/Labels/Referrals guides
-7. **Developers** — CLI, SDK, App development, plus planned Self-hosting guide
+1. **Learn** — [Overview](/docs), [Quick start](/docs/learn/quick-start), [Core concepts](/docs/learn/core-concepts), and [Product map](/docs/learn/product-map)
+2. **Workspace** — [Spaces](/docs/workspace/spaces), [Chats](/docs/workspace/chats), [Files & Sandbox](/docs/workspace/files-and-sandbox), and [Saves](/docs/workspace/saves)
+3. **Create & Share** — [Apps](/docs/create/apps)
+4. **Account** — [BYOK](/docs/account/byok)
+5. **Developers** — [App development](/docs/developers/apps), [CLI](/docs/developers/cli), and [SDK](/docs/developers/sdk)
 
 ## Boundaries and common UI gotchas
 
