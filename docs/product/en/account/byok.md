@@ -58,7 +58,7 @@ When the subscription hits its usage limit, the provider pauses until the reset 
 
 ### Share with others
 
-Select **Share** on a provider and enter a username. The other user sees it under **Shared with you** and picks its models as `alice/codex`. They use your plan but never see your sign-in.
+Select **Share** on a provider and enter a username. The other user sees it under **Shared with you** and picks its models as `alice/codex`. They use your plan but never see your sign-in. They get a notification when you share, which follows their Mentions setting in Settings → Notifications.
 
 - Each provider shows its last 30 days of usage per person.
 - Remove a person to stop sharing. Their next request fails, even in a running Chat.

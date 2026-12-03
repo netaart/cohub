@@ -251,7 +251,7 @@ export async function deleteByokProvider(db: ByokDb, userId: string, name: strin
 }
 
 /** Share a provider with a user by username. Sharing again is a no-op. */
-export async function grantByokProvider(db: ByokDb, input: { ownerId: string; name: string; username: string }): Promise<{ granteeId: string }> {
+export async function grantByokProvider(db: ByokDb, input: { ownerId: string; name: string; username: string }): Promise<{ granteeId: string; providerId: string; catalogName: string; created: boolean }> {
   const row = await findOwned(db, input.ownerId, input.name);
   const [owner] = await db.select({ username: userProfiles.username }).from(userProfiles).where(eq(userProfiles.userUuid, input.ownerId)).limit(1);
   if (!owner?.username) throw new ByokRequestError(400, "Set a username before sharing a provider");
@@ -263,8 +263,12 @@ export async function grantByokProvider(db: ByokDb, input: { ownerId: string; na
     .limit(1);
   if (!grantee) throw new ByokRequestError(404, `User @${username} not found`);
   if (grantee.id === input.ownerId) throw new ByokRequestError(400, "A provider cannot be shared with its owner");
-  await db.insert(byokProviderGrants).values({ providerId: row.id, granteeId: grantee.id }).onConflictDoNothing();
-  return { granteeId: grantee.id };
+  const inserted = await db
+    .insert(byokProviderGrants)
+    .values({ providerId: row.id, granteeId: grantee.id })
+    .onConflictDoNothing()
+    .returning({ granteeId: byokProviderGrants.granteeId });
+  return { granteeId: grantee.id, providerId: row.id, catalogName: byokProviderName(owner.username, row.name), created: inserted.length > 0 };
 }
 
 /** Stop sharing a provider with a user. */

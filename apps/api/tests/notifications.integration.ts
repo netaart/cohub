@@ -11,12 +11,13 @@ import {
   deliverPush,
   readInboxSummary,
   registerPushTarget,
+  renderNotice,
   turnNotifications,
   type NotificationDb,
   type NotificationEvent,
 } from "@cohub/core/notifications";
 import type { PushSender } from "@cohub/infra/notifications";
-import { notificationTag, type NotificationEmailEntry, type NotificationPushJobData } from "@cohub/protocol";
+import { notificationPath, notificationTag, type NotificationEmailEntry, type NotificationPushJobData } from "@cohub/protocol";
 import { drizzle } from "drizzle-orm/pglite";
 
 process.env.LOG_LEVEL = "silent";
@@ -114,4 +115,26 @@ test("push skips devices in front, read items and dead addresses", async () => {
   await notifier.markRead("bob", { ids: [job.notice.id] });
   await deliverPush({ ...deps, visibleDevices: async () => new Set() }, job);
   assert.deepEqual(sent, []);
+});
+
+test("a shared BYOK provider mentions its grantee and opens BYOK settings", async () => {
+  const before = (await readInboxSummary(db, "carol")).unread;
+  const pushed = pushes.length;
+  const mailed = outbox.get("carol")?.length ?? 0;
+  const [sent] = await notifier.notify([{
+    recipientId: "carol",
+    kind: "mention",
+    groupKey: "byok.shared:provider-1",
+    actorId: "alice",
+    payload: { spaceTitle: null, sessionTitle: null, preview: null, byokProvider: "alice/codex" },
+  }]);
+  assert.equal(sent?.recipientId, "carol");
+  assert.equal(sent?.notice.actors[0]?.userUuid, "alice");
+  assert.ok(sent?.inboxItem);
+  assert.equal((await readInboxSummary(db, "carol")).unread, before + 1);
+  assert.equal(pushes.length, pushed + 1);
+  assert.equal(outbox.get("carol")?.length, mailed + 1);
+  assert.equal(notificationPath(sent.notice), "/settings/byok");
+  assert.deepEqual(renderNotice(sent.notice, "en"), { title: "alice shared alice/codex with you", body: "", path: "/settings/byok" });
+  assert.equal(renderNotice(sent.notice, "zh-CN").title, "alice 把 alice/codex 共享给了你");
 });
