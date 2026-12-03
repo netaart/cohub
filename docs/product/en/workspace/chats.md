@@ -1,157 +1,176 @@
 ---
 title: Chats
-description: Use Chats and the composer to work with Agents — models, turns, forks, skills, and sharing.
-seoDescription: How Chats work in a Space — creating and labeling them, transcript and turns, the composer with models and skills, follow-ups, forks, side panel and sharing.
+description: How to run Cohub Chats: composer options, five-tab right panel, follow-up queues, steer and stop controls, read-aloud voice, archiving, and shortcuts.
+seoDescription: Work in Cohub Chats: model and harness options, five right-panel tabs, queue steer and stop controls, read-aloud speech, archiving, CLI flags, and shortcuts.
 ---
 
-A Chat is a conversation context inside a Space. In CLI/API terms it is a **session**.
+This page explains how to send prompts and configure runs in a Chat, what each of the five right-panel tabs displays, how queued follow-ups, steering, Stop, voice read-aloud, and archiving work, and which keyboard shortcuts and CLI commands control them.
 
-## Create and open Chats
+## Running a Chat
 
-- **New Chat** starts a clean thread in the current Space
-- The sidebar lists recent Chats, often grouped by labels
-- Cross-space recent Chats also appear in the sessions inbox
+Each Chat is a turn-based conversation thread inside a Space (called a `session` in the CLI and API). Every prompt starts a **Turn** that streams the Agent's response and tool calls until it settles.
 
-Use multiple Chats when goals diverge. Keep one Chat focused when continuity matters.
+### Composer and model options
 
-## Anatomy of a Chat
+- **Model selector:** Open with `⌘ Shift M` / `Ctrl Shift M` (or click the model picker) to choose a platform model, a custom provider from Home Space `.cohub/models.json`, or a BYOK / shared ChatGPT (Codex) subscription (`<username>/<name>`).
+- **Thinking level:** Pick a thinking level in the composer or via CLI `--thinking-level <off|minimal|low|medium|high|xhigh|max|ultra>`.
+- **Context window:** Effective context windows layer `platform < mod < user < prompt` and are capped at the platform limit. Web shows the active context window in message token usage; set a per-session override from the CLI with `--context-window <tokens>` (or configure a model override in `.cohub/models.json`).
+- **Compact first:** When a long session's prompt cache expires, Web shows a cold-cache notice with a **Compact first** button to compact context before the next message. From the CLI, pass `--compact-first`.
+- **Read-only mode:** Pass `cohub prompt --read-only` to run a Cohub cloud turn with `accessMode: "read_only"`, restricting the Agent to inspect-only tools (`read`, `ls`, `find`, `grep`). (The Web composer sends Cohub turns with `full_access`; Local Harness turns expose approval modes including `read_only`.)
+- **Local Harness:** When a [Local Runtime](/docs/workspace/local-runtime) is connected to the Space, select a local harness (`pi`, `codex`, `claude`, `workbuddy`, `cursor`, `antigravity`) instead of the default cloud `cohub` harness. Set approval mode (`inherit`, `auto`, `full_access`, `read_only`) and service tier (for example `priority` for Codex Fast) in Web or via CLI `--harness`, `--approval-mode`, and `--service-tier`.
 
-| Piece | Role |
-| --- | --- |
-| Transcript | Messages, tool calls, streaming output |
-| Turns | Discrete units of work you can navigate |
-| Composer | Input, model, attachments, slash tools |
-| Header / actions | Rename, share/access, related tools |
+```bash
+cohub -s <space> prompt "Audit src/auth.ts for token leaks" --read-only --thinking-level high --wait
+cohub -s <space> prompt --session <sessionId> "Continue after summary" --compact-first --context-window 128000 --stream
+cohub -s <space> prompt --harness codex --approval-mode read_only --service-tier priority "Run unit tests" --wait
+```
 
-## Side panel
+### Attachments, `/` prompts, mentions, and cross-Space replies
 
-The right side panel keeps what a Chat produces next to it.
+- **Attachments:** Attach images or text files in the Web composer, or pass repeatable `--image <path>` flags to `cohub prompt`.
+- **Slash commands and skills (`/`):** Type `/` to insert prompt templates or skills (such as `/skill:name`) available from the Space, your Home Space, mounted Mods, or the platform (see [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts)). Prompt templates interpolate `{{cohub.session.id}}`, `{{cohub.space.id}}`, and `{{cohub.user.uuid}}`; unknown or unavailable variables stay literal.
+- **Mentions:** Use `@space` to pull context from another Space you can access, paste a public App URL to attach an App mention, or `@` a Space member to notify them (only members with access to the Chat receive notifications; see [Inbox & Notifications](/docs/account/inbox-and-notifications)).
+- **Notes without AI reply:** Pass `--note` to `cohub prompt` to record a message in the Chat without triggering an Agent turn.
+- **Cross-Space replies:** Hand work to another Space and route its final reply back into the calling Chat with `--reply`:
 
-| Tab | Shows |
-| --- | --- |
-| This chat | Media the Chat generated, with live progress, and the files it changed |
-| Files | The Space file tree; files changed in this Chat carry a dot |
-| Media | Every generation in the Space, filterable by type |
-| Apps | Installed Apps |
+```bash
+cohub -s <targetSpace> prompt --reply "Summarize the latest changes in docs/"
+```
 
-Changed files come from the Agent's write and edit tool calls. Files written by shell commands are not attributed to a Chat. The CLI lists the same data with `cohub spaces sessions files <sessionId>`.
+## Right panel (5 tabs)
 
-## Composer
+The right-hand workspace panel (`Ctrl ⌥ →` / `Ctrl Alt →` to toggle) organizes context into up to five tabs (`apps/web` tab order):
 
-The composer is how you steer the Agent.
+| Tab | Internal key | What it shows | Visibility |
+| --- | --- | --- | --- |
+| **This chat** | `session` | **Media** generated in this Chat and **Changed files** touched by Agent `write`/`edit` tools, with turn-jump links | Always shown |
+| **Files** | `files` | Workspace file tree, upload, create file/Board/folder, HTML preview, and live Sandbox ports | Always shown |
+| **Media** | `media` | Space-wide generated media feed | Requires `taskrun.view` |
+| **Apps** | `apps` | Published Apps in this Space, installed Apps, and marketplace access | Always shown |
+| **Scheduled** | `scheduled` | Scheduled prompts / cron jobs in this Space | Shown when `cronjob.view` is available |
 
-### Send messages
+To list the files changed by a Chat from the CLI:
 
-- `Enter` sends
-- Force send is available when you need to bypass a local block
-- Long instructions can be pasted or attached as files
+```bash
+cohub -s <space> spaces sessions files <sessionId> --limit 100
+```
 
-### Choose a model
+## Turn controls, queue, steering, Stop, and Fork
 
-Pick the model that matches the job. You can change models between turns when the UI allows it.
+### Queued follow-ups
 
-To use your own subscription, connect it in **Settings → BYOK**. For example, sign in with ChatGPT to use Codex models. Its models appear under the name you chose. Usage counts against your plan, not your Cohub credits. You can share a connected provider with other users by username. They pick its models as `<your username>/<name>` without seeing your sign-in, and you see how much each of them used.
+Messages sent while an Agent turn is running wait in the Chat queue as follow-ups. When the Agent finishes, queued follow-ups are claimed according to the sender's Home Space `.cohub/agent.json`:
 
-### Attachments
+```json
+{
+  "version": 1,
+  "followupDelivery": "one_by_one"
+}
+```
 
-Attach images or files when the Agent needs source material that is not already in the Space workspace.
+- `together` (default when the file or Home Space is absent): merges queued follow-ups into one turn, up to one turn's message count or byte budget.
+- `one_by_one`: runs each queued follow-up as its own turn in sent order.
 
-### Slash commands and skills
+The earliest queued follow-up chooses the delivery mode for that claim.
 
-Type `/` to browse prompt templates and skills.
+### Steer, Stop, Cancel, and Fork
 
-- Prompt templates insert structured instructions
-- Skills often appear as `/skill:name`
-- Skill availability depends on Space, user, platform, and mounted Mods
+- **Steer:** Jumps the queue without aborting active tools. On a cloud turn, the Agent finishes its in-flight tool calls, stops before the next model request, and runs the steer next with those tool results in context. On a local Harness, the running turn stops immediately. Steers always run on their own regardless of `followupDelivery`. Click **Steer now** on a queued follow-up in Web, or use CLI `--steer` / `turns steer`.
+- **Stop:** Interrupts the active turn immediately. In Web, stopping also restores queued steers and follow-ups back into the composer in order ahead of your current draft (queued messages whose attachments cannot be restored stay in the queue). For an unreachable terminal run that has already exited locally, pass `--confirm-stopped` to `turns stop`.
+- **Cancel:** Removes a queued follow-up before it runs.
+- **Fork:** Branches a new Chat from any settled turn without modifying the original thread.
 
-Prompt templates can reference the current context with `{{cohub.session.id}}`, `{{cohub.space.id}}`, and `{{cohub.user.uuid}}`. Unknown or unavailable variables remain unchanged.
+```bash
+cohub -s <space> prompt --session <sessionId> --steer "Skip the refactor and write tests first"
+cohub -s <space> spaces sessions turns steer <sessionId> <turnId>
+cohub -s <space> spaces sessions turns cancel <sessionId> <turnId>
+cohub -s <space> spaces sessions turns stop <sessionId> <turnId>
+cohub -s <space> spaces sessions turns fork <sessionId> <turnId> --title "Alternative approach"
+cohub -s <space> spaces sessions turns wait <sessionId> <turnId> --stream --timeout 10m
+```
 
-### Mentions
+## Voice (read aloud)
 
-Use `@space` mentions when the Agent should pull context from another Space you can access. Paste a public App URL to create an App mention that the Agent can resolve or download.
+Completed Agent replies can be read aloud when a TTS voice is configured in `.cohub/speech.json` (see [Models & Generation](/docs/create/media-and-models) for audio and speech models):
 
-Type `@` and pick a member of the Space to mention a person: they get a notification in their inbox, and a push or an email if they turned those on. Only people who can open the Chat are notified.
+```json
+{
+  "tts": {
+    "model": "qwen-audio-3.1-tts-flash",
+    "meta": { "voice_prompt": "A calm, clear narrator with a warm tone" },
+    "parameters": { "instructions": "Speak at a relaxed pace." }
+  }
+}
+```
 
-Mentions are for deliberate context references, not every message.
+- **Precedence:** Cohub checks `.cohub/speech.json` in order — **Space** → **User** (Home Space) → **Platform** — and uses the first level that defines `tts` as a whole (levels are never merged). Without a voice at any level, the speaker button is hidden. Space files apply immediately; User and Platform files apply after a Save is published.
+- **Rendering and caching:** Only a completed agent turn's final reply is spoken. Code blocks, links, URLs, and Markdown markup are stripped, and text over 6,000 characters is cut at a sentence boundary into segments (a short opening segment, then up to ~480 characters each). Audio is rendered once per reply and voice (`turn.meta.speech[voice]`), shared across viewers using that voice, and billed to the caller like a generation.
+- **Web:** Click the speaker button under a reply to play segments in order as soon as the first finishes (one reply plays at a time).
+- **CLI:**
 
-### Notifications
+```bash
+cohub -s <space> spaces sessions turns speak <sessionId> <turnId>
+cohub -s <space> spaces sessions turns speak <sessionId> <turnId> --no-wait --json
+```
 
-When a task you started finishes or fails while you are away, Cohub sends you a push; the result itself stays in the Chat. The inbox, in **Library › Inbox**, keeps mentions until you read them; repeated updates in one Chat fold into one entry, and opening a Chat marks its entries read on every device. In **Settings › Notifications**, choose for each kind whether it goes to the inbox, push, or email — for example, keep finished tasks in the inbox too.
+Without `--no-wait`, the command waits for all segments and prints their audio URLs; it exits with status `1` unless every segment completes.
 
-### Replies from other Spaces
+## Archiving, labels, and access
 
-An Agent can hand work to another Space and wait for it: `cohub -s <space> spaces prompt --reply "…"`. When that Chat finishes, its final reply comes back here as a message from that Space and the Agent continues. The sending message shows "awaiting reply" until it arrives.
+- **Archive a Chat:** Archiving attaches the Space system label `session:archived` (`Archived`) **for every member of the Space** and hides the Chat from default active lists. Sending any new message to an archived Chat automatically restores it. A running Chat must be stopped before it can be archived.
+- **Labels and inspection:** Attach labels via `cohub prompt --label <ref>`, rename a Chat, inspect settled-turn stats, stream live events, or configure per-Chat anonymous/override access.
 
-## Working with turns
+```bash
+cohub -s <space> spaces sessions ls
+cohub -s <space> spaces sessions ls --archived
+cohub -s <space> spaces sessions ls --all
+cohub -s <space> spaces sessions archive <sessionId>
+cohub -s <space> spaces sessions unarchive <sessionId>
+cohub -s <space> spaces sessions rename <sessionId> "Release checklist"
+cohub -s <space> spaces sessions stats <sessionId>
+cohub -s <space> spaces sessions tail <sessionId>
+cohub -s <space> spaces sessions access get <sessionId>
+```
 
-Chats are turn-based:
+## Keyboard shortcuts
 
-1. You send a prompt
-2. The Agent streams a response, often with tool calls
-3. The turn finalizes
-4. You continue, fork, or stop
+Shortcuts defined in the in-app **Help** panel (`?`):
 
-Useful patterns:
+| Scope | Action | Shortcut |
+| --- | --- | --- |
+| Global | Search everywhere | `⌘K` / `Ctrl K` |
+| Global | New chat | `⌘O` / `Ctrl O` |
+| Global | Focus my chats | `⌘⇧U` / `Ctrl Shift U` |
+| Global | Capture & mark | `⌘⇧S` / `Ctrl Shift S` |
+| Global | Toggle left sidebar | `Ctrl ⌥ ←` / `Ctrl Alt ←` |
+| Global | Toggle right sidebar | `Ctrl ⌥ →` / `Ctrl Alt →` |
+| Global | Open help | `?` |
+| Session page | Open model selector | `⌘ Shift M` / `Ctrl Shift M` |
+| Session page | Focus composer | `i` |
+| Session page | Scroll down / up | `j` / `k` |
+| Session page | Next / previous turn | `Shift J` / `Shift K` |
+| Session page | Top / bottom | `g g` / `G` |
+| Model selector | Next / previous model | `↓` or `Ctrl N` / `↑` or `Ctrl P` |
+| Model selector | Select / close | `Enter` / `Esc` |
+| Composer | Send / force send | `Enter` / `⌘↵` or `Ctrl ↵` |
+| Composer | New line / blur | `Shift ↵` / `Esc` |
+| Files | Save file | `⌘S` / `Ctrl S` |
 
-- Ask for a plan before large edits
-- Inspect file diffs / preview before the next instruction
-- Start a fork when you want an alternate branch of the conversation
+## Boundaries and common failures
 
-### Follow-ups
+- **Chat vs `session` terminology:** Docs and the Web UI call a conversation thread a **Chat**; the CLI (`cohub spaces sessions ...`, `cohub prompt --session <id>`), SDK, and HTTP API (`/api/sessions/:id`) call the same resource a **session**.
+- **Invalid `.cohub/agent.json` stalls queued follow-ups:** Home Space `.cohub/agent.json` must be a regular file inside the workspace, at most 4,096 bytes, with valid `version` (`1`) and `followupDelivery` (`together` or `one_by_one`) and no unknown fields. An invalid file makes queue claim fail so follow-ups remain queued until the file is fixed and a new message is sent or a turn finishes.
+- **Changed files only track Agent `write`/`edit` tools:** **This chat → Changed files** and `cohub spaces sessions files` record only Agent `write` and `edit` tool calls targeting `/workspace`. Files written by shell commands or outside `/workspace` do not appear there; run `cohub -s <space> spaces files diff` to inspect all uncommitted workspace changes.
+- **Cannot archive a running Chat:** Archiving while a turn is active fails with HTTP `409` (`session is running; stop it before archiving`). Stop the turn first.
+- **Speech errors:** Calling `speak` fails with `404 speech_unavailable` when no voice is configured at any level, `409 turn_not_speakable` when the turn is not a completed agent reply or has no text left after stripping code/links/Markdown, and `503 speech_config_preparing` while a Space is still preparing (it does not fall back to another level).
+- **Always use `cohub prompt`:** Send prompts with the top-level `cohub prompt` command rather than the hidden legacy subcommand.
 
-Some queued follow-ups can be steered or cancelled. Use that when the Agent is mid-work and the next instruction should change. Steering lets the Agent finish the tool calls it is running, then puts your message ahead of its next step. Use Stop to interrupt at once. On the web, Stop also returns queued steers and follow-ups to the composer, in order and above your draft; they are sent only when you send again. A message the Agent has already picked up keeps running, and one whose attachments cannot go back to the composer stays queued.
+## Next steps
 
-## Forking
-
-Fork a Chat when you want to keep the current history but explore a different path.
-
-Forks preserve lineage so you can compare approaches without overwriting the original thread.
-
-## Sharing and access
-
-Chats can have access controls beyond the Space default.
-
-Typical cases:
-
-- Keep a Chat private inside a shared Space
-- Allow broader read access for a specific thread
-- Share a conversation without opening the whole workspace
-
-Exact policy controls live on the Chat / session access surface and in Space settings.
-
-## Labels and organization
-
-Label Chats so the sidebar stays scannable:
-
-- By feature
-- By status (`todo`, `blocked`, `shipped`)
-- By collaborator or channel source
-
-System labels may also appear for user/channel/source groupings.
-
-## Keyboard essentials
-
-| Action | Shortcut |
-| --- | --- |
-| Search everywhere | `⌘K` / `Ctrl K` |
-| New chat | `⌘O` / `Ctrl O` |
-| Open help | `?` |
-| Focus composer | `i` (when not typing elsewhere) |
-| Send | `Enter` |
-
-See in-app help for the full shortcut list.
-
-## Practical tips
-
-- One goal per Chat when possible
-- Put durable project state in files, not only in Chat prose
-- Save the Space when the workspace reaches a good milestone
-- If the Agent is lost, restate the goal and point at concrete files
-
-## Related
-
-- [Spaces](/docs/workspace/spaces)
-- [Files & Sandbox](/docs/workspace/files-and-sandbox)
-- [Saves](/docs/workspace/saves)
-- [Context network](/features/context-network) — bring context from other Spaces into a Chat
-- [AI research workspace](/use-cases/ai-research-workspace) — research across Spaces with shared context
+- [Spaces](/docs/workspace/spaces) — manage Spaces, Home Space config, and Space Settings
+- [Files & Sandbox](/docs/workspace/files-and-sandbox) — inspect workspace files, diffs, and Sandbox ports
+- [Saves](/docs/workspace/saves) — checkpoint workspace milestones and fork Spaces
+- [Local Runtime](/docs/workspace/local-runtime) — bind a local folder and run local harnesses
+- [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules) — inspect background runs and schedule recurring prompts
+- [BYOK](/docs/account/byok) — add custom model providers or connect a ChatGPT (Codex) subscription
+- [CLI](/docs/developers/cli) — full `cohub prompt` and session command reference

@@ -1,60 +1,62 @@
 ---
 title: Overview
-description: Cohub is a living Space where people and agents create, save, share, and build from real context.
-seoDescription: Cohub is a shared workspace where people and agents chat, edit files, run tools in a Sandbox, save checkpoints and publish Apps to the web, all in one Space.
+description: Starting point for Cohub product documentation — core workflow, UI-to-CLI terminology, and the seven guide sections.
+seoDescription: Cohub product documentation for Spaces, Chats, Files, Sandbox, Local Runtime, Saves, Boards, Apps, Channels, Hooks, and CLI/SDK across seven guide sections.
 ---
 
-Cohub is a shared creative workspace for people and agents.
+These docs explain how to operate Cohub across the web app, the `cohub` CLI, and the TypeScript SDK: from creating a Space and working with Agents to saving snapshots, publishing Apps, and automating workflows.
 
-Open a Space, talk, edit files, run tools in a Sandbox, save meaningful moments, and publish shareable Apps. The same surface is available from the web app, CLI, and SDK.
+## Core workflow
 
-## What you can do
-
-- Start from a Space instead of a blank chat
-- Work with an Agent that can read files, run commands, and keep context
-- Save a checkpoint when the work becomes worth keeping
-- Publish a file, directory, or port as an App
-- Automate later with CLI, SDK, Channels, and hooks
-
-## The main loop
+Cohub organizes people, Agents, files, and execution environments inside Spaces. Most tasks follow this sequence:
 
 ```text
-Create a Space
-  → Chat with an Agent
-  → Edit files / run in Sandbox
-  → Save a checkpoint
-  → Publish an App
+Create a Space (cloud Sandbox or Local Runtime)
+  → Open a Chat and prompt an Agent
+  → Inspect or edit Files, Boards, and preview ports
+  → Create a Save (immutable snapshot to inspect, diff, or fork)
+  → Publish a file, .board, directory, or port as an App
 ```
 
-That loop is the product. Everything else extends it: Labels, Channels, Mods, Skills, scheduled prompts, commerce, and developer APIs.
+The same Space state and operations are exposed through the web UI, `cohub` CLI, and `@neta-art/cohub` SDK.
 
-## Who it is for
+## Documentation sections
 
-- Builders who want agents inside a real workspace, not only a transcript
-- Teams co-creating apps, media, prototypes, or automations
-- Developers who want the same product surface from CLI and SDK
+The documentation is organized into seven sections covering the full product surface:
 
-## Where to go next
+| Section | What it covers | Pages |
+| --- | --- | --- |
+| **Learn** | End-to-end onboarding, object definitions and constraints, and web UI layout | [Quick start](/docs/learn/quick-start), [Core concepts](/docs/learn/core-concepts), [Product map](/docs/learn/product-map) |
+| **Workspace** | Spaces, Chats, Files, cloud Sandbox, immutable Saves, Local Runtime, and Displays | [Spaces](/docs/workspace/spaces), [Chats](/docs/workspace/chats), [Files & Sandbox](/docs/workspace/files-and-sandbox), [Saves](/docs/workspace/saves), [Local Runtime](/docs/workspace/local-runtime), [Displays & Screens](/docs/workspace/displays) |
+| **Create & Share** | Publishing Apps, authoring `.board` canvases, model/media generation, and public CDN files | [Apps](/docs/create/apps), [Boards](/docs/create/boards), [Models & Generation](/docs/create/media-and-models), [Public files](/docs/create/public-files) |
+| **Collaborate** | Space roles (`host`/`builder`/`guest`), invites, access policies, external Channels (Discord, Feishu/Lark, WeChat, QQ), and Realtime Rooms | [Members, invites & access](/docs/collaborate/members-and-access), [Channels](/docs/collaborate/channels), [Realtime Rooms & RTC](/docs/collaborate/rooms) |
+| **Extend** | Mounted Mods, Skills, prompt templates, User Rules, Tasks, Scheduled prompts, and `.cohub/hooks` Space Hooks | [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts), [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules), [Space Hooks & Webhooks](/docs/extend/hooks-and-webhooks) |
+| **Account** | BYOK credentials, personal billing, Space Wallet, Commerce, Inbox, notifications, and profile settings | [BYOK](/docs/account/byok), [Billing, Wallet & Commerce](/docs/account/billing-and-wallet), [Inbox & Notifications](/docs/account/inbox-and-notifications), [Profile, Labels & Referrals](/docs/account/profile-labels-and-referrals) |
+| **Developers** | `cohub` CLI reference, `@neta-art/cohub` SDK, App runtime bridge and scopes, and self-hosting | [App development](/docs/developers/apps), [CLI](/docs/developers/cli), [SDK](/docs/developers/sdk), [Self-hosting](/docs/developers/self-hosting) |
 
-| Goal | Page |
-| --- | --- |
-| Learn the vocabulary | [Core concepts](/docs/learn/core-concepts) |
-| See the UI layout | [Product map](/docs/learn/product-map) |
-| Ship something in minutes | [Quick start](/docs/learn/quick-start) |
-| Use the terminal | [CLI](/docs/developers/cli) |
-| Build integrations | [SDK](/docs/developers/sdk) |
-| See who uses Cohub, and for what | [Use cases](/use-cases) |
-| Compare Cohub with other tools | [Compare](/compare) |
+## Product terminology
 
-## Product language
+Product pages use Cohub web UI terms and map them to the corresponding CLI and API identifiers:
 
-Cohub UI language is the source of truth in these docs:
+| Web UI | CLI / API | Primary CLI command |
+| --- | --- | --- |
+| Chat | Session | `cohub prompt`, `cohub spaces sessions` |
+| Save | Checkpoint | `cohub spaces checkpoints` |
+| Task | Task run | `cohub tasks` |
+| Scheduled prompt | Cron job / scheduled prompt | `cohub prompt --at / --delay-ms / --cron`, `cohub cron-jobs` |
 
-| UI | CLI / API |
-| --- | --- |
-| Chat | Session |
-| Save | Checkpoint |
-| Task | Task run |
-| Scheduled prompt | Cron job / scheduled `spaces prompt` |
+Developer reference pages may use API names directly and cross-reference the UI term above.
 
-Developer pages may use API names and always map them back to the UI terms.
+## Boundaries and common gotchas
+
+- **Saves do not restore a Space in place:** A Save is an immutable snapshot for browsing files, diffing, or forking a new Space (`cohub spaces create --checkpoint <id>`). It cannot roll back the current Space in place.
+- **CLI default Space fallback:** When `-s <space>` and `COHUB_SPACE_ID` are omitted outside a directory bound to a Local Runtime, `prompt`, `completion`, `decision`, `generate`, `apps`, and `public` fall back to your Home Space (`home`), while `spaces files`, `spaces checkpoints`, and `run` fail with a missing-target error. Pass `-s <space>` explicitly in scripts.
+- **Prompting and scheduling use top-level `cohub prompt`:** Pass `--at`, `--delay-ms`, or `--cron` with `--timezone` directly to `cohub prompt`.
+
+## Next steps
+
+- [Quick start](/docs/learn/quick-start) — create a Space, run a Chat, create a Save, and publish an App
+- [Core concepts](/docs/learn/core-concepts) — object definitions, constraints, and role boundaries
+- [Product map](/docs/learn/product-map) — locate every area, panel tab, and settings section in the web app
+- [CLI](/docs/developers/cli) — command-line workflows and automation
+- [SDK](/docs/developers/sdk) — programmatic access from TypeScript

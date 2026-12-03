@@ -1,12 +1,12 @@
 ---
 title: CLI
-description: Install Cohub CLI, sign in, and run the main Space workflows from your terminal.
-seoDescription: Install @neta-art/cohub-cli, sign in, target a Space with -s, and run Chats, files, Apps, Rooms, Boards, displays and model generation from a terminal.
+description: Install the Cohub CLI, sign in, choose a target Space, and run Space work from a terminal.
+seoDescription: Install @neta-art/cohub-cli, sign in with cohub auth login, set the target Space, and run prompts, files, Apps, Boards, displays and generation from a terminal.
 ---
 
-The Cohub CLI exposes the same product surface from a terminal: Spaces, Chats, files, Saves, Apps, generation, and more.
+This page is for running Cohub work from a terminal instead of the web app: asking a Chat to do something, moving files in and out of a Space, publishing an App, reading a Board, or generating media. It covers installation, sign-in, how the CLI decides which Space a command acts on, every top-level command group, and the errors you are most likely to hit.
 
-Package: `@neta-art/cohub-cli`
+Package: `@neta-art/cohub-cli` (Node.js 24 or newer).
 
 ## Install
 
@@ -15,7 +15,7 @@ npm install -g @neta-art/cohub-cli
 cohub --help
 ```
 
-Install the official Cohub skills for local coding agents (Antigravity, Claude Code, Codex, Cursor, etc.):
+To give a local coding agent the Cohub skills (Antigravity, Claude Code, Codex, Cursor and others):
 
 ```bash
 npx skills add netaart/cohub
@@ -28,28 +28,31 @@ cohub auth login
 cohub auth whoami
 ```
 
-The CLI stores a session and refreshes it automatically. CLI self-updates run in the background so commands are not blocked; a successful update takes effect on the next invocation. A background Runtime moves to it once idle, without disconnecting; `cohub runtime up` from a newer CLI asks it to. Set `COHUB_CLI_AUTO_UPDATE=0` to disable them.
+`cohub auth login` uses Logto device authorization: open the printed page, enter the code, and the session is stored under `~/.config/cohub`. The CLI refreshes the access token automatically; `cohub auth token` prints a valid one, `cohub auth refresh` forces a refresh, and `cohub auth logout` clears the stored session.
 
-In Sandbox or CI, `COHUB_EXECUTION_TOKEN` can override stored auth for ephemeral runs.
+In a sandbox, CI job or other ephemeral run, `COHUB_EXECUTION_TOKEN` replaces the stored session. When it is set, the CLI never falls back to a local login.
 
-## Environments
+### Auto-update
 
-Production is the default.
+The CLI checks for a newer release in the background and installs it with npm; the running command is never blocked, and the new version takes effect on the next invocation. Set `COHUB_CLI_AUTO_UPDATE=0` to turn this off. This matters in CI, where a surprise global install is unwelcome.
+
+## Environments and endpoints
+
+Production is the default. `ENV=dev` selects the development environment:
 
 ```bash
 ENV=dev cohub auth login
 ENV=dev cohub spaces ls
 ```
 
-Use a custom API endpoint for self-hosted deployments or proxies:
+Point the CLI at a [self-hosted](/docs/developers/self-hosting) deployment or a proxy:
 
 ```bash
 cohub --base-url https://api.example.com spaces ls
 COHUB_BASE_URL=https://api.example.com cohub spaces ls
 ```
 
-`--base-url` takes precedence over `COHUB_BASE_URL`. Without either, the CLI uses
-the selected environment's default API address. Configure other endpoints separately:
+`--base-url` wins over `COHUB_BASE_URL`. Without either, the selected environment's default API address is used. Individual endpoints are configured separately:
 
 | Variable | Endpoint |
 | --- | --- |
@@ -57,11 +60,9 @@ the selected environment's default API address. Configure other endpoints separa
 | `COHUB_WS_URL` | Realtime gateway URL (`http(s)` or `ws(s)`) |
 | `COHUB_WEB_URL` | Web base URL used in links |
 
-Changing the API base URL does not change the gateway or authentication provider.
-For self-hosted authentication, set `COHUB_AUTH_ISSUER`, `COHUB_AUTH_CLIENT_ID`,
-and, if needed, `COHUB_AUTH_RESOURCE` and `COHUB_AUTH_SCOPE`. Stored login sessions,
-Home Space caches, and Runtime directory bindings are scoped to the API base URL.
-Sign in once for each custom server, or supply `COHUB_EXECUTION_TOKEN`.
+Changing the API address does not change the gateway or the authentication provider. For self-hosted authentication set `COHUB_AUTH_ISSUER` and `COHUB_AUTH_CLIENT_ID`, and `COHUB_AUTH_RESOURCE` / `COHUB_AUTH_SCOPE` when your provider needs them. Stored sessions, the Home Space cache and Runtime directory bindings are scoped to the API base URL, so each custom server needs its own sign-in or an execution token.
+
+Other environment variables the CLI reads: `COHUB_SPACE_ID` (default target Space), `COHUB_NO_DIRECT=1` (send files and screens through the API even when this machine serves the Space), and `HTTPS_PROXY` / `HTTP_PROXY` / `NO_PROXY` for API calls and uploads.
 
 ## Global flags
 
@@ -69,13 +70,20 @@ Sign in once for each custom server, or supply `COHUB_EXECUTION_TOKEN`.
 | --- | --- |
 | `-s, --space <space>` | Target Space for space-scoped commands |
 | `--base-url <url>` | Override the API base URL |
-| `--json` | Machine-readable output |
+| `--json` | Machine-readable output where supported |
+| `-v, --version` | Print the CLI version |
 | `-h, --help` | Command help |
 
-Many workflows need a Space. The CLI uses `-s`, then `COHUB_SPACE_ID`, then the
-Space remembered by `cohub runtime up` for the current directory or its nearest bound
-parent directory. `<space>` is a
-Space ID, a slug you own such as `home`, or `username/slug`:
+## Which Space a command acts on
+
+Most commands need a Space. The CLI resolves it in this order:
+
+1. `-s, --space <space>`
+2. `COHUB_SPACE_ID`
+3. the Space bound to the current directory (or its nearest bound parent) by `cohub runtime up`
+4. for commands that start new work only — `prompt`, `completion`, `decision`, `generate`, `apps`, `public` — your Home Space
+
+Every other Space command reads or changes existing Space state, so with no target it stops with an error instead of guessing. `<space>` is a Space ID, a slug you own such as `home`, or `username/slug`.
 
 ```bash
 cohub -s <spaceId> spaces get
@@ -83,10 +91,7 @@ cohub -s home spaces files ls
 COHUB_SPACE_ID=<spaceId> cohub spaces get
 ```
 
-Commands that start new work — `prompt`, `completion`, `decision`, `generate`,
-`apps`, and `public` — fall back to your Home Space when nothing else names a target. Every
-other Space command reads or changes existing Space state, so it stops with an
-error instead of guessing.
+`cohub run` is the exception: it never falls back to Home, and without `-s` or `COHUB_SPACE_ID` it uses the current directory's Runtime binding.
 
 ## Terminology
 
@@ -95,20 +100,141 @@ error instead of guessing.
 | Chat | Session |
 | Save | Checkpoint |
 | Tasks | Task runs |
-| Scheduled prompt | `spaces prompt` schedule / cron jobs |
+| Scheduled prompt | `cohub prompt --cron` / `cohub cron-jobs` |
 
-## Common workflows
+## Command groups
 
-### Spaces
+Every top-level command from `cohub --help`:
+
+| Group | What it does |
+| --- | --- |
+| `cohub auth` | Sign in, print a token, refresh, sign out |
+| `cohub profile` | Read a public profile, update yours, upload an avatar |
+| `cohub me` | Sessions, billing, wallet activity and usage across all your Spaces |
+| `cohub spaces` | Spaces, files, sessions and turns, members, access, invites, checkpoints, labels, displays, webhooks, commerce, wallet, usage |
+| `cohub labels` | Personal labels: list, create, rename, delete, reorder |
+| `cohub prompt` | Send or schedule a prompt in a Space |
+| `cohub completion` | Raw LLM completion with full message control |
+| `cohub decision` | Yes/no, choice and score questions about text or images |
+| `cohub run` | Run a shell command in the Space workspace |
+| `cohub generate` | Generate images, video, audio, music and 3D |
+| `cohub models` | List LLM and multimodal models and their prices |
+| `cohub byok` | Connect and share your own model subscription |
+| `cohub apps` | Publish and manage Apps, versions, domains, grants and App Actions |
+| `cohub boards` | Read, write, animate, present and export Boards |
+| `cohub rooms` | Join an App's realtime room, read and publish events, RTC media |
+| `cohub displays` | View and act on screens a Space's machine shares (`cohub spaces displays`) |
+| `cohub desktop` | Open a file or App window in the Cohub desktop that started the Chat |
+| `cohub runtime` | Connect a local folder as the Space Runtime |
+| `cohub public` | Upload and manage public Space files |
+| `cohub tasks` | List task runs and read one |
+| `cohub cron-jobs` | List, update, pause, resume and delete scheduled jobs |
+| `cohub search` | Search Spaces, Chats and label items |
+| `cohub references` | Inspect forks, mentions, tool calls and file access |
+| `cohub inbox` | Read notifications kept for later |
+| `cohub notifications` | Choose which channel each notification kind uses |
+| `cohub referrals` | View and rotate your referral link |
+| `cohub skills` | List skills available for slash commands |
+| `cohub prompts` | List prompt templates |
+| `cohub feedback` | Send feedback or a bug report to the Cohub team |
+| `cohub version` | This CLI, the `cohub` on PATH, and each running Runtime |
+| `cohub help` | Help for any command |
+
+## Prompt a Chat
+
+```bash
+cohub -s <spaceId> prompt "Fix the failing tests" --json
+cohub -s <spaceId> prompt "Fix the failing tests" --wait --json
+cohub -s <spaceId> prompt "Fix the failing tests" --stream --timeout 10m
+cohub -s <spaceId> prompt --title "Planning" "Draft a launch plan" --json
+cohub -s <spaceId> prompt --session <sessionId> "Continue from the diff" --json
+cohub -s <spaceId> spaces sessions turns wait <sessionId> <turnId> --json
+```
+
+`--wait` (and `--stream`, which implies it) listens on the realtime connection with HTTP reconciliation until the Turn settles, following `merged` turns automatically. `--timeout` and Ctrl-C only stop waiting; the cloud Turn keeps running, and `spaces sessions turns wait` re-attaches. Add `--abort-on-timeout` to stop the Turn at the timeout; Ctrl-C never stops it. Without `--timeout` it waits until the Turn settles.
+
+Other useful flags on `cohub prompt`: `-m/--model`, `-p/--provider`, `--harness` (`cohub`, `pi`, `codex`, `claude`, `workbuddy`, `cursor`, `antigravity`), `--thinking-level`, `--context-window`, `--compact-first`, `--read-only`, `--steer`, `--image`, `--note` (record without a reply), `--reply` (send the result back to the calling Chat), `--env key=value` and `--label`.
+
+Schedule one run or a repeat:
+
+```bash
+cohub -s <spaceId> prompt --at "2026-07-20T09:00:00+08:00" "Weekly review" --json
+cohub -s <spaceId> prompt --cron "0 9 * * 1" --timezone Asia/Shanghai "Weekly review" --json
+```
+
+`cohub cron-jobs` then manages those schedules: `ls`, `get <id>`, `update <id>`, `toggle <id> on|off`, `runs <id>`, `delete <id>`.
+
+## Other model calls
+
+`cohub completion` sends your own message list and returns a raw LLM response. It accepts `-m/--model`, `-p/--provider`, `--system-prompt <path>` (a Space file), `--stream`, `--temperature`, `--max-tokens` and `--thinking-level`.
+
+`cohub decision` answers structured questions about text or images. Questions are inline JSON or a JSON file; local images are uploaded as WebP first.
+
+```bash
+cohub decision "I was charged twice" -q questions.json
+cat ticket.txt | cohub decision -q questions.json --json
+cohub decision "Duplicate charge?" --image receipt.png -q questions.json
+cohub decision --input request.json
+```
+
+Text and `--image` append to a text or array `state` from `--input` without replacing it. A JSON object state cannot be combined with extra text or images; express the whole state as an array instead.
+
+```bash
+cohub -s <spaceId> generate "A calm lake at sunrise" -m <model> -o lake.png
+cohub -s <spaceId> generate -m song2 --text "prompt=upbeat synthwave" --text "lyrics=[Verse] Neon lights" --param seed=42
+cohub -s <spaceId> generate "Restyle this image" -m <model> --image input.png
+```
+
+`cohub generate` takes `-m/--model`, repeatable `--text <role>=<text>`, `--image/--video/--audio/--3d`, repeatable `--param key=value`, `--parameters <json>`, `-o/--output`, `--inline`, `--async` and `--json`. Local input files are uploaded to an unlisted public URL unless you pass `--inline`. Use `cohub models ls --model-type multimodal` to find a model and `cohub models show <model>` for its text input roles.
+
+`cohub models ls` prints each LLM's per-million-token price and hides hidden models; `--model-type multimodal` lists generation models by category (`image`, `video`, `audio`, `3d`, `decision`), with `--json` for the raw `pricing` object.
+
+`cohub byok` connects your own subscription with a device code and shares it with others; `cohub byok list`, `show <name>`, `share`, `unshare`, `leave` and `rm` manage it. See [BYOK](/docs/account/byok) for the credential and sharing model.
+
+## Files
+
+```bash
+cohub -s <spaceId> spaces files ls
+cohub -s <spaceId> spaces files cat README.md
+cohub -s <spaceId> spaces files cat logo.png > logo.png
+cohub -s <spaceId> spaces files write notes.md < notes.md
+cohub -s <spaceId> spaces files write notes.md -c "hello"
+cohub -s <spaceId> spaces files upload ./src
+cohub -s <spaceId> spaces files cp -r <otherSpaceId>:assets assets
+cohub -s <spaceId> spaces files diff
+```
+
+`spaces files write` takes the content from `-c/--content`. Without `-c`, when stdin is not a terminal, it reads stdin, so `< file` and pipes work; there is no `--stdin` flag. `-e base64` writes binary content.
+
+`cp` works like `scp`: the last path is the destination, and `<space>:<path>` names a Space by id, `username/slug`, or the slug of a Space you own. Bare paths address the current Space when `-s` or `COHUB_SPACE_ID` declares one, and local files otherwise, so one command uploads, downloads, or copies between Spaces. Copies between Spaces run server-side, so file content never passes through the CLI.
+
+`upload` places each file under the target directory; a directory argument contributes its contents directly, so `upload dist --dir apps/demo` lands at `apps/demo/index.html`, not `apps/demo/dist/index.html`. `mkdir`, `rm -r` and `mv` cover the rest. `diff` shows pending workspace changes against the last checkpoint.
+
+Paths are relative to the current directory when it is inside the Space workspace (`/workspace` in its sandbox, or a Runtime directory); an omitted path is the Space root. Paths printed by `ls --json` are from the Space root.
+
+## Run a command in the Space
+
+```bash
+cohub -s <spaceId> run -- git status
+cohub -s <spaceId> run --command "pnpm test"
+cohub -s <spaceId> run --async --command "pnpm build"
+```
+
+The command runs in `/workspace` in the Space's sandbox. Use `--command` when the command starts with a flag, or `--` before the shell command. `--async` queues the run and returns its task ID.
+
+## Spaces, Chats and Saves
 
 ```bash
 cohub spaces ls --json
 cohub spaces create --name "Demo" --json
 cohub spaces get <spaceId> --json
-cohub -s <spaceId> spaces files ls
+cohub -s <spaceId> spaces sessions ls --json
+cohub -s <spaceId> spaces sessions create "Planning"
+cohub -s <spaceId> spaces checkpoints create "Before refactor"
+cohub -s <spaceId> spaces checkpoints ls
 ```
 
-Invite links and access:
+Invites and access:
 
 ```bash
 cohub -s <spaceId> spaces invites create --role builder --days 7
@@ -119,80 +245,13 @@ cohub -s <spaceId> spaces access set --anonymous guest
 cohub spaces config <spaceId> --guest-app welcome
 ```
 
-Links last 1–30 days, or never expire with `--never-expires`; host links always
-expire. `invites ls` shows active links; `--all` adds revoked, used-up, and
-expired ones, which stay on record. `access set` only changes the options you
-pass. `config --guest-app` names a published public App of the Space that
-visitors without access see, including on invite links; `none` restores the
-default page.
+Links last 1–30 days, or never expire with `--never-expires`; host links always expire. `invites ls` shows active links, and `--all` adds revoked, used-up and expired ones. `access set` only changes the options you pass. `config --guest-app` names a published public App that visitors without access see, including on invite links; `none` restores the default page.
 
-### Prompt a Chat
+`spaces members ls`, `spaces members update <userId> <role>` and `spaces members remove <userId>` manage roles (`host`, `builder`, `guest`). `spaces labels` attaches labels to Spaces, Chats and other resources; `cohub labels` manages your personal labels.
 
-```bash
-cohub -s <spaceId> spaces prompt "Fix the failing tests" --json
-cohub -s <spaceId> prompt "Fix the failing tests" --wait --json
-cohub -s <spaceId> prompt "Fix the failing tests" --stream --timeout 10m
-cohub -s <spaceId> spaces prompt --title "Planning" "Draft a launch plan" --json
-cohub -s <spaceId> spaces prompt --session <sessionId> "Continue from the diff" --json
-cohub -s <spaceId> spaces sessions turns wait <sessionId> <turnId> --json
-```
+## Apps
 
-`--wait` (and `--stream`, which implies `--wait`) listens on Cohub's realtime WebSocket with HTTP reconciliation until the turn settles, automatically following `merged` turns via `mergedIntoTurnId`. `--timeout` and Ctrl-C only stop waiting: the cloud turn keeps running and you can re-attach later with `spaces sessions turns wait`. Add `--abort-on-timeout` to also stop the turn when the timeout expires; Ctrl-C never stops it. Without `--timeout` it waits until the turn settles. If `--stream` misses part of the reply (for example across a reconnect), the full final reply is printed when the turn finishes.
-
-Schedule:
-
-```bash
-cohub -s <spaceId> spaces prompt --at "2026-07-20T09:00:00+08:00" "Weekly review" --json
-```
-
-### Decide
-
-Answer yes/no, choice, and score questions about text or images. Questions are
-inline JSON or a JSON file; local images are uploaded as WebP first.
-Text and `--image` append to a text or array `state` from `--input` without
-replacing it. A JSON object state cannot be combined with additional text or
-images; express the whole state as a text/image array instead.
-
-```bash
-cohub decision "I was charged twice" -q questions.json
-cat ticket.txt | cohub decision -q questions.json --json
-cohub decision "Duplicate charge?" --image receipt.png -q questions.json
-cohub decision --input request.json
-```
-
-### Run a command in the Space workspace
-
-```bash
-cohub -s <spaceId> run -- git status
-```
-
-### Files
-
-```bash
-cohub -s <spaceId> spaces files ls
-cohub -s <spaceId> spaces files cat README.md
-cohub -s <spaceId> spaces files cat logo.png > logo.png
-cohub -s <spaceId> spaces files write notes.md --stdin < notes.md
-cohub -s <spaceId> spaces files upload ./src
-cohub -s <spaceId> spaces files cp -r <otherSpaceId>:assets assets
-cohub -s <spaceId> spaces files diff
-```
-
-`cp` works like `scp`: the last path is the destination, and `<space>:<path>` names a
-Space by id, `username/slug`, or the slug of a Space you own. Bare paths address the
-current Space when `-s` or `COHUB_SPACE_ID` declares one, and local files otherwise, so
-the same command uploads, downloads, or copies between Spaces. Copies between Spaces
-run server-side, so file content never passes through the CLI.
-
-`upload` places each file under `--dir`; a directory argument contributes its
-contents directly, so `upload dist --dir apps/demo` lands at `apps/demo/index.html`,
-not `apps/demo/dist/index.html`.
-
-### Apps
-
-`apps publish` detects the source from the runtime by default: local CLI runs use local
-filesystem paths, while Cohub Sandbox runs use Space workspace paths. Use
-`--source workspace` or `--source local` to override this explicitly.
+`cohub apps publish` detects the source from the runtime by default: a local CLI run uses local filesystem paths, a Cohub Sandbox run uses Space workspace paths. `--source workspace` or `--source local` overrides that.
 
 ```bash
 cohub -s <spaceId> apps publish demo --file ./dist/index.html
@@ -200,263 +259,152 @@ cohub -s <spaceId> apps publish site --dir ./dist
 cohub -s <spaceId> apps publish site --source workspace --dir dist
 cohub -s <spaceId> apps ls --json
 cohub apps ls --all --filter mine --json
-cohub apps stats <workId|url|username/space/work>
-cohub apps domains add <app> app.example.com --yes
-cohub apps domains check <app> app.example.com
+cohub apps stats <appId|url|username/space/app>
+cohub apps publish-version <appId>
+cohub apps versions <appId>
+cohub apps domains add <appId|url|username/space/app> app.example.com --yes
+cohub apps domains check <appId|url|username/space/app> app.example.com
 ```
 
-### Rooms
+Publishing accepts `--visibility public|space`, `--app-scope` for scopes granted to the App runtime, and `--hide-cohub-bar` / `--show-cohub-bar`. `apps authorize <app> --scope <scope>` grants scopes as the current user; `--offline` also lets the App's Actions use the Space while you are away. `apps actions run <app> <action>` calls a published App Action. `apps resolve` looks an App up by owner, Space slug and App slug.
 
-Take part in a published App's realtime room like any member: read and publish
-its events, and set what others see about you. Join with an invite from the
-App (`room.invite()`), or create a room for an App you manage.
+## Boards
 
-```bash
-cohub rooms create --app <app>                      # prints an invite and the link that opens the room
-cohub rooms join <invite> --presence '{"name":"Guide"}'
-cohub rooms get <room>                              # members, their kind and presence, the latest sequence
-cohub rooms events <room> --after 42 --type 'chat.*'
-cohub rooms events <room> --wait 10m                # returns when someone else publishes
-cohub rooms events <room> --follow
-cohub rooms publish <room> chat.message '{"text":"Hello"}'
-cohub rooms presence <room> '{"status":"away"}'
-cohub rooms invite <room>
-cohub rooms leave <room>
-```
-
-Your seat needs no open connection: every call keeps it, and it lapses after
-`--idle` (30 minutes by default) without one. An Agent holds one seat per Chat
-and shows as `agent` with its model; a person shows as `cli`. Events are kept
-in the room history — the latest 1,000 published, up to 512 KB — so `--after`
-resumes where you left off.
-
-For bidirectional realtime events and member/presence/track announcements, keep a connection open:
-
-```bash
-cohub rooms connect <room> --json
-cohub rooms connect <room> --after 42 --input --json
-```
-
-`--input` accepts one JSON command per line: `{"op":"publish","type":"chat.message","data":{"text":"Hello"}}`, `{"op":"send","type":"cursor","data":{"x":12}}`, or `{"op":"presence","presence":{"status":"ready"}}`. `publish` returns an `ack` with its sequence; `send` is transient and has no acknowledgement or history. Input EOF keeps receiving until interrupted. Output is NDJSON with `kind` values including `connected`, `state`, `members`, `event`, `ack`, `gap`, and `input_error`. Each input line is limited to 20 KB; slow output disconnects with an error instead of buffering indefinitely.
-
-The connection renews your existing seat. Ctrl-C detaches it; `rooms leave` gives up the seat and closes attached connections. Reconnect restores members and replays retained published events; `gap` means state must be resynchronized. Audio/video transport is not included in this command.
-
-Node applications use `CohubClient.rooms.connect(roomId, { after, onRoom })`; register listeners in `onRoom` to receive the initial snapshot and replay. The returned room supports `publish`, `send`, `setPresence`, `subscribeAll`, and `onMembersChanged`. Call `room.disconnect()` to detach, `room.leave()` to give up the seat, and `client.disconnect()` to close the transport. `CohubHttpClient` retains its lightweight HTTP API.
-
-### RTC media and data streams
-
-`rooms rtc` runs WebRTC in a separate Go/Pion helper (`cohub-rtc`). The CLI downloads and verifies the helper for your platform on first use; pass `--helper <path>` to use a local build. FFmpeg is needed only for format conversion:
-
-```bash
-cohub rooms rtc <room> --audio ./voice.pcm --rate 48000 --channels 1 --output ./received
-cohub rooms rtc <room> --video ./clip.i420 --size 640x360 --fps 30 --output ./received
-cohub rooms rtc <room> --channel chat --data-input -
-```
-
-Audio is s16le PCM; video is raw I420. Encoded Ogg Opus (`--audio-format opus`) and VP8 IVF (`--video-format vp8`) inputs are passed through without re-encoding. Use FFmpeg or your model adapter to supply files/pipes. Only one input may use stdin. Completed inputs stop publishing, but receiving continues until Ctrl-C. `--participant` filters received media; `--delivery latest` selects best-effort DataChannel delivery. Output is NDJSON. Received tracks are stored in unique raw frame files with per-frame timing/format metadata; these are decoded frames, not the sender's original media. No recording occurs without `--output`. `--output -` streams framed binary media to stdout (4-byte big-endian JSON header length, UTF-8 header including `bytes`, then payload); status moves to stderr. This supports realtime model consumers without Base64 or intermediate files. Buffers are bounded and slow output fails explicitly. Each track replacement starts a new segment.
-
-The helper runs in an isolated child process. Graceful shutdown releases RTC before disconnecting; your room seat remains. Only one RTC session may own an Agent seat at a time. Node code may supply `room.rtc({ createPeerConnection })` to inject a custom PeerConnection. See `apps/sandbox/cmd/cohub-rtc/README.md` for local builds, formats, and limitations. A configured server SFU is required.
-
-### Drive the Cohub UI
-
-An Agent running in a Space can show a file or App preview in the Cohub tab the chat
-started from, and call methods the App exposes.
-
-```bash
-cohub desktop open <appId|url|app://...|username/space/app|file://path>
-cohub desktop open file://src/main.ts
-cohub desktop open app://alice/studio/launch
-cohub desktop open app://alice/studio/milk-frog --as overlay
-cohub desktop open <app-or-file> --call selection.get
-cohub desktop open <app> --call board.focus --data '{"nodeId":"n1"}'
-```
-
-Showing a preview is idempotent: repeating it re-activates the same tab. `--call`
-waits for the App to announce readiness, then invokes the method. Which methods
-exist is up to the App author, registered with
-`client.app.surface.handle(name, handler)`.
-
-Commands only ever reach the frontend instance that originated the current work,
-resolved from request provenance. They cannot target another user, and there is
-no DOM access or script evaluation.
-
-### Local Runtime
-
-Expose a local folder as the Space Runtime:
-
-```bash
-cd ./my-project
-
-# The first run prompts to create and name the directory's Space.
-cohub runtime up
-
-# Later runs recommend reusing it; native chat sync is enabled by default
-# after one consent (default yes).
-cohub runtime up -d
-cohub runtime status
-cohub version            # this CLI, the cohub on PATH, and what each running Runtime serves
-cohub runtime logs --level warn --follow
-cohub runtime down
-
-# Optional: request a new Space (-n is --new, not --name).
-cohub runtime up -n --name another-project
-
-# Optional: share this computer's screen (asks first, default no),
-# or a virtual one on a headless Linux machine.
-cohub runtime up --display
-cohub runtime up --display xvfb:1920x1080
-```
-
-Bindings are scoped by local directory, account, and environment, and stored in
-`~/.config/cohub/runtime-spaces.json`. Omitting `--space` reads the binding;
-an explicit `--space` or `COHUB_SPACE_ID` overrides and updates it.
-`-d` returns the Space link, process ID and log location, then runs in the background.
-If not ready within 30 seconds, it returns exit code 2 and continues connecting.
-`--yes` authorizes local execution without interaction. `down` retains all data and
-requires `--yes` when work is unconfirmed. Network reconnection is automatic; it does
-not replay model or tool work, and a disconnect does not confirm a task stopped.
-Local harnesses are Pi, Codex, Claude Code (`claude`), WorkBuddy (`codebuddy`), Cursor (`cursor-agent`) and Antigravity (`agy`). Without
-`--harness`, every installed one is tried and one that cannot start is skipped with a warning.
-`cohub spaces prompt --harness codex --approval-mode read_only` picks one of `inherit`, `auto`,
-`full_access` or `read_only` for that Turn (Codex and Claude Code), and `--service-tier priority` runs
-it with Codex Fast. Both need a connected Runtime that offers them.
-
-### Displays
-
-Screens a Space's machine shares: a phone from the Android app, a computer from
-`cohub runtime up --display`, or a sandbox's virtual screen. Coordinates are pixels of your latest
-`capture` (or of `--size`); where a display has an element tree, names and refs from `tree` are more precise:
-
-```bash
-cohub spaces displays ls
-cohub spaces displays start                   # a virtual screen, where available; stop ends it
-cohub spaces displays capture                 # into .cache/cohub/displays/; longest edge 1280 by default
-cohub spaces displays tree                    # e3.12 button "Send" (980,2210 120x80); --full for everything
-cohub spaces displays tap --name Send         # taps where it shows, then reports what changed
-cohub spaces displays tap e3.12 --screenshot  # act, then save a screenshot
-cohub spaces displays type "hello" --into e3.4
-cohub spaces displays tap 540 1200
-cohub spaces displays swipe 288 1000 288 300
-cohub spaces displays tap 300 200 --count 2   # double-click; --button secondary right-clicks
-cohub spaces displays type "hello"
-cohub spaces displays key Control+a
-cohub spaces displays press back              # phones list their system buttons
-cohub spaces displays windows                 # a desktop's windows; --window <id> on look, capture, tree or act reads one alone
-cohub spaces displays record start            # record into .cache/cohub/displays/recordings/; --auto records agents' plans instead
-cohub spaces displays record stop
-cohub spaces displays record ls
-```
-
-On macOS, the terminal running the Runtime needs Screen Recording, and Accessibility to control
-the screen (System Settings → Privacy & Security). Linux needs an X11 session; Wayland is not
-supported yet.
-
-`act` runs a JSON array of actions from `--actions` or stdin, in one timeline. Each step waits for
-the screen to settle, or for `--until-text`, `--until-gone`, `--until-app` or `--until-stable`, and
-reports what it acted on and whether anything changed; a step that changed nothing is flagged. A tap
-at a point stops with `moved` when something other than what you last saw is there now. When a person
-acts on the screen, the action stops with `display_preempted`: look again before acting. A plan that
-stops prints what to do next, and `--json` carries it as `stopped.hint` and `stopped.next`, a command
-that only reads. Watching, `capture` and `tree` take view access to the sandbox; acting, recording
-and `start` / `stop` take what running commands does.
-
-Recordings keep the video the screen already streams, without encoding it again, as MP4 in the
-Space folder, outside checkpoints: at most two hours each and 2 GB in all, the oldest going first.
-Recording pauses while the screen reports a focused password field, or a person was asked to step in. Every plan an
-agent runs also leaves its steps under `.cache/cohub/displays/turns/`, so the chat can replay a Turn
-on its recording, or on the screens it returned.
-
-### Boards
-
-A Board is one JSON document with three parts — `board` settings, an `items` map, and an `animations` map — and every command accepts a Board ID or a `.board` path. `get` is resource-scoped, so reading one item does not load the whole Board:
+A Board is one JSON document with `board` settings, an `items` map and an `animations` map (see [Boards](/docs/create/boards) for authoring, animations, and scripts). Every command accepts a Board ID or a `.board` path.
 
 ```bash
 cohub -s <spaceId> boards get boards/plan.board --json
-cohub -s <spaceId> boards get <boardId> --only board
-cohub -s <spaceId> boards get <boardId> --only items
-cohub -s <spaceId> boards get <boardId> --items title,note
-cohub -s <spaceId> boards get <boardId> --within s1
-```
-
-`--since <version>` returns only the changes after that version as `changes`, oldest first (`[]` when nothing changed), or the whole Board when they are unavailable.
-
-`apply` is the only write: a JSON Merge Patch of the document where fields merge, `null` deletes, and anything unmentioned stays. `--replace` makes the document equal to the patch instead of merging it, and needs `--base-version` on a Board that has items. `--dry-run` validates without writing, and `--base-version` / `--mutation-id` control retries.
-
-```bash
+cohub -s <spaceId> boards get <boardId> --only items --items title,note
 cohub -s <spaceId> boards apply <boardId> '{"items":{"title":{"props":{"text":"New title"}}}}'
 cohub -s <spaceId> boards apply <boardId> -i patch.json --dry-run
-cohub -s <spaceId> boards apply <boardId> -i - < changes.json
-```
-
-`boards schema` explains every field, and `boards preset` prints tracks for a preset motion — as an apply-ready patch with `--animation`, or bare `tracks` without it:
-
-```bash
-cohub -s <spaceId> boards schema                 # units, scale, item types, colors, animatable properties
-cohub -s <spaceId> boards schema arrow           # one target
+cohub -s <spaceId> boards schema
 cohub -s <spaceId> boards examples slides > slides.json
-cohub -s <spaceId> boards preset rise --targets a,b --animation intro | cohub boards apply <boardId> -i -
-cohub -s <spaceId> boards preset float --targets ship   # bare tracks, to fold into your own animation
+cohub -s <spaceId> boards history <boardId>
+cohub -s <spaceId> boards export demo.board --animation intro --at 0:6s -o intro.mp4
 ```
 
-`boards history` lists versions or restores one. Playback is shared by every viewer (`play`, `pause`, `resume`, `seek`, `next`, `stop`; `--preroll` on `play` and `seek` waits until every screen has loaded, and `boards viewers` shows how each screen plays it), `boards export` renders images and videos in any built-in theme (`--theme`), and `boards watch` streams changes and playback.
+`apply` is the only write: a JSON Merge Patch where fields merge, `null` deletes and anything unmentioned stays. `--replace` makes the document equal to the patch and needs `--base-version` on a Board with items. `--dry-run` validates without writing; `--base-version` and `--mutation-id` control retries.
 
-`video` and `audio` items accept `props.time` in milliseconds, so an animation track can drive it:
+`play`, `pause`, `resume`, `seek`, `next` and `stop` move playback for everyone viewing the Board; `viewers` shows each screen, `watch` streams changes, and `export` renders an image, a frame sequence or a video with `--theme`.
 
-```json
-{
-  "target": "music",
-  "property": "props.time",
-  "keyframes": [{ "at": 0, "value": 0 }, { "at": 6000, "value": 6000 }]
-}
-```
+## Rooms and RTC
 
-A `task` item is a live card for a generation run: write only `props.taskRunId`, and the server keeps its status and results up to date. Any item can attach `script: { src, params }`, a JavaScript module that runs in a worker and draws or adds behavior; a `custom` item is an empty box whose content the module draws. `cohub boards schema script` lists the module API, and `cohub boards examples custom --module` prints a starter module.
-
-Video export consumes a frame range and uses the range step as its default frame rate:
+Rooms are per-App realtime channels (see [Realtime Rooms & RTC](/docs/collaborate/rooms)). Join with an invite the App gives you, or create one for an App you manage.
 
 ```bash
-cohub boards export demo.board --animation intro --at 0:6s:40ms -o intro.mp4
+cohub rooms create --app <appId|url|username/space/app>
+cohub rooms join <invite> --presence '{"name":"Guide"}'
+cohub rooms get <room>
+cohub rooms events <room> --after 42 --type 'chat.*'
+cohub rooms events <room> --wait 10m
+cohub rooms publish <room> chat.message '{"text":"Hello"}'
+cohub rooms presence <room> '{"status":"away"}'
+cohub rooms leave <room>
 ```
 
+A seat needs no open connection: each call renews it, and it lapses after `--idle` (30 minutes by default) without one. Events are kept in room history (the latest 1,000 published, up to 512 KB), so `--after` resumes where you left off. `cohub rooms connect <room> --input --json` keeps a connection open for bidirectional events and streams NDJSON; `rtc` does the same for WebRTC media through the `cohub-rtc` helper, which the CLI downloads and verifies on first use.
 
-### Search and models
+## Displays, desktop and Runtime
+
+Screens a Space's machine shares — a phone from the Android app, a computer from `cohub runtime up --display`, or a sandbox's virtual screen (see [Displays & Screens](/docs/workspace/displays)):
+
+```bash
+cohub spaces displays ls
+cohub spaces displays capture
+cohub spaces displays tree
+cohub spaces displays tap --name Send
+cohub spaces displays type "hello" --into e3.4
+cohub spaces displays act --actions actions.json
+cohub spaces displays record start
+```
+
+Coordinates are pixels of your latest `capture`. Where a display has an element tree, names and refs from `tree` are more precise. On macOS the terminal running the Runtime needs Screen Recording, and Accessibility to control the screen; Linux needs an X11 session.
+
+`cohub desktop open` shows a file or App in the Cohub desktop that started the current Chat, and can call a method the App exposes:
+
+```bash
+cohub desktop open app://alice/studio/launch
+cohub desktop open <appId|url|username/space/app> --as overlay
+cohub desktop open <app-or-file> --call selection.get
+```
+
+Commands reach only the frontend instance that originated the work, resolved from request provenance; there is no DOM access or script evaluation.
+
+`cohub runtime up` binds a local folder to a Space so its files and local harnesses are served from this machine (see [Local Runtime](/docs/workspace/local-runtime)):
+
+```bash
+cd ./my-project
+cohub runtime up
+cohub runtime up -d
+cohub runtime status
+cohub runtime logs --level warn --follow
+cohub runtime down
+```
+
+Bindings are scoped by local directory, account and environment and stored in `~/.config/cohub/runtime-spaces.json`. `-d` returns the Space link, process ID and log location, then runs in the background; if it is not ready within 30 seconds it exits with code 2 and keeps connecting. `down` retains all data and asks for `--yes` when work is unconfirmed. `attach`, `detach`, `import` and `refresh-models <harness>` manage local harness sync and model catalogs.
+
+## Search, tasks and notifications
 
 ```bash
 cohub search "release notes"
-cohub models ls
-cohub models ls --model-type multimodal --category video
-cohub byok login openai-codex --name codex
-cohub generate "A calm lake at sunrise" --model <model> --output lake.png
-cohub generate -m song2 --text "prompt=upbeat synthwave" --text "lyrics=[Verse] Neon lights" --param seed=42
+cohub search "bug" --types chat --space-id <spaceId>
+cohub tasks ls --status failed
+cohub tasks get <taskRunId>
+cohub inbox list --unread
+cohub inbox read --all
+cohub notifications prefs --set turn.finished.inbox=on
+cohub me sessions --limit 20
+cohub me billing
 ```
 
-`search` finds Spaces, chats by title or by the messages sent in them, and label items. `--types chat,space,label` narrows the result types, and `--space-id` searches every chat you can view in one Space; chat rows show the matching message.
+`search` finds Spaces, Chats (by title or by the messages in them) and label items; `--types chat,space,label` narrows the result types and `--space-id` limits it to one Space. `tasks ls` filters by `--cron-job`, `--space`, `--session`, `--type` and `--status` (see [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules)). `inbox` keeps notifications for later; `notifications prefs` sets the channel for each kind (`mention`, `turn.finished`) per channel (`inbox`, `push`, `email`) — see [Inbox & Notifications](/docs/account/inbox-and-notifications).
 
-`models ls` shows each LLM's per-million-token cost (for example `$3 /M input · $15 /M output`) and hides models marked `hidden`. `models ls --model-type multimodal` lists models by category (`image`, `video`, `audio`, `3d`, `decision`; `--category` narrows to one) and shows each model's unit price (for example `$0.04 / image` or `$0.10–$0.50 / second`); `--json` returns the raw `pricing` object (`unit`, `amount` or `min`/`max`, optional `note`).
+`cohub me` covers account-level data across Spaces: `sessions`, `billing`, `billing-activity` and `activity --days 7`. `cohub profile get <username>`, `cohub profile update` and `cohub profile avatar <path>` handle your public profile. `cohub referrals ls` and `cohub referrals rotate` handle your referral link (see [Profile, Labels & Referrals](/docs/account/profile-labels-and-referrals)). `cohub references query <turn:|session:|space:|checkpoint:...>` inspects forks, mentions, tool calls and file access.
 
-`byok login` connects your own subscription with a device code: open the printed page, enter the code, and the models your plan offers become available as `<your username>/<name>`, where `--name` defaults to `codex`; set a username first. If device codes don't work for your account, add `--link`: open the printed link, sign in, and paste back the address the browser ends up on. Use them with `-p <your username>/codex -m <model>`. `byok` lists your providers and the ones shared with you. `byok share <name> <username>` lets someone use yours under the same name, `byok show <name>` lists who uses it and how much, `byok unshare` and `byok leave` end a share, and `byok rm <name>` disconnects a provider.
+## Public files, skills and feedback
 
-`generate --text <role>=<text>` passes a text input tagged with a role from the model's text inputs (`cohub models show <model>`); repeat it for each text block.
+```bash
+cohub -s <spaceId> public upload ./dist demo
+cohub -s <spaceId> public ls demo
+cohub -s <spaceId> public url demo/index.html
+cohub skills ls
+cohub prompts ls
+cohub feedback "runtime up hangs after sign-in"
+cohub feedback "Board export is blurry" -f board.png -f export.log
+```
+
+`public upload` puts files on the Space's public CDN path without publishing an App; `public url` prints the direct link (see [Public files](/docs/create/public-files)). `skills ls` and `prompts ls` list the skills and prompt templates available as slash commands (see [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts)). `feedback` sends a message with CLI version, OS, environment, account and `COHUB_*` context attached; `-f` attaches files and `--runtime-logs` adds recent Runtime diagnostics.
 
 ## Output discipline
-
-Use `--json` whenever a script or Agent needs to chain commands.
 
 ```bash
 cohub spaces ls --json
 cohub -s <spaceId> spaces sessions ls --json
 ```
 
-Human-readable output is fine for interactive use. JSON is better for automation.
+Use `--json` whenever a script or Agent chains commands; human-readable output is fine interactively. A non-zero exit and a message on stderr mean the command failed.
+
+## Boundaries and common errors
+
+| Symptom or error | Cause and fix |
+| --- | --- |
+| `No target space` | The command needs a Space. Pass `-s`, set `COHUB_SPACE_ID`, run in a directory bound with `cohub runtime up`, or use a command that starts new work and falls back to Home. |
+| `Space '<ref>' not found` | The ID or slug does not exist, or you do not own that slug. Use `username/slug` for someone else's Space. |
+| `Not authenticated` | Run `cohub auth login`, or set `COHUB_EXECUTION_TOKEN` for an ephemeral run. An execution token never falls back to the stored session. |
+| 401 after switching servers | Sessions are scoped to the API base URL. Sign in once per custom server, or pass an execution token. |
+| Commands hang in CI | The background self-update may try npm. Set `COHUB_CLI_AUTO_UPDATE=0`. |
+| `spaces files write` produces an empty file | Content came from neither `-c` nor stdin. Pass `-c`, or pipe content in; stdin is only read when it is not a terminal. |
+| `cp` copies to the wrong side | Bare paths are local unless `-s` or `COHUB_SPACE_ID` declares the current Space. Use `<space>:<path>` to be explicit. |
+| `run` fails immediately without `-s` | `cohub run` never falls back to Home; run inside a bound directory or pass `-s` / `COHUB_SPACE_ID`. |
+| `apps publish` reads the wrong directory | Source detection follows the runtime. Pass `--source local` or `--source workspace`. |
+| `apps domains add` refuses without confirmation | Adding a custom domain charges once when it goes live; pass `--yes` after checking the hostname. |
 
 ## Next steps
 
-- Product loop from the UI: [Quick start](/docs/learn/quick-start)
-- App capabilities and permissions: [App development](/docs/developers/apps)
-- Programmatic access: [SDK](/docs/developers/sdk)
-- Publishing details: [Apps](/docs/create/apps)
-
-## Related
-
-- [Scheduled prompts](/features/scheduled-prompts) — cron for agents with `spaces prompt` and `cron-jobs`
-- [Self-host Cohub](/guides/self-host-cohub) — point the CLI at your own deployment
+- [Spaces](/docs/workspace/spaces) — what a Space is and how targeting works
+- [Chats](/docs/workspace/chats) — Sessions, turns and how a prompt runs
+- [Files & Sandbox](/docs/workspace/files-and-sandbox) — the workspace, uploads and checkpoints
+- [Saves](/docs/workspace/saves) — publish Space configuration with a checkpoint
+- [Apps](/docs/create/apps) — what publishing produces and how visitors reach it
+- [SDK](/docs/developers/sdk) — the same APIs from TypeScript
+- [BYOK](/docs/account/byok) — connect your own model subscription

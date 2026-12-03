@@ -1,169 +1,190 @@
 ---
 title: Files 与 Sandbox
-description: 把 Space 工作区、Sandbox 运行时、端口和预览当作持久的项目表面。
-seoDescription: Space 的 Files 是持久状态，Sandbox 负责执行和预览这些文件。包括浏览、编辑与上传文件的方法，哪些内容适合放进文件，端口预览与休眠规格，本地目录挂作 Runtime，以及虚拟屏幕、手机屏幕共享和游戏开发镜像。
+description: 管理 Space 的 /workspace 工作区文件，在云端 Sandbox 中运行命令，配置镜像、计算规格、休眠与 .cohub/setup.sh 启动脚本，以及预览端口。
+seoDescription: 在 Cohub 中管理 Space 工作区文件，通过 cohub spaces files 与 cohub run 读写文件并执行命令，配置云端 Sandbox 计算规格、镜像、休眠策略、.cohub/sandbox.json 与 .cohub/setup.sh 启动脚本，以及预览监听端口。
 ---
 
-Files 是 Space 的持久状态。Sandbox 是这些文件可被执行与预览的地方。
+本页说明如何管理 Space 中位于 `/workspace` 的持久文件，使用 `cohub run` 在云端 Sandbox 中执行命令，配置计算规格、镜像、休眠策略与 `.cohub/setup.sh` 启动脚本，预览监听端口，以及了解本地 Runtime 的能力边界。
 
-## 工作区文件
+## 工作区文件（`/workspace`）
 
-每个 Space 都有工作区文件系统。
+`/workspace` 下的文件是 Space 的持久状态，由你、该 Space 中的所有 Chat 与已发布 App 共同读写，并在云端 Sandbox 休眠或重启后保留。
 
-你可以：
+- **Web 端：** 浏览目录树、打开并编辑文本文件、上传本地文件或目录、新建文件夹、移动或删除路径，以及对照最近一次 Save 查看待保存更改。
+- **CLI（`cohub spaces files`）：** 当当前目录位于 Space 工作区内（Sandbox 中的 `/workspace` 或已绑定的本地 Runtime 目录）时，路径相对当前目录解析；省略路径表示 Space 根目录。命令输出中的路径（例如 `ls --json`）统一相对 Space 根目录。
 
-- 浏览目录树
-- 打开并编辑文本文件
-- 上传本地文件或目录
-- 创建文件夹
-- 删除或移动路径
-- 对照最近 Save 查看待提交变更
+```bash
+cohub -s <space> spaces files ls [path] [--json]
+cohub -s <space> spaces files cat <paths...> [--json]
+cohub -s <space> spaces files cp [-r] [-n] [-p] [--json] <src...> <dst>
+cohub -s <space> spaces files write <path> -c "hello" [-e utf-8|base64]
+cohub -s <space> spaces files write <path> < ./local-file.txt
+cohub -s <space> spaces files upload <paths...> [--dir <path>] [--json]
+cohub -s <space> spaces files mkdir <path>
+cohub -s <space> spaces files rm <path> [-r]
+cohub -s <space> spaces files mv <from> <to>
+cohub -s <space> spaces files diff [path] [--json]
+```
 
-Agent 使用同一工作区。重要变更应落在文件里，而不只存在于 Chat 文本。
+几个容易忽略的读写细节：
 
-## 什么适合放进文件
+- **`write` 的 stdin 行为：** 省略 `-c` / `--content` 且标准输入不是交互终端（non-TTY）时，`cohub spaces files write <path>` 会直接从标准输入读取内容（如 `< file` 或管道输入）。该命令**没有** `--stdin` 参数。
+- **`cat` 的二进制保护：** 重定向输出时可安全传输原始字节（`cohub spaces files cat assets/logo.png > logo.png`），直接输出到交互终端时会拒绝打印二进制内容；同时支持跨 Space 路径（`<space>:<path>`）。
+- **`cp` 跨 Space 与本地传输：** 用法与 `scp` 一致。`<space>:<path>` 用 Space ID、`username/slug` 或自有 Space slug 指定目标（若本地文件名含 `:` 请写成 `./name`）。声明了 `-s` 或 `COHUB_SPACE_ID` 时，裸路径指向当前 Space，否则指向本地磁盘；`/workspace` 之外的绝对路径一律视为本地文件。`-r` 递归拷贝目录，`-n`（`--no-clobber`）不覆盖已有文件，`-p`（`--preserve`）保留修改时间（上传操作不保留）。
+- **没有 `stat` 与 `download` 子命令：** 查看元数据（`name`、`type`、`size`、`mtimeMs`）请用 `ls --json`，下载文件请用 `cat ... > <file>` 或 `cp`。
 
-适合：
+### 目录列表分页与文件监听
 
-- 应用源码
-- 项目文档与笔记
-- 想保留的生成资产
-- Agent 应重复运行的脚本
-- Apps 的发布目标
+- **目录列表分页：** `/fs/tree` 接口支持 `pagination=true`、`limit`（范围 `1`–`5000`，默认 `1000`）与不透明游标 `cursor`，返回 `nextCursor` 与 `truncated`。受可见性过滤影响，空页仍可能带有 `nextCursor`，因此分页必须以 `nextCursor` 为准。CLI 的 `spaces files ls` 与 SDK 默认的 `files.list()` 会自动拉取全部分页；若后续分页失败，整个调用直接报错，不会返回不完整结果。
+- **文件监听：** 监听器只产生缓存失效提示，从不修改用户文件，文件系统 RPC 始终是权威来源。macOS 使用原生 FSEvents、Windows 在根目录单个句柄上使用 `ReadDirectoryChangesW`、Linux 使用 `inotify`/fsnotify，并提供每 5 秒一轮的轮询扫描降级模式（最多保留 250,000 个条目，可通过 `COHUB_FILEWATCH_BACKEND=auto|fsevents|readdcw|fsnotify|scan` 指定）。上传与拷贝暂存项 `.cohub-upload.*` 以及 socket、FIFO、设备节点不会上报。状态通过 `RuntimeStatus.fileWatcher` 上报，Redis TTL 为 60 秒；缺失或过期代表状态未知，不代表健康。
 
-避免把 Chat 历史当成唯一事实来源。
+## 在工作区执行命令（`cohub run`）
 
-## Sandbox
+使用 `cohub run` 可直接在 Space 的 `/workspace` 中执行 Shell 命令，无需开启一轮 Chat 对话：
 
-Sandbox 是 Space 背后的运行时。
+```bash
+cohub run -s <space> -- npm test
+cohub run -s <space> -c "pnpm build && ls -la dist"
+cohub run -s <space> --async --json -- ./scripts/build.sh
+```
 
-它提供：
+已验证参数：`-s` / `--space <space>`、`--base-url <url>`、`-c` / `--command <cmd>`、`--async`、`--json`。
 
-- Agent 工具与你的命令所需的进程执行
-- 实时预览的端口暴露
-- 与其他 Spaces 的隔离
+- 默认等待命令完成（等待超时 6 小时零 60 秒，每 1500 ms 轮询一次）并输出日志与退出码。
+- 传入 `--async` 可提交后立即返回 `taskRunId`。
+- 传入 `--json` 时，结果包含 `exitCode`、`durationMs`、`output`、`truncated` 与终止原因。
 
-你通常会在这些时刻感知它：
+## 云端 Sandbox
 
-- 安装依赖
-- 启动 dev server
-- 出现可预览端口
-- 空闲后休眠，或配置变更后需要重启
+每个云端 Space 运行在独立的 Sandbox 容器中。可在 Web 端打开 **Space 设置 → Sandbox**（`/spaces/:id/settings#sandbox`），或在 CLI 中使用 `cohub spaces config` 与 `cohub spaces setup` 管理（**没有** `cohub spaces sandbox` 子命令）。
 
-### 规格与休眠
+Sandbox 生命周期状态包括 `pending`、`provisioning`、`ready`、`running`、`stopping`、`stopped`、`error`、`terminated`；停止原因包括 `idle`、`manual`、`replaced`、`cleanup`、`disconnected`。
 
-Space settings 可能包含：
+### 计算规格
 
-- Sandbox 规格 / 尺寸
-- 自动销毁或空闲休眠策略
+在 **Space 设置 → Sandbox → 计算规格** 或通过 `cohub spaces config <space> --spec <standard|boost|ultra|auto>` 切换：
 
-更大规格可能需要更高套餐。部分设置变更后需要重启 Sandbox。
+| 规格 | 名称 | 资源上限 | 订阅要求 |
+| --- | --- | --- | --- |
+| `standard` | Standard | 2 vCPU · 4Gi 内存 | 所有套餐（默认） |
+| `boost` | Boost | 4 vCPU · 8Gi 内存 | Pro |
+| `ultra` | Ultra | 4 vCPU · 12Gi 内存 | Max |
+
+- 仅变更计算规格且镜像未变时，运行中的云端 Sandbox 支持原地调整资源。
+- 传入 `--spec auto`（或在界面清除显式覆盖）可重新继承 `.cohub/sandbox.json` 与 Mod 的配置；显式选择 `standard` 属于覆盖而非继承。
+- 若配置文件请求的规格超出 Space 所有者的套餐权益，实际算力会被限制在可用档位，同时保留原始请求偏好以便查看。
+
+### 镜像
+
+在 **Space 设置 → Sandbox → 镜像** 或通过 `cohub spaces config <space> --image <default|game|auto>` 选择镜像：
+
+| 镜像 | 界面名称 | 内置工具 |
+| --- | --- | --- |
+| `default` | 通用开发 | 常规语言运行时、NumPy、Chrome、Xvfb、FFmpeg、构建工具、OpenGL/EGL 加载库 |
+| `game` | 游戏开发 · CPU | 包含 `default` 全部工具，外加 Godot 4.5.2、Blender、Mesa 软件渲染、Vulkan 诊断工具、SDL 开发库、CMake、Ninja，以及 256 MiB 内存挂载 `/dev/shm`（计入容器内存） |
+
+- 两种镜像均不挂载 GPU。使用 `game` 镜像时，Godot 建议使用 Compatibility 渲染器；Blender Cycles CPU 渲染需显式设置 `scene.cycles.device = 'CPU'` 与 `scene.cycles.use_denoising = False`（未内置 OpenImageDenoise）。
+- 未内置 Godot 导出模板、Android SDK、.NET、Unity 与 Unreal；项目依赖与导出工具请安装在 `/workspace` 持久目录内。
+- 切换镜像需要重启 Sandbox 生效，不会清空工作区与资产卷。
+
+### `.cohub/sandbox.json` 与优先级
+
+项目工作区或 Mod 可以通过 `.cohub/sandbox.json`（合法 JSON，最大 16 KiB，且不能跳出工作区）声明 Sandbox 偏好：
+
+```json
+{
+  "version": 1,
+  "image": "game",
+  "spec": "boost"
+}
+```
+
+`image` 与 `spec` 均为可选项，仅接受 `default`/`game` 与 `standard`/`boost`/`ultra`。不支持自定义镜像地址、启动命令、环境变量、挂载卷或特权参数。
+
+配置按字段从低到高逐级合并：
+
+1. 平台默认值（`default`、`standard`）
+2. 已启用的 Mods（按既有排序，靠后的 Mod 覆盖靠前的 Mod）
+3. 项目自身的 `.cohub/sandbox.json`
+4. 显式 Space 设置（**Space 设置 → Sandbox** 或 `cohub spaces config`）
+
+关键行为：
+
+- **Mod 修改需先 Save：** Mod 的 `.cohub/sandbox.json` 从该 Mod Space 已发布的最新 Save（checkpoint）读取，而非未保存的工作目录。修改 Mod 后必须创建 Save，下游 Space 才会继承新配置。
+- **修改文件不会自动重启：** 编辑 `.cohub/sandbox.json` 或更新 Mod Save 不会中断正在运行的 Sandbox，界面会提示 **重启后生效**，在下一次创建、唤醒或手动重启时生效。
+
+### 休眠、工作区占用与重启
+
+- **休眠：** 在 **Space 设置 → Sandbox → 休眠** 或通过 `cohub spaces config <space> --auto-destroy <idle|never> --idle-ttl <seconds>` 设置。Web 预设包含 5 分钟、15 分钟、1 小时（生产默认 3600 秒）、6 小时、24 小时与 **从不**；CLI 的 `--idle-ttl` 上限为 `2592000` 秒（30 天）。
+- **工作区占用：** **Space 设置 → Sandbox → 工作区占用** 展示 `/workspace` 的空间占用与统计时间。写入 `/workspace` 之外（容器可写层）的软件与文件是临时的，容器重建后会丢失。
+- **重启 Sandbox：** 在 **Space 设置 → Sandbox** 点击 **重启 Sandbox** 可重建容器。运行中的进程与正在执行的 Agent 轮次会停止，`/workspace` 文件保持不变。
+
+## 启动脚本（`.cohub/setup.sh`）
+
+云端 Sandbox 在工作区初始化完成（`space.meta.bootstrap` 变为 `ready`）后，按约定自动发现并执行 `.cohub/setup.sh`。旧路径 `.agents/setup.sh` 不会被执行，也不存在回退或自动迁移。
+
+### 发现与执行顺序
+
+每个新启动的云端 Sandbox 进程会以 Bash 串行执行以下存在的脚本（无需可执行权限），工作目录统一为 `$WORKSPACE_DIR`：
+
+1. `/configs/user/.cohub/setup.sh` —— 由 Home Space 创建 Save 后将 `.cohub/setup.sh` 只读投影到 `/configs/user/.cohub`（不会挂载其他用户 `.cohub/` 文件或模型凭证）
+2. `/mods/<slug>/.cohub/setup.sh` —— 按已启用 Mod 排序依次执行
+3. `/workspace/.cohub/setup.sh` —— 当前 Space 自身的启动脚本
+
+每个脚本运行在独立进程中（`export` 不会影响后续脚本或 Sandbox 环境）。`COHUB_SETUP_DIR` 指向当前脚本所在目录，`WORKSPACE_DIR` 指向宿主工作区：
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$WORKSPACE_DIR"
+pnpm install --frozen-lockfile
+```
+
+### 执行语义、状态与日志
+
+- **按 Sandbox 进程幂等执行：** 每个 Sandbox 进程只自动执行一次（刷新浏览器、断线重连不会重复运行），但在 Sandbox 重启或重建后会重新运行；脚本应保持幂等且不覆盖用户数据。
+- **超时与失败处理：** 单个脚本超时时间为 5 分钟，且必须正常退出（它不是进程管理器，不支持在后台常驻服务）。任一步骤失败会中止后续脚本并将 Sandbox 标记为 `degraded`，但文件访问与修复命令仍保持可用；启动脚本待执行期间，Agent 轮次会等待。
+- **查看状态与日志：** 在 **Space 设置 → Sandbox → 启动脚本** 查看每步结果，或在 CLI 执行：
+
+```bash
+cohub -s <space> spaces setup [space] [--json]
+```
+
+完整输出流式写入 `.cohub/system/setup/<run-id>/<step-number>/`（`stdout.log`、`stderr.log`、`result.json`）。日志跨重建持久化并计入工作区占用，同时受 `.cohub/system/` 强制排除规则保护，不会进入 Save。
 
 ## 端口与实时预览
 
-当进程监听受支持的公开端口时，Cohub 可以预览它。
+当 Sandbox 中的进程监听端口后，Cohub 会在 **端口** 面板中展示该端口及状态（**监听中**、**已关闭**、**检测中**）。
 
-适合端口预览的情况：
+在端口预览中你可以：
 
-- 正在运行 dev server
-- 结果是应用，而不是静态文件
-- 想把该端口发布为 live App
+- 点击 **刷新预览** 重新加载（开发服务器关闭后预览卡片仍会保留，服务恢复后可直接刷新）
+- 点击 **在新窗口打开** 绕开加载缓慢或禁止 iframe 嵌入的响应头
+- 点击 **复制链接** 获取预览地址
+- 点击 **发布 App** 将该监听端口直接发布为 App
 
-静态 HTML 通常可直接作为文件预览，不必长期跑进程。
+静态 HTML 文件可直接在文件树中预览并发布，无需保持常驻服务进程。
 
-## Files 与 Chat 一起用
+## 本地 Runtime 与显示画面
 
-Cohub 的强模式是分屏协作：
+- **本地 Runtime：** Space 也可以连接你本机的本地目录，而不使用云端 Sandbox（详见 [本地 Runtime](/zh/docs/workspace/local-runtime)）。云端环境偏好（`.cohub/sandbox.json`、镜像、计算规格）不会改变本地 Sandbox，且 **本地 Space 永远不会自动执行 `.cohub/setup.sh`**（包括用户级与 Mod 级脚本）。如果本机工作区根目录被移动或替换，文件监听会进入降级状态，需要重启本地 Runtime 重新绑定。
+- **显示画面：** 带有虚拟屏幕或连接显示设备的 Space 可通过 `cohub -s <space> spaces displays` 查看（详见 [屏幕与显示](/zh/docs/workspace/displays)）；常规 Web 与命令行开发使用端口预览与 `cohub run` 即可。
 
-1. 让 Agent 修改工作区
-2. 打开受影响文件
-3. 验证预览
-4. 用更精确的 follow-up 继续 Chat
+## 边界与常见错误
 
-明确指向路径。「更新 `src/page.tsx`」比「修一下页面」更好。
+- **`files write` 没有 `--stdin` 参数：** 传入 `--stdin` 会报未知选项错误。省略 `-c` 后直接重定向或管道输入即可（`cohub -s <space> spaces files write path < file`）。
+- **没有 `cohub spaces sandbox` 命令：** 镜像、算力规格与休眠通过 `cohub spaces config <space>` 配置，启动脚本状态通过 `cohub spaces setup [space]` 查看。
+- **重启 Sandbox 后系统包丢失：** 安装在 `/workspace` 之外的系统包或全局工具位于容器临时可写层，容器替换后会清除。请将依赖留在 `/workspace` 内，或通过 `.cohub/setup.sh` 幂等安装。
+- **非法的 `.cohub/sandbox.json` 会阻止重启：** JSON 语法或字段错误会显示在 **Space 设置 → Sandbox** 中，并阻止新容器创建，直到修复该文件或在 Space 设置/CLI 中同时显式覆盖 `image` 与 `spec`。
+- **启动脚本权限与安全边界：** `.cohub/setup.sh` 以 Sandbox 用户身份运行并可修改 `/workspace`，包括来自已挂载 Mod 的脚本（即使 `/mods/<slug>` 本身只读）。请只导入可信仓库并挂载可信 Mod。旧路径 `.agents/setup.sh` 会被直接忽略。
+- **Mod 偏好未保存不生效：** 修改 Mod Space 中的 `.cohub/sandbox.json` 后，必须先在该 Mod Space 中创建 Save，下游 Space 重启时才会读取到更新。
 
-## 上传
+## 下一步
 
-当 Agent 需要本地材料时上传：
-
-- 设计参考
-- CSV / JSON 输入
-- 已有项目归档或源码目录
-- 媒体资产
-
-上传后，告诉 Agent 文件落在哪里。
-
-## Diffs 与 Saves
-
-待处理工作区变更可与最近 Save 比较。
-
-用 diffs 来：
-
-- 在下一条 prompt 前审查 Agent 修改
-- 决定是否 Save
-- 发现意外删除
-
-Save 会冻结当前里程碑。详见 [Saves](/zh/docs/workspace/saves)。
-
-## 本地目录作为 Runtime
-
-进阶场景下，CLI 可把本地目录挂为 Space Runtime：
-
-```bash
-# 第一次创建并记住该目录的 Space，之后自动复用
-cohub runtime up ./my-project
-```
-
-绑定按目录、账号和环境隔离，保存在 `~/.config/cohub/runtime-spaces.json`。
-这适合让 Cohub Agents 直接面对本地工作树。详见 [CLI](/zh/docs/developers/cli)。
-
-## 共享手机屏幕
-
-当 Cohub Android 应用为某个 Space 提供服务时，还可以把手机屏幕共享给它。在手机上打开该 Space 的 Runtime 菜单，选择「共享屏幕」；
-每次共享 Android 都会请求授权。之后，Builder 和 Host 可以在 Web 或其他设备上通过「屏幕 → 查看」实时看到手机屏幕，
-Space 的 Agent 也可以对它截图、读取屏幕上的控件。屏幕旁的头像表示谁正在查看，带圆环的人可以操作。
-
-如果希望人和 Agent 能在手机上点按、滑动和输入，选择「允许控制」，并在无障碍设置中启用 Cohub。控制只在共享屏幕期间生效。
-人一操作屏幕，正在操作的 Agent 就会暂停，重新看一眼屏幕再继续。你可以随时在 Runtime 菜单或通知中停止共享。
-
-## 虚拟屏幕
-
-云端沙箱可以运行一块虚拟屏幕。在 Space 顶部点屏幕按钮，选择「启动虚拟屏幕」：此后沙箱里启动的程序（比如 Agent 打开的浏览器）都会显示在上面，
-你可以实时查看和操作。在同一处即可停止；沙箱停止时它也会结束。早于此功能创建的沙箱，需要在 Space 设置中「重启 Sandbox」以更新。
-
-想看 Agent 在浏览器里干活、并在需要时接手（比如登录），就让它使用虚拟屏幕，从它给的链接打开屏幕，自己输入即可。你输入的内容只会进入屏幕，不会进入对话。
-
-## 在手机上操作屏幕
-
-在手机或平板上，单指直接操作屏幕：像在屏幕本身上一样点按、拖动和长按。双指捏合缩放、拖动移动视野；操作电脑屏幕时，拖到边缘后继续拖动会滚动屏幕，双指轻点为右键。在屏幕顶部开启「触控板模式」后，手指改为操作鼠标：移动光标，轻点即单击，轻点后接着拖动即拖拽。
-
-点按文本框会自动弹出键盘，文本框失去焦点时自动收起。这需要屏幕能报告文本框：Android 手机、已在「辅助功能」中授权的 Mac、Windows，以及支持无障碍的 Linux 应用。其他情况下，或浏览器没有弹出键盘时，点顶部的键盘按钮或「显示键盘」即可。输入法、自动纠错和语音输入都能正常使用。键盘上方的按键栏提供 Esc、Tab、方向键、功能键和修饰键：点一次 Ctrl 只作用于下一个按键，点两次则保持按下。
-
-## 游戏开发环境
-
-部署提供游戏镜像时，可以在「Space 设置 → Sandbox → 开发环境」中选择。游戏镜像包含 Godot、Blender 和 CPU 软件渲染工具，不提供 GPU。计算规格仍受 Space 所有者的套餐限制。两种镜像均包含 NumPy。Blender 使用 Cycles 渲染时，设置 `scene.cycles.device = 'CPU'` 和 `scene.cycles.use_denoising = False`：当前构建不包含 OpenImageDenoise。
-
-项目和 mod 可以通过 `.cohub/sandbox.json` 推荐环境：
-
-```json
-{ "version": 1, "image": "game", "spec": "boost" }
-```
-
-Space 的显式设置优先于项目文件，项目文件优先于已启用的 mod；多个 mod 按配置顺序依次覆盖。选择「跟随配置」移除镜像覆盖，选择「使用配置中的计算规格偏好」移除规格覆盖。已有 Space 保留原先保存的规格。mod 的变更需要先保存为 Save，才会被使用。
-
-环境变更在下次创建或重启 sandbox 时生效，编辑文件不会打断运行中的任务。偏好暂不可用时，系统使用可用环境并保留原始请求。「配置详情」可查看请求、可用和运行配置，以及来源和限制原因。文件无效时，需要修复文件，或显式选择镜像和计算规格后再重启。工作区文件继续保存在持久化存储中；工作区以外的临时软件安装不会随容器替换保留。云端环境选择不会改变本地 sandbox。
-
-## 实用建议
-
-- 把可发布输出放在稳定路径
-- 不要把密钥放进可能发布的工作区文件
-- 若 UI 提示，重要运行时 / 配置变更后重启 Sandbox
-- 预览看起来过期时，确认进程仍在运行、端口仍正确
-
-## 相关
-
-- [Chats](/zh/docs/workspace/chats)
-- [Saves](/zh/docs/workspace/saves)
-- [Apps](/zh/docs/create/apps)
-- [独立开发者 AI 工作台](/zh/use-cases/indie-developer-ai-workspace) —— 把 Sandbox 当作一个人用的云电脑
-- [Replit Agent 替代](/zh/compare/replit-agent-alternative) —— Sandbox 的对比
+- [Saves](/zh/docs/workspace/saves) —— 创建不可变快照、查看 Diff 与分叉新 Space
+- [Spaces](/zh/docs/workspace/spaces) —— 管理 Space 设置、Home Space 与挂载 Mods
+- [Chats](/zh/docs/workspace/chats) —— 在同一工作区中与 Agent 协作
+- [本地 Runtime](/zh/docs/workspace/local-runtime) —— 绑定本地目录并同步本地 Harness
+- [屏幕与显示](/zh/docs/workspace/displays) —— 截屏、读取元素树与操作共享屏幕
+- [Apps](/zh/docs/create/apps) —— 从单个文件、静态目录或监听端口发布 App
+- [CLI](/zh/docs/developers/cli) —— 完整命令参考与目标 Space 解析规则

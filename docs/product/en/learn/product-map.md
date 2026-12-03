@@ -1,108 +1,123 @@
 ---
 title: Product map
-description: A compact map of the Cohub UI — sidebar, Chat, preview, and settings.
-seoDescription: A map of the Cohub interface — the sidebar with Chats, Saves, Apps and tasks, the Chat transcript and composer, the files and preview pane, and Space settings.
+description: Where to find every area, Library view, Chat right-panel tab, Space Settings section, and Account Settings page in the Cohub web UI.
+seoDescription: Map of the Cohub web UI: Chats and Library areas, 4 Library views, 5 chat panel tabs, 5 Space Settings sections plus Wallet/Commerce, and 8 Account sections.
 ---
 
-This page maps the product surface so the rest of the docs have a shared layout language.
+This page maps the Cohub web interface — top-level areas, Library views, the Space workspace, the five Chat side-panel tabs, Space Settings, Account Settings, and how the documentation sections align with them.
 
-## App shell
+## Top-level navigation
 
-After sign-in, Cohub is a workspace shell:
+Cohub separates top-level navigation by viewport:
 
-- **Left sidebar** — Space switcher, Chats, Saves, Apps, tasks, labels, and account entry points
-- **Main panel** — usually a Chat, sometimes a settings or management page
-- **Preview / files surface** — open files, directories, and ports beside the conversation
-- **Command palette** — `⌘K` / `Ctrl K` for global search and navigation
-- **Help** — `?` for keyboard shortcuts
+| Area | Route | Desktop | Mobile |
+| --- | --- | --- | --- |
+| **Chats** | `/sessions` | Top icon in the left sidebar header | Bottom tab bar |
+| **Library** (`spaces` area) | `/spaces` | Top icon in the left sidebar header | Bottom tab bar |
+| **Account** | `/settings/general` | Sidebar footer entry | Bottom tab bar |
 
-On mobile, the same pieces become drawers and stacked screens instead of a multi-pane desktop layout.
+- **Command palette and help:** Press `⌘K` / `Ctrl K` for global search and navigation, and `?` for the keyboard shortcuts panel.
+- **Mobile tab bar visibility:** The mobile bottom tab bar hides automatically on `/spaces/new`, individual Chat pages (`/spaces/:id/sessions/:sessionId`), and Space sub-pages (`files`, `checkpoints`, `cronjobs`, `apps`, `tasks`).
 
-## Sidebar
+## Library (4 views)
 
-The sidebar is the navigation spine of a Space.
+Opening **Library** (`/spaces`) switches across four top-level collections:
 
-Typical groups:
+| View | Route | What it shows |
+| --- | --- | --- |
+| **Spaces** | `/spaces` | Spaces you own or belong to, plus **New Space** (`/spaces/new`) |
+| **Apps** | `/spaces/apps` | Apps across Spaces, filterable by **Published by me**, **All manageable**, and **Disabled** |
+| **Scheduled** | `/spaces/scheduled` | Scheduled prompts / cron jobs across your Spaces |
+| **Inbox** | `/spaces/inbox` | Account notifications and cross-Space updates (`/inbox` routes here) |
 
-| Area | What it holds |
-| --- | --- |
-| Space header | Current Space, switcher, settings entry |
-| Chats | Conversation list, often organized by labels |
-| Saves | Checkpoint history |
-| Apps | Published surfaces for the Space |
-| Tasks / schedules | Async runs and scheduled prompts |
-| Labels | Custom and system organization |
+## Inside a Space
 
-If something “disappeared”, check labels and collapsed sections before assuming it was deleted.
+Opening a Space loads a three-part workspace on desktop (drawers and stacked views on mobile):
 
-## Chat surface
+### Left sidebar
 
-A Chat page is built around:
+- **Space switcher:** Switch Spaces or jump to another Space at the top of the sidebar.
+- **Quick actions:** **New chat** (`⌘O` / `Ctrl O`), **Settings** (`/spaces/:id/settings`), **Activity** (`/spaces/:id/activity`), and **New save** (`/spaces/:id/checkpoints/new`).
+- **Collapsible lists:** **Chats** (grouped or filtered by system and user labels), **Saves** (immutable snapshots), and **Tasks** (background task runs, collapsed by default).
 
-1. **Transcript** — turns, tool calls, streaming output
-2. **Composer** — message input, model picker, attachments, slash commands, skills, mentions
-3. **Turn tools** — navigation, fork, follow-up control, share/access when available
+### Main pane
 
-Composer is part of Chat, not a separate product area. The important actions are:
+The main pane displays either the active **Chat** — transcript, turn controls, and composer (model/harness selector, attachments, `/` prompts, `/skill:` skills, `@space` references) — or the opened Space sub-page (Save detail, Task run, Activity, Space Settings, Space Wallet).
 
-- Choose a model
-- Send or force-send
-- Attach files or images
-- Use `/` prompts and `/skill:` skills
-- Mention other Spaces with `@space` when you need outside context
+### Chat right panel (5 tabs)
 
-## Files and preview
+Next to a Chat, the right panel organizes Space context into up to five tabs:
 
-Workspace files live with the Space, not only in the Chat transcript.
+| Tab | Internal key | What it shows | Visibility condition |
+| --- | --- | --- | --- |
+| **This chat** | `session` | Generated media and files touched in the current Chat, with turn-jump links | Always shown |
+| **Files** | `files` | Workspace file tree, upload, create file/Board/folder, HTML preview, and live Sandbox ports | Always shown |
+| **Media** | `media` | Space-wide generated media feed | Requires `taskrun.view` |
+| **Apps** | `apps` | Published Apps in this Space, installed Apps, and marketplace access | Always shown |
+| **Scheduled** | `scheduled` | Scheduled prompts / cron jobs configured in this Space | Shown when scheduled jobs are available (`cronjob.view`) |
 
-Common actions:
+## Space Settings (5 sections + Wallet & Commerce)
 
-- Browse and open files
-- Edit text files
-- Upload local files
-- Preview rendered HTML and other supported files
-- Open public Sandbox ports for live apps
+Open `/spaces/:id/settings` from **Settings** in the Space sidebar.
 
-Chat and preview are meant to work together: talk in one pane, inspect artifacts in the other.
+- **Header action buttons:** **Space wallet** (`/spaces/:id/wallet`) and **Commerce** (`/spaces/:id/settings/commerce`).
+- **Five sections** (sidebar nav on desktop, filter chips on mobile):
 
-## Space settings
+| Section | Anchor | What it configures |
+| --- | --- | --- |
+| **Profile** | `#profile` | Public identity of the Space: avatar, name, slug (`/:username/:spaceSlug`), like sticker |
+| **Access** | `#access` | Default access policy for signed-in users and anonymous visitors, custom guest page, members and roles (`host`/`builder`/`guest`), and invite links |
+| **Environment** | `#environment` | Sandbox environment variables and mounted Spaces (Mods under `/mods/<slug>`) |
+| **Channels** | `#channels` | Bind external messaging channels (Discord, Feishu/Lark, WeChat, QQ) and set default models per channel |
+| **Sandbox** | `#sandbox` | Runtime status, compute spec, hibernation policy, storage usage, image, and startup settings |
 
-Space settings cover the durable configuration of a Space:
+## Account Settings (8 sections)
 
-- Profile, slug, and avatar
-- Members and roles
-- Access policy for signed-in and anonymous users
-- Channels
-- Mods
-- Sandbox size / hibernation behavior
-- Environment variables
-- Commerce, when enabled
+Open `/settings/general` from the sidebar footer (desktop) or the **Account** tab (mobile):
 
-Use settings for setup. Use Chat + Files for day-to-day creation.
+| Section | Route | Purpose |
+| --- | --- | --- |
+| **General** | `/settings/general` | Account profile and general preferences |
+| **Billing** | `/settings/billing` | Personal balance, plans, and billing details (hidden if billing is disabled on the instance) |
+| **Activity** | `/settings/activity` | Account-level usage and activity log |
+| **Referrals** | `/settings/referrals` | Referral links and rewards |
+| **User Rules** | `/settings/rules` | Personal instructions and rules synced across Spaces |
+| **Channels** | `/settings/channels` | Create and manage external platform connections (Discord, Feishu/Lark, WeChat, QQ) before binding them to a Space |
+| **BYOK** | `/settings/byok` | Bring your own model API keys and shared credentials |
+| **Notifications** | `/settings/notifications` | Notification delivery preferences |
 
-## Global surfaces
+## Public and global routes
 
-Outside a single Space you also have:
+Outside a single Space settings view, Cohub also serves:
 
-| Surface | Role |
-| --- | --- |
-| Sessions inbox | Cross-space recent Chats |
-| Trending | Discovery of public activity |
-| Public App page | `/:username/:spaceSlug/w/:appSlug` |
-| Account settings | Profile, appearance, billing, referrals, channel defaults |
+- **All Chats:** `/sessions`
+- **Trending:** `/trending`
+- **Public App page:** `/:username/:spaceSlug/w/:appSlug`
+- **Public Space funding page:** `/spaces/:id/fund` (when public funding is enabled by the Space host)
 
-## Mental model
+## Documentation navigation map
 
-```text
-Account
-  └── Spaces
-        ├── Chats + Composer
-        ├── Files + Sandbox + Preview
-        ├── Saves
-        ├── Apps
-        ├── Tasks / Scheduled prompts
-        ├── Labels
-        └── Settings (members, access, channels, mods, env)
-```
+The product docs are organized into seven sections covering all 28 pages matching these surfaces:
 
-When you are lost, ask: **which Space am I in, and which object am I looking at?**
+1. **Learn** — [Overview](/docs), [Quick start](/docs/learn/quick-start), [Core concepts](/docs/learn/core-concepts), and [Product map](/docs/learn/product-map)
+2. **Workspace** — [Spaces](/docs/workspace/spaces), [Chats](/docs/workspace/chats), [Files & Sandbox](/docs/workspace/files-and-sandbox), [Saves](/docs/workspace/saves), [Local Runtime](/docs/workspace/local-runtime), and [Displays & Screens](/docs/workspace/displays)
+3. **Create & Share** — [Apps](/docs/create/apps), [Boards](/docs/create/boards), [Models & Generation](/docs/create/media-and-models), and [Public files](/docs/create/public-files)
+4. **Collaborate** — [Members, invites & access](/docs/collaborate/members-and-access), [Channels](/docs/collaborate/channels), and [Realtime Rooms & RTC](/docs/collaborate/rooms)
+5. **Extend** — [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts), [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules), and [Space Hooks & Webhooks](/docs/extend/hooks-and-webhooks)
+6. **Account** — [BYOK](/docs/account/byok), [Billing, Wallet & Commerce](/docs/account/billing-and-wallet), [Inbox & Notifications](/docs/account/inbox-and-notifications), and [Profile, Labels & Referrals](/docs/account/profile-labels-and-referrals)
+7. **Developers** — [App development](/docs/developers/apps), [CLI](/docs/developers/cli), [SDK](/docs/developers/sdk), and [Self-hosting](/docs/developers/self-hosting)
+
+## Boundaries and common UI gotchas
+
+- **Conditional panels and sections:** **Media** and **Scheduled** tabs in the Chat right panel only appear when you have permission (`taskrun.view` / `cronjob.view`). **Billing** hides when billing is unavailable on the deployment. **Tasks** in the Space left sidebar starts collapsed by default.
+- **Mod changes require a Sandbox restart:** Adding, toggling, renaming, or removing a Mod in Space Settings → **Environment** takes effect after restarting the Sandbox.
+- **Items seemingly missing in the sidebar:** Chats and Saves can be hidden by active label filters or collapsed sections; check label filters before assuming anything was deleted.
+- **Public files web management:** Whether `cohub public` CDN assets have a dedicated web management screen is not currently publicly documented; manage them through the CLI — see [Public files](/docs/create/public-files).
+
+## Next steps
+
+- [Quick start](/docs/learn/quick-start) — complete your first Space, Chat, Save, and App
+- [Core concepts](/docs/learn/core-concepts) — object definitions and role boundaries
+- [Spaces](/docs/workspace/spaces) — Space lifecycle and settings
+- [Chats](/docs/workspace/chats) — composer, controls, and shortcuts
+- [Files & Sandbox](/docs/workspace/files-and-sandbox) — files, preview, and Sandbox runtime
