@@ -116,7 +116,9 @@ cohub generate "..." --model <model> --meta '<json>'      # pass model metadata
 
 ## Speech (TTS)
 
-Pick the speech model from the catalog instead of a fixed id: run `cohub models ls --model-type multimodal --category audio`, then `cohub models show <model>` on the candidates. To design a voice, use one that declares `meta.voice_prompt`; to clone, use one whose input takes `audio`.
+Pick the speech model from the catalog instead of a fixed id: run `cohub models ls --model-type multimodal --category audio`, then `cohub models show <model>` on the candidates. For per-request voice design, use one that declares `meta.voice_prompt`; for per-request voice cloning, use one whose input takes `audio`.
+
+For a reusable original Inworld voice on a deployment that enables voice management, use `cohub voices design --help`. Save the private receipt file, publish with `cohub voices publish --receipt <file>`, and pass the file's `voiceId` to `cohub generate -m inworld-tts-2-flash --param voice=...`. Delete unused voices with `cohub voices delete --receipt <file>` before the receipt expires. Do not include the receipt in Chat output.
 
 ```bash
 TTS_MODEL=<model id from the catalog>

@@ -276,6 +276,7 @@ export type { RequestSource, RequestSourceVia } from "@cohub/protocol/provenance
 export {
   GENERATION_CATEGORIES,
   GenerationPolicyError,
+  INWORLD_VOICE_MODEL,
   assertGenerationRequestAllowedByPolicy,
   decodeGenerationPolicy,
   encodeGenerationPolicy,
@@ -290,6 +291,9 @@ export {
   parseGenerationPolicyFromEnv,
 } from "@cohub/protocol/generation";
 export type {
+  DeletedVoice,
+  DesignedVoice,
+  DesignVoiceRequest,
   GenerationCategory,
   GenerationCategoryGroup,
   GenerationModelPolicy,
@@ -297,6 +301,8 @@ export type {
   GenerationParameterConstraint,
   GenerationPolicy,
   GenerationUsageBilling,
+  ManageVoiceRequest,
+  PublishedVoice,
 } from "@cohub/protocol/generation";
 export type { RawHttpResponse } from "./transport.js";
 export {

@@ -278,3 +278,68 @@ cohub generate "write a hopeful chorus about sunrise after a storm" \
 Role-qualified media values add `meta.role` to that content block. Repeat `--image reference_image=...` for multiple reference images. Seedance role-qualified media should use public URL inputs. Do not mix first/last frame roles with reference roles (`reference_image`, `reference_video`, `reference_audio`) in one request. Seedance 2 reference audio is additive to image or video; audio-only is rejected.
 
 Platform `.cohub/generations` YAML is what the API/worker validate against (`includeBuiltinModels: false`). Copy the Seedance examples above onto the live PVC if you want reference audio accepted in production.
+
+## Inworld voice management
+
+In a full-access Chat, `cohub voices` designs one original Inworld draft and
+saves a receipt file. Publish before using the voice ID with the existing speech
+model; use the same receipt file to delete a draft or a published voice.
+
+```bash
+umask 077
+cohub voices design --language en-US \
+  --prompt "An original warm alto narrator with crisp diction and an unhurried pace." \
+  --preview-text "The morning train crossed the valley just as the sky turned gold." \
+  --out voice.json
+cohub voices publish --receipt voice.json
+cohub generate "This is a test of the new voice." -m inworld-tts-2-flash \
+  --param "voice=$(jq -er .voiceId voice.json)" --output speech.mp3
+cohub voices delete --receipt voice.json
+```
+
+The receipt is signed for the caller, Space, model and relay; it expires after
+seven days. Keep it private and delete unused voices before it expires. Both
+publish and delete require a receipt, not a bare voice ID. Delete can be repeated
+with a valid receipt: “already absent” means the relay confirmed voice not found.
+Cohub doesn't store a voice registry or ownership records and cannot recover a
+lost or expired receipt. There is no list, clone, or arbitrary-ID management.
+
+The SDK methods are `client.generations.designVoice`, `publishVoice`, and
+`deleteVoice` (on `POST /api/generations/voices/{design,publish,delete}`). They
+require an account or an execution credential for a full-access turn in the
+requested Space, plus `generation.create` and `session.prompt.fullaccess`.
+
+### API service configuration
+
+Voice management is off by default. Configure only the trusted API service:
+
+| Variable | Value |
+| --- | --- |
+| `INWORLD_VOICE_RELAY_BASE_URL` | Explicit HTTPS origin of a New API relay that serves `/v1/audio/voices`; no generation-gateway fallback. |
+| `INWORLD_VOICE_RELAY_TOKEN` | Relay credential allowed to manage `inworld-tts-2-flash`. Never pass it to a Chat. |
+| `INWORLD_VOICE_RECEIPT_KEY` | Dedicated random signing secret (at least 32 characters), shared across the API replicas of this deployment only. Changing it or the relay origin invalidates old receipts. |
+| `INWORLD_VOICE_ALLOW_UNBILLED_DESIGN` | Leave unset to disable design. Set `true` only where creating voices without a Cohub user charge is explicitly intended. Publish and delete remain available with relay config and a valid receipt. |
+
+For a real DEV smoke, confirm the effective API voice relay and **worker**
+`GENERATION_BASE_URL`/`GENERATION_API_KEY` both route to New API DEV and the same
+Inworld account for `inworld-tts-2-flash` before any write. The normal worker
+fallback (`router.neta.art`) does not isolate that test. Use a scoped branch
+preview if necessary, with the Inworld model declaration installed and the
+branch-built CLI in a fresh full-access Chat. Use only Cohub execution auth in
+Chat; keep receipt/ID/audio URL and upstream logs private. Decode the saved MP3,
+delete the fixture, and verify the second delete reports “already absent.” If a
+design times out after submission, don't blindly retry: the relay operator may
+need to inspect DEV to check for and remove an orphan draft.
+
+### Billing boundary
+
+This synchronous management path does not charge Cohub users or Space wallets.
+New API's shared relay wallet/audit logs are not end-user charging. Publish and
+delete have no charge; synthesis still uses the existing generation billing.
+A paid design operation is a follow-up: reuse `generationReserveHolds` and
+`spaceWalletBilling.recordUsage` with a stable operation ID and opt-in positive
+fixed price configuration. Pin the payer in the hold and retain a durable
+settlement retry/reconciliation path for ambiguous upstream outcomes or ledger
+failures before enabling charges; the current generation billing retry is tied
+to task runs, not these synchronous calls. Do not enable unbilled design as a
+substitute for approving a production price.

@@ -1,7 +1,12 @@
 import type {
   CreateGenerationTaskRequest,
   CreateGenerationTaskResponse,
+  DeletedVoice,
+  DesignedVoice,
+  DesignVoiceRequest,
   GenerationTaskResult,
+  ManageVoiceRequest,
+  PublishedVoice,
 } from "@cohub/protocol/generation";
 import type { HttpTransport } from "../transport.js";
 import type { TaskRunDetailResponse } from "../types.js";
@@ -81,6 +86,26 @@ export class GenerationsApi {
 
   async create(request: CreateGenerationTaskRequest): Promise<CreateGenerationTaskResponse> {
     return this.transport.request<CreateGenerationTaskResponse>("/api/generations", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+    });
+  }
+
+  designVoice(request: DesignVoiceRequest): Promise<DesignedVoice> {
+    return this.voiceRequest<DesignedVoice>("design", request);
+  }
+
+  publishVoice(request: ManageVoiceRequest): Promise<PublishedVoice> {
+    return this.voiceRequest<PublishedVoice>("publish", request);
+  }
+
+  deleteVoice(request: ManageVoiceRequest): Promise<DeletedVoice> {
+    return this.voiceRequest<DeletedVoice>("delete", request);
+  }
+
+  private voiceRequest<T>(operation: "design" | "publish" | "delete", request: DesignVoiceRequest | ManageVoiceRequest): Promise<T> {
+    return this.transport.request<T>(`/api/generations/voices/${operation}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(request),
