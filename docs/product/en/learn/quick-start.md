@@ -1,93 +1,115 @@
 ---
 title: Quick start
-description: Create a Space, chat with an Agent, touch files, save a checkpoint, and publish an App.
-seoDescription: Run one full Cohub loop — create a Space, chat with an Agent, edit its files, save a checkpoint when the work is good, and publish it as an App others can open.
+description: Create a Space, run an Agent Chat, inspect files, take a forkable Save checkpoint, and publish an App via Web or CLI.
+seoDescription: Create a Cohub Space, run an Agent Chat, inspect workspace files, take a forkable Save checkpoint, and publish an App via Web or CLI, plus common errors.
 ---
 
-This is the shortest useful loop in Cohub. Aim for one clean pass, not perfection.
+This guide walks through one end-to-end Cohub workflow: sign in, create a Space, run a Chat that edits workspace files, take a Save checkpoint, and publish an App.
 
-## 1. Sign in and open Cohub
+## 1. Sign in
 
-Open [cohub.live](https://cohub.live) and sign in.
+- **Web:** Open [cohub.live](https://cohub.live) and sign in. Existing accounts return to recent work.
+- **CLI:** Authenticate with Logto device authorization and verify your session:
 
-If you already have Spaces, the app returns you to recent work. Otherwise create a new Space.
+```bash
+cohub auth login
+cohub auth whoami
+```
 
 ## 2. Create a Space
 
-1. Create a Space with a clear name.
-2. Optionally set a public slug later in settings.
-3. Enter the Space. You land on a new Chat.
+- **Web:** Open `/spaces/new` (**New Space**).
+  1. Enter a **Name** (required). Optionally set a **Slug** (1–80 lowercase ASCII letters, digits, hyphens, or underscores, starting and ending with a letter or digit) and **Description**.
+  2. Under **Bootstrap Source**, keep **Blank** selected, or choose **Git Repo** (repository URL, optional branch/tag/commit ref, optional access token) or **Save** (a Save UUID to fork an independent Space).
+  3. On a supported desktop device, **Location** lets you choose **Cloud** or **This device** with a local folder.
+  4. Click **Create Space**. Sandbox provisioning and content bootstrap run independently, and Cohub opens the new Space.
+- **CLI:**
 
-A new Space is already a workspace: files, Sandbox, Saves, and Apps are available even if empty.
-
-## 3. Start a Chat
-
-1. Pick a model if needed.
-2. Tell the Agent what you want to build or explore.
-3. Prefer concrete goals: “scaffold a landing page”, “inspect this repo”, “draft an API”.
-
-Useful first prompts:
-
-```text
-Create a minimal static site in this Space and explain the file layout.
+```bash
+cohub spaces create --name "demo-space" --json
+cohub spaces ls
 ```
 
+## 3. Run a Chat
+
+- **Web:** In the new Space, start a Chat, select a model if needed, and give the Agent a concrete task in `/workspace`, for example:
+
 ```text
-Review the workspace, then propose a short plan before editing.
+Create a minimal static site in index.html and explain the file layout.
 ```
 
-## 4. Work with files
+- **CLI:** Send a prompt with the top-level `cohub prompt` command and wait for the reply:
 
-While the Agent works:
+```bash
+cohub -s <space> prompt "Create a minimal static site in index.html and explain the file layout." --wait
+```
 
-- Open the files tree
-- Inspect generated or edited files
-- Upload reference assets if needed
-- Preview HTML or a running port when available
+Use `--stream` instead of `--wait` to stream assistant output, and `--timeout 10m` to cap the wait. `<space>` accepts a Space ID, a slug you own (such as `home`), or `username/slug`.
 
-You do not need to leave Chat to verify progress. Keep the conversation and the workspace side by side.
+## 4. Inspect workspace files
 
-## 5. Save a checkpoint
+- **Web:** Keep Chat and the files tree side by side to inspect generated or edited files, upload reference assets, and preview HTML output or a running port.
+- **CLI:** Inspect files and uncommitted changes against the last checkpoint (omitting a path targets `/workspace`):
 
-When the Space reaches a meaningful state:
+```bash
+cohub -s <space> spaces files ls
+cohub -s <space> spaces files cat index.html
+cohub -s <space> spaces files diff
+```
 
-1. Create a Save
-2. Give it a short label or note you will understand later
-3. Confirm the diff looks right
+## 5. Create a Save (checkpoint)
 
-Save after a working milestone, not after every message.
+A Save records an immutable workspace snapshot (called a `checkpoint` in the CLI and API).
+
+- **Web:**
+  1. Open **New save** to reach **Save workspace**.
+  2. Optionally expand **Review changes** to inspect pending workspace diffs.
+  3. Enter an optional **Description** (leaving it empty falls back to the commit hash in lists) and click **Save**.
+  4. Submitting redirects to the Save task run. Once created, open the Save detail view to inspect file stats and diffs (**Compare against** parent or another Save), use **Copy ID**, or click **New space** to open `/spaces/new?checkpointId=<id>` and fork an independent Space from that snapshot.
+- **CLI:**
+
+```bash
+cohub -s <space> spaces checkpoints create "Initial static site"
+cohub -s <space> spaces checkpoints ls
+cohub -s <space> spaces checkpoints diff <checkpointId>
+cohub spaces create --name "demo-fork" --checkpoint <checkpointId>
+```
 
 ## 6. Publish an App
 
-If the Space has something shareable:
+Publish output from the Space as an App with an App slug:
 
-1. Open the HTML file, site directory, or live port
-2. Publish it as an App
-3. Choose an App slug
-4. Open the public URL
+| Target | CLI flag | Use when |
+| --- | --- | --- |
+| File | `--file <path>` | Single HTML page |
+| Directory | `--dir <path>` | Static site directory with `index.html` and assets |
+| Port | `--port <port>` | Live app listening on a Sandbox port |
 
-App targets:
+- **Web:** Publish an HTML file, a static site directory, or a running port from the Space, pick an App slug, and open the published URL.
+- **CLI:**
 
-| Target | Use when |
-| --- | --- |
-| File | Single HTML page |
-| Directory | Static site with `index.html` and assets |
-| Port | Live app running in the Sandbox |
+```bash
+cohub -s <space> apps publish demo --file index.html --visibility public
+cohub -s <space> apps publish site --dir dist --visibility public
+cohub -s <space> apps publish app --port 5173 --visibility public
+```
 
-## 7. Optional next steps
+Pass `--source workspace` or `--source local` to pick the source explicitly (auto-detected from Runtime by default). `--visibility` accepts `public` or `space`.
 
-- Invite a collaborator from Space settings
-- Bind a Channel if you want Discord / Telegram / Feishu / WeChat entry points
-- Use the [CLI](/docs/developers/cli) for the same loop from a terminal
-- Mount Mods or skills when you want reusable tooling
+## Boundaries and common failures
 
-## Done when
+- **Saves do not restore a Space in place:** You can inspect files, view diffs, and fork a Save into a new Space via **New space** (`/spaces/new?checkpointId=<id>`) or `cohub spaces create --checkpoint <id>`, but you cannot roll back the current Space in place.
+- **Concurrent Saves fail with HTTP 409 (`Save in progress.`):** Only one Save can run at a time in a Space. Wait for the active Save task run to finish before creating another.
+- **CLI target-Space fallback:** When `-s <space>`, `COHUB_SPACE_ID`, and a directory Runtime binding are all unset, `prompt`, `completion`, `decision`, `generate`, `apps`, and `public` fall back to your `home` Space, while other Space commands (`spaces files`, `spaces checkpoints`, `run`) fail until you pass a target. Pass `-s <space>` explicitly to avoid modifying `home` by accident.
+- **Space slug constraints:** **Slug** on `/spaces/new` accepts only 1–80 lowercase ASCII letters, digits, hyphens, and underscores, and must start and end with a letter or digit.
+- **Local folder already bound on `This device`:** Choosing a folder linked to a currently running Space blocks Space creation until you open the linked Space or pick another folder. If the linked Space is not running, creating a new Space rebinds that folder.
+- **Private Git repo tokens are one-time:** On `/spaces/new`, the optional access token under **Git Repo** is used for bootstrap and is not stored.
 
-You can answer yes to all four:
+## Next steps
 
-1. I have a Space
-2. I have at least one Chat with useful history
-3. I created a Save I could restore or fork from
-4. I know how to publish an App when output is ready
-
-Next: dig into [Spaces](/docs/workspace/spaces), [Chats](/docs/workspace/chats), or [Apps](/docs/create/apps).
+- [Spaces](/docs/workspace/spaces)
+- [Chats](/docs/workspace/chats)
+- [Files & Sandbox](/docs/workspace/files-and-sandbox)
+- [Saves](/docs/workspace/saves)
+- [Apps](/docs/create/apps)
+- [CLI](/docs/developers/cli)
