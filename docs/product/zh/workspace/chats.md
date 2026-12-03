@@ -1,157 +1,174 @@
 ---
 title: Chats
-description: 使用 Chats 与 composer 和 Agent 协作 — 模型、turns、forks、skills 与分享。
-seoDescription: Space 里的每段对话上下文就是一个 Chat，CLI 与 API 中叫 session。页面讲新建与分叉、右侧栏的产出标签、composer 里的模型、附件、slash 命令和 @space 提及，还有 follow-up 的 steer 与取消，以及 Chat 的访问控制。
+description: 在 Cohub Chat 中选择模型与运行时选项，使用右侧 5 个标签页，控制排队 follow-up、引导与停止，配置语音朗读、对话归档与快捷键。
+seoDescription: 在 Cohub Chat 中与 Agent 协作：配置模型、Thinking level、上下文窗口、只读与本地 Harness，使用右侧 5 个标签页、排队 follow-up 与引导/停止/分叉控制、语音朗读、全员归档、cohub prompt 命令与完整快捷键。
 ---
 
-Chat 是 Space 内的对话上下文。在 CLI / API 中，它是 **session**。
+本页说明如何在 Chat 中发送提示并配置运行参数，右侧 5 个标签页各自展示什么内容，排队 follow-up、引导（Steer）、停止（Stop）、语音朗读与归档如何运作，以及对应的快捷键和 CLI 命令。
 
-## 创建与打开 Chats
+## 运行一个 Chat
 
-- **New Chat** 在当前 Space 开启新线程
-- 侧栏列出最近 Chats，常按 labels 分组
-- 跨 Space 的最近 Chats 也会出现在 sessions inbox
+每个 Chat 都是 Space 内按回合（Turn）推进的对话线程（在 CLI 与 API 中称为 `session`）。发送提示后会启动一个 **Turn**，流式输出 Agent 回复和工具调用，直至该回合结束。
 
-目标分叉时开多个 Chats；需要连续性时保持同一 Chat。
+### 输入框与模型配置
 
-## Chat 结构
+- **模型选择器：** 按 `⌘ Shift M` / `Ctrl Shift M`（或点击选择器）切换平台模型、Home Space `.cohub/models.json` 中配置的自定义 Provider，或 BYOK / 共享的 ChatGPT（Codex）订阅（`<username>/<name>`）。
+- **Thinking level：** 在输入框选择思考深度，或通过 CLI 参数 `--thinking-level <off|minimal|low|medium|high|xhigh|max|ultra>` 指定。
+- **Context window（上下文窗口）：** 生效优先级为 `platform < mod < user < prompt`，上限不超过平台值。Web 端会在消息 token 用量中显示当前上下文窗口；如需从某条提示起固定会话窗口，使用 CLI 参数 `--context-window <tokens>`（或在 `.cohub/models.json` 中按模型覆盖）。
+- **发送前压缩（Compact first）：** 长会话的 prompt 缓存过期时，Web 端会弹出冷缓存提示并提供 **先压缩**（Compact first）按钮，在下一条消息发送前压缩上下文；CLI 对应参数为 `--compact-first`。
+- **只读模式（Read-only）：** 通过 `cohub prompt --read-only` 以 `accessMode: "read_only"` 运行云端 Cohub 回合，将 Agent 限制在只读检查工具（`read`、`ls`、`find`、`grep`）。（Web 端 Cohub 对话以 `full_access` 发送；本地 Harness 对话则在界面提供包含 `read_only` 的审批模式。）
+- **本地 Harness：** Space 接入本地 Runtime 后，可从默认云端 `cohub` 切换为本地 Harness（`pi`、`codex`、`claude`、`workbuddy`、`cursor`、`antigravity`），并在 Web 端或 CLI 中设置 `--harness`、`--approval-mode <inherit|auto|full_access|read_only>` 与 `--service-tier <tier>`（如 Codex Fast 的 `priority`）。
 
-| 部分 | 作用 |
-| --- | --- |
-| Transcript | 消息、工具调用、流式输出 |
-| Turns | 可导航的工作单元 |
-| Composer | 输入、模型、附件、slash 工具 |
-| Header / actions | 重命名、分享 / 访问、相关工具 |
+```bash
+cohub -s <space> prompt "检查 src/auth.ts 是否存在 token 泄漏" --read-only --thinking-level high --wait
+cohub -s <space> prompt --session <sessionId> "压缩后继续排查" --compact-first --context-window 128000 --stream
+cohub -s <space> prompt --harness codex --approval-mode read_only --service-tier priority "运行单元测试" --wait
+```
 
-## 侧栏
+### 附件、`/` 命令、提及与跨 Space 回复
 
-右侧栏把 Chat 的产出放在手边。
+- **附件：** 在 Web 输入框附加图片或文本文件；CLI 可重复传入 `--image <path>` 附加图片。
+- **斜杠命令与 skills（`/`）：** 输入 `/` 调用来自当前 Space、Home Space、已挂载 Mods 或平台的 prompt templates 与 skills（如 `/skill:name`）。Prompt templates 支持插值 `{{cohub.session.id}}`、`{{cohub.space.id}}` 和 `{{cohub.user.uuid}}`，未知或不可用变量保留原文。
+- **提及（Mentions）：** 输入 `@space` 引入其他可访问 Space 的上下文；粘贴公开 App URL 可生成 App 提及；输入 `@` 提及 Space 成员会向有权限打开该对话的成员发送通知。
+- **仅记录备注（不触发 AI 回复）：** 使用 `cohub prompt --note` 在对话中写入一条不触发 Agent 回复的消息。
+- **跨 Space 回复（`--reply`）：** 将任务交给另一个 Space，并在其完成后把最终回复送回调用方 Chat：
 
-| Tab | 内容 |
-| --- | --- |
-| 本对话 | 这个 Chat 生成的媒体（含实时进度）和改动的文件 |
-| 文件 | Space 文件树，本对话改动过的文件带有圆点标记 |
-| 媒体 | Space 内全部生成结果，可按类型筛选 |
-| 应用 | 已安装的 Apps |
+```bash
+cohub -s <targetSpace> prompt --reply "汇总 docs/ 最近的改动"
+```
 
-改动的文件来自 Agent 的 write / edit 工具调用。shell 命令写入的文件不会归属到 Chat。CLI 可用 `cohub spaces sessions files <sessionId>` 查看同样的数据。
+## 右侧工作区面板（5 个标签页）
 
-## Composer
+Chat 右侧的工作区面板（`Ctrl ⌥ →` / `Ctrl Alt →` 切换显隐）按以下顺序提供最多 5 个标签页：
 
-Composer 是你驱动 Agent 的入口。
+| 标签页 | 内部键 | 展示内容 | 显示条件 |
+| --- | --- | --- | --- |
+| **本对话**（This chat） | `session` | 当前对话生成的 **媒体** 与 Agent 通过 `write`/`edit` 工具修改的 **改动的文件**，支持跳回对应回合 | 始终显示 |
+| **文件**（Files） | `files` | 工作区文件树、上传、新建文件/Board/文件夹、HTML 预览与运行中的 Sandbox 端口 | 始终显示 |
+| **媒体**（Media） | `media` | 整个 Space 的媒体生成流 | 需具备 `taskrun.view` 权限 |
+| **应用**（Apps） | `apps` | 当前 Space 已发布 App、已安装 App 与市场入口 | 始终显示 |
+| **定时**（Scheduled） | `scheduled` | 当前 Space 配置的定时提示 / cron job | 定时任务可用（`cronjob.view`）时显示 |
 
-### 发送消息
+通过 CLI 查看某个对话改动过的 Space 文件：
 
-- `Enter` 发送
-- 需要绕过本地拦截时可用 force send
-- 长说明可粘贴，也可作为文件附加
+```bash
+cohub -s <space> spaces sessions files <sessionId> --limit 100
+```
 
-### 选择模型
+## 回合控制：排队、引导、停止与分叉
 
-按任务选择模型。UI 允许时，可在 turns 之间切换。
+### 排队中的 follow-up
 
-想用自己的订阅，可在 **设置 → BYOK** 中连接，例如用 ChatGPT 登录以使用 Codex 模型。连接后，它的模型会出现在你设定的名称下，用量计入你的套餐，不消耗 Cohub 额度。你可以按用户名把它共享给其他用户。对方以 `<你的用户名>/<名称>` 选择它的模型，看不到你的登录凭证；你可以看到每个人的用量。
+当 Agent 正在执行某个 Turn 时，新发送的消息会作为 follow-up 进入队列。当前回合结束后，系统按发送者 Home Space 中 `.cohub/agent.json` 的设置认领队列：
 
-### 附件
+```json
+{
+  "version": 1,
+  "followupDelivery": "one_by_one"
+}
+```
 
-当 Agent 需要工作区里还没有的素材时，附加图片或文件。
+- `together`（未配置或无 Home Space 时的默认值）：将排队中的 follow-up 合并为一个回合处理（超出单回合消息数或字节预算的部分留待下次认领）。
+- `one_by_one`：按发送顺序把每条 follow-up 作为独立回合依次执行。
 
-### Slash commands 与 skills
+队列中最早那条 follow-up 的配置决定该次认领的投递模式。
 
-输入 `/` 浏览 prompt templates 与 skills。
+### 引导（Steer）、停止（Stop）、取消与分叉（Fork）
 
-- Prompt templates 插入结构化指令
-- Skills 常以 `/skill:name` 出现
-- 可用性取决于 Space、用户、平台和已挂载 Mods
+- **引导（Steer）：** 插队执行而不粗暴中断正在跑的工具。云端 Turn 会等当前已发出的工具调用完成后，在下一次模型请求前停下，把引导消息连同工具结果一起作为下一回合执行；本地 Harness 上的 Turn 则会立即停止。引导消息始终单独执行，不受 `followupDelivery` 影响。Web 端可在排队消息上点击 **现在引导**（Steer now），CLI 可用 `--steer` 或 `turns steer`。
+- **停止（Stop）：** 立即中断当前运行中的 Turn。在 Web 端，停止还会把排队中的引导和 follow-up 按原顺序退回输入框（位于现有草稿之前；包含无法退回输入框的附件的消息会留在队列中）。对于 Cohub 无法联系但已在远端结束的终端任务，可使用 `turns stop --confirm-stopped` 结单。
+- **取消（Cancel）：** 在排队中的 follow-up 开始执行前将其取消。
+- **分叉（Fork）：** 从任意已结束的 Turn 分叉出一条新 Chat，保留原对话历史不变。
 
-Prompt templates 可通过 `{{cohub.session.id}}`、`{{cohub.space.id}}` 和 `{{cohub.user.uuid}}` 引用当前上下文。未知或不可用的变量会保留原文。
+```bash
+cohub -s <space> prompt --session <sessionId> --steer "先不要重构，直接补测试"
+cohub -s <space> spaces sessions turns steer <sessionId> <turnId>
+cohub -s <space> spaces sessions turns cancel <sessionId> <turnId>
+cohub -s <space> spaces sessions turns stop <sessionId> <turnId>
+cohub -s <space> spaces sessions turns fork <sessionId> <turnId> --title "备选方案"
+cohub -s <space> spaces sessions turns wait <sessionId> <turnId> --stream --timeout 10m
+```
 
-### Mentions
+## 语音朗读（Read aloud）
 
-当你希望 Agent 拉取另一个你可访问 Space 的上下文时，使用 `@space`。粘贴公开 App URL 可创建 App mention，供 Agent 解析或下载。
+在 `.cohub/speech.json` 中配置 TTS 音色后，已完成的 Agent 回复可朗读播放：
 
-输入 `@` 并选择 Space 成员即可提及某人：对方会在收件箱收到通知，如果开启了推送或邮件，也会通过这些渠道收到。只有能打开该对话的人才会被通知。
+```json
+{
+  "tts": {
+    "model": "qwen-audio-3.1-tts-flash",
+    "meta": { "voice_prompt": "A calm, clear narrator with a warm tone" },
+    "parameters": { "instructions": "Speak at a relaxed pace." }
+  }
+}
+```
 
-Mentions 适合有意的上下文引用，不适合每条消息都用。
+- **生效优先级：** Cohub 依次查找 **Space**（`.cohub/speech.json`）→ **用户**（Home Space `.cohub/speech.json`）→ **平台**（平台 Space `.cohub/speech.json`），首个定义 `tts` 的层级整体生效（不同层级不会合并）。三层均未配置时，界面不显示朗读按钮。Space 内文件写入即生效；用户级与平台级文件须在对应 Space 创建并发布 Save 后生效。
+- **渲染与缓存：** 仅朗读已完成 Agent 回合的最终回复，自动剔除代码块、链接、URL 与 Markdown 标记；超过 6,000 字符的内容会在句界截断，并按段切片（首段较短以便尽早开播，后续每段约 480 字符上限）。音频按回复和音色渲染一次并缓存于 `turn.meta.speech[voice]`，同音色查看者共享，由触发朗读的用户按生成任务计费。
+- **Web 端：** 点击回复下方的朗读按钮即可在首段就绪后按序播放（同一时间仅播放一条回复）。
+- **CLI：**
 
-### 通知
+```bash
+cohub -s <space> spaces sessions turns speak <sessionId> <turnId>
+cohub -s <space> spaces sessions turns speak <sessionId> <turnId> --no-wait --json
+```
 
-你发起的任务完成或失败时，如果你不在 Cohub 前台，会收到一条推送；结果本身就在对话里。**资源库 › 通知** 保留提及你的消息直到你读过；同一对话的多次更新会合并为一条，打开对话后所有设备上的相关条目都会标为已读。可以在 **设置 › 通知** 中按类型选择收件箱、推送和邮件，比如让完成的任务也留在收件箱。
+默认等待全部音频段完成并输出 URL；传入 `--no-wait` 会立即返回。除非所有分段均成功完成，否则退出码为 `1`。
 
-### 来自其他 Space 的回复
+## 归档、标签与访问控制
 
-Agent 可以把任务交给另一个 Space 并等待结果：`cohub -s <space> spaces prompt --reply "…"`。那个对话完成后，最终回复会作为来自该 Space 的消息回到这里，Agent 接着处理。回复到达前，发出的消息会显示「等待回复」。
+- **归档对话：** 归档会为对话打上 Space 级系统标签 `session:archived`（`Archived`），对**该 Space 的所有成员生效**，将其从默认活跃列表中隐藏。向已归档对话发送任意新消息会自动恢复该对话。运行中的对话不能直接归档，须先停止。
+- **标签与管理命令：** 可通过 `cohub prompt --label <ref>` 为对话加标签，或使用 `cohub spaces sessions` 子命令重命名、查看统计、实时跟踪事件与调整单条对话的访问覆盖策略。
 
-## 与 turns 协作
+```bash
+cohub -s <space> spaces sessions ls
+cohub -s <space> spaces sessions ls --archived
+cohub -s <space> spaces sessions ls --all
+cohub -s <space> spaces sessions archive <sessionId>
+cohub -s <space> spaces sessions unarchive <sessionId>
+cohub -s <space> spaces sessions rename <sessionId> "发布检查清单"
+cohub -s <space> spaces sessions stats <sessionId>
+cohub -s <space> spaces sessions tail <sessionId>
+cohub -s <space> spaces sessions access get <sessionId>
+```
 
-Chats 是 turn-based：
+## 快捷键
 
-1. 你发送 prompt
-2. Agent 流式响应，常伴随工具调用
-3. Turn 结束
-4. 你继续、fork，或停止
+以下快捷键与界面内 **帮助** 面板（`?`）定义完全一致：
 
-实用模式：
+| 范围 | 操作 | 快捷键 |
+| --- | --- | --- |
+| 全局 | 全局搜索 | `⌘K` / `Ctrl K` |
+| 全局 | 新建对话 | `⌘O` / `Ctrl O` |
+| 全局 | 聚焦我的对话 | `⌘⇧U` / `Ctrl Shift U` |
+| 全局 | 捕获与标记 | `⌘⇧S` / `Ctrl Shift S` |
+| 全局 | 切换左侧栏 | `Ctrl ⌥ ←` / `Ctrl Alt ←` |
+| 全局 | 切换右侧栏 | `Ctrl ⌥ →` / `Ctrl Alt →` |
+| 全局 | 打开帮助 | `?` |
+| Session 页面 | 打开模型选择器 | `⌘ Shift M` / `Ctrl Shift M` |
+| Session 页面 | 聚焦输入框 | `i` |
+| Session 页面 | 向下 / 向上滚动 | `j` / `k` |
+| Session 页面 | 下一回合 / 上一回合 | `Shift J` / `Shift K` |
+| Session 页面 | 顶部 / 底部 | `g g` / `G` |
+| 模型选择器 | 下一个 / 上一个模型 | `↓` 或 `Ctrl N` / `↑` 或 `Ctrl P` |
+| 模型选择器 | 选择 / 关闭 | `Enter` / `Esc` |
+| 输入框 | 发送 / 强制发送 | `Enter` / `⌘↵` 或 `Ctrl ↵` |
+| 输入框 | 换行 / 失焦 | `Shift ↵` / `Esc` |
+| 文件 | 保存文件 | `⌘S` / `Ctrl S` |
 
-- 大改前先要计划
-- 下一条指令前先检查文件 diff / 预览
-- 想探索另一条路径时 fork
+## 边界与常见错误
 
-### Follow-ups
+- **Chat 与 `session` 术语对应：** 产品文档与 Web 界面称为 **Chat（对话）**，CLI（`cohub spaces sessions ...`、`cohub prompt --session <id>`）、SDK 与 HTTP API（`/api/sessions/:id`）中同一对象称为 **session**。
+- **`.cohub/agent.json` 格式错误会阻塞排队消息：** Home Space 中的 `.cohub/agent.json` 必须是工作区内的普通文件、大小不超过 4,096 字节，且只允许合法的 `version`（`1`）和 `followupDelivery`（`together` 或 `one_by_one`），不能含未知字段或越界符号链接。配置无效会导致队列认领报错、follow-up 停留在队列中，修复后会在下次发消息或回合结束时重新认领。
+- **改动的文件仅记录 Agent 的 `write`/`edit` 工具：** **本对话 → 改动的文件** 与 `cohub spaces sessions files` 只归属 Agent 通过 `write` 与 `edit` 工具对 `/workspace` 内文件所做的改动。通过 shell 命令执行的写入或工作区外的路径不会显示在此处；查看全部未提交改动请使用 `cohub -s <space> spaces files diff`。
+- **运行中的 Chat 无法归档：** 对话有活跃回合时执行归档会返回 HTTP `409`（`session is running; stop it before archiving`），请先停止当前回合。
+- **语音朗读常见错误：** 三层均未配置音色返回 `404 speech_unavailable`；回合未完成或去除代码/链接/Markdown 后无可朗读文本返回 `409 turn_not_speakable`；Space 仍在准备阶段返回 `503 speech_config_preparing`（不会回退到其他层级）。
+- **统一使用顶层命令 `cohub prompt`：** 发送提示请使用正式顶层命令 `cohub prompt`，不要使用已隐藏的旧子命令。
 
-某些排队中的 follow-ups 可被 steer 或 cancel。当 Agent 正在执行、而下一条指令需要改变时使用。Steer 会等 Agent 执行完当前的工具调用，再把你的消息插到它的下一步之前；需要立刻打断时使用停止。在网页端，停止还会把排队中的引导和 follow-ups 按原顺序放回输入框（在你的草稿之前），你重新发送后才会发出。Agent 已经开始处理的消息会继续执行；附件无法放回输入框的消息会留在队列中。
+## 下一步
 
-## Forking
-
-想保留当前历史、又探索不同路径时，fork Chat。
-
-Forks 会保留谱系，方便比较方案，而不会覆盖原线程。
-
-## 分享与访问
-
-Chats 可以有超出 Space 默认策略的访问控制。
-
-常见场景：
-
-- 在共享 Space 内保持某个 Chat 私密
-- 给特定线程更宽的只读访问
-- 分享对话而不开放整个工作区
-
-具体策略在 Chat / session access 与 Space settings 中。
-
-## Labels 与组织
-
-给 Chats 加 labels，让侧栏保持可扫读：
-
-- 按功能
-- 按状态（`todo`、`blocked`、`shipped`）
-- 按协作者或 channel 来源
-
-系统 labels 也可能按 user / channel / source 出现。
-
-## 常用快捷键
-
-| 动作 | 快捷键 |
-| --- | --- |
-| 全局搜索 | `⌘K` / `Ctrl K` |
-| 新建 chat | `⌘O` / `Ctrl O` |
-| 打开帮助 | `?` |
-| 聚焦 composer | `i`（未在别处输入时） |
-| 发送 | `Enter` |
-
-完整列表见应用内帮助。
-
-## 实用建议
-
-- 尽量一个 Chat 一个目标
-- 把持久项目状态放进文件，而不只写在 Chat 文案里
-- 工作区到达好里程碑时 Save Space
-- 若 Agent 迷失，重述目标并指向具体文件
-
-## 相关
-
-- [Spaces](/zh/docs/workspace/spaces)
-- [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox)
-- [Saves](/zh/docs/workspace/saves)
-- [上下文网络](/zh/features/context-network) —— 把其他 Space 的上下文带进 Chat
-- [AI 研究工作区](/zh/use-cases/ai-research-workspace) —— 资料分 Space 存，用到时拉进来
+- [Spaces](/zh/docs/workspace/spaces) —— 管理 Space、Home Space 配置与 Space 设置
+- [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox) —— 查看工作区文件、Diff 与 Sandbox 端口
+- [Saves](/zh/docs/workspace/saves) —— 保存工作区里程碑并分叉新 Space
+- [BYOK](/zh/docs/account/byok) —— 添加自定义模型 Provider 或接入 ChatGPT（Codex）订阅
+- [CLI](/zh/docs/developers/cli) —— 完整 `cohub prompt` 与 session 命令参考
