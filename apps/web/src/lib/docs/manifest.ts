@@ -65,6 +65,12 @@ const NAV_ITEMS: DocsNavItem[] = [
 		file: "create/apps.md",
 	},
 	{
+		slug: "account/byok",
+		title: "BYOK",
+		section: "account",
+		file: "account/byok.md",
+	},
+	{
 		slug: "developers/apps",
 		title: "App development",
 		section: "developers",
@@ -117,6 +123,7 @@ const NAV_TITLES: Record<DocsLocale, Record<string, string>> = {
 		"workspace/files-and-sandbox": "Files 与 Sandbox",
 		"workspace/saves": "Saves",
 		"create/apps": "Apps",
+		"account/byok": "BYOK",
 		"developers/apps": "App 开发",
 		"developers/cli": "CLI",
 		"developers/sdk": "SDK",

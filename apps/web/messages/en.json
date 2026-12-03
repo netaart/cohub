@@ -3259,6 +3259,7 @@
 	"nav_byok": "BYOK",
 	"page_title_byok": "Bring your own model",
 	"byok_intro": "Use models through your own subscription. Usage counts against your plan, not your Cohub credits.",
+	"byok_docs_link": "Read the BYOK guide",
 	"byok_load_failed": "Couldn't load providers.",
 	"byok_empty": "No providers connected",
 	"byok_empty_hint": "Connect one below, then pick its models in any chat.",

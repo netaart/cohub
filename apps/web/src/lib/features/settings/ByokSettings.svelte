@@ -61,7 +61,7 @@ function signIn(provider: ByokProvider) {
 	<section class="max-w-2xl">
 		<div class="border-b border-border-subtle pb-5">
 			<h1 class="text-[18px] font-semibold tracking-tight text-text-primary">{m.page_title_byok({}, { locale })}</h1>
-			<p class="mt-1 max-w-xl text-[13px] leading-5 text-text-tertiary">{m.byok_intro({}, { locale })}</p>
+			<p class="mt-1 max-w-xl text-[13px] leading-5 text-text-tertiary">{m.byok_intro({}, { locale })} <a href={locale === "zh-CN" ? "/zh/docs/account/byok" : "/docs/account/byok"} target="_blank" rel="noopener" class="text-text-secondary underline underline-offset-2 hover:text-text-primary">{m.byok_docs_link({}, { locale })}</a></p>
 		</div>
 
 		{#if account.byok.loading}
