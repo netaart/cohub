@@ -12,6 +12,7 @@ const MESSAGES = {
     mentionedIn: (where: string) => `in ${where}`,
     finished: (where: string) => `${where} finished`,
     failed: (where: string) => `${where} failed`,
+    shared: (actor: string, provider: string) => `${actor} shared ${provider} with you`,
     aSession: "Your task",
     digestSubject: (count: number) => count === 1 ? "1 new notification on Cohub" : `${count} new notifications on Cohub`,
     digestIntro: "Here is what you missed:",
@@ -25,6 +26,7 @@ const MESSAGES = {
     mentionedIn: (where: string) => `在「${where}」`,
     finished: (where: string) => `${where} 已完成`,
     failed: (where: string) => `${where} 运行失败`,
+    shared: (actor: string, provider: string) => `${actor} 把 ${provider} 共享给了你`,
     aSession: "你的任务",
     digestSubject: (count: number) => `Cohub 有 ${count} 条新通知`,
     digestIntro: "你错过了这些消息：",
@@ -47,8 +49,9 @@ export function renderNotice(notice: Notice, locale: NotificationLocale) {
   switch (notice.kind) {
     case "mention": {
       const actor = notice.actors[0]?.displayName ?? t.someone;
+      const provider = notice.payload.byokProvider;
       return {
-        title: clip(t.mentioned(actor), 120),
+        title: clip(provider ? t.shared(actor, provider) : t.mentioned(actor), 120),
         body: clip(notice.payload.preview || (where ? t.mentionedIn(where) : ""), 240),
         path: notificationPath(notice),
       };

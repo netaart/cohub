@@ -19,7 +19,7 @@ import {
   type ByokProvidersResponse,
 } from "@cohub/protocol";
 import { and, eq } from "drizzle-orm";
-import { cancelByokLogin, completeByokLogin, getByokLogin, publishByokChanged, startByokLogin } from "../byok.js";
+import { cancelByokLogin, completeByokLogin, getByokLogin, notifyByokShared, publishByokChanged, startByokLogin } from "../byok.js";
 import { db } from "../db/index.js";
 import type { AuthUser, RequestPrincipal } from "../lib/middleware.js";
 import { isPlatformProviderName } from "../llm/models.js";
@@ -77,8 +77,11 @@ router.post("/byok/providers/:name/grants", async (c) => {
   if (typeof body?.username !== "string" || !body.username.trim()) return c.json({ message: "username is required" }, 400);
   const username = body.username;
   return respond(c, user.uuid, async () => {
-    const { granteeId } = await grantByokProvider(db, { ownerId: user.uuid, name: c.req.param("name"), username });
-    return [user.uuid, granteeId];
+    const grant = await grantByokProvider(db, { ownerId: user.uuid, name: c.req.param("name"), username });
+    if (grant.created) {
+      await notifyByokShared({ ownerId: user.uuid, granteeId: grant.granteeId, providerId: grant.providerId, provider: grant.catalogName });
+    }
+    return [user.uuid, grant.granteeId];
   });
 });
 

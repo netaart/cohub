@@ -19,7 +19,7 @@ channels, writes, publishes and delivers. Today there are two kinds:
 
 | Kind | When | Recipient | Group | Default channels |
 | --- | --- | --- | --- | --- |
-| `mention` | A prompt or note with `@[Name](cohub://users/<uuid>)` is written | Each mentioned user who can view the session, never the author | `mention:<turnId>` | inbox, push, email |
+| `mention` | A prompt or note with `@[Name](cohub://users/<uuid>)` is written, or a BYOK provider is shared (`byokProvider`, sent by the API) | Each mentioned user who can view the session, never the author; or the new grantee | `mention:<turnId>`, `byok.shared:<providerId>` | inbox, push, email |
 | `turn.finished` | A turn settles `completed` or `failed` | The user who submitted it; an agent's or automation's success is skipped | `turn:<sessionId>` | push |
 
 A finished turn is already visible in the chat, so by default it only interrupts you

@@ -271,7 +271,9 @@ test("a shared provider works for its grantee as <owner>/<name> until it is revo
 
   await assert.rejects(grantByokProvider(db, { ownerId: "u-alice", name: "codex", username: "alice" }), /cannot be shared with its owner/);
   await assert.rejects(grantByokProvider(db, { ownerId: "u-alice", name: "codex", username: "nobody" }), (error: ByokRequestError) => error.status === 404);
-  await grantByokProvider(db, { ownerId: "u-alice", name: "codex", username: "@Bob" });
+  const granted = await grantByokProvider(db, { ownerId: "u-alice", name: "codex", username: "@Bob" });
+  assert.deepEqual([granted.created, granted.granteeId, granted.catalogName], [true, "u-bob", "alice/codex"]);
+  assert.equal((await grantByokProvider(db, { ownerId: "u-alice", name: "codex", username: "bob" })).created, false);
   await grantByokProvider(db, { ownerId: "u-alice", name: "codex", username: "carol" });
 
   const bob = await runtimeFor("u-bob", fakeOAuth().oauth);

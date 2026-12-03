@@ -5,7 +5,7 @@ export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
 export type NotificationChannelSettings = Record<NotificationChannel, boolean>;
 
 export type NotificationPayloads = {
-  mention: { spaceTitle: string | null; sessionTitle: string | null; preview: string | null };
+  mention: { spaceTitle: string | null; sessionTitle: string | null; preview: string | null; byokProvider?: string };
   "turn.finished": {
     spaceTitle: string | null;
     sessionTitle: string | null;
@@ -105,12 +105,14 @@ export type NotificationPushMessage = {
   unread: number;
 };
 
-export const notificationPath = (notice: Pick<Notice, "spaceId" | "sessionId">) =>
-  notice.spaceId && notice.sessionId
-    ? `/spaces/${notice.spaceId}/sessions/${notice.sessionId}`
-    : notice.spaceId
-      ? `/spaces/${notice.spaceId}`
-      : "/spaces/inbox";
+export const notificationPath = (notice: Pick<Notice, "spaceId" | "sessionId" | "payload">) =>
+  "byokProvider" in notice.payload && notice.payload.byokProvider
+    ? "/settings/byok"
+    : notice.spaceId && notice.sessionId
+      ? `/spaces/${notice.spaceId}/sessions/${notice.sessionId}`
+      : notice.spaceId
+        ? `/spaces/${notice.spaceId}`
+        : "/spaces/inbox";
 
 export const notificationTag = (notice: Pick<Notice, "groupKey">) => `notification:${notice.groupKey}`;
 

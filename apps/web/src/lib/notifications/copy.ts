@@ -14,6 +14,13 @@ export function notificationCopy(notice: Notice, locale: Locale) {
 		case "mention": {
 			const actor =
 				notice.actors[0]?.displayName ?? m.notif_someone({}, options);
+			const provider = notice.payload.byokProvider;
+			if (provider)
+				return {
+					title: m.notif_byok_shared({ actor, provider }, options),
+					body: "",
+					failed: false,
+				};
 			return {
 				title: where
 					? m.notif_mentioned_you_in({ actor, where }, options)
@@ -37,8 +44,10 @@ export function notificationCopy(notice: Notice, locale: Locale) {
 }
 
 export function notificationHref(
-	notice: Pick<Notice, "spaceId" | "sessionId">,
+	notice: Pick<Notice, "spaceId" | "sessionId" | "payload">,
 ) {
+	if ("byokProvider" in notice.payload && notice.payload.byokProvider)
+		return "/settings/byok";
 	if (notice.spaceId && notice.sessionId)
 		return buildSpaceSessionRoute(notice.spaceId, notice.sessionId);
 	return notice.spaceId ? buildSpaceRootRoute(notice.spaceId) : "/spaces/inbox";

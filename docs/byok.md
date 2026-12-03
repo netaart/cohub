@@ -42,7 +42,7 @@ Discovery only decides which models a provider lists and in what order. Every mo
 
 ## Sharing
 
-The owner shares by username: `POST /api/me/byok/providers/:name/grants { username }`. A provider can't be shared with its owner. The owner revokes a grant with `DELETE …/grants/:userId`. A grantee removes a shared provider with `DELETE /api/me/byok/shared/:owner%2F:name`. Deleting a provider removes its grants.
+The owner shares by username: `POST /api/me/byok/providers/:name/grants { username }`. A provider can't be shared with its owner. The owner revokes a grant with `DELETE …/grants/:userId`. A grantee removes a shared provider with `DELETE /api/me/byok/shared/:owner%2F:name`. Deleting a provider removes its grants. A new grant sends the grantee a `mention` notification with `byokProvider` set, which opens Settings → BYOK; sharing again with the same user does not notify twice. A failed notification never fails the share.
 
 Every credential read and refresh re-checks the grant inside the same query. A revoked grant therefore fails the grantee's next LLM request with `BYOK provider "<owner>/<name>" is no longer shared with you`, even mid-turn. A grantee's requests can refresh the owner's token under the same row lock, so they never cause a second refresh.
 

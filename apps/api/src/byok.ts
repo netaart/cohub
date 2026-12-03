@@ -20,6 +20,7 @@ import type { ByokLogin, ByokLoginInput } from "@cohub/protocol";
 import { dispatchRealtimeEvent } from "./channels.js";
 import { config } from "./config.js";
 import { db } from "./db/index.js";
+import { notifier } from "./notifications.js";
 import { redisCommandClient as redis } from "./redis.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
@@ -32,6 +33,17 @@ export const publishByokChanged = (userIds: Iterable<string>) =>
   });
 
 export const byokVault = createByokVault(db, box, { onChanged: (userIds) => void publishByokChanged(userIds) });
+
+export const notifyByokShared = (input: { ownerId: string; granteeId: string; providerId: string; provider: string }) =>
+  notifier.notify([{
+    recipientId: input.granteeId,
+    kind: "mention",
+    groupKey: `byok.shared:${input.providerId}`,
+    actorId: input.ownerId,
+    payload: { spaceTitle: null, sessionTitle: null, preview: null, byokProvider: input.provider },
+  }]).catch((error) => {
+    logger.warn("[BYOK] failed to notify grantee", { error });
+  });
 
 const LOGIN_TTL_SEC = 20 * 60;
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
