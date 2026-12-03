@@ -1,0 +1,6 @@
+# Keeps the workerd test off wrangler.toml, whose assets exist only after a build.
+# Alias paths resolve from apps/web, where the test runs.
+name = "port-app-proxy-test"
+
+[alias]
+"@cohub/protocol" = "../../packages/protocol/src/index.ts"
