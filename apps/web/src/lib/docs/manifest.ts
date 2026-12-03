@@ -17,6 +17,12 @@ const NAV_ITEMS: DocsNavItem[] = [
 		file: "index.md",
 	},
 	{
+		slug: "learn/quick-start",
+		title: "Quick start",
+		section: "learn",
+		file: "learn/quick-start.md",
+	},
+	{
 		slug: "learn/core-concepts",
 		title: "Core concepts",
 		section: "learn",
@@ -27,12 +33,6 @@ const NAV_ITEMS: DocsNavItem[] = [
 		title: "Product map",
 		section: "learn",
 		file: "learn/product-map.md",
-	},
-	{
-		slug: "learn/quick-start",
-		title: "Quick start",
-		section: "learn",
-		file: "learn/quick-start.md",
 	},
 	{
 		slug: "workspace/spaces",
@@ -115,9 +115,9 @@ const NAV_TITLES: Record<DocsLocale, Record<string, string>> = {
 	en: Object.fromEntries(NAV_ITEMS.map((item) => [item.slug, item.title])),
 	zh: {
 		"": "概览",
+		"learn/quick-start": "快速开始",
 		"learn/core-concepts": "核心概念",
 		"learn/product-map": "产品地图",
-		"learn/quick-start": "快速开始",
 		"workspace/spaces": "Spaces",
 		"workspace/chats": "Chats",
 		"workspace/files-and-sandbox": "Files 与 Sandbox",
