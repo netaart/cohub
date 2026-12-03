@@ -7,6 +7,7 @@ import type {
 import type { ModelStatusEntry } from "@cohub/protocol/model/status";
 import { Brain, Check, ChevronDown, Image, Zap } from "lucide-svelte";
 import { type Snippet, untrack } from "svelte";
+import { portal } from "#lib/actions/portal.ts";
 import { minuteClock } from "#lib/clock.svelte.ts";
 import Dialog from "#lib/components/Dialog.svelte";
 import GenerationCategoryIcon from "#lib/components/generation/GenerationCategoryIcon.svelte";
@@ -1378,6 +1379,7 @@ const hoverCardPos = $derived.by(() => {
 {#if hoveredModelId && hoverCardPos}
 	<div
 		bind:this={hoverCardEl}
+		use:portal
 		class="model-avail-card"
 		style={`left:${hoverCardPos.left}px;top:${hoverCardPos.top}px`}
 		onmouseenter={onCardMouseEnter}
