@@ -1,14 +1,15 @@
-// Manual local CLI check for product docs.
+// CLI-ONLY check for product docs (manual local gate).
 //
-// Division of labor:
-// - CLI-independent checks (bilingual file-tree parity, manifest sync, required
-//   frontmatter, seoDescription lengths, internal links & #anchors, neta.art ban)
-//   live in apps/web/src/tests/docs-integrity.test.ts and run in CI via
-//   `pnpm --filter web test`.
-// - This script is the local CLI gate (requires `cohub` CLI on PATH; exits 2 if
-//   missing): validates every `cohub ...` subcommand in fenced shell blocks
-//   against `cohub --help` and rejects hidden commands.
-//   Flags: --strict promotes warnings to errors; --lengths prints seoDescription lengths.
+// This script checks CLI commands ONLY: it validates every `cohub ...`
+// subcommand in fenced shell blocks against `cohub --help` and rejects hidden
+// commands (requires `cohub` CLI on PATH; exits 2 if missing).
+//
+// It does NOT check frontmatter, seoDescription lengths, internal links &
+// #anchors, bilingual file-tree parity, manifest sync, or brand rules — those
+// live in apps/web/src/tests/docs-integrity.test.ts and run in CI via
+// `pnpm --filter web test`.
+//
+// Flags: --strict promotes warnings to errors; --lengths prints seoDescription lengths.
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -125,5 +126,9 @@ for (const loc of ["en", "zh"]) {
 
 for (const w of warnings) console.log(`WARN  ${w}`);
 for (const e of errors) console.log(`ERROR ${e}`);
-console.log(`Summary: ${errors.length} error(s), ${warnings.length} warning(s) (${trees.en.length + trees.zh.length} docs checked${strict ? ", strict" : ""})`);
+const summaryDetails = [];
+if (warnings.length > 0) summaryDetails.push(`${warnings.length} warning(s)`);
+if (strict) summaryDetails.push("strict");
+const summarySuffix = summaryDetails.length > 0 ? ` (${summaryDetails.join(", ")})` : "";
+console.log(`CLI: ${errors.length} error(s) across ${trees.en.length + trees.zh.length} docs${summarySuffix}`);
 process.exit(errors.length > 0 ? 1 : 0);
