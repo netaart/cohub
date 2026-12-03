@@ -109,10 +109,11 @@ export function getCachedSpaceMembers(spaceId: string) {
 	return readEntry<SpaceMember[]>(membersKey(spaceId))?.value ?? null;
 }
 
+/** Always fetches: the cache only paints first, members change without a local action. */
 export function fetchSpaceMembersWithCache(spaceId: string) {
 	return fetchWithCache({
 		key: membersKey(spaceId),
-		ttlMs: SPACE_PROFILE_CACHE_TTL_MS,
+		ttlMs: 0,
 		fetcher: async () => (await sdk.space(spaceId).members.list()).items,
 	});
 }
