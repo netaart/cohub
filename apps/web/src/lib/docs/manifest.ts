@@ -125,6 +125,12 @@ const NAV_ITEMS: DocsNavItem[] = [
 		file: "extend/tasks-and-schedules.md",
 	},
 	{
+		slug: "extend/hooks-and-webhooks",
+		title: "Space Hooks & Webhooks",
+		section: "extend",
+		file: "extend/hooks-and-webhooks.md",
+	},
+	{
 		slug: "account/byok",
 		title: "BYOK",
 		section: "account",
@@ -193,6 +199,7 @@ const NAV_TITLES: Record<DocsLocale, Record<string, string>> = {
 		"collaborate/rooms": "实时房间与音视频",
 		"extend/mods-skills-and-prompts": "Mods、Skills 与提示模板",
 		"extend/tasks-and-schedules": "任务与定时提示",
+		"extend/hooks-and-webhooks": "Space Hooks 与 Webhooks",
 		"account/byok": "BYOK",
 		"developers/apps": "App 开发",
 		"developers/cli": "CLI",

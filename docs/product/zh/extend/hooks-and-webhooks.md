@@ -1,0 +1,181 @@
+---
+title: Space Hooks 与 Webhooks
+description: 在 .cohub/hooks/ 下编写声明式 YAML 或 JSON 文件，按 Space 事件和入站 HTTP Webhook 自动执行 Shell 命令、发送 Agent 提示或调用已发布的 App Action。
+seoDescription: 在 .cohub/hooks/ 中配置 YAML 或 JSON Space Hooks，匹配文件变更、回合结束、检查点、任务更新或入站 HTTP Webhook 事件，自动运行 Shell 命令、Agent 提示或 App Action，并用 cohub spaces webhooks 管理。
+---
+
+本页说明如何在不维护轮询脚本的情况下，自动响应 Space 内活动与外部 HTTP 请求：在 `.cohub/hooks/` 中放置声明式配置文件，当匹配的事件或入站 Webhook 到达时自动执行 Shell 命令、发送 Agent 提示或调用已发布的 App Action。
+
+## Space Hooks 工作方式
+
+每条 Hook 都是位于 Space 工作区 `.cohub/hooks/` 顶层的 `.yml`、`.yaml` 或 `.json` 文件（不会加载子目录）。每个文件必须声明：
+
+- `schema: cohub.space-hook.v1`
+- `on`：事件名称（`on.event`）及对应事件的过滤条件
+- **且仅能声明一种**动作：`run`、`prompt` 或 `uses`
+
+### 派发、缓存与防循环机制
+
+- **两阶段执行：** 广播类 Space 事件先进入内部派发任务（`space_hook.dispatch`），从 Redis 缓存读取 Hook 定义（有定义时 **5 分钟 TTL**；`.cohub/hooks/` 为空时 **30 秒负缓存 TTL**）。派发阶段不会写入 `task_runs` 记录。
+- **缓存刷新：** 当触发 `space.workspace.ready`，或 `.cohub/hooks/` 下任意文件发生变更时，缓存会自动失效。
+- **执行记录：** 只有至少命中一条 Hook（或入站 Webhook 匹配到目标 Hook）时，Cohub 才会入队一条 `space_hook` 任务运行记录，逐条校验命中 Hook 的 SHA-256 定义指纹，并以 **Space 所有者**的身份执行。
+- **防重入循环：** `space.fs.changed` 始终忽略 `.cohub/**` 路径；由 Hook 产生的 `session.turn.finalized` 与 `task.updated` 事件也会被自动过滤，避免 Hook 触发自身形成死循环。
+
+## 支持的事件与过滤条件
+
+| `on.event` | 触发时机 | `on` 下支持的过滤字段 |
+| --- | --- | --- |
+| `space.fs.changed` | 工作区文件发生创建、修改、删除或重命名（不含具体路径的纯同步信号不会触发） | `paths`（glob 列表）、`ignore`（glob 列表；始终忽略 `.cohub/**`）、`kinds`（`create`、`modify`、`delete`、`rename`） |
+| `space.workspace.ready` | Space 工作区就绪 | 无 |
+| `session.turn.finalized` | Chat 回合结束（排除 Hook 自身发起的回合） | `sessionIds`、`ignoreSessionIds`、`sources`（回合 `meta.source`）、`labels`（会话标签过滤 `any`、`all`、`none`） |
+| `checkpoint.created` | 创建了 Space Save（检查点） | 无 |
+| `app.version.published` | 发布了 Space App 版本 | 无 |
+| `task.updated` | 任务运行状态变更（排除 Hook 派生的子任务） | 无 |
+| `webhook` | 外部或 CLI 向 `/api/spaces/:id/webhooks/<name>` 发送 `POST`（不会被广播事件触发） | `secret`（可选共享密钥，最长 256 个字符） |
+
+`on.labels` 仅适用于 `session.turn.finalized`，`on.secret` 仅适用于 `webhook`。
+
+## 动作类型：run、prompt 与 uses
+
+每个 Hook 文件只能配置一种动作。
+
+### `run`：执行 Shell 命令
+
+在 Space 的 Sandbox 中作为 `run_command` 子任务运行 Shell 命令，支持可选的 `timeoutSecs`（默认 `600`，上限 `1800`）和 `env`。
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: space.fs.changed
+  paths:
+    - "src/**"
+  ignore:
+    - "**/*.tmp"
+  kinds:
+    - create
+    - modify
+timeoutSecs: 300
+env:
+  NODE_ENV: test
+run: |
+  set -euo pipefail
+  echo "Changed files (${COHUB_HOOK_FS_CHANGE_COUNT}):"
+  printf '%s\n' "${COHUB_HOOK_FS_PATHS}"
+```
+
+### `prompt`：发送 Agent 提示
+
+向已有 Chat（通过 `prompt.sessionId` 指定，系统会校验其属于当前 Space）发送提示，或在省略 `sessionId` 时新建 Chat。`prompt` 既可写为纯字符串，也可写为对象：
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: session.turn.finalized
+  labels:
+    any:
+      - "Review"
+prompt:
+  title: "Post-turn check"
+  text: "Inspect the latest turn output and summarize any follow-up work."
+  intent: followup
+  accessMode: read_only
+  model: claude-sonnet-4-5
+  labelRefs:
+    - "Automated"
+```
+
+`prompt` 对象支持字段：`text`（必填；也兼容别名 `content`）、`sessionId`、`title`、`intent`（`followup` 或 `steer`）、`accessMode`（`read_only` 或 `full_access`）、`model`、`provider`、`thinkingLevel` 与 `labelRefs`。Cohub 会自动在提示末尾附加 `---` / `Hook context` 上下文块，包含非空的事件元数据、变更路径以及（对 Webhook 而言）JSON 请求体。
+
+### `uses`：调用已发布的 App Action
+
+按 `username/spaceSlug/appSlug/action` 格式调用已发布的目录型 App Action，并通过标准输入传入可选的 JSON 可序列化 `with` 参数（上限 16 KB）：
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: checkpoint.created
+uses: acme/tools/notifier/send
+with:
+  channel: releases
+```
+
+## Hook 上下文与环境变量
+
+Cohub 会向每次 `run` 与 `uses` 执行注入系统 `COHUB_HOOK_*` 环境变量（同时将非空字段镜像到 `prompt` 的上下文附录）。用户声明的 `env` 永远不会覆盖系统 `COHUB_HOOK_*` 变量；可选字段在无值时导出为空字符串，方便使用 `set -u` 的脚本安全展开。
+
+- **始终存在：** `COHUB_HOOK_PATH`、`COHUB_HOOK_TASK_RUN_ID`、`COHUB_HOOK_EVENT_ID`、`COHUB_HOOK_EVENT_TYPE`、`COHUB_HOOK_SPACE_ID`、`COHUB_HOOK_OCCURRED_AT`、`COHUB_HOOK_EXECUTION_USER_ID`。
+- **事件相关：** `COHUB_HOOK_ACTOR_USER_ID`、`COHUB_HOOK_SESSION_ID`、`COHUB_HOOK_TURN_ID`、`COHUB_HOOK_CHECKPOINT_ID`、`COHUB_HOOK_APP_ID`、`COHUB_HOOK_APP_VERSION_ID`、`COHUB_HOOK_APP_VERSION`。
+- **文件变更（`space.fs.changed`）：** `COHUB_HOOK_FS_CHANGE_COUNT`、`COHUB_HOOK_FS_PATHS`（换行分隔，最多 100 条路径）、`COHUB_HOOK_FS_KINDS`（逗号分隔）。
+- **任务更新（`task.updated`）：** `COHUB_HOOK_TASK_ID`、`COHUB_HOOK_TASK_TYPE`、`COHUB_HOOK_TASK_STATUS`、`COHUB_HOOK_TASK_CHANGED`、`COHUB_HOOK_TASK_ERROR`。
+- **入站 Webhook（`webhook`）：** `COHUB_HOOK_WEBHOOK_NAME`、`COHUB_HOOK_WEBHOOK_BODY`（原始 JSON 字符串；空请求体为 `null`）。
+
+完整事件载荷同样保存在 `space_hook` 任务运行记录的 `payload.data.event` 中，可通过 `cohub tasks get <taskRunId> --json` 或 `GET /api/tasks/:id` 获取。
+
+## 入站 Webhooks
+
+在 `.cohub/hooks/<name>.yml`（或 `.yaml` / `.json`）中将 `on.event` 设为 `webhook`，即可声明一个入站 HTTP Webhook。文件主名 `<name>` 必须满足 `^[a-z0-9][a-z0-9_-]{0,63}$`。
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: webhook
+  secret: whsec_replace_me
+prompt:
+  title: "CI failure triage"
+  text: "Inspect the webhook payload and check failing tests in the workspace."
+```
+
+### 调用与测试 Webhooks
+
+- **触发端点：** `POST /api/spaces/:id/webhooks/<name>` 接收可选的 JSON 请求体（最大 **64 KB**，空请求体视为 `null`），成功后返回 **HTTP 202** 及 `{ taskRunId, hook, eventId }`。
+- **鉴权方式：** 触发端点无需 Cohub 用户 Token。配置 `on.secret` 后，调用方需通过 `x-cohub-webhook-secret` 请求头或 `?secret=<value>` 查询参数传入密钥（服务端使用常量时间比对）。只有在任何持有 Space ID 的调用方都可触发该 Hook 时，才省略 `on.secret`。
+- **转发请求头：** 仅向事件载荷转发 `content-type`、`user-agent` 与 `x-request-id`，其余鉴权头、Cookie 与签名头都会被丢弃。
+- **列表端点：** `GET /api/spaces/:id/webhooks` 需要 `file.view` 权限，返回 `{ name, path, action, hasSecret }`，不会暴露密钥明文。
+- **CLI 管理与本地测试：** Webhook 通过 `.cohub/hooks/` 文件、HTTP API 与 `cohub spaces webhooks` 管理（Web 应用中没有独立的 Webhooks 列表页）：
+
+```bash
+# 列出 Space 中已声明的 webhook hooks
+cohub -s <space> spaces webhooks ls
+
+# 打印供外部服务调用的完整 Webhook URL
+cohub -s <space> spaces webhooks url ci-triage
+
+# 带 JSON 载荷与密钥测试触发 Webhook
+cohub -s <space> spaces webhooks trigger ci-triage \
+  --body '{"branch":"main","status":"failed"}' \
+  --secret whsec_replace_me
+
+# 查看最近的 Hook 执行记录
+cohub tasks ls --space <space> --type space_hook
+```
+
+## 边界与常见错误
+
+### 硬性限制与执行边界
+
+- **文件位置：** 仅加载 `.cohub/hooks/` 顶层的 `.yml`、`.yaml` 或 `.json` 文件。
+- **体积与超时限制：** `run` 与 `prompt` 文本上限 **64 KB**；`with` JSON 上限 **16 KB**；`on.secret` 最长 **256 个字符**；Webhook HTTP 请求体上限 **64 KB**；`timeoutSecs` 默认 **600 秒**、上限 **1800 秒**；`COHUB_HOOK_FS_PATHS` 最多列出 **100 条路径**。
+- **Webhook 限流：** 每个 Space 每分钟最多 **60 次请求**（超限时返回 `429`）。
+- **执行模型：** Hook 以 Space 所有者身份运行，没有单独的 Hook 级权限审批步骤，也没有 Hook 级并发上限。执行失败会记录在 `space_hook` 任务结果中，不会自动排队重试。
+- **云端工作区加载：** Hook 定义从云端 Space 工作区读取，本地运行时的文件系统不会挂载到云端 Worker。
+
+### 常见错误
+
+| 错误或现象 | 原因 | 处理方式 |
+| --- | --- | --- |
+| `404 webhook not found` | Space ID 不存在、`<name>` 无效或未定义，或 `on.secret` 缺失/错误（统一返回 `404` 以防探测名称或密钥）。 | 运行 `cohub -s <space> spaces webhooks ls` 确认名称，并核对 `x-cohub-webhook-secret` 请求头或 `?secret=` 参数。 |
+| `409 webhook name is ambiguous; rename one of the hook files` | `.cohub/hooks/` 下存在同名不同后缀的多个 Webhook 文件（如 `deploy.yml` 与 `deploy.json`）。 | 重命名或删除其中一个冲突文件。 |
+| `400 webhook body must be JSON` / `413 webhook body exceeds 65536 bytes` | 请求体不是合法 JSON 或超过 64 KB。 | 发送 64 KB 以内的合法 JSON（或空请求体）。 |
+| `429 too many webhook requests` | 当前 Space 超过每分钟 60 次的 Webhook 限流。 | 降低调用频率并在下一分钟窗口重试。 |
+| `unsupported hook schema ...; expected cohub.space-hook.v1` / `exactly one of run, prompt or uses is required` | `schema` 缺失或写错，或者同一文件声明了零个或多个动作。 | 设置 `schema: cohub.space-hook.v1`，并只保留 `run`、`prompt`、`uses` 之一。 |
+| `on.labels is only supported for session.turn.finalized` / `on.secret is only supported for webhook` | 在不支持对应过滤器的事件上配置了 `labels` 或 `secret`。 | 移除该过滤字段，或切换到对应的 `on.event`。 |
+| `app not found` / `app is not published` / `app actions require a directory app` | `uses` 指向的 App 不存在、未发布或不是目录型 App。 | 发布目标目录型 App，并使用精确的 `username/spaceSlug/appSlug/action` 引用。 |
+| 文件变更 Hook 未触发 | 修改的是 `.cohub/**` 下文件、收到了不含路径的纯同步信号，或 Hook 文件放进了 `.cohub/hooks/` 的子目录。 | 将 Hook 文件直接放在 `.cohub/hooks/` 顶层，并核对非 `.cohub/` 文件的 `on.paths` / `on.ignore` / `on.kinds`。 |
+
+## 下一步
+
+- [任务与定时提示](/zh/docs/extend/tasks-and-schedules) — 查看 `space_hook` 任务运行记录并设置基于时间的定时任务
+- [Mods、Skills 与提示模板](/zh/docs/extend/mods-skills-and-prompts) — 为 Hook 触发的 Agent 复用规则与 Skills
+- [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox) — 了解工作区文件与 Sandbox 命令执行方式
+- [App 开发](/zh/docs/developers/apps) — 构建并发布可供 `uses` 调用的目录型 App Action
+- [CLI](/zh/docs/developers/cli) — 完整 `cohub` 命令参考
