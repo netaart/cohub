@@ -1,91 +1,126 @@
 ---
 title: Saves
-description: Capture immutable Space checkpoints, review diffs, restore, and build from known-good states.
-seoDescription: What a Save is — an immutable Space checkpoint with diffs against the previous one, restore and branching, and when to save before publishing an App or forking.
+description: Create immutable Space Saves (checkpoints), inspect what is captured or excluded, review diffs, and fork new Spaces from any snapshot.
+seoDescription: Create immutable Cohub Space Saves (checkpoints), see what is included or excluded, review pending and historical diffs, inspect files, and fork new Spaces.
 ---
 
-A Save is an immutable snapshot of a Space workspace. In CLI/API terms it is a **checkpoint**.
+This page explains what a Save (called a **checkpoint** in the CLI and API) captures and excludes, how to create and inspect Saves, how to compare pending and historical diffs, and how to resume from a past Save by forking a new Space.
 
-## Why Saves exist
+## What a Save captures
 
-Chats move quickly. Files change often. Saves mark the states you are willing to keep.
+A Save is an immutable snapshot of a Space's `/workspace` files and Boards, stored in Git object format and backed by object-storage packs and manifests.
 
-Use them to:
+| Object | Captures | Primary use |
+| --- | --- | --- |
+| **Chat** | Conversation turns and tool activity | Reasoning, iteration, and task history |
+| **Save** | Immutable snapshot of `/workspace` files and Boards | Milestones, diffs, file inspection, and forking new Spaces |
+| **App** | Published file, static directory, or listening port | Sharing live output via a stable URL |
 
-- Freeze a working milestone
-- Compare what changed
-- Restore a known-good workspace
-- Branch new exploration from a stable base
+### What is excluded from Saves
+
+Both Save creation and the **Review changes** preview share the same exclusion rules so the preview matches what a Save records:
+
+- **Hard exclusions (always excluded, even if `.gitignore` tries to re-include them):** `.git/`, `**/.git/`, `.cohub/system/`, and `**/.cohub/system/` (including `.cohub/system/setup/` startup logs).
+- **Platform default ignores:** `node_modules/`, `.pnpm-store/`, `.yarn/cache/`, `.yarn/unplugged/`, `.yarn/build-state.yml`, `.yarn/install-state.gz`, `.npm/`, `dist/`, `build/`, `.next/`, `.nuxt/`, `.svelte-kit/`, `.turbo/`, `.vercel/output/`, `.cache/`, `.parcel-cache/`, `vite.config.*.timestamp-*`, `tsconfig.tsbuildinfo`, `coverage/`, `.playwright/`, `test-results/`, `*.log`, `npm-debug.log*`, `yarn-debug.log*`, `pnpm-debug.log*`, `.DS_Store`, and `Thumbs.db`.
+- **Non-workspace state:** Chat history, running Sandbox processes and memory, temporary files installed outside `/workspace` in the container writable layer, and Space runtime settings are not part of a Save.
+
+### Publishing side effects on Home Space and Mods
+
+- **Home Space (`home`):** Creating a Save publishes user-level files (`AGENTS.md`, `CLAUDE.md`, `.agents/`, `.cohub/models.json`, `.cohub/speech.json`, and `.cohub/setup.sh`).
+- **Mod Spaces:** Creating a Save updates the head checkpoint read by downstream Spaces that mount the Mod (including `.cohub/sandbox.json` preferences).
+- If the snapshot succeeds while config publishing fails (for example, invalid JSON or a symlink inside a published path), the Save finishes with a publish warning (`save_checkpoint_publish_warning`). Fix the config file and create another Save.
 
 ## Create a Save
 
-When the workspace is in a meaningful state:
+### In the web UI
 
-1. Open Saves
-2. Create a new Save
-3. Give it a short, scannable note
-4. Review the diff if shown
+1. Open **Saves** in the Space and select **New save** (**Save workspace**).
+2. Inspect pending workspace changes under **Review changes** (or see **No changes since last save** / **Workspace will be saved as-is** for the first Save).
+3. Add an optional **Description** noting what changed.
+4. Submit to start the Save task. Track progress via **View save task**.
 
-Save after:
+### In the CLI
 
-- A feature works
-- A risky migration succeeds
-- A demo-ready state is reached
-- You are about to attempt a large rewrite
+Preview pending changes before creating a Save, then create the checkpoint:
 
-Do not Save every minor edit.
+```bash
+cohub -s <space> spaces files diff [path] [--json]
+cohub -s <space> spaces checkpoints create "milestone description" [--json]
+```
 
-## Diffs
+`checkpoints create` enqueues an asynchronous Save task and prints its `taskRunId`.
 
-A Save is most useful when you can see what it captured.
+### Concurrency limit
 
-Cohub can show:
+Only **one Save per Space** can run at a time:
 
-- Pending changes since the latest Save
-- File-level diffs for a Save
+- If a `save_checkpoint` task for that Space is already `pending` or `running`, the API returns the active `taskRunId` (`existing: true`).
+- If a concurrent request hits the per-Space Save lock (`cohub:space:<spaceId>:save-checkpoint`), the API rejects it with **HTTP 409** (`"Checkpoint save in progress."`, reason `save_checkpoint_lock_busy`). Wait for the active Save to finish before retrying.
 
-Read diffs before restoring or publishing, especially after long Agent sessions.
+## Inspect Saves, lineage, and diffs
 
-## Restore and continue
+### In the web UI
 
-Depending on the flow you use, a Save can become:
+Opening a Save shows:
 
-- A restore point for the current Space
-- A base for continued work
-- Context for later comparison
+- **Identity:** Save ID (**Copy ID**) and Git commit hash (**Copy commit hash**).
+- **Stats:** Total files, changed files, size, and counts of added, modified, deleted, and renamed files.
+- **Lineage:** Whether the Save is a **Root save**, its **Parent** Save, and **Forks** created from it.
+- **Diffs:** File-level changes **vs parent** by default, or against any other Save via **Compare**.
 
-Treat Saves as history you can stand on, not as chat bookmarks.
+### In the CLI (`cohub spaces checkpoints`)
 
-## Saves vs Chats vs Apps
+```bash
+cohub -s <space> spaces checkpoints ls [--limit <n>] [--cursor <cursor>] [--json]
+cohub -s <space> spaces checkpoints get <id> [--json]
+cohub -s <space> spaces checkpoints ls-tree <checkpointId> [path] [--json]
+cohub -s <space> spaces checkpoints show <checkpointId> <path> [--json]
+cohub -s <space> spaces checkpoints diff <checkpointId> [path] [--base <checkpointId>] [--json]
+```
 
-| Object | Captures | Use for |
-| --- | --- | --- |
-| Chat | Conversation and turns | Reasoning and iteration |
-| Save | Workspace snapshot | Milestones and recovery |
-| App | Published surface | Sharing output with others |
+- **`ls` / `list`:** Lists Saves in reverse chronological order with cursor pagination (API default limit `20`, maximum `100`).
+- **`get <id>`:** Returns the Save's ID, commit hash, description, fork count, and timestamp.
+- **`ls-tree <checkpointId> [path]`:** Lists files and directories in the immutable Save tree (reads the full cached tree rather than the legacy 1000-entry cap).
+- **`show <checkpointId> <path>`:** Prints file contents from the Save, or prints a delivery URL when the asset is delivered by URL.
+- **`diff <checkpointId> [path]`:** Compares the Save against its parent by default, or against another Save with `--base <checkpointId>`. Omit `path` for a summary or pass `path` for one file's diff.
 
-A great demo often needs all three: the Chat that produced it, the Save that froze it, and the App that shares it.
+## No in-place restore: how to resume from a Save
 
-## Organization
+Saves are immutable, and Cohub does **not** support in-place restore (rolling back or overwriting an existing Space's `/workspace` to an older Save).
 
-Use labels and naming so Saves stay understandable:
+Use one of two supported flows instead:
 
-- `v1-landing-working`
-- `before-auth-refactor`
-- `demo-2026-07-18`
+1. **Fork a new Space from the Save (recommended for full state):**
+   - **Web:** Open the Save detail page and click **New space** (`/spaces/new?checkpointId=<id>`).
+   - **CLI:**
 
-If your team shares a Space, write Save notes for the next reader, not only for yourself.
+```bash
+cohub spaces create -n "my-fork" --checkpoint <checkpointId>
+```
 
-## Practical tips
+   Forks share the source Save's storage manifest without copying objects between repositories, and the first Save in the forked Space continues the lineage chain.
 
-- Save before letting an Agent run a broad cleanup
-- If output is publishable, Save first, then publish an App from a stable path
-- Prefer fewer clear Saves over dozens of noisy ones
-- When something breaks, find the last green Save before improvising
+2. **Extract specific files into the current Space (selective recovery):**
+   Read a file from an older Save with `checkpoints show` and write it into the active workspace:
 
-## Related
+```bash
+cohub -s <space> spaces checkpoints show <checkpointId> src/config.ts \
+  | cohub -s <space> spaces files write src/config.ts
+```
 
-- [Files & Sandbox](/docs/workspace/files-and-sandbox)
-- [Apps](/docs/create/apps)
-- [Quick start](/docs/learn/quick-start)
-- [Context network](/features/context-network) — reuse a Space's context in other Spaces
+## Boundaries and common failures
+
+- **No in-place restore:** You cannot rewind an existing Space in place to an earlier Save. Fork a new Space (`New space` or `cohub spaces create --checkpoint <id>`) or copy individual files out with `checkpoints show`.
+- **HTTP 409 (`save_checkpoint_lock_busy`):** Another Save is already running for this Space. Wait for the active Save task to finish instead of launching overlapping Saves.
+- **Expected files missing from a Save:** `.git/`, `.cohub/system/`, `node_modules/`, build outputs (`dist/`, `build/`, `.next/`), logs, and OS metadata files are excluded automatically. Run `cohub -s <space> spaces files diff` or check **Review changes** before saving to verify what will be captured.
+- **Save succeeded with publish warning (`save_checkpoint_publish_warning`):** The Save itself is usable, but Home Space or Mod config publishing did not finish. Fix the config file error and create a new Save.
+- **Paginated `latest` listing returns HTTP 409 (`directory_changed`):** Checkpoint directory cursors bind to the resolved checkpoint ID. If a new Save becomes `latest` while paginating, restart the listing from the first page.
+- **Storage growth from frequent Saves:** Orphan object garbage collection is not enabled in the current storage engine. Save at meaningful milestones rather than after every small edit.
+
+## Next steps
+
+- [Files & Sandbox](/docs/workspace/files-and-sandbox) — manage `/workspace` files, run commands, and configure cloud Sandboxes
+- [Spaces](/docs/workspace/spaces) — create and fork Spaces, configure Home Space, and manage Space settings
+- [Chats](/docs/workspace/chats) — coordinate Agent work inside a Space
+- [Apps](/docs/create/apps) — publish files, directories, or ports from a stable Space state
+- [CLI](/docs/developers/cli) — full command reference and target-Space resolution
