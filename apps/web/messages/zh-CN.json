@@ -3139,6 +3139,7 @@
 	"nav_byok": "BYOK",
 	"page_title_byok": "自带模型",
 	"byok_intro": "通过你自己的订阅使用模型。用量计入你的套餐，不消耗 Cohub 额度。",
+	"byok_docs_link": "查看 BYOK 文档",
 	"byok_load_failed": "加载 Provider 失败。",
 	"byok_empty": "还没有连接 Provider",
 	"byok_empty_hint": "在下方连接后，即可在任意对话中选择它的模型。",
