@@ -101,6 +101,12 @@ const NAV_ITEMS: DocsNavItem[] = [
 		file: "collaborate/members-and-access.md",
 	},
 	{
+		slug: "collaborate/channels",
+		title: "Channels",
+		section: "collaborate",
+		file: "collaborate/channels.md",
+	},
+	{
 		slug: "account/byok",
 		title: "BYOK",
 		section: "account",
@@ -165,6 +171,7 @@ const NAV_TITLES: Record<DocsLocale, Record<string, string>> = {
 		"create/media-and-models": "模型与多模态生成",
 		"create/public-files": "公共文件",
 		"collaborate/members-and-access": "成员、邀请与权限",
+		"collaborate/channels": "外部消息渠道",
 		"account/byok": "BYOK",
 		"developers/apps": "App 开发",
 		"developers/cli": "CLI",
