@@ -22,7 +22,7 @@ export function registerVoices(program: Command): void {
           prompt: opts.prompt, previewText: opts.previewText, language: opts.language,
         });
         if (jsonRequested(opts)) return json(voice);
-        ok(`Draft voice ID: ${voice.voiceId}\n    Synthesis model: ${voice.model}`);
+        ok(`Draft voice ID: ${voice.voiceId}\n    Synthesis model: ${voice.model}\n    Publish the draft to use it, or discard it. Unpublished drafts cannot be deleted.`);
       } catch (error) {
         handleHttp(error);
       }
@@ -30,7 +30,7 @@ export function registerVoices(program: Command): void {
 
   for (const operation of ["publish", "delete"] as const) {
     voices.command(operation)
-      .description(operation === "publish" ? "Publish a draft for speech synthesis" : "Remove one voice from the shared Inworld workspace")
+      .description(operation === "publish" ? "Publish a draft for speech synthesis" : "Remove one published voice from the shared Inworld workspace")
       .argument("<voice-id>", "Inworld voice ID")
       .allowExcessArguments(false)
       .action(async (voiceId: string) => {
@@ -41,7 +41,7 @@ export function registerVoices(program: Command): void {
             ok("Voice published. Use the same ID with `cohub generate`.");
           } else {
             const { alreadyAbsent } = await api.deleteVoice(voiceId);
-            ok(alreadyAbsent ? "Voice was already absent." : "Voice deleted.");
+            ok(alreadyAbsent ? "No deletable published voice was found." : "Published voice deleted.");
           }
         } catch (error) {
           handleHttp(error);

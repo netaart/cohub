@@ -283,7 +283,9 @@ Platform `.cohub/generations` YAML is what the API/worker validate against (`inc
 
 In a full-access Chat, `cohub voices design` creates one original Inworld draft
 and returns its `voiceId` and synthesis `model`. Publish the draft before using
-its ID with `cohub generate`.
+its ID with `cohub generate`. Discard unused drafts: Inworld doesn't expose
+unpublished drafts for lookup, listing, or deletion, and they don't count
+toward published voice capacity.
 
 ```bash
 DRAFT=$(cohub voices design --language en-US \
@@ -302,10 +304,12 @@ cohub voices delete "$VOICE_ID"
 full-access Chat execution credential. They do not check voice ownership or
 Space membership. Publish and delete accept a single plain ID in the configured
 upstream workspace, including voices created before this feature or by someone
-else; the upstream decides which IDs exist and can be changed. Only delete an ID
-you intend to remove for everyone who uses that voice. Delete can be repeated:
-“already absent” means the relay confirmed voice not found. There is no list,
-clone, or bulk action.
+else; the upstream decides which IDs exist and can be changed. Only delete a
+published voice you intend to remove for everyone who uses it. If the relay
+finds no deletable published voice, delete succeeds as a no-op (`alreadyAbsent`)
+without claiming any draft was deleted. There is no list, clone, or bulk action.
+Publishing tags the voice `cohub-dev` or `cohub-prod` for audit only; tags never
+restrict management.
 
 The SDK methods are `client.generations.designVoice(request)`,
 `publishVoice(voiceId)`, and `deleteVoice(voiceId)` (on
@@ -322,29 +326,8 @@ Voice management is off by default. Configure only the trusted API service:
 | --- | --- |
 | `INWORLD_VOICE_RELAY_BASE_URL` | Explicit HTTPS origin of a New API relay that serves `/v1/audio/voices`; no generation-gateway fallback. |
 | `INWORLD_VOICE_RELAY_TOKEN` | Relay credential allowed to manage `inworld-tts-2-flash`. Never pass it to a Chat. |
-| `INWORLD_VOICE_ALLOW_UNBILLED_DESIGN` | Design stays disabled unless the API has `ENV=dev` and this setting is `true`. Publish and delete only require the relay configuration and normal route authentication. |
 
-For a real DEV smoke, confirm the effective API voice relay and **worker**
-`GENERATION_BASE_URL`/`GENERATION_API_KEY` both route to New API DEV and the same
-Inworld account for `inworld-tts-2-flash` before any write. The normal worker
-fallback (`router.neta.art`) does not isolate that test. Use a scoped branch
-preview if necessary, with the Inworld model declaration installed and the
-branch-built CLI in a fresh full-access Chat. Use only Cohub execution auth in
-Chat; keep voice IDs, audio URLs, and upstream logs private. Decode the saved
-MP3, delete only the fixture by its ID, and verify the second delete reports
-“already absent.” If design times out after submission, don't blindly retry:
-the relay operator may need to inspect DEV to check for and remove an orphan
-draft.
-
-### Billing boundary
-
-This synchronous management path does not charge Cohub users or Space wallets.
-New API's shared relay wallet/audit logs are not end-user charging. Publish and
-delete have no charge; synthesis still uses the existing generation billing.
-A paid design operation is a follow-up: reuse `generationReserveHolds` and
-`spaceWalletBilling.recordUsage` with a stable operation ID and opt-in positive
-fixed price configuration. Pin the payer in the hold and retain a durable
-settlement retry/reconciliation path for ambiguous upstream outcomes or ledger
-failures before enabling charges; the current generation billing retry is tied
-to task runs, not these synchronous calls. Do not enable unbilled design as a
-substitute for approving a production price.
+Both settings are required. New API's existing per-call price and quota and the
+upstream creation limits govern design. Any design fee is charged to the relay
+account, not to Cohub users or Space wallets. Synthesis still uses existing
+Cohub generation billing.

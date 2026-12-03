@@ -1,5 +1,6 @@
 import type { DeletedVoice, DesignedVoice, DesignVoiceRequest, PublishedVoice } from "@cohub/protocol/generation";
 import * as z from "zod";
+import { config } from "../config.js";
 
 const voiceModel = "inworld-tts-2-flash";
 const voiceIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,255}$/);
@@ -34,7 +35,6 @@ export function createInworldVoiceService(env: NodeJS.ProcessEnv) {
   if (base?.protocol !== "https:" || base.username || base.password || base.href !== `${base.origin}/`) return null;
 
   const voicesUrl = new URL("/v1/audio/voices", base);
-  const designEnabled = env.ENV === "dev" && env.INWORLD_VOICE_ALLOW_UNBILLED_DESIGN === "true";
 
   async function request(method: "POST" | "DELETE", url: URL, body?: object): Promise<unknown> {
     const response = await fetch(url, {
@@ -56,7 +56,13 @@ export function createInworldVoiceService(env: NodeJS.ProcessEnv) {
     const parsed = relayErrorSchema.safeParse(data);
     const code = parsed.data?.error.code;
     if (response.status === 404 && code === "voice_not_found") {
-      throw new VoiceManagementError(404, code, "The voice was not found.");
+      throw new VoiceManagementError(404, code, "The voice relay did not find the voice.");
+    }
+    if (response.status === 403 && code === "voice_management_forbidden") {
+      throw new VoiceManagementError(502, "voice_relay_management_forbidden", "The configured voice relay account is not allowed to manage voices.");
+    }
+    if (response.status === 403 && code === "voice_model_not_allowed") {
+      throw new VoiceManagementError(502, "voice_relay_model_not_allowed", "The configured voice relay token is not allowed to use the voice model.");
     }
     if (response.status === 400 && code === "invalid_request") {
       throw new VoiceManagementError(400, code, "The voice relay rejected the input.");
@@ -81,7 +87,6 @@ export function createInworldVoiceService(env: NodeJS.ProcessEnv) {
 
   return {
     async design(input: DesignVoiceRequest): Promise<DesignedVoice> {
-      if (!designEnabled) throw new VoiceManagementError(503, "voice_design_disabled", "Voice design is disabled.");
       const data = await request("POST", voicesUrl, {
         model: voiceModel,
         type: "design",
@@ -95,7 +100,9 @@ export function createInworldVoiceService(env: NodeJS.ProcessEnv) {
       return { model: voiceModel, voiceId: parsed.data.data[0].id };
     },
     async publish(voiceId: string): Promise<PublishedVoice> {
-      const parsed = voiceSchema.safeParse(await request("POST", mutationUrl(voiceId, "publish"), {}));
+      const parsed = voiceSchema.safeParse(await request("POST", mutationUrl(voiceId, "publish"), {
+        tags: [`cohub-${config.env}`],
+      }));
       if (!parsed.success || parsed.data.id !== voiceId || parsed.data.status !== "active") throw invalidResponse();
       return { voiceId };
     },
