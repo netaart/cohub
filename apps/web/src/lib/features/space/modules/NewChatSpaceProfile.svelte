@@ -163,7 +163,9 @@ const walletText = $derived(
 			)
 		: "",
 );
-const spaceName = $derived(space?.name || space?.title || "Untitled space");
+const spaceName = $derived(
+	space?.name || space?.title || m.space_profile_untitled({}, { locale }),
+);
 const owner = $derived(space?.ownerProfile ?? null);
 const sortedMembers = $derived(
 	[...members]
@@ -173,6 +175,15 @@ const sortedMembers = $derived(
 				a.role.localeCompare(b.role) || a.userId.localeCompare(b.userId),
 		),
 );
+const creditParts = $derived.by(() => {
+	const hasOwner = Boolean(owner || space?.userUuid);
+	const hasMembers = sortedMembers.length > 0;
+	if (hasOwner && hasMembers)
+		return m.space_profile_created_by_with.parts({}, { locale });
+	if (hasOwner) return m.space_profile_created_by.parts({}, { locale });
+	if (hasMembers) return m.space_profile_members.parts({}, { locale });
+	return null;
+});
 
 function userTitle(
 	profile: UserProfile | null | undefined,
@@ -183,6 +194,34 @@ function userTitle(
 		.join(" · ");
 }
 </script>
+
+{#snippet ownerIdentity()}
+	<UserIdentity
+		name={displayUserName(owner, space?.userUuid)}
+		avatarUrl={owner?.avatarUrl}
+		seed={space?.userUuid}
+		username={owner?.username}
+		title={userTitle(owner, space?.userUuid)}
+		size="xs"
+		class="align-middle text-text-secondary"
+		avatarClass="h-[18px] w-[18px] border-0 sm:h-5 sm:w-5"
+		nameClass="min-w-0 max-w-[9rem] truncate font-medium text-text-primary sm:max-w-none"
+	/>
+{/snippet}
+
+{#snippet memberList()}
+	{#each sortedMembers as member, index (member.userId)}<UserIdentity
+			name={displayUserName(member.profile, member.userId)}
+			avatarUrl={member.profile.avatarUrl}
+			seed={member.userId}
+			username={member.profile.username}
+			title={userTitle(member.profile, member.userId)}
+			size="xs"
+			class="align-middle text-text-secondary"
+			avatarClass="h-[18px] w-[18px] border-0 sm:h-5 sm:w-5"
+			nameClass="min-w-0 max-w-[9rem] truncate font-medium sm:max-w-none"
+		/>{#if index < sortedMembers.length - 1}<span class="inline-block w-1.5 sm:w-2" aria-hidden="true"></span>{/if}{/each}
+{/snippet}
 
 <section class="new-chat-profile-panel pointer-events-auto mx-auto w-full max-w-4xl px-4 pt-[clamp(1.25rem,5dvh,2.5rem)] pb-4 sm:px-6 sm:pt-[clamp(2.25rem,7dvh,4.5rem)] sm:pb-6" class:expanded aria-label="Space profile">
 	<div bind:this={contentEl} class="space-y-5 sm:space-y-7">
@@ -198,7 +237,7 @@ function userTitle(
 					</div>
 					{#if space?.createdAt || walletText}
 						<div class="mt-2 font-mono text-[10px] text-text-placeholder sm:text-[11px]">
-							{#if space?.createdAt}Created {formatShortDateTime(space.createdAt)}{/if}
+							{#if space?.createdAt}{m.space_profile_created_at({ date: formatShortDateTime(space.createdAt) }, { locale })}{/if}
 							{#if walletText}
 								{#if space?.createdAt}<span aria-hidden="true"> · </span>{/if}
 								<a href={`/spaces/${spaceId}/wallet`} class="transition-colors hover:text-text-secondary">{walletText}</a>
@@ -213,39 +252,8 @@ function userTitle(
 			{#if space?.description}
 				<p class="text-text-secondary sm:text-[15px]">{space.description}</p>
 			{/if}
-			{#if owner || space?.userUuid || sortedMembers.length > 0}
-				<p>
-					{#if owner || space?.userUuid}
-						<span>Created by </span>
-						<UserIdentity
-							name={displayUserName(owner, space?.userUuid)}
-							avatarUrl={owner?.avatarUrl}
-							seed={space?.userUuid}
-							username={owner?.username}
-							title={userTitle(owner, space?.userUuid)}
-							size="xs"
-							class="align-middle text-text-secondary"
-							avatarClass="h-[18px] w-[18px] border-0 sm:h-5 sm:w-5"
-							nameClass="min-w-0 max-w-[9rem] truncate font-medium text-text-primary sm:max-w-none"
-						/>
-					{/if}
-					{#if sortedMembers.length > 0}
-						<span>{owner || space?.userUuid ? " with " : "Members include "}</span>
-						{#each sortedMembers as member, index (member.userId)}
-							<UserIdentity
-								name={displayUserName(member.profile, member.userId)}
-								avatarUrl={member.profile.avatarUrl}
-								seed={member.userId}
-								username={member.profile.username}
-								title={userTitle(member.profile, member.userId)}
-								size="xs"
-								class="align-middle text-text-secondary"
-								avatarClass="h-[18px] w-[18px] border-0 sm:h-5 sm:w-5"
-								nameClass="min-w-0 max-w-[9rem] truncate font-medium sm:max-w-none"
-							/>{#if index < sortedMembers.length - 1}<span class="inline-block w-1.5 sm:w-2" aria-hidden="true"></span>{:else}<span>. </span>{/if}
-						{/each}
-					{:else}<span>. </span>{/if}
-				</p>
+			{#if creditParts}
+				<p>{#each creditParts as part, index (index)}{#if part.type === "text"}{part.value}{:else if part.type === "markup-standalone" && part.name === "owner"}{@render ownerIdentity()}{:else if part.type === "markup-standalone" && part.name === "members"}{@render memberList()}{/if}{/each}</p>
 			{/if}
 			{#if appsParts}
 				<p><button type="button" class="new-chat-profile-stat" onclick={() => onOpenResourceList("app")}><MessageText parts={appsParts} strongClass={STRONG} /></button></p>
