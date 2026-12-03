@@ -59,6 +59,12 @@ const NAV_ITEMS: DocsNavItem[] = [
 		file: "workspace/saves.md",
 	},
 	{
+		slug: "workspace/local-runtime",
+		title: "Local Runtime",
+		section: "workspace",
+		file: "workspace/local-runtime.md",
+	},
+	{
 		slug: "create/apps",
 		title: "Apps",
 		section: "create",
@@ -122,6 +128,7 @@ const NAV_TITLES: Record<DocsLocale, Record<string, string>> = {
 		"workspace/chats": "Chats",
 		"workspace/files-and-sandbox": "Files 与 Sandbox",
 		"workspace/saves": "Saves",
+		"workspace/local-runtime": "本地 Runtime",
 		"create/apps": "Apps",
 		"account/byok": "BYOK",
 		"developers/apps": "App 开发",
