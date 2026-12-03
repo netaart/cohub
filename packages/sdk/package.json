@@ -192,7 +192,7 @@
     "build": "tsdown",
     "lint": "biome lint .",
     "lint:fix": "biome lint --write .",
-    "test": "node ./scripts/test.mjs",
+    "test": "node ../../scripts/test/run.mjs --test-isolation=none --test-concurrency=1 'src/**/*.test.ts' 'tests/*.test.ts' 'tests/board/*.test.ts'",
     "bench:board": "tsx ./scripts/board-bench.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
