@@ -1,100 +1,205 @@
 ---
 title: App 开发
-description: 构建 Cohub App —— 运行时上下文、权限、提示词、生成、文件、Action、形态与商业化。
-seoDescription: 已发布的 App 在运行时里能调用什么：context、访客授权、Space 文件、Agent 与生成、以 owner 身份运行的 App Action、窗口形态、实时房间和商业化。页内有 API 到 scope 的对照表和常见陷阱。
+description: 在已发布的 Cohub App 中接入运行时 context、访客权限与授权、AI 与文件、App Action、窗口形态、实时房间、WebRTC 和商业化。
+seoDescription: 在已发布的 Cohub App 中接入运行时 context、访客权限与授权、Agent 与多模态生成、Space 文件读写、owner 侧 App Action、窗口与 Overlay 形态、实时房间、WebRTC 和一次性商品商业化，含最小接入步骤与边界排错。
 ---
 
-Cohub App 是运行在 Cohub 运行时里的已发布网页。在 App 代码里可以与 Agent 对话、生成媒体、读写 Space 文件、运行服务端 Action、在访客间共享实时状态，以及售卖商品。
+这页面向要在已发布网页里调用 Cohub 运行时能力的开发者：如何在 Bridge 与 Broker 模式下初始化 SDK、跟随宿主主题与语言、向访客申请权限、调用 Agent 与 Space 文件、用 App Action 以 owner 身份执行服务端逻辑、集成工作区形态、接入实时房间与 WebRTC，以及完成一次性商品商业化。关于发布流程、可见性、推广链接与自定义域名，见 [Apps](/zh/docs/create/apps)。
 
-本页是 App 开发的唯一深度参考。发布见 [Apps](/zh/docs/create/apps)。
+## 最小端到端示例
 
-## Runtime 一分钟
+运行时 API（`context()`、访客授权、App Action、实时房间与商业化）只在**已发布**的 Cohub App 里生效。直接打开本地 `file://` 或裸静态资源 URL 时，`client.context()` 返回 `null`。
 
-`createCohubClient()` 在 App 内无需 token —— host 提供短期凭证。运行时 API 只在**已发布**的 App 里可用；本地 `file://` 页面和裸静态 URL 的 `context()` 返回 `null`。
+1. 新建单文件 `index.html`，初始化 `@neta-art/cohub`、同步宿主主题、验证 `context()`，并演示读取本 Space 文件与向访客申请权限：
 
-- **Bridge 模式** —— App 运行在 Cohub iframe 里，常规形态。
-- **Broker 模式** —— App 从独立 origin（`<app-id>.apps.example.com`，按部署可选开启）打开，使用弹窗 broker。
+```html
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Hello Cohub App</title>
+    <style>
+      body {
+        background: var(--cohub-bg-primary, #ffffff);
+        color: var(--cohub-text-primary, #111111);
+        font-family: var(--cohub-font-sans, system-ui, sans-serif);
+        padding: 24px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1 id="heading">加载中…</h1>
+    <button id="grant" type="button">读取所选 Space 文件</button>
+    <pre id="out"></pre>
 
-SDK 用同一份初始化代码自动识别两种模式：
+    <script type="module">
+      import { createCohubClient } from "https://esm.sh/@neta-art/cohub?bundle&target=es2022";
+
+      const isDev =
+        location.pathname.startsWith("/dev/") ||
+        location.hostname.includes("dev");
+      const client = createCohubClient({ env: isDev ? "dev" : "prod" });
+      client.app.appearance.sync();
+
+      const ctx = await client.context();
+      if (!ctx?.app?.id) {
+        document.getElementById("heading").textContent =
+          "请将本页面发布为 Cohub App 后打开。";
+        throw new Error("Not inside a published app");
+      }
+
+      document.getElementById("heading").textContent =
+        `App ${ctx.app.id} (${ctx.locale})`;
+
+      // 使用发布时授予本 Space 的 file.view 权限
+      const home = client.space(ctx.app.homeSpace.id);
+      const listing = await home.files.list();
+      document.getElementById("out").textContent = JSON.stringify(
+        listing.entries.map((entry) => entry.path),
+        null,
+        2,
+      );
+
+      // 访客授权必须由用户点击手势触发
+      document.getElementById("grant").addEventListener("click", async () => {
+        const result = await client.auth.authorize({
+          target: { kind: "pick-space" },
+          scopes: ["file.view"],
+          reason: "列出你选择的 Space 中的文件。",
+        });
+        if (result.status !== "granted" || result.target.kind !== "space") return;
+        const selected = await client.space(result.target.spaceId).files.list();
+        document.getElementById("out").textContent = JSON.stringify(
+          selected.entries.map((entry) => entry.path),
+          null,
+          2,
+        );
+      });
+    </script>
+  </body>
+</html>
+```
+
+2. 按最小权限原则发布（读取本 Space 文件只需 `file.view`）：
+
+```bash
+cohub -s <space> apps publish hello-app --file ./index.html --app-scope file.view
+```
+
+3. 打开 CLI 输出的公开 URL（`https://cohub.live/<username>/<spaceSlug>/w/hello-app`）或在 Space 中预览。确认标题已显示 App ID 且列出文件，再点击按钮验证访客授权弹窗。后续改动通过 `cohub apps publish-version <appId>` 发布新版本。
+
+## 运行模式与初始化
+
+在已发布的 App 内调用 `createCohubClient()` 无需传入 token，宿主会自动提供短期凭证。
+
+- **Bridge 模式** —— App 运行在 Cohub 的 iframe 中（工作区预览标签、Overlay、内嵌框架或公开页容器），这是常规形态。
+- **Broker 模式** —— App 在独立 origin（`<app-id>.apps.example.com` 或已绑定的自定义域名）打开，通过弹窗 broker 协商鉴权。
+
+同一段初始化代码自动适配两种模式。使用打包工具时：
 
 ```ts
 import { createCohubClient } from "@neta-art/cohub";
 
-// 浏览器不注入 ENV —— 必须显式传入，否则 dev 环境的 App
-// 会悄悄调用生产 API。
-const isDev = location.pathname.startsWith("/dev/") || location.hostname.includes("dev");
+// 浏览器不会注入 ENV，必须显式传入，避免 dev 环境 App 误调生产 API
+const isDev =
+  location.pathname.startsWith("/dev/") || location.hostname.includes("dev");
 const client = createCohubClient({ env: isDev ? "dev" : "prod" });
 
 const ctx = await client.context();
 if (!ctx?.app?.id) throw new Error("Not inside a published app");
 ```
 
-无构建工具时从 ESM CDN 导入：
+不使用打包工具时，可直接从 ESM CDN 引入：
 
 ```ts
 import { createCohubClient } from "https://esm.sh/@neta-art/cohub?bundle&target=es2022";
 ```
 
-## 先做三个决定
+### 独立域名店面登录
 
-**1. 到底需不需要 Cohub 能力？**
+在绑定的自定义域名或托管独立域名上，可在登录按钮的点击事件里调用 `await client.auth.signIn({ returnTo: location.href })`。访客确认一次 Cohub 账号后即回到当前页面，保留查询参数与 hash。宿主会维护最长 14 天的第一方 App 会话，刷新页面或新开标签页都能经 `client.context()` 恢复登录态。
 
-只是呈现一个东西 —— 页面、报告、游戏？用空 scope 发布，不写运行时代码。无需授权，无需付费。
+- 调用 `client.auth.signOut()` 结束该独立站会话。
+- 访客在 Cohub Web 端退出登录时，所有设备上的独立站会话与经登录窗口签发的 App token 都会一并失效。
+- 在 Cohub 内嵌环境中，`signIn()` 会直接走宿主的登录与回跳流程。
 
-**2. AI 费用谁出？**
+### 调用自己的后端
 
-| 答案 | 做法 | 访客看到 |
+拿到所需访客授权后，可用 `client.auth.getAccessToken()` 取出与 SDK 请求 Cohub API 相同的 bearer 凭证发给自己的可信后端：
+
+```ts
+const token = await client.auth.getAccessToken();
+if (!token) return;
+
+const response = await fetch("https://your-backend.example/api/reply", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${token}`,
+    "Content-Type": "application/json",
+  },
+  body: JSON.stringify({ input: "Hello" }),
+});
+```
+
+在已发布的 App 里，这是 App 会话凭证，不是宿主账号凭证。传 `{ forceRefresh: true }` 可向同一提供方请求刷新；自定义 `getAccessToken` 或沙盒执行 token 优先级更高。该方法返回 `Promise<string | null>`，透传错误，且不会主动申请新权限。后端必须校验凭证并遵守其权限边界，绝不要把 token 写入 URL 或日志。
+
+## 先做三个架构决定
+
+写运行时代码前先明确三件事：
+
+1. **是否真的需要 Cohub 能力？** 仅做静态展示、报告或纯前端小游戏时，用空 scope 发布即可，无需授权也无用量成本。
+2. **AI 费用由谁承担？**
+
+| 方式 | 实现路径 | 访客体验 |
 | --- | --- | --- |
-| **访客** | 在 App 浏览器代码里调用 prompt、completion、generation。用量计费到访客。 | 首次使用时一个授权对话框（`auth.authorize`） |
-| **Owner（你）** | 把工作放进 [App Action](#app-actions)（`.cohub/actions/`），用 `app.actions.run()` 触发。Action 以 App owner 身份在 home Space sandbox 里运行；用量计费给你。 | 无 —— 不需要访客授权 |
-| 混合 | 浏览器里做免费读取；昂贵的生成放到 Action 里用商业化积分计量回收。 | 两者各一次 |
+| **访客承担** | 在浏览器代码里调用 prompt、completion、decision 或 generation | 首次使用时弹出一次授权框（`client.auth.authorize`） |
+| **Owner 承担** | 把逻辑写进 `.cohub/actions/` 下的 [App Action](#app-actions)，用 `client.app.actions.run()` 触发 | 无访客权限弹窗 |
+| **混合模式** | 免费读取放前端；高成本生成放 Action，再配合商业化积分计量 | 仅在购买积分时跳转结账 |
 
-**3. 数据存在哪？**
+3. **数据存在哪里？**
 
-| 答案 | 做法 | 访客看到 |
+| 位置 | 实现路径 | 生命周期与授权 |
 | --- | --- | --- |
-| **访客自己的 Space** | `auth.authorize({ target: { kind: "space" \| "pick-space" } })`，然后写文件 | 一次授权，可撤销，14 天有效 |
-| **你的 home Space** | Action 用 owner 权限写文件 | 无 |
-| **临时的、多访客的** | `app.realtime` 房间 | 无 |
+| **访客的 Space** | `client.auth.authorize({ target: { kind: "space" \| "pick-space" }, scopes: ["file.edit"] })`，随后调用 `space.files.write()` | 一次授权，可撤销，14 天有效 |
+| **App 所属 home Space** | 由 App Action 以 owner 权限写入 | 无需访客授权 |
+| **临时多访客状态** | `client.app.realtime` 房间 | 随房间存活（1 分钟至 24 小时） |
 
-## 环境感知
+## 上下文与外观同步
 
-context 告诉 App 我是谁、从哪被打开、host 当前在展示什么。它是路由信息，永远不是授权。
+`client.context()` 说明 App 自身身份、打开来源以及宿主当前展示的位置。它只提供路由信息，不能当作权限凭证。
 
 ```ts
 const ctx = await client.context();
 
-ctx.app.homeSpace;        // 拥有这个 App 的 Space（静态）
-ctx.viewer;               // 当前访客，未登录为 null
-ctx.invocation;           // 这次打开来自哪（快照）：
-                          //   surface、source、spaceId、sessionId、turnId、
-                          //   toolCallId、embedder、file、id
-ctx.shell;                // host 当前在展示什么（实时）：
-                          //   space、session、turn
-ctx.locale;               // 访客使用的语言，如 "zh-CN"
-ctx.appearance;           // colorScheme、theme、tokens、reducedMotion
-ctx.window;               // { visible } —— 标签页隐藏时为 false
-ctx.permissions;          // appScopes + viewerGrants，用于渲染状态
+ctx.app.homeSpace;   // 拥有该 App 的 Space（静态）
+ctx.viewer;          // 当前登录访客，未登录为 null
+ctx.invocation;      // 本次打开来源快照：
+                     //   surface、source、spaceId、sessionId、turnId、
+                     //   toolCallId、embedder、file、id
+ctx.shell;           // 宿主当前正在展示的位置（实时）：
+                     //   space、session、turn
+ctx.locale;          // 访客语言，例如 "zh-CN"
+ctx.appearance;      // colorScheme、theme、tokens、reducedMotion
+ctx.window;          // { visible } —— 标签页隐藏时为 false
+ctx.permissions;     // appScopes + viewerGrants，用于界面状态渲染
 
-// shell / 登录态 / 授权 / 主题 / 可见性变化时推送新 context ——
-// 留在内存里，不要轮询
-client.app.onContextChanged((next) => render(next));
+// 监听宿主位置、登录态、授权、主题与可见性变化，无需轮询
+const stop = client.app.onContextChanged((next) => render(next));
 ```
 
-三个身份字段的设计差异：
-
-| 字段 | 含义 | 变化 |
+| 字段 | 含义 | 变化时机 |
 | --- | --- | --- |
-| `ctx.app.homeSpace` | 拥有 App 的 Space | 不变 |
-| `ctx.invocation` | 这次打开来自哪 | 每次打开 |
-| `ctx.shell` | host 当前在展示什么 | 随访客导航 |
+| `ctx.app.homeSpace` | 拥有该 App 的 Space | 不变 |
+| `ctx.invocation` | 本次打开的起点 | 每次打开 |
+| `ctx.shell` | 宿主当前展示的位置 | 随访客导航实时变化 |
 
-### 跟随 host 外观
+### 跟随宿主主题与语言
 
-只有访客跟随系统设置时，`navigator.language` 和 `prefers-color-scheme` 才与 Cohub 一致。请改读 `ctx.locale` 和 `ctx.appearance`：tokens 是访客当前所见主题的解析值，已包含 Space 的自定义主题。一行代码即可让 `<html>` 保持同步：
+`navigator.language` 和 `prefers-color-scheme` 只在访客跟随系统设置时才与 Cohub 一致。应改为读取 `ctx.locale` 和 `ctx.appearance`，或调用 `sync()` 自动把解析后的主题变量同步到 `<html>`：
 
 ```ts
-client.app.appearance.sync(); // 写入 --cohub-* 变量、color-scheme 和 lang
+const stopSync = client.app.appearance.sync(); // 写入 --cohub-* 变量、color-scheme 与 lang
 ```
 
 ```css
@@ -105,238 +210,215 @@ body {
 }
 ```
 
-公开的 token 有 `bg-primary`、`bg-content`、`bg-surface`、`bg-elevated`、`bg-input`、`bg-hover`、`bg-active`、`text-primary`、`text-secondary`、`text-tertiary`、`text-placeholder`、`text-disabled`、`border-primary`、`border-subtle`、`brand`、`brand-hover`、`brand-soft`、`brand-muted`、`brand-border`、`brand-ring`、`brand-contrast-fg`、`error-fg`、`success`、`warning`、`error`、`info`、`status-running`、`selection-bg`、`overlay-scrim`、`shadow-subtle`、`shadow-medium`、`shadow-strong`、`font-sans` 和 `font-mono`。务必保留回退值：在 Cohub host 之外它们不存在。
+公开 design token 共 34 个：`bg-primary`、`bg-content`、`bg-surface`、`bg-elevated`、`bg-input`、`bg-hover`、`bg-active`、`text-primary`、`text-secondary`、`text-tertiary`、`text-placeholder`、`text-disabled`、`border-primary`、`border-subtle`、`brand`、`brand-hover`、`brand-soft`、`brand-muted`、`brand-border`、`brand-ring`、`brand-contrast-fg`、`error-fg`、`success`、`warning`、`error`、`info`、`status-running`、`selection-bg`、`overlay-scrim`、`shadow-subtle`、`shadow-medium`、`shadow-strong`、`font-sans`、`font-mono`。脱离 Cohub 宿主时这些变量不存在，CSS 中务必保留回退值。
 
-`ctx.window.visible` 为 false 时暂停高开销的渲染；后台标签页保持挂载，切回时可立即恢复。
-
-## 从店铺登录
-
-在已绑定的自定义域名或托管的独立域名上，登录按钮可以调用 `await client.auth.signIn({ returnTo: location.href })`。访客确认使用的 Cohub 账号后会回到原页面，并保留查询参数和哈希路由。店铺会话最长保留 14 天，刷新或打开新标签页后可通过 `client.context()` 恢复访客身份。`client.auth.signOut()` 会退出当前店铺，在网页上退出 Cohub 会结束所有设备上的店铺登录，以及通过登录小窗签发的 App 凭证；内嵌在 Cohub 里的 App 跟随该设备的 Cohub 登录。在 Cohub 内嵌的 App 中，`signIn()` 使用宿主的登录流程和返回地址。
-
-店铺 App Action 可以用自己的执行凭证调用 `client.appCommerce.getOrder(appId, orderId)`，服务端会核对当前买家的身份。
-
-## 调用自己的后端
-
-取得所需的 viewer grant 后，使用 `client.auth.getAccessToken()`，以 SDK 调用 Cohub API 时使用的同一凭证请求可信后端。已发布 App 默认取得的是 App session，不是宿主的账户凭证。该方法复用现有 runtime，兼容 iframe 和独立页面 broker 模式；无需另建 runtime 或读取存储键。
-
-```ts
-const token = await client.auth.getAccessToken();
-if (!token) return; // 当前没有可用凭证。
-const response = await fetch("https://your-backend.example/api/reply", {
-  method: "POST",
-  headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-  body: JSON.stringify({ input: "Hello" }),
-});
-```
-
-传入 `{ forceRefresh: true }` 可向同一凭证来源请求刷新。client 配置的自定义 `getAccessToken` 或沙箱执行凭证仍遵循原有优先级。返回值为 `Promise<string | null>`，凭证来源的错误会继续抛出，不会申请额外权限。后端必须验证凭证并保留授权边界。不要把 token 放进 URL 或日志，也不要在生成流已经开始后自动重放请求。
+当 `ctx.window.visible` 为 `false` 时暂停重渲染或动画；后台标签页会保持挂载以便立即恢复。
 
 ## 权限
 
-App 在一个 Space 上的有效权限是**两个来源的并集** —— 任一即可：
+App 在某个 Space 上的实际权限等于 **App scopes** 与有效 **访客授权** 的并集（home Space 的 Action 还可额外使用**长期访问**）：
 
-| 来源 | 授予者 | 覆盖 | 有效期 |
+| 来源 | 授予者 | 作用范围 | 有效期 |
 | --- | --- | --- | --- |
-| **App scopes** | 发布者在发布时 | 仅 App 自己的 Space；八个受限 scope | 随发布存在 |
-| **Viewer grants** | 访客通过授权对话框 | 访客持有的任意权限，任意 Space | 14 天，可撤销 |
-| **长期访问** | 访客通过授权对话框（`offline: true`） | App 的 Action 在没人使用时访问该 Space | 直到撤销 |
+| **App scopes** | 发布者在发布时配置（**App can** / `--app-scope`） | 仅限 App 自己的 home Space，共 8 个受限 scope | 发布期间有效 |
+| **访客授权** | 访客经授权弹窗授予（`client.auth.authorize`） | 访客自身在任意 Space 或账号上持有的权限 | 14 天，可随时撤销 |
+| **长期访问** | 访客经授权弹窗授予（`offline: true`） | 允许 home Space 的 App Action 在访客离线时操作该 Space | 直至撤销 |
 
-八个 app scope：`space.view`、`session.view`、`file.view`、`file.edit`、`taskrun.view`、`session.prompt.readonly`、`session.prompt.fullaccess`、`command.execute`。
+发布时可选的 8 个 App scope 为：`space.view`、`session.view`、`file.view`、`file.edit`、`taskrun.view`、`session.prompt.readonly`、`session.prompt.fullaccess`、`command.execute`。
 
-黄金法则：
+基本原则：
 
-```text
-App 自己 Space 上的读取 → app scopes
-动作、其他 Space、生成、账户数据 → viewer grants
-```
+- **读取 App 自己 Space 的资源** → 用发布时的 App scopes。
+- **跨 Space 访问、写入访客 Space、多模态生成、读取 `user.*` 账号数据** → 运行时申请访客授权。
 
-从用户手势请求 viewer grant，说明清楚理由，静默复用覆盖回访 —— `auth.authorize()` 只在需要新内容时弹对话框。永远使用返回的 `target`，它可能解析到与你请求不同的 Space。
+### 申请访客授权
+
+必须在用户点击等手势回调里调用 `client.auth.authorize()` 并写清 `reason`。已有有效授权时不会重复弹窗；务必使用返回值中的 `result.target`，不要直接假设目标与请求一致。
 
 ```ts
 const result = await client.auth.authorize({
   target: { kind: "space", spaceId },
   scopes: ["file.view"],
-  reason: "Read the Space you opened this App from.",
+  reason: "读取你打开本 App 所在的 Space。",
 });
 if (result.status !== "granted" || result.target.kind !== "space") return;
 const space = client.space(result.target.spaceId);
 ```
 
-- 目标：`{ kind: "account" }`、`{ kind: "space", spaceId }` 或 `{ kind: "pick-space" }`。账户目标只接受账户级 scope。
-- 成功返回 `status`、`requestedTarget`、实际 `target`、`resolution` 和 `grant`。取消（`cancelled`）不是错误。
-- 目标正好是 `ctx.shell.space.id`（即访客正在看的那个 Space），且该 Space 发布或安装了这个 App 时，只读 scope（`space.view`、`file.view`、`file.view.filtered`、`session.view`、`taskrun.view`、`checkpoint.view`）和 `file.edit` 都静默完成。其他 App 首次会询问一次，之后只读授权静默续期。访客撤销过的授权总会重新询问。
-- 不可用的 Space 可回退到访客可用的 Space；`fallback: "none"` 禁止回退。
-- `alwaysAsk: true` 跳过静默复用 —— 用于重新确认或切换 Space。
-- grant 只读取，不延长有效期；增量授权（`scopeMode: "extend"`）向仍有效的 grant 追加 scope。
-- 访客经 `cohub apps grants <app>` / `revoke` 管理授权；App 会话不能管理自己的授权。
-- `auth.requestCreateSpace({ scopes, space })` 一次授权创建访客自己的 Space。`granted: false` 但带 `space` 表示 Space 已创建而初始化未完成 —— 对它继续恢复；绝不自动创建第二个，也不自动删除第一个。
+关键行为：
 
-### 通过邀请加入 Space
+- **目标类型：** `{ kind: "account" }`（仅接受账号级 scope）、`{ kind: "space", spaceId }` 或 `{ kind: "pick-space" }`。
+- **返回结果：** 包含 `status`、`requestedTarget`、实际 `target`、`resolution` 与 `grant`。`status: "cancelled"` 表示访客取消，不属于异常。
+- **静默 Shell 授权：** 当目标正好是 `ctx.shell.space.id`，且该 Space 发布或安装了此 App 时，只读 scope（`space.view`、`file.view`、`file.view.filtered`、`session.view`、`taskrun.view`、`checkpoint.view`）与 `file.edit` 会静默通过。其他 App 询问一次后可静默续期只读权限；一旦被撤销则再次弹窗。
+- **回退与重新询问：** 目标 Space 不可用时可能回退到访客可控制的 Space，传 `fallback: "none"` 可禁用回退；传 `alwaysAsk: true` 可强制弹窗（如切换 Space）。
+- **增量授权：** 读取授权不会顺延过期时间；传 `scopeMode: "extend"` 可在有效授权上追加新 scope。
+- **为访客新建 Space：** `client.auth.requestCreateSpace({ scopes, space, reason })` 在一次确认中创建访客拥有的 Space。若返回 `granted: false` 但带回了 `space`，说明 Space 已建好但初始化未完成，应继续针对该 Space 恢复，不要再新建第二个。
+- **管理授权：** 访客可通过 `cohub apps grants <app>` 查看、`cohub apps revoke <app> <grantId>` 撤销。App 会话自身无法管理自己的授权。
 
-可以自己做邀请页：匿名读取邀请信息，再让访客通过 host 加入。
+### 用邀请链接加入 Space
+
+App 可以匿名读取邀请信息渲染自定义邀请页，再由宿主完成加入：
 
 ```ts
 const invite = await client.invite.get(token);
-// { spaceName, spaceDescription, spaceAvatarUrl, role, inviter, expiresAt, ... }
 
 const result = await client.auth.joinSpace({
   invite: token,
-  scopes: ["file.view"], // 可选：同一步里授权访问加入的 Space
-  reason: "加入工作室，查看共享的 Board",
+  scopes: ["file.view"], // 可选：加入的同时请求该 Space 权限
+  reason: "加入工作室查看共享白板。",
 });
 if (result.status === "joined") {
   // result.space、result.role、result.granted
 }
 ```
 
-- 需要时 host 会先让访客登录，然后弹出一次加入确认，并用访客自己的账号接受邀请。App 会话不能直接接受邀请。
-- 访客已拥有该角色或更高角色时也返回 `joined`；未请求 scope 时不会弹窗。`unavailable` 表示链接已过期、被撤销或用完次数。`cancelled` 不是错误。
-- 在用户手势中调用。Host 可以在 Space 设置或用 `cohub spaces invites create` 创建链接，有效期 1–30 天或长期有效（host 链接除外）。持有访客 `member.manage` 授权的 App 也可以用 `space(id).invitations.create()` 创建。
+- 需从用户手势调用。宿主会在需要时引导登录、展示一次加入确认，并以访客本人账号接受邀请（App 会话不能直接接受邀请）。
+- 访客已具备同等或更高角色时也会返回 `status: "joined"`（且无 scope 请求时跳过弹窗）；`status: "unavailable"` 表示邀请已过期、被撤销或用尽次数。
+- Host 可在 Space 设置或用 `cohub spaces invites create` 创建邀请链接；持有访客 `member.manage` 授权的 App 可调用 `client.space(id).invitations.create()`。
 
-### API → scope 对照表
+### API 与 scope 对照表
 
-| 操作 | Scope | 来源 |
+| 操作 | 所需 scope | 可用来源 |
 | --- | --- | --- |
-| 读 Space 配置 | `space.view` | app 或 viewer |
-| 列出模型 | *（无 —— 仅需认证）* | — |
-| 发送 prompt（完全访问） | `session.prompt.fullaccess` | app 或 viewer |
-| 发送 prompt（只读） | `session.prompt.readonly` | app 或 viewer |
-| LLM completion | `session.prompt.readonly` | app 或 viewer |
-| Decision | `session.prompt.readonly` | app 或 viewer |
-| 读 / 流式读回复、文件树、文件内容 | `session.view`、`file.view` | app 或 viewer |
-| 写文件 | `file.edit` | app 或 viewer |
-| 运行 sandbox 命令 | `command.execute` | app 或 viewer |
-| 创建生成任务 | `generation.create` | **仅 viewer** |
-| 轮询任务、读 task run | `taskrun.view` | app 或 viewer |
-| 列访客的 spaces / sessions / 活动 / 全部任务 | `user.space.list` / `user.session.list` / `user.usage.read` / `user.taskrun.list` | **仅 viewer** |
-| 跨 space 列访客的 App / 定时任务 | `user.app.list` / `user.cronjob.list` | **仅 viewer** |
-| 为访客创建 Space | 新 Space 上的请求 scope | **访客授权** |
-| 通过邀请加入 Space | 加入的 Space 上的请求 scope | **访客授权** |
-| 创建、列出、撤销邀请链接 | `member.manage` | **仅 viewer** |
-| 商业化、realtime、surface、composer、actions、navigation | *（仅运行时，无 scope）* | — |
+| 读取 Space 配置 | `space.view` | App 或访客 |
+| 列出模型（`models.list`、`models.listMultimodal`） | *（已鉴权即可）* | — |
+| 发送完整权限 prompt | `session.prompt.fullaccess` | App 或访客 |
+| 发送只读 prompt | `session.prompt.readonly` | App 或访客 |
+| 单轮 LLM 补全（`completion`、`streamCompletion`） | `session.prompt.readonly` | App 或访客 |
+| 结构化决策（`decision`） | `session.prompt.readonly` | App 或访客 |
+| 读取 / 流式订阅 Chat 回复 | `session.view` | App 或访客 |
+| 列出 / 读取 Space 文件 | `file.view` | App 或访客 |
+| 写入 / 删除 / 移动 Space 文件 | `file.edit` | App 或访客 |
+| 在 Sandbox 执行命令 | `command.execute` | App 或访客 |
+| 发起多模态生成任务 | `generation.create` | **仅访客** |
+| 轮询任务、读取 Task Run | `taskrun.view` | App 或访客 |
+| 列出访客的 Space / Chat / 用量 / 全部任务 | `user.space.list` / `user.session.list` / `user.usage.read` / `user.taskrun.list` | **仅访客** |
+| 列出访客跨 Space 的 App / 定时任务 | `user.app.list` / `user.cronjob.list` | **仅访客** |
+| 为访客新建 Space（`auth.requestCreateSpace`） | 新 Space 上请求的 scope | **访客确认** |
+| 接受邀请加入 Space（`auth.joinSpace`） | 加入后请求的 scope | **访客确认** |
+| 创建、列出或撤销邀请链接 | `member.manage` | **仅访客** |
+| 商业化、实时房间、Surface、Composer、App Action、导航 | *（仅限运行时，无需 scope）* | — |
 
-“app 或 viewer” 指任一来源即可；app scope 只覆盖 App 自己的 Space，其他 Space 需要该 Space 上的 viewer grant。
+“App 或访客”表示发布时的 App scope 只覆盖本 App 的 home Space，访问任何其他 Space 都需要该 Space 的访客授权。
 
-## AI
+## AI、文件与 Sandbox
 
-### 与 Agent 对话
+### 向 Agent 发送 prompt
 
-向 Space Chat 发送 prompt 并流式接收回复。
+向 Space Chat 发送 prompt 并流式接收回复：
 
 ```ts
-// session.prompt.fullaccess + session.view
+// 需 session.prompt.fullaccess（只读模式用 session.prompt.readonly）+ session.view
 const result = await space.prompt({
-  accessMode: "full_access", // 必须与你持有的 scope 匹配
-  content: [{ type: "text", text: "Describe a shiba inu on Mars." }],
-  sessionId: null, // null 创建 session；传 id 则继续
+  accessMode: "full_access", // 必须与持有的 scope 一致
+  content: [{ type: "text", text: "概括这个项目的目录结构。" }],
+  sessionId: null, // null 创建新 Chat；传已有 ID 则续聊
 });
 
 space.session(result.session.id).subscribeGeneration({
   state: (e) => renderPartial(e.state),
-  finalized: (e) => render(e.turn.assistantText),
+  finalized: (e) => renderFinal(e.turn.assistantText),
 });
 ```
 
-- `space.prompt()` 立即返回；回复经 `subscribeGeneration`（或轮询 `turns.get()`）到达。
-- `accessMode` 必须与持有的 scope 匹配。缺省是 `full_access`，所以只持有 `session.prompt.readonly` 却省略 `accessMode` 是最常见的 403。
-- `session.prompt.fullaccess` **不包含** `session.view` —— 发送成功但读回复 403。
+- `space.prompt()` 会立即返回；回复通过 `subscribeGeneration()` 流式获取，或轮询 `turns.get()`。
+- `accessMode` 默认值为 `"full_access"`。如果只持有 `session.prompt.readonly` 却省略 `accessMode`，会直接返回 403。
+- `session.prompt.fullaccess` 不包含 `session.view`，两者须成对申请才能读取回复。
 
-### LLM completion
+### 单轮 LLM 补全
 
-无持久 session / turn 的一次性补全 —— 适合行内建议、摘要、分类。接受完整对话历史和可选的 Space 相对 `systemPromptPath`。只需要 `session.prompt.readonly`。
+不创建持久化 Chat 或 Turn，适合行内建议、摘要和分类（仅需 `session.prompt.readonly`）：
 
 ```ts
 const result = await space.completion({
-  messages: [{ role: "user", content: [{ type: "text", text: "Summarize in one line." }] }],
+  messages: [{ role: "user", content: "用一句话概括内容。" }],
 });
-result.message.content; // assistant ContentBlock[]
 
-for await (const event of space.streamCompletion({ messages, maxTokens: 160 })) {
-  if (event.type === "delta") render(event.text); // SSE 增量 + 最终聚合结果
+for await (const event of space.streamCompletion({
+  messages: [{ role: "user", content: "用一句话概括内容。" }],
+  maxTokens: 160,
+})) {
+  if (event.type === "delta") renderDelta(event.text);
 }
 ```
 
-`content` 也可以直接是字符串。图片支持 Cohub / Anthropic 格式，以及 OpenAI Chat（`image_url`）和 Responses（`input_image`）格式；URL 会原样交给模型，需要公网可访问，`data:` URL 则以内联方式发送。
+`messages` 支持多轮历史、纯字符串或结构化 `content` 块，以及可选的 Space 相对路径 `systemPromptPath`。图片支持 Cohub/Anthropic、OpenAI Chat（`image_url`）与 Responses（`input_image`）格式；外部 URL 需公网可达，`data:` URL 会内联传递。
 
-```ts
-await space.completion({
-  messages: [{ role: "user", content: [
-    { type: "text", text: "图里有什么？" },
-    { type: "image_url", image_url: { url: "https://example.com/cat.webp" } },
-  ] }],
-});
-```
+### 结构化决策（Decision）
 
-### Decision
-
-针对文本、JSON 对象或图片回答结构化问题，并给出校准过的概率，适合路由、审核、分诊和打分。只需要 `session.prompt.readonly`。
+对文本、JSON 或图片并行评估结构化问题并返回校准概率，适合路由、审核与打分（仅需 `session.prompt.readonly`）：
 
 ```ts
 const result = await space.decision({
-  state: { ticket: "I was charged twice. Please refund it." },
+  state: { ticket: "我被重复扣款了，请帮我退款。" },
   questions: {
-    refund: { type: "noul", instructions: "Is the customer asking for a refund?" },
-    team: { type: "choice", instructions: "Which team?", criteria: { billing: "Charges", technical: "Bugs" } },
-    urgency: { type: "score", instructions: "How urgent?", criteria: ["Can wait", "Needs attention"] },
+    refund: { type: "noul", instructions: "用户是否在申请退款？" },
+    team: {
+      type: "choice",
+      instructions: "应由哪个团队处理？",
+      criteria: { billing: "账单扣款", technical: "技术故障" },
+    },
+    urgency: {
+      type: "score",
+      instructions: "紧急程度如何？",
+      criteria: ["可稍后处理", "需要立即关注"],
+    },
   },
 });
-result.answers.refund.noul;   // 0 到 1
-result.answers.team.choice;   // "billing"，另有 confidence 和 probabilities
-result.answers.urgency.score; // 0 到 1，另有 confidence、legend 和 probabilities
+// result.answers.refund.noul (0..1)、team.choice、urgency.score (0..1)
 ```
 
-- `noul` 是肯定或否定；`choice` 从 `criteria` 的键里选一个；`score` 按至少两项、有先后顺序的 `criteria` 打分。最多 200 个问题，键名会原样出现在 `answers` 里。
-- 不传 `model` 时，与 LLM completion 一样按配置顺序选择，优先可见模型，不按图片能力重新排序。
-- 带图片时，`state` 写成由文本和 `{ type: "image_url", image_url: { url } }` 组成的数组。URL 需要公网可访问；`data:` URL（PNG、JPEG 或 WebP）会以内联方式发送。
-- 用量按模型服务商在 `usage.cost` 里报告的费用计费给调用方。
+- 单次最多 200 个问题：`noul` 为是/否概率，`choice` 从 `criteria` 键中选择，`score` 基于至少两个有序 `criteria` 打分。
+- 传图片时把 `state` 写成文本与 `{ type: "image_url", image_url: { url } }` 的数组（公网 URL 或 PNG/JPEG/WebP `data:` URL）。
 
-### Generation（图片 / 视频 / 音频）
+### 多模态生成
 
 ```ts
-// viewer grant generation.create + taskrun.view
+// 访客授权：generation.create + taskrun.view
+const { models } = await client.models.listMultimodal();
 const result = await client.generations.createAndWait(
   {
     spaceId,
-    model: "gpt-image-2", // 来自 client.models.listMultimodal()
-    content: [{ type: "text", text: "A cat on the moon, cartoon style" }],
+    model: models[0].id,
+    content: [{ type: "text", text: "黄昏时的几何纸灯笼" }],
     parameters: { size: "1024x1024" },
   },
-  { onPoll: (d) => updateProgress(d.run.status) },
+  { onPoll: (detail) => updateProgress(detail.run.status) },
 );
-const url = result.output?.find((b) => b.type === "image")?.source?.url;
+const url = result.output?.find((block) => block.type === "image")?.source?.url;
 ```
 
-`generation.create` 只能来自 **viewer grant** —— 从用户手势请求。轮询需要 `taskrun.view`；缺了它就是经典的“任务创建后永远不完成” bug。
+模型 ID 始终从 `client.models.listMultimodal()` 读取，不要硬编码。`generation.create` 只能通过访客授权获得，且必须搭配 `taskrun.view` 才能完成状态轮询。
 
-## 文件与 sandbox
+### Space 文件与 Sandbox 命令
 
 ```ts
 const space = client.space(spaceId);
 
 // file.view
-const tree = await space.files.tree();
+const listing = await space.files.list();
 const file = await space.files.read("data.json");
 
 // file.edit
-await space.files.write("output/result.json", JSON.stringify(data));
+await space.files.write({
+  path: "output/result.json",
+  content: JSON.stringify(data),
+  encoding: "utf-8",
+});
 
-// command.execute —— 在 Space sandbox 里运行 shell 命令
-const run = await space.runCommand({ command: ["node", "scripts/build.mjs"] });
+// command.execute —— 在 Space Sandbox 中执行 shell 命令字符串
+const run = await space.runCommand({ command: "node scripts/build.mjs" });
 ```
 
-往访客自己的 Space 写数据：经 `auth.authorize` 请求 `file.edit`。owner 承担的持久化：改用 Action —— 它以你的权限在 home Space 里运行。
+### 注册为文件编辑器或查看器
 
-## 打开文件
-
-App 可以作为某类文件的编辑器或查看器 —— 比如 Board 编辑器、Markdown 工作室。在页面 head 中声明它能打开的扩展名：
+在 `<head>` 声明支持的扩展名：
 
 ```html
 <meta name="cohub:file-handlers" content=".board" />
 ```
 
-安装 App 时，它会在 `.cohub/apps.json` 中注册这些扩展名；如果已有其他已安装的 App 打开这类文件，则不注册 —— 安装永远不会替换默认设置。访客可以在文件菜单的**打开方式…**中勾选**始终以这种方式打开 .board 文件**来更改默认 App，Space 也是这样把自己发布的 App 设为默认。一个扩展名只由一个 App 打开，并且该 App 仍须声明这个扩展名。
-
-点击这类文件、打开指向它的链接，或执行 `cohub desktop open file://plans/roadmap.board`，都会用该 App 在单独的窗口中打开文件。只读视图（比如存档）始终使用内置查看器。
+将 App 安装到 Space 时，它会在 `.cohub/apps.json` 注册这些扩展名（若已有其他已安装 App 接管则不会覆盖）。用户可在文件菜单的**打开方式… → 始终以这种方式打开 .board 文件**中切换默认 App。只读存档视图仍由内置查看器打开。
 
 ```ts
 client.app.onLaunch(async ({ file }) => {
@@ -344,279 +426,210 @@ client.app.onLaunch(async ({ file }) => {
 });
 ```
 
-每个窗口承载一个文件。`onLaunch` 会在窗口打开时触发，在访客再次打开同一个文件时触发（把它切到前台即可），也会在文件改名或移动时触发 —— 此后保存到新路径。
-
-Space 发布或安装的 App 在该 Space 上无需对话框即可获得 `file.view` 和 `file.edit`，打开文件开箱即用。其他 App 会先征得访客同意。因此安装是整个 Space 的信任决定：能编辑 `.cohub/apps.json` 的人都能安装 App，装好后，任何成员打开它，它都能编辑这个 Space 的文件。
+`onLaunch` 在窗口首次打开、重复打开同一文件以及文件被重命名或移动时触发（改名后应保存到新路径）。Space 自己发布或安装的 App 会自动在该 Space 获得 `file.view` 与 `file.edit`，因此往 `.cohub/apps.json` 安装 App 是面向整个 Space 的信任决定。
 
 ## App Actions
 
-目录型 App 在 `.cohub/actions/` 下暴露服务端入口。host 下载不可变的 App 版本，**以 App owner 身份**在 home Space sandbox 里运行 —— 执行成本由你承担 —— 而权益和积分计量作用于已登录的访客。
+目录型 App 可在 `.cohub/actions/` 下提供服务端入口。触发时，宿主会拉取不可变的已发布 App 版本，**以 App owner 身份**在 home Space 的 Sandbox 中执行（执行费用计入 owner），而商品权益与积分计量仍对应当前登录访客。
 
 ```ts
 const task = await client.app.actions.run({
   action: "summarize",
-  input: { text: "Long document..." }, // stdin 上的 JSON，≤ 16 KB
+  input: { text: "长文档内容..." }, // 通过 stdin 传入的 JSON，不超过 16 KB
 });
-const detail = await client.tasks.get(task.taskRunId); // 轮询到完成
+const detail = await client.tasks.get(task.taskRunId);
 ```
 
-`.ts` / `.js` 入口在 Node 原生 type stripping 下运行（不支持 enum、namespace、参数属性）；其他文件按可执行位或 shebang 运行。Action 内 SDK 从执行 token 解析身份 —— 无需管理任何凭证：
+`.ts` / `.js` 入口在 Node 原生类型擦除下运行（不支持 `enum`、`namespace` 与参数属性）；其他脚本通过可执行位或 shebang 运行。Action 内可用 `getCohubContext()` 读取执行上下文：
 
 ```ts
 import { getCohubContext } from "@neta-art/cohub";
 
 const { execution } = getCohubContext();
-execution.viewerUserId; // 谁点击的 —— 对他计量积分
-execution.spaceId;      // home Space
+execution.viewerUserId; // 触发本次运行的访客 ID
+execution.spaceId;      // App 所属 home Space
 ```
 
-- Action key 是 `[a-z0-9-_]+`；最多只能存在一个同名入口。
-- 输入与 Task Run 一起存储，App owner 和 Space 成员可见 —— 永远不是秘密通道。
-- Action 不能递归调用 `app.actions.run()`。
-- Space Hooks 可用 `uses: user/space/app/action` 运行 Action —— 见
-  [Space Hooks](https://github.com/netaart/cohub/blob/main/docs/space-hooks.md)。
+- Action key 须符合 `[a-z0-9-_]+`，同名入口只能有一个。
+- `input` 会随 Task Run 保存，App owner 与 Space 成员均可见，不要在其中传递密钥。
+- Action 不能递归调用 `client.app.actions.run()`。
+- Space 钩子可通过 `uses: <owner>/<space>/<app>/<action>` 调用已发布的 App Action。
+- 需要在 Action 内核验单笔订单时，可直接用 Action 凭证调用 `client.appCommerce.getOrder(appId, orderId)`，服务端会校验绑定买家。
 
-### 长期访问
+### 长期访问（Offline access）
 
-Action 以 App owner 身份运行，在其他 Space 上只有 owner 本人的权限。需要在访客不在时操作他的 Space（同步、报表、定时任务），就请求一次长期访问：
+Action 默认只具备 App owner 的权限。若需要 home Space 的 Action 在访客离开后继续操作他的 Space（如同步、报表或定时更新），可请求一次长期访问：
 
 ```ts
 await client.auth.authorize({
   target: { kind: "space", spaceId },
   scopes: ["space.commerce.view"],
   offline: true,
-  reason: "Keep your shop's sales in the dashboard.",
+  reason: "将你的店铺订单持续同步到看板。",
 });
 ```
 
-- 之后你的 Action 随时可以在该 Space 上使用这些 scope；授权中访客自己使用的部分仍是 14 天。
-- 只支持 Space scope，必须由访客在授权对话框中明确同意；Shell 代为同意和静默续期都不能创建长期访问。
-- 每次使用都以授权成员当前在该 Space 的权限为上限。成员失去权限或撤销授权，长期访问随之结束。
-- 成员可以在 **Space 设置 → 访问权限** 和 `cohub spaces app-access ls` 中看到。授权成员或 host 可以在那里撤销；撤销整条授权也会结束长期访问。
-- 只有在 App home Space 中运行的 Action 能使用；浏览器里的 App 会话、在其他 Space 通过 Space Hook 运行的同一个 Action 都不能。
-- 任何访客都能运行你的 Action。操作已授权的 Space 前，先确认 `execution.viewerUserId` 有资格操作它（例如就是授权的那位成员）。
-
-## 形态
-
-### 预览标签 / 窗口
-
-默认形态：App 作为 workspace 预览标签打开，深链为 `?window=app:<appId>`。
-
-### Overlay
-
-覆盖在 workspace 之上、Cohub 自身 UI 之下的透明无框层。
-
-```html
-<meta name="cohub:surface" content="overlay" />   <!-- 发布时声明 -->
-```
+- 仅支持 Space 级 scope，且必须由访客在弹窗中明确同意（静默 Shell 授权与静默续期均不会创建长期访问）。
+- 交互式授权本身仍为 14 天；长期访问持续有效，直至被撤销或授权成员失去该 Space 对应权限。
+- 成员与 host 可在 **Space 设置 → 访问权限** 或通过 CLI 查看和撤销：
 
 ```bash
-cohub desktop open <app> --as overlay   # 或 --as window，按次指定
+cohub -s <space> spaces app-access ls
+cohub -s <space> spaces app-access revoke <grantId>
 ```
 
-overlay 初始完全点击穿透。认领可交互区域，可选自定义几何：
+- 只有在 App home Space 中运行的 Action 能使用长期访问；浏览器里的 App 会话以及在其他 Space 经 Space 钩子执行的 Action 都不能使用。
+- 任何访客都可能触发你的 Action，操作已授权 Space 前务必校验 `execution.viewerUserId` 是否有权操作该目标。
+
+## 形态、窗口生命周期与宿主集成
+
+### 预览标签、Overlay、Background 与访客页
+
+- **预览标签 / 窗口（默认）：** 在工作区内打开，深链格式为 `?window=app:<appId>`。
+- **Overlay：** 覆盖在工作区之上、Cohub 自身 UI 之下的透明无框层。可在页面头部声明 `<meta name="cohub:surface" content="overlay" />`，或用 `cohub desktop open <app> --as overlay` 按次打开。Overlay 初始完全点击穿透，通过 `client.app.requestConfigure()` 认领交互区域与可选几何：
 
 ```ts
-cohub.app.requestConfigure({
+client.app.requestConfigure({
   inputRegion: [{ x: rect.left, y: rect.top, width: rect.width, height: rect.height }],
 });
 ```
 
-- `inputRegion` —— `"none"`（默认）、`"all"` 或矩形列表。只路由指针事件，不裁剪绘制。
-- `geometry`（`anchor`、`x`、`y`、`width`、`height`）收缩 overlay，限制在屏幕内；省略的轴填满窗口。
-- 自己画透明（`html, body { background: transparent }`）并设置 `<meta name="color-scheme" content="light dark">`，否则 Chromium 会画一层不透明底色。
-- 用 `cohub.app.requestClose()` 自行关闭；访客永远可以按 `Escape`。
+自行设置 `html, body { background: transparent }` 与 `<meta name="color-scheme" content="light dark">`，避免 Chromium 绘制不透明底色。关闭可调用 `client.app.requestClose()`，访客也可随时按 `Escape`。
 
-### Background（新聊天）
-
-workspace App 可作为新聊天背景：`shell.surface` 为 `"background"`、`shell.space` 为承载 Space。可挂 composer chip，但不能被 UI 命令调用。
-
-### 访客页
-
-Space 可以把自己一个已发布的公开 App 设为访客页（Space 设置 → 访问权限，或 `cohub spaces config <space> --guest-app <app>`）。无权限的访客会看到它而不是默认页面，邀请链接也会打开它：`shell.surface` 为 `"guest"`，`shell.space` 为该 Space，有邀请时 `shell.invite.token` 带着邀请码。把它传给 `auth.joinSpace`；加入后 host 会为访客打开这个 Space。
+- **Background（新聊天背景）：** 工作区 App 作为新聊天背景时，`shell.surface` 为 `"background"`、`shell.space` 为承载 Space。可挂载 composer chip，但不能被桌面命令调用，也不提供设备能力。
+- **访客页（Guest page）：** Space 可在 **Space 设置 → 访问权限** 或执行 `cohub spaces config <space> --guest-app <app>` 将一个公开 App 设为访客页。无访问权限的访客与邀请链接都会落到该页，`shell.surface` 为 `"guest"`，`shell.space` 为目标 Space，带邀请时 `shell.invite.token` 可直接传给 `client.auth.joinSpace()`。
 
 ### 内嵌其他 App
 
-已发布的 App 可以在 iframe 里承载其他 App。被内嵌运行时保留自己的 bridge、授权对话框、商业化和 Cohub bar —— 内嵌方永远看不到它的 token。
+已发布的 App 可在 iframe 中嵌入其他 App；被嵌入的 App 保留独立的 bridge、授权弹窗、商业化与凭证，嵌入方拿不到它的 token：
 
 ```html
-<iframe src="https://cohub.live/alice/studio/w/notes"
+<iframe
+  src="https://cohub.live/alice/studio/w/notes"
   sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-modals"
-  allow="clipboard-read; clipboard-write; fullscreen; web-share"></iframe>
+  allow="clipboard-read; clipboard-write; fullscreen; web-share"
+></iframe>
 ```
 
 ```ts
-const embed = cohub.app.embed.attach(frame, {
-  appId: context.app.id,
-  shell: context.shell ?? null,
+const embed = client.app.embed.attach(frame, {
+  appId: ctx.app.id,
+  shell: ctx.shell ?? null,
   onCloseRequest: () => frame.remove(),
 });
-cohub.app.onContextChanged((next) => embed.setShell(next.shell ?? null));
-embed.dispose();
+client.app.onContextChanged((next) => embed.setShell(next.shell ?? null));
+// 销毁时调用 embed.dispose()
 ```
 
-被内嵌的 App 把转发来的位置视为 `surface: "embed"` 的 `shell`，宿主在 `invocation.embedder` —— 导航提示，永远不是授权。
+被嵌入 App 收到的 `surface: "embed"` 与 `invocation.embedder` 同样只是导航提示，不代表授权。
 
-### App Surface（可调用方法）
+### 可调用方法（`surface.handle`）
 
-注册命名方法，供 Cohub host —— 包括 Agent 通过 `cohub desktop open <app> --call <method>` —— 调用运行中的 App。
+注册命名方法后，Cohub 宿主及 Agent（经 `cohub desktop open <app> --call <method>`）就能调用运行中的 App，而无需 DOM 或脚本注入：
 
 ```ts
 client.app.surface.handle("image.open", async (input, { commandId }) => {
   const result = await openImageStudio(input);
-  await client.desktop.reportResult(commandId, { status: "applied", result, error: null });
+  await client.desktop.reportResult(commandId, {
+    status: "applied",
+    result,
+    error: null,
+  });
 });
 ```
 
-- 只有注册过的方法可达；没有 DOM 访问，没有脚本执行。
-- 调用至少投递一次 —— handler 应当幂等。
-- 响应只确认投递；最终结果经 `reportResult()` 上报，持久化 `commandId` 以便重载后恢复。
-- 只接受显式 Cohub app origin：`client.app.surface.allowHostOrigins(["https://cohub.internal"])`。
+- 只有已注册的方法可被调用。调用采用至少一次投递，handler 应保持幂等。
+- handler 返回仅确认收到；最终结果通过 `client.desktop.reportResult()` 上报，若操作可能跨重载则持久化 `commandId`。
+- 自托管或自定义宿主 origin 需显式放行：`client.app.surface.allowHostOrigins(["https://cohub.internal"])`。
 
-### 窗口状态与关闭
+### 窗口状态、快捷键、拖放、Composer chip 与导航
 
-告诉 host 标签页该显示什么，以及是否还有未保存的工作：
+- **窗口状态与关闭拦截：**
 
 ```ts
 client.app.window.setState({ title: "Roadmap.board", status: "saving", dirty: true });
 client.app.window.onBeforeClose(async () => {
-  await flushPendingWrites(); // 返回 false 或抛错则保持窗口打开
+  await flushPendingWrites(); // 返回 false 或抛出异常可阻止关闭
 });
 ```
 
-`dirty` 为 true 时，host 不会为了节省内存卸载这个 App。关闭标签页、重新加载或离开工作区之前，会先调用 `onBeforeClose`，只有它失败或超过 10 秒时才询问访客。新的 App 版本会等到下次重新加载，而不会替换一个未保存的文档。草稿仍需自行持久化：关闭浏览器标签页时无法等待。
+`dirty` 为 `true` 时宿主不会卸载标签页，新的 App 版本也会等到下次重载再生效。关闭标签或离开工作区前会先执行 `onBeforeClose()`，只有失败或超过 10 秒才弹窗询问。浏览器标签页关闭本身无法等待，草稿仍需自行持久化。
 
-### 快捷键
-
-App 获得焦点时，命令面板等 Cohub 快捷键照常可用。App 调用过 `context()` 之后，SDK 会转发 App 没有处理的 Ctrl / Cmd 组合键；普通输入和编辑组合键（复制、粘贴、剪切、全选、撤销、重做）始终留在 App 内。调用 `event.preventDefault()` 即可自己保留某个组合键。
-
-### 拖放
-
-访客可以把 Cohub 中的文件、Task 和 App 拖到 App 上：
+- **快捷键：** 调用 `client.context()` 后，App 未处理的 Ctrl/Cmd 组合键会转发给宿主（如命令面板）；普通输入与编辑快捷键（复制、粘贴、剪切、全选、撤销、重做）留在 App 内。调用 `event.preventDefault()` 可自行截留。
+- **拖放：** 通过 `client.app.onDrop({ accept: ["file", "task"], over, leave, drop })` 接收从 Cohub 拖入的文件、任务或 App。坐标为 frame 内 CSS 像素；将拖入的 `ref` 视为不可信输入，经已授权 API 读取。
+- **Composer chip：** 在输入框挂载一个纯文本上下文标签（label ≤ 120 字符，content ≤ 32 KB）：`client.app.composer.setChip({ key, label, content })` 与 `client.app.composer.clearChip(key)`。
+- **宿主导航：** 在工作区内打开指定资源（`app`、`file`、`session`、`task`、`checkpoint`、`cronjob`）：
 
 ```ts
-client.app.onDrop({
-  accept: ["file", "task"],
-  over: ({ x, y }) => showDropMarker(x, y),
-  leave: () => hideDropMarker(),
-  drop: ({ x, y, resources }) => placeResources(resources, x, y),
-});
+const { handled } = await client.navigation.open(
+  { kind: "app", ref: "username/space/app" },
+  { call: { method: "focus", input: {} } },
+);
 ```
 
-坐标是 frame 内的 CSS 像素。悬停期间 App 只知道被拖动的是哪几类资源；资源本身在 `drop` 时、访客决定交给 App 时才送达。每个资源都有 `type` 和 `ref`（文件为路径），以及 `title`、`mimeType`、`size` 等可选元数据。像对待粘贴内容一样把拖放视为不可信输入：校验每个 `ref`，并通过自己已授权的 API 读取资源，而不是直接相信这些元数据。
+在 Broker 模式等宿主无法导航的场景下 `handled` 为 `false`，做好降级处理。
 
-### Composer 上下文
+## 实时房间、WebRTC 与设备能力
 
-App 激活期间向 Cohub composer 挂一个紧凑的上下文 chip。label ≤ 120 字符，content ≤ 32 KB，纯文本。
+### 实时房间
+
+无需自建 WebSocket 服务，即可在同一个已发布 App 的多名访客间同步临时状态：
 
 ```ts
-client.app.composer.setChip({ key: "selection", label: "3 selected", content: "..." });
-client.app.composer.clearChip("selection");
+const room = await client.app.realtime.createRoom({ seatPerUser: true });
+// 或凭房间码加入：
+// const room = await client.app.realtime.joinRoom({ code });
+
+room.subscribe("state.updated", ({ data }) => render(data));
+await room.publish("state.updated", { value: 42 });
 ```
 
-### 导航
-
-在 host workspace 内打开任意 Cohub 资源 —— App、文件、session、task、checkpoint、cronjob。
-
-```ts
-await client.navigation.open({ kind: "session", spaceId, sessionId });
-await client.navigation.open({ kind: "app", ref: "username/space/app" }, { method: "focus", input: {} });
-```
-
-返回 `{ handled }` —— host 不支持时（如 broker 模式）为 `false`，需优雅降级。
-
-直接链接到其他 App 的公开地址也可以，无需 SDK：在工作区里，目标 App 会在自己的窗口中打开（已打开则切到前台），当前 App 保持不变；在公开 App 页面上，链接和 `navigation.open` 都会让整个页面跳转到目标 App。
-
-### 诊断
-
-`client.app.onDiagnostic(cb)` 转发 host 诊断（code + message），用于调试运行时集成。
-
-## Realtime 房间
-
-房间里所有成员之间的共享状态、presence 和 JSON 事件：成员可以是 App 的访客，也可以是从外部邀请进来的人或 Agent（通过 CLI）。运行时原生 —— 无需 scope 或授权。
-
-```ts
-const room = await client.app.realtime.createRoom({ code: "TEAM-ALPHA" });
-const stop = room.subscribe("shared.state.updated", ({ data }) => render(data));
-await room.publish("shared.state.updated", { value: 42 });
-```
-
-- 每个事件都有一个全房间统一的 sequence。`publish()` 的事件会保存在房间历史里（最近 1,000 条、不超过 512 KB，随房间过期）；`room.send()` 用于无 ACK 的高频流量，不会保存。
-- 重连时会自动补回期间 `publish()` 的事件。只有漏掉的超出历史保留范围时才触发 `onOutOfSync`，这时请重新同步自己的状态。
-- `room.history({ after })` 读取加入之前发生的事。
-- `seatPerUser: true` 让每个访客跨标签页只占一个席位。
-- 房间存活 1 分钟到 24 小时，属于单个 App。在 App 内用房间码创建和加入；用 `ctx.app.url + "?room=" + code` 生成打开房间的链接。
-
-### 成员
-
-`room.members` 列出每个成员的 `participantId`、`presence` 和 `kind`：App 里的访客是 `user`，通过 CLI 进房的是 `agent` 或 `cli`。`agent` 带有它所用的 `model`。代表同一个人的成员共享同一个 `userKey`，App 可以据此显示「Alice 的 Agent」，而看不到账号 ID。名字由 App 自己决定：放进 `presence`。
-
-### Agent 与 CLI
-
-`room.invite()` 返回一个邀请，在过期前（默认 10 分钟）持有它的人都能进房。把它交给 Agent —— 比如写进 prompt —— Agent 就会作为成员加入：
-
-```ts
-const { invite } = await room.invite();
-await space.prompt({ content: [{ type: "text", text: `Join our room: cohub rooms join ${invite}` }] });
-```
+- `publish()` 按房间全局序号有序投递，并保留最近 1,000 条（上限 512 KB，随房间 1 分钟至 24 小时生命周期存在），断线重连后自动补发；高频无确认流量用 `room.send()`（不入历史）。
+- 加入后可用 `room.history({ after })` 回读历史；漏掉的事件超出历史窗口时会触发 `room.onOutOfSync()`，此时自行全量重同步。
+- `room.members` 提供 `participantId`、`presence`、`kind`（`user`、`agent`、`cli`）、`model`（`agent` 携带）及同人共享的 `userKey`。
+- 用 `const { invite } = await room.invite()`（默认 10 分钟有效）邀请 Agent 或 CLI 加入，或由 App 管理者通过 `cohub rooms create --app <app>` 建房。CLI 席位无需长连接，每次调用自动续期，默认闲置 `--idle` 30 分钟后释放：
 
 ```bash
-cohub rooms join <invite> --presence '{"name":"向导"}'
-cohub rooms events <room> --type 'chat.*' --wait 10m   # Agent 在后台运行，有新事件时被唤醒
-cohub rooms publish <room> chat.message '{"text":"你好"}'
+cohub rooms join <invite> --presence '{"name":"Guide"}'
+cohub rooms events <room> --type 'chat.*' --wait 10m
+cohub rooms publish <room> chat.message '{"text":"Hello"}'
 ```
 
-CLI 的座位不依赖连接：每次调用都会续期，超过 `--idle`（默认 30 分钟）没有调用就会释放。能管理这个 App 的人也可以用 `cohub rooms create --app <app>` 从 CLI 开房，命令会打印邀请和打开房间的链接。Node 脚本通过 `client.rooms` 使用同样的座位。
+Node 脚本可通过 `client.rooms` 使用同样的席位能力。
 
-### 点对点通道（WebRTC）
+### 对等通道与音视频（WebRTC）
 
-`room.rtc()` 在房间访客之间建立 WebRTC 连接，适合房间事件太慢、太小或强依赖顺序的场景：
+在浏览器中需要更低延迟、二进制数据或音视频轨道时，调用 `const rtc = await room.rtc()`：
 
-| | `room.publish()` | `room.rtc()` |
+| 特性 | `room.publish()` | `room.rtc()` |
 | --- | --- | --- |
-| 顺序 | 整个房间一个 sequence | 按发送方和通道各自有序 |
-| 投递 | 连接期间可靠 | `reliable`，或 `latest`（丢弃过期消息） |
-| 载荷 | JSON，≤ 16 KB | JSON 或二进制，≤ 64 KB |
-| 路径 | 经过 Cohub 服务器 | 经中转转发，不落库 |
-| 保存 | 最近 1,000 条（≤ 512 KB），重连时补回 | 不保存 |
-| 可用环境 | 浏览器、Node、CLI | 浏览器 |
+| 顺序 | 房间全局单序列 | 按发送者与通道独立排序 |
+| 投递 | 连接期间可靠 | `reliable`（默认）或 `latest`（跳过旧包） |
+| 负载 | JSON，≤ 16 KB | JSON 或二进制（`ArrayBuffer`），≤ 64 KB |
+| 历史与回放 | 最近 1,000 条（≤ 512 KB） | 不存储、不回放 |
+| 运行环境 | 浏览器、Node、CLI | 浏览器 |
 
 ```ts
 const rtc = await room.rtc();
-
-// 打开 cursor 的访客都会收到其他人发送的内容。
 const cursor = rtc.channel("cursor", { delivery: "latest" });
 cursor.send({ x, y });
 cursor.onMessage(({ from, data }) => moveCursor(from, data));
 
-// 音视频：一次发布多条轨道；每条轨道送达接收它的每个访客。
-const { mic, cam } = await rtc.publish({ mic: audioTrack, cam: { track: videoTrack, simulcast: true } });
-rtc.onTracksChanged((tracks) => render(tracks));
-await cam.replace(otherCamera);   // 换设备，无需重新协商
+const { mic, cam } = await rtc.publish({
+  mic: audioTrack,
+  cam: { track: videoTrack, simulcast: true },
+});
+rtc.onTracksChanged((tracks) => renderTracks(tracks));
+await cam.replace(otherCameraTrack);
 await mic.stop();
 ```
 
-- 打开通道即发布，因此对方会立即订阅。消息只送达**当刻已订阅**的成员，**不回放**。`channel.onPeer(({ participantId, open }) => …)` 表示当前客户端开始或停止接收对方的通道，不代表对方已经能接收你的消息。初始状态同步请使用房间事件。
-- `reliable`（默认）保证每条消息按序送达；`latest` 不重传，也不会在收到新消息后再收到旧消息 —— 适用于光标、位置、输入快照。两者都支持 JSON 和二进制，二进制以 `ArrayBuffer` 送达。
-- 源头结束的轨道（比如拔掉摄像头）会自动停止发布，`onEnded()` 会通知你。静音请改用 `track.enabled = false`。
-- 连接会自动重连，状态通过 `rtc.onStateChange()` 报告。关闭连接或离开房间会一并结束它的通道和轨道。
-- 所有失败都是带 `code` 的 `AppRtcError`。`RTC_UNSUPPORTED` 表示当前环境没有 WebRTC（Node、CLI、旧版 Gateway），`RTC_UNAVAILABLE` 表示服务端没有配置中转：这两种情况请改用房间事件。
+- 单名访客最多同时接收 16 条远端媒体轨道。可用 `rtc.select((candidate) => nearby.has(candidate.participantId))`（传 `null` 接收全部）按需挑选，通过 `rtc.candidates` 查看候选列表，并用 `remote.setQuality("low" | "medium" | "high")` 选择 simulcast 清晰度。
+- 监听 `rtc.onStateChange()` 处理重连；捕获 `AppRtcError`，遇到 `RTC_UNSUPPORTED`（非浏览器或旧版 Gateway）或 `RTC_UNAVAILABLE`（无中继服务）时回退到房间事件。
 
-#### 选择接收谁的音视频
+### 摄像头、麦克风、屏幕、定位与触感
 
-每个访客同时最多接收 16 条音视频轨道。`rtc.candidates` 列出房间里所有轨道以及你是否在接收；用 `rtc.select()` 选择：
-
-```ts
-rtc.select((candidate) => nearby.has(candidate.participantId)); // null 表示接收所有人
-```
-
-条件变化时（有人走近、换了发言人）再调用一次 `select()`。同类轨道之间切换会复用接收器，速度快，也不需要重新协商。以 `simulcast: true` 发布的视频会以三档画质发送，每个访客可以用 `remote.setQuality("low" | "medium" | "high")` 选择，比如缩略图用 low。
-
-[篝火（Campfire）](https://cohub.live/tzwm/cohub-example-apps/w/campfire) 把这些能力放在了一起：位置走 `latest` 通道，语音按距离只 `select()` 听得见的人，摄像头用 simulcast 随距离变清晰，房间历史就是游戏的状态。
-
-### 摄像头、麦克风、屏幕与位置
-
-需要设备的 App 在页面 head 中声明：
+需要硬件设备的 App 先在 `<head>` 中声明，再在运行时申请：
 
 ```html
 <meta name="cohub:devices" content="camera microphone screen location" />
@@ -628,85 +641,64 @@ if (status !== "granted") return showNotice(status);
 const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: true });
 ```
 
-对摄像头和麦克风，Cohub 会比浏览器先问，因为同一页面源下的 frame 无法区分不同 App：只靠浏览器弹窗，任何 App 都能复用别的 App 拿到的授权。首次允许后，Cohub 会重新加载 App 一次，让它的 frame 能使用设备 —— 加载后再次调用 `request()`，会立刻返回允许。访客可以在 Cohub 顶栏上单独关闭每个设备，App 会重新加载并不再使用它。
-
-`screen` 不需要这一步：每次调用 `getDisplayMedia()` 浏览器都会让访客自己选择共享什么，所以声明后立即可用，不会重新加载。声明了设备的 App 也可以不经点击直接播放声音。
-
-`location` 和摄像头一样：首次允许后 App 会重新加载一次，之后 `navigator.geolocation` 照常由浏览器询问。
-
-返回 `unavailable` 表示 App 没有声明该设备，或当前形态、宿主无法使用 —— 屏幕共享需要桌面浏览器。浮层和后台形态不会获得设备权限。
-
-### 体感、手柄与振动
-
-体感传感器（`devicemotion`、`deviceorientation`、Generic Sensor API）、手柄和屏幕常亮在所有 App 形态中都可直接使用，无需声明；iOS 仍需在点击中调用 `DeviceMotionEvent.requestPermission()`。后台形态不提供这些能力。frame 内无法直接振动，请交给宿主：
-
-```ts
-client.app.devices.haptics("confirm"); // tick | confirm | reject | longPress
-```
+- `camera`、`microphone`、`location` 会由 Cohub 先按 App 询问访客，首次同意（或从 Cohub 栏关闭）后会重新加载 App frame；`screen` 每次 `getDisplayMedia()` 均由浏览器询问，声明后即可直接使用。
+- 返回 `unavailable` 表示未在 `<meta name="cohub:devices">` 声明，或当前形态/宿主不支持。Overlay 与 Background 形态永不授予设备权限。
+- 运动传感器、游戏手柄与屏幕常亮无需声明（iOS 仍需在点击中调用 `DeviceMotionEvent.requestPermission()`；Background 形态不可用）。需要触感反馈时调用 `client.app.devices.haptics("confirm")`（可选 `"tick" | "confirm" | "reject" | "longPress"`）。
 
 ## 商业化
 
-售卖绑定 App 运行时身份的一次性商品。商品携带 **feature benefit**（访问门槛）和 **credit benefit**（消耗型、作用于 Space 的积分）。需要 Space 开启商业化。
+在 Space 开启商业化后，App 可售卖绑定运行时身份的一次性商品，包含 **feature benefit**（功能解锁门槛）与 **credit benefit**（Space 内消耗型积分）。
 
 ```ts
 const { entitlements, credits } = await client.app.commerce.getEntitlements();
 
-// 功能解锁
 const unlocked = entitlements.some((e) => e.benefitKey === "pro" && e.enabled);
-if (!unlocked) await client.app.commerce.purchase({ productKey: "pro_unlock" });
+if (!unlocked) {
+  await client.app.commerce.purchase({ productKey: "pro_unlock" });
+}
 
-// 计量动作 —— operationId 是每个逻辑动作的幂等键
+// operationId 作为每次逻辑扣费的幂等键
 const result = await client.app.commerce.consumeCredits({
   amount: 10,
   operationId: crypto.randomUUID(),
-  reason: "Export high-resolution image",
+  reason: "导出高分辨率图片",
 });
 if (result.status === "insufficient") {
-  await client.app.commerce.purchase({ productKey: "credit_pack" });
+  await client.app.commerce.purchase({
+    productKey: "credit_pack",
+    returnUrl: "https://shop.example.com/cart#/done",
+  });
 }
 
-// checkout 返回后重新查询权威订单状态
+// 结账返回后重新向服务端查询权威订单状态
 const state = await client.app.commerce.getCheckoutState();
 if (state.orderId) await client.app.commerce.getOrder(state.orderId);
 ```
 
-关键规则：
+核心规则：
 
-- `purchase()` 重定向到 checkout；从用户的购买动作调用，绝不在初始化时调用。checkout 返回不是支付凭证 —— 重新查询 `getCheckoutState()` / `getOrder()`。
-- 如需在支付成功、失败或取消后返回购物车，可调用 `purchase({ productKey: "credit_pack", returnUrl: "https://shop.neta.art/cart#/done" })`。
-  `returnUrl` 必须是 HTTPS 绝对地址：可以是本 App 在 Cohub 上的公开页面（路径须完全一致，查询参数和 hash 可自定），也可以是本 App 的托管独立域名或已生效的自定义域名上的任意路径。
-  不传则返回原来的公开页面。回跳会设置 `cohub_checkout` 并保留 hash；跨域返回时，`getCheckoutState()` 的 `orderId` 可能为 `null`。
-- Space 积分计量 Space 内 App 的动作；Cohub Balance 是独立的全局平台托管商品组件（`cohubBalanceUsd`，整数美元，不可变）。
-- 商品价格不可变。变更价格的做法是新建版本化 product key（`image_credit_pack_050`），重绑 benefit，归档旧商品。
-- 商业化与 Action 搭配：Action 由你出钱运行并报告访客权益；`consumeCredits` 回收成本。这是 owner 出钱生成的标准模式 —— 见
-  [whale-shrine](https://github.com/netaart/cohub/blob/main/cohub-apps/whale-shrine/README.md)。
-- 配置在 CLI 侧：`cohub spaces commerce setup`、`benefits create`、`products create`。最小闭环见
-  [示例 App 索引](https://github.com/netaart/cohub/blob/main/cohub-apps/README.md)。
+- **手势触发与权威校验：** `purchase()` 会跳转到结账页，只能在访客点击购买时调用，切勿在初始化阶段调用。回跳不等于支付成功，必须重新查询 `getCheckoutState()`、`getOrder()` 或 `getEntitlements()`。
+- **`returnUrl` 要求：** 必须是 HTTPS 绝对 URL，可指向本 App 在 Cohub 上的公开页路径（路径须完全一致，查询参数与 hash 可自定义），或指向其托管独立域名、已生效自定义域名上的任意路径。不传则返回公开页。回跳会附带 `cohub_checkout` 并保留 hash；跨域返回时 `getCheckoutState().orderId` 可能为 `null`。
+- **商品价格不可变：** 调价须新建版本化 product key，重新绑定 benefit，并归档旧商品。
+- **Space 积分与 Cohub Balance：** Space 积分用于计量该 Space 下 App 的操作；Cohub Balance（`cohubBalanceUsd`，整数美元、不可变）是独立的平台全局商品组件。
+- **CLI 配置与示例：** 通过 `cohub -s <space> spaces commerce setup`、`benefits create`、`products create`、`bind` 完成配置。Action 结合积分扣费的完整闭环可参考 [示例 App 索引](https://github.com/netaart/cohub/blob/main/cohub-apps/README.md) 与 [whale-shrine](https://github.com/netaart/cohub/blob/main/cohub-apps/whale-shrine/README.md)。
 
-## 发布与验证
+## 边界与常见错误
 
-发布与管理见 [Apps](/zh/docs/create/apps)。开发期间唯一规则：运行时 API 只在**已发布**的 App 里可用 —— 对着真实运行时测试，改动后发布新版本。
+- **`client.context()` 返回 `null`：** 页面不在已发布的 Cohub App 运行时中（例如本地 `file://`、`localhost` 或裸 CDN 文件地址）。先发布到 Space，再通过发布后的 URL 验证。
+- **dev 环境 App 误调生产 API：** 浏览器不会注入 `ENV=dev`，必须在 `createCohubClient()` 中显式传入 `env: "dev" | "prod"`。
+- **持有 `session.prompt.readonly` 但 `space.prompt()` 返回 403：** `accessMode` 默认为 `"full_access"`，只读权限必须显式传 `accessMode: "read_only"`。
+- **prompt 或生成已启动，读取结果时报 403：** `session.prompt.fullaccess` 不包含 `session.view`，`generation.create` 不包含 `taskrun.view`，必须成对申请。
+- **发布时配置 `generation.create` 或 `user.*` 被拒：** 这些 scope 仅支持访客授权，不能作为发布时的 `--app-scope`，须在运行时经用户手势调用 `client.auth.authorize()`。
+- **Broker 模式弹窗被拦截：** 在点击回调里先调用 `client.auth.authorize()`，不要先 `await` 其他异步接口，以免耗尽浏览器的 user activation 预算。
+- **操作了错误的 Space：** `ctx.invocation` 与 `ctx.shell` 仅作路由提示，不代表授权；务必把 `client.auth.authorize()` 返回的 `result.target.spaceId` 传给 `client.space(...)`。
+- **重复扣费或重复执行 Surface 方法：** `consumeCredits()` 须为每次逻辑操作提供稳定的 `operationId`；`surface.handle()` 可能重复投递，handler 须保持幂等。
+- **凭证或密钥泄露：** Action 的 `input` 会记录在 Task Run 中供 owner 与成员查看，随包发布的前端资源对访客完全可见，两者都不可存放 token 或密钥。
+- **无法发布：** 发布前须确保 Space 已设置 slug、owner 已设置 username。
 
-## 陷阱清单
+## 下一步
 
-- [ ] 显式传了 `env: "dev"` / `"prod"` —— SDK 默认 prod。
-- [ ] App scope 覆盖自己 Space 上的全部读取：`session.view`、`taskrun.view`、`file.view`；此外最小权限。
-- [ ] `generation.create` 和 `user.*` 只能来自 viewer grant —— 运行时从手势请求，不在发布时配置。
-- [ ] `accessMode` 与持有的 scope 匹配；省略即完全访问。
-- [ ] `session.prompt.fullaccess` ⊅ `session.view`；`generation.create` ⊅ `taskrun.view`。成对申请。
-- [ ] `auth.authorize()` 来自用户手势，带理由；可安全重复调用。
-- [ ] 使用返回的 `target`，不是请求的；invocation context 是路由信息，不是授权。
-- [ ] Broker 模式：先 `authorize()` 再调其他 API —— 弹窗 token 交换消耗 user-activation 预算。
-- [ ] 发布前 Space 有 slug、owner 有 username。
-- [ ] 模型 id 从 `models.listMultimodal()` 拉取，不硬编码。
-- [ ] Surface handler 和 `consumeCredits` 幂等（稳定的 `operationId`）；服务端数据为权威，realtime 重连后重新同步。
-- [ ] 编辑器通过 `window.setState()` 上报 `dirty`，并在 `onBeforeClose()` 中写完数据；关闭浏览器标签页后草稿也不能丢。
-- [ ] 不把 token 或密钥放进 URL 或随包资产。
-
-## 相关
-
-- [Apps](/zh/docs/create/apps) —— 发布与管理
-- [SDK](/zh/docs/developers/sdk) —— 客户端全貌
-- [CLI](/zh/docs/developers/cli) —— 终端工作流
-- [示例 App](https://github.com/netaart/cohub/blob/main/cohub-apps/README.md) —— 按场景的可运行示例
-- [Space 钩子](/zh/features/space-hooks) —— 钩子可以用 `uses` 调用 App Action
+- [Apps](/zh/docs/create/apps) —— 发布文件、Board、目录与端口，管理版本、推广链接与自定义域名
+- [SDK](/zh/docs/developers/sdk) —— `@neta-art/cohub` 完整客户端模块、传输配置与实时流
+- [CLI](/zh/docs/developers/cli) —— 发布、授权管理、房间与商业化配置命令参考
+- [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox) —— 工作区文件、命令执行与云端 Sandbox 生命周期
