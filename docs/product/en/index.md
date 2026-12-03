@@ -24,15 +24,15 @@ The same Space state and operations are exposed through the web UI, `cohub` CLI,
 
 The documentation is organized into seven sections covering the full product surface:
 
-| Section | What it covers | Start here |
+| Section | What it covers | Pages |
 | --- | --- | --- |
 | **Learn** | End-to-end onboarding, object definitions and constraints, and web UI layout | [Quick start](/docs/learn/quick-start), [Core concepts](/docs/learn/core-concepts), [Product map](/docs/learn/product-map) |
-| **Workspace** | Spaces, Chats, Files, cloud Sandbox, immutable Saves, plus Local Runtime and Displays | [Spaces](/docs/workspace/spaces), [Chats](/docs/workspace/chats), [Files & Sandbox](/docs/workspace/files-and-sandbox), [Saves](/docs/workspace/saves) |
-| **Create & Share** | Publishing Apps, authoring `.board` canvases, model/media generation, and public CDN files | [Apps](/docs/create/apps) |
-| **Collaborate** | Space roles (`host`/`builder`/`guest`), invites, access policies, external Channels (Discord, Feishu/Lark, WeChat, QQ), and Realtime Rooms | [Core concepts](/docs/learn/core-concepts), [Product map](/docs/learn/product-map) |
-| **Extend** | Mounted Mods, Skills, prompt templates, User Rules, Tasks, Scheduled prompts, and `.cohub/hooks` Space Hooks | [Core concepts](/docs/learn/core-concepts), [CLI](/docs/developers/cli) |
-| **Account** | BYOK credentials, personal billing, Space Wallet, Commerce, Inbox, notifications, and profile settings | [BYOK](/docs/account/byok), [Product map](/docs/learn/product-map) |
-| **Developers** | `cohub` CLI reference, `@neta-art/cohub` SDK, App runtime bridge and scopes, and self-hosting | [CLI](/docs/developers/cli), [SDK](/docs/developers/sdk), [App development](/docs/developers/apps) |
+| **Workspace** | Spaces, Chats, Files, cloud Sandbox, immutable Saves, Local Runtime, and Displays | [Spaces](/docs/workspace/spaces), [Chats](/docs/workspace/chats), [Files & Sandbox](/docs/workspace/files-and-sandbox), [Saves](/docs/workspace/saves), [Local Runtime](/docs/workspace/local-runtime), [Displays & Screens](/docs/workspace/displays) |
+| **Create & Share** | Publishing Apps, authoring `.board` canvases, model/media generation, and public CDN files | [Apps](/docs/create/apps), [Boards](/docs/create/boards), [Models & Generation](/docs/create/media-and-models), [Public files](/docs/create/public-files) |
+| **Collaborate** | Space roles (`host`/`builder`/`guest`), invites, access policies, external Channels (Discord, Feishu/Lark, WeChat, QQ), and Realtime Rooms | [Members, invites & access](/docs/collaborate/members-and-access), [Channels](/docs/collaborate/channels), [Realtime Rooms & RTC](/docs/collaborate/rooms) |
+| **Extend** | Mounted Mods, Skills, prompt templates, User Rules, Tasks, Scheduled prompts, and `.cohub/hooks` Space Hooks | [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts), [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules), [Space Hooks & Webhooks](/docs/extend/hooks-and-webhooks) |
+| **Account** | BYOK credentials, personal billing, Space Wallet, Commerce, Inbox, notifications, and profile settings | [BYOK](/docs/account/byok), [Billing, Wallet & Commerce](/docs/account/billing-and-wallet), [Inbox & Notifications](/docs/account/inbox-and-notifications), [Profile, Labels & Referrals](/docs/account/profile-labels-and-referrals) |
+| **Developers** | `cohub` CLI reference, `@neta-art/cohub` SDK, App runtime bridge and scopes, and self-hosting | [App development](/docs/developers/apps), [CLI](/docs/developers/cli), [SDK](/docs/developers/sdk), [Self-hosting](/docs/developers/self-hosting) |
 
 ## Product terminology
 
@@ -52,7 +52,6 @@ Developer reference pages may use API names directly and cross-reference the UI 
 - **Saves do not restore a Space in place:** A Save is an immutable snapshot for browsing files, diffing, or forking a new Space (`cohub spaces create --checkpoint <id>`). It cannot roll back the current Space in place.
 - **CLI default Space fallback:** When `-s <space>` and `COHUB_SPACE_ID` are omitted outside a directory bound to a Local Runtime, `prompt`, `completion`, `decision`, `generate`, `apps`, and `public` fall back to your Home Space (`home`), while `spaces files`, `spaces checkpoints`, and `run` fail with a missing-target error. Pass `-s <space>` explicitly in scripts.
 - **Prompting and scheduling use top-level `cohub prompt`:** Pass `--at`, `--delay-ms`, or `--cron` with `--timezone` directly to `cohub prompt`.
-- **Dedicated topic guides in progress:** Standalone pages for Collaborate, Extend, Local Runtime, Boards, and Space Wallet are being added; until each page ships, see [Core concepts](/docs/learn/core-concepts), [Product map](/docs/learn/product-map), and [CLI](/docs/developers/cli) for verified behavior.
 
 ## Next steps
 

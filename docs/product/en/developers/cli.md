@@ -45,7 +45,7 @@ ENV=dev cohub auth login
 ENV=dev cohub spaces ls
 ```
 
-Point the CLI at a self-hosted deployment or a proxy:
+Point the CLI at a [self-hosted](/docs/developers/self-hosting) deployment or a proxy:
 
 ```bash
 cohub --base-url https://api.example.com spaces ls
@@ -270,7 +270,7 @@ Publishing accepts `--visibility public|space`, `--app-scope` for scopes granted
 
 ## Boards
 
-A Board is one JSON document with `board` settings, an `items` map and an `animations` map. Every command accepts a Board ID or a `.board` path.
+A Board is one JSON document with `board` settings, an `items` map and an `animations` map (see [Boards](/docs/create/boards) for authoring, animations, and scripts). Every command accepts a Board ID or a `.board` path.
 
 ```bash
 cohub -s <spaceId> boards get boards/plan.board --json
@@ -289,7 +289,7 @@ cohub -s <spaceId> boards export demo.board --animation intro --at 0:6s -o intro
 
 ## Rooms and RTC
 
-Rooms are per-App realtime channels. Join with an invite the App gives you, or create one for an App you manage.
+Rooms are per-App realtime channels (see [Realtime Rooms & RTC](/docs/collaborate/rooms)). Join with an invite the App gives you, or create one for an App you manage.
 
 ```bash
 cohub rooms create --app <appId|url|username/space/app>
@@ -306,7 +306,7 @@ A seat needs no open connection: each call renews it, and it lapses after `--idl
 
 ## Displays, desktop and Runtime
 
-Screens a Space's machine shares — a phone from the Android app, a computer from `cohub runtime up --display`, or a sandbox's virtual screen:
+Screens a Space's machine shares — a phone from the Android app, a computer from `cohub runtime up --display`, or a sandbox's virtual screen (see [Displays & Screens](/docs/workspace/displays)):
 
 ```bash
 cohub spaces displays ls
@@ -330,7 +330,7 @@ cohub desktop open <app-or-file> --call selection.get
 
 Commands reach only the frontend instance that originated the work, resolved from request provenance; there is no DOM access or script evaluation.
 
-`cohub runtime up` binds a local folder to a Space so its files and local harnesses are served from this machine:
+`cohub runtime up` binds a local folder to a Space so its files and local harnesses are served from this machine (see [Local Runtime](/docs/workspace/local-runtime)):
 
 ```bash
 cd ./my-project
@@ -357,9 +357,9 @@ cohub me sessions --limit 20
 cohub me billing
 ```
 
-`search` finds Spaces, Chats (by title or by the messages in them) and label items; `--types chat,space,label` narrows the result types and `--space-id` limits it to one Space. `tasks ls` filters by `--cron-job`, `--space`, `--session`, `--type` and `--status`. `inbox` keeps notifications for later; `notifications prefs` sets the channel for each kind (`mention`, `turn.finished`) per channel (`inbox`, `push`, `email`).
+`search` finds Spaces, Chats (by title or by the messages in them) and label items; `--types chat,space,label` narrows the result types and `--space-id` limits it to one Space. `tasks ls` filters by `--cron-job`, `--space`, `--session`, `--type` and `--status` (see [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules)). `inbox` keeps notifications for later; `notifications prefs` sets the channel for each kind (`mention`, `turn.finished`) per channel (`inbox`, `push`, `email`) — see [Inbox & Notifications](/docs/account/inbox-and-notifications).
 
-`cohub me` covers account-level data across Spaces: `sessions`, `billing`, `billing-activity` and `activity --days 7`. `cohub profile get <username>`, `cohub profile update` and `cohub profile avatar <path>` handle your public profile. `cohub referrals ls` and `cohub referrals rotate` handle your referral link. `cohub references query <turn:|session:|space:|checkpoint:...>` inspects forks, mentions, tool calls and file access.
+`cohub me` covers account-level data across Spaces: `sessions`, `billing`, `billing-activity` and `activity --days 7`. `cohub profile get <username>`, `cohub profile update` and `cohub profile avatar <path>` handle your public profile. `cohub referrals ls` and `cohub referrals rotate` handle your referral link (see [Profile, Labels & Referrals](/docs/account/profile-labels-and-referrals)). `cohub references query <turn:|session:|space:|checkpoint:...>` inspects forks, mentions, tool calls and file access.
 
 ## Public files, skills and feedback
 
@@ -373,7 +373,7 @@ cohub feedback "runtime up hangs after sign-in"
 cohub feedback "Board export is blurry" -f board.png -f export.log
 ```
 
-`public upload` puts files on the Space's public CDN path without publishing an App; `public url` prints the direct link. `skills ls` and `prompts ls` list the skills and prompt templates available as slash commands. `feedback` sends a message with CLI version, OS, environment, account and `COHUB_*` context attached; `-f` attaches files and `--runtime-logs` adds recent Runtime diagnostics.
+`public upload` puts files on the Space's public CDN path without publishing an App; `public url` prints the direct link (see [Public files](/docs/create/public-files)). `skills ls` and `prompts ls` list the skills and prompt templates available as slash commands (see [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts)). `feedback` sends a message with CLI version, OS, environment, account and `COHUB_*` context attached; `-f` attaches files and `--runtime-logs` adds recent Runtime diagnostics.
 
 ## Output discipline
 

@@ -17,7 +17,7 @@ seoDescription: 在 Cohub Chat 中与 Agent 协作：配置模型、Thinking lev
 - **Context window（上下文窗口）：** 生效优先级为 `platform < mod < user < prompt`，上限不超过平台值。Web 端会在消息 token 用量中显示当前上下文窗口；如需从某条提示起固定会话窗口，使用 CLI 参数 `--context-window <tokens>`（或在 `.cohub/models.json` 中按模型覆盖）。
 - **发送前压缩（Compact first）：** 长会话的 prompt 缓存过期时，Web 端会弹出冷缓存提示并提供 **先压缩**（Compact first）按钮，在下一条消息发送前压缩上下文；CLI 对应参数为 `--compact-first`。
 - **只读模式（Read-only）：** 通过 `cohub prompt --read-only` 以 `accessMode: "read_only"` 运行云端 Cohub 回合，将 Agent 限制在只读检查工具（`read`、`ls`、`find`、`grep`）。（Web 端 Cohub 对话以 `full_access` 发送；本地 Harness 对话则在界面提供包含 `read_only` 的审批模式。）
-- **本地 Harness：** Space 接入本地 Runtime 后，可从默认云端 `cohub` 切换为本地 Harness（`pi`、`codex`、`claude`、`workbuddy`、`cursor`、`antigravity`），并在 Web 端或 CLI 中设置 `--harness`、`--approval-mode <inherit|auto|full_access|read_only>` 与 `--service-tier <tier>`（如 Codex Fast 的 `priority`）。
+- **本地 Harness：** Space 接入[本地 Runtime](/zh/docs/workspace/local-runtime) 后，可从默认云端 `cohub` 切换为本地 Harness（`pi`、`codex`、`claude`、`workbuddy`、`cursor`、`antigravity`），并在 Web 端或 CLI 中设置 `--harness`、`--approval-mode <inherit|auto|full_access|read_only>` 与 `--service-tier <tier>`（如 Codex Fast 的 `priority`）。
 
 ```bash
 cohub -s <space> prompt "检查 src/auth.ts 是否存在 token 泄漏" --read-only --thinking-level high --wait
@@ -28,8 +28,8 @@ cohub -s <space> prompt --harness codex --approval-mode read_only --service-tier
 ### 附件、`/` 命令、提及与跨 Space 回复
 
 - **附件：** 在 Web 输入框附加图片或文本文件；CLI 可重复传入 `--image <path>` 附加图片。
-- **斜杠命令与 skills（`/`）：** 输入 `/` 调用来自当前 Space、Home Space、已挂载 Mods 或平台的 prompt templates 与 skills（如 `/skill:name`）。Prompt templates 支持插值 `{{cohub.session.id}}`、`{{cohub.space.id}}` 和 `{{cohub.user.uuid}}`，未知或不可用变量保留原文。
-- **提及（Mentions）：** 输入 `@space` 引入其他可访问 Space 的上下文；粘贴公开 App URL 可生成 App 提及；输入 `@` 提及 Space 成员会向有权限打开该对话的成员发送通知。
+- **斜杠命令与 skills（`/`）：** 输入 `/` 调用来自当前 Space、Home Space、已挂载 Mods 或平台的 prompt templates 与 skills（如 `/skill:name`，详见 [Mods、Skills 与提示模板](/zh/docs/extend/mods-skills-and-prompts)）。Prompt templates 支持插值 `{{cohub.session.id}}`、`{{cohub.space.id}}` 和 `{{cohub.user.uuid}}`，未知或不可用变量保留原文。
+- **提及（Mentions）：** 输入 `@space` 引入其他可访问 Space 的上下文；粘贴公开 App URL 可生成 App 提及；输入 `@` 提及 Space 成员会向有权限打开该对话的成员发送通知（通知渠道见 [收件箱与通知](/zh/docs/account/inbox-and-notifications)）。
 - **仅记录备注（不触发 AI 回复）：** 使用 `cohub prompt --note` 在对话中写入一条不触发 Agent 回复的消息。
 - **跨 Space 回复（`--reply`）：** 将任务交给另一个 Space，并在其完成后把最终回复送回调用方 Chat：
 
@@ -91,7 +91,7 @@ cohub -s <space> spaces sessions turns wait <sessionId> <turnId> --stream --time
 
 ## 语音朗读（Read aloud）
 
-在 `.cohub/speech.json` 中配置 TTS 音色后，已完成的 Agent 回复可朗读播放：
+在 `.cohub/speech.json` 中配置 TTS 音色后，已完成的 Agent 回复可朗读播放（音频与语音模型见 [模型与多模态生成](/zh/docs/create/media-and-models)）：
 
 ```json
 {
@@ -170,5 +170,7 @@ cohub -s <space> spaces sessions access get <sessionId>
 - [Spaces](/zh/docs/workspace/spaces) —— 管理 Space、Home Space 配置与 Space 设置
 - [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox) —— 查看工作区文件、Diff 与 Sandbox 端口
 - [Saves](/zh/docs/workspace/saves) —— 保存工作区里程碑并分叉新 Space
+- [本地 Runtime](/zh/docs/workspace/local-runtime) —— 绑定本地目录并运行本地 Harness
+- [任务与定时提示](/zh/docs/extend/tasks-and-schedules) —— 查看后台运行任务与配置定时调度
 - [BYOK](/zh/docs/account/byok) —— 添加自定义模型 Provider 或接入 ChatGPT（Codex）订阅
 - [CLI](/zh/docs/developers/cli) —— 完整 `cohub prompt` 与 session 命令参考

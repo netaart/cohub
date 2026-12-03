@@ -82,7 +82,7 @@ cohub desktop open <app> --call board.focus --data '{"nodeId":"n1"}'
 
 ## Board App
 
-发布 `.board` 文件会生成一个 Board App：
+发布 `.board` 文件会生成一个 Board App（画板元素、动画与脚本编辑见 [画板](/zh/docs/create/boards)）：
 
 - 访客打开即可直接交互：拖动未锁定的元素移动位置，在空白处拖动平移画布，脚本可响应全部点击与拖动；点击 `✏️` 可展开完整编辑工具。
 - 访客的改动仅保存在访客本地设备，且按 App 版本隔离。发布新版本后访客会从新版本重新开始；点击 **重置** 可恢复到已发布的原版。
@@ -153,7 +153,7 @@ cohub apps promotions stats <app> <promotionId>
 ### 计费规则
 
 - 每条域名绑定在首次变为 **已生效**（`active`）时**一次性扣费 $5**。
-- 扣费优先使用 Space 钱包：若 Space 钱包余额足够覆盖 $5，则整笔由 Space 支付；否则整笔由发起绑定的用户支付，不拆分付款。
+- 扣费优先使用 [Space 钱包](/zh/docs/account/billing-and-wallet)：若 Space 钱包余额足够覆盖 $5，则整笔由 Space 支付；否则整笔由发起绑定的用户支付，不拆分付款。
 - 添加域名与签发证书前都会预检余额。若 DNS 验证或证书签发未完成，不会扣费。
 - 同一条绑定从 **失败** 重新检查或从 DNS 异常恢复不会重复扣费。移除域名不退款；移除后重新添加或迁移到另一个 App 属于新绑定，会重新扣费。
 
@@ -211,6 +211,8 @@ cohub apps domains rm <app> app.example.com --yes
 ## 下一步
 
 - [App 开发](/zh/docs/developers/apps) —— SDK 运行时 API、权限 scope、实时房间与商业化能力
+- [画板](/zh/docs/create/boards) —— 编辑 `.board` 画板、动画、脚本与导出
+- [公共文件](/zh/docs/create/public-files) —— 无需发布 App 直接托管静态资源 CDN 链接
 - [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox) —— 准备 workspace 文件并启动 Sandbox 端口
 - [Saves](/zh/docs/workspace/saves) —— 在重要发布前保存不可变工作区快照
 - [CLI](/zh/docs/developers/cli) —— 完整命令行参考

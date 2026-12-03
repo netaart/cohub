@@ -49,7 +49,7 @@ cohub -s <space> spaces like-sticker --clear
 
 ### Pin and archive
 
-Both pinning and archiving apply to your **personal view** only (via user labels `user:pinned` and `user:archived`):
+Both pinning and archiving apply to your **personal view** only (via user labels `user:pinned` and `user:archived`; see [Profile, Labels & Referrals](/docs/account/profile-labels-and-referrals)):
 
 - **Pin:** Keeps a Space in your **Pinned** view (`cohub spaces ls --pinned`).
 - **Archive:** Hides a Space from your default lists and pickers and removes its `Pinned` label. Restore it at any time from the **Archived** filter (**Unarchive**) or via CLI.
@@ -89,16 +89,16 @@ When `-s <space>`, `COHUB_SPACE_ID`, and a local Runtime directory binding are a
 
 Open `/spaces/:id/settings` from **Settings** in the Space sidebar.
 
-- **Header actions:** **Space wallet** (`/spaces/:id/wallet`) and **Commerce** (`/spaces/:id/settings/commerce`).
+- **Header actions:** **Space wallet** (`/spaces/:id/wallet`) and **Commerce** (`/spaces/:id/settings/commerce`) — see [Billing, Wallet & Commerce](/docs/account/billing-and-wallet).
 - **Five sections** (left sidebar nav on desktop, top filter chips on mobile):
 
 | Section | Anchor | What it configures |
 | --- | --- | --- |
 | **Profile** | `#profile` | Avatar, Space name, slug (`/:username/:spaceSlug`), description, Space ID, and **Like sticker** |
-| **Access** | `#access` | Default role for signed-in users and anonymous visitors, custom guest App (`--guest-app`), members and roles (`host`, `builder`, `guest`), invite links, and App access |
-| **Environment** | `#environment` | Sandbox environment variables and mounted Spaces (Mods under `/mods/<slug>`) |
-| **Channels** | `#channels` | External channel bindings (Discord, Feishu/Lark, WeChat, QQ), per-channel default model, and mention requirements in Discord guilds or Feishu groups |
-| **Sandbox** | `#sandbox` | Sandbox status, compute spec, hibernation/auto-destroy policy, workspace storage usage, image, and startup setup status |
+| **Access** | `#access` | Default role for signed-in users and anonymous visitors, custom guest App (`--guest-app`), members and roles (`host`, `builder`, `guest`), invite links, and App access — see [Members, invites & access](/docs/collaborate/members-and-access) |
+| **Environment** | `#environment` | Sandbox environment variables and mounted Spaces (Mods under `/mods/<slug>`) — see [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts) |
+| **Channels** | `#channels` | External channel bindings (Discord, Feishu/Lark, WeChat, QQ), per-channel default model, and mention requirements in Discord guilds or Feishu groups — see [Channels](/docs/collaborate/channels) |
+| **Sandbox** | `#sandbox` | Sandbox status, compute spec, hibernation/auto-destroy policy, workspace storage usage, image, and startup setup status — see [Files & Sandbox](/docs/workspace/files-and-sandbox) |
 
 ## Activity and usage
 

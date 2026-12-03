@@ -167,8 +167,8 @@ cohub -s <space> spaces setup [space] [--json]
 
 ## 本地 Runtime 与显示画面
 
-- **本地 Runtime：** Space 也可以连接你本机的本地目录，而不使用云端 Sandbox。云端环境偏好（`.cohub/sandbox.json`、镜像、计算规格）不会改变本地 Sandbox，且 **本地 Space 永远不会自动执行 `.cohub/setup.sh`**（包括用户级与 Mod 级脚本）。如果本机工作区根目录被移动或替换，文件监听会进入降级状态，需要重启本地 Runtime 重新绑定。
-- **显示画面：** 带有虚拟屏幕或连接显示设备的 Space 可通过 `cohub -s <space> spaces displays` 查看；常规 Web 与命令行开发使用端口预览与 `cohub run` 即可。
+- **本地 Runtime：** Space 也可以连接你本机的本地目录，而不使用云端 Sandbox（详见 [本地 Runtime](/zh/docs/workspace/local-runtime)）。云端环境偏好（`.cohub/sandbox.json`、镜像、计算规格）不会改变本地 Sandbox，且 **本地 Space 永远不会自动执行 `.cohub/setup.sh`**（包括用户级与 Mod 级脚本）。如果本机工作区根目录被移动或替换，文件监听会进入降级状态，需要重启本地 Runtime 重新绑定。
+- **显示画面：** 带有虚拟屏幕或连接显示设备的 Space 可通过 `cohub -s <space> spaces displays` 查看（详见 [屏幕与显示](/zh/docs/workspace/displays)）；常规 Web 与命令行开发使用端口预览与 `cohub run` 即可。
 
 ## 边界与常见错误
 
@@ -184,5 +184,7 @@ cohub -s <space> spaces setup [space] [--json]
 - [Saves](/zh/docs/workspace/saves) —— 创建不可变快照、查看 Diff 与分叉新 Space
 - [Spaces](/zh/docs/workspace/spaces) —— 管理 Space 设置、Home Space 与挂载 Mods
 - [Chats](/zh/docs/workspace/chats) —— 在同一工作区中与 Agent 协作
+- [本地 Runtime](/zh/docs/workspace/local-runtime) —— 绑定本地目录并同步本地 Harness
+- [屏幕与显示](/zh/docs/workspace/displays) —— 截屏、读取元素树与操作共享屏幕
 - [Apps](/zh/docs/create/apps) —— 从单个文件、静态目录或监听端口发布 App
 - [CLI](/zh/docs/developers/cli) —— 完整命令参考与目标 Space 解析规则

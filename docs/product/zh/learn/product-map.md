@@ -97,20 +97,22 @@ Cohub 按屏幕尺寸划分顶层导航入口：
 
 ## 文档导航分区对照
 
-产品文档当前按以下五个分区组织，与界面结构保持对应：
+产品文档按以下七个分区组织全部 28 个页面，与界面结构保持对应：
 
 1. **入门** —— [概览](/zh/docs)、[快速开始](/zh/docs/learn/quick-start)、[核心概念](/zh/docs/learn/core-concepts)、[产品地图](/zh/docs/learn/product-map)
-2. **工作区** —— [Spaces](/zh/docs/workspace/spaces)、[Chats](/zh/docs/workspace/chats)、[Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox)、[Saves](/zh/docs/workspace/saves)
-3. **创作与分享** —— [Apps](/zh/docs/create/apps)
-4. **账户** —— [BYOK](/zh/docs/account/byok)
-5. **开发者** —— [App 开发](/zh/docs/developers/apps)、[CLI](/zh/docs/developers/cli)、[SDK](/zh/docs/developers/sdk)
+2. **工作区** —— [Spaces](/zh/docs/workspace/spaces)、[Chats](/zh/docs/workspace/chats)、[Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox)、[Saves](/zh/docs/workspace/saves)、[本地 Runtime](/zh/docs/workspace/local-runtime)、[屏幕与显示](/zh/docs/workspace/displays)
+3. **创作与分享** —— [Apps](/zh/docs/create/apps)、[画板](/zh/docs/create/boards)、[模型与多模态生成](/zh/docs/create/media-and-models)、[公共文件](/zh/docs/create/public-files)
+4. **协作** —— [成员、邀请与权限](/zh/docs/collaborate/members-and-access)、[外部消息渠道](/zh/docs/collaborate/channels)、[实时房间与音视频](/zh/docs/collaborate/rooms)
+5. **扩展** —— [Mods、Skills 与提示模板](/zh/docs/extend/mods-skills-and-prompts)、[任务与定时提示](/zh/docs/extend/tasks-and-schedules)、[Space Hooks 与 Webhooks](/zh/docs/extend/hooks-and-webhooks)
+6. **账户** —— [BYOK](/zh/docs/account/byok)、[计费、Space 钱包与商业化](/zh/docs/account/billing-and-wallet)、[收件箱与通知](/zh/docs/account/inbox-and-notifications)、[个人资料、标签与推荐](/zh/docs/account/profile-labels-and-referrals)
+7. **开发者** —— [App 开发](/zh/docs/developers/apps)、[CLI](/zh/docs/developers/cli)、[SDK](/zh/docs/developers/sdk)、[自部署](/zh/docs/developers/self-hosting)
 
 ## 边界与常见界面问题
 
 - **部分标签页与分组按条件显示：** 右侧栏 **媒体** 依赖 `taskrun.view`，**定时** 依赖 `cronjob.view`；账户设置的 **账单** 仅在实例开启计费时显示；Space 左栏的 **Tasks** 默认折叠。
 - **修改 Mod 需重启 Sandbox：** 在 Space 设置 → **环境** 中添加、启停、改 slug 或删除 Mod 后，重启 Sandbox 才会生效。
 - **侧栏看不到旧对话或存档：** 先检查是否启用了标签筛选或折叠了分组，再判断是否被归档或删除。
-- **公共文件（`cohub public`）Web 管理入口：** 公共 CDN 静态文件是否提供独立 Web 管理页面当前未公开说明，目前请通过 CLI 管理。
+- **公共文件（`cohub public`）Web 管理入口：** 公共 CDN 静态文件是否提供独立 Web 管理页面当前未公开说明，目前请通过 CLI 管理，详见 [公共文件](/zh/docs/create/public-files)。
 
 ## 下一步
 

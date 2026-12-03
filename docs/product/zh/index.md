@@ -24,15 +24,15 @@ Web 界面、`cohub` CLI 与 `@neta-art/cohub` SDK 操作的是同一套 Space �
 
 产品文档按七个分区组织，覆盖完整功能面：
 
-| 分区 | 涵盖内容 | 当前入口 |
+| 分区 | 涵盖内容 | 页面 |
 | --- | --- | --- |
 | **入门** | 端到端上手流程、核心对象定义与约束、Web 界面布局 | [快速开始](/zh/docs/learn/quick-start)、[核心概念](/zh/docs/learn/core-concepts)、[产品地图](/zh/docs/learn/product-map) |
-| **工作区** | Spaces、Chats、Files、云端 Sandbox、不可变 Saves，以及本地 Runtime 与屏幕显示 | [Spaces](/zh/docs/workspace/spaces)、[Chats](/zh/docs/workspace/chats)、[Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox)、[Saves](/zh/docs/workspace/saves) |
-| **创作与分享** | 发布 Apps、编辑 `.board` 画板、模型与多模态生成、公共文件直链 | [Apps](/zh/docs/create/apps) |
-| **协作** | Space 角色（`host`/`builder`/`guest`）、邀请与访问策略、外部消息渠道（Discord、飞书/Lark、微信、QQ）与实时房间 | [核心概念](/zh/docs/learn/core-concepts)、[产品地图](/zh/docs/learn/product-map) |
-| **扩展** | 挂载 Mods、Skills、提示模板、用户规则、Tasks、定时调度与 `.cohub/hooks` Space Hooks | [核心概念](/zh/docs/learn/core-concepts)、[CLI](/zh/docs/developers/cli) |
-| **账户** | BYOK 模型密钥、个人计费、Space 钱包、商务、收件箱通知与个人设置 | [BYOK](/zh/docs/account/byok)、[产品地图](/zh/docs/learn/product-map) |
-| **开发者** | `cohub` CLI 参考、`@neta-art/cohub` SDK、App 运行时桥接与权限范围、自部署 | [CLI](/zh/docs/developers/cli)、[SDK](/zh/docs/developers/sdk)、[App 开发](/zh/docs/developers/apps) |
+| **工作区** | Spaces、Chats、Files、云端 Sandbox、不可变 Saves、本地 Runtime 与屏幕显示 | [Spaces](/zh/docs/workspace/spaces)、[Chats](/zh/docs/workspace/chats)、[Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox)、[Saves](/zh/docs/workspace/saves)、[本地 Runtime](/zh/docs/workspace/local-runtime)、[屏幕与显示](/zh/docs/workspace/displays) |
+| **创作与分享** | 发布 Apps、编辑 `.board` 画板、模型与多模态生成、公共文件直链 | [Apps](/zh/docs/create/apps)、[画板](/zh/docs/create/boards)、[模型与多模态生成](/zh/docs/create/media-and-models)、[公共文件](/zh/docs/create/public-files) |
+| **协作** | Space 角色（`host`/`builder`/`guest`）、邀请与访问策略、外部消息渠道（Discord、飞书/Lark、微信、QQ）与实时房间 | [成员、邀请与权限](/zh/docs/collaborate/members-and-access)、[外部消息渠道](/zh/docs/collaborate/channels)、[实时房间与音视频](/zh/docs/collaborate/rooms) |
+| **扩展** | 挂载 Mods、Skills、提示模板、用户规则、Tasks、定时调度与 `.cohub/hooks` Space Hooks | [Mods、Skills 与提示模板](/zh/docs/extend/mods-skills-and-prompts)、[任务与定时提示](/zh/docs/extend/tasks-and-schedules)、[Space Hooks 与 Webhooks](/zh/docs/extend/hooks-and-webhooks) |
+| **账户** | BYOK 模型密钥、个人计费、Space 钱包、商务、收件箱通知与个人设置 | [BYOK](/zh/docs/account/byok)、[计费、Space 钱包与商业化](/zh/docs/account/billing-and-wallet)、[收件箱与通知](/zh/docs/account/inbox-and-notifications)、[个人资料、标签与推荐](/zh/docs/account/profile-labels-and-referrals) |
+| **开发者** | `cohub` CLI 参考、`@neta-art/cohub` SDK、App 运行时桥接与权限范围、自部署 | [App 开发](/zh/docs/developers/apps)、[CLI](/zh/docs/developers/cli)、[SDK](/zh/docs/developers/sdk)、[自部署](/zh/docs/developers/self-hosting) |
 
 ## 术语对照
 
@@ -52,7 +52,6 @@ Web 界面、`cohub` CLI 与 `@neta-art/cohub` SDK 操作的是同一套 Space �
 - **Save 不支持原地回滚当前 Space：** Save 是不可变快照，用于浏览文件、查看 Diff 或通过 `cohub spaces create --checkpoint <id>` 分叉新 Space，无法直接原地恢复当前 Space。
 - **CLI 省略目标 Space 时的默认回退：** 未传 `-s <space>`、未设 `COHUB_SPACE_ID` 且当前目录未绑定本地 Runtime 时，`prompt`、`completion`、`decision`、`generate`、`apps` 和 `public` 会默认回退到 `home` Space；而 `spaces files`、`spaces checkpoints` 和 `run` 会报缺少目标错误。脚本中建议始终显式传 `-s <space>`。
 - **发送与定时调度统一使用顶层 `cohub prompt`：** 直接通过 `--at`、`--delay-ms` 或 `--cron` 配合 `--timezone` 调度。
-- **部分专题页正在补齐：** 协作、扩展、本地 Runtime、Board 与 Space 钱包的独立专题页尚未全部上线，当前已验证的行为可先查阅 [核心概念](/zh/docs/learn/core-concepts)、[产品地图](/zh/docs/learn/product-map) 与 [CLI](/zh/docs/developers/cli)。
 
 ## 下一步
 

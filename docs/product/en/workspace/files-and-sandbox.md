@@ -167,8 +167,8 @@ Static HTML files can be previewed and published directly from the file tree wit
 
 ## Local Runtime and Displays
 
-- **Local Runtime:** A Space can connect to a local folder on your machine instead of a cloud Sandbox. Cloud environment preferences (`.cohub/sandbox.json`, image, and compute spec) do not change a local Sandbox, and **Local Spaces never run `.cohub/setup.sh` automatically** (including user and Mod scripts). If the local workspace root folder is moved or replaced, file monitoring enters degraded state and requires restarting the Local Runtime to bind the new root.
-- **Displays:** Spaces that expose virtual or attached graphical displays can be inspected via `cohub -s <space> spaces displays`; standard web and CLI development uses port previews and `cohub run`.
+- **Local Runtime:** A Space can connect to a local folder on your machine instead of a cloud Sandbox (see [Local Runtime](/docs/workspace/local-runtime)). Cloud environment preferences (`.cohub/sandbox.json`, image, and compute spec) do not change a local Sandbox, and **Local Spaces never run `.cohub/setup.sh` automatically** (including user and Mod scripts). If the local workspace root folder is moved or replaced, file monitoring enters degraded state and requires restarting the Local Runtime to bind the new root.
+- **Displays:** Spaces that expose virtual or attached graphical displays can be inspected via `cohub -s <space> spaces displays` (see [Displays & Screens](/docs/workspace/displays)); standard web and CLI development uses port previews and `cohub run`.
 
 ## Boundaries and common failures
 
@@ -184,5 +184,7 @@ Static HTML files can be previewed and published directly from the file tree wit
 - [Saves](/docs/workspace/saves) — capture immutable workspace snapshots, inspect diffs, and fork Spaces
 - [Spaces](/docs/workspace/spaces) — configure Space settings, Home Space, and mounted Mods
 - [Chats](/docs/workspace/chats) — collaborate with Agents inside the same workspace
+- [Local Runtime](/docs/workspace/local-runtime) — bind a local directory and sync local harnesses
+- [Displays & Screens](/docs/workspace/displays) — capture, inspect, and interact with shared screens
 - [Apps](/docs/create/apps) — publish a file, static directory, or listening port as an App
 - [CLI](/docs/developers/cli) — full command reference and target-Space resolution

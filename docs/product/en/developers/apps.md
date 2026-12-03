@@ -574,7 +574,7 @@ Degrade gracefully when `handled` is `false` (for example in standalone Broker m
 
 ### Realtime rooms
 
-Share ephemeral multi-viewer state scoped to one published App without setting up your own WebSocket server:
+Share ephemeral multi-viewer state scoped to one published App without setting up your own WebSocket server (for full room lifecycle, CLI/Node seats, and RTC helper setup, see [Realtime Rooms & RTC](/docs/collaborate/rooms)):
 
 ```ts
 const room = await client.app.realtime.createRoom({ seatPerUser: true });
@@ -682,7 +682,7 @@ Key rules:
 - **`returnUrl` constraints:** must be an absolute HTTPS URL pointing either to the App's exact public page path on Cohub (any query or hash) or to any path on its managed standalone domain or active custom domain. Omit `returnUrl` to return to the public page. Checkout adds `cohub_checkout` and preserves the hash; `getCheckoutState().orderId` may be `null` across origins.
 - **Immutable pricing:** product prices cannot be edited in place. Create a new versioned product key, rebind the benefit, and archive the old product.
 - **Space credits vs Cohub Balance:** Space credits meter actions inside the Space's Apps; Cohub Balance (`cohubBalanceUsd`, whole dollars, immutable) is a separate platform-managed product component.
-- **CLI setup and examples:** configure commerce with `cohub -s <space> spaces commerce setup`, `benefits create`, `products create`, and `bind`. See the [sample Apps index](https://github.com/netaart/cohub/blob/main/cohub-apps/README.md) and [whale-shrine](https://github.com/netaart/cohub/blob/main/cohub-apps/whale-shrine/README.md) for the canonical Action + credits loop.
+- **CLI setup and examples:** configure commerce with `cohub -s <space> spaces commerce setup`, `benefits create`, `products create`, and `bind` — see [Billing, Wallet & Commerce](/docs/account/billing-and-wallet) for full Space Commerce setup, or the [sample Apps index](https://github.com/netaart/cohub/blob/main/cohub-apps/README.md) and [whale-shrine](https://github.com/netaart/cohub/blob/main/cohub-apps/whale-shrine/README.md) for the canonical Action + credits loop.
 
 ## Boundaries and common errors
 
@@ -700,6 +700,9 @@ Key rules:
 ## Next steps
 
 - [Apps](/docs/create/apps) — publish files, Boards, directories, and ports, manage versions, promotion links, and custom domains
+- [Realtime Rooms & RTC](/docs/collaborate/rooms) — room lifecycle, CLI/Node seats, WebRTC channels, and media tracks
+- [Billing, Wallet & Commerce](/docs/account/billing-and-wallet) — Space Commerce products, benefits, credits, and Space Wallet funding
+- [Models & Generation](/docs/create/media-and-models) — multimodal generation models, pricing, and CLI workflows
 - [SDK](/docs/developers/sdk) — full `@neta-art/cohub` client modules, transport options, and realtime streams
 - [CLI](/docs/developers/cli) — command reference for publishing, grants, rooms, and commerce setup
 - [Files & Sandbox](/docs/workspace/files-and-sandbox) — workspace storage, command execution, and Sandbox lifecycle

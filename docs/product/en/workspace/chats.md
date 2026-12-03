@@ -17,7 +17,7 @@ Each Chat is a turn-based conversation thread inside a Space (called a `session`
 - **Context window:** Effective context windows layer `platform < mod < user < prompt` and are capped at the platform limit. Web shows the active context window in message token usage; set a per-session override from the CLI with `--context-window <tokens>` (or configure a model override in `.cohub/models.json`).
 - **Compact first:** When a long session's prompt cache expires, Web shows a cold-cache notice with a **Compact first** button to compact context before the next message. From the CLI, pass `--compact-first`.
 - **Read-only mode:** Pass `cohub prompt --read-only` to run a Cohub cloud turn with `accessMode: "read_only"`, restricting the Agent to inspect-only tools (`read`, `ls`, `find`, `grep`). (The Web composer sends Cohub turns with `full_access`; Local Harness turns expose approval modes including `read_only`.)
-- **Local Harness:** When a local Runtime is connected to the Space, select a local harness (`pi`, `codex`, `claude`, `workbuddy`, `cursor`, `antigravity`) instead of the default cloud `cohub` harness. Set approval mode (`inherit`, `auto`, `full_access`, `read_only`) and service tier (for example `priority` for Codex Fast) in Web or via CLI `--harness`, `--approval-mode`, and `--service-tier`.
+- **Local Harness:** When a [Local Runtime](/docs/workspace/local-runtime) is connected to the Space, select a local harness (`pi`, `codex`, `claude`, `workbuddy`, `cursor`, `antigravity`) instead of the default cloud `cohub` harness. Set approval mode (`inherit`, `auto`, `full_access`, `read_only`) and service tier (for example `priority` for Codex Fast) in Web or via CLI `--harness`, `--approval-mode`, and `--service-tier`.
 
 ```bash
 cohub -s <space> prompt "Audit src/auth.ts for token leaks" --read-only --thinking-level high --wait
@@ -28,8 +28,8 @@ cohub -s <space> prompt --harness codex --approval-mode read_only --service-tier
 ### Attachments, `/` prompts, mentions, and cross-Space replies
 
 - **Attachments:** Attach images or text files in the Web composer, or pass repeatable `--image <path>` flags to `cohub prompt`.
-- **Slash commands and skills (`/`):** Type `/` to insert prompt templates or skills (such as `/skill:name`) available from the Space, your Home Space, mounted Mods, or the platform. Prompt templates interpolate `{{cohub.session.id}}`, `{{cohub.space.id}}`, and `{{cohub.user.uuid}}`; unknown or unavailable variables stay literal.
-- **Mentions:** Use `@space` to pull context from another Space you can access, paste a public App URL to attach an App mention, or `@` a Space member to notify them (only members with access to the Chat receive notifications).
+- **Slash commands and skills (`/`):** Type `/` to insert prompt templates or skills (such as `/skill:name`) available from the Space, your Home Space, mounted Mods, or the platform (see [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts)). Prompt templates interpolate `{{cohub.session.id}}`, `{{cohub.space.id}}`, and `{{cohub.user.uuid}}`; unknown or unavailable variables stay literal.
+- **Mentions:** Use `@space` to pull context from another Space you can access, paste a public App URL to attach an App mention, or `@` a Space member to notify them (only members with access to the Chat receive notifications; see [Inbox & Notifications](/docs/account/inbox-and-notifications)).
 - **Notes without AI reply:** Pass `--note` to `cohub prompt` to record a message in the Chat without triggering an Agent turn.
 - **Cross-Space replies:** Hand work to another Space and route its final reply back into the calling Chat with `--reply`:
 
@@ -91,7 +91,7 @@ cohub -s <space> spaces sessions turns wait <sessionId> <turnId> --stream --time
 
 ## Voice (read aloud)
 
-Completed Agent replies can be read aloud when a TTS voice is configured in `.cohub/speech.json`:
+Completed Agent replies can be read aloud when a TTS voice is configured in `.cohub/speech.json` (see [Models & Generation](/docs/create/media-and-models) for audio and speech models):
 
 ```json
 {
@@ -170,5 +170,7 @@ Shortcuts defined in the in-app **Help** panel (`?`):
 - [Spaces](/docs/workspace/spaces) — manage Spaces, Home Space config, and Space Settings
 - [Files & Sandbox](/docs/workspace/files-and-sandbox) — inspect workspace files, diffs, and Sandbox ports
 - [Saves](/docs/workspace/saves) — checkpoint workspace milestones and fork Spaces
+- [Local Runtime](/docs/workspace/local-runtime) — bind a local folder and run local harnesses
+- [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules) — inspect background runs and schedule recurring prompts
 - [BYOK](/docs/account/byok) — add custom model providers or connect a ChatGPT (Codex) subscription
 - [CLI](/docs/developers/cli) — full `cohub prompt` and session command reference

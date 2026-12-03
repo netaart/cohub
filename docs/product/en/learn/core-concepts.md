@@ -45,14 +45,14 @@ A Sandbox is the cloud execution environment backing a Space. It runs shell comm
 A Local Runtime connects a directory on your own machine to a Space via `cohub runtime up`, letting Agents run through a local Harness (`cohub`, `pi`, `codex`, `claude`, `workbuddy`, `cursor`, or `antigravity`) against local files.
 
 - **Constraint:** A Space holds at most one active Local Runtime connection at a time; users choose a Harness rather than a host machine.
-- See [Files & Sandbox](/docs/workspace/files-and-sandbox) and [CLI](/docs/developers/cli) for Local Runtime usage.
+- See [Local Runtime](/docs/workspace/local-runtime) for setup, harness sync, and troubleshooting, and [Files & Sandbox](/docs/workspace/files-and-sandbox) for cloud vs. local boundaries.
 
 ## Board
 
 A Board is a `.board` JSON document with three top-level collections: `board` (canvas settings), `items` (frames, text, shapes, draw paths, arrows, media, and cards), and `animations` (keyframed property tracks).
 
 - **Constraints:** Only `frame` items can act as parents for child items; items can attach scripts for local interaction, and a `.board` file can be published as a Board App.
-- See [Apps](/docs/create/apps) and [CLI](/docs/developers/cli) for publishing Boards and Board CLI commands.
+- See [Boards](/docs/create/boards) for authoring, animations, scripts, and export, and [Apps](/docs/create/apps) for publishing Board Apps.
 
 ## App
 
@@ -68,7 +68,7 @@ A Channel connects an external messaging platform to a Space so incoming message
 
 - **Supported external platforms:** **Discord**, **Feishu / Lark**, **WeChat**, and **QQ**.
 - **Constraint:** Telegram is not supported. Channels are created under Account Settings → **Channels** (`/settings/channels`) and bound to a Space under Space Settings → **Channels**.
-- See [Product map](/docs/learn/product-map) for Channel settings locations.
+- See [Channels](/docs/collaborate/channels) for binding and routing behavior.
 
 ## Label
 
@@ -76,37 +76,40 @@ Labels organize Chats, Saves, and files inside a Space.
 
 - **System labels** record attribution automatically, including Chat source (`session-source:*` such as `web`, `desktop`, `mobile`, `cli`, `feishu`, `wechat`, `discord`, `qq`, `scheduled_task`, and `space_hook`) and initiator (`session-initiator:*` for `human`, `agent`, or `automation`).
 - **User labels** provide custom grouping and sidebar filtering.
+- See [Profile, Labels & Referrals](/docs/account/profile-labels-and-referrals) for managing personal and Space labels.
 
 ## Mod
 
 A Mod mounts another Space into the current Space as read-only context under `/mods/<slug>`, allowing shared Skills, prompts, and tooling without copying files.
 
 - **Constraint:** Adding, enabling, disabling, renaming the mount slug, or removing a Mod requires restarting the Sandbox to take effect.
+- See [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts) for mounting Mods and layering context.
 
 ## Skill
 
-A Skill is a reusable capability bundle invoked from the Chat composer (such as `/skill:<name>`) or loaded by an Agent. Skills can come from the Space, user config, platform defaults, or mounted Mods.
+A Skill is a reusable capability bundle invoked from the Chat composer (such as `/skill:<name>`) or loaded by an Agent. Skills can come from the Space, user config, platform defaults, or mounted Mods. See [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts) for skill discovery and prompt templates.
 
 ## Task
 
-A Task is an asynchronous execution record for background work such as Save creation, media generation, Space Hook runs, and long-running jobs. In the CLI and API, this is a **task run** (`cohub tasks`).
+A Task is an asynchronous execution record for background work such as Save creation, media generation, Space Hook runs, and long-running jobs. In the CLI and API, this is a **task run** (`cohub tasks`). See [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules) for inspecting runs and failure states.
 
 ## Scheduled prompt
 
-A Scheduled prompt sends a prompt later — once via `--delay-ms` or `--at <iso>`, or repeatedly via a 5-field `--cron` expression with an IANA `--timezone`. In the CLI and API, recurring schedules are **cron jobs** (`cohub cron-jobs`) created via `cohub prompt`.
+A Scheduled prompt sends a prompt later — once via `--delay-ms` or `--at <iso>`, or repeatedly via a 5-field `--cron` expression with an IANA `--timezone`. In the CLI and API, recurring schedules are **cron jobs** (`cohub cron-jobs`) created via `cohub prompt`. See [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules) for schedule management.
 
 ## Space Hook
 
 A Space Hook declares asynchronous Space automation in `.cohub/hooks/*.yml`, `.cohub/hooks/*.yaml`, or `.cohub/hooks/*.json` (`schema: cohub.space-hook.v1`).
 
 - **Constraints:** One file defines one hook (its file path is its identity); each hook reacts to a Space event (such as `space.fs.changed`, `checkpoint.created`, or `session.turn.finalized`) and must specify exactly one action: `run`, `prompt`, or `uses`.
+- See [Space Hooks & Webhooks](/docs/extend/hooks-and-webhooks) for schemas, events, actions, and incoming webhooks.
 
 ## Space Wallet
 
 A Space Wallet holds a per-Space usage balance separate from Space Commerce, funded by signed-in users with `space.view` (or any signed-in user via `/spaces/:id/fund` when the host enables public funding).
 
 - **Constraints:** Usage settlement is all-or-nothing (if the Space Wallet covers the full charge, it pays; otherwise the triggering user pays in full — no split payments), withdrawals are not supported, and funding grants no additional Space access.
-- See [Product map](/docs/learn/product-map) for the Space Wallet entry in Space Settings.
+- See [Billing, Wallet & Commerce](/docs/account/billing-and-wallet) for funding, settlement rules, and Space Commerce.
 
 ## Permission and roles
 
@@ -118,7 +121,7 @@ Space access is governed by three roles with strict capability boundaries:
 | **builder** | View/edit Chats, send full-access prompts, manage Chat-level access, edit files, create Saves, run commands, generate media, manage Apps and scheduled prompts, assign labels, view members/channels/mods/sandbox/tasks | Cannot edit Space profile, manage members/invites/access policies, create or delete Space labels, or manage channels, mods, sandbox, or commerce |
 | **guest** | Read-only access: view Space, labels, Chats, Saves, and filtered files (`file.view.filtered`) | Cannot send prompts, edit files, create Saves, execute commands, manage Apps/schedules, or view Tasks |
 
-Space Settings → **Access** also configures default access for signed-in users (no access, `guest`, or `builder`) and anonymous visitors (no access or `guest` only). Apps declare their own permission scopes and request viewer consent before accessing runtime APIs.
+Space Settings → **Access** also configures default access for signed-in users (no access, `guest`, or `builder`) and anonymous visitors (no access or `guest` only). Apps declare their own permission scopes and request viewer consent before accessing runtime APIs. See [Members, invites & access](/docs/collaborate/members-and-access) for the full role matrix, invite links, and Chat-level access overrides.
 
 ## Boundaries and common misconceptions
 

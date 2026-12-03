@@ -97,20 +97,22 @@ Outside a single Space settings view, Cohub also serves:
 
 ## Documentation navigation map
 
-The product docs are organized into five active sections matching these surfaces:
+The product docs are organized into seven sections covering all 28 pages matching these surfaces:
 
 1. **Learn** — [Overview](/docs), [Quick start](/docs/learn/quick-start), [Core concepts](/docs/learn/core-concepts), and [Product map](/docs/learn/product-map)
-2. **Workspace** — [Spaces](/docs/workspace/spaces), [Chats](/docs/workspace/chats), [Files & Sandbox](/docs/workspace/files-and-sandbox), and [Saves](/docs/workspace/saves)
-3. **Create & Share** — [Apps](/docs/create/apps)
-4. **Account** — [BYOK](/docs/account/byok)
-5. **Developers** — [App development](/docs/developers/apps), [CLI](/docs/developers/cli), and [SDK](/docs/developers/sdk)
+2. **Workspace** — [Spaces](/docs/workspace/spaces), [Chats](/docs/workspace/chats), [Files & Sandbox](/docs/workspace/files-and-sandbox), [Saves](/docs/workspace/saves), [Local Runtime](/docs/workspace/local-runtime), and [Displays & Screens](/docs/workspace/displays)
+3. **Create & Share** — [Apps](/docs/create/apps), [Boards](/docs/create/boards), [Models & Generation](/docs/create/media-and-models), and [Public files](/docs/create/public-files)
+4. **Collaborate** — [Members, invites & access](/docs/collaborate/members-and-access), [Channels](/docs/collaborate/channels), and [Realtime Rooms & RTC](/docs/collaborate/rooms)
+5. **Extend** — [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts), [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules), and [Space Hooks & Webhooks](/docs/extend/hooks-and-webhooks)
+6. **Account** — [BYOK](/docs/account/byok), [Billing, Wallet & Commerce](/docs/account/billing-and-wallet), [Inbox & Notifications](/docs/account/inbox-and-notifications), and [Profile, Labels & Referrals](/docs/account/profile-labels-and-referrals)
+7. **Developers** — [App development](/docs/developers/apps), [CLI](/docs/developers/cli), [SDK](/docs/developers/sdk), and [Self-hosting](/docs/developers/self-hosting)
 
 ## Boundaries and common UI gotchas
 
 - **Conditional panels and sections:** **Media** and **Scheduled** tabs in the Chat right panel only appear when you have permission (`taskrun.view` / `cronjob.view`). **Billing** hides when billing is unavailable on the deployment. **Tasks** in the Space left sidebar starts collapsed by default.
 - **Mod changes require a Sandbox restart:** Adding, toggling, renaming, or removing a Mod in Space Settings → **Environment** takes effect after restarting the Sandbox.
 - **Items seemingly missing in the sidebar:** Chats and Saves can be hidden by active label filters or collapsed sections; check label filters before assuming anything was deleted.
-- **Public files web management:** Whether `cohub public` CDN assets have a dedicated web management screen is not currently publicly documented; manage them through the CLI.
+- **Public files web management:** Whether `cohub public` CDN assets have a dedicated web management screen is not currently publicly documented; manage them through the CLI — see [Public files](/docs/create/public-files).
 
 ## Next steps
 

@@ -49,7 +49,7 @@ cohub -s <space> spaces like-sticker --clear
 
 ### 置顶与归档
 
-置顶和归档都只影响**你个人的视图**（底层分别对应个人标签 `user:pinned` 与 `user:archived`）：
+置顶和归档都只影响**你个人的视图**（底层分别对应个人标签 `user:pinned` 与 `user:archived`，详见 [个人资料、标签与推荐](/zh/docs/account/profile-labels-and-referrals)）：
 
 - **置顶（Pin）：** 让 Space 出现在置顶筛选列表中（`cohub spaces ls --pinned`）。
 - **归档（Archive）：** 将 Space 从你的默认列表和选择器中隐藏，同时移除 `Pinned` 标签。随时可在 **已归档** 视图点击 **取消归档**（Unarchive）或通过 CLI 恢复。
@@ -89,16 +89,16 @@ Home Space 是每个用户的个人配置 Space，固定使用 slug `home`。可
 
 从 Space 左侧栏点击 **设置** 进入 `/spaces/:id/settings`。
 
-- **顶栏入口按钮：** **Space 钱包**（`/spaces/:id/wallet`）与 **商务**（`/spaces/:id/settings/commerce`）。
+- **顶栏入口按钮：** **Space 钱包**（`/spaces/:id/wallet`）与 **商务**（`/spaces/:id/settings/commerce`），详见 [计费、Space 钱包与商业化](/zh/docs/account/billing-and-wallet)。
 - **五个设置分区**（桌面端为左侧导航，移动端为顶部筛选条）：
 
 | 分区 | 锚点 | 配置项 |
 | --- | --- | --- |
 | **资料**（Profile） | `#profile` | 头像、Space 名称、Slug（`/:username/:spaceSlug`）、简介、Space ID 与 **点赞贴纸** |
-| **访问权限**（Access） | `#access` | 已登录用户与匿名访客的默认角色、自定义访客 App（`--guest-app`）、成员与角色（`host`、`builder`、`guest`）、邀请链接以及 App 访问授权 |
-| **环境**（Environment） | `#environment` | Sandbox 环境变量与挂载的 Space（Mods，挂载于 `/mods/<slug>`） |
-| **渠道**（Channels） | `#channels` | 绑定外部消息渠道（Discord、飞书/Lark、微信、QQ）、配置渠道默认模型，以及 Discord 频道 / 飞书群聊的 @提及 开关 |
-| **Sandbox** | `#sandbox` | Sandbox 运行状态、算力规格、休眠与自动销毁策略、工作区存储用量、镜像与启动脚本状态 |
+| **访问权限**（Access） | `#access` | 已登录用户与匿名访客的默认角色、自定义访客 App（`--guest-app`）、成员与角色（`host`、`builder`、`guest`）、邀请链接以及 App 访问授权，详见 [成员、邀请与权限](/zh/docs/collaborate/members-and-access) |
+| **环境**（Environment） | `#environment` | Sandbox 环境变量与挂载的 Space（Mods，挂载于 `/mods/<slug>`），详见 [Mods、Skills 与提示模板](/zh/docs/extend/mods-skills-and-prompts) |
+| **渠道**（Channels） | `#channels` | 绑定外部消息渠道（Discord、飞书/Lark、微信、QQ）、配置渠道默认模型，以及 Discord 频道 / 飞书群聊的 @提及 开关，详见 [外部消息渠道](/zh/docs/collaborate/channels) |
+| **Sandbox** | `#sandbox` | Sandbox 运行状态、算力规格、休眠与自动销毁策略、工作区存储用量、镜像与启动脚本状态，详见 [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox) |
 
 ## 活动与用量
 

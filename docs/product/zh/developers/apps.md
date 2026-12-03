@@ -573,7 +573,7 @@ const { handled } = await client.navigation.open(
 
 ### 实时房间
 
-无需自建 WebSocket 服务，即可在同一个已发布 App 的多名访客间同步临时状态：
+无需自建 WebSocket 服务，即可在同一个已发布 App 的多名访客间同步临时状态（完整房间生命周期、CLI/Node 席位与 RTC 助手配置见 [实时房间与音视频](/zh/docs/collaborate/rooms)）：
 
 ```ts
 const room = await client.app.realtime.createRoom({ seatPerUser: true });
@@ -681,7 +681,7 @@ if (state.orderId) await client.app.commerce.getOrder(state.orderId);
 - **`returnUrl` 要求：** 必须是 HTTPS 绝对 URL，可指向本 App 在 Cohub 上的公开页路径（路径须完全一致，查询参数与 hash 可自定义），或指向其托管独立域名、已生效自定义域名上的任意路径。不传则返回公开页。回跳会附带 `cohub_checkout` 并保留 hash；跨域返回时 `getCheckoutState().orderId` 可能为 `null`。
 - **商品价格不可变：** 调价须新建版本化 product key，重新绑定 benefit，并归档旧商品。
 - **Space 积分与 Cohub Balance：** Space 积分用于计量该 Space 下 App 的操作；Cohub Balance（`cohubBalanceUsd`，整数美元、不可变）是独立的平台全局商品组件。
-- **CLI 配置与示例：** 通过 `cohub -s <space> spaces commerce setup`、`benefits create`、`products create`、`bind` 完成配置。Action 结合积分扣费的完整闭环可参考 [示例 App 索引](https://github.com/netaart/cohub/blob/main/cohub-apps/README.md) 与 [whale-shrine](https://github.com/netaart/cohub/blob/main/cohub-apps/whale-shrine/README.md)。
+- **CLI 配置与示例：** 通过 `cohub -s <space> spaces commerce setup`、`benefits create`、`products create`、`bind` 完成配置（详见 [计费、Space 钱包与商业化](/zh/docs/account/billing-and-wallet)）。Action 结合积分扣费的完整闭环可参考 [示例 App 索引](https://github.com/netaart/cohub/blob/main/cohub-apps/README.md) 与 [whale-shrine](https://github.com/netaart/cohub/blob/main/cohub-apps/whale-shrine/README.md)。
 
 ## 边界与常见错误
 
@@ -699,6 +699,9 @@ if (state.orderId) await client.app.commerce.getOrder(state.orderId);
 ## 下一步
 
 - [Apps](/zh/docs/create/apps) —— 发布文件、Board、目录与端口，管理版本、推广链接与自定义域名
+- [实时房间与音视频](/zh/docs/collaborate/rooms) —— 房间生命周期、CLI/Node 席位、WebRTC 数据通道与音视频轨道
+- [计费、Space 钱包与商业化](/zh/docs/account/billing-and-wallet) —— Space 商业化商品、权益、积分与 Space 钱包充值
+- [模型与多模态生成](/zh/docs/create/media-and-models) —— 多模态生成模型、计费与 CLI 工作流
 - [SDK](/zh/docs/developers/sdk) —— `@neta-art/cohub` 完整客户端模块、传输配置与实时流
 - [CLI](/zh/docs/developers/cli) —— 发布、授权管理、房间与商业化配置命令参考
 - [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox) —— 工作区文件、命令执行与云端 Sandbox 生命周期

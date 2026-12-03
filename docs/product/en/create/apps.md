@@ -82,7 +82,7 @@ Use `--as window` (default) or `--as overlay` to pick the surface role. If the o
 
 ## Board Apps
 
-Publishing a `.board` file creates a Board App:
+Publishing a `.board` file creates a Board App (see [Boards](/docs/create/boards) for authoring items, animations, and scripts):
 
 - Visitors interact immediately: drag unlocked items to move them, drag empty canvas to pan, and scripts receive pointer input. Clicking `✏️` unfolds the full editing tools.
 - Visitor edits stay on the visitor's own device and are saved per App version. Publishing a new version starts visitors fresh; **Reset** restores the published Board.
@@ -153,7 +153,7 @@ A `published`, `public` HTML file, static directory, or port App can serve on yo
 ### Billing
 
 - Each domain binding costs **$5, charged once** when the domain first becomes **Live** (`active`).
-- Payment is deducted in full from the Space wallet if its balance covers $5; otherwise the full $5 is deducted from the user who added the domain (charges are never split).
+- Payment is deducted in full from the [Space wallet](/docs/account/billing-and-wallet) if its balance covers $5; otherwise the full $5 is deducted from the user who added the domain (charges are never split).
 - Balance is pre-checked when you add the domain and before certificate provisioning. If verification or certificate issuance never completes, nothing is charged.
 - Re-checking a `failed` domain or recovering DNS on the same binding does not charge again. Removing a domain does not refund the fee; re-adding a removed domain or moving it to another App creates a new binding and charges again.
 
@@ -211,6 +211,8 @@ cohub apps domains rm <app> app.example.com --yes
 ## Next steps
 
 - [App development](/docs/developers/apps) — SDK runtime APIs, permission scopes, realtime rooms, and commerce
+- [Boards](/docs/create/boards) — author `.board` canvases, animations, scripts, and exports
+- [Public files](/docs/create/public-files) — share direct CDN URLs for static assets without publishing an App
 - [Files & Sandbox](/docs/workspace/files-and-sandbox) — prepare workspace files and run Sandbox ports
 - [Saves](/docs/workspace/saves) — capture immutable workspace milestones before major releases
 - [CLI](/docs/developers/cli) — complete command reference

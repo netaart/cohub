@@ -45,7 +45,7 @@ ENV=dev cohub auth login
 ENV=dev cohub spaces ls
 ```
 
-自部署或经代理访问时指定 API 地址：
+[自部署](/zh/docs/developers/self-hosting)或经代理访问时指定 API 地址：
 
 ```bash
 cohub --base-url https://api.example.com spaces ls
@@ -270,7 +270,7 @@ cohub apps domains check <appId|url|username/space/app> app.example.com
 
 ## Boards
 
-Board 是一个 JSON 文档，包含 `board` 设置、`items` 映射和 `animations` 映射。所有命令都接受 Board ID 或 `.board` 路径。
+Board 是一个 JSON 文档，包含 `board` 设置、`items` 映射和 `animations` 映射（编辑、动画与脚本见 [画板](/zh/docs/create/boards)）。所有命令都接受 Board ID 或 `.board` 路径。
 
 ```bash
 cohub -s <spaceId> boards get boards/plan.board --json
@@ -289,7 +289,7 @@ cohub -s <spaceId> boards export demo.board --animation intro --at 0:6s -o intro
 
 ## 房间与 RTC
 
-房间是每个 App 的实时通道。用 App 给的邀请加入，或者为你管理的 App 创建一个。
+房间是每个 App 的实时通道（详见 [实时房间与音视频](/zh/docs/collaborate/rooms)）。用 App 给的邀请加入，或者为你管理的 App 创建一个。
 
 ```bash
 cohub rooms create --app <appId|url|username/space/app>
@@ -306,7 +306,7 @@ cohub rooms leave <room>
 
 ## 屏幕、桌面与 Runtime
 
-Space 所在机器共享的屏幕——Android 应用共享的手机、`cohub runtime up --display` 共享的电脑，或沙箱的虚拟屏幕：
+Space 所在机器共享的屏幕——Android 应用共享的手机、`cohub runtime up --display` 共享的电脑，或沙箱的虚拟屏幕（详见 [屏幕与显示](/zh/docs/workspace/displays)）：
 
 ```bash
 cohub spaces displays ls
@@ -330,7 +330,7 @@ cohub desktop open <app-or-file> --call selection.get
 
 命令只会到达发起当前工作的那个前端实例（由请求 provenance 决定），不提供 DOM 访问或脚本执行。
 
-`cohub runtime up` 把本地目录绑定到一个 Space，让它的文件和本地 Harness 由这台机器提供：
+`cohub runtime up` 把本地目录绑定到一个 Space，让它的文件和本地 Harness 由这台机器提供（详见 [本地 Runtime](/zh/docs/workspace/local-runtime)）：
 
 ```bash
 cd ./my-project
@@ -357,9 +357,9 @@ cohub me sessions --limit 20
 cohub me billing
 ```
 
-`search` 搜 Space、Chat（标题或聊天内容）和标签条目；`--types chat,space,label` 限定类型，`--space-id` 限定单个 Space。`tasks ls` 支持 `--cron-job`、`--space`、`--session`、`--type`、`--status`。`inbox` 存放留给稍后读的通知；`notifications prefs` 按通知类型（`mention`、`turn.finished`）设置渠道（`inbox`、`push`、`email`）。
+`search` 搜 Space、Chat（标题或聊天内容）和标签条目；`--types chat,space,label` 限定类型，`--space-id` 限定单个 Space。`tasks ls` 支持 `--cron-job`、`--space`、`--session`、`--type`、`--status`（详见 [任务与定时提示](/zh/docs/extend/tasks-and-schedules)）。`inbox` 存放留给稍后读的通知；`notifications prefs` 按通知类型（`mention`、`turn.finished`）设置渠道（`inbox`、`push`、`email`），详见 [收件箱与通知](/zh/docs/account/inbox-and-notifications)。
 
-`cohub me` 汇总跨 Space 的账号数据：`sessions`、`billing`、`billing-activity`、`activity --days 7`。`cohub profile get <username>`、`cohub profile update`、`cohub profile avatar <path>` 管理公开资料。`cohub referrals ls` 和 `cohub referrals rotate` 管理邀请链接。`cohub references query <turn:|session:|space:|checkpoint:...>` 查看 fork、提及、工具调用和文件访问关系。
+`cohub me` 汇总跨 Space 的账号数据：`sessions`、`billing`、`billing-activity`、`activity --days 7`。`cohub profile get <username>`、`cohub profile update`、`cohub profile avatar <path>` 管理公开资料。`cohub referrals ls` 和 `cohub referrals rotate` 管理邀请链接（详见 [个人资料、标签与推荐](/zh/docs/account/profile-labels-and-referrals)）。`cohub references query <turn:|session:|space:|checkpoint:...>` 查看 fork、提及、工具调用和文件访问关系。
 
 ## 公开文件、Skills 与反馈
 
@@ -373,7 +373,7 @@ cohub feedback "runtime up hangs after sign-in"
 cohub feedback "Board export is blurry" -f board.png -f export.log
 ```
 
-`public upload` 把文件放到 Space 的公开 CDN 路径，不必发布成 App；`public url` 打印直链。`skills ls` 和 `prompts ls` 列出斜杠命令可用的 skills 与 prompt 模板。`feedback` 会带上 CLI 版本、系统、环境、账号和 `COHUB_*` 上下文；`-f` 附件，`--runtime-logs` 加上最近的 Runtime 日志。
+`public upload` 把文件放到 Space 的公开 CDN 路径，不必发布成 App；`public url` 打印直链（详见 [公共文件](/zh/docs/create/public-files)）。`skills ls` 和 `prompts ls` 列出斜杠命令可用的 skills 与 prompt 模板（详见 [Mods、Skills 与提示模板](/zh/docs/extend/mods-skills-and-prompts)）。`feedback` 会带上 CLI 版本、系统、环境、账号和 `COHUB_*` 上下文；`-f` 附件，`--runtime-logs` 加上最近的 Runtime 日志。
 
 ## 输出约定
 

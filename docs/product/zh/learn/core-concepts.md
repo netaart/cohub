@@ -45,14 +45,14 @@ Sandbox 是云端 Space 背后的隔离执行环境，负责运行进程与服�
 本地 Runtime 通过 `cohub runtime up` 把本机目录连接到 Space，让 Agent 通过本地 Harness（`cohub`、`pi`、`codex`、`claude`、`workbuddy`、`cursor` 或 `antigravity`）直接操作本地文件。
 
 - **约束：** 一个 Space 同时只能保持一条本地 Runtime 连接；用户在对话中选择的是 Harness，而不是特定机器。
-- 相关用法见 [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox) 和 [CLI](/zh/docs/developers/cli)。
+- 安装、Harness 同步与排错见 [本地 Runtime](/zh/docs/workspace/local-runtime)，云端与本地差异见 [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox)。
 
 ## Board（画板）
 
 Board 是 `.board` 格式的 JSON 文档，包含三个顶层集合：`board`（画布设置）、`items`（frame、文本、图形、手绘路径、箭头、媒体与卡片）和 `animations`（按属性路径驱动的关键帧轨道）。
 
 - **约束：** 只有 `frame` 类型元素可以作为父容器容纳子元素；元素可挂载脚本实现本地交互，整个 `.board` 文件可直接发布为 Board App。
-- 发布方式与命令见 [Apps](/zh/docs/create/apps) 和 [CLI](/zh/docs/developers/cli)。
+- 编辑、动画、脚本与导出见 [画板](/zh/docs/create/boards)，发布 Board App 见 [Apps](/zh/docs/create/apps)。
 
 ## App
 
@@ -68,7 +68,7 @@ Channel 将外部消息平台接入 Space，使外部消息映射为 Chat，并�
 
 - **实际支持的平台：** **Discord**、**飞书 / Lark**、**微信**、**QQ**。
 - **约束：** 不支持 Telegram。渠道需先在账户设置 → **渠道**（`/settings/channels`）创建，再在 Space 设置 → **渠道** 绑定到目标 Space。
-- 设置位置见 [产品地图](/zh/docs/learn/product-map)。
+- 绑定流程与消息路由详见 [外部消息渠道](/zh/docs/collaborate/channels)。
 
 ## Label（标签）
 
@@ -76,37 +76,40 @@ Label 用于在 Space 中组织 Chats、Saves 与文件。
 
 - **系统标签** 由平台自动写入，用于归因来源（`session-source:*`，如 `web`、`desktop`、`mobile`、`cli`、`feishu`、`wechat`、`discord`、`qq`、`scheduled_task`、`space_hook`）和发起者（`session-initiator:*`，即 `human`、`agent` 或 `automation`）。
 - **用户标签** 用于自定义分组与侧栏筛选。
+- 个人标签与 Space 标签的管理见 [个人资料、标签与推荐](/zh/docs/account/profile-labels-and-referrals)。
 
 ## Mod
 
 Mod 将另一个 Space 以只读方式挂载到当前 Space 的 `/mods/<slug>`，用于共享 Skills、提示模板与工具，而无需手工复制文件。
 
 - **约束：** 添加、启用、停用、修改挂载 slug 或移除 Mod 后，需要重启 Sandbox 才会生效。
+- 挂载配置与规则叠加见 [Mods、Skills 与提示模板](/zh/docs/extend/mods-skills-and-prompts)。
 
 ## Skill
 
-Skill 是可在 Chat 输入框调用（例如 `/skill:<name>`）或由 Agent 加载的可复用能力包，来源包括当前 Space、用户配置、平台默认项或已挂载的 Mods。
+Skill 是可在 Chat 输入框调用（例如 `/skill:<name>`）或由 Agent 加载的可复用能力包，来源包括当前 Space、用户配置、平台默认项或已挂载的 Mods。发现规则与提示模板见 [Mods、Skills 与提示模板](/zh/docs/extend/mods-skills-and-prompts)。
 
 ## Task（任务）
 
-Task 是异步后台执行的运行记录，涵盖存档创建、媒体生成、Space Hook 执行和长耗时任务。在 CLI 与 API 中对应 **task run**（`cohub tasks`）。
+Task 是异步后台执行的运行记录，涵盖存档创建、媒体生成、Space Hook 执行和长耗时任务。在 CLI 与 API 中对应 **task run**（`cohub tasks`）。状态查询与失败排查见 [任务与定时提示](/zh/docs/extend/tasks-and-schedules)。
 
 ## Scheduled prompt（定时任务）
 
-Scheduled prompt 负责延迟或周期性发送提示：通过 `--delay-ms` 或 `--at <iso>` 执行一次性调度，或通过 5 字段 `--cron` 与 IANA `--timezone` 执行周期任务。在 CLI 与 API 中对应由 `cohub prompt` 创建的 **cron job**（`cohub cron-jobs`）。
+Scheduled prompt 负责延迟或周期性发送提示：通过 `--delay-ms` 或 `--at <iso>` 执行一次性调度，或通过 5 字段 `--cron` 与 IANA `--timezone` 执行周期任务。在 CLI 与 API 中对应由 `cohub prompt` 创建的 **cron job**（`cohub cron-jobs`）。调度参数与管理命令见 [任务与定时提示](/zh/docs/extend/tasks-and-schedules)。
 
 ## Space Hook
 
 Space Hook 是声明式异步自动化规则，配置文件放在 `.cohub/hooks/*.yml`、`.cohub/hooks/*.yaml` 或 `.cohub/hooks/*.json`（`schema: cohub.space-hook.v1`）。
 
 - **约束：** 每个文件定义一个 Hook（文件路径即其标识），监听指定 Space 事件（如 `space.fs.changed`、`checkpoint.created`、`session.turn.finalized`），且必须在 `run`、`prompt`、`uses` 三种动作中严格指定其一。
+- Schema、事件清单、动作语义与入站 Webhook 见 [Space Hooks 与 Webhooks](/zh/docs/extend/hooks-and-webhooks)。
 
 ## Space 钱包（Space Wallet）
 
 Space 钱包是按 Space 独立结算的用量余额，与 Space 商务（Commerce）相互独立。拥有 `space.view` 权限的登录用户可为其充值；当 Host 开启公开资助后，任意登录用户均可通过 `/spaces/:id/fund` 资助。
 
 - **约束：** 结算采用整笔扣费（余额足够则全额由 Space 钱包支付，否则全额由触发用户支付，不支持拆分支付）；不支持提现；向 Space 钱包充值不会授予额外的 Space 访问权限。
-- Space 设置顶栏中的入口位置见 [产品地图](/zh/docs/learn/product-map)。
+- 充值、结算规则与 Space 商业化见 [计费、Space 钱包与商业化](/zh/docs/account/billing-and-wallet)。
 
 ## 权限与角色
 
@@ -118,7 +121,7 @@ Space 成员分为三个角色，权限边界严格区分：
 | **builder** | 查看与编辑 Chat、发送完整权限提示、管理 Chat 级访问、编辑文件、创建 Save、执行命令、媒体生成、管理 App 与定时任务、分配标签、查看成员/渠道/Mods/Sandbox/Tasks | 不能修改 Space 资料、不能管理成员/邀请/访问策略、不能创建或删除 Space 标签，也不能管理渠道、Mods、Sandbox 或商务 |
 | **guest** | 只读权限：查看 Space、标签、Chats、Saves 与过滤后的文件（`file.view.filtered`） | 不能发送提示、编辑文件、创建 Save、执行命令、管理 App/定时任务，也不能查看 Tasks |
 
-在 Space 设置 → **访问权限** 中，还可分别配置已登录用户的默认角色（无权限、`guest` 或 `builder`）以及匿名访客的默认角色（仅无权限或 `guest`）。App 访问运行时 API 时需声明自身权限范围，并在运行时请求访问者授权。
+在 Space 设置 → **访问权限** 中，还可分别配置已登录用户的默认角色（无权限、`guest` 或 `builder`）以及匿名访客的默认角色（仅无权限或 `guest`）。App 访问运行时 API 时需声明自身权限范围，并在运行时请求访问者授权。完整角色矩阵、邀请链接与单对话访问覆盖见 [成员、邀请与权限](/zh/docs/collaborate/members-and-access)。
 
 ## 边界与常见误区
 
