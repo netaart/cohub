@@ -137,6 +137,12 @@ const NAV_ITEMS: DocsNavItem[] = [
 		file: "account/byok.md",
 	},
 	{
+		slug: "account/billing-and-wallet",
+		title: "Billing, Wallet & Commerce",
+		section: "account",
+		file: "account/billing-and-wallet.md",
+	},
+	{
 		slug: "developers/apps",
 		title: "App development",
 		section: "developers",
@@ -201,6 +207,7 @@ const NAV_TITLES: Record<DocsLocale, Record<string, string>> = {
 		"extend/tasks-and-schedules": "任务与定时提示",
 		"extend/hooks-and-webhooks": "Space Hooks 与 Webhooks",
 		"account/byok": "BYOK",
+		"account/billing-and-wallet": "计费、Space 钱包与商业化",
 		"developers/apps": "App 开发",
 		"developers/cli": "CLI",
 		"developers/sdk": "SDK",
