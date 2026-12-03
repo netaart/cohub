@@ -172,6 +172,12 @@ const NAV_ITEMS: DocsNavItem[] = [
 		section: "developers",
 		file: "developers/sdk.md",
 	},
+	{
+		slug: "developers/self-hosting",
+		title: "Self-hosting",
+		section: "developers",
+		file: "developers/self-hosting.md",
+	},
 ];
 
 const SECTION_TITLES: Record<DocsLocale, Record<DocsSectionId, string>> = {
@@ -225,6 +231,7 @@ const NAV_TITLES: Record<DocsLocale, Record<string, string>> = {
 		"developers/apps": "App 开发",
 		"developers/cli": "CLI",
 		"developers/sdk": "SDK",
+		"developers/self-hosting": "自部署",
 	},
 };
 
