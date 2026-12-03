@@ -11,6 +11,9 @@ describe("port App proxy in workerd", () => {
 
 	before(async () => {
 		worker = await unstable_startWorker({
+			config: fileURLToPath(
+				new URL("./fixtures/port-app-proxy.wrangler.toml", import.meta.url),
+			),
 			entrypoint: fileURLToPath(
 				new URL("./fixtures/port-app-proxy-worker.ts", import.meta.url),
 			),
