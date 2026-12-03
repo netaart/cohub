@@ -1,4 +1,14 @@
-// Product docs lint gate (--strict makes length/CLI checks errors; --lengths prints seoDescription lengths).
+// Manual local CLI check for product docs.
+//
+// Division of labor:
+// - CLI-independent checks (bilingual file-tree parity, manifest sync, required
+//   frontmatter, seoDescription lengths, internal links & #anchors, neta.art ban)
+//   live in apps/web/src/tests/docs-integrity.test.ts and run in CI via
+//   `pnpm --filter web test`.
+// - This script is the local CLI gate (requires `cohub` CLI on PATH; exits 2 if
+//   missing): validates every `cohub ...` subcommand in fenced shell blocks
+//   against `cohub --help` and rejects hidden commands.
+//   Flags: --strict promotes warnings to errors; --lengths prints seoDescription lengths.
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
@@ -25,21 +35,20 @@ function walkMd(dir, base = dir) {
   return out.sort();
 }
 
-function parseFrontmatter(src) {
-  const fm = { title: "", description: "", seoDescription: "" };
+function parseSeoDescription(src) {
   const m = src.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
-  if (!m) return fm;
+  if (!m) return "";
   for (const line of m[1].split(/\r?\n/)) {
     const i = line.indexOf(":");
     if (i <= 0) continue;
-    const key = line.slice(0, i).trim();
+    if (line.slice(0, i).trim() !== "seoDescription") continue;
     let val = line.slice(i + 1).trim();
     if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
       val = val.slice(1, -1).trim();
     }
-    if (key in fm) fm[key] = val;
+    return val;
   }
-  return fm;
+  return "";
 }
 
 function loadCliCommands() {
@@ -85,43 +94,23 @@ const cliCommands = loadCliCommands();
 const errors = [];
 const warnings = [];
 const add = (warnOnly, msg) => (warnOnly && !strict ? warnings : errors).push(msg);
-const toSlug = (rel) => (rel === "index.md" ? "" : rel.replace(/\.md$/, ""));
-
 const trees = { en: walkMd(join(docsRoot, "en")), zh: walkMd(join(docsRoot, "zh")) };
-const slugSets = { en: new Set(trees.en.map(toSlug)), zh: new Set(trees.zh.map(toSlug)) };
-
-for (const s of slugSets.en) if (!slugSets.zh.has(s)) errors.push(`[parity] en slug missing in zh: ${s || "(index)"}`);
-for (const s of slugSets.zh) if (!slugSets.en.has(s)) errors.push(`[parity] zh slug missing in en: ${s || "(index)"}`);
-
-for (const rel of walkMd(docsRoot)) {
-  if (readFileSync(join(docsRoot, rel), "utf8").includes("neta.art")) {
-    errors.push(`[brand] ${rel}: contains "neta.art"`);
-  }
-}
 
 for (const loc of ["en", "zh"]) {
-  const [minLen, maxLen] = loc === "en" ? [150, 160] : [110, 150];
   for (const rel of trees[loc]) {
     const label = `${loc}/${rel}`;
     const src = readFileSync(join(docsRoot, loc, rel), "utf8");
-    const fm = parseFrontmatter(src);
-    for (const k of ["title", "description", "seoDescription"]) {
-      if (!fm[k]) errors.push(`[frontmatter] ${label}: missing ${k}`);
-    }
-    const seoLen = [...fm.seoDescription].length;
-    if (showLengths) console.log(`${label}: ${seoLen}`);
-    if (fm.seoDescription && (seoLen < minLen || seoLen > maxLen)) {
-      add(true, `[seo-len] ${label}: seoDescription length ${seoLen} outside ${minLen}-${maxLen}`);
+    if (showLengths) {
+      const seoLen = [...parseSeoDescription(src)].length;
+      console.log(`${label}: ${seoLen}`);
     }
 
     let inFence = false;
     let fenceLang = "";
-    const plainLines = [];
     src.split(/\r?\n/).forEach((line, idx) => {
       const fence = line.trim().match(/^```(\S*)/);
       if (fence) { inFence = !inFence; fenceLang = inFence ? fence[1].toLowerCase() : ""; return; }
-      if (!inFence) { plainLines.push(line); return; }
-      if (!SHELL_LANGS.has(fenceLang)) return;
+      if (!inFence || !SHELL_LANGS.has(fenceLang)) return;
       const toks = extractCliTokens(line);
       if (!toks?.length) return;
       if (!cliCommands.has(toks[0])) {
@@ -131,14 +120,6 @@ for (const loc of ["en", "zh"]) {
       const hidden = HIDDEN.find((h) => h.every((t, i) => toks[i] === t));
       if (hidden) add(true, `[cli] ${label}:${idx + 1}: hidden command "${hidden.join(" ")}"`);
     });
-
-    for (const m of plainLines.join("\n").matchAll(/\]\((\/(?:zh\/)?docs(?:\/[^)#?\s]*)?)(?:[?#][^)\s]*)?\)/g)) {
-      const href = m[1].replace(/\/+$/, "");
-      const targetLoc = href.startsWith("/zh/docs") ? "zh" : "en";
-      const prefix = targetLoc === "zh" ? "/zh/docs" : "/docs";
-      const slug = href === prefix ? "" : href.slice(prefix.length + 1);
-      if (!slugSets[targetLoc].has(slug)) errors.push(`[link] ${label}: broken internal link ${m[1]}`);
-    }
   }
 }
 
