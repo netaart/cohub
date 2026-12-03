@@ -1,13 +1,8 @@
-import {
-  INWORLD_VOICE_MODEL,
-  type DeletedVoice,
-  type DesignedVoice,
-  type DesignVoiceRequest,
-  type PublishedVoice,
-} from "@cohub/protocol/generation";
+import type { DeletedVoice, DesignedVoice, DesignVoiceRequest, PublishedVoice } from "@cohub/protocol/generation";
 import * as z from "zod";
-import { createVoiceReceipts, voiceIdSchema } from "./voice-receipts.js";
 
+const voiceModel = "inworld-tts-2-flash";
+const voiceIdSchema = z.string().regex(/^[a-zA-Z0-9_-]{1,255}$/);
 const voiceSchema = z.object({
   object: z.literal("audio.voice"),
   provider: z.literal("inworld"),
@@ -23,10 +18,8 @@ const deletedSchema = z.object({
 });
 const relayErrorSchema = z.object({ error: z.object({ code: z.string() }) });
 
-type ReceiptScope = { spaceId: string; actorId: string };
-
 export class VoiceManagementError extends Error {
-  constructor(readonly status: 400 | 403 | 404 | 409 | 429 | 502 | 503, readonly code: string, message: string) {
+  constructor(readonly status: 400 | 404 | 409 | 429 | 502 | 503, readonly code: string, message: string) {
     super(message);
   }
 }
@@ -36,14 +29,12 @@ const invalidResponse = () => new VoiceManagementError(502, "voice_relay_invalid
 export function createInworldVoiceService(env: NodeJS.ProcessEnv) {
   const baseUrl = env.INWORLD_VOICE_RELAY_BASE_URL?.trim();
   const token = env.INWORLD_VOICE_RELAY_TOKEN?.trim();
-  const receiptKey = env.INWORLD_VOICE_RECEIPT_KEY?.trim();
-  if (!baseUrl || !token || !receiptKey || receiptKey.length < 32) return null;
+  if (!baseUrl || !token) return null;
   const base = URL.parse(baseUrl);
   if (base?.protocol !== "https:" || base.username || base.password || base.href !== `${base.origin}/`) return null;
 
   const voicesUrl = new URL("/v1/audio/voices", base);
-  const receipts = createVoiceReceipts(receiptKey, voicesUrl.href);
-  const designEnabled = env.INWORLD_VOICE_ALLOW_UNBILLED_DESIGN === "true";
+  const designEnabled = env.ENV === "dev" && env.INWORLD_VOICE_ALLOW_UNBILLED_DESIGN === "true";
 
   async function request(method: "POST" | "DELETE", url: URL, body?: object): Promise<unknown> {
     const response = await fetch(url, {
@@ -79,19 +70,20 @@ export function createInworldVoiceService(env: NodeJS.ProcessEnv) {
     throw new VoiceManagementError(502, "voice_relay_error", "The voice relay rejected the request or is unavailable.");
   }
 
-  function mutationTarget(scope: ReceiptScope, receipt: string, operation: "publish" | "delete") {
-    const id = receipts.verify(scope, receipt);
-    if (!id) throw new VoiceManagementError(403, "invalid_voice_receipt", "A valid voice receipt for this account and Space is required.");
-    const url = new URL(`${voicesUrl.href}/${encodeURIComponent(id)}${operation === "publish" ? "/publish" : ""}`);
-    url.searchParams.set("model", INWORLD_VOICE_MODEL);
-    return { id, url };
+  function mutationUrl(voiceId: string, operation: "publish" | "delete") {
+    if (!voiceIdSchema.safeParse(voiceId).success) {
+      throw new VoiceManagementError(400, "invalid_voice_id", "Expected one voice ID, not a URL or path.");
+    }
+    const url = new URL(`${voicesUrl.href}/${voiceId}${operation === "publish" ? "/publish" : ""}`);
+    url.searchParams.set("model", voiceModel);
+    return url;
   }
 
   return {
-    async design(scope: ReceiptScope, input: Omit<DesignVoiceRequest, "spaceId">): Promise<DesignedVoice> {
+    async design(input: DesignVoiceRequest): Promise<DesignedVoice> {
       if (!designEnabled) throw new VoiceManagementError(503, "voice_design_disabled", "Voice design is disabled.");
       const data = await request("POST", voicesUrl, {
-        model: INWORLD_VOICE_MODEL,
+        model: voiceModel,
         type: "design",
         prompt: input.prompt,
         preview_text: input.previewText,
@@ -100,20 +92,18 @@ export function createInworldVoiceService(env: NodeJS.ProcessEnv) {
       });
       const parsed = draftListSchema.safeParse(data);
       if (!parsed.success || parsed.data.data[0].status !== "draft") throw invalidResponse();
-      const voiceId = parsed.data.data[0].id;
-      return { model: INWORLD_VOICE_MODEL, voiceId, ...receipts.issue(scope, voiceId) };
+      return { model: voiceModel, voiceId: parsed.data.data[0].id };
     },
-    async publish(scope: ReceiptScope, receipt: string): Promise<PublishedVoice> {
-      const { id, url } = mutationTarget(scope, receipt, "publish");
-      const parsed = voiceSchema.safeParse(await request("POST", url, {}));
-      if (!parsed.success || parsed.data.id !== id || parsed.data.status !== "active") throw invalidResponse();
-      return { voiceId: id };
+    async publish(voiceId: string): Promise<PublishedVoice> {
+      const parsed = voiceSchema.safeParse(await request("POST", mutationUrl(voiceId, "publish"), {}));
+      if (!parsed.success || parsed.data.id !== voiceId || parsed.data.status !== "active") throw invalidResponse();
+      return { voiceId };
     },
-    async delete(scope: ReceiptScope, receipt: string): Promise<DeletedVoice> {
-      const { id, url } = mutationTarget(scope, receipt, "delete");
+    async delete(voiceId: string): Promise<DeletedVoice> {
+      const url = mutationUrl(voiceId, "delete");
       try {
         const parsed = deletedSchema.safeParse(await request("DELETE", url));
-        if (!parsed.success || parsed.data.id !== id) throw invalidResponse();
+        if (!parsed.success || parsed.data.id !== voiceId) throw invalidResponse();
         return { deleted: true, alreadyAbsent: false };
       } catch (error) {
         if (error instanceof VoiceManagementError && error.code === "voice_not_found") {

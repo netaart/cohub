@@ -281,33 +281,38 @@ Platform `.cohub/generations` YAML is what the API/worker validate against (`inc
 
 ## Inworld voice management
 
-In a full-access Chat, `cohub voices` designs one original Inworld draft and
-saves a receipt file. Publish before using the voice ID with the existing speech
-model; use the same receipt file to delete a draft or a published voice.
+In a full-access Chat, `cohub voices design` creates one original Inworld draft
+and returns its `voiceId` and synthesis `model`. Publish the draft before using
+its ID with `cohub generate`.
 
 ```bash
-umask 077
-cohub voices design --language en-US \
+DRAFT=$(cohub voices design --language en-US \
   --prompt "An original warm alto narrator with crisp diction and an unhurried pace." \
   --preview-text "The morning train crossed the valley just as the sky turned gold." \
-  --out voice.json
-cohub voices publish --receipt voice.json
-cohub generate "This is a test of the new voice." -m inworld-tts-2-flash \
-  --param "voice=$(jq -er .voiceId voice.json)" --output speech.mp3
-cohub voices delete --receipt voice.json
+  --json)
+VOICE_ID=$(jq -er .voiceId <<< "$DRAFT")
+MODEL=$(jq -er .model <<< "$DRAFT")
+cohub voices publish "$VOICE_ID"
+cohub generate "This is a test of the new voice." -m "$MODEL" \
+  --param "voice=$VOICE_ID" --output speech.mp3
+cohub voices delete "$VOICE_ID"
 ```
 
-The receipt is signed for the caller, Space, model and relay; it expires after
-seven days. Keep it private and delete unused voices before it expires. Both
-publish and delete require a receipt, not a bare voice ID. Delete can be repeated
-with a valid receipt: “already absent” means the relay confirmed voice not found.
-Cohub doesn't store a voice registry or ownership records and cannot recover a
-lost or expired receipt. There is no list, clone, or arbitrary-ID management.
+**Shared workspace:** The management routes require a Cohub account or a
+full-access Chat execution credential. They do not check voice ownership or
+Space membership. Publish and delete accept a single plain ID in the configured
+upstream workspace, including voices created before this feature or by someone
+else; the upstream decides which IDs exist and can be changed. Only delete an ID
+you intend to remove for everyone who uses that voice. Delete can be repeated:
+“already absent” means the relay confirmed voice not found. There is no list,
+clone, or bulk action.
 
-The SDK methods are `client.generations.designVoice`, `publishVoice`, and
-`deleteVoice` (on `POST /api/generations/voices/{design,publish,delete}`). They
-require an account or an execution credential for a full-access turn in the
-requested Space, plus `generation.create` and `session.prompt.fullaccess`.
+The SDK methods are `client.generations.designVoice(request)`,
+`publishVoice(voiceId)`, and `deleteVoice(voiceId)` (on
+`POST /api/generations/voices/{design,publish,delete}`). The CLI's design command
+checks the Chat's existing generation model policy against the one model this
+feature uses (`inworld-tts-2-flash`). The API chooses the model; callers do not
+supply one for management.
 
 ### API service configuration
 
@@ -317,8 +322,7 @@ Voice management is off by default. Configure only the trusted API service:
 | --- | --- |
 | `INWORLD_VOICE_RELAY_BASE_URL` | Explicit HTTPS origin of a New API relay that serves `/v1/audio/voices`; no generation-gateway fallback. |
 | `INWORLD_VOICE_RELAY_TOKEN` | Relay credential allowed to manage `inworld-tts-2-flash`. Never pass it to a Chat. |
-| `INWORLD_VOICE_RECEIPT_KEY` | Dedicated random signing secret (at least 32 characters), shared across the API replicas of this deployment only. Changing it or the relay origin invalidates old receipts. |
-| `INWORLD_VOICE_ALLOW_UNBILLED_DESIGN` | Leave unset to disable design. Set `true` only where creating voices without a Cohub user charge is explicitly intended. Publish and delete remain available with relay config and a valid receipt. |
+| `INWORLD_VOICE_ALLOW_UNBILLED_DESIGN` | Design stays disabled unless the API has `ENV=dev` and this setting is `true`. Publish and delete only require the relay configuration and normal route authentication. |
 
 For a real DEV smoke, confirm the effective API voice relay and **worker**
 `GENERATION_BASE_URL`/`GENERATION_API_KEY` both route to New API DEV and the same
@@ -326,10 +330,11 @@ Inworld account for `inworld-tts-2-flash` before any write. The normal worker
 fallback (`router.neta.art`) does not isolate that test. Use a scoped branch
 preview if necessary, with the Inworld model declaration installed and the
 branch-built CLI in a fresh full-access Chat. Use only Cohub execution auth in
-Chat; keep receipt/ID/audio URL and upstream logs private. Decode the saved MP3,
-delete the fixture, and verify the second delete reports “already absent.” If a
-design times out after submission, don't blindly retry: the relay operator may
-need to inspect DEV to check for and remove an orphan draft.
+Chat; keep voice IDs, audio URLs, and upstream logs private. Decode the saved
+MP3, delete only the fixture by its ID, and verify the second delete reports
+“already absent.” If design times out after submission, don't blindly retry:
+the relay operator may need to inspect DEV to check for and remove an orphan
+draft.
 
 ### Billing boundary
 

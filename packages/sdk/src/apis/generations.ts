@@ -5,7 +5,6 @@ import type {
   DesignedVoice,
   DesignVoiceRequest,
   GenerationTaskResult,
-  ManageVoiceRequest,
   PublishedVoice,
 } from "@cohub/protocol/generation";
 import type { HttpTransport } from "../transport.js";
@@ -96,15 +95,15 @@ export class GenerationsApi {
     return this.voiceRequest<DesignedVoice>("design", request);
   }
 
-  publishVoice(request: ManageVoiceRequest): Promise<PublishedVoice> {
-    return this.voiceRequest<PublishedVoice>("publish", request);
+  publishVoice(voiceId: string): Promise<PublishedVoice> {
+    return this.voiceRequest<PublishedVoice>("publish", { voiceId });
   }
 
-  deleteVoice(request: ManageVoiceRequest): Promise<DeletedVoice> {
-    return this.voiceRequest<DeletedVoice>("delete", request);
+  deleteVoice(voiceId: string): Promise<DeletedVoice> {
+    return this.voiceRequest<DeletedVoice>("delete", { voiceId });
   }
 
-  private voiceRequest<T>(operation: "design" | "publish" | "delete", request: DesignVoiceRequest | ManageVoiceRequest): Promise<T> {
+  private voiceRequest<T>(operation: "design" | "publish" | "delete", request: DesignVoiceRequest | { voiceId: string }): Promise<T> {
     return this.transport.request<T>(`/api/generations/voices/${operation}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },

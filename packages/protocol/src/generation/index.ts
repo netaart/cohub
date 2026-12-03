@@ -25,23 +25,14 @@ export const TURN_SPEECH_TASK_TYPE = "generation.speech" as const;
 export const isGenerationTaskType = (taskType: string) =>
   taskType === GENERATION_TASK_TYPE || taskType === TURN_SPEECH_TASK_TYPE;
 
-export const INWORLD_VOICE_MODEL = "inworld-tts-2-flash" as const;
-
 export type DesignVoiceRequest = {
-  spaceId: string;
   prompt: string;
   previewText: string;
   language?: string;
 };
 
-export type ManageVoiceRequest = { spaceId: string; receipt: string };
-export type DesignedVoice = {
-  model: typeof INWORLD_VOICE_MODEL;
-  voiceId: string;
-  receipt: string;
-  expiresAt: string;
-};
 export type PublishedVoice = { voiceId: string };
+export type DesignedVoice = PublishedVoice & { model: string };
 export type DeletedVoice = { deleted: true; alreadyAbsent: boolean };
 
 export type CreateGenerationTaskRequest = {
