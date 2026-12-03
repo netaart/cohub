@@ -19,7 +19,7 @@ seoDescription: 自部署 Cohub 完整指南：涵盖服务架构、本地开发
 | **Worker**（`apps/worker`） | BullMQ 后台任务（通知投递、存档回填、工作区容量扫描、RTC 清理） |
 | **Agent**（`apps/agent`） | Agent 控制服务 |
 | **Sandbox**（`apps/sandbox`） | 运行在 Kubernetes 上的单 Space 沙箱运行时 |
-| **Gateway**（`apps/gateway`） | 实时 WebSocket 服务与外部消息渠道桥接（Discord、Telegram、飞书、微信等） |
+| **Gateway**（`apps/gateway`） | 实时 WebSocket 服务与外部消息渠道桥接（Discord、飞书/Lark、微信、QQ） |
 
 底层依赖：
 

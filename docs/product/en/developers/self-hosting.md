@@ -19,7 +19,7 @@ A full production deployment consists of six application services and five backi
 | **Worker** (`apps/worker`) | BullMQ background workers (notifications, checkpoint backfill, workspace usage scans, RTC sweeps) |
 | **Agent** (`apps/agent`) | Agent control service |
 | **Sandbox** (`apps/sandbox`) | Per-Space runtime running on Kubernetes |
-| **Gateway** (`apps/gateway`) | Realtime WebSocket server and external channel bridges (Discord, Telegram, Feishu, WeChat) |
+| **Gateway** (`apps/gateway`) | Realtime WebSocket server and external channel bridges (Discord, Feishu/Lark, WeChat, QQ) |
 
 Backing infrastructure:
 
