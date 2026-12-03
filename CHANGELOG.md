@@ -4,6 +4,18 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.119 — 2026-12-03
+
+- **BYOK model providers**: Connect your own ChatGPT (Codex) subscription and use its models under `<owner>/<name>` in any Space or surface, share a provider with teammates by username, track each user's 30-day requests and tokens, and pause cleanly with a reset countdown when the subscription hits its usage limit.
+- **End-to-end BYOK surfaces**: Ships together as a new `/api/me/byok` API, `client.byok` in the SDK, a `cohub byok` CLI (`login`, `show`, `share`, `unshare`, `leave`, `rm`), Settings → BYOK in the web app, a bilingual product guide, and realtime `byok.providers.changed` events that update open provider lists and model catalogs without a reload.
+- **Sealed credential vault with single-flight refresh**: OAuth credentials are sealed with AES-256-GCM under an HKDF-derived key and bound to the owner and provider name, so a copied ciphertext cannot open in another row; rotating refresh tokens are claimed in the database before use, so concurrent requests across API replicas, agent and worker send each token at most once, and rejected or unknown refresh outcomes mark the provider `needs_reauth` instead of risking token reuse. An hourly worker job keeps tokens alive with a 96-hour lead, and pending sign-ins, cooldowns and revocations propagate to every surface.
+- **pi-ai 1.7.0**: Upgraded the shared model runtime and agent core, adding the gpt-6.2 Codex models and per-model thinking-off support, with openai-responses replays now sending `status: "completed"` on function calls.
+
+### Bug Fixes
+
+- The model availability hover card rendered inside the composer's backdrop-blurred surface and stacked below portaled dialogs; it now portals to `document.body` so it positions correctly.
+- `apps` is now a reserved platform path segment, so `/apps/*` URLs are no longer misparsed as Space addresses.
+
 ## v2.118 — 2026-12-01
 
 - **Compaction placement in session history**: compaction entries are now stored immediately before the first retained message and owned by the Turn they follow — the end of the previous Turn for a cut between Turns, the cut point for a split Turn — instead of being appended to the triggering Turn, keeping stored history and restored model context in true execution order.
