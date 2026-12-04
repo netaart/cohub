@@ -293,8 +293,8 @@ cohub -s <spaceId> spaces sessions turns speak <sessionId> <turnId>
 ```
 
 Fork a Chat from any settled turn, whichever runtime ran it. The new Chat keeps
-the history up to that turn. The web composer continues it on the same harness;
-from the CLI, pass that harness to `prompt --session <id> --harness <harness>`:
+the history up to that turn, and `prompt --session <id>` continues it on the same
+harness and model, as the web composer does:
 
 ```bash
 cohub -s <spaceId> spaces sessions turns fork <sessionId> <turnId> [--title <title>]

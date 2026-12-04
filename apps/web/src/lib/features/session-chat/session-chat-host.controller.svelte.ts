@@ -15,6 +15,7 @@ import type { ContentBlock } from "@cohub/protocol/core";
 import type { SpaceFsChangedPayload } from "@cohub/protocol/fs";
 import type { GenerationContentBlock } from "@cohub/protocol/generation";
 import {
+	continuesSessionRequest,
 	isAgentTurn,
 	readSessionTurnOrigin,
 	type SessionTurnIndexItem,
@@ -417,7 +418,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		mergeComposerTurnSources(
 			activeSessionState?.turns ?? [],
 			activeTurnIndex,
-		).filter(isAgentTurn),
+		).filter(continuesSessionRequest),
 	);
 	const runtimeCatalog = $derived(cachedRuntimeStatus(spaceId));
 	// Never falls back to Cohub on its own, so a draft cannot silently move to the cloud.

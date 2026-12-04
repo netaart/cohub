@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
-import { readSessionModel, recordTokenUsage, tokenUsageIncrements } from "@cohub/core/sessions";
+import { recordTokenUsage, tokenUsageIncrements } from "@cohub/core/sessions";
 import * as schema from "@cohub/db";
 import { asc, eq, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
@@ -71,20 +71,4 @@ test("usage keeps platform and user credentials apart and masks user labels for 
     { harness: "cohub", credential: "user", provider: "an***ic", host: "ga***om", totalTokens: 7, sessions: 1 },
     { harness: "cohub", credential: "user", provider: "an***ic", host: "ot***om", totalTokens: 3, sessions: 1 },
   ]);
-});
-
-test("the Session's current model follows used and running models only", async () => {
-  await client.exec(`INSERT INTO v2.session_turns (session_id, space_id, sequence, intent, provider, model, meta, user_content) VALUES
-    ('${sessions[1]}', '${space}', 1, 'followup', 'mine', 'own', '{}', '[]'),
-    ('${sessions[1]}', '${space}', 2, 'compact', 'cohub', 'summarizer', '{}', '[]'),
-    ('${sessions[1]}', '${space}', 3, 'followup', 'gw.example.com', 'opus', '{"harness": "claude"}', '[]'),
-    ('${sessions[1]}', '${space}', 4, 'followup', null, null, '{"model": null}', '[]')`);
-  await client.exec(`INSERT INTO v2.session_turns (session_id, space_id, sequence, intent, status, meta, user_content) VALUES
-    ('${sessions[1]}', '${space}', 5, 'followup', 'cancelled', '{"provider": "cohub", "model": "never-ran"}', '[]'),
-    ('${sessions[1]}', '${space}', 6, 'followup', 'queued', '{"provider": "cohub", "model": "may-merge"}', '[]')`);
-  assert.deepEqual(await readSessionModel(db, sessions[1]), { provider: "mine", model: "own" });
-  await client.exec(`INSERT INTO v2.session_turns (session_id, space_id, sequence, intent, status, meta, user_content) VALUES
-    ('${sessions[1]}', '${space}', 7, 'followup', 'running', '{"provider": "cohub", "model": "chat"}', '[]')`);
-  assert.deepEqual(await readSessionModel(db, sessions[1]), { provider: "cohub", model: "chat" });
-  assert.equal(await readSessionModel(db, sessions[0]), null);
 });

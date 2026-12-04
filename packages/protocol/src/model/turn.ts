@@ -22,6 +22,9 @@ export type SessionTurnExecutionKind = "agent" | "direct_generation" | "note";
 export const isAgentTurn = (turn: { executionKind?: SessionTurnExecutionKind }) =>
   (turn.executionKind ?? "agent") === "agent";
 
+export const continuesSessionRequest = (turn: { executionKind?: SessionTurnExecutionKind; status?: SessionTurnStatus; intent?: SessionTurnIntent }) =>
+  isAgentTurn(turn) && turn.status !== "cancelled" && turn.intent !== "compact";
+
 /** Turn states that end a Turn; a native Turn in one of them is settled on both sides. */
 export const SETTLED_TURN_STATUSES = ["completed", "failed", "interrupted", "cancelled", "merged"] as const;
 

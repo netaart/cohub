@@ -1,6 +1,6 @@
 import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, relative, resolve, sep } from "node:path";
-import { APPROVAL_MODES, harnessSchema, NATIVE_STOP_CONFIRMATION_REQUIRED, isApprovalMode, isModelThinkingLevel, MODEL_THINKING_LEVELS, readSentTurns, readSessionTurnOrigin, readTurnSpeech, resolveCohubEnvironment, type HarnessKind } from "@neta-art/cohub";
+import { APPROVAL_MODES, harnessLabel, harnessSchema, NATIVE_STOP_CONFIRMATION_REQUIRED, isApprovalMode, isModelThinkingLevel, MODEL_THINKING_LEVELS, readSentTurns, readSessionTurnOrigin, readTurnSpeech, resolveCohubEnvironment, resolveHarness, type HarnessKind } from "@neta-art/cohub";
 import type {
   CohubHttpClient,
   ContentBlock,
@@ -9,6 +9,7 @@ import type {
   LabelResourceType,
   SpaceListPage,
   SpaceOverview,
+  SessionTurnRecord,
   SessionTurnResponse,
   SpaceRecord,
 } from "@neta-art/cohub";
@@ -433,7 +434,7 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
   const timeoutMs = parseWaitFlags(opts);
   if (opts.note) {
     const agentOnly = Object.entries({
-      "--delay-ms": opts.delayMs, "--at": opts.at, "--cron": opts.cron, "--model": opts.model, "--provider": opts.provider,
+      "--delay-ms": opts.delayMs, "--at": opts.at, "--cron": opts.cron, "--harness": opts.harness, "--model": opts.model, "--provider": opts.provider,
       "--thinking-level": opts.thinkingLevel, "--context-window": opts.contextWindow, "--compact-first": opts.compactFirst, "--approval-mode": opts.approvalMode, "--service-tier": opts.serviceTier,
       "--read-only": opts.readOnly, "--steer": opts.steer, "--env": opts.env?.length,
     }).flatMap(([flag, value]) => value ? [flag] : []);
@@ -535,14 +536,28 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
     }
     if (jsonRequested(opts)) return outJson(result);
     if (result.mode === "immediate") {
-      const label = opts.note ? "Note recorded" : opts.reply ? "Prompt sent; the reply will come back to this Chat" : "Prompt sent";
+      const label = opts.note ? "Note recorded" : opts.reply ? "Prompt sent; the reply will come back to this Chat" : `Prompt sent to ${turnRuntimeLabel(result.turn)}`;
       return ok(`${label} — sessionId: ${result.session.id}, turnId: ${result.turn.id}`);
     }
     if (result.mode === "repeat") return ok(`Prompt scheduled — cronJobId: ${result.cronJobId}, nextRunAt: ${result.nextRunAt}`);
     return ok(`Prompt scheduled — taskRunId: ${result.taskRunId}, scheduledAt: ${result.scheduledAt}`);
   } catch (e: unknown) {
-    handleHttp(e);
+    handleHttp(e, continuationHint(e, opts));
   }
+}
+
+function turnRuntimeLabel(turn: SessionTurnRecord): string {
+  const model = typeof turn.meta?.model === "string" ? turn.meta.model : turn.model;
+  const harness = harnessLabel(resolveHarness(turn.meta));
+  return model ? `${harness} · ${model}` : harness;
+}
+
+function continuationHint(e: unknown, opts: PromptOptions): string | undefined {
+  if (opts.harness || !opts.session) return undefined;
+  const code = (e as { code?: unknown }).code;
+  if (code === "harness_unavailable") return "Start Cohub Local with `cohub runtime up`, or add --harness cohub to continue in the cloud";
+  if (code === "model_unavailable" && opts.model) return "This chat continues on its last harness; add --harness to choose another";
+  return undefined;
 }
 
 
@@ -623,15 +638,13 @@ async function runCompletionCommand(command: Command, words: string[], opts: Com
   }
 }
 
-export function registerPrompt(program: Command): void {
-  program
-    .command("prompt [content...]")
-    .description("Send or schedule a prompt in a space")
+function withPromptOptions(command: Command): Command {
+  return command
     .option("--session <id>", "Target session ID")
     .option("--title <title>", "Title for a newly created session or schedule")
-    .option("-m, --model <model>", "Model name")
+    .option("-m, --model <model>", "Model name; omit to continue the session's")
     .option("-p, --provider <provider>", "Provider name")
-    .option("--harness <harness>", `Harness: ${harnessSchema.options.join(", ")}`, "cohub")
+    .option("--harness <harness>", `Harness: ${harnessSchema.options.join(", ")}; omit to continue the session's, or cohub`)
     .option("--thinking-level <level>", `Thinking level: ${MODEL_THINKING_LEVELS.join("|")}`)
     .option("--context-window <tokens>", "Context window for this session from this prompt on; capped at the platform value")
     .option("--compact-first", "Compact the session context before this prompt runs")
@@ -652,7 +665,13 @@ export function registerPrompt(program: Command): void {
     .option("--stream", "Stream assistant text while waiting (implies --wait)")
     .option("--timeout <duration>", "Maximum time to wait, e.g. 90s, 10m, 1h (requires --wait or --stream)")
     .option("--abort-on-timeout", "Abort the cloud turn if --timeout is reached")
-    .option("--json", "Output as JSON")
+    .option("--json", "Output as JSON");
+}
+
+export function registerPrompt(program: Command): void {
+  withPromptOptions(program
+    .command("prompt [content...]")
+    .description("Send or schedule a prompt in a space"))
     .action((words: string[], opts: PromptOptions) => sendPrompt(program, words, opts));
 
   program
@@ -1001,36 +1020,10 @@ export function registerSpaces(program: Command): void {
     });
 
   // ── spaces prompt ──
-  spacesCmd
+  withPromptOptions(spacesCmd
     .command("prompt [content...]", { hidden: true })
     .alias("send")
-    .description("Send or schedule a prompt in the target space")
-    .option("--harness <harness>", `Harness: ${harnessSchema.options.join(", ")}`, "cohub")
-    .option("--session <id>", "Target session ID")
-    .option("--title <title>", "Title for a newly created session or schedule")
-    .option("-m, --model <model>", "Model name")
-    .option("-p, --provider <provider>", "Provider name")
-    .option("--thinking-level <level>", `Thinking level: ${MODEL_THINKING_LEVELS.join("|")}`)
-    .option("--context-window <tokens>", "Context window for this session from this prompt on; capped at the platform value")
-    .option("--compact-first", "Compact the session context before this prompt runs")
-    .option("--approval-mode <mode>", `Local Harness approval mode: ${APPROVAL_MODES.join("|")}`)
-    .option("--service-tier <tier>", "Local Harness service tier, e.g. priority for Codex Fast")
-    .option("--read-only", "Use read-only tools")
-    .option("--steer", "Run next, after the current turn finishes its running tools")
-    .option("--delay-ms <ms>", "Delay sending by milliseconds")
-    .option("--at <iso>", "Send once at an ISO 8601 time with timezone")
-    .option("--cron <expression>", "Repeat using a 5-field cron expression")
-    .option("--timezone <tz>", "IANA timezone for --cron, e.g. Asia/Shanghai")
-    .option("--label <ref>", "Attach a label, e.g. Bug or Area/Frontend", collectOption, [])
-    .option("--env <key=value>", "Set an environment variable for this turn", collectOption, [])
-    .option("--image <path>", "Attach an image", collectOption, [])
-    .option("--note", "Record the message without an AI reply")
-    .option("--reply", "Send the final reply back to the calling Chat and run its Agent")
-    .option("--wait", "Wait for the turn to finish and print the final reply")
-    .option("--stream", "Stream assistant text while waiting (implies --wait)")
-    .option("--timeout <duration>", "Maximum time to wait, e.g. 90s, 10m, 1h (requires --wait or --stream)")
-    .option("--abort-on-timeout", "Abort the cloud turn if --timeout is reached")
-    .option("--json", "Output as JSON")
+    .description("Send or schedule a prompt in the target space"))
     .action((words: string[], opts: PromptOptions) => sendPrompt(spacesCmd, words, opts));
 
   // ── spaces completion ──

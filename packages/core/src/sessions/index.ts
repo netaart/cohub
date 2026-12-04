@@ -10,6 +10,7 @@ export * from "./image-to-text.js";
 export * from "./token-usage.js";
 export * from "./message-turn-id.js";
 export * from "./message-sequence.js";
+export * from "./continuation.js";
 export * from "./prompt.js";
 export * from "./prompt-auth.js";
 export * from "./prompt-template.js";

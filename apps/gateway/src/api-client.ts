@@ -285,7 +285,7 @@ export const submitInternalSessionPrompt = async (input: {
       source: input.source,
       model: input.model ?? null,
       provider: input.provider ?? null,
-      harness: input.harness ?? "cohub",
+      harness: input.harness ?? null,
       thinkingLevel: input.thinkingLevel ?? null,
       ...(input.approvalMode ? { approvalMode: input.approvalMode } : {}),
       ...(input.serviceTier ? { serviceTier: input.serviceTier } : {}),

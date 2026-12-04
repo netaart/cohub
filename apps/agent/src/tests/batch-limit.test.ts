@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { limitBatchSize, limitBatchToApprovalMode, resolveBatchContextWindow } from "../runtime/batch-limit.js";
+import { limitBatchSize, limitBatchToExecutionSettings, resolveBatchContextWindow } from "../runtime/batch-limit.js";
 
 const turn = (size: number) => ({ size });
 
@@ -13,13 +13,14 @@ test("batches are bounded by message count, byte budget and always keep the owne
   assert.deepEqual(limitBatchSize([], sizeOf, { messages: 10, bytes: 9 }), []);
 });
 
-test("a change of approval mode ends a batch so the owner's mode never covers earlier inputs", () => {
-  const turn = (approvalMode?: string) => ({ meta: approvalMode ? { approvalMode } : {} });
+test("a change of Harness or approval mode ends a batch so the owner's settings never cover earlier inputs", () => {
+  const turn = (approvalMode?: string, harness?: string) => ({ meta: { ...(approvalMode ? { approvalMode } : {}), ...(harness ? { harness } : {}) } });
   const same = [turn("read_only"), turn("read_only")];
-  assert.deepEqual(limitBatchToApprovalMode(same), same);
-  assert.deepEqual(limitBatchToApprovalMode([turn("read_only"), turn("full_access")]), [turn("read_only")]);
-  assert.deepEqual(limitBatchToApprovalMode([turn(), turn("auto")]), [turn()]);
-  assert.deepEqual(limitBatchToApprovalMode([turn(), turn()]), [turn(), turn()]);
+  assert.deepEqual(limitBatchToExecutionSettings(same), same);
+  assert.deepEqual(limitBatchToExecutionSettings([turn("read_only"), turn("full_access")]), [turn("read_only")]);
+  assert.deepEqual(limitBatchToExecutionSettings([turn(), turn("auto")]), [turn()]);
+  assert.deepEqual(limitBatchToExecutionSettings([turn(), turn()]), [turn(), turn()]);
+  assert.deepEqual(limitBatchToExecutionSettings([turn(undefined, "cohub"), turn(undefined, "codex")]), [turn(undefined, "cohub")]);
 });
 
 test("a context window request on any merged follow-up applies, newest first", () => {

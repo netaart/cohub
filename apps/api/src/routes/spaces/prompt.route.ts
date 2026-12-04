@@ -29,7 +29,7 @@ import type { AuthUser } from "../../lib/middleware.js";
 import { submitSessionPrompt } from "../../session-prompts.js";
 import { recordSessionNote } from "../../session-notes.js";
 import { onTurnSettled } from "../../turn-settled.js";
-import { HarnessUnavailableError, ModelUnavailableError, parsePromptEnv, PromptEnvValidationError, resolveSessionTurnOrigin, steerStopsTurnAtOnce } from "@cohub/core/sessions";
+import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, parsePromptEnv, PromptEnvValidationError, resolveSessionTurnOrigin, steerStopsTurnAtOnce } from "@cohub/core/sessions";
 import { delegatedPromptAuthFromAppSession, promptAuthContextFromAppSession } from "../../prompt-auth-context.js";
 import { buildSessionTurnResponse } from "../../session-turn-response.js";
 import { getSessionTurnById, hydrateTurnAuthorProfiles } from "../../session-turns.js";
@@ -357,6 +357,7 @@ function validatePromptContentBlocks(content: unknown): content is ContentBlock[
 
 function promptInputError(error: unknown): string | null {
   if (error instanceof SandboxNotReadyError) return null;
+  if (error instanceof InvalidPromptError) return error.message;
   if (!(error instanceof Error)) return String(error);
   if (
     error.message.includes("content") ||
@@ -364,10 +365,7 @@ function promptInputError(error: unknown): string | null {
     error.message.includes("userId") ||
     error.message.includes("Invalid image") ||
     error.message.includes("Invalid content block") ||
-    error.message.includes("shell command is empty") ||
-    error.message.includes("shell_command is not allowed") ||
-    error.message.startsWith("approvalMode") ||
-    error.message.startsWith("serviceTier")
+    error.message.includes("shell command is empty")
   ) {
     return error.message;
   }
@@ -526,15 +524,15 @@ router.post("/:id/prompt", async (c) => {
     return c.json({ message: "generationPolicy is invalid" }, 400);
   }
 
+  const harness = body.harness ?? (sessionId ? null : "cohub");
   const requestedModel = body.model?.trim() || null;
-  const localHarness = isLocalHarness(body.harness);
-  const requestedProvider = body.provider?.trim() || (requestedModel && !localHarness ? "cohub" : null);
-  if (mode !== "immediate" && localHarness) return c.json({ message: "Local Harness scheduling is unavailable" }, 422);
-  const modelCredential = requestedModel && requestedProvider && !localHarness
-    ? await resolvePromptModelCredential({ userId: user.uuid, provider: requestedProvider, model: requestedModel })
+  const cloudModel = harness === "cohub" ? requestedModel : null;
+  const requestedProvider = body.provider?.trim() || (cloudModel ? "cohub" : null);
+  const modelCredential = cloudModel && requestedProvider
+    ? await resolvePromptModelCredential({ userId: user.uuid, provider: requestedProvider, model: cloudModel })
     : null;
-  if (requestedModel && requestedProvider && !localHarness && !modelCredential) {
-    return c.json({ code: "model_unavailable", message: "requested model is not available" }, 422);
+  if (cloudModel && requestedProvider && !modelCredential) {
+    return c.json({ code: "model_unavailable", message: new ModelUnavailableError(requestedProvider, cloudModel).message }, 422);
   }
 
   const promptLabelIds = await resolveLabelRefIds(c, user, spaceId, sessionId, body.labelRefs);
@@ -574,9 +572,12 @@ router.post("/:id/prompt", async (c) => {
     ...(source !== "scheduled_task" ? { source } : {}),
     ...(sessionId ? { sessionId } : {}),
     ...(body.title ? { title: body.title } : {}),
+    harness,
     ...(body.model ? { model: body.model } : {}),
     ...(body.provider ? { provider: body.provider } : {}),
     ...(promptThinkingLevel ? { thinkingLevel: promptThinkingLevel } : {}),
+    ...(body.approvalMode ? { approvalMode: body.approvalMode } : {}),
+    ...(body.serviceTier ? { serviceTier: body.serviceTier } : {}),
     ...(promptContextWindow ? { contextWindow: promptContextWindow } : {}),
     ...(promptLabelIds.length > 0 ? { labelIds: promptLabelIds } : {}),
     ...(scheduledAuth ? { auth: scheduledAuth } : {}),
@@ -612,7 +613,7 @@ router.post("/:id/prompt", async (c) => {
         sourceClientId: requestSource?.clientId ?? null,
         model: requestedModel,
         provider: requestedProvider,
-        harness: body.harness ?? null,
+        harness,
         thinkingLevel: promptThinkingLevel ?? null,
         contextWindow: promptContextWindow,
         compactFirst,
@@ -645,7 +646,7 @@ router.post("/:id/prompt", async (c) => {
       if (error instanceof HarnessUnavailableError) return c.json({ code: error.code, message: error.message, ...(createdSessionId ? { sessionId: createdSessionId } : {}) }, 503);
       if (error instanceof ModelUnavailableError) {
         return c.json(
-          { code: error.code, message: "requested model is not available", ...(createdSessionId ? { sessionId: createdSessionId } : {}) },
+          { code: error.code, message: error.message, ...(createdSessionId ? { sessionId: createdSessionId } : {}) },
           422,
         );
       }

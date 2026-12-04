@@ -115,7 +115,7 @@ cohub cron-jobs runs <cronJobId> --limit 20
 
 - **调度参数互斥：** 单次 `cohub prompt` 只能使用 `--delay-ms`、`--at`、`--cron` 中的一个。
 - **不兼容的提示参数：** 定时或延迟提示不能与 `--wait`、`--stream`、`--note`、`--reply` 或 `--compact-first` 同时使用。
-- **仅限云端 Harness：** 定时与延迟调度（`--delay-ms`、`--at`、`--cron`）不支持 Local Harness（返回 `422 Local Harness scheduling is unavailable`）。
+- **发送时决定 Harness：** 发往已有 Chat 且未指定 `--harness` 的定时提示，沿用该 Chat 在执行那一刻的 Harness 和模型。使用 Local Harness 时，执行时 Cohub Local 需要在线，否则本次运行失败并记录原因。
 - **Cron 格式与时区：** 仅支持标准 **5 字段** cron 表达式（不支持秒字段）；时区必须为有效 IANA 名称。CLI 中 `--cron` 必须同时传入 `--timezone`（API 未指定时默认使用 `Asia/Shanghai`）。
 - **Web UI 编辑范围：** 定时详情页的表单编辑仅适用于 `send_message` 类型；其他任务类型的 payload 以只读 JSON 展示。
 - **分页默认值：** `cohub tasks ls` 默认 `--limit 50`，`cohub cron-jobs runs` 默认 `--limit 20`，均采用 `<createdAtISO>|<id>` 游标分页。

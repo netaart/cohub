@@ -7,7 +7,7 @@ import type { AgentTurnJobData } from "./queue.js";
 import { HOME_SPACE_SLUG, resolveHarness } from "@cohub/protocol";
 import { readSessionTurnReply } from "@cohub/protocol/model";
 import type { SettledTurn } from "@cohub/infra/session-turn-settled";
-import { limitBatchSize, limitBatchToApprovalMode } from "./runtime/batch-limit.js";
+import { limitBatchSize, limitBatchToExecutionSettings } from "./runtime/batch-limit.js";
 import { DEFAULT_FOLLOWUP_DELIVERY, readMessageQueueConfig, type FollowupDelivery } from "./runtime/message-queue-config.js";
 import { onTurnSettled } from "./turn-settled.js";
 
@@ -232,7 +232,7 @@ export async function claimNextTurnBatch(input: Pick<AgentTurnJobData, "sessionI
     const delivery = await resolveFollowupDelivery(tx, followups[0]?.userUuid ?? null);
     const selected = delivery === "one_by_one"
       ? followups.slice(0, 1)
-      : limitBatchSize(limitBatchToApprovalMode(followups), (turn) => Buffer.byteLength(JSON.stringify(turn.userContent ?? []), "utf8"));
+      : limitBatchSize(limitBatchToExecutionSettings(followups), (turn) => Buffer.byteLength(JSON.stringify(turn.userContent ?? []), "utf8"));
     const batch = await claimQueuedTurns(tx, selected);
     return batch ? { kind: "claimed" as const, batch } : { kind: "noop" as const };
   });

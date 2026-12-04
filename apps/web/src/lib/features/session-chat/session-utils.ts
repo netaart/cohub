@@ -5,7 +5,10 @@ import {
 	type LocalHarness,
 	resolveHarness,
 } from "@cohub/protocol";
-import { isAgentTurn, type SessionTurnRecord } from "@cohub/protocol/model";
+import {
+	continuesSessionRequest,
+	type SessionTurnRecord,
+} from "@cohub/protocol/model";
 import type { SessionRecord, TaskRunRecord } from "@neta-art/cohub";
 import {
 	getRequestedServiceTier,
@@ -40,6 +43,7 @@ type ComposerTurnSource = Pick<
 	SessionTurnRecord,
 	"id" | "sequence" | "executionKind" | "provider" | "model"
 > &
+	Partial<Pick<SessionTurnRecord, "status" | "intent">> &
 	HarnessTurn;
 
 /**
@@ -52,7 +56,8 @@ export function resolveLocalModelFromTurns(
 	harness: LocalHarness,
 ): LocalModelRequest | null {
 	const meta = turns.findLast(
-		(turn) => isAgentTurn(turn) && resolveTurnHarness(turn) === harness,
+		(turn) =>
+			continuesSessionRequest(turn) && resolveTurnHarness(turn) === harness,
 	)?.meta;
 	if (typeof meta?.model !== "string" || typeof meta.provider !== "string") {
 		// The Harness default ran; only a tier the request named carries over.
@@ -76,7 +81,7 @@ export function resolveApprovalModeFromTurns(
 ): ApprovalMode | null {
 	const mode = turns.findLast(
 		(turn) =>
-			isAgentTurn(turn) &&
+			continuesSessionRequest(turn) &&
 			resolveTurnHarness(turn) === harness &&
 			isApprovalMode(turn.meta?.approvalMode),
 	)?.meta?.approvalMode;
@@ -144,17 +149,17 @@ export function resolveLastAgentTurnModel(
 		Pick<
 			SessionTurnRecord,
 			"sequence" | "executionKind" | "provider" | "model"
-		> & { intent?: SessionTurnRecord["intent"] } & HarnessTurn
+		> &
+			Partial<Pick<SessionTurnRecord, "status" | "intent">> &
+			HarnessTurn
 	>,
 	catalog: ModelCatalogItem[] | null | undefined,
 ): { provider: string; id: string; name?: string } | null {
 	const lastTurn = [...turns]
 		.filter(
 			(turn) =>
-				isAgentTurn(turn) &&
+				continuesSessionRequest(turn) &&
 				isCloudTurn(turn) &&
-				// Compactions may run on a separate summary model.
-				turn.intent !== "compact" &&
 				typeof turn.model === "string" &&
 				turn.model.trim(),
 		)

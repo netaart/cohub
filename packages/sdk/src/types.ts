@@ -1335,9 +1335,10 @@ export type CreateSpacePromptInput = {
   /** Optional channel; falls back to X-Cohub-Source-Via. */
   source?: string | null;
   content?: ContentBlock[];
+  /** Omit to continue the session's model on its Harness; a model it no longer offers falls back to the default. */
   model?: string | null;
   provider?: string | null;
-  /** Harness selected for this turn. */
+  /** Harness for this turn; omit to continue the session's, or `cohub` for a new session. */
   harness?: HarnessKind | null;
   /** Optional thinking level override for this turn. Omit to inherit session default. */
   thinkingLevel?: ModelThinkingLevel | null;
@@ -1345,9 +1346,9 @@ export type CreateSpacePromptInput = {
   contextWindow?: number | null;
   /** Compact the session context before this turn runs; immediate prompts to an existing cohub session only. */
   compactFirst?: boolean | null;
-  /** Local Harness approval mode; requires Runtime support. Omit to keep the Harness's own settings. */
+  /** Local Harness approval mode; requires Runtime support. Omit to continue the session's last one on this Harness. */
   approvalMode?: ApprovalMode | null;
-  /** Local Harness service tier (for example Codex `priority`); omit for the Harness default. */
+  /** Local Harness service tier (for example Codex `priority`); omit to continue the session's with its model. */
   serviceTier?: string | null;
   clientMessageId?: string | null;
   generationPolicy?: GenerationPolicy | null;

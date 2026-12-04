@@ -1,5 +1,6 @@
 import { createLogger } from "@cohub/infra/logging";
 import { BillingAccessBlockedError } from "@cohub/billing";
+import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError } from "@cohub/core/sessions";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import type { ContentBlock } from "@cohub/protocol/core";
@@ -717,6 +718,7 @@ async function handleMessageCreateInboundEvent(event: GatewayInboundEvent) {
       source: event.provider,
       userId: resolved.userId,
       clientMessageId: event.externalMessageId,
+      ...(resolved.model ? { harness: "cohub" as const } : {}),
       model: resolved.model?.id,
       provider: resolved.model?.provider,
       thinkingLevel: resolved.model?.thinkingLevel,
@@ -732,24 +734,24 @@ async function handleMessageCreateInboundEvent(event: GatewayInboundEvent) {
       },
     });
   } catch (error) {
-    if (!(error instanceof BillingAccessBlockedError)) throw error;
+    const notice = channelPromptNotice(error);
+    if (!notice) throw error;
 
-    // A billing block is a terminal user-facing result, not an inbound
+    // A refused prompt is a terminal user-facing result, not an inbound
     // transport failure. Enqueue the notice before acknowledging the event.
-    const billing = serializeChannelBillingBlocked(error);
-    const billingCommandId = `billing-blocked:${createHash("sha256")
+    const commandId = `${notice.outcome.replace("_", "-")}:${createHash("sha256")
       .update(`${event.provider}:${resolved.conversationId}:${event.externalMessageId}`)
       .digest("hex")}`;
     await dispatchOutboundMessage({
-      commandId: billingCommandId,
+      commandId,
       spaceChannelId: resolved.spaceChannelId,
       spaceId: resolved.spaceId,
       spaceSessionId: resolved.sessionId,
       provider: event.provider,
       externalChatId: event.externalChatId,
       replyToExternalMessageId: event.externalMessageId,
-      content: [{ type: "text", text: formatChannelBillingBlockedMessage(billing) }],
-      meta: { billing, messageKind: "billing_blocked" },
+      content: [{ type: "text", text: notice.text }],
+      meta: { ...notice.meta, messageKind: notice.outcome },
     });
     await createProviderMessageRef({
       provider: event.provider,
@@ -761,9 +763,20 @@ async function handleMessageCreateInboundEvent(event: GatewayInboundEvent) {
       externalMessageId: event.externalMessageId,
       externalAuthorId: event.sender.id,
       externalAuthorName: event.sender.name ?? null,
-      meta: { bindingKey: resolved.bindingKey, outcome: "billing_blocked" },
+      meta: { bindingKey: resolved.bindingKey, outcome: notice.outcome },
     });
   }
+}
+
+function channelPromptNotice(error: unknown) {
+  if (error instanceof BillingAccessBlockedError) {
+    const billing = serializeChannelBillingBlocked(error);
+    return { outcome: "billing_blocked", text: formatChannelBillingBlockedMessage(billing), meta: { billing } };
+  }
+  if (error instanceof HarnessUnavailableError || error instanceof ModelUnavailableError || error instanceof InvalidPromptError) {
+    return { outcome: "prompt_rejected", text: error.message, meta: {} };
+  }
+  return null;
 }
 
 export async function resolveChannelInboundForEventWithLock(event: GatewayInboundEvent) {

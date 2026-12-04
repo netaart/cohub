@@ -31,8 +31,11 @@ export const resolveHarness = (meta: unknown): HarnessKind => {
   return isLocalHarness(value) ? value : "cohub";
 };
 export const harnessLabel = (harness: HarnessKind): string => harness === "cohub" ? "Cohub" : LOCAL_HARNESS_SPECS[harness].label;
+export const harnessAccessError = (harness: unknown, accessMode: string | null | undefined): string | null =>
+  accessMode === "read_only" && isLocalHarness(harness) && !LOCAL_HARNESS_SPECS[harness].readOnly
+    ? `${LOCAL_HARNESS_SPECS[harness].label} cannot enforce read-only access`
+    : null;
 export const assertHarnessAccess = (harness: unknown, accessMode: string | null | undefined) => {
-  if (accessMode === "read_only" && isLocalHarness(harness) && !LOCAL_HARNESS_SPECS[harness].readOnly) {
-    throw new Error(`${LOCAL_HARNESS_SPECS[harness].label} cannot enforce read-only access`);
-  }
+  const message = harnessAccessError(harness, accessMode);
+  if (message) throw new Error(message);
 };

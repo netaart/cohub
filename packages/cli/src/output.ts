@@ -211,7 +211,7 @@ function errorPresentationFromHttpError(e: unknown): { message?: string; detail?
   return null;
 }
 
-export function handleHttp(e: unknown): never {
+export function handleHttp(e: unknown, hint?: string): never {
   const status = (e as { status?: number }).status;
   const body = (e as { body?: unknown }).body;
 
@@ -253,6 +253,7 @@ export function handleHttp(e: unknown): never {
   const detailParts: string[] = [];
   if (diagnosticDetail) detailParts.push(diagnosticDetail);
   if (presentation?.detail) detailParts.push(presentation.detail);
+  if (hint) detailParts.push(hint);
   if (process.env.COHUB_DEBUG_ERRORS) {
     if (status) detailParts.push(`HTTP ${status}`);
     detailParts.push(...debugErrorMetaFromBody(body));

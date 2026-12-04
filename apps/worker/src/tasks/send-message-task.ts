@@ -1,9 +1,10 @@
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { GenerationPolicy } from "@cohub/protocol/generation";
 import type { TaskPayload } from "@cohub/protocol/task";
+import type { ApprovalMode, HarnessKind } from "@cohub/protocol/runtime";
 import { registerTask } from "./registry.js";
 import { assignLabelsToSession, assignSessionAttributionLabels } from "@cohub/core/labels";
-import { parsePromptEnv, type PromptAccessMode, type PromptAuthContext, type PromptEnv, type SubmitSessionPromptContext } from "@cohub/core/sessions";
+import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, parsePromptEnv, type PromptAccessMode, type PromptAuthContext, type PromptEnv, type SubmitSessionPromptContext } from "@cohub/core/sessions";
 import { resolveDelegatedAppScopesAtUseTime } from "@cohub/core/apps";
 import type { Permission } from "@cohub/core/permissions";
 import { sanitizeTaskPromptAuth } from "./send-message-auth.js";
@@ -39,14 +40,17 @@ const sendMessageHandler = async (job: import("bullmq").Job, context?: { taskRun
   const requestSource = normalizeRequestSource(payload.data?.requestSource);
   const origin = normalizeSessionTurnOrigin(payload.data?.origin);
   const spaceId = payload.spaceId;
-  const { content, sessionId, title, source: payloadSource, model, provider, thinkingLevel, contextWindow, clientMessageId, generationPolicy, accessMode: payloadAccessMode, intent, labelIds, auth, env } = (payload.data ?? {}) as {
+  const data = (payload.data ?? {}) as {
     content?: ContentBlock[];
     sessionId?: string;
     title?: string;
     source?: unknown;
+    harness?: HarnessKind | null;
     model?: string;
     provider?: string;
     thinkingLevel?: string | null;
+    approvalMode?: ApprovalMode | null;
+    serviceTier?: string | null;
     contextWindow?: number | null;
     clientMessageId?: string;
     generationPolicy?: GenerationPolicy | null;
@@ -56,6 +60,9 @@ const sendMessageHandler = async (job: import("bullmq").Job, context?: { taskRun
     auth?: PromptAuthContext | null;
     env?: PromptEnv | null;
   };
+  const { content, sessionId, title, source: payloadSource, model, provider, thinkingLevel, approvalMode, serviceTier, contextWindow, clientMessageId, generationPolicy, accessMode: payloadAccessMode, intent, labelIds, auth, env } = data;
+  // Schedules created before they recorded a Harness keep running in the cloud.
+  const harness = "harness" in data ? data.harness ?? null : "cohub";
 
   if (!spaceId) throw new Error("spaceId is required for send_message task");
   if (!content || content.length === 0) throw new Error("content (ContentBlock[]) is required for send_message task");
@@ -69,9 +76,10 @@ const sendMessageHandler = async (job: import("bullmq").Job, context?: { taskRun
   const promptEnv = parsePromptEnv(env);
   const modelId = model?.trim();
   const providerId = provider?.trim() || "cohub";
-  const modelCredential = modelId ? await resolvePromptModelCredential({ userId, provider: providerId, model: modelId }) : null;
-  if (modelId && !modelCredential) {
-    throw new UnrecoverableError(`Requested model is not available: ${providerId}/${modelId}`);
+  const cloudModel = harness === "cohub" || (!harness && !sessionId?.trim()) ? modelId : undefined;
+  const modelCredential = cloudModel ? await resolvePromptModelCredential({ userId, provider: providerId, model: cloudModel }) : null;
+  if (cloudModel && !modelCredential) {
+    throw new UnrecoverableError(`Requested model is not available: ${providerId}/${cloudModel}`);
   }
   const source = normalizeTaskSource(payloadSource);
   const targetSessionId = sessionId?.trim() || null;
@@ -112,9 +120,12 @@ const sendMessageHandler = async (job: import("bullmq").Job, context?: { taskRun
     origin,
     requestSource,
     sourceClientId: requestSource?.clientId,
+    harness,
     model: model ?? null,
     provider: provider ?? null,
     thinkingLevel: thinkingLevel ?? null,
+    approvalMode: approvalMode ?? null,
+    serviceTier: serviceTier ?? null,
     contextWindow: typeof contextWindow === "number" ? contextWindow : null,
     generationPolicy: generationPolicy ?? null,
     accessMode,
@@ -126,7 +137,12 @@ const sendMessageHandler = async (job: import("bullmq").Job, context?: { taskRun
       cronJobId: payload.cronJobId ?? null,
       auth: sanitizedAuth,
     } satisfies SubmitSessionPromptContext,
-  }, {}, modelId && modelCredential ? { prevalidatedModel: { provider: providerId, model: modelId, credential: modelCredential } } : {});
+  }, {}, cloudModel && modelCredential ? { prevalidatedModel: { provider: providerId, model: cloudModel, credential: modelCredential } } : {}).catch((error: unknown) => {
+    if (error instanceof InvalidPromptError || error instanceof ModelUnavailableError || error instanceof HarnessUnavailableError) {
+      throw new UnrecoverableError(error.message);
+    }
+    throw error;
+  });
 
   return {
     sessionId: promptSessionId,

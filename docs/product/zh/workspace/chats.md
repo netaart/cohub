@@ -18,6 +18,7 @@ seoDescription: 在 Cohub Chat 中与 Agent 协作：配置模型、Thinking lev
 - **发送前压缩（Compact first）：** 长会话的 prompt 缓存过期时，Web 端会弹出冷缓存提示并提供 **先压缩**（Compact first）按钮，在下一条消息发送前压缩上下文；CLI 对应参数为 `--compact-first`。
 - **只读模式（Read-only）：** 通过 `cohub prompt --read-only` 以 `accessMode: "read_only"` 运行云端 Cohub 回合，将 Agent 限制在只读检查工具（`read`、`ls`、`find`、`grep`）。（Web 端 Cohub 对话以 `full_access` 发送；本地 Harness 对话则在界面提供包含 `read_only` 的审批模式。）
 - **本地 Harness：** Space 接入[本地 Runtime](/zh/docs/workspace/local-runtime) 后，可从默认云端 `cohub` 切换为本地 Harness（`pi`、`codex`、`claude`、`workbuddy`、`cursor`、`antigravity`），并在 Web 端或 CLI 中设置 `--harness`、`--approval-mode <inherit|auto|full_access|read_only>` 与 `--service-tier <tier>`（如 Codex Fast 的 `priority`）。
+- **继续对话：** 向已有 Chat 发送提示时，未指定的部分与 Web 端一致地沿用：先沿用上一轮的 Harness，再沿用该 Harness 上次的模型、Thinking level、服务档位和审批模式。CLI、API、渠道消息和定时提示都遵循这一规则。沿用的模型已不再提供时改用默认模型；显式指定的模型不可用则直接报错。
 
 ```bash
 cohub -s <space> prompt "检查 src/auth.ts 是否存在 token 泄漏" --read-only --thinking-level high --wait

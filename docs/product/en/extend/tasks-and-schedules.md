@@ -115,7 +115,7 @@ Viewing a cron job's run history (`cohub cron-jobs runs <id>`) also checks `task
 
 - **Mutually exclusive schedule modes:** You can pass at most one of `--delay-ms`, `--at`, or `--cron` per `cohub prompt` call.
 - **Incompatible prompt flags:** Scheduled prompts cannot be combined with `--wait`, `--stream`, `--note`, `--reply`, or `--compact-first`.
-- **Cloud Harness only:** Scheduling (`--delay-ms`, `--at`, `--cron`) is not supported for Local Harnesses (`422 Local Harness scheduling is unavailable`).
+- **Harness at send time:** A scheduled prompt to an existing Chat without `--harness` continues the Chat's Harness and model as of when it runs. A Local Harness run needs Cohub Local online at that moment; otherwise the run fails with the reason.
 - **Cron format and timezone:** Expressions must have **5 fields** (seconds are not supported). Timezones must be valid IANA names; `--cron` always requires `--timezone` in the CLI (API records default to `Asia/Shanghai` when omitted).
 - **Web UI editing:** Inline editing in the schedule view applies to `send_message` schedules; other task types render their payload as read-only JSON.
 - **Pagination defaults:** `cohub tasks ls` defaults to `--limit 50` and `cohub cron-jobs runs` defaults to `--limit 20`, using opaque `<createdAtISO>|<id>` cursors.

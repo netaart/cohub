@@ -9,6 +9,7 @@ import {
 	buildSendMessagePayload,
 	defaultTimezone,
 	promptTextFromPayload,
+	sameCronjobModel,
 	validateCronjobForm,
 } from "#lib/resource-kit/cronjob.ts";
 import { mergeTaskRunList } from "#lib/resource-kit/task-run.ts";
@@ -348,7 +349,13 @@ export function createCronjobDetailController(options: {
 				title: formTitle.trim(),
 				cronExpression: formExpression.trim(),
 				timezone: formTimezone.trim(),
-				payload: buildSendMessagePayload(detail.payload, formPrompt, formModel),
+				payload: buildSendMessagePayload(
+					detail.payload,
+					formPrompt,
+					sameCronjobModel(formModel, modelFromPayload(detail.payload))
+						? undefined
+						: formModel,
+				),
 			});
 			detail = job;
 			notify(job);

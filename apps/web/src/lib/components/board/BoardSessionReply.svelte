@@ -1,6 +1,5 @@
 <script lang="ts">
 import { onMount } from "svelte";
-import { resolveSessionReplyRuntime } from "#lib/board/board-session-reply.ts";
 import type { BoardEditor } from "#lib/board/editor.svelte.ts";
 import ComposerSubmitButton from "#lib/components/composer/ComposerSubmitButton.svelte";
 import ComposerSurface from "#lib/components/composer/ComposerSurface.svelte";
@@ -35,7 +34,6 @@ let textarea = $state<HTMLTextAreaElement | null>(null);
 let value = $state("");
 let sending = $state(false);
 let failed = $state(false);
-let runtime: ReturnType<typeof resolveSessionReplyRuntime> | null = null;
 
 const position = $derived.by(() => {
 	const bounds = editor.visualBounds;
@@ -49,7 +47,6 @@ const position = $derived.by(() => {
 });
 
 onMount(() => {
-	runtime = resolveSessionReplyRuntime(spaceId, sessionId);
 	textarea?.focus();
 });
 
@@ -66,7 +63,6 @@ async function send() {
 			intent: "followup",
 			accessMode: "full_access",
 			schedule: { mode: "immediate" },
-			...(await (runtime ?? resolveSessionReplyRuntime(spaceId, sessionId))),
 		});
 		if (response.mode === "immediate") {
 			if (response.session) sessionStore.merge(response.session);

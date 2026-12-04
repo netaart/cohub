@@ -15,7 +15,6 @@ import {
   type SessionTurnReplyMode,
   type SessionTurnReplyStatus,
 } from "@cohub/protocol/model";
-import { harnessSchema } from "@cohub/protocol/runtime";
 import { hasPermission, type PermissionStore } from "../permissions/index.js";
 import type { SessionServices } from "./service.js";
 
@@ -156,7 +155,6 @@ async function wakeCaller(
   const accessMode = meta.accessMode === "read_only" ? "read_only" : "full_access";
   if (!(await can(accessMode === "read_only" ? "session.prompt.readonly" : "session.prompt.fullaccess"))) return false;
 
-  const harness = harnessSchema.safeParse(meta.harness);
   try {
     await deps.services.submitPrompt({
       spaceId: origin.spaceId,
@@ -166,9 +164,6 @@ async function wakeCaller(
       content: delivery.content,
       source: SESSION_REPLY_SOURCE,
       origin: delivery.origin,
-      harness: harness.success ? harness.data : null,
-      model: text(meta.model),
-      provider: text(meta.provider),
       accessMode,
       intent: "followup",
     });

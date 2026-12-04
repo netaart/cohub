@@ -22,6 +22,7 @@ import {
   normalizeSessionTitle,
   setSessionTitleMeta,
 } from "./session-meta.js";
+import { readSessionContinuation } from "./continuation.js";
 import { submitSessionPrompt, type PromptHarness, type ExpandedPromptTemplate, type ExpandedSkillCommand, expandPromptContent, type SubmitSessionPromptHooks, type SubmitSessionPromptInput, type SubmitSessionPromptOptions, type SessionPromptDependencies } from "./prompt.js";
 
 export type PromptTemplateService = {
@@ -34,24 +35,6 @@ export type SkillService = {
 
 type DrizzleDb = PostgresJsDatabase<Record<string, unknown>>;
 
-export async function readSessionModel(db: Pick<DrizzleDb, "select">, sessionId: string): Promise<{ provider: string; model: string } | null> {
-  const [turn] = await db
-    .select({ provider: sessionTurns.provider, model: sessionTurns.model, meta: sessionTurns.meta })
-    .from(sessionTurns)
-    .where(and(
-      eq(sessionTurns.sessionId, sessionId),
-      eq(sessionTurns.executionKind, "agent"),
-      sql`${sessionTurns.intent} <> 'compact'`,
-      sql`coalesce(${sessionTurns.meta}->>'harness', 'cohub') = 'cohub'`,
-      sql`(${sessionTurns.model} is not null or (${sessionTurns.meta}->>'model' is not null and ${sessionTurns.status} in ('running', 'abort_requested')))`,
-    ))
-    .orderBy(desc(sessionTurns.sequence))
-    .limit(1);
-  if (!turn) return null;
-  const meta = (turn.meta ?? {}) as { provider?: unknown; model?: unknown };
-  const [provider, model] = turn.model ? [turn.provider, turn.model] : [meta.provider, meta.model];
-  return typeof provider === "string" && provider && typeof model === "string" && model ? { provider, model } : null;
-}
 type Transaction = Parameters<Parameters<DrizzleDb["transaction"]>[0]>[0];
 
 async function nextTurnSequence(tx: Transaction, sessionId: string) {
@@ -496,7 +479,7 @@ export function createSessionServices(input: {
       failSessionTurn,
       validateLocalHarness: input.validateLocalHarness,
       resolvePromptModelCredential: input.resolvePromptModelCredential,
-      resolveSessionModel: (sessionId) => readSessionModel(input.db, sessionId),
+      readSessionContinuation: (sessionId, harness) => readSessionContinuation(input.db, sessionId, harness),
       billingUsageGate: input.billingUsageGate,
     }, promptInput, hooks, options);
   }

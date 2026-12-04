@@ -92,13 +92,17 @@ export function promptTextFromPayload(payload: unknown): {
 export function buildSendMessagePayload(
 	originalPayload: unknown,
 	prompt: string,
-	model: CronjobSelectedModel | null,
+	model: CronjobSelectedModel | null | undefined,
 ) {
 	const next: Record<string, unknown> = {
 		...(asRecord(originalPayload) ?? {}),
 		content: [{ type: "text", text: prompt.trim() }],
 	};
+	if (model === undefined) return next;
 	if (model) {
+		next.harness = "cohub";
+		delete next.approvalMode;
+		delete next.serviceTier;
 		next.provider = model.provider;
 		next.model = model.id;
 		if (model.thinkingLevel) next.thinkingLevel = model.thinkingLevel;
@@ -110,6 +114,14 @@ export function buildSendMessagePayload(
 	}
 	return next;
 }
+
+export const sameCronjobModel = (
+	a: CronjobSelectedModel | null,
+	b: CronjobSelectedModel | null,
+) =>
+	a?.provider === b?.provider &&
+	a?.id === b?.id &&
+	(a?.thinkingLevel ?? null) === (b?.thinkingLevel ?? null);
 
 export function cronjobModelLabel(model: CronjobSelectedModel | null) {
 	if (!model) return "Default model";

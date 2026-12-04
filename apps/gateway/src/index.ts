@@ -9,7 +9,7 @@ import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { httpInstrumentationMiddleware } from "@hono/otel";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
-import { isApprovalMode, isLocalHarness } from "@cohub/protocol/runtime";
+import { harnessSchema, isApprovalMode } from "@cohub/protocol/runtime";
 import { sanitizeSessionStatsEvent } from "@cohub/protocol/model";
 import type { ContentBlock } from "@cohub/protocol/core";
 import { isModelThinkingLevel, MODEL_THINKING_LEVELS } from "@cohub/protocol";
@@ -921,7 +921,7 @@ const submitWebsocketSessionMessage = async (ctx: WsConnectionContext, requestId
     source: "websocket",
     model,
     provider,
-    harness: isLocalHarness(payload.harness) ? payload.harness : "cohub",
+    harness: harnessSchema.safeParse(payload.harness).data,
     thinkingLevel,
     // The WS schema has validated both.
     approvalMode: isApprovalMode(payload.approvalMode) ? payload.approvalMode : undefined,

@@ -179,6 +179,7 @@ async function runPromptHook(input: {
       source: "space_hook",
       requestSource,
       origin,
+      ...(prompt.model ? { harness: "cohub" as const } : {}),
       model: prompt.model ?? null,
       provider: prompt.provider ?? null,
       thinkingLevel: prompt.thinkingLevel ?? null,

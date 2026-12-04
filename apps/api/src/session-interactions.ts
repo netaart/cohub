@@ -1,4 +1,5 @@
 import type { ContentBlock } from "@cohub/protocol/core";
+import type { HarnessKind } from "@cohub/protocol/runtime";
 import type { GatewayInboundEvent } from "@cohub/protocol/gateway";
 import { getOrCreateRequestId } from "@cohub/infra/tracing";
 import { createProviderMessageRef } from "./channels.js";
@@ -24,6 +25,7 @@ export type ResolvedInboundInteraction = {
   source: string;
   userId: string;
   clientMessageId: string;
+  harness?: HarnessKind;
   model?: string;
   provider?: string;
   thinkingLevel?: string | null;
@@ -57,6 +59,7 @@ export const executeSessionInteraction = async (input: ResolvedInboundInteractio
     clientMessageId: input.clientMessageId,
     content: input.content,
     source: input.source,
+    harness: input.harness ?? null,
     model: input.model ?? null,
     provider: input.provider ?? null,
     thinkingLevel: input.thinkingLevel ?? null,

@@ -3,9 +3,10 @@ import type { ContentBlock } from "@cohub/protocol/core";
 import type { GenerationPolicy } from "@cohub/protocol/generation";
 import { normalizeSessionTurnOrigin, readTurnInitiator, type SessionTurnIntent, type SessionTurnOrigin, type SessionTurnOriginKind, type SessionTurnReply } from "@cohub/protocol/model";
 import { isRequestSourceClientId, normalizeRequestSource, type RequestSource } from "@cohub/protocol/provenance";
-import { assertHarnessAccess, harnessSchema, isApprovalMode, isLocalHarness, runtimeServiceTierIdSchema, supportsApprovalMode, type ApprovalMode, type HarnessKind, type RuntimeRegistration, type UsageCredential } from "@cohub/protocol/runtime";
+import { harnessAccessError, harnessLabel, harnessSchema, isApprovalMode, isLocalHarness, runtimeServiceTierIdSchema, supportsApprovalMode, type ApprovalMode, type HarnessKind, type RuntimeRegistration, type UsageCredential } from "@cohub/protocol/runtime";
 import { findRuntimeModel, isModelThinkingLevel } from "@cohub/protocol";
 import { normalizeContentBlocks } from "../content/normalize.js";
+import type { TurnRequest } from "./continuation.js";
 import type { PromptEnv } from "./prompt-env.js";
 
 export type PromptSource =
@@ -147,7 +148,7 @@ export type SubmitSessionPromptInput = {
   reply?: SessionTurnReply | null;
   model?: string | null;
   provider?: string | null;
-  /** Agent implementation for this turn. Cloud/local runtime is resolved by the Space. */
+  /** Agent implementation for this turn; omit to continue the Session's, or `cohub` for its first Turn. */
   harness?: PromptHarness | null;
   /** Optional thinking level override for this turn. Omit to inherit session default. */
   thinkingLevel?: string | null;
@@ -155,9 +156,9 @@ export type SubmitSessionPromptInput = {
   contextWindow?: number | null;
   /** Compact the session context before this Turn's first LLM round (cohub harness only). */
   compactFirst?: boolean | null;
-  /** Local Harness approval mode for this Turn; omit to keep the Harness's own settings. */
+  /** Local Harness approval mode for this Turn; omit to continue the Session's last one on this Harness. */
   approvalMode?: ApprovalMode | null;
-  /** Local Harness service tier for this Turn; omit for the Harness default. */
+  /** Local Harness service tier for this Turn; omit to continue the Session's last one with its model. */
   serviceTier?: string | null;
   generationPolicy?: GenerationPolicy | null;
   accessMode?: PromptAccessMode | null;
@@ -247,7 +248,7 @@ export type SessionPromptDependencies = {
   }): Promise<unknown>;
   validateLocalHarness?(input: SubmitSessionPromptInput): Promise<void>;
   resolvePromptModelCredential?(input: { userId: string; provider: string; model: string }): Promise<UsageCredential | null>;
-  resolveSessionModel?(sessionId: string): Promise<{ provider: string; model: string } | null>;
+  readSessionContinuation?(sessionId: string, harness: HarnessKind | null): Promise<TurnRequest | null>;
   billingUsageGate?: BillingUsageGate;
 };
 
@@ -270,23 +271,31 @@ export class ModelUnavailableError extends Error {
   override name = "ModelUnavailableError";
   readonly code = "model_unavailable";
 
-  constructor(public readonly provider: string, public readonly model: string) {
-    super(`Requested model is not available: ${provider}/${model}`);
+  constructor(public readonly provider: string, public readonly model: string, harness?: HarnessKind) {
+    super(harness && isLocalHarness(harness)
+      ? `${model} is not available on ${harnessLabel(harness)}`
+      : `Requested model is not available: ${provider}/${model}`);
   }
+}
+
+export class InvalidPromptError extends Error {
+  override name = "InvalidPromptError";
 }
 
 export const createLocalHarnessValidator = (readRegistration: (spaceId: string) => Promise<RuntimeRegistration | null>) =>
   async (prompt: SubmitSessionPromptInput) => {
     const harness = prompt.harness;
     if (!isLocalHarness(harness)) throw new HarnessUnavailableError();
-    const capabilities = (await readRegistration(prompt.spaceId))?.capabilities;
-    if (!capabilities?.harnesses.includes(harness)) throw new HarnessUnavailableError();
+    const registration = await readRegistration(prompt.spaceId);
+    if (!registration) throw new HarnessUnavailableError(`${harnessLabel(harness)} needs Cohub Local, which is offline`);
+    const { capabilities } = registration;
+    if (!capabilities.harnesses.includes(harness)) throw new HarnessUnavailableError(`Cohub Local does not offer ${harnessLabel(harness)}`);
     // An unenforced choice must not run with the Harness's defaults instead.
     if (prompt.approvalMode && !supportsApprovalMode(capabilities, harness, prompt.approvalMode)) {
       throw new HarnessUnavailableError("The Local Runtime does not support this approval mode; update Cohub Local");
     }
     if (prompt.model && !findRuntimeModel(capabilities, { harness, model: prompt.model, provider: prompt.provider })) {
-      throw new ModelUnavailableError(prompt.provider ?? harness, prompt.model);
+      throw new ModelUnavailableError(prompt.provider ?? harness, prompt.model, harness);
     }
   };
 
@@ -301,10 +310,43 @@ function normalizeDirectShellCommandContent(content: ContentBlock[]): ContentBlo
   return [{ type: "shell_command", command, rawText } satisfies ContentBlock];
 }
 
-async function resolveCurrentModel(deps: SessionPromptDependencies, userId: string, sessionId: string) {
-  const model = await deps.resolveSessionModel?.(sessionId);
-  const credential = model && await deps.resolvePromptModelCredential?.({ userId, ...model });
-  return model && credential ? { ...model, credential } : null;
+const hasDelegatedAuth = (context: SubmitSessionPromptContext | null | undefined) =>
+  Boolean(context && "auth" in context && context.auth);
+
+async function continueSessionPrompt(deps: SessionPromptDependencies, input: SubmitSessionPromptInput) {
+  const modelOmitted = !input.model?.trim();
+  const harness = input.harness ?? (hasDelegatedAuth(input.context) ? "cohub" : null);
+  const needed = !harness || modelOmitted || (isLocalHarness(harness) && !input.approvalMode);
+  const request = needed ? await deps.readSessionContinuation?.(input.sessionId, harness) ?? null : null;
+  const continued = { ...input, harness: harness ?? request?.harness ?? "cohub" };
+  if (!request) return continued;
+  if (!isLocalHarness(continued.harness)) {
+    return modelOmitted ? { ...continued, model: request.model, provider: request.provider } : continued;
+  }
+  const approvalMode = input.approvalMode
+    ?? (input.accessMode === "read_only" && request.approvalMode !== "read_only" ? null : request.approvalMode);
+  if (!modelOmitted) return { ...continued, approvalMode };
+  return {
+    ...continued,
+    approvalMode,
+    model: request.model,
+    provider: request.provider,
+    thinkingLevel: input.thinkingLevel ?? request.thinkingLevel,
+    serviceTier: input.serviceTier ?? request.serviceTier,
+  };
+}
+
+async function validateLocalPrompt(deps: SessionPromptDependencies, input: SubmitSessionPromptInput, requested: SubmitSessionPromptInput) {
+  if (!deps.validateLocalHarness) throw new Error("Local Harness execution is unavailable on this prompt entry point");
+  try {
+    await deps.validateLocalHarness(input);
+    return input;
+  } catch (error) {
+    if (!(error instanceof ModelUnavailableError) || requested.model?.trim()) throw error;
+    const fallback = { ...input, model: null, provider: null, thinkingLevel: requested.thinkingLevel ?? null, serviceTier: requested.serviceTier ?? null };
+    await deps.validateLocalHarness(fallback);
+    return fallback;
+  }
 }
 
 function normalizePromptModelProvider(input: Pick<SubmitSessionPromptInput, "model" | "provider" | "harness">): {
@@ -398,30 +440,34 @@ export const expandPromptContent = async (
 
 export const submitSessionPrompt = async (
   deps: SessionPromptDependencies,
-  input: SubmitSessionPromptInput,
+  requested: SubmitSessionPromptInput,
   hooks: SubmitSessionPromptHooks = {},
   options: SubmitSessionPromptOptions = {},
 ): Promise<SubmitSessionPromptResult> => {
-  const userId = input.userId.trim();
+  const userId = requested.userId.trim();
   if (!userId) throw new Error("userId is required");
-  const clientMessageId = input.clientMessageId.trim();
+  const clientMessageId = requested.clientMessageId.trim();
   if (!clientMessageId) throw new Error("clientMessageId is required");
-  if (!Array.isArray(input.content) || input.content.length === 0) throw new Error("content is required");
+  if (!Array.isArray(requested.content) || requested.content.length === 0) throw new Error("content is required");
+  if (requested.harness != null && !harnessSchema.safeParse(requested.harness).success) throw new InvalidPromptError("Invalid Harness");
 
-  const modelProvider = normalizePromptModelProvider(input);
-  if (input.harness != null && !harnessSchema.safeParse(input.harness).success) throw new Error("Invalid Harness");
+  let input: SubmitSessionPromptInput = await continueSessionPrompt(deps, requested);
   const localHarness = isLocalHarness(input.harness);
-  if (input.approvalMode != null && !isApprovalMode(input.approvalMode)) throw new Error("approvalMode must be one of: inherit, auto, full_access, read_only");
-  if (input.serviceTier != null && !runtimeServiceTierIdSchema.safeParse(input.serviceTier).success) throw new Error("serviceTier must be a non-empty string of at most 100 characters");
-  if (!localHarness && (input.approvalMode != null || input.serviceTier != null)) throw new Error("approvalMode and serviceTier require a local Harness");
-  if (localHarness && input.compactFirst) throw new Error("compactFirst is only supported by the cohub harness");
-  if (input.accessMode === "read_only" && input.approvalMode != null && input.approvalMode !== "read_only") throw new Error("approvalMode conflicts with read-only access");
+  if (input.approvalMode != null && !isApprovalMode(input.approvalMode)) throw new InvalidPromptError("approvalMode must be one of: inherit, auto, full_access, read_only");
+  if (input.serviceTier != null && !runtimeServiceTierIdSchema.safeParse(input.serviceTier).success) throw new InvalidPromptError("serviceTier must be a non-empty string of at most 100 characters");
+  if (!localHarness && (input.approvalMode != null || input.serviceTier != null)) throw new InvalidPromptError("approvalMode and serviceTier require a local Harness");
+  if (localHarness && input.compactFirst) throw new InvalidPromptError("compactFirst is only supported by the cohub harness");
+  if (localHarness && input.contextWindow != null) throw new InvalidPromptError("contextWindow is only supported by the cohub harness");
+  if (input.accessMode === "read_only" && input.approvalMode != null && input.approvalMode !== "read_only") throw new InvalidPromptError("approvalMode conflicts with read-only access");
   if (localHarness) {
-    assertHarnessAccess(input.harness, input.accessMode);
-    if (input.env && Object.keys(input.env).length) throw new Error("Local Harness uses its native environment; per-turn environment overrides are unavailable");
-    if (!deps.validateLocalHarness) throw new Error("Local Harness execution is unavailable on this prompt entry point");
-    await deps.validateLocalHarness(input);
+    if (hasDelegatedAuth(input.context)) throw new InvalidPromptError("App prompts run only on the cohub harness");
+    const accessError = harnessAccessError(input.harness, input.accessMode);
+    if (accessError) throw new InvalidPromptError(accessError);
+    if (input.env && Object.keys(input.env).length) throw new InvalidPromptError("Local Harness uses its native environment; per-turn environment overrides are unavailable");
+    input = await validateLocalPrompt(deps, input, requested);
   }
+  let modelProvider = normalizePromptModelProvider(input);
+  const modelContinued = !requested.model?.trim() && Boolean(modelProvider.model);
   const prevalidated = modelProvider.model &&
     modelProvider.provider &&
     options.prevalidatedModel?.model === modelProvider.model &&
@@ -429,7 +475,7 @@ export const submitSessionPrompt = async (
     ? options.prevalidatedModel
     : null;
   let modelCredential = prevalidated?.credential ?? null;
-  if (modelProvider.model && modelProvider.provider && !prevalidated && !localHarness && deps.resolvePromptModelCredential) {
+  if (modelProvider.model && modelProvider.provider && !prevalidated && !localHarness && !modelContinued && deps.resolvePromptModelCredential) {
     modelCredential = await deps.resolvePromptModelCredential({ userId, provider: modelProvider.provider, model: modelProvider.model });
     if (!modelCredential) throw new ModelUnavailableError(modelProvider.provider, modelProvider.model);
   }
@@ -465,23 +511,28 @@ export const submitSessionPrompt = async (
 
   const isDirectShellCommand = content.length === 1 && content[0]?.type === "shell_command";
   if (accessMode === "read_only" && isDirectShellCommand) {
-    throw new Error("shell_command is not allowed in read_only accessMode");
+    throw new InvalidPromptError("shell_command is not allowed in read_only accessMode");
   }
   const inputIntent = isDirectShellCommand ? "shell_command" : "prompt";
   const turnIntent: SessionTurnIntent = isDirectShellCommand ? "steer" : (input.intent ?? "followup");
   const userMessageId = deps.randomUUID();
   const requestedThinkingLevel = typeof input.thinkingLevel === "string" && isModelThinkingLevel(input.thinkingLevel.trim()) ? input.thinkingLevel.trim() : undefined;
   const requestedContextWindow = typeof input.contextWindow === "number" && Number.isSafeInteger(input.contextWindow) && input.contextWindow > 0 ? input.contextWindow : undefined;
-  const current = modelProvider.model || isDirectShellCommand || localHarness ? null : await resolveCurrentModel(deps, userId, input.sessionId);
-  const gatedModel = current ?? modelProvider;
-  const billingDecision: BillingAccessDecision | null = isDirectShellCommand || localHarness || (current?.credential ?? modelCredential) === "user"
+  if (modelContinued && !localHarness) {
+    const { model, provider } = modelProvider;
+    modelCredential = !isDirectShellCommand && model && provider
+      ? await deps.resolvePromptModelCredential?.({ userId, provider, model }) ?? null
+      : null;
+    if (!modelCredential) modelProvider = { model: null, provider: null };
+  }
+  const billingDecision: BillingAccessDecision | null = isDirectShellCommand || localHarness || modelCredential === "user"
     ? null
     : (await deps.billingUsageGate?.evaluate({
       userId,
       usageKind: "llm.turn",
       source: input.context?.kind === "scheduled_task" ? "scheduled_prompt" : "session_prompt",
-      model: gatedModel.model,
-      provider: gatedModel.provider,
+      model: modelProvider.model,
+      provider: modelProvider.provider,
       spaceId: input.spaceId,
       sessionId: input.sessionId,
     })) ?? null;
