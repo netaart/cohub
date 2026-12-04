@@ -62,14 +62,15 @@ type PageTurn = { id: string; sequence: number; status: string; metaIntent: stri
  */
 async function loadTurnPage(database: ContextDatabase, sessionId: string, turns: PageTurn[]) {
   const sequenceOf = new Map(turns.map((turn) => [turn.id, turn.sequence]));
+  const turnSequence = (turnId: string) => sequenceOf.get(turnId) ?? 0;
   const rows = (await database.select({
     id: sessionMessages.id, sessionId: sessionMessages.sessionId, turnId: sessionMessages.turnId, sequence: sessionMessages.sequence, role: sessionMessages.role,
     content: sessionMessages.content, provider: sessionMessages.provider, model: sessionMessages.model, usage: sessionMessages.usage,
     stopReason: sessionMessages.stopReason, errorMessage: sessionMessages.errorMessage, meta: sessionMessages.meta, createdAt: sessionMessages.createdAt,
   }).from(sessionMessages).where(inArray(sessionMessages.turnId, [...sequenceOf.keys()])))
-    .filter((row) => row.sessionId === sessionId)
+    .filter((row): row is typeof row & { turnId: string } => row.sessionId === sessionId && row.turnId != null)
     // Turn order first: a note written during an agent turn must follow that turn.
-    .sort((left, right) => (sequenceOf.get(left.turnId!)! - sequenceOf.get(right.turnId!)!) || left.sequence - right.sequence);
+    .sort((left, right) => (turnSequence(left.turnId) - turnSequence(right.turnId)) || left.sequence - right.sequence);
   const present = new Set(rows.map((row) => row.turnId));
   const missing = turns.filter((turn) => !present.has(turn.id) && turn.status !== "cancelled").map((turn) => turn.id);
   const fallback = missing.length ? await database.select({
@@ -84,14 +85,15 @@ async function loadTurnPage(database: ContextDatabase, sessionId: string, turns:
 function appendTurnPage(messages: RuntimeContextMessage[], { turns, rows, fallback }: Awaited<ReturnType<typeof loadTurnPage>>) {
   const shellTurns = new Set(turns.filter((turn) => turn.metaIntent === "shell_command").map((turn) => turn.id));
   const sequenceOf = new Map(turns.map((turn) => [turn.id, turn.sequence]));
+  const turnSequence = (turnId: string) => sequenceOf.get(turnId) ?? 0;
   let fallbackIndex = 0;
   const appendFallback = (turn: typeof fallback[number]) => {
     if (turn.userContent.length) messages.push({ id: typeof turn.userMessageId === "string" ? turn.userMessageId : `${turn.id}:user`, turnId: turn.id, role: "user", content: turn.userContent });
     if (turn.assistantContent?.length) messages.push({ id: `${turn.id}:assistant`, turnId: turn.id, role: turn.intent === "compact" ? "system" : "assistant", content: turn.assistantContent, provider: turn.provider, model: turn.model, meta: { compaction: turn.compaction ?? undefined, createdAt: turn.createdAt?.toISOString() } });
   };
   for (const message of rows) {
-    const turnId = message.turnId!;
-    for (let turn = fallback[fallbackIndex]; turn && turn.sequence < sequenceOf.get(turnId)!; turn = fallback[++fallbackIndex]) appendFallback(turn);
+    const { turnId } = message;
+    for (let turn = fallback[fallbackIndex]; turn && turn.sequence < turnSequence(turnId); turn = fallback[++fallbackIndex]) appendFallback(turn);
     const meta = asMeta(message.meta);
     const shellResult = shellTurns.has(turnId) && message.role === "assistant";
     messages.push({

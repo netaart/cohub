@@ -299,7 +299,7 @@ export class RuntimeDiagnostics {
     const bytes = Buffer.byteLength(line, "utf8");
     while (this.writeBufferBytes + bytes > MAX_PENDING_LOG_BYTES && this.writeBuffer.length > 0) {
       const index = this.writeBuffer.findIndex(({ event: queued }) => queued.level === "debug" || queued.level === "info");
-      const removed = this.writeBuffer.splice(index >= 0 ? index : 0, 1)[0];
+      const removed = this.writeBuffer.splice(Math.max(index, 0), 1)[0];
       if (removed) {
         this.writeBufferBytes -= removed.bytes;
         this.droppedWriteEvents += 1;

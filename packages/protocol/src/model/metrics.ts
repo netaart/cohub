@@ -320,12 +320,21 @@ export function collectToolMetrics(contents: readonly (readonly ContentBlock[])[
     else merged.push([start, end]);
   }
   const activeMs = merged.reduce((total, [start, end]) => total + end - start, 0);
-  const gap = (index: number) => merged[index]![0] - merged[index - 1]![1];
   while (merged.length > TOOL_TIMELINE_INTERVALS) {
-    let at = 1;
-    for (let index = 2; index < merged.length; index++) if (gap(index) < gap(at)) at = index;
-    merged[at - 1]![1] = merged[at]![1];
-    merged.splice(at, 1);
+    let narrowest = Number.POSITIVE_INFINITY;
+    let at = -1;
+    let joined: [number, number] | null = null;
+    let previous: [number, number] | null = null;
+    for (const [index, interval] of merged.entries()) {
+      if (previous && interval[0] - previous[1] < narrowest) {
+        narrowest = interval[0] - previous[1];
+        at = index - 1;
+        joined = [previous[0], interval[1]];
+      }
+      previous = interval;
+    }
+    if (!joined) break;
+    merged.splice(at, 2, joined);
   }
   return {
     calls: tools.size, errors: [...tools.values()].filter((tool) => tool.error).length, timedCalls: intervals.length,

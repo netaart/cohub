@@ -442,6 +442,11 @@ main {
   height: 13px;
 }
 
+.list-view .expand,
+.list-view .output-count {
+  display: none;
+}
+
 .task-preview:hover .expand,
 .task-preview:focus-visible .expand {
   opacity: 1;
@@ -537,11 +542,6 @@ main {
   min-width: 0;
   flex-direction: column;
   justify-content: center;
-}
-
-.list-view .expand,
-.list-view .output-count {
-  display: none;
 }
 
 .load-more {

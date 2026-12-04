@@ -45,7 +45,7 @@ let muted = $state(false);
 let lastVolume = $state(100);
 
 const seekValue = $derived(draftSeek ?? currentTime);
-const seekMax = $derived(duration > 0 ? duration : 0);
+const seekMax = $derived(Math.max(duration || 0, 0));
 const seekPercent = $derived(
 	seekMax > 0 ? Math.min(100, (seekValue / seekMax) * 100) : 0,
 );

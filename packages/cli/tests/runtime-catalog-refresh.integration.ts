@@ -57,7 +57,9 @@ for (const gateway of ["current", "legacy"] as const) test(`a changed catalog re
     assert.deepEqual(registration?.capabilities, initial);
     catalog = updated;
     if (gateway === "current") {
-      const frame = { type: "runtime.catalog.refresh", harness: "codex", spaceId, connectionId: registration!.connectionId } as const;
+      const connectionId = registration?.connectionId;
+      assert.ok(connectionId, "Gateway registration is missing");
+      const frame = { type: "runtime.catalog.refresh", harness: "codex", spaceId, connectionId } as const;
       relay.refreshCatalog(frame);
       relay.refreshCatalog(frame);
     }

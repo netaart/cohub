@@ -1,9 +1,9 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, sql, type TablesRelationalConfig } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import { sessionTurns } from "@cohub/db";
 import { normalizeSentTurnRef, readSessionTurnOrigin, readSessionTurnReply, type SentTurnRef, type SessionTurnOrigin } from "@cohub/protocol/model";
 
-type Executor = PgDatabase<PgQueryResultHKT, any, any>;
+type Executor = PgDatabase<PgQueryResultHKT, Record<string, unknown>, TablesRelationalConfig>;
 
 export const sentTurnRefFor = (
   origin: SessionTurnOrigin | null | undefined,

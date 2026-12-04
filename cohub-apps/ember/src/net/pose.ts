@@ -13,7 +13,7 @@ export const POSE_HZ = 15;
 export const POSE_IDLE_MS = 1000;
 export const RENDER_DELAY_MS = 120;
 
-const clamp = (value: number, min: number, max: number) => (value < min ? min : value > max ? max : value);
+const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
 export const encodePose = (pose: Pose): ArrayBuffer => {
   const bytes = new Uint8Array(POSE_BYTES);

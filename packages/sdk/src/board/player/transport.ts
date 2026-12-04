@@ -16,6 +16,7 @@ export type BoardTransportSnapshot = Readonly<{
 	nextMarker: Animation["markers"][number] | null;
 }>;
 
+// biome-ignore lint/suspicious/noConfusingVoidType: a public callback type must accept handlers that return void.
 export type BoardTransportSend = (command: BoardPlaybackCommand) => BoardPlaybackSnapshot | null | void | Promise<BoardPlaybackSnapshot | null | void>;
 
 export function createBoardTransport(options: {

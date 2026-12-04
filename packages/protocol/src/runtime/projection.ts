@@ -184,8 +184,8 @@ export function trimProjectionTurnsToCompaction(turns: CanonicalProjectionTurn[]
       }
     });
   });
-  if (boundaryTurn < 0) return turns;
-  const compaction = turns[boundaryTurn]!.messages[boundaryMessage]!;
+  const compaction = turns[boundaryTurn]?.messages[boundaryMessage];
+  if (!compaction) return turns;
   const anchor = compactionRetainedAnchor(compaction.meta);
   let startTurn = boundaryTurn;
   let startMessage = boundaryMessage + 1;

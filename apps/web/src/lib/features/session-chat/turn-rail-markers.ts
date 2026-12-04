@@ -28,7 +28,7 @@ export function findCurrentTurnAnchorSequence(
 			high = mid - 1;
 		}
 	}
-	return anchors[candidate >= 0 ? candidate : 0].sequence;
+	return anchors[Math.max(candidate, 0)].sequence;
 }
 
 /**

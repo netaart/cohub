@@ -83,7 +83,8 @@ export function createRuntimeUpdater(options: UpdaterOptions) {
   const settle = (next: UpdateTarget | null) => { target = next; options.pending(next?.version); };
   const launch = (next: UpdateTarget) => {
     const display = options.display();
-    const attempt: Attempt = { ...next, display, deferred: false, failure: failure = new AbortController() };
+    failure = new AbortController();
+    const attempt: Attempt = { ...next, display, deferred: false, failure };
     launching = attempt;
     options.log("info", "runtime.handoff_started", { version: next.version });
     const args = [
