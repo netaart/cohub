@@ -135,24 +135,26 @@ const promote = (target) => database.transaction(async (tx) => {
   return ids;
 });
 
-test("successive steers keep their acceptance order in claims and history", async () => {
+test("queued steers are claimed together in acceptance order, apart from follow-ups and shell commands", async () => {
   const sessionId = crypto.randomUUID(), spaceId = crypto.randomUUID();
   await database.insert(schema.spaceSessions).values({ id: sessionId, spaceId });
-  const [waiting, a, b] = await database.insert(schema.sessionTurns).values(["waiting", "A", "B"].map((text, i) => ({
-    sessionId, sequence: i + 1, executionKind: "agent", intent: "followup", status: "queued", userContent: [{ type: "text", text }], meta: {},
-  }))).returning();
+  const [waiting, a, b, shell] = await database.insert(schema.sessionTurns).values(
+    ["waiting", "A", "B"].map((text, i) => ({ sessionId, sequence: i + 1, executionKind: "agent", intent: "followup", status: "queued", userContent: [{ type: "text", text }], meta: {} }))
+      .concat({ sessionId, sequence: 4, executionKind: "agent", intent: "steer", status: "queued", userContent: [{ type: "shell_command", command: "ls", rawText: "!ls" }], meta: {} }),
+  ).returning();
   await promote(a);
   await promote(b);
-  const timeline = await database.select().from(schema.sessionTurns).where(eq(schema.sessionTurns.sessionId, sessionId)).orderBy(asc(schema.sessionTurns.sequence));
-  assert.deepEqual(timeline.map((turn) => turn.id), [a.id, b.id, waiting.id]);
   const first = await claimNextTurnBatch({ sessionId });
-  assert.deepEqual(first.batch.executionBatch.turnIds, [a.id]);
+  assert.deepEqual(first.batch.executionBatch.turnIds, [a.id, b.id]);
+  assert.deepEqual((await loadClaimedTurnBatch(await readTurn(b.id))).executionBatch, first.batch.executionBatch);
   await persistBatchUserMessages({ spaceId, sessionId, batch: first.batch });
-  await finish({ spaceId, sessionId, turnId: a.id });
+  await finish({ spaceId, sessionId, turnId: b.id });
   const second = await claimNextTurnBatch({ sessionId });
-  assert.deepEqual(second.batch.executionBatch.turnIds, [b.id]);
-  const history = await createRuntimeContextReader(database)({ spaceId, sessionId, beforeSequence: second.batch.ownerTurn.sequence });
-  assert.deepEqual(history.messages.map((message) => [message.turnId, message.role]), [[a.id, "user"], [a.id, "assistant"]]);
+  assert.deepEqual(second.batch.executionBatch.turnIds, [shell.id]);
+  const pending = await readTurn(waiting.id);
+  assert.equal(pending.status, "queued");
+  const history = await createRuntimeContextReader(database)({ spaceId, sessionId, beforeSequence: pending.sequence });
+  assert.deepEqual(history.messages.map((message) => [message.turnId, message.role]), [[a.id, "user"], [b.id, "user"], [b.id, "assistant"]]);
 });
 
 test("steer remains single and direct generation remains a claim barrier", async () => {

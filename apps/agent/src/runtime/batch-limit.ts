@@ -35,7 +35,7 @@ export function limitBatchToExecutionSettings<T extends { meta: unknown }>(turns
 export function limitBatchToCommands<T extends { userContent: unknown }>(turns: T[]): T[] {
   const command = (turn: T) => {
     const first = Array.isArray(turn.userContent) ? turn.userContent[0] as { type?: unknown; text?: unknown } | undefined : undefined;
-    return first?.type === "text" && typeof first.text === "string" && leadingCommand(first.text) !== null;
+    return first?.type === "shell_command" || (first?.type === "text" && typeof first.text === "string" && leadingCommand(first.text) !== null);
   };
   const end = turns.findIndex(command);
   return end === 0 ? turns.slice(0, 1) : end > 0 ? turns.slice(0, end) : turns;
