@@ -25,6 +25,16 @@ export const TURN_SPEECH_TASK_TYPE = "generation.speech" as const;
 export const isGenerationTaskType = (taskType: string) =>
   taskType === GENERATION_TASK_TYPE || taskType === TURN_SPEECH_TASK_TYPE;
 
+export type DesignVoiceRequest = {
+  prompt: string;
+  previewText: string;
+  language?: string;
+};
+
+export type PublishedVoice = { voiceId: string };
+export type DesignedVoice = PublishedVoice & { model: string };
+export type DeletedVoice = { deleted: true; alreadyAbsent: boolean };
+
 export type CreateGenerationTaskRequest = {
   spaceId: string;
   sessionId?: string | null;
