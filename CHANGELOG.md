@@ -4,6 +4,20 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.120 — 2026-12-04
+
+- **Harness-native commands and subscription limits**: Local harnesses now publish their own slash commands to the composer — Claude Code commands and skills, `/usage` and `/context`, Pi prompt templates, Cursor command files, and Codex skills — refuse commands that would change the session behind Cohub, and surface subscription quota windows in the runtime picker, `cohub runtime status`, and BYOK providers.
+- **Persistent background work**: Claude Code processes holding background Bash, Monitor, or Agent work stay alive for up to 6 hours; replies they start sync as live Turns, background shell commands are recorded as `run_command` Tasks of their originating Turn, and can be stopped from the API, SDK, CLI, or web UI without waking the model.
+- **Chat prompt continuation**: Prompts that omit harness or model now inherit the Chat's last harness, model, thinking level, service tier, and approval mode through one shared rule in `submitSessionPrompt`, unifying CLI, API, channels, hooks, scheduled prompts, and board replies; scheduled prompts can now run on local harnesses.
+- **Rewritten product documentation**: The docs were rebuilt against the current product surface with a new docs linter and integrity tests, covering apps, CLI, SDK, self-hosting, boards, local runtime, and collaboration workflows.
+
+### Bug Fixes
+
+- Silent Claude Code turns that ended after tool calls are no longer persisted as empty assistant messages; local harnesses report their own outcome and fill an empty reply from the reported result.
+- Claude narration-tagged thinking blocks are preserved as user-facing text instead of being folded into reasoning.
+- Background work survives settings changes — a Turn that cannot reuse a Claude Code process still holding work is refused instead of ending it, and commands whose end the CLI never reports settle on their last terminal status.
+- Space profile member lists now refresh correctly after reload.
+
 ## v2.119 — 2026-12-03
 
 - **BYOK model providers**: Connect your own ChatGPT (Codex) subscription and use its models under `<owner>/<name>` in any Space or surface, share a provider with teammates by username, track each user's 30-day requests and tokens, and pause cleanly with a reset countdown when the subscription hits its usage limit.
