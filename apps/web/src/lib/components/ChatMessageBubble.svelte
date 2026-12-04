@@ -592,6 +592,8 @@ const statsIdentity = $derived.by((): StatsIdentity | null => {
 	if (isFastServiceTier(modelMatch ?? undefined, serviceTier))
 		details.push(m.model_selector_fast({}, { locale }));
 	if (archiveLabel) details.push(archiveLabel);
+	if (turnMeta?.paidBySpaceWallet === true)
+		details.push(m.stats_paid_by_space_wallet({}, { locale }));
 	return {
 		name: modelName,
 		title: provider ? `${provider}/${model}` : model,

@@ -2968,6 +2968,7 @@
 	"stats_tool_errors": "Tool errors",
 	"stats_model_default": "Default",
 	"stats_model_requested": "Selected {model}",
+	"stats_paid_by_space_wallet": "Paid by Space wallet",
 	"sent_from": "From “{title}”",
 	"sent_from_chat": "From another chat",
 	"sent_to_label": "Sent to",

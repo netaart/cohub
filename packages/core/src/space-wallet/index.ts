@@ -1,23 +1,29 @@
-import { createBillingUsageGate, COHUB_BILLING_TOKEN_TYPES, type BillingOperations, type BillingUsageGate, type BillingUsageGateInput, type BillingUsageRecordInput, type BillingUsageRecordResult, type SpaceWalletBillingOperations } from "@cohub/billing";
+import { COHUB_BILLING_POLICY, createBillingUsageGate, COHUB_BILLING_TOKEN_TYPES, type BillingOperations, type BillingUsageGate, type BillingUsageGateInput, type BillingUsageRecordInput, type BillingUsageRecordResult, type SpaceWalletBillingOperations } from "@cohub/billing";
 import { spaceWalletCustomerId, walletActorReason } from "./customer.js";
 import { walletCreditsUsable } from "./policy.js";
 
 export { spaceWalletCustomerId } from "./customer.js";
-export { claimMessageWalletBilling, resolveWalletMessageEligibility } from "./message-claim.js";
+export { pinMessageBillingPayer, readMessageBillingPayers, resolveWalletMessageEligibility } from "./message-payer.js";
 export { walletCreditsUsable } from "./policy.js";
 export * from "./transfer.js";
+
+export type SpaceUsagePayer = "personal" | "space_wallet";
+
 /**
- * `payer` pins the charge to the payer a reserve hold was placed on; retries then cannot switch payers.
+ * `payer` pins the charge to a payer chosen earlier; retries then cannot switch payers.
  * `spaceWalletCharge` is the price when the wallet pays, since personal benefits never discount it.
  */
 export type WalletUsageInput = BillingUsageRecordInput & {
   spaceId?: string | null;
   retryOnly?: boolean;
-  payer?: "personal" | "space_wallet" | null;
+  payer?: SpaceUsagePayer | null;
+  pinPayer?: (payer: SpaceUsagePayer) => Promise<SpaceUsagePayer>;
   spaceWalletCharge?: { amountUsd: number; reason?: string };
 };
 
-export type WalletUsageResult = BillingUsageRecordResult & { payer: "personal" | "space_wallet" };
+export type WalletUsageResult = BillingUsageRecordResult & { payer: SpaceUsagePayer; depleted: boolean };
+
+const WALLET_MINIMUM_USD = COHUB_BILLING_POLICY.spaceWalletMinimumBalanceUsd;
 
 export function createSpaceWalletBilling(input: {
   billing: BillingOperations;
@@ -52,7 +58,7 @@ export function createSpaceWalletBilling(input: {
       if (decision.status === "allowed" || !request.spaceId || !billing.status.configured || !walletBilling.status.configured) return decision;
       try {
         const credit = await creditFor(request.spaceId);
-        if (!credit || !walletCreditsUsable(credit) || credit.netUsd <= 0) return decision;
+        if (!credit || !walletCreditsUsable(credit) || credit.netUsd < WALLET_MINIMUM_USD) return decision;
         const walletGate = createBillingUsageGate({ operations: { getCreditStatus: async () => credit } });
         const walletDecision = await walletGate.evaluate(request);
         return walletDecision.status === "allowed" ? walletDecision : decision;
@@ -63,48 +69,65 @@ export function createSpaceWalletBilling(input: {
     },
   };
 
-  async function settle(request: WalletUsageInput): Promise<WalletUsageResult> {
-    const { spaceId, retryOnly, payer, spaceWalletCharge, ...usage } = request;
-    const personal = async () => ({ ...await billing.recordUsage(usage), payer: "personal" as const });
-    const walletUsage = (id: string) => ({
-      ...usage,
-      ...(spaceWalletCharge ?? {}),
-      userId: spaceWalletCustomerId(id),
-      reason: walletActorReason(usage.userId, spaceWalletCharge?.reason ?? usage.reason),
-    });
-    // A pinned payer is idempotent under the same operation id, so its errors propagate for the caller to retry.
-    if (payer === "personal") return personal();
-    if (payer === "space_wallet") {
-      if (!spaceId) throw new Error("A Space wallet charge requires a spaceId");
-      return { ...await walletBilling.recordUsage(walletUsage(spaceId)), payer: "space_wallet" };
-    }
-    // Free for the user means free: a personal benefit that zeroes the price never routes the charge to a wallet.
-    if (!spaceId || !billing.status.configured || !walletBilling.status.configured || usage.amountUsd <= 0) return personal();
-    const walletAmountUsd = spaceWalletCharge?.amountUsd ?? usage.amountUsd;
+  // Wallet if it covers the whole charge, else a positive personal balance, else the wallet overdraws.
+  async function choosePayer(spaceId: string, usage: BillingUsageRecordInput, walletAmountUsd: number): Promise<{ payer: SpaceUsagePayer; depleted: boolean }> {
     const tokenType = usage.tokenType ?? COHUB_BILLING_TOKEN_TYPES.usdMicroCent;
-    const skipped = { tokenType, amountUsd: usage.amountUsd, status: "skipped" as const, response: null, payer: "personal" as const };
+    const credit = await creditFor(spaceId);
+    if (!credit || !walletCreditsUsable(credit) || credit.netUsd <= 0) return { payer: "personal", depleted: false };
+    if (credit.netUsd >= walletAmountUsd) {
+      const preview = await walletBilling.preflightUsage({ userId: spaceWalletCustomerId(spaceId), tokenType, usageType: usage.usageType, estimatedAmountUsd: walletAmountUsd });
+      if (preview.allowed && preview.shortfall === 0) return { payer: "space_wallet", depleted: credit.netUsd - walletAmountUsd < WALLET_MINIMUM_USD };
+    }
+    const { netUsd } = await billing.getCreditStatus({ userId: usage.userId, tokenType, grants: "none" });
+    if (!Number.isFinite(netUsd)) throw new Error("Billing returned a non-finite personal balance");
+    if (netUsd > 0) return { payer: "personal", depleted: netUsd <= usage.amountUsd };
+    return { payer: "space_wallet", depleted: true };
+  }
+
+  async function settle(request: WalletUsageInput): Promise<WalletUsageResult> {
+    const { spaceId, retryOnly, payer, pinPayer, spaceWalletCharge, ...usage } = request;
+    const walletAmountUsd = spaceWalletCharge?.amountUsd ?? usage.amountUsd;
+    const charge = async (to: SpaceUsagePayer): Promise<WalletUsageResult> => {
+      if (to === "personal") {
+        const result = await billing.recordUsage(usage);
+        return { ...result, payer: to, depleted: result.status === "overage" };
+      }
+      if (!spaceId) throw new Error("A Space wallet charge requires a spaceId");
+      const result = await walletBilling.recordUsage({
+        ...usage,
+        ...(spaceWalletCharge ?? {}),
+        userId: spaceWalletCustomerId(spaceId),
+        reason: walletActorReason(usage.userId, spaceWalletCharge?.reason ?? usage.reason),
+      });
+      if (result.status === "overage") input.warn?.("Space wallet usage created overage", { spaceId, operationId: usage.operationId, amountUsd: walletAmountUsd });
+      return { ...result, payer: to, depleted: result.status === "overage" };
+    };
+    // A pinned payer is idempotent under the same operation id, so its errors propagate for the caller to retry.
+    if (payer) return charge(payer);
+    // Free for the user means free: a personal benefit that zeroes the price never routes the charge to a wallet.
+    if (!spaceId || !billing.status.configured || !walletBilling.status.configured || usage.amountUsd <= 0) return charge("personal");
+    const tokenType = usage.tokenType ?? COHUB_BILLING_TOKEN_TYPES.usdMicroCent;
+    const skipped = { tokenType, amountUsd: usage.amountUsd, status: "skipped" as const, response: null, payer: "personal" as const, depleted: false };
     if (retryOnly) {
       input.warn?.("Space usage retry requires manual billing verification", { spaceId, operationId: usage.operationId });
       return skipped;
     }
-    let walletPays = false;
-    try {
-      const credit = await creditFor(spaceId);
-      if (credit && walletCreditsUsable(credit) && credit.netUsd >= walletAmountUsd) {
-        const preview = await walletBilling.preflightUsage({ userId: spaceWalletCustomerId(spaceId), tokenType, usageType: usage.usageType, estimatedAmountUsd: walletAmountUsd });
-        walletPays = preview.allowed && preview.shortfall === 0;
-      }
-    } catch (error) {
-      input.warn?.("Space wallet preview failed; using original payer", { spaceId, operationId: usage.operationId, error });
+    const choice = await choosePayer(spaceId, usage, walletAmountUsd).catch((error: unknown) => {
+      if (pinPayer) throw error;
+      input.warn?.("Space payer check failed; using original payer", { spaceId, operationId: usage.operationId, error });
+      return { payer: "personal" as const, depleted: false };
+    });
+    if (pinPayer) {
+      const pinned = await pinPayer(choice.payer);
+      const result = await charge(pinned);
+      return pinned === choice.payer && choice.depleted ? { ...result, depleted: true } : result;
     }
     try {
-      const result = walletPays
-        ? { ...await walletBilling.recordUsage(walletUsage(spaceId)), payer: "space_wallet" as const }
-        : await personal();
-      if (walletPays && result.status === "overage") input.warn?.("Space wallet usage created overage", { spaceId, operationId: usage.operationId });
-      return result;
+      const result = await charge(choice.payer);
+      return choice.depleted ? { ...result, depleted: true } : result;
     } catch (error) {
       // The debit may already have succeeded. Do not fall back or enqueue a rerouted charge.
+      const walletPays = choice.payer === "space_wallet";
       input.warn?.("Space usage debit failed; manual billing verification required", { spaceId, operationId: usage.operationId, sourceId: usage.sourceId, payerId: walletPays ? spaceWalletCustomerId(spaceId) : usage.userId, businessKey: walletPays ? walletBilling.businessKey : "personal", amountUsd: walletPays ? walletAmountUsd : usage.amountUsd, error });
       return skipped;
     }

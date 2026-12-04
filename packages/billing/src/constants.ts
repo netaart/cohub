@@ -4,4 +4,5 @@ export const COHUB_BILLING_POLICY = {
     "generation.video": 1.01,
   },
   failClosedUsageKinds: ["generation.video"],
+  spaceWalletMinimumBalanceUsd: 0.5,
 } as const;

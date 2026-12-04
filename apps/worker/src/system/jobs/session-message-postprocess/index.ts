@@ -1,5 +1,5 @@
-import { billingOperations, spaceWalletBillingOperations, COHUB_BILLING_TOKEN_TYPES, COHUB_BILLING_USAGE_TYPES, normalizePositiveUsd } from "@cohub/billing";
-import { claimMessageWalletBilling } from "@cohub/core/space-wallet";
+import { billingOperations, COHUB_BILLING_TOKEN_TYPES, COHUB_BILLING_USAGE_TYPES, normalizePositiveUsd } from "@cohub/billing";
+import { pinMessageBillingPayer, readMessageBillingPayers, type SpaceUsagePayer } from "@cohub/core/space-wallet";
 import { readImageToTextCalls, recordTokenUsage, resolveUsageActorUserId, tokenUsageIncrements } from "@cohub/core/sessions";
 import { sessionMessages, spaceSessions } from "@cohub/db";
 import {
@@ -19,6 +19,7 @@ import { usagePricing } from "../../../usage-pricing.js";
 import { priceUsage, type FrozenPricing } from "@cohub/core/usage-pricing";
 import { redisCommandClient } from "../../../redis.js";
 import { stopTurnsOnBillingBlock } from "./billing-stop.js";
+import { markTurnPaidBySpaceWallet } from "../../../space-wallet-turn.js";
 
 const logger = createLogger({ serviceName: "cohub-worker" });
 
@@ -55,20 +56,26 @@ const recordBilling = async (input: {
   at: Date;
   charges: LlmCharge[];
   price: FrozenPricing;
+  payers: Record<string, SpaceUsagePayer>;
 }) => {
   const results = await Promise.all(input.charges.map(async (charge) => {
     const result = await spaceWalletBilling.recordUsage({
       spaceId: input.spaceId,
       userId: input.userId,
+      payer: input.payers[charge.operationId] ?? null,
+      pinPayer: (payer) => pinMessageBillingPayer(db, input.sourceId, charge.operationId, payer),
       ...priceUsage(await input.price(llmSubject(charge, input.at)), charge.officialUsd, `LLM usage ${charge.provider}/${charge.model}`),
       tokenType: COHUB_BILLING_TOKEN_TYPES.usdMicroCent,
       usageType: COHUB_BILLING_USAGE_TYPES.generationLlm,
       sourceId: input.sourceId,
       operationId: charge.operationId,
     });
-    return result.status === "overage";
+    return result;
   }));
-  return results.includes(true);
+  return {
+    depleted: results.some((result) => result.depleted),
+    walletPaid: results.some((result) => result.payer === "space_wallet" && (result.status === "recorded" || result.status === "overage")),
+  };
 };
 
 const aggregateUsage = async (message: typeof sessionMessages.$inferSelect, spaceId: string, userId: string | null) => {
@@ -102,28 +109,25 @@ registerSystemJob(SESSION_MESSAGE_POSTPROCESS_JOB, async (job: Job) => {
 
   // Idempotent external effects first; non-idempotent hourly aggregation must remain last.
   const meta = (message.meta ?? {}) as Record<string, unknown>;
-  const alreadyAttempted = Object.hasOwn(meta, "walletBillingAttempted");
+  // Legacy claims have an unknown debit outcome, so they are never billed again.
+  const legacyClaim = Object.hasOwn(meta, "walletBillingAttempted");
   const walletEligible = meta.walletBillingEligible === true;
-  const walletMode = walletEligible && billingOperations.status.configured && spaceWalletBillingOperations.status.configured;
-  const mayBill = !message.usageAggregatedAt && !alreadyAttempted && billingOperations.status.configured;
+  const mayBill = !message.usageAggregatedAt && !legacyClaim && billingOperations.status.configured;
   const charges = mayBill && userId ? billableLlmCharges(message, usage) : [];
   const at = message.createdAt ?? new Date();
-  // Read the benefits these charges need before claiming the wallet charge: a failed read retries the
-  // job instead of mispricing, and a message whose charges need none never waits on billing.
   const price = userId && charges.length > 0
     ? await usagePricing.freeze(userId, charges.map((charge) => llmSubject(charge, at)))
     : null;
-  const shouldBill = price !== null && (!walletMode || await claimMessageWalletBilling(db, message.id));
-  // Winning the wallet claim proves no earlier attempt debited, so the charge is never a retry here.
-  const overdrawn = shouldBill && price !== null && userId !== null && await recordBilling({
+  const billed = price !== null && userId !== null ? await recordBilling({
     spaceId: walletEligible ? spaceId : undefined,
     userId,
     sourceId: message.id,
     at,
     charges,
     price,
-  });
-  if (overdrawn && userId && message.turnId) {
+    payers: readMessageBillingPayers(meta),
+  }) : null;
+  if (billed?.depleted && userId && message.turnId) {
     await stopTurnsOnBillingBlock({ db, redis: redisCommandClient, gate: spaceWalletBilling.gate }, {
       spaceId,
       sessionId,
@@ -134,6 +138,10 @@ registerSystemJob(SESSION_MESSAGE_POSTPROCESS_JOB, async (job: Job) => {
     }).then((turnIds) => {
       if (turnIds.length) logger.info("[Billing] stopping Agent Turns on insufficient balance", { spaceId, sessionId, turnIds });
     }).catch((error: unknown) => logger.warn("[Billing] failed to stop Agent Turns on insufficient balance", { spaceId, sessionId, turnId: message.turnId, error }));
+  }
+  if (billed?.walletPaid && message.turnId) {
+    await markTurnPaidBySpaceWallet(spaceId, message.turnId)
+      .catch((error: unknown) => logger.warn("[Billing] failed to flag a Space wallet Turn", { spaceId, sessionId, turnId: message.turnId, error }));
   }
   await aggregateUsage(message, spaceId, userId);
 

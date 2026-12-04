@@ -53,9 +53,10 @@ Open a Space's wallet from **Space Settings → Space wallet** (`/spaces/<spaceI
 
 ### Settlement and fallback rules
 
-- **All-or-nothing settlement (no split payments):** When usage inside a Space settles, Cohub checks the Space Wallet balance. If the Space Wallet covers the **entire** charge, the Space pays the full amount. Otherwise, the original caller's personal balance pays the full amount.
+- **Whole charges, wallet first (no split payments):** Each charge inside a Space is paid in full by one account. The Space Wallet pays when it covers the entire charge. Otherwise the caller's personal balance pays if it is still positive. If the personal balance cannot pay either, the Space Wallet pays and may go briefly negative.
+- **Minimum wallet balance:** The Space Wallet lets new usage start only while its balance is at least **$0.50**. Work already running stops once neither the Space Wallet nor the personal balance can admit usage, so an overdraft is limited to requests that were already in flight.
 - **No personal discounts on Space charges:** Personal subscription discounts and benefit multipliers apply only to personal charges. Space Wallet charges use the public or campaign price, so a usage made free by personal benefits is never routed to the Space Wallet.
-- **No double charging on ambiguous debits:** Once a debit is issued with wallet routing enabled, a timeout or error is logged and skipped rather than immediately debiting the other account.
+- **No double charging on ambiguous debits:** A debit that times out or fails is never moved to the other account. Chat usage retries against the same account, and other usage is logged for review.
 - **Non-withdrawable and no access grant:** Funds added to a Space Wallet cannot be withdrawn, and contributing to a Space Wallet does not grant Space membership or permissions.
 
 ### Funding paths and limits
@@ -163,7 +164,7 @@ cohub apps commerce orders get --app-id <app-id> --order-id <order-id>
 
 | Symptom or error | Cause and fix |
 | --- | --- |
-| Personal balance was charged even though the Space Wallet has funds | Space Wallet only pays when its balance covers the **entire** charge (no split payments), and personal discounts do not reduce Space Wallet prices. Top up the Space Wallet above the full charge cost. |
+| Personal balance was charged even though the Space Wallet has funds | The Space Wallet pays a charge only when it covers the **entire** amount, and personal discounts do not reduce Space Wallet prices. Otherwise a positive personal balance pays. Top up the Space Wallet above the full charge cost. |
 | Transfer rejected for insufficient balance even though personal balance looks high enough | Only one-time **purchased** balance is transferable (`$1–$5,000` whole USD). Free grants and subscription credits cannot be transferred into a Space Wallet. |
 | `cohub spaces wallet transfer` fails inside a Sandbox or Agent run (`transfer_forbidden`) | Balance transfers require a direct signed-in user session, not an Agent execution token or App session. Unset `COHUB_EXECUTION_TOKEN`, run `cohub auth login`, and retry from a user shell. |
 | Transfer or wallet checkout timed out or returned a 5xx error | Reuse the printed `--request-id <uuid>` to continue the same transfer or checkout safely, or check state with `cohub spaces wallet transfer-status <uuid>` / `confirm <uuid>`. Uncredited transfer remainders refund automatically. |

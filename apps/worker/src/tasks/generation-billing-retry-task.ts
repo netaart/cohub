@@ -15,6 +15,7 @@ import { taskRuns } from "@cohub/db";
 import { eq } from "drizzle-orm";
 import { db } from "../db.js";
 import { generationReserveHolds } from "../generation-billing.js";
+import { markTurnPaidBySpaceWallet } from "../space-wallet-turn.js";
 
 /**
  * Personal billing retries retain the original idempotency key. With Space
@@ -84,6 +85,9 @@ registerTask(GENERATION_BILLING_RETRY_TASK_TYPE, async (job: Job) => {
         : {}),
   } satisfies GenerationUsageBilling;
   await (data.payer ? recordGenerationTaskBilling : updateGenerationTurnBilling)(data.taskRunId, billing);
+  if (result.payer === "space_wallet" && payload.spaceId && payload.turnId && billing.status !== "skipped") {
+    await markTurnPaidBySpaceWallet(payload.spaceId, payload.turnId).catch((error) => console.warn("[Billing] failed to flag a Space wallet Turn", { taskRunId: data.taskRunId, error }));
+  }
   const holdPayerId = data.payer === "space_wallet" ? payload.spaceId && spaceWalletCustomerId(payload.spaceId) : data.userId;
   if (data.payer && holdPayerId && billing.status !== "skipped") {
     await generationReserveHolds.release(data.taskRunId, { type: data.payer, id: holdPayerId }, "retry_charged");

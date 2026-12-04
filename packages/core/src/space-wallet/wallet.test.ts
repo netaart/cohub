@@ -4,14 +4,14 @@ import { createDisabledBillingOperations, type BillingUsageRecordInput } from "@
 import { createSpaceWalletBilling, spaceWalletCustomerId } from "./index.js";
 
 const request = { spaceId: "space", userId: "user", amountUsd: 0.5, usageType: "generation.llm", sourceId: "message", operationId: "llm:message" };
-function setup(balance: number, options: { enabled?: boolean; previewFails?: boolean; debitFails?: boolean } = {}) {
+function setup(balance: number, options: { enabled?: boolean; previewFails?: boolean; debitFails?: boolean; personal?: number } = {}) {
   const debits: BillingUsageRecordInput[] = [];
   const queries: string[] = [];
   const warnings: string[] = [];
   const billing = {
     ...createDisabledBillingOperations(),
     status: { configured: true, provider: "talesofai" as const },
-    async getCreditStatus() { return { netUsd: 0, groups: [] }; },
+    async getCreditStatus() { return { netUsd: options.personal ?? 0, groups: [] }; },
     async recordUsage(input: BillingUsageRecordInput) {
       debits.push(input);
       if (options.debitFails) throw new Error("Debit response lost");
@@ -47,15 +47,24 @@ test("disabled wallets preserve personal billing without provider wallet calls",
   assert.deepEqual(fixture.queries, []);
 });
 
-test("whole charges use the wallet only when sufficient", async () => {
-  for (const [balance, payer] of [[0, "user"], [0.3, "user"], [0.5, spaceWalletCustomerId("space")]] as const) {
-    const fixture = setup(balance);
-    await fixture.service.recordUsage({ ...request, reason: "LLM usage provider/model" });
+test("the wallet pays what it covers, and a blocked personal balance never pays while the wallet is positive", async () => {
+  const wallet = spaceWalletCustomerId("space");
+  for (const [personal, balance, payer, depleted] of [
+    [0, 0, "user", false],
+    [0, 0.3, wallet, true],
+    [1, 0.3, "user", false],
+    [0.5, 0.3, "user", true],
+    [0, 0.5, wallet, true],
+    [0, 10, wallet, false],
+  ] as const) {
+    const fixture = setup(balance, { personal });
+    const result = await fixture.service.recordUsage({ ...request, reason: "LLM usage provider/model" });
     assert.equal(fixture.debits.length, 1);
     assert.equal(fixture.debits[0]?.userId, payer);
     assert.equal(fixture.debits[0]?.amountUsd, 0.5);
     assert.equal(fixture.debits[0]?.operationId, request.operationId);
     assert.equal(fixture.debits[0]?.reason, payer === "user" ? "LLM usage provider/model" : "actor_user_id=user; LLM usage provider/model");
+    assert.equal(result.depleted, depleted, `personal=${personal} wallet=${balance}`);
   }
   const fixture = setup(1);
   await fixture.service.recordUsage({ ...request, userId: "user; admin=1", reason: "x".repeat(1024) });

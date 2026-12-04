@@ -41,6 +41,7 @@ import { registerTask, type TaskHandler } from "./registry.js";
 import { finalizeGenerationSession, markGenerationSessionRunning } from "./generation-session.js";
 import { settleTurnSpeechTask } from "./turn-speech.js";
 import { spaceWalletBilling } from "../space-wallet-billing.js";
+import { markTurnPaidBySpaceWallet } from "../space-wallet-turn.js";
 
 const loader = createGenerationDeclarationLoader({
   platformConfigRoot: config.platformConfigRoot,
@@ -149,6 +150,7 @@ async function enqueueGenerationBillingRetry(input: {
   adapterType?: string | null;
   spaceId: string;
   sessionId?: string | null;
+  turnId?: string | null;
   payer: GenerationBillingRetryTaskData["payer"];
   reason: string;
   quota: GenerationUsageBilling["quota"];
@@ -172,6 +174,7 @@ async function enqueueGenerationBillingRetry(input: {
     type: GENERATION_BILLING_RETRY_TASK_TYPE,
     spaceId: input.spaceId,
     sessionId: input.sessionId ?? undefined,
+    turnId: input.turnId ?? undefined,
     userId: input.userId,
     data,
   }, {
@@ -203,6 +206,7 @@ async function recordGenerationUsageBilling(input: {
   usageType: ReturnType<typeof resolveGenerationUsageType>;
   spaceId: string;
   sessionId?: string | null;
+  turnId?: string | null;
   payer: GenerationBillingRetryTaskData["payer"];
 }): Promise<GenerationUsageBilling> {
   // An unpinned charge is priced for the user; the wallet router swaps in the wallet price if it pays.
@@ -255,6 +259,9 @@ async function recordGenerationUsageBilling(input: {
       ? { amountUsd: walletCharge.amountUsd, discountMultiplier: walletCharge.discountMultiplier }
       : {};
     if (result.status === "overage") console.warn("[Billing] generation usage recorded as overage", { ...context, ...charged, payer: result.payer });
+    if (result.payer === "space_wallet" && input.turnId && (result.status === "recorded" || result.status === "overage")) {
+      await markTurnPaidBySpaceWallet(input.spaceId, input.turnId).catch((error) => console.warn("[Billing] failed to flag a Space wallet Turn", { ...context, error }));
+    }
     if (result.status === "disabled" || result.status === "skipped") {
       return {
         ...billingPricing,
@@ -277,6 +284,7 @@ async function recordGenerationUsageBilling(input: {
       adapterType: input.adapterType ?? null,
       spaceId: input.spaceId,
       sessionId: input.sessionId,
+      turnId: input.turnId,
       payer: input.payer,
       reason: charge.reason,
       quota,
@@ -368,6 +376,7 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
       usageType,
       spaceId,
       sessionId,
+      turnId,
       payer: data.reserveHold?.payer.type ?? null,
     });
     if (data.reserveHold) {
