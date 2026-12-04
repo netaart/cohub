@@ -1,5 +1,21 @@
 # @neta-art/cohub-cli
 
+## 10.43.0
+
+### Minor Changes
+
+- 4ff2d07: Local Harnesses publish their own commands to the composer's `/` menu: Claude Code commands, skills and a few built-ins such as `/usage` and `/context`, Pi prompt templates and skills, Cursor command files, and Codex skills as `$name`. Commands that would change the session behind Cohub are refused before they start. A Claude Code command's output is now its Turn's reply instead of being dropped. Subscription usage windows from Claude Code, Codex and Pi's Claude subscriptions are kept across restarts, shown in the Harness menu and printed by `cohub runtime status`. BYOK providers show their quota windows too (`cohub byok show`).
+- 169702f: A prompt to an existing Chat continues what it leaves out, as Web does: the last Harness, then that Harness's model, thinking level, service tier and approval mode. `cohub prompt` no longer defaults `--harness` to `cohub`, prints where the prompt went, and scheduled prompts can run on a Local Harness.
+- 84ba9ee: Claude Code background work survives its Turn: a process holding a background command, Monitor or Agent is kept while the work runs, and the reply Claude Code starts when a task reports becomes a live Turn of the Session, woken from the launching call (`origin.kind: background_task`) or replying from the Agent's Session. A background shell command is recorded as a `run_command` Task of its Turn, and a Runtime update waits for held background work. `tasks.stop` and `cohub tasks stop` stop a background command in the cloud or on the Runtime without waking the model. A kept Claude Code process switches model and effort in place, and runs without the tools that schedule prompts inside the process; a Turn that would need a new process while background work runs is refused rather than ending the work.
+
+### Patch Changes
+
+- 6be9367: Claude narration — thinking blocks whose signature tags them as the model's words to the user — is kept as text, and a Claude Code Turn whose final message streamed empty takes its reply from the reported result.
+- Updated dependencies [4ff2d07]
+- Updated dependencies [169702f]
+- Updated dependencies [84ba9ee]
+  - @neta-art/cohub@13.37.0
+
 ## 10.42.0
 
 ### Minor Changes
