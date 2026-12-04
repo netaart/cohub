@@ -7,7 +7,6 @@ import { createLogger } from "@cohub/infra/logging";
 import { Worker, type Processor } from "bullmq";
 import {
   resolveQueueConcurrencyPerWorkerByName,
-  attachWorkerEventLogger,
   closeWorkerGracefully,
   COHUB_TASKS_QUEUE,
   createBullmqRedisConnection,
@@ -19,6 +18,7 @@ import { getTracer, extractTrace } from "@cohub/infra/tracing/propagator";
 import { config, assertRequiredConfig } from "./config.js";
 import { getTaskHandler, getRegisteredTasks, markTaskRunFailed } from "./tasks/registry.js";
 import { markCreateSpaceJobFailed } from "./tasks/create-space-task.js";
+import { attachTaskWorkerEventLogger } from "./task-worker-logging.js";
 
 const logger = createLogger({ serviceName: "cohub-worker" });
 // Auto-register all tasks
@@ -69,11 +69,7 @@ const taskWorker = new Worker(COHUB_TASKS_QUEUE, processor, {
   telemetry: createQueueTelemetry("cohub-worker"),
 });
 
-attachWorkerEventLogger(taskWorker, {
-  serviceName: "Worker",
-  queueName: COHUB_TASKS_QUEUE,
-  logCompletedResult: true,
-});
+attachTaskWorkerEventLogger(taskWorker);
 
 taskWorker.on("failed", (job, error) => {
   if (!job) return;
