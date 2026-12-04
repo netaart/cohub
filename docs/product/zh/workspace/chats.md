@@ -76,7 +76,7 @@ cohub -s <space> spaces sessions files <sessionId> --limit 100
 
 ### 引导（Steer）、停止（Stop）、取消与分叉（Fork）
 
-- **引导（Steer）：** 插队执行而不粗暴中断正在跑的工具。云端 Turn 会等当前已发出的工具调用完成后，在下一次模型请求前停下，把引导消息连同工具结果一起作为下一回合执行；本地 Harness 上的 Turn 则会立即停止。引导消息始终单独执行，不受 `followupDelivery` 影响。Web 端可在排队消息上点击 **现在引导**（Steer now），CLI 可用 `--steer` 或 `turns steer`。
+- **引导（Steer）：** 插队执行而不粗暴中断正在跑的工具。云端 Turn 会等当前已发出的工具调用完成后，在下一次模型请求前停下，把引导消息连同工具结果一起作为下一回合执行；本地 Harness 上的 Turn 则会立即停止。多条排队的引导消息会按排队顺序一起发给模型，作为同一回合中的独立消息，不受 `followupDelivery` 影响；遇到斜杠命令或 Shell 命令、Harness 或审批模式不同，或超出单回合上限时另起一回合。Web 端可在排队消息上点击 **现在引导**（Steer now），CLI 可用 `--steer` 或 `turns steer`。
 - **停止（Stop）：** 立即中断当前运行中的 Turn。在 Web 端，停止还会把排队中的引导和 follow-up 按原顺序退回输入框（位于现有草稿之前；包含无法退回输入框的附件的消息会留在队列中）。对于 Cohub 无法联系但已在远端结束的终端任务，可使用 `turns stop --confirm-stopped` 结单。
 - **取消（Cancel）：** 在排队中的 follow-up 开始执行前将其取消。
 - **分叉（Fork）：** 从任意已结束的 Turn 分叉出一条新 Chat，保留原对话历史不变。

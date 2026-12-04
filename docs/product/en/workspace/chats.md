@@ -76,7 +76,7 @@ The earliest queued follow-up chooses the delivery mode for that claim.
 
 ### Steer, Stop, Cancel, and Fork
 
-- **Steer:** Jumps the queue without aborting active tools. On a cloud turn, the Agent finishes its in-flight tool calls, stops before the next model request, and runs the steer next with those tool results in context. On a local Harness, the running turn stops immediately. Steers always run on their own regardless of `followupDelivery`. Click **Steer now** on a queued follow-up in Web, or use CLI `--steer` / `turns steer`.
+- **Steer:** Jumps the queue without aborting active tools. On a cloud turn, the Agent finishes its in-flight tool calls, stops before the next model request, and runs the steer next with those tool results in context. On a local Harness, the running turn stops immediately. Queued steers are sent together in one turn, in queue order, regardless of `followupDelivery`; a slash or shell command, a Harness or approval mode change, or the per-turn budget starts a new turn. Click **Steer now** on a queued follow-up in Web, or use CLI `--steer` / `turns steer`.
 - **Stop:** Interrupts the active turn immediately. In Web, stopping also restores queued steers and follow-ups back into the composer in order ahead of your current draft (queued messages whose attachments cannot be restored stay in the queue). For an unreachable terminal run that has already exited locally, pass `--confirm-stopped` to `turns stop`.
 - **Cancel:** Removes a queued follow-up before it runs.
 - **Fork:** Branches a new Chat from any settled turn without modifying the original thread.

@@ -162,6 +162,10 @@ async function claimQueuedTurns(tx: Transaction, queued: TurnRow[]): Promise<Cla
   };
 }
 
+function limitQueuedBatch(turns: TurnRow[]): TurnRow[] {
+  return limitBatchSize(limitBatchToCommands(limitBatchToExecutionSettings(turns)), (turn) => Buffer.byteLength(JSON.stringify(turn.userContent ?? []), "utf8"));
+}
+
 async function resolveFollowupDelivery(tx: Transaction, userUuid: string | null): Promise<FollowupDelivery> {
   if (!userUuid) return DEFAULT_FOLLOWUP_DELIVERY;
   const [home] = await tx.select({ id: spaces.id }).from(spaces)
@@ -211,12 +215,11 @@ export async function claimNextTurnBatch(input: Pick<AgentTurnJobData, "sessionI
       select id, session_id, user_uuid, sequence, status, intent, user_content, user_text, meta, updated_at
       from v2.session_turns
       where session_id = ${input.sessionId} and execution_kind = 'agent' and status = 'queued' and intent = 'steer' and ${beforeGeneration}
-      order by updated_at asc, sequence asc
-      limit 1
+      order by sequence asc
     `);
-    const steer = steerRows[0] ? normalizeTurn(steerRows[0] as Record<string, unknown>) : null;
-    if (steer) {
-      const batch = await claimQueuedTurns(tx, [steer]);
+    const steers = steerRows.map((row) => normalizeTurn(row as Record<string, unknown>));
+    if (steers.length > 0) {
+      const batch = await claimQueuedTurns(tx, limitQueuedBatch(steers));
       return batch ? { kind: "claimed" as const, batch } : { kind: "noop" as const };
     }
 
@@ -230,10 +233,7 @@ export async function claimNextTurnBatch(input: Pick<AgentTurnJobData, "sessionI
     if (followups.length === 0) return { kind: "noop" as const };
 
     const delivery = await resolveFollowupDelivery(tx, followups[0]?.userUuid ?? null);
-    const selected = delivery === "one_by_one"
-      ? followups.slice(0, 1)
-      : limitBatchSize(limitBatchToCommands(limitBatchToExecutionSettings(followups)), (turn) => Buffer.byteLength(JSON.stringify(turn.userContent ?? []), "utf8"));
-    const batch = await claimQueuedTurns(tx, selected);
+    const batch = await claimQueuedTurns(tx, delivery === "one_by_one" ? followups.slice(0, 1) : limitQueuedBatch(followups));
     return batch ? { kind: "claimed" as const, batch } : { kind: "noop" as const };
   });
   if (recovered) void onTurnSettled(recovered);
