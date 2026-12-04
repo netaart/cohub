@@ -401,8 +401,8 @@ importers:
         specifier: ^2.0.2
         version: 2.0.2(bare-buffer@3.7.3)(supports-color@10.2.2)
       '@neta-art/generation':
-        specifier: 0.2.19
-        version: 0.2.19
+        specifier: 0.2.20
+        version: 0.2.20
       '@opentelemetry/api':
         specifier: ^1.9.1
         version: 1.9.1
@@ -785,8 +785,8 @@ importers:
         specifier: ^2.0.2
         version: 2.0.2(bare-buffer@3.7.3)(supports-color@10.2.2)
       '@neta-art/generation':
-        specifier: 0.2.19
-        version: 0.2.19
+        specifier: 0.2.20
+        version: 0.2.20
       '@opentelemetry/api':
         specifier: ^1.9.1
         version: 1.9.1
@@ -1202,8 +1202,8 @@ importers:
         specifier: ^2.1.0
         version: 2.1.0(@opentelemetry/api@1.9.1)(drizzle-orm@0.45.4(@cloudflare/workers-types@5.20261120.1)(@electric-sql/pglite@0.5.17)(@opentelemetry/api@1.9.1)(kysely@0.28.20)(postgres@4.1.1))
       '@neta-art/generation':
-        specifier: 0.2.19
-        version: 0.2.19
+        specifier: 0.2.20
+        version: 0.2.20
       '@opentelemetry/api':
         specifier: ^1.9.1
         version: 1.9.1
@@ -1298,8 +1298,8 @@ importers:
   packages/protocol:
     dependencies:
       '@neta-art/generation':
-        specifier: 0.2.19
-        version: 0.2.19
+        specifier: 0.2.20
+        version: 0.2.20
       es-module-lexer:
         specifier: 3.0.5
         version: 3.0.5
@@ -3213,8 +3213,8 @@ packages:
       '@emnapi/core': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
       '@emnapi/runtime': ^1.7.1 || 2.0.0-beta.2 || 2.0.0-beta.3
 
-  '@neta-art/generation@0.2.19':
-    resolution: {integrity: sha512-TH+e75I1uWuW65BeMHVrWkanwYIV18JMLoVgz2JAFzzd2/vCwtcaMVzREoruTZNTZuX3DQZ8ivwsmdH4AKNvag==}
+  '@neta-art/generation@0.2.20':
+    resolution: {integrity: sha512-d9LwHuCIIJyRUcX6x3orOm9UjrJNPR8swhbJLnlC74iENaGHacCzVw+H91joH3sBavuhnoCpwjR/c5i2kQG+zQ==}
     engines: {node: '>=20.0.0'}
     hasBin: true
 
@@ -8879,7 +8879,7 @@ snapshots:
       '@tybys/wasm-util': 0.10.5
     optional: true
 
-  '@neta-art/generation@0.2.19':
+  '@neta-art/generation@0.2.20':
     dependencies:
       '@openrouter/sdk': 1.4.25
       '@typesafe-ai/sdk': 0.6.0

@@ -12,6 +12,12 @@ export type LiveFileChange = {
 	at: number;
 	turnId: string | null;
 	active: boolean;
+	/**
+	 * Set while the tool call's arguments are still streaming, so `path` may be
+	 * a prefix of the real one. Drafts are rebuilt on every observation instead
+	 * of accumulating; `shadowed` is the settled entry the draft sits on top of.
+	 */
+	draft?: { toolUseId: string; shadowed: LiveFileChange | null };
 };
 
 export type SessionFileEntry = Omit<
@@ -172,7 +178,14 @@ export function patchTaskRun(
 	};
 }
 
-/** Write/edit tool calls of a live stream; active until their result arrives. */
+/**
+ * Write/edit tool calls of a live stream; active until their result arrives.
+ *
+ * A live call without `_meta.toolStatus` or a result is still drafting: its
+ * `path` argument grows chunk by chunk ("ne" → "neta-stud" → …). Such calls
+ * become draft entries that are replaced on the next observation, so partial
+ * paths never pile up as separate files.
+ */
 export function extractLiveFileChanges(input: {
 	spaceId: string;
 	liveBlocks: readonly ContentBlock[];
@@ -186,7 +199,27 @@ export function extractLiveFileChanges(input: {
 	for (const block of [...input.archivedBlocks, ...input.liveBlocks]) {
 		if (block.type === "tool_result") finished.add(block.tool_use_id);
 	}
-	const next = new Map(input.previous);
+	const next = new Map<string, LiveFileChange>();
+	const draftAt = new Map<string, { at: number; turnId: string | null }>();
+	for (const [path, change] of input.previous) {
+		if (!change.draft) {
+			next.set(path, change);
+			continue;
+		}
+		if (!input.streaming) {
+			// The stream ended before the call settled; keep its last known path
+			// and let the index refresh decide whether it stays.
+			const { draft: _draft, ...settled } = change;
+			next.set(path, settled);
+			continue;
+		}
+		draftAt.set(change.draft.toolUseId, {
+			at: change.at,
+			turnId: change.turnId,
+		});
+		// The partial path is dropped; a draft that still streams is re-added.
+		if (change.draft.shadowed) next.set(path, change.draft.shadowed);
+	}
 	const visit = (block: ContentBlock, live: boolean) => {
 		if (block.type !== "tool_use") return;
 		const kind = FILE_CHANGE_TOOLS[block.name];
@@ -197,12 +230,25 @@ export function extractLiveFileChanges(input: {
 		if (!path) return;
 		const previous = next.get(path);
 		const turnId = input.turnId ?? previous?.turnId ?? null;
+		const drafted = draftAt.get(block.id);
+		const earlier =
+			drafted && drafted.turnId === turnId
+				? drafted.at
+				: previous && previous.turnId === turnId
+					? previous.at
+					: undefined;
+		const active = input.streaming && live && !finished.has(block.id);
+		const drafting = active && block._meta?.toolStatus === undefined;
+		const settled = previous?.draft ? previous.draft.shadowed : previous;
 		next.set(path, {
 			path,
 			kind,
-			at: previous && previous.turnId === turnId ? previous.at : input.now,
+			at: earlier ?? input.now,
 			turnId,
-			active: input.streaming && live && !finished.has(block.id),
+			active,
+			...(drafting
+				? { draft: { toolUseId: block.id, shadowed: settled ?? null } }
+				: {}),
 		});
 	};
 	for (const block of input.archivedBlocks) visit(block, false);
@@ -227,7 +273,9 @@ export function sameLiveFileChanges(
 			other.kind !== change.kind ||
 			other.active !== change.active ||
 			other.at !== change.at ||
-			other.turnId !== change.turnId
+			other.turnId !== change.turnId ||
+			other.draft?.toolUseId !== change.draft?.toolUseId ||
+			other.draft?.shadowed !== change.draft?.shadowed
 		)
 			return false;
 	}

@@ -150,6 +150,7 @@ export type WorkerLoggerOptions = {
   serviceName: string;
   queueName: string;
   logCompletedResult?: boolean;
+  mapCompletedResultForLog?: (jobName: string, result: unknown) => unknown;
   shouldLogCompleted?: (job: { id?: string; name?: string; attemptsMade?: number } | undefined, result: unknown) => boolean;
 };
 
@@ -166,7 +167,13 @@ export const attachWorkerEventLogger = (worker: Worker, options: WorkerLoggerOpt
 
   worker.on("completed", (job, result) => {
     if (options.shouldLogCompleted && !options.shouldLogCompleted(job, result)) return;
-    const suffix = options.logCompletedResult ? ` result=${safeJson(redactSensitiveData(result))}` : "";
+    let suffix = "";
+    if (options.logCompletedResult) {
+      const resultForLog = options.mapCompletedResultForLog
+        ? options.mapCompletedResultForLog(job.name, result)
+        : result;
+      suffix = ` result=${safeJson(redactSensitiveData(resultForLog))}`;
+    }
     logger.info(`${prefix} bullmq.job.completed ${queue} ${formatJob(job)}${suffix}`);
   });
 
