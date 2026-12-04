@@ -48,6 +48,7 @@ export class HostActivity {
   private prompt: { uuid: string | null; started: boolean; listener: (event: JsonRecord) => void } | null = null;
   private readonly watchers = new Set<() => void>();
   private readonly running = new Map<string, CommandTask>();
+  private readonly finals = new Map<string, string>();
   private readonly calls = new Map<string, string>();
   private cwd = "";
 
@@ -57,15 +58,15 @@ export class HostActivity {
       this.closed = true;
       this.tasks.clear();
       this.replying = false;
-      const ended = [...this.running.values()];
-      this.running.clear();
-      for (const task of ended) this.commands?.ended(task, null);
+      for (const id of [...this.running.keys()]) this.end(id, null);
       for (const settle of [...this.controls.values()]) settle(null);
       for (const watcher of this.watchers) watcher();
     });
   }
 
   get holding(): boolean { return this.tasks.size > 0; }
+
+  get busy(): boolean { return this.holding || this.replying; }
 
   attach(uuid: string | null, listener: (event: JsonRecord) => void): () => void {
     const prompt = { uuid, started: false, listener };
@@ -167,10 +168,18 @@ export class HostActivity {
       this.commands?.started(task);
       return;
     }
-    const task = event.subtype === "task_notification" ? this.running.get(id) : undefined;
+    if (event.subtype === "task_notification") this.end(id, { status: text(event.status), summary: text(event.summary), outputFile: text(event.output_file) || null });
+    const status = text(record(event.patch).status);
+    if (event.subtype === "task_updated" && TERMINAL_TASK.has(status) && this.running.has(id)) this.finals.set(id, status);
+  }
+
+  private end(id: string, end: CommandEnd): void {
+    const task = this.running.get(id);
     if (!task) return;
+    const status = this.finals.get(id);
     this.running.delete(id);
-    this.commands?.ended(task, { status: text(event.status), summary: text(event.summary), outputFile: text(event.output_file) || null });
+    this.finals.delete(id);
+    this.commands?.ended(task, end ?? (status ? { status, summary: "", outputFile: null } : null));
   }
 
   private track(event: JsonRecord): boolean {

@@ -113,20 +113,26 @@ export function createBackgroundCommands(
 		void restoreCachedTaskRuns(spaceId, sessionId).then(() => {
 			if (live) refresh();
 		});
-		void sdk.tasks
-			.list({
-				spaceId,
-				sessionId,
-				taskType: "run_command",
-				limit: SESSION_COMMANDS_LIMIT,
-			})
-			.then(({ runs }) => {
+		const list = (status?: "active") =>
+			sdk.tasks
+				.list({
+					spaceId,
+					sessionId,
+					taskType: "run_command",
+					status,
+					limit: SESSION_COMMANDS_LIMIT,
+				})
+				.then(({ runs }) => runs)
+				.catch((error) => {
+					console.warn("[background-commands] refresh failed", error);
+					return [];
+				});
+		void Promise.all([list(), list("active")])
+			.then((pages) => {
+				const runs = pages.flat();
 				for (const run of runs) fetched.add(`${run.id}:${run.updatedAt}`);
 				if (live && runs.length > 0) merge(spaceId, runs);
 			})
-			.catch((error) =>
-				console.warn("[background-commands] refresh failed", error),
-			)
 			.finally(() => {
 				listed = true;
 				if (live) refresh();

@@ -312,11 +312,7 @@ export async function runStreamJson(profile: StreamJsonProfile, executor: Execut
   const { endpoints: lookup } = profile;
   const [content, endpoints] = await Promise.all([prompt(profile, input), lookup ? bestEffort(() => lookup(executor.cwd)) : null]);
   signal.throwIfAborted();
-  let kept = profile.warm ? await executor.warm.take(input.sessionId, prepared.resume === "native" ? session.nativeSessionId : "", launch) : null;
-  if (kept && !await HostActivity.of(kept).tune(tuning)) {
-    await closeHost(kept, null).catch(() => undefined);
-    kept = null;
-  }
+  const kept = profile.warm ? await executor.warm.take(input.sessionId, prepared.resume === "native" ? session.nativeSessionId : "", launch, tuning) : null;
   const { COHUB_TURN_ID: _turnId, ...sessionEnvironment } = turnEnvironment(input);
   const host = kept ?? new JsonRpcProcess(...harnessCommand(executable, args, executor.cwd), executor.cwd, "stream", profile.warm ? sessionEnvironment : turnEnvironment(input));
   turn.spawned(host);

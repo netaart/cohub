@@ -1,7 +1,7 @@
 import type { LocalHarness } from "@neta-art/cohub";
 import type { JsonRecord, JsonRpcProcess } from "../json-rpc.js";
 import { confirmQuiescentProcessGroup } from "../process-group.js";
-import type { HostActivity, ReplyHandler } from "./host-activity.js";
+import type { HostActivity, HostTuning, ReplyHandler } from "./host-activity.js";
 import type { StreamJsonIdentity } from "./stream-json.js";
 
 const IDLE_MS = 2 * 60_000;
@@ -53,11 +53,17 @@ export class WarmHosts {
     return this.live.get(key(harness, nativeSessionId))?.activity ?? null;
   }
 
-  async take(sessionId: string, nativeSessionId: string, launch: string): Promise<JsonRpcProcess | null> {
+  async take(sessionId: string, nativeSessionId: string, launch: string, tuning: HostTuning): Promise<JsonRpcProcess | null> {
     const entry = this.warm.get(sessionId);
-    if (entry?.nativeSessionId === nativeSessionId && entry.launch === launch && !entry.activity.closed) {
-      this.forget(sessionId);
-      return entry.activity.host;
+    if (entry && !entry.activity.closed) {
+      const reused = entry.nativeSessionId === nativeSessionId && entry.launch === launch && await entry.activity.tune(tuning);
+      if (this.warm.get(sessionId) === entry && !entry.activity.closed) {
+        if (reused) {
+          this.forget(sessionId);
+          return entry.activity.host;
+        }
+        if (entry.activity.busy) throw new Error("This Chat still has background work running in a process this Turn cannot reuse; stop the background work and try again");
+      }
     }
     this.retire(sessionId);
     const closing = this.closing.get(sessionId);
@@ -88,7 +94,7 @@ export class WarmHosts {
     if (this.warm.get(sessionId) !== entry) return;
     const { activity } = entry;
     if (activity.closed || (activity.replying && !activity.lifecycle)) { this.retire(sessionId); return; }
-    const busy = activity.holding || activity.replying;
+    const busy = activity.busy;
     if (busy && entry.heldSince !== null && entry.heldFor === activity.started) return;
     if (entry.timer) clearTimeout(entry.timer);
     entry.heldSince = busy ? Date.now() : null;

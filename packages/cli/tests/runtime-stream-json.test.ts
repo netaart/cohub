@@ -335,6 +335,20 @@ test("a background command is a Task of the Turn that started it: running, then 
   }
 });
 
+test("a Turn that cannot reuse a process holding background work is refused, and the work keeps running", async () => {
+  const { native, spawns, turn, run, close } = await backgroundRuntime();
+  try {
+    const launch = turn("background that lingers");
+    const { session } = await run(launch);
+    await assert.rejects(run({ ...turn("continue", launch.turnId), accessMode: "read_only" }), /background work running/);
+    assert.equal(native.executor.warm.activity("claude", session.nativeSessionId)?.holding, true);
+    assert.equal((await run(turn("continue", launch.turnId))).event.resume, "native");
+    assert.equal((await readFile(spawns, "utf8")).trim().split("\n").length, 1);
+  } finally {
+    await close();
+  }
+});
+
 test("discovery checks the CLI, lists models with a default and skips unusable harnesses when asked", async () => {
   const previous = process.env.STREAM_JSON_FIXTURE_HELP;
   const previousBaseUrl = process.env.ANTHROPIC_BASE_URL;
