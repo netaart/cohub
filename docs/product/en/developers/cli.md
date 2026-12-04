@@ -4,7 +4,7 @@ description: Install the Cohub CLI, sign in, choose a target Space, and run Spac
 seoDescription: Install @neta-art/cohub-cli, sign in with cohub auth login, set the target Space, and run prompts, files, Apps, Boards, displays and generation from a terminal.
 ---
 
-This page is for running Cohub work from a terminal instead of the web app: asking a Chat to do something, moving files in and out of a Space, publishing an App, reading a Board, or generating media. It covers installation, sign-in, how the CLI decides which Space a command acts on, every top-level command group, and the errors you are most likely to hit.
+This page is for running Cohub work from a terminal instead of the web app: asking a Chat to do something, moving files in and out of a Space, publishing an App, reading a Board, or generating media. It covers installation, sign-in, how the CLI decides which Space a command acts on, every top-level command group, and the errors you are most likely to hit. For a worked example, see [drive an AI agent in a Space from your terminal](/guides/ai-agent-cli).
 
 Package: `@neta-art/cohub-cli` (Node.js 24 or newer).
 

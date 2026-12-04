@@ -256,7 +256,16 @@ const cliLines = [
 				lede={m.landing_section_sameroom_lede({}, { locale })}
 				centered
 				divided
-			/>
+			>
+				{#snippet ledeSuffix()}{m.landing_section_sameroom_lede_suffix_prefix({}, { locale })}<a
+						href={zh
+							? "/zh/use-cases/multiplayer-ai-chat"
+							: "/use-cases/multiplayer-ai-chat"}
+						rel="external"
+						class="lede-link"
+						>{m.landing_section_sameroom_lede_suffix_link({}, { locale })}</a
+					>{m.landing_section_sameroom_lede_suffix_after({}, { locale })}{/snippet}
+			</LandingSection>
 
 			<!-- 4 · Live Works — the strongest outcome: a real URL that feeds back.
 			     Text-only like Same room; the centred pose keeps the run of
@@ -267,7 +276,16 @@ const cliLines = [
 				lede={m.landing_section_liveapps_lede({}, { locale })}
 				centered
 				divided
-			/>
+			>
+				{#snippet ledeSuffix()}{m.landing_section_liveapps_lede_suffix_prefix({}, { locale })}<a
+						href={zh
+							? "/zh/use-cases/publish-app-from-ai-sandbox"
+							: "/use-cases/publish-app-from-ai-sandbox"}
+						rel="external"
+						class="lede-link"
+						>{m.landing_section_liveapps_lede_suffix_link({}, { locale })}</a
+					>{m.landing_section_liveapps_lede_suffix_after({}, { locale })}{/snippet}
+			</LandingSection>
 
 			<!-- 5 · Everywhere — the phone capture beside a real terminal session -->
 			<LandingSection
@@ -335,7 +353,14 @@ const cliLines = [
 					<div class="cta-card">
 						<h2 class="cta-title">{m.landing_closing_title({}, { locale })}</h2>
 						<p class="cta-lede">
-							{m.landing_closing_lede({}, { locale })}
+							{m.landing_closing_lede_prefix({}, { locale })}<a
+								href={zh
+									? "/zh/guides/self-host-cohub"
+									: "/guides/self-host-cohub"}
+								rel="external"
+								class="cta-lede-link"
+								>{m.landing_closing_lede_link({}, { locale })}</a
+							>{m.landing_closing_lede_suffix({}, { locale })}
 						</p>
 						<div class="hero-actions justify-center">
 							<button type="button" onclick={handlePrimaryCta} class="cta cta-invert group">
@@ -615,6 +640,21 @@ const cliLines = [
 		font-size: 16px;
 		line-height: 1.7;
 		color: color-mix(in srgb, var(--brand-contrast-fg) 88%, transparent);
+	}
+
+	.cta-lede-link {
+		color: var(--brand-contrast-fg);
+		text-decoration: underline;
+		text-underline-offset: 3px;
+		text-decoration-color: color-mix(
+			in srgb,
+			var(--brand-contrast-fg) 55%,
+			transparent
+		);
+		transition: text-decoration-color 0.2s;
+	}
+	.cta-lede-link:hover {
+		text-decoration-color: var(--brand-contrast-fg);
 	}
 
 	.footer-heading {

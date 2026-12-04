@@ -10,13 +10,11 @@ seoDescription: Cohub 产品文档总入口，涵盖入门、工作区、创作�
 
 Cohub 以 Space 为边界组织成员、Agent、文件与执行环境，常见操作按以下顺序展开：
 
-```text
-创建 Space（云端 Sandbox 或本地 Runtime）
-  → 打开 Chat 向 Agent 发送提示
-  → 查看或编辑文件、Board 与预览端口
-  → 创建 Save（不可变快照，用于查看、Diff 或分叉新 Space）
-  → 将单文件、.board、目录或端口发布为 App
-```
+1. 创建 Space（[云端 Sandbox](/zh/guides/ai-agent-sandbox) 或本地 Runtime）
+2. 打开 Chat 向 Agent 发送提示
+3. 查看或编辑文件、Board 与预览端口
+4. 创建 Save（不可变快照，用于查看、Diff 或分叉新 Space）
+5. [将单文件、.board、目录或端口发布为 App](/zh/use-cases/publish-app-from-ai-sandbox)
 
 Web 界面、`cohub` CLI 与 `@neta-art/cohub` SDK 操作的是同一套 Space 状态与能力。
 
@@ -30,7 +28,7 @@ Web 界面、`cohub` CLI 与 `@neta-art/cohub` SDK 操作的是同一套 Space �
 | **工作区** | Spaces、Chats、Files、云端 Sandbox、不可变 Saves、本地 Runtime 与屏幕显示 | [Spaces](/zh/docs/workspace/spaces)、[Chats](/zh/docs/workspace/chats)、[Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox)、[Saves](/zh/docs/workspace/saves)、[本地 Runtime](/zh/docs/workspace/local-runtime)、[屏幕与显示](/zh/docs/workspace/displays) |
 | **创作与分享** | 发布 Apps、编辑 `.board` 画板、模型与多模态生成、公共文件直链 | [Apps](/zh/docs/create/apps)、[画板](/zh/docs/create/boards)、[模型与多模态生成](/zh/docs/create/media-and-models)、[公共文件](/zh/docs/create/public-files) |
 | **协作** | Space 角色（`host`/`builder`/`guest`）、邀请与访问策略、外部消息渠道（Discord、飞书/Lark、微信、QQ）与实时房间 | [成员、邀请与权限](/zh/docs/collaborate/members-and-access)、[外部消息渠道](/zh/docs/collaborate/channels)、[实时房间与音视频](/zh/docs/collaborate/rooms) |
-| **扩展** | 挂载 Mods、Skills、提示模板、用户规则、Tasks、定时调度与 `.cohub/hooks` Space Hooks | [Mods、Skills 与提示模板](/zh/docs/extend/mods-skills-and-prompts)、[任务与定时提示](/zh/docs/extend/tasks-and-schedules)、[Space Hooks 与 Webhooks](/zh/docs/extend/hooks-and-webhooks) |
+| **扩展** | 挂载 Mods、Skills、提示模板、用户规则、Tasks、定时调度与 `.cohub/hooks` [Space Hooks](/zh/features/space-hooks) | [Mods、Skills 与提示模板](/zh/docs/extend/mods-skills-and-prompts)、[任务与定时提示](/zh/docs/extend/tasks-and-schedules)、[Space Hooks 与 Webhooks](/zh/docs/extend/hooks-and-webhooks) |
 | **账户** | BYOK 模型密钥、个人计费、Space 钱包、商务、收件箱通知与个人设置 | [BYOK](/zh/docs/account/byok)、[计费、Space 钱包与商业化](/zh/docs/account/billing-and-wallet)、[收件箱与通知](/zh/docs/account/inbox-and-notifications)、[个人资料、标签与推荐](/zh/docs/account/profile-labels-and-referrals) |
 | **开发者** | `cohub` CLI 参考、`@neta-art/cohub` SDK、App 运行时桥接与权限范围、自部署 | [App 开发](/zh/docs/developers/apps)、[CLI](/zh/docs/developers/cli)、[SDK](/zh/docs/developers/sdk)、[自部署](/zh/docs/developers/self-hosting) |
 
@@ -60,3 +58,4 @@ Web 界面、`cohub` CLI 与 `@neta-art/cohub` SDK 操作的是同一套 Space �
 - [产品地图](/zh/docs/learn/product-map) —— 快速定位 Web 界面的分区、侧栏标签页与设置项
 - [CLI](/zh/docs/developers/cli) —— 终端操作与脚本自动化
 - [SDK](/zh/docs/developers/sdk) —— 在 TypeScript 中调用 Cohub API
+- [功能](/zh/features) —— 看每个功能做什么

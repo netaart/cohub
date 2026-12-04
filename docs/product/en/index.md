@@ -10,13 +10,11 @@ These docs explain how to operate Cohub across the web app, the `cohub` CLI, and
 
 Cohub organizes people, Agents, files, and execution environments inside Spaces. Most tasks follow this sequence:
 
-```text
-Create a Space (cloud Sandbox or Local Runtime)
-  → Open a Chat and prompt an Agent
-  → Inspect or edit Files, Boards, and preview ports
-  → Create a Save (immutable snapshot to inspect, diff, or fork)
-  → Publish a file, .board, directory, or port as an App
-```
+1. Create a Space ([cloud Sandbox](/guides/ai-agent-sandbox) or Local Runtime)
+2. Open a Chat and prompt an Agent
+3. Inspect or edit Files, Boards, and preview ports
+4. Create a Save (immutable snapshot to inspect, diff, or fork)
+5. [Publish a file, .board, directory, or port as an App](/use-cases/publish-app-from-ai-sandbox)
 
 The same Space state and operations are exposed through the web UI, `cohub` CLI, and `@neta-art/cohub` SDK.
 
@@ -30,7 +28,7 @@ The documentation is organized into seven sections covering the full product sur
 | **Workspace** | Spaces, Chats, Files, cloud Sandbox, immutable Saves, Local Runtime, and Displays | [Spaces](/docs/workspace/spaces), [Chats](/docs/workspace/chats), [Files & Sandbox](/docs/workspace/files-and-sandbox), [Saves](/docs/workspace/saves), [Local Runtime](/docs/workspace/local-runtime), [Displays & Screens](/docs/workspace/displays) |
 | **Create & Share** | Publishing Apps, authoring `.board` canvases, model/media generation, and public CDN files | [Apps](/docs/create/apps), [Boards](/docs/create/boards), [Models & Generation](/docs/create/media-and-models), [Public files](/docs/create/public-files) |
 | **Collaborate** | Space roles (`host`/`builder`/`guest`), invites, access policies, external Channels (Discord, Feishu/Lark, WeChat, QQ), and Realtime Rooms | [Members, invites & access](/docs/collaborate/members-and-access), [Channels](/docs/collaborate/channels), [Realtime Rooms & RTC](/docs/collaborate/rooms) |
-| **Extend** | Mounted Mods, Skills, prompt templates, User Rules, Tasks, Scheduled prompts, and `.cohub/hooks` Space Hooks | [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts), [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules), [Space Hooks & Webhooks](/docs/extend/hooks-and-webhooks) |
+| **Extend** | Mounted Mods, Skills, prompt templates, User Rules, Tasks, Scheduled prompts, and `.cohub/hooks` [Space Hooks](/features/space-hooks) | [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts), [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules), [Space Hooks & Webhooks](/docs/extend/hooks-and-webhooks) |
 | **Account** | BYOK credentials, personal billing, Space Wallet, Commerce, Inbox, notifications, and profile settings | [BYOK](/docs/account/byok), [Billing, Wallet & Commerce](/docs/account/billing-and-wallet), [Inbox & Notifications](/docs/account/inbox-and-notifications), [Profile, Labels & Referrals](/docs/account/profile-labels-and-referrals) |
 | **Developers** | `cohub` CLI reference, `@neta-art/cohub` SDK, App runtime bridge and scopes, and self-hosting | [App development](/docs/developers/apps), [CLI](/docs/developers/cli), [SDK](/docs/developers/sdk), [Self-hosting](/docs/developers/self-hosting) |
 
@@ -60,3 +58,4 @@ Developer reference pages may use API names directly and cross-reference the UI 
 - [Product map](/docs/learn/product-map) — locate every area, panel tab, and settings section in the web app
 - [CLI](/docs/developers/cli) — command-line workflows and automation
 - [SDK](/docs/developers/sdk) — programmatic access from TypeScript
+- [Features](/features) — see what each Cohub feature does
