@@ -10,12 +10,12 @@ import {
   closeWorkerGracefully,
   COHUB_TASKS_QUEUE,
   createBullmqRedisConnection,
-  createQueueTelemetry,
   getRedisHost,
 } from "@cohub/infra/bullmq";
 import { context, SpanStatusCode, trace } from "@opentelemetry/api";
 import { getTracer, extractTrace } from "@cohub/infra/tracing/propagator";
 import { config, assertRequiredConfig } from "./config.js";
+import { createTaskWorkerTelemetry } from "./task-worker-telemetry.js";
 import { getTaskHandler, getRegisteredTasks, markTaskRunFailed } from "./tasks/registry.js";
 import { markCreateSpaceJobFailed } from "./tasks/create-space-task.js";
 import { attachTaskWorkerEventLogger } from "./task-worker-logging.js";
@@ -66,7 +66,7 @@ const processor: Processor = async (job) => {
 const taskWorker = new Worker(COHUB_TASKS_QUEUE, processor, {
   connection,
   concurrency: resolveQueueConcurrencyPerWorkerByName(COHUB_TASKS_QUEUE),
-  telemetry: createQueueTelemetry("cohub-worker"),
+  telemetry: createTaskWorkerTelemetry(),
 });
 
 attachTaskWorkerEventLogger(taskWorker);
