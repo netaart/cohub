@@ -733,6 +733,7 @@
 	"rules_load_failed": "Failed to load user rules",
 	"rules_preview": "Published User Rules preview",
 	"rules_read_only": "Read-only",
+	"context_file_truncated": "The agent only reads the first {limit} of this {size} file. Trim it so every rule takes effect.",
 	"rules_no_published": "No published User Rules yet",
 	"rules_no_published_hint": "Open your Home Space, create or edit AGENTS.md, then create a Save to publish it here.",
 	"page_title_channels": "Channels",

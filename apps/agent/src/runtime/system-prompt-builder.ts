@@ -1,5 +1,6 @@
 import { access, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { CONTEXT_FILE_MAX_BYTES, CONTEXT_FILE_NAMES } from "@cohub/protocol";
 import type { SpaceModListItem } from "@cohub/core/space-mods";
 import {
   bindModSkillsConfig,
@@ -21,13 +22,27 @@ import {
   SANDBOX_WORKSPACE_PATH,
   SANDBOX_WORKSPACE_SKILLS_PATH,
 } from "./paths.js";
+import { formatSize } from "./tools/truncate.js";
 
 const FALLBACK_SYSTEM_PROMPT = "You are a helpful assistant.";
 
 type LoadedContextFile = {
   sandboxPath: string;
   content: string;
+  truncation?: { loadedBytes: number; totalBytes: number };
 };
+
+/** Cuts at the last line break in the second half of the cap, otherwise at a UTF-8 character boundary. */
+export function capContextFile(content: string, maxBytes = CONTEXT_FILE_MAX_BYTES): { content: string; loadedBytes: number; totalBytes: number } {
+  const buffer = Buffer.from(content, "utf-8");
+  if (buffer.length <= maxBytes) return { content, loadedBytes: buffer.length, totalBytes: buffer.length };
+  let end = maxBytes;
+  while (end > 0 && ((buffer[end] ?? 0) & 0xc0) === 0x80) end--;
+  const lineEnd = buffer.lastIndexOf(0x0a, end - 1);
+  if (lineEnd >= maxBytes / 2) end = lineEnd;
+  const head = buffer.subarray(0, end).toString("utf-8").trimEnd();
+  return { content: head, loadedBytes: Buffer.byteLength(head, "utf-8"), totalBytes: buffer.length };
+}
 
 /** Workspace-relative project files the prompt reads. */
 export const PROJECT_PROMPT_FILES = ["AGENTS.md", "CLAUDE.md", ".agents/SYSTEM.md", ".agents/APPEND_SYSTEM.md"] as const;
@@ -88,11 +103,25 @@ async function loadFirstExisting(reads: Array<() => Promise<string | undefined>>
 
 async function loadContextFiles(readText: (name: string) => Promise<string | undefined>, sandboxRoot: string): Promise<LoadedContextFile[]> {
   const files: LoadedContextFile[] = [];
-  for (const name of ["AGENTS.md", "CLAUDE.md"]) {
-    const content = await readText(name);
-    if (content) files.push({ sandboxPath: `${sandboxRoot}/${name}`, content });
+  for (const name of CONTEXT_FILE_NAMES) {
+    const raw = await readText(name);
+    if (!raw) continue;
+    const { content, loadedBytes, totalBytes } = capContextFile(raw);
+    files.push({
+      sandboxPath: `${sandboxRoot}/${name}`,
+      content,
+      ...(loadedBytes < totalBytes ? { truncation: { loadedBytes, totalBytes } } : {}),
+    });
   }
   return files;
+}
+
+function truncationNotice(file: LoadedContextFile, showPath: boolean): string {
+  if (!file.truncation) return "";
+  const { loadedBytes, totalBytes } = file.truncation;
+  const source = showPath ? ` of ${file.sandboxPath}` : "";
+  const readHint = showPath ? " Read the file for the rest." : "";
+  return `\n\n[Truncated: only the first ${formatSize(loadedBytes)} of ${formatSize(totalBytes)}${source} is loaded.${readHint}]`;
 }
 
 function loadContextFilesFromRoot(root: string, sandboxRoot: string): Promise<LoadedContextFile[]> {
@@ -269,7 +298,7 @@ export async function buildCohubSystemPrompt(options: BuildCohubSystemPromptOpti
   if (userContextFiles.length > 0) {
     let userContext = "# User Context\n\nThe following are user-specific preferences and instructions. Follow them when they do not conflict with platform, safety, or project-specific instructions:";
     for (const file of userContextFiles) {
-      userContext += `\n\n${file.content}`;
+      userContext += `\n\n${file.content}${truncationNotice(file, false)}`;
     }
     sections.push(userContext);
   }
@@ -281,7 +310,7 @@ export async function buildCohubSystemPrompt(options: BuildCohubSystemPromptOpti
       modContext += `\n- ${mod.modSpaceName ?? mod.modSpaceId}: ${toPromptPath(mod.mountPath)}`;
     }
     for (const file of modContextFiles) {
-      modContext += `\n\n## ${file.sandboxPath}\n\n${file.content}`;
+      modContext += `\n\n## ${file.sandboxPath}\n\n${file.content}${truncationNotice(file, true)}`;
     }
     sections.push(modContext);
   }
@@ -289,7 +318,7 @@ export async function buildCohubSystemPrompt(options: BuildCohubSystemPromptOpti
   if (projectContextFiles.length > 0) {
     let projectContext = "# Project Context\n\nProject-specific instructions and guidelines:";
     for (const file of projectContextFiles) {
-      projectContext += `\n\n## ${file.sandboxPath}\n\n${file.content}`;
+      projectContext += `\n\n## ${file.sandboxPath}\n\n${file.content}${truncationNotice(file, true)}`;
     }
     sections.push(projectContext);
   }
