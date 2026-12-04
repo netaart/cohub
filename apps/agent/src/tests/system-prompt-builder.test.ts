@@ -187,3 +187,26 @@ const windowsPrompt = await buildCohubSystemPrompt({
   localWorkspace: { hostRoot: "C:\\Users\\me\\proj", files: {}, skills: [localSkill], mounts: null },
 });
 assert.ok(windowsPrompt.includes("<location>/workspace/.agents/skills/local-skill/SKILL.md</location>"), "Windows hosts keep sandbox paths, which file tools accept");
+
+const { CONTEXT_FILE_MAX_BYTES } = await import("@cohub/protocol");
+const { capContextFile } = await import("../runtime/system-prompt-builder.js");
+const oversizedRules = Array.from({ length: 4000 }, (_, i) => `- rule ${i}: keep it small`).join("\n");
+const cappedPrompt = await buildCohubSystemPrompt({
+  cwd: workspace,
+  selectedTools: [],
+  localWorkspace: { hostRoot: null, files: { "AGENTS.md": `${oversizedRules}\nTAIL_MARKER` }, skills: [], mounts: null },
+});
+assert.ok(cappedPrompt.includes("- rule 0: keep it small") && !cappedPrompt.includes("TAIL_MARKER"), "an oversized AGENTS.md should keep only its head");
+assert.match(cappedPrompt, /\[Truncated: only the first 32\.0KB of \d+\.\dKB of \/workspace\/AGENTS\.md is loaded\. Read the file for the rest\.\]/);
+assert.match(cappedPrompt, /keep it small\n\n\[Truncated/, "truncation should land on a line boundary");
+
+await writeFile(join(userConfig, "AGENTS.md"), "x".repeat(CONTEXT_FILE_MAX_BYTES + 1));
+const cappedUserPrompt = await buildCohubSystemPrompt({ cwd: workspace, userId, selectedTools: [] });
+assert.ok(cappedUserPrompt.includes("[Truncated: only the first 32.0KB of 32.0KB is loaded.]"), "user rules truncate without exposing their path");
+await writeFile(join(userConfig, "AGENTS.md"), "Always prefer concise answers.");
+
+const singleLine = capContextFile("汉".repeat(20_000));
+assert.ok(singleLine.loadedBytes <= CONTEXT_FILE_MAX_BYTES && singleLine.loadedBytes > CONTEXT_FILE_MAX_BYTES - 3, "a single oversized line is cut near the cap");
+assert.ok(!singleLine.content.includes("�"), "the cut must not split a multi-byte character");
+assert.ok(capContextFile(`# Rules\n${"y".repeat(CONTEXT_FILE_MAX_BYTES)}`).loadedBytes === CONTEXT_FILE_MAX_BYTES, "an early line break must not discard most of the budget");
+assert.equal(capContextFile("small").content, "small");

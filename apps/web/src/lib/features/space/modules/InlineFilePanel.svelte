@@ -1,4 +1,9 @@
 <script lang="ts">
+import {
+	CONTEXT_FILE_MAX_BYTES,
+	contextFileOverflowBytes,
+	isContextFilePath,
+} from "@cohub/protocol";
 import type {
 	AppRecord,
 	SpaceFsFileResponse,
@@ -26,6 +31,7 @@ import FileContentPreview from "#lib/components/FileContentPreview.svelte";
 import type { PreviewCaptureTarget } from "#lib/features/preview-mark/index.ts";
 import PreviewMarkHost from "#lib/features/preview-mark/ui/PreviewMarkHost.svelte";
 import type { FilePreviewModel } from "#lib/file-preview-model.ts";
+import { formatByteLimit } from "#lib/format-bytes.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { createLazyModuleLoader, pending } from "#lib/lazy-module.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -273,6 +279,12 @@ const primaryDownload = $derived(
 const canManageFile = $derived(canEditFiles && !activeFsReadonly);
 const canEditContent = $derived(canEditFiles && !activeFsReadonly);
 
+const contextFileOverflow = $derived(
+	inlineFile?.response && isContextFilePath(inlineFile.path)
+		? contextFileOverflowBytes(inlineFile.draft)
+		: null,
+);
+
 const headerActions = $derived.by((): PreviewHeaderAction[] => {
 	const list: PreviewHeaderAction[] = [];
 	if (inlineFileCanGoBack) {
@@ -452,6 +464,22 @@ $effect(() => {
 	{/if}
 {/snippet}
 
+{#snippet ContextFileBanner()}
+	{#if contextFileOverflow}
+		<div
+			class="flex shrink-0 items-center border-b border-warning-soft/30 bg-warning-bg px-3 py-1.5 text-[11px] text-warning-soft"
+		>
+			{m.context_file_truncated(
+				{
+					limit: formatByteLimit(CONTEXT_FILE_MAX_BYTES),
+					size: formatFileSize(contextFileOverflow),
+				},
+				{ locale },
+			)}
+		</div>
+	{/if}
+{/snippet}
+
 {#snippet DiffBody()}
 	<div class="flex min-h-0 flex-1 flex-col overflow-hidden">
 		{#await fileDiffModulePromise then diffModule}
@@ -546,6 +574,7 @@ $effect(() => {
 	{:else if inlineFile?.response}
 		{@render SoftFailBanner()}
 		{@render SyncIssueBanner()}
+		{@render ContextFileBanner()}
 		{#if inlineFileIsText && inlineFileViewMode === "diff" && showDiffMode}
 			{@render DiffBody()}
 		{:else}

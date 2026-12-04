@@ -1,4 +1,8 @@
 <script lang="ts">
+import {
+	CONTEXT_FILE_MAX_BYTES,
+	contextFileOverflowBytes,
+} from "@cohub/protocol";
 import { HttpError } from "@neta-art/cohub";
 import {
 	ArrowUpRight,
@@ -12,6 +16,7 @@ import { handleUnauthorizedError } from "#lib/auth-redirect.ts";
 import { userTheme } from "#lib/custom-theme/user-theme.svelte.ts";
 import * as account from "#lib/features/settings/account-data.ts";
 import { onSettingsPageActive } from "#lib/features/settings/page-context.svelte.ts";
+import { formatByteLimit, formatBytes } from "#lib/format-bytes.ts";
 import { formatDateTime } from "#lib/i18n/format.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -35,6 +40,7 @@ const loadError = $derived(
 );
 
 const hasPublishedRules = $derived(rulesContent.trim().length > 0);
+const rulesOverflow = $derived(contextFileOverflowBytes(rulesContent));
 
 function formatUpdatedAt(value: string | null) {
 	if (!value) return m.rules_not_published_yet({}, { locale });
@@ -153,6 +159,11 @@ async function openHomeSpace() {
           <div class="text-[12px] font-medium text-text-secondary">{m.rules_preview({}, { locale })}</div>
           <div class="text-[11px] text-text-tertiary">{m.rules_read_only({}, { locale })}</div>
         </div>
+        {#if rulesOverflow}
+          <div class="px-3 py-2 border-b border-warning-soft/30 bg-warning-bg text-[12px] leading-5 text-warning-soft">
+            {m.context_file_truncated({ limit: formatByteLimit(CONTEXT_FILE_MAX_BYTES), size: formatBytes(rulesOverflow) }, { locale })}
+          </div>
+        {/if}
         {#if hasPublishedRules}
           <pre class="max-h-[520px] overflow-auto whitespace-pre-wrap break-words p-3 font-mono text-[12px] leading-5 text-text-primary">{rulesContent}</pre>
         {:else}

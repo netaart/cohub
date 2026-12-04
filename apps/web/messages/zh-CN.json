@@ -733,6 +733,7 @@
 	"rules_load_failed": "加载用户规则失败",
 	"rules_preview": "已发布的用户规则预览",
 	"rules_read_only": "只读",
+	"context_file_truncated": "此文件 {size}，Agent 只读取前 {limit}。请精简，让全部规则生效。",
 	"rules_no_published": "暂无已发布的用户规则",
 	"rules_no_published_hint": "打开您的 Home Space，创建或编辑 AGENTS.md，然后创建一个 Save 将其发布到此处。",
 	"page_title_channels": "渠道",
