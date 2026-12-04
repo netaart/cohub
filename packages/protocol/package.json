@@ -216,7 +216,7 @@
   },
   "dependencies": {
     "es-module-lexer": "3.0.5",
-    "@neta-art/generation": "0.2.18",
+    "@neta-art/generation": "0.2.19",
     "zod": "^4.6.7"
   },
   "devDependencies": {
