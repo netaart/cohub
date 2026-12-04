@@ -36,6 +36,10 @@ export class TasksApi {
     });
   }
 
+  stop(taskRunId: string) {
+    return this.transport.request<{ stopping: true }>(`/api/tasks/${taskRunId}/stop`, { method: "POST" });
+  }
+
   async wait(taskRunId: string, options: TaskWaitOptions = {}) {
     if (options.signal?.aborted) throw new DOMException("The task wait was aborted.", "AbortError");
     const timeoutMs = options.timeoutMs ?? 120_000;

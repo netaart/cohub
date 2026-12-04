@@ -101,6 +101,9 @@ const profile: StreamJsonProfile = {
   effortLevels: ["low", "medium", "high", "xhigh", "max"],
   promptUuid: true,
   warm: true,
+  tunes: true,
+  // Their schedules live in the process, which Cohub closes when idle; Cohub schedules prompts itself.
+  args: ["--disallowedTools", "ScheduleWakeup,CronCreate,CronDelete,CronList"],
   async approvals(executor, input) {
     const executable = executor.executables.claude || profile.binary;
     const modes = await (supportedModes.get(executable) ?? probeApprovalModes(executable, executor.cwd)).catch((): ApprovalMode[] => []);

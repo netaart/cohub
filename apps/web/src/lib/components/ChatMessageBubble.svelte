@@ -241,7 +241,8 @@ const turnClientMessageId = $derived.by(() => {
 
 const isBackgroundTaskUserMessage = $derived(
 	message.role === "user" &&
-		(turnContext?.kind === "background_bash_task" ||
+		(readSessionTurnOrigin(turnMeta)?.kind === "background_task" ||
+			turnContext?.kind === "background_bash_task" ||
 			turnClientMessageId.startsWith("background-bash-task:")),
 );
 

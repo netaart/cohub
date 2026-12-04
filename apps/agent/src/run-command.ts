@@ -17,7 +17,7 @@ import { logger } from "./logger.js";
 import type { AgentRunCommandJobData } from "./queue.js";
 import { createAgentExecutionToken } from "./execution-grants.js";
 import { normalizePermissionScopes } from "@cohub/core/permissions";
-import { getAbortEvent } from "./abort.js";
+import { getAbortEvent, watchTaskStop } from "./abort.js";
 import { clearActiveAbortController, setActiveAbortController, setActiveAbortEvent } from "./active-turns.js";
 import { loadSpaceEnvSnapshot } from "./runtime/env-cache.js";
 
@@ -133,6 +133,7 @@ export async function processRunCommandJob(job: Job<AgentRunCommandJobData>): Pr
   let lastProgressSignature = "";
   const originTurnId = data.origin?.turnId?.trim() || null;
   const abortController = new AbortController();
+  const unwatch = await watchTaskStop(data.taskRunId, abortController);
   if (originTurnId) {
     setActiveAbortController(originTurnId, abortController);
     const pendingAbortEvent = await getAbortEvent(originTurnId);
@@ -244,6 +245,7 @@ export async function processRunCommandJob(job: Job<AgentRunCommandJobData>): Pr
         truncated,
         outputTruncated,
         content,
+        ...(abortController.signal.aborted ? { stopped: true as const } : {}),
       } satisfies AgentRunCommandJobResult;
     } catch (error) {
       if (abortController.signal.aborted) {
@@ -268,6 +270,7 @@ export async function processRunCommandJob(job: Job<AgentRunCommandJobData>): Pr
           output: latestOutput,
           truncated: false,
           content,
+          stopped: true,
         } satisfies AgentRunCommandJobResult;
       }
       const errorMessage = error instanceof Error ? error.message : String(error);
@@ -285,6 +288,7 @@ export async function processRunCommandJob(job: Job<AgentRunCommandJobData>): Pr
     }
     }));
   } finally {
+    unwatch();
     if (originTurnId) clearActiveAbortController(originTurnId, abortController);
   }
 }

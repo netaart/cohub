@@ -6,6 +6,8 @@ import type {
 	StoredIntermediateMessage,
 } from "@cohub/protocol/model";
 import { ChevronDown, ChevronRight, Loader2, RotateCw } from "lucide-svelte";
+import { useBackgroundCommands } from "#lib/background-commands-context.svelte.ts";
+import BackgroundCommandRow from "#lib/components/BackgroundCommandRow.svelte";
 import IntermediateMessageBubble from "#lib/components/IntermediateMessageBubble.svelte";
 import ProcessRun from "#lib/components/ProcessRun.svelte";
 import {
@@ -355,6 +357,10 @@ const showHeader = $derived(
 const entries = $derived(
 	buildProcessEntries(expanded ? expandedMessages : [], live),
 );
+const commands = useBackgroundCommands();
+const runningCommands = $derived(
+	expanded ? [] : (commands?.runningIn(turn.id) ?? []),
+);
 </script>
 
 {#if showHeader}
@@ -374,6 +380,13 @@ const entries = $derived(
 			<span>{m.process_syncing_steps({}, { locale })}</span>
 		</button>
 	{/if}
+{/if}
+{#if runningCommands.length > 0}
+	<div class="flex flex-col px-[var(--chat-msg-inset)]">
+		{#each runningCommands as run (run.id)}
+			<BackgroundCommandRow {run} />
+		{/each}
+	</div>
 {/if}
 {#if entries.length > 0}
 	<div class={`flex flex-col gap-2 ${showHeader ? 'mt-1' : ''}`}>

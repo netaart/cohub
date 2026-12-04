@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import type { NativeRuntimeEvent, NativeTurnProgress } from "@neta-art/cohub";
+import type { NativeRuntimeEvent, NativeTurnProgress, RuntimeExecutionEvent } from "@neta-art/cohub";
 import type { RuntimeArchiveStore } from "../archive-store.js";
 import { serializeDiagnosticError, type RuntimeDiagnostics } from "../diagnostics.js";
 import type { HarnessExecutables } from "../harnesses/types.js";
@@ -20,9 +20,12 @@ import { NativeSessions } from "./sessions.js";
 import { codexTranslator, LiveProgress, piTranslator, type Translator } from "./translate.js";
 import { nativeWebSocketTransport } from "./transport.js";
 import { readRuntimeSpaceBindings, watchRuntimeSpaceBindings } from "../space-binding.js";
-import { WarmHosts } from "../harnesses/warm-hosts.js";
+import { WarmHosts, type HostBinding } from "../harnesses/warm-hosts.js";
+import type { HostActivity } from "../harnesses/host-activity.js";
+import { recordedTurn, streamJsonTranslator } from "../harnesses/stream-json.js";
 import { HarnessLimits } from "../limits.js";
 import { anthropicHeaderLimits, codexHeaderLimits } from "../provider-limits.js";
+import { NativeTasks } from "./tasks.js";
 
 const text = (value: unknown) => typeof value === "string" ? value : "";
 /** Streamed previews reach the web at most this often. */
@@ -33,11 +36,13 @@ const FILE_PREVIEW_INTERVAL_MS = 2_000;
 const FILE_PREVIEW_COST_FACTOR = 20;
 /** A rewrite of the bindings file settles before the scope is read again. */
 const SCOPE_DEBOUNCE_MS = 100;
+const REPLY_TURN_WAIT_MS = 60_000;
 
 export type NativeStatus = {
   synced: Harness[];
   transcripts: number;
   running: number;
+  background: number;
   pi: { extension: PiExtensionState; connected: number; unavailable: string | null } | null;
   codex: { control: "shared" | "private"; watching: number } | null;
   import: ImportJob & { queued: number; running: number };
@@ -60,6 +65,8 @@ export class NativeRuntime {
   private readonly active = new Set<string>();
   private send: ((event: NativeRuntimeEvent) => Promise<unknown>) | null = null;
   private readonly approvals = new ApprovalBroker();
+  private readonly lifetime = new AbortController();
+  readonly tasks: NativeTasks;
   private extension: PiExtensionState = "missing";
   private scope: Promise<void> = Promise.resolve();
   private scopeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -103,6 +110,8 @@ export class NativeRuntime {
       archives: options.archives,
       hooks: {
         settled: (state, mtimeMs) => {
+          const host = this.host(state);
+          if (host) return host.replying ? false : host.settledAt >= mtimeMs ? true : null;
           const link = state.harness === "pi" ? this.pi.find(state.nativeSessionId) : null;
           if (!link) return null;
           if (!link.idle) return false;
@@ -110,10 +119,12 @@ export class NativeRuntime {
           return link.settledAt >= mtimeMs ? true : null;
         },
         // Only Pi (extension) and Codex (shared app-server) have a control plane; other synced clients are read-only.
-        controllable: (state) => state.harness === "pi"
+        controllable: (state) => this.host(state) !== null || (state.harness === "pi"
           ? this.pi.find(state.nativeSessionId) !== null
-          : state.harness === "codex" && this.codex.enabled && (this.active.has(state.nativeSessionId) || this.watched.has(state.nativeSessionId) || this.codex.driving.has(state.nativeSessionId)),
+          : state.harness === "codex" && this.codex.enabled && (this.active.has(state.nativeSessionId) || this.watched.has(state.nativeSessionId) || this.codex.driving.has(state.nativeSessionId))),
         abortTurn: (state) => {
+          const host = this.host(state);
+          if (host) { host.interrupt(); return; }
           const stop = state.harness === "pi"
             ? this.pi.abort(state.nativeSessionId)
             : state.harness === "codex" && state.runningTurnKey ? this.codex.interrupt(state.nativeSessionId, state.runningTurnKey) : Promise.resolve(false);
@@ -123,6 +134,10 @@ export class NativeRuntime {
         onRunning: (state, turnId) => this.onRunning(state, turnId),
         onError: (error, context) => options.diagnostics.log("warn", "native.sync_pending", { path: context.path, error: serializeDiagnosticError(error) }, { component: "native", harness: context.harness }),
       },
+    });
+    this.tasks = new NativeTasks({
+      replyTurn: (harness, nativeSessionId) => recordedTurn(this.ingest, harness, nativeSessionId, this.lifetime.signal, REPLY_TURN_WAIT_MS),
+      onError: (message, context) => options.diagnostics.log("warn", "native.task_error", { message, ...context }, { component: "native" }),
     });
     const results = new ExecutionResults(options.stateRoot);
     this.executor = {
@@ -139,7 +154,10 @@ export class NativeRuntime {
       pi: this.pi,
       codex: this.codex,
       approvals: this.approvals,
-      warm: new WarmHosts(),
+      warm: new WarmHosts({
+        reply: (binding, event) => this.onHostReply(binding, event),
+        bound: (binding) => this.tasks.follow(binding.harness, binding.nativeSessionId, binding.activity),
+      }),
       piExtension: piExtensionSource(),
       limits: new HarnessLimits(join(options.stateRoot, "limits.json")),
       diagnostics: options.diagnostics,
@@ -176,10 +194,11 @@ export class NativeRuntime {
   }
 
   /** `approvals`: the Gateway relays approval decisions back. `nativeMessages`: a large Turn is sent in several frames. */
-  connect(send: ((event: NativeRuntimeEvent) => Promise<unknown>) | null, features: { approvals?: boolean; nativeMessages?: boolean } = {}): void {
+  connect(send: ((event: NativeRuntimeEvent) => Promise<unknown>) | null, features: { approvals?: boolean; nativeMessages?: boolean; nativeTriggers?: boolean; nativeTasks?: boolean } = {}): void {
     this.send = send;
-    this.ingest.connect(send ? nativeWebSocketTransport(send, { messages: features.nativeMessages }) : null);
+    this.ingest.connect(send ? nativeWebSocketTransport(send, { messages: features.nativeMessages, triggers: features.nativeTriggers }) : null);
     this.approvals.connect(send && features.approvals ? send : null);
+    this.tasks.connect(send && features.nativeTasks ? send : null);
   }
 
   stop(sessionId: string, turnId: string): boolean {
@@ -192,6 +211,7 @@ export class NativeRuntime {
       synced: this.synced,
       transcripts: ingest.transcripts,
       running: ingest.running,
+      background: this.executor.warm.background + this.tasks.unreported,
       pi: this.options.harnesses.includes("pi") ? { extension: this.extension, connected: this.pi.list().length, unavailable: this.pi.unavailable } : null,
       codex: this.options.harnesses.includes("codex") ? { control: this.codex.enabled ? "shared" : "private", watching: this.watched.size } : null,
       import: ingest.import,
@@ -246,10 +266,12 @@ export class NativeRuntime {
   }
 
   async close(signal: AbortSignal): Promise<void> {
+    this.lifetime.abort();
     if (this.scopeTimer) clearTimeout(this.scopeTimer);
     for (const stream of this.streams.values()) stream.progress.dispose();
     for (const preview of this.filePreviews.values()) { preview.progress.dispose(); if (preview.timer) clearTimeout(preview.timer); }
     await Promise.allSettled([this.pi.close(), this.codex.close(), this.executor.warm.close(), this.ingest.close(signal)]);
+    this.tasks.close();
   }
 
   private sink(harness: Harness, nativeSessionId: string) {
@@ -284,12 +306,29 @@ export class NativeRuntime {
     this.stream(key, "pi", link.sessionId).translator.push(event);
   }
 
-  private stream(key: string, harness: Harness, nativeSessionId: string): Stream {
+  private host(state: TranscriptState): HostActivity | null {
+    const activity = this.executor.warm.activity(state.harness, state.nativeSessionId);
+    return activity?.lifecycle && !activity.closed ? activity : null;
+  }
+
+  private onHostReply(binding: HostBinding, event: Record<string, unknown>): void {
+    const { harness, nativeSessionId, activity } = binding;
+    const key = `${harness}:${nativeSessionId}`;
+    if (event.type === "system" && event.subtype === "init") this.endStream(key);
+    this.ingest.alive(harness, nativeSessionId);
+    this.stream(key, harness, nativeSessionId, (emit) => streamJsonTranslator(emit, binding.identity, () => activity.spent)).translator.push(event);
+    if (event.type !== "result") return;
+    this.endStream(key);
+    const path = this.ingest.transcript(harness, nativeSessionId)?.path;
+    if (path) this.ingest.touch(path);
+  }
+
+  private stream(key: string, harness: Harness, nativeSessionId: string, translate?: (emit: (update: RuntimeExecutionEvent) => void) => Translator): Stream {
     let stream = this.streams.get(key);
     if (!stream) {
       const progress = new LiveProgress(this.sink(harness, nativeSessionId), STREAM_INTERVAL_MS);
-      const emit = (update: Parameters<LiveProgress["apply"]>[0]) => progress.apply(update);
-      stream = { progress, translator: harness === "pi" ? piTranslator(emit) : codexTranslator(emit, { provider: null, model: null }) };
+      const emit = (update: RuntimeExecutionEvent) => progress.apply(update);
+      stream = { progress, translator: translate ? translate(emit) : harness === "pi" ? piTranslator(emit) : codexTranslator(emit, { provider: null, model: null }) };
       this.streams.set(key, stream);
     }
     return stream;

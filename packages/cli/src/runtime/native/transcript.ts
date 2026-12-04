@@ -36,7 +36,7 @@ export type NativeTranscriptTurn = {
   rolloutId?: string;
   sequence?: number;
   spawns?: Record<string, string>;
-  waiting?: boolean;
+  trigger?: { taskId: string; toolCallId: string | null; launchedIn: string | null; thread: string | null };
 };
 export type NativeTranscript = {
   nativeSessionId: string;

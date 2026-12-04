@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { basename, dirname } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { ContentBlock, NativeTurnMessage } from "@neta-art/cohub";
 import { record } from "../json-rpc.js";
@@ -18,12 +18,18 @@ const COMMAND_OUTPUT = /^<local-command-(stdout|stderr)>([\s\S]*?)<\/local-comma
 const INTERRUPTED = "[Request interrupted by user";
 const TASK_NOTIFICATION = "<task-notification>";
 const TASK_ID = /<task-id>([^<]+)<\/task-id>/;
+const TOOL_USE_ID = /<tool-use-id>([^<]+)<\/tool-use-id>/;
 const SUBAGENT_FILE = /^agent-([\w-]+)\.jsonl$/;
 export const CLAUDE_REPLY_ENDED = ["end_turn", "stop_sequence", "max_tokens", "refusal", "aborted", "error"];
 
+const field = (body: string, name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(body)?.[1]?.trim() ?? "";
+
 const notified = (content: ContentBlock[]) => {
   const first = content.find((block) => block.type === "text")?.text.trimStart() ?? "";
-  return first.startsWith(TASK_NOTIFICATION) ? TASK_ID.exec(first)?.[1] ?? "" : null;
+  if (!first.startsWith(TASK_NOTIFICATION)) return null;
+  const summary = field(first, "summary") || (field(first, "status") && `Background task ${field(first, "status")}`);
+  const text = [summary, field(first, "event") || field(first, "result")].filter(Boolean).join("\n\n") || first;
+  return { taskId: TASK_ID.exec(first)?.[1] ?? "", toolCallId: TOOL_USE_ID.exec(first)?.[1] ?? null, content: [{ type: "text" as const, text }] };
 };
 const nonEmpty = (block: ContentBlock) => !(block.type === "text" && !block.text) && !(block.type === "thinking" && !block.thinking);
 
@@ -48,6 +54,8 @@ function commandReply(value: unknown): NativeTurnMessage | null {
   const failed = match?.[1] === "stderr";
   return { content: [{ type: "text", text: output }], provider: null, model: null, stopReason: failed ? "error" : "end_turn", errorMessage: failed ? output : null };
 }
+
+export const claudeSubagentPath = (path: string, agentId: string) => join(path.replace(/\.jsonl$/, ""), "subagents", `agent-${agentId}.jsonl`);
 
 export function claudeSubagent(path: string): { agentId: string; parentSessionId: string; parentPath: string } | null {
   const agentId = SUBAGENT_FILE.exec(basename(path))?.[1];
@@ -82,11 +90,10 @@ export async function readClaudeTranscript(path: string, nativeSessionId: string
   let cwd = "", cloudSessionId = "";
   let current: NativeTranscriptTurn | null = null;
   let promptId = "", local: "command" | "shell" | null = null, interrupted = false, completedAt = "";
-  const launched = new Set<string>();
-  const wait = (turn: NativeTranscriptTurn) => { if (launched.size) turn.waiting = true; else delete turn.waiting; };
+  const tasks = new Map<string, Omit<NonNullable<NativeTranscriptTurn["trigger"]>, "taskId">>();
   const finish = () => {
     if (!current) return;
-    if (local && !current.messages.length) { current = null; return; }
+    if ((local || current.trigger) && !current.messages.length) { current = null; return; }
     const last = current.messages.at(-1);
     const status = interrupted || !last || last.stopReason === "tool_use" ? "interrupted" : last.stopReason === "error" ? "failed" : "completed";
     current.result = { messages: current.messages, completedAt: completedAt || current.startedAt, status };
@@ -100,23 +107,18 @@ export async function readClaudeTranscript(path: string, nativeSessionId: string
       const message = record(value.message);
       const results = array(message.content).map(record).filter((block) => block.type === "tool_result");
       const opened = value.isMeta === true || value.isCompactSummary === true || results.length ? null : prompt(message.content);
-      // `-p` records no Turn end, so a background task's completion wakes the Turn that launched it.
-      const task = opened && notified(opened.content);
-      if (task != null && current && !current.ended) {
-        launched.delete(task);
-        wait(current);
-        completedAt = iso(value.timestamp);
-        extendTurn(current, line, true);
-        continue;
-      }
       if (opened && !(current && text(value.promptId) && text(value.promptId) === promptId)) {
         finish();
         const cohub = record(value.cohub);
         cloudSessionId ||= text(cohub.sessionId);
         // Cohub sends its Turn id as the prompt's record id; a projected record names its Turn.
-        current = startTurn(line, text(value.uuid), turns.at(-1)?.key ?? null, opened.content, text(cohub.turnId) || text(value.uuid));
+        const task = notified(opened.content);
+        current = startTurn(line, text(value.uuid), turns.at(-1)?.key ?? null, task?.content ?? opened.content, text(cohub.turnId) || text(value.uuid));
+        if (task) {
+          const launch = tasks.get(task.taskId);
+          current.trigger = { taskId: task.taskId, toolCallId: task.toolCallId ?? launch?.toolCallId ?? null, launchedIn: launch?.launchedIn ?? null, thread: launch?.thread ?? null };
+        }
         promptId = text(value.promptId); local = opened.local; interrupted = false; completedAt = current.startedAt;
-        launched.clear();
         owners.clear(); messageIds.clear(); calls.clear();
         continue;
       }
@@ -130,8 +132,10 @@ export async function readClaudeTranscript(path: string, nativeSessionId: string
       }
       const outcome = record(value.toolUseResult), agentId = text(outcome.agentId);
       if (agentId && results.length === 1) current.spawns = { ...current.spawns, [agentId]: text(results[0]?.tool_use_id) };
-      const background = outcome.status === "async_launched" ? agentId : text(outcome.backgroundTaskId);
-      if (background) { launched.add(background); wait(current); }
+      // Bash names its task `backgroundTaskId`, Monitor `taskId`, an Agent left running its `agentId`.
+      const agent = outcome.status === "async_launched" && Boolean(agentId);
+      const background = agent ? agentId : text(outcome.backgroundTaskId) || text(outcome.taskId);
+      if (background && results.length === 1) tasks.set(background, { toolCallId: text(results[0]?.tool_use_id) || null, launchedIn: current.key, thread: agent && !sidechain ? claudeSubagentPath(path, agentId) : null });
       for (const block of results) {
         const id = text(block.tool_use_id);
         const owner = owners.get(id);

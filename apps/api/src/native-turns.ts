@@ -33,7 +33,7 @@ const conflict = (message: string): never => { throw new NativeTurnError(409, me
 const nativePermissionError = (): never => { throw new NativeTurnError(403, "No permission to prompt this Session"); };
 
 /** Runtime lease holders keep space-level authority, but Session-level prompt rules still apply. */
-async function assertSessionPromptPermission(spaceId: string, userId: string, sessionId: string) {
+export async function assertSessionPromptPermission(spaceId: string, userId: string, sessionId: string) {
   if (!await hasPermission({ uuid: userId }, "session.prompt.fullaccess", { spaceId, sessionId })) nativePermissionError();
 }
 
@@ -88,10 +88,13 @@ function reparsedPrompt(existing: typeof sessionTurns.$inferSelect, input: Nativ
 
 /** Shares the Session row lock with createSessionTurn and the Agent's batch claim. */
 export async function startNativeTurn(spaceId: string, userId: string, input: NativeTurnStart) {
-  // Controllability and a subagent's caller are state, not part of the Turn's identity.
-  const { controllable, caller, ...identity } = input;
+  // Controllability, a subagent's caller and what woke the session are state, not part of the Turn's identity.
+  const { controllable, caller, trigger, ...identity } = input;
   const requestDigest = digest(identity);
-  const origin = caller ? await resolveSessionTurnOrigin(db, caller, "prompt", (scope) => hasPermission({ uuid: userId }, "session.view", scope)) : null;
+  const canView = (scope: { spaceId: string; sessionId: string }) => hasPermission({ uuid: userId }, "session.view", scope);
+  const resolved = caller ? await resolveSessionTurnOrigin(db, caller, "prompt", canView)
+    : trigger ? await resolveSessionTurnOrigin(db, trigger, trigger.kind, canView) : null;
+  const origin = trigger?.kind === "background_task" && resolved?.sessionId !== input.sessionId ? null : resolved;
   const committed = await db.transaction(async (tx) => {
     // Retries may name the original parent even after the first request forked. Serialize by receipt ID first.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${input.turnId}, 0))`);
@@ -141,7 +144,8 @@ export async function startNativeTurn(spaceId: string, userId: string, input: Na
       }
       const [unfinished] = await tx.select({ id: sessionTurns.id }).from(sessionTurns).where(and(eq(sessionTurns.sessionId, sessionId), notInArray(sessionTurns.status, [...SETTLED_TURN_STATUSES]))).limit(1);
       const canAppend = !unfinished && (head?.id ?? null) === input.parentTurnId && (!head || terminal.has(head.status));
-      if (canAppend) {
+      if (trigger && unfinished) conflict("The Session has an unsettled Turn; a background task's Turn follows once it settles");
+      if (canAppend || trigger) {
         sequence = (head?.sequence ?? 0) + 1;
         unarchivedLabelId = await unarchiveSessionInTx(tx, { spaceId, sessionId });
       }
@@ -174,7 +178,7 @@ export async function startNativeTurn(spaceId: string, userId: string, input: Na
     const userMessageId = messageId(input.turnId, -1);
     const meta = {
       source: NATIVE_SYNC_SOURCE, harness: input.harness, runtime: "local", actorUserId: userId, userMessageId,
-      ...(caller ? { initiator: "agent" } : input.origin === undefined ? { initiator: "human" } : {}),
+      ...(caller ? { initiator: "agent" } : trigger ? { initiator: trigger.kind === "background_task" ? "automation" : "agent" } : input.origin === undefined ? { initiator: "human" } : {}),
       ...(origin ? { origin } : {}),
       runtimeRecovery: { state: "executing", ownerUserId: userId },
       nativeSync: { version: 1, spaceId, requestDigest, nativeSessionId: input.nativeSessionId, parentTurnId: input.parentTurnId, observedAt: new Date().toISOString(),
@@ -195,8 +199,8 @@ export async function startNativeTurn(spaceId: string, userId: string, input: Na
     await publishSessionArchiveChange({ spaceId, sessionId: committed.binding.sessionId, labelId: committed.unarchivedLabelId, archived: false });
   }
   if (committed.created && origin) {
-    const trigger = turnTriggerReference({ id: committed.binding.turnId, spaceId, sessionId: committed.binding.sessionId, meta: { origin } });
-    if (trigger) enqueueReferences([trigger]);
+    const reference = turnTriggerReference({ id: committed.binding.turnId, spaceId, sessionId: committed.binding.sessionId, meta: { origin } });
+    if (reference) enqueueReferences([reference]);
   }
   if (!committed.projection) return committed;
   const projection = committed.projection;
@@ -239,6 +243,7 @@ export async function ingestNativeTurns(spaceId: string, userId: string, input: 
       harness: input.harness, nativeSessionId: input.nativeSessionId, userContent: turn.userContent, startedAt: turn.startedAt,
       ...(turn.origin ? { origin: turn.origin } : {}),
       ...(turn.caller ? { caller: turn.caller } : {}),
+      ...(turn.trigger ? { trigger: turn.trigger } : {}),
       ...(turn.controllable === undefined ? {} : { controllable: turn.controllable }),
     };
     const { binding, created, sessionCreated, fork, callerTurn } = await startNativeTurn(spaceId, userId, start);

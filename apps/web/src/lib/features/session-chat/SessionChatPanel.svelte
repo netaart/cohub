@@ -15,6 +15,10 @@ import {
 } from "lucide-svelte";
 import type { Snippet } from "svelte";
 import { onMount, untrack } from "svelte";
+import {
+	createBackgroundCommands,
+	provideBackgroundCommands,
+} from "#lib/background-commands-context.svelte.ts";
 import AccessStateView from "#lib/components/AccessStateView.svelte";
 import CenteredLoading from "#lib/components/CenteredLoading.svelte";
 import ChatTimeline from "#lib/components/ChatTimeline.svelte";
@@ -100,6 +104,12 @@ onMount(() => {
 // files. Provide it once here instead of threading it through the timeline.
 provideMarkdownWorkspaceAsset(untrack(() => host.resolveWorkspaceAsset));
 provideSessionRelations(untrack(() => host.relations));
+provideBackgroundCommands(
+	createBackgroundCommands(
+		() => host.spaceId,
+		() => host.activeSessionId,
+	),
+);
 provideDisplayReplay(() => host.spaceId);
 provideTurnSpeech(() => host.spaceId);
 

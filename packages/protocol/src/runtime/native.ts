@@ -12,6 +12,10 @@ const usage = z.object({
 });
 const nativeOrigin = z.enum(["local_import"]);
 const nativeCaller = z.object({ sessionId: id, turnId: id, toolCallId: z.string().min(1).max(255).optional() }).strict();
+const nativeTrigger = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("background_task"), turnId: id, toolCallId: z.string().min(1).max(255).optional() }).strict(),
+  z.object({ kind: z.literal("reply"), turnId: id }).strict(),
+]);
 
 /** One native execution maps to one Cohub Turn. No message-level fork anchors. */
 export const nativeTurnStartSchema = z.object({
@@ -26,12 +30,14 @@ export const nativeTurnStartSchema = z.object({
   sessionStartedAt: z.iso.datetime().optional(),
   origin: nativeOrigin.optional(),
   caller: nativeCaller.optional(),
+  trigger: nativeTrigger.optional(),
   controllable: z.boolean().optional(),
 }).strict().refine((value) => value.sessionId !== null || value.parentTurnId === null, "A parent Turn requires a Session");
 export type NativeTurnStart = z.infer<typeof nativeTurnStartSchema>;
 export type NativeTurnBinding = { sessionId: string; turnId: string; forked: boolean };
 export type NativeOrigin = z.infer<typeof nativeOrigin>;
 export type NativeCaller = z.infer<typeof nativeCaller>;
+export type NativeTrigger = z.infer<typeof nativeTrigger>;
 
 export const nativeTurnMessageSchema = z.object({
   content,
@@ -84,6 +90,7 @@ export const nativeIngestTurnSchema = z.object({
   startedAt: z.iso.datetime(),
   origin: nativeOrigin.optional(),
   caller: nativeCaller.optional(),
+  trigger: nativeTrigger.optional(),
   result: nativeTurnCompleteSchema.nullable(),
   controllable: z.boolean().optional(),
 }).strict();
@@ -100,6 +107,37 @@ const nativeIngestSchema = z.object({
 
 /** Which of these Turns the Space already recorded; lets a restart resume without local receipts. */
 const nativeKnownSchema = z.object({ turnIds: z.array(id).min(1).max(NATIVE_INGEST_MAX_TURNS) }).strict();
+
+export const NATIVE_TASK_OUTPUT_MAX = 128 * 1024;
+export const NATIVE_TASK_COMMAND_MAX = 16_384;
+export const NATIVE_TASK_CWD_MAX = 4096;
+
+const nativeTaskKey = { harness: localHarnessSchema, nativeSessionId: z.string().min(1).max(255), taskId: z.string().min(1).max(255) };
+
+const nativeTaskEnd = z.object({
+  reason: z.enum(["exited", "timed_out", "aborted"]),
+  exitCode: z.number().int().nullable(),
+  message: z.string().max(1024).optional(),
+  output: z.string().max(NATIVE_TASK_OUTPUT_MAX),
+  outputTruncated: z.boolean(),
+  finishedAt: z.iso.datetime(),
+}).strict();
+
+export const nativeTaskSchema = z.object({
+  ...nativeTaskKey,
+  turnId: id,
+  toolCallId: z.string().min(1).max(255),
+  command: z.string().max(NATIVE_TASK_COMMAND_MAX),
+  cwd: z.string().max(NATIVE_TASK_CWD_MAX),
+  startedAt: z.iso.datetime(),
+  end: nativeTaskEnd.optional(),
+}).strict();
+export type NativeTask = z.infer<typeof nativeTaskSchema>;
+export type NativeTaskKey = Pick<NativeTask, "harness" | "nativeSessionId" | "taskId">;
+export type NativeTaskResult = { recorded: boolean };
+
+const nativeTasksSchema = z.object({ running: z.array(z.object(nativeTaskKey).strict()).max(NATIVE_INGEST_MAX_TURNS) }).strict();
+export type NativeTasksResult = { settled: number; stop?: NativeTaskKey[] };
 
 export const APPROVAL_DECISIONS = ["accept", "accept_for_session", "decline"] as const;
 export const approvalDecisionSchema = z.enum(APPROVAL_DECISIONS);
@@ -129,6 +167,8 @@ export const nativeRuntimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("approval"), sessionId: id, turnId: id, approval: runtimeApprovalSchema }).strict(),
   /** The Runtime stopped waiting: decided, timed out, or the Turn ended. */
   z.object({ type: z.literal("approval.closed"), sessionId: id, turnId: id, approvalId: id }).strict(),
+  z.object({ type: z.literal("task"), input: nativeTaskSchema }).strict(),
+  z.object({ type: z.literal("tasks"), input: nativeTasksSchema }).strict(),
 ]);
 export type NativeRuntimeEvent = z.infer<typeof nativeRuntimeEventSchema>;
 export type NativeIngest = z.infer<typeof nativeIngestSchema>;
@@ -140,6 +180,9 @@ export type NativeKnownResult = { turns: Array<{ turnId: string; sessionId: stri
 /** Pushed to the Runtime: stop a running native Turn, as the web's stop button asks. */
 export const runtimeNativeStopSchema = z.object({ type: z.literal("runtime.native.stop"), spaceId: id, sessionId: id, turnId: id }).strict();
 export type RuntimeNativeStop = z.infer<typeof runtimeNativeStopSchema>;
+
+export const runtimeNativeTaskStopSchema = z.object({ type: z.literal("runtime.native.task.stop"), spaceId: id, ...nativeTaskKey }).strict();
+export type RuntimeNativeTaskStop = z.infer<typeof runtimeNativeTaskStopSchema>;
 
 /** Pushed to the Runtime: a person's answer to an approval card. */
 export const runtimeApprovalDecisionSchema = z.object({

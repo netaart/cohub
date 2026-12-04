@@ -49,14 +49,14 @@ test("native sync consent is idempotent per directory and harness", () => {
 
 test("runtime status shows what syncs, what can be driven, and import progress", () => {
   const job = { state: "idle" as const, filter: {}, concurrency: 4, files: 0, done: 0, turns: 0, bytes: 0, totalBytes: 0, startedAt: null, failed: [], queued: 0, running: 0 };
-  const status: NativeStatus = { synced: ["pi", "codex"], transcripts: 3, running: 1, pi: { extension: "installed", connected: 2 }, codex: { control: "private", watching: 0 }, import: job };
+  const status: NativeStatus = { synced: ["pi", "codex"], transcripts: 3, running: 1, background: 2, pi: { extension: "installed", connected: 2 }, codex: { control: "private", watching: 0 }, import: job };
   assert.equal(formatNativeSync(null, undefined), "Native sync  off · run cohub runtime up to enable\n");
   assert.equal(formatNativeSync(config([]), status), "Native sync  off · run cohub runtime up to enable\n");
   assert.equal(formatNativeSync(config(["pi"]), undefined), "Native sync  Pi · Runtime not running\n");
   const full = formatNativeSync(config(["pi", "codex"]), status);
   assert.match(full, /Pi\s+2 sessions connected/);
   assert.match(full, /Codex\s+read-only in the terminal/);
-  assert.match(full, /3 transcripts · 1 Turn running/);
+  assert.match(full, /3 transcripts · 1 Turn running · 2 background tasks/);
   assert.match(formatNativeSync(config(["pi"]), { ...status, pi: { extension: "missing", connected: 0 } }), /read-only · install the extension with cohub runtime attach --harness pi/);
   assert.match(formatNativeSync(config(["pi"]), { ...status, import: { ...job, state: "paused", files: 10, done: 4 } }), /Import paused at 4\/10/);
   assert.equal(formatNativeSync(null, undefined, "Unexpected token in JSON"), "Native sync  unknown — Unexpected token in JSON · fix or remove the config, then runtime up\n");

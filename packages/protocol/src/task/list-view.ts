@@ -52,11 +52,23 @@ function stripPayload(payload: unknown): unknown {
   return next === data ? payload : { ...root, data: next };
 }
 
+function withoutCommandOutput(result: unknown): unknown {
+  const holder = record(result);
+  if (!holder || (!("output" in holder) && !("content" in holder))) return result;
+  const { output: _output, content: _content, ...rest } = holder;
+  return rest;
+}
+
 /**
  * List views never carry inline media: generation inputs and outputs keep URLs
- * and gain `deferredBase64` markers. The detail endpoint returns the full run.
+ * and gain `deferredBase64` markers, and a command's output is left out. The
+ * detail endpoint returns the full run.
  */
 export function sanitizeTaskRunForList<T extends { taskType: string; payload: unknown; result: unknown }>(run: T): T {
+  if (run.taskType === "run_command") {
+    const result = withoutCommandOutput(run.result);
+    return result === run.result ? run : { ...run, result };
+  }
   if (!isGenerationTaskType(run.taskType)) return run;
   const payload = stripPayload(run.payload);
   const result = stripAt(run.result, "output");

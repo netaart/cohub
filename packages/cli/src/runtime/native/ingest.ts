@@ -1,6 +1,6 @@
 import { appendFile, mkdir, open, readFile, readdir, rename, stat } from "node:fs/promises";
 import { join } from "node:path";
-import { NATIVE_INGEST_MAX_TURNS, SETTLED_TURN_STATUSES, type NativeCaller, type NativeIngestResult, type NativeIngestTurn, type NativeRuntimeEvent, type NativeTurnComplete, type NativeTurnMessage, type NativeTurnMessagesResult } from "@neta-art/cohub";
+import { NATIVE_INGEST_MAX_TURNS, SETTLED_TURN_STATUSES, type NativeCaller, type NativeTrigger, type NativeIngestResult, type NativeIngestTurn, type NativeRuntimeEvent, type NativeTurnComplete, type NativeTurnMessage, type NativeTurnMessagesResult } from "@neta-art/cohub";
 import { acceptsDirectory, acceptsTranscript, readSessionHeader, readTranscript, transcriptRoots, type Harness, type NativeTranscript, type NativeTranscriptTurn, type SessionHeader, type ThreadKind, type ThreadParent } from "./adapters.js";
 import { SizeLimitError } from "./transcript.js";
 import { nativeTurnId } from "./identity.js";
@@ -23,7 +23,8 @@ export const MAX_IMPORT_CONCURRENCY = 8;
 const WATCH_DEBOUNCE_MS = 150;
 /** A quiet transcript whose last reply ended is settled after this long, unless the file records Turn ends. */
 const QUIET_SETTLE_MS = 10_000;
-const WAITING_SETTLE_MS = 30 * 60_000;
+const AGENT_REPLY_RECHECK_MS = 1_000;
+const AGENT_REPLY_WAIT_MS = 60_000;
 const SETTLED_STATUSES = new Set<string>(SETTLED_TURN_STATUSES);
 /** A running Turn that shows signs of life tells the server at most this often. */
 const ALIVE_INTERVAL_MS = 5 * 60_000;
@@ -83,6 +84,7 @@ export type IngestTransport = {
   ingest(event: Extract<NativeRuntimeEvent, { type: "ingest" }>, options?: { signal?: AbortSignal }): Promise<NativeIngestResult>;
   known(turnIds: string[], options?: { signal?: AbortSignal }): Promise<Array<{ turnId: string; sessionId: string; settled: boolean }>>;
   progress(event: Extract<NativeRuntimeEvent, { type: "progress" }>, options?: { signal?: AbortSignal }): Promise<{ accepted?: boolean; resync?: boolean } | unknown>;
+  triggers?: boolean;
   /** Absent when the server cannot stage messages; a Turn then travels in one frame. */
   messages?(event: Extract<NativeRuntimeEvent, { type: "messages" }>, options?: { signal?: AbortSignal }): Promise<NativeTurnMessagesResult>;
   status(sessionId: string, turnId: string, controllable?: boolean, options?: { signal?: AbortSignal }): Promise<{ abortRequested: boolean; status?: string }>;
@@ -208,6 +210,7 @@ export class NativeIngest {
   private writeTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly watchers: Array<{ close(): void }> = [];
   private transport: IngestTransport | null = null;
+  private wakeTurns = false;
   private harnesses: Harness[];
   private enabledAt: string;
   private watching: AbortSignal | null = null;
@@ -293,6 +296,7 @@ export class NativeIngest {
   connect(transport: IngestTransport | null): void {
     this.transport = transport;
     if (!transport) return;
+    this.wakeTurns = transport.triggers === true;
     void this.scan().then(() => this.resync()).catch((error) => this.report(this.options.cwd, error));
   }
 
@@ -348,6 +352,15 @@ export class NativeIngest {
   touch(path: string): void {
     this.live.set(path, true);
     this.drainLive();
+  }
+
+  followsWakes(harness: Harness): boolean {
+    return this.harnesses.includes(harness) && this.wakeTurns;
+  }
+
+  transcript(harness: Harness, nativeSessionId: string): TranscriptState | null {
+    for (const state of this.states.values()) if (state.harness === harness && state.nativeSessionId === nativeSessionId && state.threadKind === "user") return state;
+    return null;
   }
 
   running(harness: Harness, nativeSessionId: string): TranscriptState | null {
@@ -652,8 +665,7 @@ export class NativeIngest {
     if (!through && !owned) { this.endRunning(state); this.markDirty(path); return; }
     this.states.set(path, state);
     // The file counts as read only once the server confirmed it; a failed send is retried.
-    await this.apply(state, transcript.turns, lane, info.mtimeMs, through);
-    Object.assign(state, { size: info.size, mtimeMs: info.mtimeMs, ino: info.ino, scannedBytes: info.size });
+    if (await this.apply(state, transcript.turns, lane, info.mtimeMs, through)) Object.assign(state, { size: info.size, mtimeMs: info.mtimeMs, ino: info.ino, scannedBytes: info.size });
     this.markDirty(path);
   }
 
@@ -698,9 +710,9 @@ export class NativeIngest {
     if (certain != null) return certain;
     if (tail.ended) return true;
     if (!format.replyEnded?.(tail)) return false;
-    const idleMs = Date.now() - mtimeMs, quietMs = tail.waiting ? WAITING_SETTLE_MS : QUIET_SETTLE_MS;
-    if (idleMs >= quietMs) return true;
-    this.recheck(state.path, quietMs - idleMs);
+    const idleMs = Date.now() - mtimeMs;
+    if (idleMs >= QUIET_SETTLE_MS) return true;
+    this.recheck(state.path, QUIET_SETTLE_MS - idleMs);
     return false;
   }
 
@@ -720,7 +732,7 @@ export class NativeIngest {
   }
 
   /** Syncs `turns` before index `through`; later ones only tell whether those ended. */
-  private async apply(state: TranscriptState, turns: NativeTranscriptTurn[], lane: "live" | "import", mtimeMs: number, through: number): Promise<void> {
+  private async apply(state: TranscriptState, turns: NativeTranscriptTurn[], lane: "live" | "import", mtimeMs: number, through: number): Promise<boolean> {
     const transport = this.transport;
     if (!transport) throw new Error("Runtime is offline");
     const derived = (turn: NativeTranscriptTurn) => nativeTurnId(this.options.spaceId, state.harness, state.nativeSessionId, turn.key);
@@ -745,7 +757,7 @@ export class NativeIngest {
     if (state.origin === "cohub" && cohubHead && unmarked && state.throughTurnId !== cohubHead && !turns.some((turn) => turn.cloudTurnId === cohubHead)) {
       const through = tail ? cohub(tail) ?? cohubHead : cohubHead;
       Object.assign(state, { throughTurnKey: tail?.key ?? state.throughTurnKey, throughTurnId: through, headTurnId: through, executingTurnId: null });
-      return;
+      return true;
     }
     state.executingTurnId = null;
     const head = !tail ? null : pending.length ? cohub(tail) ?? derived(tail) : state.throughTurnId;
@@ -770,7 +782,7 @@ export class NativeIngest {
       candidates.push({ turn, turnId, parentTurnId, settled });
       parentTurnId = turnId;
     }
-    if (!candidates.length) { state.headTurnId = head; return; }
+    if (!candidates.length) { state.headTurnId = head; return true; }
     let prefix = 0;
     for (const item of candidates) {
       const recorded = known.get(item.turnId);
@@ -789,8 +801,12 @@ export class NativeIngest {
       return !recorded?.settled;
     });
     let lastSettled: Candidate | null = null;
+    let appended: string | null = null;
     const controllable = this.options.hooks?.controllable?.(state);
     const callers = state.parent ? await this.callers(state, todo.filter((item) => !known.has(item.turnId)), transport, parentTranscript) : null;
+    const triggers = transport.triggers ? await this.triggers(todo.filter((item) => !known.has(item.turnId)), turns, derived, transport) : new Map<string, NativeTrigger | null>();
+    const waiting = todo.findIndex((item) => triggers.get(item.turnId) === null);
+    if (waiting >= 0) { todo.splice(waiting); this.recheck(state.path, AGENT_REPLY_RECHECK_MS); }
     // Only live Turns started after their config last changed are attributed.
     const { endpoints } = transcriptFormat(state.harness);
     const configured = endpoints && todo.some((item) => item.settled && !this.imported(item.turn)) ? await bestEffort(() => endpoints(state.cwd)) : null;
@@ -804,6 +820,7 @@ export class NativeIngest {
         startedAt: item.turn.startedAt,
         ...(this.imported(item.turn) ? { origin: "local_import" as const } : {}),
         ...(callers?.has(item.turnId) ? { caller: callers.get(item.turnId) } : {}),
+        ...(triggers.get(item.turnId) ? { trigger: triggers.get(item.turnId) as NativeTrigger } : {}),
         ...(!item.settled && controllable !== undefined ? { controllable } : {}),
         result: item.settled ? this.complete(item.turn.result ?? this.cutOff(item, turns), endpointsOf(item.turn)) : null,
       },
@@ -818,11 +835,13 @@ export class NativeIngest {
         input: { harness: state.harness, nativeSessionId: state.nativeSessionId, turns: batch.map((payload) => payload.turn) },
       });
       const outcomes = new Map(result.turns.map((entry) => [entry.turnId, entry]));
-      for (const { item } of batch) {
+      for (const { item, turn: sent } of batch) {
         const entry = outcomes.get(item.turnId);
         // A Turn the server did not take stops the file here; the next read retries from it.
         if (!entry) throw new Error("Server did not record a native Turn");
         state.sessionId = entry.sessionId;
+        // A woken Turn recorded after a Cohub Turn the file holds later followed it on the server: it heads the Session.
+        if (entry.created && sent.trigger && turns.slice(turns.indexOf(item.turn) + 1).some((turn) => cohub(turn))) appended = entry.turnId;
         if (!entry.settled) { state.controllable = controllable; this.markRunning(state, entry.sessionId, item); continue; }
         if (state.runningTurnId === entry.turnId) this.endRunning(state);
         state.throughTurnKey = item.turn.key;
@@ -833,14 +852,41 @@ export class NativeIngest {
       this.markDirty(state.path);
     }
     // Only the newest settled state needs raw bytes: every older version is a prefix of it.
-    state.headTurnId = head;
+    state.headTurnId = appended ?? head;
     if (lastSettled) await this.archive(state, lastSettled.turn, lastSettled.turnId);
+    return waiting < 0;
   }
 
   private async parentTranscript(state: TranscriptState): Promise<NativeTranscript> {
     const path = state.parent && (state.parent.path ?? this.parentState(state.harness, state.parent)?.path);
     if (!path) throw new ParentPendingError("A subagent's parent conversation is not synced yet");
     return await readTranscript(path, state.harness);
+  }
+
+  private async triggers(items: Candidate[], turns: NativeTranscriptTurn[], derived: (turn: NativeTranscriptTurn) => string, transport: IngestTransport): Promise<Map<string, NativeTrigger | null>> {
+    const triggers = new Map<string, NativeTrigger | null>();
+    const triggered = items.filter((item) => item.turn.trigger);
+    if (!triggered.length) return triggers;
+    const batch = new Map(items.map((item) => [item.turn.key, item.turnId]));
+    const launching = (key: string | null) => key === null ? undefined : turns.find((turn) => turn.key === key);
+    const ids = (turn: NativeTranscriptTurn) => [turn.cloudTurnId, derived(turn)].filter((id): id is string => Boolean(id));
+    const earlier = triggered.flatMap(({ turn }) => { const launch = launching(turn.trigger?.launchedIn ?? null); return launch && !batch.has(launch.key) ? ids(launch) : []; });
+    const known = earlier.length ? await this.known(transport, earlier) : new Map();
+    for (const { turn, turnId } of triggered) {
+      const { toolCallId, launchedIn, thread } = turn.trigger as NonNullable<NativeTranscriptTurn["trigger"]>;
+      const child = thread ? this.states.get(thread) : undefined;
+      if (child?.throughTurnId) { triggers.set(turnId, { kind: "reply", turnId: child.throughTurnId }); continue; }
+      const waited = Date.now() - Date.parse(turn.startedAt);
+      if (thread && waited < AGENT_REPLY_WAIT_MS && (child || await stat(thread).then(() => true, () => false))) {
+        this.touch(thread);
+        triggers.set(turnId, null);
+        continue;
+      }
+      const launch = launching(launchedIn);
+      const launchId = launch && (batch.get(launch.key) ?? ids(launch).find((id) => known.has(id)));
+      if (launchId) triggers.set(turnId, { kind: "background_task", turnId: launchId, ...(toolCallId ? { toolCallId } : {}) });
+    }
+    return triggers;
   }
 
   /** Each new Turn's caller: the parent Turn holding the spawning call, else the one running when it began. */

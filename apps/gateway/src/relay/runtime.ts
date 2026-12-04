@@ -1,5 +1,5 @@
 import { createAgentTurnsQueue, enqueueRuntimeRecovery } from "@cohub/infra/agent-queue";
-import { AGENT_TURN_ABORT_CHANNEL, RUNTIME_APPROVAL_CHANNEL, RUNTIME_HANDOFF_GRACE_MS, runtimeHandoffKey, RUNTIME_CATALOG_REFRESH_CHANNEL, runtimeCatalogRefreshSchema, runtimeApprovalDecisionSchema, runtimeRegistrationKey, type RuntimeRegistration } from "@cohub/protocol";
+import { AGENT_TURN_ABORT_CHANNEL, TASK_RUN_STOP_CHANNEL, type TaskRunStopEvent, RUNTIME_APPROVAL_CHANNEL, RUNTIME_HANDOFF_GRACE_MS, runtimeHandoffKey, RUNTIME_CATALOG_REFRESH_CHANNEL, runtimeCatalogRefreshSchema, runtimeApprovalDecisionSchema, runtimeRegistrationKey, type RuntimeRegistration } from "@cohub/protocol";
 import { createLogger } from "@cohub/infra/logging";
 import { authorizeLocalSandbox } from "../api-client.js";
 import { gatewayConfig } from "../config.js";
@@ -73,8 +73,15 @@ export async function startRuntimeStopSubscriber() {
   const client = createPubSubRedisClient();
   stopSubscriber = client;
   if (client.status === "wait") await client.connect();
-  await client.subscribe(AGENT_TURN_ABORT_CHANNEL, RUNTIME_APPROVAL_CHANNEL, RUNTIME_CATALOG_REFRESH_CHANNEL);
+  await client.subscribe(AGENT_TURN_ABORT_CHANNEL, TASK_RUN_STOP_CHANNEL, RUNTIME_APPROVAL_CHANNEL, RUNTIME_CATALOG_REFRESH_CHANNEL);
   client.on("message", (channel, message) => {
+    if (channel === TASK_RUN_STOP_CHANNEL) {
+      try {
+        const { spaceId, runtime } = JSON.parse(message) as Partial<TaskRunStopEvent>;
+        if (typeof spaceId === "string" && runtime) relay.stopTask({ spaceId, ...runtime });
+      } catch (error) { logger.warn("runtime.native.task_stop_invalid", { error }); }
+      return;
+    }
     if (channel === RUNTIME_CATALOG_REFRESH_CHANNEL) {
       try { relay.refreshCatalog(runtimeCatalogRefreshSchema.parse(JSON.parse(message))); }
       catch (error) { logger.warn("runtime.catalog.refresh_failed", { error }); }

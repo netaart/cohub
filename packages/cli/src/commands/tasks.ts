@@ -78,4 +78,16 @@ export function registerTasks(program: Command, dependencies: RegisterTasksDepen
       }
     });
 
+  cmd
+    .command("stop <id>")
+    .description("Stop a background command; it ends as aborted without waking the model")
+    .action(async (id: string) => {
+      const client = getClient();
+      try {
+        await client.tasks.stop(id);
+        console.log(`Stopping ${id}`);
+      } catch (e: unknown) {
+        handleHttp(e);
+      }
+    });
 }

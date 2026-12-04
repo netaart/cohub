@@ -4,6 +4,7 @@ import { access, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { isModelThinkingLevel, thinkingLevelMapFor, type ContentBlock, type RuntimeExecutionEvent, type RuntimeMessage, type RuntimeTurnInput, type UsageLimits } from "@neta-art/cohub";
 import { JsonRpcProcess, record, type JsonRecord } from "../json-rpc.js";
+import { HostActivity } from "./host-activity.js";
 import { describeError } from "../../network-error.js";
 import type { Executor } from "../native/execution.js";
 import type { TranscriptState } from "../native/ingest.js";
@@ -18,6 +19,18 @@ const REDACTED_THINKING = "[Reasoning redacted]";
 const ABORT_ESCALATION_MS = 5_000;
 /** After input closes, the CLI flushes its transcript; it is reaped when it does not exit by then. */
 const FLUSH_TIMEOUT_MS = 10_000;
+const LIFECYCLE_GRACE_MS = 5_000;
+const REPLY_RECORD_WAIT_MS = 15_000;
+
+export async function recordedTurn(ingest: Executor["ingest"], harness: RuntimeTurnInput["harness"], nativeSessionId: string, signal: AbortSignal, waitMs = REPLY_RECORD_WAIT_MS): Promise<string | null> {
+  const deadline = Date.now() + waitMs;
+  while (!signal.aborted) {
+    const turnId = ingest.running(harness, nativeSessionId)?.runningTurnId;
+    if (turnId || Date.now() >= deadline) return turnId ?? null;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return null;
+}
 /**
  * Plan mode still honours the user's allow rules, so a read-only Turn also gets only these
  * built-in tools and no configured MCP servers.
@@ -45,6 +58,8 @@ export type StreamJsonProfile = {
   promptUuid: boolean;
   /** A clean Turn's process is kept for the Session's next Turn. */
   warm?: boolean;
+  tunes?: boolean;
+  args?: string[];
   /** Without it, a Turn with full access runs `acceptEdits` and every permission prompt is denied. */
   approvals?(executor: Executor, input: RuntimeTurnInput): Promise<StreamJsonApprovals | null>;
 };
@@ -134,6 +149,8 @@ async function holdsPrompt(path: string, turnId: string, signal: AbortSignal): P
   return false;
 }
 
+export type StreamJsonIdentity = { provider: string; endpoints?: ConfiguredEndpoints | null; model: string | null; limits?: (limits: UsageLimits | null) => void };
+
 /** `partial` holds streamed blocks by index until the complete block arrives, so an interrupted reply keeps them. */
 type Message = { ordinal: number; content: ContentBlock[]; partial: Map<number, Extract<ContentBlock, { type: "text" | "thinking" }>>; model: string | null; usage?: JsonRecord };
 
@@ -141,8 +158,8 @@ type Message = { ordinal: number; content: ContentBlock[]; partial: Map<number, 
 const nativeModel = (value: unknown) => { const model = text(value); return model && model !== "<synthetic>" ? model : null; };
 
 /** Maps stream-json output onto Cohub's streaming protocol; sub-agent traffic stays in the native transcript. */
-/** `spent`: the cumulative `total_cost_usd` a kept process already reported. */
-export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => void, identity: { provider: string; endpoints?: ConfiguredEndpoints | null; model: string | null; limits?: (limits: UsageLimits | null) => void }, spent = 0) {
+/** `spent`: the cumulative `total_cost_usd` the process reported before this reply's result. */
+export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => void, identity: StreamJsonIdentity, spent: () => number = () => 0) {
   const messages = new Map<string, Message>();
   const owners = new Map<string, Message>();
   /** A complete call is already running: the CLI starts each tool as its block completes. */
@@ -249,7 +266,7 @@ export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => voi
       const reply = last();
       if (!failed && text(event.result).trim() && !reply.content.some((block) => block.type === "text" && block.text.trim())) reply.content.push({ type: "text", text: text(event.result) });
       if (reply.usage) reply.usage.contextTokens = (reply.usage.input ?? 0) + (reply.usage.cacheRead ?? 0) + (reply.usage.cacheWrite ?? 0);
-      const cost = typeof event.total_cost_usd === "number" ? event.total_cost_usd - spent : 0;
+      const cost = typeof event.total_cost_usd === "number" ? event.total_cost_usd - spent() : 0;
       if (cost > 0) reply.usage = { ...reply.usage, cost: { total: cost } };
       final = {
         ...reply,
@@ -261,17 +278,6 @@ export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => voi
     },
   };
 }
-
-const WAKING_TOOLS = new Set(["ScheduleWakeup", "CronCreate", "Monitor"]);
-
-const startsBackgroundWork = (event: JsonRecord) =>
-  (event.type === "system" && text(event.subtype).startsWith("task_"))
-  || (event.type === "assistant" && array(record(event.message).content).map(record).some((block) =>
-    block.type === "tool_use" && (WAKING_TOOLS.has(text(block.name)) || record(block.input).run_in_background === true)));
-
-const spentBy = new WeakMap<JsonRpcProcess, number>();
-
-const startsTurn = (event: JsonRecord) => ["assistant", "user", "stream_event", "control_request", "result"].includes(text(event.type)) || (event.type === "system" && event.subtype === "init");
 
 /**
  * One process per Turn, or kept for the next one with a warm profile. Cohub grants a permission prompt only
@@ -293,30 +299,38 @@ export async function runStreamJson(profile: StreamJsonProfile, executor: Execut
   // Cohub has already fitted the level to the levels the model declares; these CLIs have no `off` effort.
   const effort = isModelThinkingLevel(input.thinkingLevel) && input.thinkingLevel !== "off" ? input.thinkingLevel : null;
   const executable = executor.executables[profile.harness] || profile.binary;
-  const settings = [
-    ...(input.accessMode === "read_only" ? READ_ONLY_ARGS : approvals?.args ?? ["--permission-mode", "acceptEdits"]),
-    ...(input.model && input.model !== DEFAULT_MODEL ? ["--model", input.model] : []),
-    ...(effort ? ["--effort", effort] : []),
-  ];
-  const launch = JSON.stringify([executable, settings]);
+  const model = input.model && input.model !== DEFAULT_MODEL ? input.model : null;
+  const tuning = { model, effort };
+  const permissions = [...(input.accessMode === "read_only" ? READ_ONLY_ARGS : approvals?.args ?? ["--permission-mode", "acceptEdits"]), ...profile.args ?? []];
+  const tuned = [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
+  const launch = JSON.stringify([executable, permissions, profile.tunes ? null : tuned]);
   const args = [
     "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages",
     ...(prepared.resume === "new" ? ["--session-id", session.nativeSessionId] : ["--resume", session.nativeSessionId]),
-    ...settings,
+    ...permissions, ...tuned,
   ];
   const { endpoints: lookup } = profile;
   const [content, endpoints] = await Promise.all([prompt(profile, input), lookup ? bestEffort(() => lookup(executor.cwd)) : null]);
   signal.throwIfAborted();
-  const kept = profile.warm ? await executor.warm.take(input.sessionId, prepared.resume === "native" ? session.nativeSessionId : "", launch) : null;
+  let kept = profile.warm ? await executor.warm.take(input.sessionId, prepared.resume === "native" ? session.nativeSessionId : "", launch) : null;
+  if (kept && !await HostActivity.of(kept).tune(tuning)) {
+    await closeHost(kept, null).catch(() => undefined);
+    kept = null;
+  }
   const { COHUB_TURN_ID: _turnId, ...sessionEnvironment } = turnEnvironment(input);
   const host = kept ?? new JsonRpcProcess(...harnessCommand(executable, args, executor.cwd), executor.cwd, "stream", profile.warm ? sessionEnvironment : turnEnvironment(input));
   turn.spawned(host);
-  let background = false;
-  const model = input.model && input.model !== DEFAULT_MODEL ? input.model : null;
-  const translator = streamJsonTranslator(turn.emit, {
-    provider: profile.endpoint?.(input.provider) || input.provider || profile.provider, endpoints, model,
-    limits: (limits) => executor.limits.report(profile.harness, limits),
-  }, spentBy.get(host));
+  const activity = HostActivity.of(host);
+  activity.tuning ??= tuning;
+  const identity: StreamJsonIdentity = { provider: profile.endpoint?.(input.provider) || input.provider || profile.provider, endpoints, model,
+    limits: (limits) => executor.limits.report(profile.harness, limits) };
+  const translator = streamJsonTranslator(turn.emit, identity, () => activity.spent);
+  if (profile.warm) executor.warm.bind({ harness: profile.harness, nativeSessionId: session.nativeSessionId, activity, identity,
+    answer: approvals?.answer && input.accessMode !== "read_only" ? async (request, replySignal) => {
+      const turnId = await recordedTurn(executor.ingest, profile.harness, session.nativeSessionId, replySignal);
+      const answer = turnId ? (await profile.approvals?.(executor, { ...input, turnId }))?.answer : null;
+      return answer ? await answer(request, replySignal) : { behavior: "deny", message: "Approval requires a recorded Turn" };
+    } : null });
   let message: RuntimeMessage = { ordinal: 0, content: [] };
   let begun = false;
   // Open approvals close with the process, not only when the Turn is stopped.
@@ -327,16 +341,19 @@ export async function runStreamJson(profile: StreamJsonProfile, executor: Execut
     begun = true;
     await new Promise<void>((resolve, reject) => {
       let escalation: ReturnType<typeof setTimeout> | undefined;
+      let settle: ReturnType<typeof setTimeout> | undefined;
       let done = false;
       const finish = (error?: unknown) => {
         if (done) return;
         done = true;
-        off(); offFailure(); signal.removeEventListener("abort", abort); clearTimeout(escalation);
+        off(); offFailure(); signal.removeEventListener("abort", abort); clearTimeout(escalation); clearTimeout(settle);
         approvalScope.abort();
         if (error) reject(error); else resolve();
       };
       const offFailure = host.onFailure((error) => finish(error));
-      const off = host.onEvent((event) => {
+      const off = activity.attach(profile.promptUuid ? input.turnId : null, (event) => {
+        // Any state past `started` ends the prompt: `completed`, or `cancelled` by an interrupt.
+        if (event.type === "command_lifecycle") { if (event.state !== "queued" && event.state !== "started") finish(); return; }
         if (event.type === "control_request") {
           const respond = (response: JsonRecord) => host.write({ type: "control_response", response: { subtype: "success", request_id: event.request_id, response } });
           const request = record(event.request);
@@ -353,9 +370,10 @@ export async function runStreamJson(profile: StreamJsonProfile, executor: Execut
           catch (error) { finish(error); }
           return;
         }
-        if (startsBackgroundWork(event)) background = true;
-        if (event.type === "result" && typeof event.total_cost_usd === "number") spentBy.set(host, event.total_cost_usd);
-        try { if (translator.push(event)) finish(); } catch (error) { finish(error); }
+        try {
+          // A prompt's end follows its result; should the CLI never report it, the result still ends the Turn.
+          if (translator.push(event)) { if (activity.lifecycle) settle ??= setTimeout(() => finish(), LIFECYCLE_GRACE_MS); else finish(); }
+        } catch (error) { finish(error); }
       });
       const abort = () => {
         try { host.write({ type: "control_request", request_id: randomUUID(), request: { subtype: "interrupt" } }); } catch { /* Escalation closes the process. */ }
@@ -375,7 +393,9 @@ export async function runStreamJson(profile: StreamJsonProfile, executor: Execut
     }
     message = { ...translator.last(), stopReason: signal.aborted ? "aborted" : "error", errorMessage: signal.aborted ? null : describeError(error) };
   }
-  const keep = profile.warm && !signal.aborted && message.stopReason === "stop" && !background;
+  // Background work outlives its Turn only when the process tells its own replies apart and their transcript syncs.
+  const holds = activity.holding && activity.lifecycle && executor.ingest.followsWakes(profile.harness);
+  const keep = profile.warm && !activity.closed && (holds || (!signal.aborted && message.stopReason === "stop" && !activity.holding));
   if (!keep) {
     // Closing input lets the CLI flush its transcript before the executor reaps the process.
     host.endInput();
@@ -387,6 +407,6 @@ export async function runStreamJson(profile: StreamJsonProfile, executor: Execut
     executor.ingest.adopt(session, input.sessionId);
   }
   if (!keep) return { session, resume: prepared.resume, message, host };
-  executor.warm.keep(input.sessionId, session.nativeSessionId, launch, host, startsTurn);
+  executor.warm.keep(input.sessionId, session.nativeSessionId, launch, activity);
   return { session, resume: prepared.resume, message, host: null };
 }

@@ -10,8 +10,10 @@ import {
   runtimeHelloCapabilities,
   runtimeReadySchema,
   runtimeNativeStopSchema,
+  runtimeNativeTaskStopSchema,
   runtimeApprovalDecisionSchema,
   type RuntimeNativeStop,
+  type RuntimeNativeTaskStop,
   type RuntimeApprovalDecision,
   type RuntimeCapabilities,
   type RuntimeLimits,
@@ -66,9 +68,10 @@ export type RuntimeConnectionOptions = {
   runtimeId?: string;
   diagnostics?: RuntimeDiagnostics;
   leaseConflictTimeoutMs?: number;
-  onNativeChannel?: (send: (event: NativeRuntimeEvent) => Promise<unknown>, features: { approvals: boolean; nativeMessages: boolean }) => void;
+  onNativeChannel?: (send: (event: NativeRuntimeEvent) => Promise<unknown>, features: { approvals: boolean; nativeMessages: boolean; nativeTriggers: boolean; nativeTasks: boolean }) => void;
   /** The web asked to stop a Turn; one running in a native client is stopped there. */
   onNativeStop?: (stop: RuntimeNativeStop) => void;
+  onNativeTaskStop?: (stop: RuntimeNativeTaskStop) => void;
   onApprovalDecision?: (decision: RuntimeApprovalDecision) => void;
   executions?: Map<string, Execution>;
   handoff?: { prepare: ((commit: () => boolean) => Promise<boolean>) | null };
@@ -514,7 +517,7 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         spaceId: options.spaceId,
         token: currentToken,
         capabilities: registered,
-        client: { name: "cli", version: CLI_VERSION, ...(options.refreshCapabilities ? { catalogRefresh: true } : {}) },
+        client: { name: "cli", version: CLI_VERSION, ...(options.refreshCapabilities ? { catalogRefresh: true } : {}), ...(options.onNativeTaskStop ? { taskStop: true } : {}) },
       });
     } catch (error) {
       log("error", "runtime.hello_failed", { error: serializeDiagnosticError(error) });
@@ -548,7 +551,7 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         }, { connectionId });
         nativeChannelReady = true;
         capabilitiesFrame = frame.features?.includes("capabilities") === true;
-        options.onNativeChannel?.(sendNative, { approvals: frame.features?.includes("approvals") === true, nativeMessages: frame.features?.includes("nativeMessages") === true });
+        options.onNativeChannel?.(sendNative, { approvals: frame.features?.includes("approvals") === true, nativeMessages: frame.features?.includes("nativeMessages") === true, nativeTriggers: frame.features?.includes("nativeTriggers") === true, nativeTasks: frame.features?.includes("nativeTasks") === true });
         options.onReady();
         options.announce.current = announceHere;
         options.catalog.publish = publishCatalog;
@@ -585,6 +588,12 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         const stop = runtimeNativeStopSchema.safeParse(raw);
         if (!stop.success) { log("warn", "runtime.protocol.invalid_native_stop", { error: stop.error.message }, { connectionId }); return; }
         if (stop.data.spaceId === options.spaceId) options.onNativeStop?.(stop.data);
+        return;
+      }
+      if (raw.type === "runtime.native.task.stop") {
+        const stop = runtimeNativeTaskStopSchema.safeParse(raw);
+        if (!stop.success) { log("warn", "runtime.protocol.invalid_task_stop", { error: stop.error.message }, { connectionId }); return; }
+        if (stop.data.spaceId === options.spaceId) options.onNativeTaskStop?.(stop.data);
         return;
       }
       if (raw.type === "runtime.approval.decision") {

@@ -107,6 +107,7 @@ export type AgentRunCommandJobResult = {
   output: string;
   truncated: boolean;
   content: Array<Record<string, unknown>>;
+  stopped?: true;
 };
 
 export type AgentBashJobData = AgentSandboxBashUploadJobData | AgentRunCommandJobData | AgentSandboxFsMutationJobData | AgentSandboxFsInstallJobData;

@@ -12,6 +12,9 @@ import {
   listAppSessionTaskRunSpaceIds,
 } from "../permissions.js";
 import { taskQueue } from "../tasks.js";
+import { settleUnreportedNativeTasks } from "../native-tasks.js";
+import { backgroundCommandSession, stopBackgroundCommand, TaskStopError } from "../task-stop.js";
+import { createLogger } from "@cohub/infra/logging";
 import { fallbackPublicUserProfile, getProfilesByUuids } from "../user-profiles.js";
 import {
   sanitizeTaskRunPricingForViewer,
@@ -23,6 +26,7 @@ import { canAccessBoard } from "../board-access.js";
 import type { TaskRunBoard } from "@cohub/protocol/task";
 
 const router = new Hono();
+const logger = createLogger({ serviceName: "cohub-api" });
 
 function parseTaskCursor(cursor: string | undefined) {
   if (!cursor) return null;
@@ -116,6 +120,7 @@ router.get("/", async (c) => {
 
   if (spaceId) {
     if (!(await hasPermission(user, "taskrun.view", { spaceId, sessionId: sessionId ?? undefined }))) return authzDenied(c);
+    await settleUnreportedNativeTasks(spaceId).catch((error) => logger.warn("[Tasks] failed to settle unreported local tasks", { spaceId, error }));
     const conditions = [eq(taskRuns.spaceId, spaceId)];
     applyTaskFilters({ conditions, taskRunIds, sessionId, cronJobId, taskType, status, cursor: cursorValue });
     const rows = await db
@@ -208,6 +213,24 @@ router.get("/:taskId", async (c) => {
     ? { boards: await taskBoardsForViewer(user, run) }
     : {};
   return c.json({ run: hydratedRun, progress, ...boards });
+});
+
+router.post("/:taskId/stop", async (c) => {
+  const user = useAuth(c);
+  if (user instanceof Response) return user;
+  const taskId = c.req.param("taskId");
+  if (!requireValidId(taskId)) return c.json({ message: "task run not found" }, 404);
+  const [run] = await db.select().from(taskRuns).where(eq(taskRuns.id, taskId)).limit(1);
+  const sessionId = run ? backgroundCommandSession(run) : null;
+  if (!run?.spaceId || !sessionId) return c.json({ message: "Only a background command can be stopped" }, run ? 409 : 404);
+  if (!(await hasPermission(user, "session.prompt.fullaccess", { spaceId: run.spaceId, sessionId }))) return authzDenied(c);
+  try {
+    await stopBackgroundCommand(run, user.uuid);
+  } catch (error) {
+    if (error instanceof TaskStopError) return c.json({ message: error.message }, error.status);
+    throw error;
+  }
+  return c.json({ stopping: true }, 202);
 });
 
 export default router;

@@ -22,7 +22,8 @@ function replay(scenario: string) {
     turns.push({ events, result: translator.result() });
     if (typeof frame.total_cost_usd === "number") spent = frame.total_cost_usd;
     events = [];
-    translator = streamJsonTranslator((event) => events.push(event), { provider: "anthropic", model: null }, spent);
+    const before = spent;
+    translator = streamJsonTranslator((event) => events.push(event), { provider: "anthropic", model: null }, () => before);
   }
   return turns;
 }

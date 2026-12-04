@@ -214,6 +214,7 @@ export const runtimeClientSchema = z.object({
   name: z.string().min(1).max(32),
   version: z.string().min(1).max(64),
   catalogRefresh: z.literal(true).optional(),
+  taskStop: z.literal(true).optional(),
 });
 export type RuntimeClient = z.infer<typeof runtimeClientSchema>;
 
@@ -234,7 +235,7 @@ export function parseRuntimeRegistration(raw: string): RuntimeRegistration | nul
 }
 
 /** Control frames a Gateway accepts beyond the base protocol; older Gateways omit the list. */
-export const RUNTIME_CONTROL_FEATURES = ["capabilities", "approvals", "nativeMessages", "handoff", "limits"] as const;
+export const RUNTIME_CONTROL_FEATURES = ["capabilities", "approvals", "nativeMessages", "handoff", "limits", "nativeTriggers", "nativeTasks"] as const;
 export const runtimeReadySchema = z.object({ type: z.literal("runtime.ready"), connectionId: z.string().uuid(), features: z.array(z.string()).optional() });
 
 export type RuntimeExecutionIdentity = { spaceId: string; sessionId: string; turnId: string; harness: LocalHarness };

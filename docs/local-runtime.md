@@ -89,10 +89,27 @@ CLI 参数、Web 选择器、API 校验与归档结构均由注册表派生。�
 Claude Code and WorkBuddy run a stream-json process (`-p --input-format stream-json`). WorkBuddy's ends
 with its Turn. Claude Code takes one prompt after another on the same input. After a clean Turn, its process
 is kept for the next Turn of that Session, which then skips the cold start: it must continue the same native
-file with the same model, effort and permission flags. Otherwise, after a stop or error, or once the Turn
-started background work (which would wake an idle process), the process ends as before. A kept process is
-closed when it starts output of its own, after two minutes idle, when more than four are kept, and when the
-Runtime stops. A Session never has two. Full
+file with the same permission flags. A Claude Code process switches model and effort in place
+(`set_model`, `apply_flag_settings`), so its background work survives such a change; only clearing an
+effort replaces it. Cohub closes idle processes, so Claude Code runs without the tools that schedule
+prompts inside its process (`ScheduleWakeup`, `CronCreate`, `CronDelete`, `CronList`); Cohub's own
+scheduled prompts take their place. Otherwise, after a stop or error, the process ends
+as before. A Turn that leaves background work running (a `run_in_background` command, a Monitor, an Agent
+left running) keeps its process, stopped or not, while the work runs and for at most six hours, provided the
+CLI names each prompt's `command_lifecycle` and its transcripts sync; otherwise the work ends with the
+process. When a task reports, Claude Code answers by itself: the reply is a Turn of the Session, streamed
+live and stoppable, started by automation from the launching call (`origin.kind: background_task`), or a
+reply from a background Agent's own Session. It follows whatever Cohub ran meanwhile and never forks the
+Session. A background shell command (Bash or Monitor) is also a `run_command` Task of the Turn that started
+it, shaped like a cloud command's: running, then its exit code, the tail of its output, and why it ended. It
+runs at most six hours, like a cloud command, then is stopped as timed out. Stopping its Task (`POST
+/api/tasks/:id/stop`, `cohub tasks stop`) reaches the Runtime as `runtime.native.task.stop`, offered by a
+Runtime that registers `taskStop`; Claude Code stops the command without waking, and the Task ends as
+aborted. A cloud command stopped this way, or with its Turn, likewise ends its Task without waking the
+model. On every connect the Runtime
+names the commands it still runs or has yet to report; the server ends the Space's other running local Tasks
+as aborted, and one never reported past the limit as well. An idle kept process is closed after two minutes, when more than four idle ones are kept, and when
+the Runtime stops. A Session never has two. Full
 access maps to `--permission-mode acceptEdits`, except that a Claude Code offering approval modes
 follows its own settings when no mode is chosen (below). Read-only maps to `plan` with only the Read, Glob and Grep
 tools and no MCP servers, since plan mode still honours the user's allow rules. Other tools follow the
@@ -576,7 +593,7 @@ this only stops the process, never resolves an uncertain server-side turn.
 
 A background Runtime moves to a newer CLI without disconnecting. It notices a newer install of
 its own CLI (the self-update, unless `COHUB_CLI_AUTO_UPDATE=0`), or is asked by a newer
-`cohub runtime up` or desktop app, and waits until it is idle: no Turn, native run, history
+`cohub runtime up` or desktop app, and waits until it is idle: no Turn, native run, background work a kept process holds, history
 import, command run through the file bridge, unconfirmed result or on-request screen share. It then starts the newer CLI's
 `runtime up`, which prepares sandboxd and Harnesses while the old process keeps serving. Only then
 does the old process yield: the Gateway acknowledges `runtime.handoff` and keeps the lease

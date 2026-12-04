@@ -398,7 +398,72 @@ export function formatDurationMs(ms: number | null, locale?: Locale) {
 	return `${(ms / 1000).toFixed(1)}${zh ? "秒" : "s"}`;
 }
 
+export function runCommandTermination(
+	run: Pick<TaskRunRecord, "taskType" | "status" | "result">,
+): "exited" | "aborted" | "timed_out" | null {
+	if (run.taskType !== "run_command" || run.status !== "completed") return null;
+	const reason = asRecord(asRecord(run.result)?.termination)?.reason;
+	return reason === "aborted" || reason === "timed_out" ? reason : "exited";
+}
+
+export function backgroundCommandToolCall(
+	run: Pick<TaskRunRecord, "taskType" | "payload">,
+): string | null {
+	if (run.taskType !== "run_command") return null;
+	const origin = asRecord(asRecord(asRecord(run.payload)?.data)?.origin);
+	return origin?.kind === "bash_tool_call" &&
+		typeof origin.toolCallId === "string"
+		? origin.toolCallId
+		: null;
+}
+
+export function backgroundCommandStatus(
+	run: TaskRunRecord,
+	state: { stopping: boolean; stopError: string },
+	locale?: Locale,
+): {
+	tone: "activity" | "success" | "error" | "muted";
+	label: string;
+	detail?: string;
+} {
+	if (state.stopError)
+		return {
+			tone: "error",
+			label: m.tool_command_stop_failed({}, { locale }),
+			detail: state.stopError,
+		};
+	if (run.status === "pending" || run.status === "running")
+		return {
+			tone: "activity",
+			label: state.stopping
+				? m.tool_command_stopping({}, { locale })
+				: m.tool_command_running({}, { locale }),
+		};
+	const termination = runCommandTermination(run);
+	if (termination === "aborted")
+		return { tone: "muted", label: m.tool_command_stopped({}, { locale }) };
+	if (termination === "timed_out")
+		return { tone: "muted", label: m.tool_command_timed_out({}, { locale }) };
+	const { exitCode } = runCommandResultMeta(run);
+	if (run.status === "failed" || exitCode === null)
+		return { tone: "error", label: m.tool_status_failed({}, { locale }) };
+	return {
+		tone: exitCode === 0 ? "success" : "error",
+		label: m.tool_command_exited({ code: String(exitCode) }, { locale }),
+	};
+}
+
 export function taskRunStatusBadge(run: TaskRunRecord, locale?: Locale) {
+	const termination = runCommandTermination(run);
+	if (termination === "aborted" || termination === "timed_out")
+		return {
+			label:
+				termination === "aborted"
+					? m.task_status_stopped({}, { locale })
+					: m.task_status_timed_out({}, { locale }),
+			color: "text-text-tertiary",
+			dot: "bg-text-placeholder",
+		};
 	switch (run.status) {
 		case "completed":
 			return {

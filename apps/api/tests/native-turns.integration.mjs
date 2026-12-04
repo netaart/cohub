@@ -25,7 +25,8 @@ for (const table of [sessionTurns, sessionMessages, spaceSessions, sessionForks,
 await engine.exec(`create unique index turns_sequence on v2.session_turns(session_id, sequence);
 create unique index messages_sequence on v2.session_messages(session_id, sequence);
 create unique index segments_ordinal on v2.session_turn_segments(session_id, ordinal);
-create unique index fork_child on v2.session_forks(child_session_id);`);
+create unique index fork_child on v2.session_forks(child_session_id);
+create unique index task_job on v2.task_runs(job_id);`);
 mock.module("../src/db/index.js", { exports: { db: database } });
 mock.module("../src/reference-index-queue.js", { exports: { enqueueReferences: () => {} } });
 const sessionUserLabels = await import("@cohub/core/labels/session-user");
@@ -42,6 +43,8 @@ mock.module("../src/realtime-events.js", { exports: {
   dispatchSessionUpdated: async ({ session }) => { published.push(["session.updated", session.id]); },
   dispatchTurnCreated: async ({ turn }) => { published.push(["turn.created", turn.id]); },
   dispatchLabelAssignmentsUpdated: async () => {}, messageRecordFromRow: (row) => row,
+  dispatchTaskCreated: async (task) => { published.push(["task.created", task.id]); },
+  dispatchTaskUpdated: async ({ task }) => { published.push(["task.updated", task.id]); },
 } });
 mock.module("../src/session-output.js", { exports: {
   dispatchTurnUpdated: async ({ turn }) => { published.push(["turn.updated", turn.id]); },
@@ -50,8 +53,14 @@ mock.module("../src/session-output.js", { exports: {
 } });
 mock.module("../src/space-activity.js", { exports: { touchSpaceActivity: async () => {} } });
 mock.module("../src/agent-turn-queue.js", { exports: { enqueueAgentTurnJob: async () => {}, agentTurnQueue: {} } });
-let runtimeOwner = null;
-mock.module("../src/redis.js", { exports: { redisCommandClient: { get: async () => runtimeOwner && JSON.stringify({ connectionId: crypto.randomUUID(), endpoint: "wss://gateway.test", ownerUserId: runtimeOwner, capabilities: { harnesses: ["pi"], models: [] } }) } } });
+let runtimeOwner = null, runtimeClient;
+const stops = [];
+mock.module("../src/redis.js", { exports: { redisCommandClient: {
+  get: async () => runtimeOwner && JSON.stringify({ connectionId: crypto.randomUUID(), endpoint: "wss://gateway.test", ownerUserId: runtimeOwner, capabilities: { harnesses: ["pi"], models: [] }, ...(runtimeClient ? { client: runtimeClient } : {}) }),
+  set: async (key, value) => { stops.push(["set", key, JSON.parse(value)]); },
+  publish: async (channel, value) => { stops.push(["publish", channel, JSON.parse(value)]); },
+  mget: async (keys) => keys.map((key) => stops.some(([op, target]) => op === "set" && target === key) ? "1" : null),
+} } });
 const recoveries = [];
 mock.module("@cohub/infra/agent-queue", { exports: { enqueueRuntimeRecovery: async (_queue, job) => { recoveries.push(job); } } });
 mock.module("../src/session-archive.js", { exports: { publishSessionArchiveChange: async () => {} } });
@@ -77,6 +86,8 @@ const { startNativeTurn, completeNativeTurn, getOwnedNativeTurn, ingestNativeTur
 const { getSessionRuntimeRecovery, confirmRuntimeStopped } = await import("../src/runtime.js");
 const { publishNativeIngest } = await import("../src/native-ingest-events.js");
 const { createSessionFork } = await import("../src/session-forks.js");
+const { recordNativeTask, reconcileNativeTasks, settleUnreportedNativeTasks } = await import("../src/native-tasks.js");
+const { stopBackgroundCommand } = await import("../src/task-stop.js");
 after(() => engine.close());
 const at = "2026-09-21T00:00:00.000Z";
 const content = (text) => [{ type: "text", text }];
@@ -406,4 +417,94 @@ test("a subagent's thread starts an agent Session that its caller Turn links to"
   const hidden = await startNativeTurn(spaceId, "no-session-access", start({ caller }));
   const unlinked = await getOwnedNativeTurn(spaceId, "no-session-access", hidden.binding.sessionId, hidden.binding.turnId);
   assert.deepEqual([unlinked.meta.initiator, unlinked.meta.origin, hidden.callerTurn], ["agent", undefined, null]);
+});
+
+test("a background task's Turn is automation woken from its call, and follows the Session instead of forking it", async () => {
+  const { spaceId, binding } = await root();
+  const launch = { sessionId: binding.sessionId, parentTurnId: binding.turnId };
+  const trigger = { kind: "background_task", turnId: binding.turnId, toolCallId: "toolu_bg" };
+  const cohub = await startNativeTurn(spaceId, "owner", start({ ...launch, nativeSessionId: "other" }));
+  const woken = start({ ...launch, trigger });
+  await assert.rejects(startNativeTurn(spaceId, "owner", woken), /unsettled Turn/);
+  await completeNativeTurn(spaceId, "owner", cohub.binding.sessionId, cohub.binding.turnId, result);
+  const started = await startNativeTurn(spaceId, "owner", woken);
+  assert.deepEqual([started.binding.sessionId, started.binding.forked, started.fork], [binding.sessionId, false, null]);
+  const turn = await getOwnedNativeTurn(spaceId, "owner", binding.sessionId, woken.turnId);
+  assert.deepEqual([turn.sequence, turn.meta.initiator, turn.meta.origin], [3, "automation", { kind: "background_task", spaceId, sessionId: binding.sessionId, turnId: binding.turnId, toolCallId: "toolu_bg", depth: 1 }]);
+  const sent = await getOwnedNativeTurn(spaceId, "owner", binding.sessionId, binding.turnId);
+  assert.equal(sent.meta.messagesSent, undefined, "a background task is not a message sent elsewhere");
+  const { trigger: _trigger, ...replay } = woken;
+  assert.equal((await startNativeTurn(spaceId, "owner", replay)).created, false);
+  const other = await root();
+  const stray = await startNativeTurn(other.spaceId, "owner", start({ sessionId: other.binding.sessionId, parentTurnId: other.binding.turnId, trigger }));
+  const strayTurn = await getOwnedNativeTurn(other.spaceId, "owner", other.binding.sessionId, stray.binding.turnId);
+  assert.deepEqual([strayTurn.meta.initiator, strayTurn.meta.origin], ["automation", undefined]);
+});
+
+test("a local background command is its Turn's run_command Task: reported once, final once ended, and reconciled with the Runtime", async () => {
+  const { spaceId, binding } = await root();
+  const key = { harness: "claude", nativeSessionId: "native", taskId: "b1" };
+  const task = { ...key, turnId: binding.turnId, toolCallId: "toolu_bg", command: "make test", cwd: "/repo", startedAt: new Date().toISOString() };
+  const rows = async () => await database.select().from(taskRuns).where(eq(taskRuns.spaceId, spaceId));
+  assert.deepEqual(await recordNativeTask(spaceId, "owner", { ...task, turnId: crypto.randomUUID() }), { recorded: false }, "a Turn not yet synced is retried");
+  assert.deepEqual(await recordNativeTask(spaceId, "owner", task), { recorded: true });
+  await recordNativeTask(spaceId, "owner", task);
+  const [running] = await rows();
+  assert.deepEqual([running.taskType, running.status, running.sessionId, running.turnId, running.userUuid], ["run_command", "running", binding.sessionId, binding.turnId, "owner"]);
+  assert.deepEqual(running.payload.data.origin, { kind: "bash_tool_call", sessionId: binding.sessionId, turnId: binding.turnId, toolCallId: "toolu_bg" });
+  const end = { reason: "exited", exitCode: 3, output: "boom\u0000", outputTruncated: false, finishedAt: new Date(Date.parse(task.startedAt) + 5000).toISOString() };
+  await recordNativeTask(spaceId, "owner", { ...task, end });
+  const [ended] = await rows();
+  assert.equal(ended.id, running.id);
+  assert.deepEqual([ended.status, ended.result.exitCode, ended.result.termination, ended.result.durationMs, ended.result.ok], ["completed", 3, { reason: "exited", exitCode: 3 }, 5000, true]);
+  assert.deepEqual(ended.result.content.map((block) => block.type), ["tool_use", "tool_result"]);
+  await recordNativeTask(spaceId, "owner", task);
+  await recordNativeTask(spaceId, "owner", { ...task, end: { ...end, reason: "aborted", exitCode: null } });
+  const other = await root();
+  await recordNativeTask(other.spaceId, "owner", { ...task, turnId: other.binding.turnId });
+  assert.deepEqual((await rows()).map((row) => [row.status, row.result.exitCode]), [["completed", 3]]);
+  assert.equal(published.filter(([type, id]) => type.startsWith("task.") && id === running.id).length, 2, "created, then ended once");
+
+  const kept = { ...task, taskId: "b2" }, lost = { ...task, taskId: "b3" };
+  await recordNativeTask(spaceId, "owner", kept);
+  await recordNativeTask(spaceId, "owner", lost);
+  assert.deepEqual(await reconcileNativeTasks(spaceId, [{ ...key, taskId: "b2" }]), { settled: 1, stop: [] });
+  const byTask = new Map((await rows()).map((row) => [row.payload.data.runtime.taskId, row]));
+  assert.equal(byTask.get("b2").status, "running");
+  assert.deepEqual([byTask.get("b3").status, byTask.get("b3").result.termination.reason], ["completed", "aborted"]);
+  assert.equal(byTask.get("b1").result.exitCode, 3, "an ended Task keeps its result");
+  assert.deepEqual((await database.select().from(taskRuns).where(eq(taskRuns.spaceId, other.spaceId))).map((row) => row.status), ["running"], "only the Space's own Runtime reconciles it");
+  await database.update(taskRuns).set({ startedAt: new Date(Date.now() - 7 * 60 * 60_000) }).where(eq(taskRuns.spaceId, other.spaceId));
+  assert.equal(await settleUnreportedNativeTasks(spaceId), 0);
+  assert.equal(await settleUnreportedNativeTasks(other.spaceId), 1);
+  const otherTask = { ...task, turnId: other.binding.turnId };
+  assert.deepEqual(await reconcileNativeTasks(other.spaceId, [key]), { settled: 0, stop: [] });
+  const otherRows = async () => await database.select().from(taskRuns).where(eq(taskRuns.spaceId, other.spaceId));
+  assert.deepEqual((await otherRows()).map((row) => [row.status, row.result]), [["running", null]]);
+  await settleUnreportedNativeTasks(other.spaceId);
+  await recordNativeTask(other.spaceId, "owner", { ...otherTask, end: { ...end, exitCode: 0 } });
+  assert.deepEqual((await otherRows()).map((row) => [row.status, row.result.exitCode, row.result.inferred]), [["completed", 0, undefined]]);
+});
+
+test("a background command is stopped where it runs; an ended one or an unreachable Runtime fails clearly", async () => {
+  const { spaceId, binding } = await root();
+  const key = { harness: "claude", nativeSessionId: "native", taskId: "s1" };
+  await recordNativeTask(spaceId, "owner", { ...key, turnId: binding.turnId, toolCallId: "toolu_s", command: "sleep 99", cwd: "/repo", startedAt: new Date().toISOString() });
+  const [run] = await database.select().from(taskRuns).where(eq(taskRuns.spaceId, spaceId));
+  runtimeOwner = null;
+  await assert.rejects(stopBackgroundCommand(run, "owner"), /offline/);
+  runtimeOwner = "owner";
+  runtimeClient = { name: "cli", version: "10.21.0" };
+  await assert.rejects(stopBackgroundCommand(run, "owner"), /update the Cohub CLI/);
+  runtimeClient = { name: "cli", version: "10.22.0", taskStop: true };
+  stops.length = 0;
+  await stopBackgroundCommand(run, "owner");
+  const event = { taskRunId: run.id, spaceId, actorUserId: "owner", runtime: key };
+  assert.deepEqual(stops.map(([op, target, value]) => [op, target, { ...value, timestamp: 0 }]), [
+    ["set", `task:${run.id}:stop`, { ...event, timestamp: 0 }],
+    ["publish", "pubsub:task:stop", { ...event, timestamp: 0 }],
+  ], "kept for a command still queued, and pushed to the one running it");
+  assert.deepEqual(await reconcileNativeTasks(spaceId, [key]), { settled: 0, stop: [key] }, "a Runtime that was away hears the stop when it reconnects");
+  await assert.rejects(stopBackgroundCommand({ ...run, status: "completed" }, "owner"), /already ended/);
+  runtimeOwner = null; runtimeClient = undefined;
 });

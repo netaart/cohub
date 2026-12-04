@@ -29,6 +29,7 @@ import {
 import { UserUploadConfigError } from "../../user-upload-storage.js";
 import { nativeRuntimeEventSchema } from "@cohub/protocol";
 import { NativeTurnError, ingestNativeTurns, knownNativeTurns, observeNativeTurn, stageNativeMessages } from "../../native-turns.js";
+import { reconcileNativeTasks, recordNativeTask } from "../../native-tasks.js";
 import { publishNativeIngest } from "../../native-ingest-events.js";
 import { publishNativeProgress } from "../../native-turn-progress.js";
 import { ApprovalError, closeRuntimeApproval, openRuntimeApproval } from "../../runtime-approvals.js";
@@ -312,6 +313,8 @@ router.post("/native-runtime-event", async (c) => {
     if (event.type === "progress") return c.json({ result: await publishNativeProgress(spaceId, ownerUserId, event.sessionId, event.turnId, event.progress) });
     if (event.type === "approval") return c.json({ result: await openRuntimeApproval(spaceId, event.sessionId, event.turnId, event.approval) });
     if (event.type === "approval.closed") return c.json({ result: await closeRuntimeApproval(spaceId, event.sessionId, event.approvalId) });
+    if (event.type === "task") return c.json({ result: await recordNativeTask(spaceId, ownerUserId, event.input) });
+    if (event.type === "tasks") return c.json({ result: await reconcileNativeTasks(spaceId, event.input.running) });
     return c.json({ result: await observeNativeTurn(spaceId, ownerUserId, event.sessionId, event.turnId, event.controllable) });
   } catch (error) {
     // Business rejections keep their status; unexpected failures stay 500 so the Daemon retries the same batch.
@@ -319,7 +322,8 @@ router.post("/native-runtime-event", async (c) => {
     if (error instanceof ApprovalError) return c.json({ message: error.message }, error.status);
     const identity = event.type === "ingest"
       ? { sessionId: null, turnId: event.input.turns[0]?.turnId ?? null }
-      : event.type === "known" ? { sessionId: null, turnId: null } : { sessionId: event.sessionId, turnId: event.turnId };
+      : event.type === "task" ? { sessionId: null, turnId: event.input.turnId }
+      : event.type === "known" || event.type === "tasks" ? { sessionId: null, turnId: null } : { sessionId: event.sessionId, turnId: event.turnId };
     nativeLogger.error("[NativeTurn] event failed; client batch retained", {
       eventType: event.type, spaceId, ownerUserId, ...identity, error: serializeNativeError(error),
     });

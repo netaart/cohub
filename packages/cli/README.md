@@ -660,7 +660,10 @@ Use `run` for one-off shell commands in a Space workspace. Use `--async` to queu
 ```bash
 cohub tasks ls --space <spaceId> --json
 cohub tasks get <taskRunId> --json
+cohub tasks stop <taskRunId>
 ```
+
+`stop` ends a background command a Turn started, in the cloud or on the Space's Runtime. Its Task ends as aborted and the model is not woken for it.
 
 Create scheduled sends with `spaces prompt` scheduling flags, not task commands.
 

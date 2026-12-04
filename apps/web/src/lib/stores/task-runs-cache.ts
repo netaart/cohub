@@ -107,8 +107,16 @@ export async function restoreCachedTaskRuns(
 		spaceId,
 		(current) => {
 			const byId = new Map(current.map((run) => [run.id, run]));
-			for (const run of restored)
-				byId.set(run.id, { ...(byId.get(run.id) ?? run), ...run });
+			for (const run of restored) {
+				const known = byId.get(run.id);
+				// Realtime may have brought a newer state while the cache was read.
+				if (
+					known &&
+					Date.parse(known.updatedAt ?? "") > Date.parse(run.updatedAt ?? "")
+				)
+					continue;
+				byId.set(run.id, { ...(known ?? run), ...run });
+			}
 			return Array.from(byId.values());
 		},
 		{ persist: false },

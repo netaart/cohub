@@ -139,7 +139,7 @@ export function formatNativeSync(config: NativeConfig | null, native: NativeStat
       : "  Pi     read-only · install the extension with cohub runtime attach --harness pi, then /reload");
   }
   if (native.codex) lines.push(native.codex.control === "shared" ? "  Codex  shared app-server" : "  Codex  read-only in the terminal · Cohub Turns use a private app-server");
-  lines.push(`  Files  ${plural(native.transcripts, "transcript")}${native.running ? ` · ${plural(native.running, "Turn")} running` : ""}`);
+  lines.push(`  Files  ${plural(native.transcripts, "transcript")}${native.running ? ` · ${plural(native.running, "Turn")} running` : ""}${native.background ? ` · ${plural(native.background, "background task")}` : ""}`);
   const job = native.import;
   if (job.state === "running") lines.push(`  Import ${formatImportProgress(job)}`);
   else if (job.state === "paused") lines.push(`  Import paused at ${job.done}/${job.files} · run cohub runtime import to continue`);

@@ -238,7 +238,7 @@ registerTask(RUN_COMMAND_TASK_TYPE, async (job) => {
     await mirrorAgentProgress(job, agentJob.id ?? `run-command-${taskRunId}`);
     const failureMessage = appActionFailureMessage(data.source, result);
     if (failureMessage) throw new Error(failureMessage);
-    await notifyRunCommandCompletion({ payload, taskRunId, command, result, notify, origin, sourceClientId });
+    if (!result.stopped) await notifyRunCommandCompletion({ payload, taskRunId, command, result, notify, origin, sourceClientId });
     return result;
   } catch (error) {
     throw error instanceof Error ? error : new Error(String(error));

@@ -16,10 +16,12 @@ import { claudeProjectName } from "../src/runtime/harnesses/claude.js";
 import { streamContent, streamJsonTranslator } from "../src/runtime/harnesses/stream-json.js";
 import { workbuddyProjectName } from "../src/runtime/harnesses/workbuddy.js";
 import { runtimeProjectionSource } from "./fixtures/runtime-projection-source.js";
+import { fakeNativeServer } from "./fixtures/native-server.js";
+import { nativeTurnId } from "../src/runtime/native/identity.js";
 import { archiveStorageFixture } from "./fixtures/runtime-archive-storage.js";
 
 const fixture = fileURLToPath(new URL("./fixtures/runtime-stream-json.mjs", import.meta.url));
-const ENV = ["CLAUDE_CONFIG_DIR", "CODEBUDDY_CONFIG_DIR", "PATH", "STREAM_JSON_FIXTURE_HELP"] as const;
+const ENV = ["CLAUDE_CONFIG_DIR", "CODEBUDDY_CONFIG_DIR", "PATH", "STREAM_JSON_FIXTURE_HELP", "STREAM_JSON_FIXTURE_SPAWNS"] as const;
 
 async function streamJsonTurns(harness: Extract<LocalHarness, "claude" | "workbuddy">, binary: string) {
   const root = await mkdtemp(join(tmpdir(), `cohub-${harness}-`));
@@ -151,11 +153,15 @@ async function streamJsonTurns(harness: Extract<LocalHarness, "claude" | "workbu
     assert.equal((await next()).event.resume, "new");
     assert.equal((await next()).event.resume, "native");
     assert.equal(await spawned(), 1, "the second Turn ran in the kept process");
+    const tunes = harness === "claude";
+    const switched = await next({ model: "opus", thinkingLevel: "high" });
+    assert.match(JSON.stringify(switched.event.message.content), /model:opus effort:high/);
+    assert.equal(await spawned(), tunes ? 1 : 2);
+    await next({ model: "opus", thinkingLevel: "high", prompt: "wait" });
+    await next({ model: "opus", thinkingLevel: "high" });
+    assert.equal(await spawned(), tunes ? 2 : 3, "a stopped Turn's process is not kept");
     await next({ model: "opus" });
-    assert.equal(await spawned(), 2, "another model starts a process of its own");
-    await next({ model: "opus", prompt: "wait" });
-    await next({ model: "opus" });
-    assert.equal(await spawned(), 3, "a stopped Turn's process is not kept");
+    assert.equal(await spawned(), tunes ? 3 : 4);
     delete process.env.STREAM_JSON_FIXTURE_SPAWNS;
   } finally {
     for (const { native, diagnostics } of runtimes) { await native.close(AbortSignal.timeout(2_000)); await diagnostics.close(); }
@@ -167,6 +173,167 @@ async function streamJsonTurns(harness: Extract<LocalHarness, "claude" | "workbu
 
 test("Claude Code Turns carry Cohub history, attach tool results and resume natively", () => streamJsonTurns("claude", "claude"));
 test("WorkBuddy Turns run codebuddy, carry Cohub history and resume natively", () => streamJsonTurns("workbuddy", "codebuddy"));
+
+async function backgroundRuntime(features: { nativeTasks?: boolean } = {}) {
+  const root = await mkdtemp(join(tmpdir(), "cohub-claude-background-"));
+  const previous = Object.fromEntries(ENV.map((key) => [key, process.env[key]]));
+  const spawns = join(root, "spawns");
+  process.env.CLAUDE_CONFIG_DIR = join(root, "config");
+  process.env.STREAM_JSON_FIXTURE_SPAWNS = spawns;
+  await chmod(fixture, 0o755);
+  await mkdir(join(root, "bin"));
+  await symlink(fixture, join(root, "bin", "claude"));
+  process.env.PATH = `${join(root, "bin")}:${previous.PATH ?? ""}`;
+  const storage = await archiveStorageFixture();
+  const spaceId = randomUUID(), sessionId = randomUUID();
+  const stateRoot = join(root, "state");
+  const diagnostics = new RuntimeDiagnostics({ root: stateRoot, spaceId });
+  const native = new NativeRuntime({
+    spaceId, root, stateRoot, harnesses: ["claude"], executables: {}, identity: "test",
+    config: { version: 2, identity: "test", spaceId, root, harnesses: ["claude"], enabledAt: new Date(0).toISOString(), codexShared: false },
+    archives: new RuntimeArchiveStore(join(stateRoot, "archives"), storage.transport), projectionSource: runtimeProjectionSource(), diagnostics,
+  });
+  const server = fakeNativeServer();
+  const connect = () => native.connect(server.send, { nativeMessages: true, nativeTriggers: true, ...features });
+  connect();
+  const turn = (prompt: string, throughTurnId = randomUUID()): RuntimeTurnInput => {
+    const turnId = randomUUID();
+    return { spaceId, sessionId, turnId, userMessageId: turnId, harness: "claude", accessMode: "full_access",
+      messages: [{ turnId, userMessageId: turnId, userId: "author", content: [{ type: "text", text: prompt }] }],
+      context: { revision: randomUUID(), throughTurnId, messages: [] } };
+  };
+  const run = async (input: RuntimeTurnInput) => {
+    server.turns.set(input.turnId, { sessionId, settled: false, parentTurnId: null });
+    const result = await executeTurn(native.executor, input, () => {}, new AbortController().signal, null);
+    await native.executor.results.record(result.session, input, null, [result.event]);
+    await native.executor.results.acknowledge(sessionId, input.turnId);
+    server.turns.set(input.turnId, { sessionId, settled: true, parentTurnId: null });
+    return result;
+  };
+  const close = async () => {
+    await native.close(AbortSignal.timeout(2_000));
+    await diagnostics.close();
+    for (const key of ENV) { const value = previous[key]; if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    await rm(root, { recursive: true, force: true });
+    await storage.close();
+  };
+  return { root, spaceId, native, server, spawns, connect, turn, run, close };
+}
+
+const until = async (condition: () => boolean, what: string) => {
+  const deadline = Date.now() + 10_000;
+  while (!condition()) {
+    assert(Date.now() < deadline, what);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+};
+
+test("a Claude Code process holding background work is kept, and its own reply is the Session's next Turn", async () => {
+  const { spaceId, native, server, spawns, turn, run, close } = await backgroundRuntime();
+  try {
+    const launch = turn("background");
+    const launched = await run(launch);
+    assert.deepEqual(launched.event.message.content, [{ type: "text", text: "started" }]);
+    assert.equal(launched.event.message.usage?.cost?.total, 0.5);
+    const nativeSessionId = launched.session.nativeSessionId;
+    const activity = native.executor.warm.activity("claude", nativeSessionId);
+    assert.equal(activity?.holding, true, "the process holds its task past the Turn");
+    assert.equal(native.status().background, 1, "held work keeps the Runtime busy, so an update waits for it");
+    const settled = async (turnId: string) => {
+      const deadline = Date.now() + 10_000;
+      while (!server.turns.get(turnId)?.settled) {
+        assert(Date.now() < deadline, "the woken Turn settles");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      return server.batches.flatMap((batch) => batch.turns).filter((entry) => entry.turnId === turnId).at(-1);
+    };
+
+    const woken = nativeTurnId(spaceId, "claude", nativeSessionId, `nb-${launch.turnId}`);
+    const ingested = await settled(woken);
+    assert.deepEqual(server.turns.get(woken)?.trigger, { kind: "background_task", turnId: launch.turnId, toolCallId: `toolu_${launch.turnId}` });
+    assert.equal(server.turns.get(woken)?.parentTurnId, launch.turnId);
+    assert.deepEqual(ingested?.userContent, [{ type: "text", text: 'Background command "sleep 1" completed (exit code 0)' }], "the report reads as text");
+    assert.deepEqual(ingested?.result?.messages.map((message) => message.content), [[{ type: "text", text: "finished" }]]);
+    assert.equal(activity?.holding, false);
+
+    const nextInput = turn("continue", woken);
+    const next = await run(nextInput);
+    assert.equal(next.event.resume, "native");
+    assert.deepEqual(next.event.message.content.map((block) => block.type), ["text"]);
+
+    const relaunch = turn("background, answer slowly", nextInput.turnId);
+    assert.equal((await run(relaunch)).event.resume, "native");
+    while (!activity?.replying) await new Promise((resolve) => setTimeout(resolve, 10));
+    const racing = turn("continue", relaunch.turnId);
+    const raced = await run(racing);
+    assert(!JSON.stringify(raced.event.message.content).includes("finished"), "the Cohub Turn answers only its own prompt");
+    assert.equal(raced.event.message.usage?.cost, undefined, "nor is it charged the reply before it");
+    const rewoken = nativeTurnId(spaceId, "claude", nativeSessionId, `nb-${relaunch.turnId}`);
+    await settled(rewoken);
+    const after = await run(turn("continue", rewoken));
+    assert.equal(after.event.resume, "native", "the woken Turn heads the Session");
+    assert.equal((await readFile(spawns, "utf8")).trim().split("\n").length, 1);
+  } finally {
+    await close();
+  }
+});
+
+test("a background command is a Task of the Turn that started it: running, then its end, stopped by Cohub, reconciled on connect", async () => {
+  const { root, spaceId, native, server, connect, turn, run, close } = await backgroundRuntime({ nativeTasks: true });
+  try {
+    const launch = turn("background that fails");
+    const { session } = await run(launch);
+    const taskId = `b-${launch.turnId}`, key = { harness: "claude" as const, nativeSessionId: session.nativeSessionId, taskId };
+    await until(() => Boolean(server.tasks.get(taskId)), "the command is reported as it starts");
+    assert.deepEqual({ ...server.tasks.get(taskId), startedAt: "" }, { ...key, turnId: launch.turnId, toolCallId: `toolu_${launch.turnId}`, command: "sleep 1", cwd: root, startedAt: "" });
+    await until(() => Boolean(server.tasks.get(taskId)?.end), "its end is reported");
+    assert.deepEqual({ ...server.tasks.get(taskId)?.end, finishedAt: "" }, { reason: "exited", exitCode: 3, output: `out ${launch.turnId}\n`, outputTruncated: false, finishedAt: "" });
+    connect();
+    await until(() => server.reconciled.length === 2, "every connect reconciles");
+    assert.deepEqual(server.reconciled.at(-1), []);
+
+    const lingering = turn("background that lingers", launch.turnId);
+    const held = await run(lingering);
+    const lingeringKey = { ...key, nativeSessionId: held.session.nativeSessionId, taskId: `b-${lingering.turnId}` };
+    await until(() => Boolean(server.tasks.get(lingeringKey.taskId)), "the lingering command is reported");
+    server.stopsAsked.add(lingeringKey.taskId);
+    connect();
+    await until(() => server.reconciled.length === 3, "the reconnect reconciles");
+    assert.deepEqual(server.reconciled.at(-1), [lingeringKey], "a running command is named on connect");
+    await until(() => Boolean(server.tasks.get(lingeringKey.taskId)?.end), "the stop is reported");
+    assert.deepEqual([server.tasks.get(lingeringKey.taskId)?.end?.reason, server.tasks.get(lingeringKey.taskId)?.end?.message], ["aborted", "Command aborted."]);
+    assert.equal(native.tasks.stop(lingeringKey), false, "an ended command is not stopped again");
+    const reconciliations = server.reconciled.length;
+    assert.equal(native.tasks.stop({ ...lingeringKey, taskId: "gone" }), false);
+    await until(() => server.reconciled.length > reconciliations, "an unknown stop reconciles");
+    assert.deepEqual(server.reconciled.at(-1), []);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    assert(!server.turns.has(nativeTurnId(spaceId, "claude", held.session.nativeSessionId, `nb-${lingering.turnId}`)), "a stopped command wakes nothing");
+
+    const offline = turn("background that fails", lingering.turnId);
+    const away = await run(offline);
+    await until(() => Boolean(server.tasks.get(`b-${offline.turnId}`)), "the command is reported as it starts");
+    native.connect(null);
+    const activity = native.executor.warm.activity("claude", away.session.nativeSessionId);
+    await until(() => activity?.holding === false, "the command ends offline");
+    assert.equal(server.tasks.get(`b-${offline.turnId}`)?.end, undefined);
+    server.taskLog.length = 0;
+    connect();
+    const offlineEnd = `b-${offline.turnId}:end`;
+    await until(() => server.taskLog.includes(offlineEnd) && server.taskLog.includes("reconcile"), "the end is reported and the reconnect reconciles");
+    assert(server.taskLog.indexOf(offlineEnd) < server.taskLog.indexOf("reconcile") || server.reconciled.at(-1)?.some((key) => key.taskId === `b-${offline.turnId}`));
+    assert.equal(server.tasks.get(`b-${offline.turnId}`)?.end?.exitCode, 3);
+
+    const orphan = turn("background that lingers", offline.turnId);
+    await run(orphan);
+    await until(() => Boolean(server.tasks.get(`b-${orphan.turnId}`)), "the command is reported as it starts");
+    await native.executor.warm.close();
+    await until(() => Boolean(server.tasks.get(`b-${orphan.turnId}`)?.end), "its end is reported");
+    assert.equal(server.tasks.get(`b-${orphan.turnId}`)?.end?.message, "Command aborted: its process ended.");
+  } finally {
+    await close();
+  }
+});
 
 test("discovery checks the CLI, lists models with a default and skips unusable harnesses when asked", async () => {
   const previous = process.env.STREAM_JSON_FIXTURE_HELP;

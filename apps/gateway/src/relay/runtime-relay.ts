@@ -2,7 +2,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { WebSocket } from "ws";
 import { createLogger } from "@cohub/infra/logging";
-import { isUuid, RUNTIME_CONTROL_FEATURES, RUNTIME_HANDOFF_GRACE_MS, RUNTIME_NOT_FORWARDED_CLOSE, type RuntimeCatalogRefresh, type RuntimeApprovalDecision, RUNTIME_MAX_FRAME_BYTES, runtimeClientFrameSchema, runtimeCommandSchema, type RuntimePendingExecution, type RuntimeRegistration, type RuntimeTraceContext } from "@cohub/protocol";
+import { isUuid, RUNTIME_CONTROL_FEATURES, RUNTIME_HANDOFF_GRACE_MS, RUNTIME_NOT_FORWARDED_CLOSE, type RuntimeCatalogRefresh, type RuntimeApprovalDecision, type RuntimeNativeTaskStop, RUNTIME_MAX_FRAME_BYTES, runtimeClientFrameSchema, runtimeCommandSchema, type RuntimePendingExecution, type RuntimeRegistration, type RuntimeTraceContext } from "@cohub/protocol";
 
 const logger = createLogger({ serviceName: "cohub-gateway" });
 
@@ -442,6 +442,15 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
       return false;
     }
   }
+  function stopTask(input: Omit<RuntimeNativeTaskStop, "type">): boolean {
+    const registration = registrations.get(input.spaceId);
+    if (!registration?.record.client?.taskStop) return false;
+    try { send(registration.socket, { type: "runtime.native.task.stop", ...input }); return true; }
+    catch (error) {
+      logger.warn("runtime.native.task_stop_failed", { spaceId: input.spaceId, taskId: input.taskId, error });
+      return false;
+    }
+  }
   /** Forward a person's approval decision to the Space's Runtime if it is connected here. */
   function decide(input: Omit<RuntimeApprovalDecision, "type">): boolean {
     const registration = registrations.get(input.spaceId);
@@ -465,5 +474,5 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
     const registration = registrations.get(frame.spaceId);
     if (registration?.record.connectionId === frame.connectionId && registration.record.client?.catalogRefresh) send(registration.socket, frame);
   }
-  return { control, peer, stop, decide, refreshCatalog, closeAll };
+  return { control, peer, stop, stopTask, decide, refreshCatalog, closeAll };
 }

@@ -244,6 +244,7 @@ The product UI shows Tasks. In the CLI, these are task runs.
 ```bash
 cohub tasks ls --space "$COHUB_SPACE_ID"
 cohub tasks get <taskRunId>
+cohub tasks stop <taskRunId>   # a background command; the model is not woken for it
 ```
 
 Do not create scheduled sends through task commands. Use `spaces prompt` scheduling flags instead.

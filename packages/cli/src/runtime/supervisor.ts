@@ -131,7 +131,7 @@ export async function runRuntime(config: RuntimeLaunch, onState: (status: Runtim
   let stopAfterHandoff: boolean | undefined;
   const handoffTimer = config.resume ? setTimeout(() => { if (!yielding) update({ handoff: undefined }); }, TAKEOVER_MS) : undefined;
   const bridgeProcesses = new Set<string>();
-  const quiet = () => !executions.size && !native.status().running && !bridgeProcesses.size;
+  const quiet = () => !executions.size && !native.status().running && !native.status().background && !bridgeProcesses.size;
   const idle = async () => status.state === "ready" && !yielding && !status.displayOnRequest && quiet()
     && native.status().import.state !== "running" && !await native.executor.results.unconfirmed();
   const updater = config.background ? createRuntimeUpdater({
@@ -418,7 +418,7 @@ export async function runRuntime(config: RuntimeLaunch, onState: (status: Runtim
     };
     bridgeTask = runBridge();
     const activity = setInterval(() => {
-      if (executions.size || native.status().running) bridgeControl?.send({ type: "activity" });
+      if (executions.size || native.status().running || native.status().background) bridgeControl?.send({ type: "activity" });
     }, ACTIVITY_MS);
     activity.unref();
     signal.addEventListener("abort", () => clearInterval(activity), { once: true });
@@ -432,6 +432,7 @@ export async function runRuntime(config: RuntimeLaunch, onState: (status: Runtim
       onReady: () => { update({ harnessConnected: true }); retryDisconnectedBridge?.(); },
       onDisconnected: () => { native.connect(null); update({ harnessConnected: false }); retryDisconnectedBridge?.(); },
       onNativeStop: (stop) => { native.stop(stop.sessionId, stop.turnId); },
+      onNativeTaskStop: ({ harness, nativeSessionId, taskId }) => { native.tasks.stop({ harness, nativeSessionId, taskId }); },
       onApprovalDecision: (decision) => { native.executor.approvals.decide(decision); },
       onNativeChannel: (send, features) => {
         native.connect(send, features);
