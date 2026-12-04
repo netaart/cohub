@@ -1,5 +1,5 @@
 import process from "node:process";
-import { extractBillingPayload } from "@neta-art/cohub";
+import { currentUsagePercent, extractBillingPayload, type UsageLimits } from "@neta-art/cohub";
 import { fetchFailureReason, isFetchFailure } from "./network-error.js";
 
 // -- Table rendering ---------------------------------------------------------
@@ -16,6 +16,15 @@ export type Column = {
   label: string;
   format?: (value: unknown, row: Row) => string;
 };
+
+export function formatUsageLimits(limits: UsageLimits): string {
+  return limits.windows.map((window) => {
+    const used = currentUsagePercent(window);
+    const span = !window.minutes ? null : window.minutes % 1440 === 0 ? `${window.minutes / 1440}d` : window.minutes % 60 === 0 ? `${window.minutes / 60}h` : `${window.minutes}m`;
+    const reset = used > 0 && window.resetsAt ? ` (resets ${formatLocalDateTime(window.resetsAt)})` : "";
+    return `${[span, window.label].filter(Boolean).join(" ") || window.id} ${used}%${reset}`;
+  }).join(" · ");
+}
 
 /**
  * Timestamp → local ISO-style date and time with the system's UTC offset.

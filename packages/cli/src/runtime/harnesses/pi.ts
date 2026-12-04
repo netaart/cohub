@@ -1,7 +1,7 @@
 import { createReadStream } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { projectNativeSession, type RuntimeMessage, type RuntimeTurnInput } from "@neta-art/cohub";
+import { projectNativeSession, type HarnessCommands, type RuntimeMessage, type RuntimeTurnInput } from "@neta-art/cohub";
 import { JsonRpcProcess, record } from "../json-rpc.js";
 import { piModelCatalog } from "../model-catalog.js";
 import { describeError } from "../../network-error.js";
@@ -12,6 +12,7 @@ import { readFirstRecord, readNativeTranscript } from "../native/transcript.js";
 import { piTranslator } from "../native/translate.js";
 import { array, closeHost, harnessCommand, inlineImage, text, turnEnvironment } from "./process.js";
 import { bestEffort, configuredHost, readConfigs, type ConfiguredEndpoints } from "./endpoints.js";
+import { catalogCommand, listedCommands, unsupportedCommands } from "./commands.js";
 import type { HarnessRun, HarnessTurn, LocalHarnessAdapter } from "./types.js";
 
 /** A stop request that the harness does not honour within this long ends its private process. */
@@ -165,15 +166,26 @@ async function piPrompt(input: RuntimeTurnInput) {
   }));
 }
 
+export function piCommands(entries: unknown[]): HarnessCommands {
+  const unsupported: string[] = [];
+  const listed = entries.map(record).map((entry) => {
+    const name = text(entry.name), source = text(entry.source);
+    if (source === "extension") { unsupported.push(name); return null; }
+    return source === "prompt" || source === "skill" ? catalogCommand(name, "/", source === "skill" ? "skill" : "custom", entry) : null;
+  });
+  return { listed: listedCommands(listed), unsupported: unsupportedCommands(unsupported) };
+}
+
 export const piHarness: LocalHarnessAdapter = {
   id: "pi",
   binary: "pi",
-  async models(executable, cwd) {
+  async catalog(executable, cwd) {
     const rpc = new JsonRpcProcess(...harnessCommand(executable, ["--mode", "rpc", "--no-session"], cwd), cwd, "pi");
     try {
       const result = await rpc.request("get_available_models");
       const state = await rpc.request("get_state");
-      return piModelCatalog(array(result.models), state);
+      const commands = await rpc.request("get_commands").then((value) => piCommands(array(value.commands)), () => undefined);
+      return { models: piModelCatalog(array(result.models), state), ...(commands ? { commands } : {}) };
     } finally { await rpc.close(); }
   },
   run: runPi,

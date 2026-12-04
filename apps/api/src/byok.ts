@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import {
   ByokRequestError,
+  byokProviderAudience,
   createByokSecretBox,
   createByokVault,
   publishByokProvidersChanged,
+  refreshByokLimits,
   saveByokProvider,
 } from "@cohub/core/byok";
 import { createLogger } from "@cohub/infra/logging";
@@ -33,6 +35,15 @@ export const publishByokChanged = (userIds: Iterable<string>) =>
   });
 
 export const byokVault = createByokVault(db, box, { onChanged: (userIds) => void publishByokChanged(userIds) });
+
+export function refreshVisibleByokLimits(userId: string): void {
+  void refreshByokLimits(db, byokVault, userId)
+    .then(async (changed) => {
+      const audiences = await Promise.all(changed.map((providerId) => byokProviderAudience(db, providerId)));
+      if (changed.length) await publishByokChanged(new Set(audiences.flat()));
+    })
+    .catch((error) => logger.warn("[BYOK] quota refresh failed", { userId, error }));
+}
 
 export const notifyByokShared = (input: { ownerId: string; granteeId: string; providerId: string; provider: string }) =>
   notifier.notify([{

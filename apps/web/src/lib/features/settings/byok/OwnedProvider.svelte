@@ -6,14 +6,15 @@ import {
 } from "@neta-art/cohub";
 import { Trash2, X } from "lucide-svelte";
 import Spinner from "#lib/components/Spinner.svelte";
+import UsageLimitsMeter from "#lib/components/UsageLimitsMeter.svelte";
 import UserAvatar from "#lib/components/UserAvatar.svelte";
 import * as account from "#lib/features/settings/account-data.ts";
-import { formatCompactNumber } from "#lib/i18n/format.ts";
+import { formatCompactNumber, formatResetTime } from "#lib/i18n/format.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
-import { byokUserLabel, formatResetTime } from "./format.ts";
+import { byokUserLabel } from "./format.ts";
 
 const {
 	provider,
@@ -128,6 +129,9 @@ async function remove() {
 			<p class="mt-1 truncate font-mono text-[11px] text-text-placeholder" title={provider.models.map((model) => model.id).join(", ")}>
 				{m.byok_models({ count: provider.models.length }, { locale })} · {provider.models.map((model) => model.id).join(", ")}
 			</p>
+			{#if active && provider.limits?.windows.length}
+				<div class="mt-2.5 max-w-[360px]"><UsageLimitsMeter limits={[provider.limits]} {locale} /></div>
+			{/if}
 			{#if !active && provider.error}
 				<p class="mt-1 line-clamp-2 text-[11px] leading-4 text-error-soft" title={provider.error}>{provider.error}</p>
 			{/if}

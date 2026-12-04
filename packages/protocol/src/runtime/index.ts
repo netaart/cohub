@@ -7,6 +7,7 @@ import { harnessArchiveSchema, type HarnessArchive } from "./archive.js";
 import { nativeRuntimeEventSchema } from "./native.js";
 import { isLocalHarness, LOCAL_HARNESSES, localHarnessSchema, type LocalHarness } from "./harnesses.js";
 import { clampThinkingLevel, isModelThinkingLevel, modelThinkingLevelSchema, type ModelThinkingLevel } from "../model/thinking.js";
+import { usageLimitsSchema } from "../usage-limits.js";
 export * from "./archive.js";
 export * from "./credential.js";
 export * from "./harnesses.js";
@@ -112,13 +113,37 @@ export type ApprovalMode = typeof APPROVAL_MODES[number];
 export const approvalModeSchema = z.enum(APPROVAL_MODES);
 export const isApprovalMode = (value: unknown): value is ApprovalMode => (APPROVAL_MODES as readonly unknown[]).includes(value);
 
+const perHarness = <T extends z.ZodType>(value: T) => z.record(z.string().max(32), value)
+  .refine((map) => Object.keys(map).length <= 16, "Too many Harnesses")
+  .transform((map) => Object.fromEntries(Object.entries(map).filter(([harness]) => isLocalHarness(harness))) as Partial<Record<LocalHarness, z.output<T>>>);
+
+export const harnessCommandSchema = z.object({
+  name: z.string().min(1).max(100),
+  insert: z.string().min(1).max(101),
+  description: z.string().max(300).optional(),
+  argumentHint: z.string().max(200).optional(),
+  source: z.enum(["builtin", "custom", "skill"]),
+});
+export type HarnessCommand = z.infer<typeof harnessCommandSchema>;
+export const harnessCommandsSchema = z.object({
+  listed: z.array(harnessCommandSchema).max(500),
+  unsupported: z.array(z.string().min(1).max(100)).max(500),
+});
+export type HarnessCommands = z.infer<typeof harnessCommandsSchema>;
+
+export function leadingCommand(text: string): string | null {
+  return /^\s*\/([\w:.-]+)(?=\s|$)/.exec(text)?.[1] ?? null;
+}
+
+export const runtimeLimitsSchema = perHarness(z.array(usageLimitsSchema).max(8));
+export type RuntimeLimits = z.infer<typeof runtimeLimitsSchema>;
+
 export const runtimeCapabilitiesSchema = z.object({
   harnesses: z.array(localHarnessSchema).max(LOCAL_HARNESSES.length),
   /** Approval modes each Harness enforces. Unknown Harnesses and modes are dropped, not rejected. */
-  approvalModes: z.record(z.string().max(32), z.array(z.string().max(32)).max(16))
-    .refine((map) => Object.keys(map).length <= 16, "Too many Harnesses")
-    .transform((map) => Object.fromEntries(Object.entries(map).flatMap(([harness, modes]) => isLocalHarness(harness) ? [[harness, [...new Set(modes.filter(isApprovalMode))]]] : [])) as Partial<Record<LocalHarness, ApprovalMode[]>>)
+  approvalModes: perHarness(z.array(z.string().max(32)).max(16).transform((modes) => [...new Set(modes.filter(isApprovalMode))]))
     .optional().catch(undefined),
+  commands: perHarness(harnessCommandsSchema).optional().catch(undefined),
   models: z.array(z.object({
     harness: localHarnessSchema,
     provider: z.string().max(100),
@@ -199,6 +224,7 @@ export const runtimeRegistrationSchema = z.object({
   ownerUserId: z.string().min(1),
   capabilities: runtimeCapabilitiesSchema,
   client: runtimeClientSchema.optional(),
+  limits: runtimeLimitsSchema.optional().catch(undefined),
 });
 export type RuntimeRegistration = z.infer<typeof runtimeRegistrationSchema>;
 
@@ -208,7 +234,7 @@ export function parseRuntimeRegistration(raw: string): RuntimeRegistration | nul
 }
 
 /** Control frames a Gateway accepts beyond the base protocol; older Gateways omit the list. */
-export const RUNTIME_CONTROL_FEATURES = ["capabilities", "approvals", "nativeMessages", "handoff"] as const;
+export const RUNTIME_CONTROL_FEATURES = ["capabilities", "approvals", "nativeMessages", "handoff", "limits"] as const;
 export const runtimeReadySchema = z.object({ type: z.literal("runtime.ready"), connectionId: z.string().uuid(), features: z.array(z.string()).optional() });
 
 export type RuntimeExecutionIdentity = { spaceId: string; sessionId: string; turnId: string; harness: LocalHarness };
@@ -232,6 +258,7 @@ export type RuntimeStatus = {
   client?: RuntimeClient | null;
   fileWatcher: z.infer<typeof fileWatcherStatusSchema> | null;
   displays?: DisplayInfo[] | null;
+  limits?: RuntimeLimits | null;
   /** Authoritative file-bridge lease; absent on older servers. */
   workspace?: { online: boolean; observedAt: string | null };
   observedAt?: string;
@@ -330,6 +357,7 @@ export const runtimeClientFrameSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("runtime.hello"), version: z.literal(RUNTIME_PROTOCOL_VERSION), spaceId: id, token: z.string().min(1).max(16_384), capabilities: runtimeCapabilitiesSchema, client: runtimeClientSchema.optional() }).strict(),
   /** A changed catalog replaces the registered one without reconnecting. */
   z.object({ type: z.literal("runtime.capabilities"), capabilities: runtimeCapabilitiesSchema }).strict(),
+  z.object({ type: z.literal("runtime.limits"), limits: runtimeLimitsSchema }).strict(),
   z.object({ type: z.literal("runtime.recovery"), executions: z.array(runtimePendingExecutionSchema).min(1).max(RUNTIME_RECOVERY_BATCH_SIZE) }).strict(),
   z.object({ type: z.literal("runtime.heartbeat") }),
   z.object({ type: z.literal("runtime.handoff") }).strict(),

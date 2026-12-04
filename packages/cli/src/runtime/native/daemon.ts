@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { NativeRuntimeEvent, NativeTurnProgress } from "@neta-art/cohub";
 import type { RuntimeArchiveStore } from "../archive-store.js";
 import { serializeDiagnosticError, type RuntimeDiagnostics } from "../diagnostics.js";
@@ -11,7 +12,7 @@ import { readNativeConfig, type NativeConfig } from "./config.js";
 import type { Executor } from "./execution.js";
 import { DEFAULT_IMPORT_CONCURRENCY, NativeIngest, type ImportFilter, type ImportJob, type TranscriptState } from "./ingest.js";
 import { piExtensionSource, piExtensionState, type PiExtensionState } from "./install.js";
-import { controlSocketPath } from "./pi-extension.js";
+import { controlSocketPath, PROVIDER_RESPONSE } from "./pi-extension.js";
 import { PI_MIN_VERSION, PiLink, type PiSessionLink } from "./pi-link.js";
 import { atLeast, formatVersion, harnessVersion } from "./version.js";
 import { ExecutionResults } from "./results.js";
@@ -20,6 +21,8 @@ import { codexTranslator, LiveProgress, piTranslator, type Translator } from "./
 import { nativeWebSocketTransport } from "./transport.js";
 import { readRuntimeSpaceBindings, watchRuntimeSpaceBindings } from "../space-binding.js";
 import { WarmHosts } from "../harnesses/warm-hosts.js";
+import { HarnessLimits } from "../limits.js";
+import { anthropicHeaderLimits, codexHeaderLimits } from "../provider-limits.js";
 
 const text = (value: unknown) => typeof value === "string" ? value : "";
 /** Streamed previews reach the web at most this often. */
@@ -138,6 +141,7 @@ export class NativeRuntime {
       approvals: this.approvals,
       warm: new WarmHosts(),
       piExtension: piExtensionSource(),
+      limits: new HarnessLimits(join(options.stateRoot, "limits.json")),
       diagnostics: options.diagnostics,
     };
   }
@@ -150,6 +154,7 @@ export class NativeRuntime {
   async start(signal: AbortSignal): Promise<void> {
     const degraded = (event: string) => (error: unknown) => this.options.diagnostics.log("warn", event, { error: serializeDiagnosticError(error) }, { component: "native" });
     await this.ingest.load().catch(degraded("native.ledger_unreadable"));
+    await this.executor.limits.load();
     await this.refreshScope();
     // A subdirectory bound to its own Space while this Runtime runs leaves its scope at once.
     await watchRuntimeSpaceBindings(() => this.scheduleScopeRefresh()).then((watcher) => {
@@ -262,6 +267,12 @@ export class NativeRuntime {
   private onPiEvent(link: PiSessionLink, event: Record<string, unknown>): void {
     const key = `pi:${link.sessionId}`;
     const type = text(event.type);
+    if (type === PROVIDER_RESPONSE) {
+      const headers = Object.fromEntries(Object.entries(record(event.headers)).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
+      const provider = text(event.provider) || "pi";
+      this.executor.limits.report("pi", anthropicHeaderLimits(headers, provider) ?? codexHeaderLimits(headers, provider));
+      return;
+    }
     const userPrompt = type === "message_end" && record(event.message).role === "user";
     if (userPrompt || type === "agent_settled") { if (link.sessionFile) this.ingest.touch(link.sessionFile); }
     if (type === "agent_start") this.endStream(key);

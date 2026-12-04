@@ -5,6 +5,7 @@ import { harnessAdapter } from "../harnesses/index.js";
 import { closeHost, watchHost } from "../harnesses/process.js";
 import type { HarnessExecutables, HarnessResult, HarnessRun, HarnessTurn } from "../harnesses/types.js";
 import type { WarmHosts } from "../harnesses/warm-hosts.js";
+import type { HarnessLimits } from "../limits.js";
 import type { ApprovalBroker } from "./approvals.js";
 import type { CodexShared } from "./codex-link.js";
 import type { NativeIngest } from "./ingest.js";
@@ -26,6 +27,7 @@ export type Executor = {
   approvals: ApprovalBroker;
   warm: WarmHosts;
   piExtension: string;
+  limits: HarnessLimits;
   diagnostics?: RuntimeDiagnostics;
 };
 

@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { basename, dirname } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import type { ContentBlock, NativeTurnMessage } from "@neta-art/cohub";
 import { record } from "../json-rpc.js";
 import { iso, type NativeTranscript, type NativeTranscriptTurn } from "../native/transcript.js";
@@ -13,6 +14,7 @@ const COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
 const BASH_INPUT = /^<bash-input>([\s\S]*?)<\/bash-input>/;
 /** Output of a local command or `!` shell, recorded as a user message but never sent as a prompt. */
 const LOCAL_OUTPUT = /^<(?:local-command-(?:stdout|stderr|caveat)|bash-(?:stdout|stderr))>/;
+const COMMAND_OUTPUT = /^<local-command-(stdout|stderr)>([\s\S]*?)<\/local-command-\1>/;
 const INTERRUPTED = "[Request interrupted by user";
 const TASK_NOTIFICATION = "<task-notification>";
 const TASK_ID = /<task-id>([^<]+)<\/task-id>/;
@@ -26,16 +28,25 @@ const notified = (content: ContentBlock[]) => {
 const nonEmpty = (block: ContentBlock) => !(block.type === "text" && !block.text) && !(block.type === "thinking" && !block.thinking);
 
 /** A local `/command` or `!shell` is shown as typed; one that never reached the model is no Turn. */
-function prompt(value: unknown): { content: ContentBlock[]; local: boolean } | null {
+function prompt(value: unknown): { content: ContentBlock[]; local: "command" | "shell" | null } | null {
   const content = typeof value === "string" ? [{ type: "text" as const, text: value }] : streamContent(value).filter((block) => block.type === "text" || block.type === "image");
   const first = content.find((block) => block.type === "text")?.text.trimStart() ?? "";
   if (LOCAL_OUTPUT.test(first) || first.startsWith(INTERRUPTED)) return null;
   const command = COMMAND.exec(first);
-  if (command) return { content: [{ type: "text", text: `${command[1]?.trim() ?? ""} ${COMMAND_ARGS.exec(first)?.[1]?.trim() ?? ""}`.trim() }], local: true };
+  if (command) return { content: [{ type: "text", text: `${command[1]?.trim() ?? ""} ${COMMAND_ARGS.exec(first)?.[1]?.trim() ?? ""}`.trim() }], local: "command" };
   const bash = BASH_INPUT.exec(first);
-  if (bash) return { content: [{ type: "text", text: `!${bash[1] ?? ""}` }], local: true };
+  if (bash) return { content: [{ type: "text", text: `!${bash[1] ?? ""}` }], local: "shell" };
   const visible = content.filter(nonEmpty);
-  return visible.length ? { content: visible, local: false } : null;
+  return visible.length ? { content: visible, local: null } : null;
+}
+
+function commandReply(value: unknown): NativeTurnMessage | null {
+  const first = typeof value === "string" ? value : streamContent(value).find((block) => block.type === "text")?.text ?? "";
+  const match = COMMAND_OUTPUT.exec(first.trimStart());
+  const output = match?.[2] && stripVTControlCharacters(match[2]).trim();
+  if (!output) return null;
+  const failed = match?.[1] === "stderr";
+  return { content: [{ type: "text", text: output }], provider: null, model: null, stopReason: failed ? "error" : "end_turn", errorMessage: failed ? output : null };
 }
 
 export function claudeSubagent(path: string): { agentId: string; parentSessionId: string; parentPath: string } | null {
@@ -70,12 +81,11 @@ export async function readClaudeTranscript(path: string, nativeSessionId: string
   const messageIds = new Map<NativeTurnMessage, string>();
   let cwd = "", cloudSessionId = "";
   let current: NativeTranscriptTurn | null = null;
-  let promptId = "", local = false, interrupted = false, completedAt = "";
+  let promptId = "", local: "command" | "shell" | null = null, interrupted = false, completedAt = "";
   const launched = new Set<string>();
   const wait = (turn: NativeTranscriptTurn) => { if (launched.size) turn.waiting = true; else delete turn.waiting; };
   const finish = () => {
     if (!current) return;
-    // A local command that never reached the model is not a conversation Turn.
     if (local && !current.messages.length) { current = null; return; }
     const last = current.messages.at(-1);
     const status = interrupted || !last || last.stopReason === "tool_use" ? "interrupted" : last.stopReason === "error" ? "failed" : "completed";
@@ -111,6 +121,13 @@ export async function readClaudeTranscript(path: string, nativeSessionId: string
         continue;
       }
       if (!current) continue;
+      const reply = local === "command" && !opened ? commandReply(message.content) : null;
+      if (reply) {
+        current.messages.push(reply);
+        completedAt = iso(value.timestamp);
+        extendTurn(current, line, true);
+        continue;
+      }
       const outcome = record(value.toolUseResult), agentId = text(outcome.agentId);
       if (agentId && results.length === 1) current.spawns = { ...current.spawns, [agentId]: text(results[0]?.tool_use_id) };
       const background = outcome.status === "async_launched" ? agentId : text(outcome.backgroundTaskId);
@@ -159,6 +176,13 @@ export async function readClaudeTranscript(path: string, nativeSessionId: string
       continue;
     }
     if (value.type === "system" && value.subtype === "turn_duration") current.ended = true;
+    const reply = value.type === "system" && value.subtype === "local_command" && local === "command" ? commandReply(value.content) : null;
+    if (reply) {
+      current.messages.push(reply);
+      completedAt = iso(value.timestamp);
+      extendTurn(current, line, true);
+      continue;
+    }
     extendTurn(current, line, false);
   }
   finish();

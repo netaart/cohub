@@ -14,6 +14,7 @@ import {
   type RuntimeNativeStop,
   type RuntimeApprovalDecision,
   type RuntimeCapabilities,
+  type RuntimeLimits,
   type RuntimeContext,
   type RuntimeExecutionEvent,
   type LocalHarness,
@@ -31,6 +32,7 @@ import {
   type RuntimeDiagnostics,
 } from "./diagnostics.js";
 
+const LIMITS_PUBLISH_DELAY_MS = 2_000;
 const NOT_STARTED_ERROR = { type: "turn.error", notStarted: true, message: "The local harness never received this message; nothing ran" } as const;
 
 export type Execution = {
@@ -328,6 +330,20 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
       closeTransport();
     }
   };
+  let limitsFrame = false;
+  let sentLimits: RuntimeLimits = {};
+  let limitsTimer: ReturnType<typeof setTimeout> | undefined;
+  const publishLimits = () => {
+    clearTimeout(limitsTimer);
+    const current = options.executor.limits.current;
+    if (!connectionId || !limitsFrame || isDeepStrictEqual(current, sentLimits)) return;
+    try { send({ type: "runtime.limits", limits: current }); sentLimits = current; }
+    catch (error) { log("warn", "runtime.limits_publish_failed", { error: serializeDiagnosticError(error) }, { connectionId }); }
+  };
+  const offLimits = options.executor.limits.onChange(() => {
+    clearTimeout(limitsTimer);
+    limitsTimer = setTimeout(publishLimits, LIMITS_PUBLISH_DELAY_MS);
+  });
   const shutdown = () => {
     for (const execution of active.values()) execution.controller.abort();
     closeTransport();
@@ -448,6 +464,8 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
     const executionMustStop = options.signal.aborted || fatal || conflict;
     if (options.announce.current === announceHere) options.announce.current = null;
     if (options.catalog.publish === publishCatalog) options.catalog.publish = null;
+    offLimits();
+    clearTimeout(limitsTimer);
     for (const [requestId, execution] of active) {
       if (executionMustStop) {
         log("error", "runtime.execution_transport_invalidated", { code: event.code, reason: event.reason }, executionContext(connectionId, execution));
@@ -536,6 +554,8 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         options.catalog.publish = publishCatalog;
         if (options.handoff) options.handoff.prepare = frame.features?.includes("handoff") ? handoffHere : null;
         publishCatalog();
+        limitsFrame = frame.features?.includes("limits") === true;
+        publishLimits();
         let recoveryBatch = 0;
         for await (const executions of options.executor.results.pendingBatches()) {
           recoveryBatch += 1;

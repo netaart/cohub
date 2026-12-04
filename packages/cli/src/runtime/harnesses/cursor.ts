@@ -1,10 +1,10 @@
-import { existsSync, readdirSync, statSync } from "node:fs";
-import { access, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { constants, existsSync, readdirSync, statSync } from "node:fs";
+import { access, mkdir, mkdtemp, open, readdir, readFile, realpath, rename, rm, stat, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
-import { tmpdir } from "node:os";
-import { basename, dirname, extname, join } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, extname, join, sep } from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import type { ContentBlock, RuntimeExecutionEvent, RuntimeMessage, RuntimeTurnInput } from "@neta-art/cohub";
+import type { ContentBlock, HarnessCommands, RuntimeExecutionEvent, RuntimeMessage, RuntimeTurnInput } from "@neta-art/cohub";
 import { describeError } from "../../network-error.js";
 import { JsonRpcProcess, record, type JsonRecord } from "../json-rpc.js";
 import type { Executor } from "../native/execution.js";
@@ -16,6 +16,7 @@ import {
 } from "./cursor-transcript.js";
 import { array, harnessCommand, harnessExecutableCandidates, localStateDirectory, missing, probe, runningTool, text, toolTiming, turnEnvironment, writeImage } from "./process.js";
 import type { HarnessModel, HarnessRun, HarnessTurn, LocalHarnessAdapter } from "./types.js";
+import { catalogCommand, listedCommands } from "./commands.js";
 
 const BINARY = "cursor-agent";
 const PROVIDER = "cursor";
@@ -485,10 +486,59 @@ async function runCursor(executor: Executor, turn: HarnessTurn): Promise<Harness
   return { session, resume: prepared.resume, message, host };
 }
 
+export async function cursorCommands(cwd: string, home = homedir()): Promise<HarnessCommands> {
+  // A cloned repo could link a command file to any file of the user's.
+  const project = await realpath(cwd).catch(() => null);
+  const directories = [
+    { path: join(cwd, ".cursor", "commands"), within: project },
+    { path: join(cwd, ".claude", "commands"), within: project },
+    { path: join(home, ".cursor", "commands") },
+    { path: join(home, ".claude", "commands") },
+  ];
+  const found = await Promise.all(directories.map(async ({ path: directory, within }) => {
+    if (within === null) return [];
+    const files = (await readdir(directory).catch(() => [])).filter((file) => file.endsWith(".md")).sort().slice(0, COMMAND_FILES);
+    const commands = [];
+    for (const file of files) {
+      const head = await commandHead(join(directory, file), within);
+      if (head !== null) commands.push(catalogCommand(file.slice(0, -3), "/", "custom", commandDetails(head)));
+    }
+    return commands;
+  }));
+  return { listed: listedCommands(found.flat()), unsupported: [] };
+}
+
+const COMMAND_FILES = 500;
+const COMMAND_HEAD_BYTES = 4096;
+
+async function commandHead(path: string, within?: string): Promise<string | null> {
+  try {
+    const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
+    try {
+      const file = await handle.stat();
+      if (!file.isFile()) return null;
+      if (within) {
+        const real = await realpath(path);
+        const resolved = await stat(real);
+        if (!real.startsWith(within + sep) || resolved.dev !== file.dev || resolved.ino !== file.ino) return null;
+      }
+      const { buffer, bytesRead } = await handle.read(Buffer.alloc(COMMAND_HEAD_BYTES), 0, COMMAND_HEAD_BYTES, 0);
+      return buffer.toString("utf8", 0, bytesRead);
+    } finally { await handle.close(); }
+  } catch { return null; }
+}
+
+function commandDetails(body: string): { description?: string; argumentHint?: string } {
+  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(body)?.[1] ?? "";
+  const field = (name: string) => new RegExp(`^${name}:\\s*(.+)$`, "m").exec(front)?.[1]?.trim().replace(/^["']|["']$/g, "");
+  const first = body.slice(front ? body.indexOf("---", 3) + 3 : 0).split(/\r?\n/).map((line) => line.replace(/^#+\s*/, "").trim()).find(Boolean);
+  return { description: field("description") ?? first, argumentHint: field("argument-hint") };
+}
+
 export const cursorHarness: LocalHarnessAdapter = {
   id: "cursor",
   binary: BINARY,
-  async models(executable, cwd) {
+  async catalog(executable, cwd) {
     const probe = await command(executable, PROBE, cwd, 30_000).then(({ stdout, stderr }) => stdout + stderr, (error: { stdout?: string; stderr?: string }) => `${error.stdout ?? ""}${error.stderr ?? ""}`);
     if (!/Invalid --new-session-id/.test(probe)) {
       const unknown = /unknown option '([^']+)'/.exec(probe)?.[1];
@@ -497,7 +547,7 @@ export const cursorHarness: LocalHarnessAdapter = {
     const listed = await command(executable, ["models"], cwd, 60_000).catch((error: { stderr?: string; message?: string }) => {
       throw new Error(`Cursor cannot list models: ${stripVTControlCharacters(error.stderr ?? "").trim() || error.message}`);
     });
-    return cursorModels(listed.stdout);
+    return { models: cursorModels(listed.stdout), commands: await cursorCommands(cwd) };
   },
   run: runCursor,
   session: {

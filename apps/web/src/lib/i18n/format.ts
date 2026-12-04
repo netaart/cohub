@@ -35,6 +35,18 @@ function numberFormat(
 	return format;
 }
 
+export function formatDurationUnit(
+	value: number,
+	unit: "minute" | "hour" | "day",
+	locale?: LocaleOrString,
+): string {
+	return numberFormat(toIntlTag(locale), {
+		style: "unit",
+		unit,
+		unitDisplay: "narrow",
+	}).format(value);
+}
+
 /** Locale-aware integer formatting (`12,345`). */
 export function formatNumber(value: number, locale?: LocaleOrString): string {
 	return numberFormat(toIntlTag(locale), {}).format(value);
@@ -180,4 +192,16 @@ export function formatDate(
 			options,
 		),
 	).format(date);
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** When a usage limit resets: the time today, or date and time when it's further out. */
+export function formatResetTime(iso: string, locale: Locale) {
+	const at = new Date(iso);
+	const options: Intl.DateTimeFormatOptions =
+		at.getTime() - Date.now() < DAY_MS
+			? { hour: "2-digit", minute: "2-digit" }
+			: { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" };
+	return at.toLocaleString(toIntlTag(locale), options);
 }

@@ -75,7 +75,7 @@ export function workbuddyModels(help: string) {
 export const workbuddyHarness: LocalHarnessAdapter = {
   id: "workbuddy",
   binary: profile.binary,
-  models: async (executable, cwd) => workbuddyModels(await streamJsonHelp(profile, executable, cwd)),
+  catalog: async (executable, cwd) => ({ models: workbuddyModels(await streamJsonHelp(profile, executable, cwd)) }),
   run: (executor, turn) => runStreamJson(profile, executor, turn),
   session: {
     path: (nativeSessionId, cwd) => join(projectDirectory(cwd), `${nativeSessionId}.jsonl`),

@@ -110,6 +110,12 @@ cohub prompt "Refactor parser" --harness codex --service-tier priority
 - When Codex or Claude Code requests permission during a Cohub Turn, the web composer displays an approval card (**Allow**, **Allow for this chat**, or **Decline**). Answering requires `session.prompt.fullaccess`. Unanswered cards expire and decline after 30 minutes, and Cohub never auto-grants escalations.
 - **Fast tier (`--service-tier priority`):** for Codex models whose catalog declares the `priority` service tier, the composer shows a **Fast** toggle next to the thinking level. It applies only to that Turn and does not alter later Turns or local terminal defaults.
 
+### Harness commands and usage limits
+
+- **Commands:** type `/` in the composer to see the selected Harness's own commands next to Cohub's templates and skills. Claude Code lists its custom commands, skills and the built-ins `/usage`, `/context`, `/init`, `/security-review` and `/simplify`; other built-ins can still be typed. Pi lists its prompt templates and skills. Cursor lists the command files it loads from `.cursor/commands` and `.claude/commands`. Codex lists its skills, which insert as `$name`. A command runs as an ordinary Turn: its output is the reply, and later Turns and other Harnesses see it like any other message. A Cohub template or skill with the same name takes precedence.
+- **Refused commands:** commands that would change the session behind Cohub, such as Claude Code's `/clear`, `/compact`, `/model`, `/resume` and `/rewind`, Pi extension commands, and Antigravity's `/usage` and `/model`, fail before they start, with a hint to run them in the Harness itself. Use the composer's own controls for new chats and models instead.
+- **Usage limits:** the Harness menu shows each subscription window, such as 5 hours or 7 days, with its percentage and reset time. Claude Code and Codex report them while a Turn runs, and Pi does for Claude subscriptions. The last report survives Runtime restarts, and `cohub runtime status` prints it too. Cursor, WorkBuddy and Antigravity report no windows.
+
 ## Native chat sync and history import
 
 Every local Harness watches its native transcript directory incrementally and syncs terminal conversations into the bound Space without deleting local files. Subagent threads sync as separate agent-created Chats linked to their parent Turn.

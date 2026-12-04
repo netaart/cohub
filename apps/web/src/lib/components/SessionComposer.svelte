@@ -1,5 +1,6 @@
 <script lang="ts">
 import type { ViewportContext } from "@cohub/protocol";
+import { harnessLabel } from "@cohub/protocol/runtime";
 import type {
 	BillingConversionIntent,
 	PromptTemplateCatalogEntry,
@@ -409,13 +410,41 @@ const filteredPromptTemplates = $derived.by<SlashCommandMenuItem[]>(() => {
 		});
 	}
 
+	const taken = new Set(
+		scored.map((item) =>
+			item.kind === "skill" ? `skill:${item.name}` : item.name,
+		),
+	);
+	const harnessGroup =
+		runtime && runtime.harness !== "cohub" ? harnessLabel(runtime.harness) : "";
+	for (const command of mode === "agent" ? (runtime?.commands ?? []) : []) {
+		if (taken.has(command.name)) continue;
+		const name = command.name.toLowerCase();
+		const description = command.description?.toLowerCase() ?? "";
+		let matchScore = 0;
+		if (!query) matchScore = 8;
+		else if (name.startsWith(query)) matchScore = 100;
+		else if (name.includes(query)) matchScore = 80;
+		else if (description.includes(query)) matchScore = 48;
+		else continue;
+		scored.push({
+			kind: "harness",
+			name: command.name,
+			insert: command.insert,
+			description: command.description ?? "",
+			argumentHint: command.argumentHint,
+			category: harnessGroup,
+			matchScore,
+		});
+	}
+
 	return scored.sort((a, b) => {
 		const scoreDelta = (b.matchScore ?? 0) - (a.matchScore ?? 0);
 		if (scoreDelta !== 0) return scoreDelta;
 		const kindDelta = a.kind.localeCompare(b.kind);
 		if (kindDelta !== 0) return kindDelta;
-		const categoryDelta = (a.category ?? a.scope).localeCompare(
-			b.category ?? b.scope,
+		const categoryDelta = (a.category ?? a.scope ?? "").localeCompare(
+			b.category ?? b.scope ?? "",
 		);
 		if (categoryDelta !== 0) return categoryDelta;
 		return a.name.localeCompare(b.name);
@@ -786,7 +815,11 @@ function applyPromptTemplate(item: SlashCommandMenuItem) {
 	const firstSpace = trimmedStart.indexOf(" ");
 	const suffix = firstSpace === -1 ? "" : trimmedStart.slice(firstSpace);
 	const command =
-		item.kind === "skill" ? `/skill:${item.name}` : `/${item.name}`;
+		item.kind === "harness" && item.insert
+			? item.insert
+			: item.kind === "skill"
+				? `/skill:${item.name}`
+				: `/${item.name}`;
 	value = `${leadingWhitespace}${command}${suffix || " "}`;
 	showPromptSuggestions = false;
 	selectedPromptIndex = 0;

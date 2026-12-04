@@ -5,6 +5,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import type { OAuthAuth, OAuthCredential } from "@earendil-works/pi-ai";
+import { usagePercent, usageResetIso, type UsageLimits, type UsageWindow } from "@cohub/protocol";
 import { ByokCallbackError, ByokRefreshError } from "./errors.js";
 
 const CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -306,4 +307,43 @@ export async function discoverCodexModels(credential: OAuthCredential, signal?: 
   const body = await response.text();
   if (!response.ok) throw new Error(`Codex models request failed (${response.status}): ${body.slice(0, 300)}`);
   return parseCodexModels(JSON.parse(body), describeCodexCredential(credential).plan);
+}
+
+const asRecord = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+
+export function parseCodexUsage(payload: unknown, plan: string | null, now = Date.now()): UsageLimits | null {
+  const body = asRecord(payload);
+  const limits = [
+    { id: "codex", label: undefined, limit: body.rate_limit },
+    ...(Array.isArray(body.additional_rate_limits) ? body.additional_rate_limits : []).map(asRecord).map((entry) => ({
+      id: text(entry.metered_feature) ?? text(entry.limit_name) ?? "limit", label: text(entry.limit_name), limit: entry.rate_limit,
+    })),
+  ];
+  const windows = limits.flatMap(({ id, label, limit }) => (["primary", "secondary"] as const).flatMap((slot): UsageWindow[] => {
+    const window = asRecord(asRecord(limit)[`${slot}_window`]);
+    const used = usagePercent(window.used_percent, 100);
+    if (used === null) return [];
+    const seconds = Number(window.limit_window_seconds);
+    const after = window.reset_after_seconds;
+    const resetsAt = usageResetIso(window.reset_at) ?? (typeof after === "number" && Number.isFinite(after) && after >= 0 ? new Date(now + after * 1000).toISOString() : null);
+    return [{ id: `${id}:${slot}`.slice(0, 64), ...(label && id !== "codex" ? { label: label.slice(0, 100) } : {}), minutes: Number.isFinite(seconds) && seconds >= 60 ? Math.round(seconds / 60) : null, usedPercent: Math.round(used), resetsAt }];
+  }));
+  const unique = windows.filter((window, index) => windows.findIndex((other) => other.id === window.id) === index).slice(0, 16);
+  return unique.length ? { provider: "openai-codex", plan: text(body.plan_type)?.slice(0, 64) ?? plan, windows: unique } : null;
+}
+
+export async function readCodexLimits(credential: OAuthCredential, signal?: AbortSignal): Promise<UsageLimits | null> {
+  const account = accountId(credential);
+  const response = await fetch(`${CODEX_BASE_URL}/wham/usage`, {
+    headers: {
+      Accept: "application/json",
+      Authorization: `Bearer ${credential.access}`,
+      ...CODEX_HEADERS,
+      ...(account ? { "chatgpt-account-id": account } : {}),
+    },
+    signal,
+  });
+  const body = await response.text();
+  if (!response.ok) throw new Error(`Codex usage request failed (${response.status}): ${body.slice(0, 300)}`);
+  return parseCodexUsage(JSON.parse(body), describeCodexCredential(credential).plan);
 }

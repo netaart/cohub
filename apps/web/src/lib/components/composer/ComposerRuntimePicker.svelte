@@ -10,6 +10,7 @@ import {
 import { Check, Eye, Shield, ShieldCheck, ShieldOff } from "lucide-svelte";
 import { tick, untrack } from "svelte";
 import ModelSelector from "#lib/components/ModelSelector.svelte";
+import UsageLimitsMeter from "#lib/components/UsageLimitsMeter.svelte";
 import { localHarnessOptions } from "#lib/features/space/runtime-status-view.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import {
@@ -158,6 +159,9 @@ const previewApproval = $derived(
 const showApproval = $derived(
 	Boolean(previewApproval?.modes.length || previewApproval?.mode),
 );
+const previewLimits = $derived(
+	isLocalHarness(preview) ? runtime.limitsFor(preview) : [],
+);
 const selectedApproval = $derived(previewApproval?.mode ?? "inherit");
 const SelectedApprovalIcon = $derived(approvalIcons[selectedApproval]);
 
@@ -255,7 +259,7 @@ function navigate(event: KeyboardEvent) {
 	title={showTabs ? m.runtime_harness({}, { locale }) : undefined}
 	catalogKey={preview}
 	header={showTabs ? tabs : undefined}
-	footer={showApproval ? approvalRow : undefined}
+	footer={showApproval || previewLimits.length ? footer : undefined}
 	{...list}
 />
 
@@ -275,6 +279,11 @@ function navigate(event: KeyboardEvent) {
 			</button>
 		{/each}
 	</div>
+{/snippet}
+
+{#snippet footer()}
+	{#if previewLimits.length}<div class="limits"><UsageLimitsMeter limits={previewLimits} {locale} /></div>{/if}
+	{#if showApproval}{@render approvalRow()}{/if}
 {/snippet}
 
 {#snippet approvalRow()}
@@ -301,6 +310,7 @@ function navigate(event: KeyboardEvent) {
 .tab.unavailable { opacity: .55; }
 .divider { width: 1px; height: 16px; flex-shrink: 0; margin: 0 6px; background: var(--border-subtle); }
 .offline-dot { width: 5px; height: 5px; flex-shrink: 0; border-radius: 50%; background: var(--color-warning); }
+.limits { max-height: 9rem; overflow-y: auto; overscroll-behavior: contain; padding: 10px 12px; border-top: 1px solid var(--border-subtle); }
 .approval { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 12px; border-top: 1px solid var(--border-subtle); }
 .approval-title { display: inline-flex; align-items: center; gap: 8px; color: var(--text-tertiary); font-size: 12px; }
 .approval-label { flex-shrink: 0; }

@@ -4,7 +4,11 @@ import {
 	type HarnessKind,
 	type LocalHarness,
 } from "@cohub/protocol/runtime";
-import type { RuntimeCapabilities } from "@neta-art/cohub";
+import type {
+	HarnessCommand,
+	RuntimeCapabilities,
+	UsageLimits,
+} from "@neta-art/cohub";
 import type { ComponentProps } from "svelte";
 import type ModelSelector from "#lib/components/ModelSelector.svelte";
 import type { LocalModelSelection } from "#lib/model-catalog.ts";
@@ -30,6 +34,8 @@ export type ComposerRuntime = {
 	readonly online: boolean;
 	readonly harnesses: readonly LocalHarness[];
 	readonly models: RuntimeCapabilities["models"];
+	readonly commands: readonly HarnessCommand[];
+	limitsFor(harness: LocalHarness): readonly UsageLimits[];
 	modelFor(harness: LocalHarness): LocalModelSelection | null;
 	approvalFor(harness: LocalHarness): {
 		modes: readonly ApprovalMode[];

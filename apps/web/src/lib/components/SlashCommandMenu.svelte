@@ -9,10 +9,11 @@ import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 
 export type SlashCommandMenuItem = {
-	kind: "prompt" | "skill";
+	kind: "prompt" | "skill" | "harness";
 	name: string;
+	insert?: string;
 	description: string;
-	scope: SkillCatalogEntry["scope"];
+	scope?: SkillCatalogEntry["scope"];
 	source?: SkillCatalogEntry["source"];
 	argumentHint?: string;
 	category?: string;
@@ -93,16 +94,19 @@ function commandLabel(item: SlashCommandMenuItem) {
 	return item.kind === "skill" ? `skill:${item.name}` : item.name;
 }
 
+const triggerOf = (item: SlashCommandMenuItem) =>
+	item.insert?.startsWith("$") ? "$" : "/";
+
 function commandSourceLabel(item: SlashCommandMenuItem) {
-	if (item.kind !== "skill") return item.category ?? item.scope;
+	if (item.kind !== "skill") return item.category ?? item.scope ?? "";
 	if (item.category) return item.category;
 	if (item.source?.type === "mod")
 		return m.slash_mod({ slug: item.source.mountSlug }, { locale });
-	return m.slash_skill({ scope: item.scope }, { locale });
+	return m.slash_skill({ scope: item.scope ?? "" }, { locale });
 }
 
 function commandScopeLabel(item: SlashCommandMenuItem) {
-	return commandSourceLabel(item);
+	return item.kind === "harness" ? null : commandSourceLabel(item);
 }
 
 function itemKey(item: SlashCommandMenuItem) {
@@ -193,11 +197,11 @@ $effect(() => {
 										onclick={() => onselect?.(entry.item)}
 									>
 										<span class={`absolute left-0 top-2 bottom-2 w-0.5 rounded-full transition-opacity ${active ? 'bg-brand opacity-100' : 'opacity-0'}`}></span>
-										<span class={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border text-[13px] font-semibold transition-colors ${active ? 'border-brand/25 bg-brand/10 text-brand' : 'border-border-subtle bg-bg-primary text-text-tertiary group-hover:text-text-secondary'}`}>/</span>
+										<span class={`flex h-7 w-7 shrink-0 items-center justify-center rounded-[8px] border text-[13px] font-semibold transition-colors ${active ? 'border-brand/25 bg-brand/10 text-brand' : 'border-border-subtle bg-bg-primary text-text-tertiary group-hover:text-text-secondary'}`}>{triggerOf(entry.item)}</span>
 										<span class="min-w-0 flex-1">
 											<span class="flex min-w-0 items-baseline gap-2">
 												<span class="truncate text-[13px] font-medium leading-5">
-													<span class="text-text-tertiary">/</span>{#each highlightParts(label) as part}<span class={part.match ? 'text-brand' : ''}>{part.text}</span>{/each}
+													<span class="text-text-tertiary">{triggerOf(entry.item)}</span>{#each highlightParts(label) as part}<span class={part.match ? 'text-brand' : ''}>{part.text}</span>{/each}
 												</span>
 												{#if entry.item.argumentHint}
 													<span class="truncate text-[11px] leading-4 text-text-tertiary">{entry.item.argumentHint}</span>
@@ -260,10 +264,10 @@ $effect(() => {
 							onpointerdown={(event) => event.preventDefault()}
 							onclick={() => onselect?.(item)}
 						>
-							<span class={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border text-[13px] font-semibold ${active ? 'border-brand/25 bg-brand/10 text-brand' : 'border-border-subtle bg-bg-primary text-text-tertiary'}`}>/</span>
+							<span class={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border text-[13px] font-semibold ${active ? 'border-brand/25 bg-brand/10 text-brand' : 'border-border-subtle bg-bg-primary text-text-tertiary'}`}>{triggerOf(item)}</span>
 							<span class="min-w-0 flex-1">
 								<span class="flex min-w-0 items-baseline gap-2 text-[13px] text-text-primary">
-									<span class="shrink-0 font-medium"><span class="text-text-tertiary">/</span>{label}</span>
+									<span class="shrink-0 font-medium"><span class="text-text-tertiary">{triggerOf(item)}</span>{label}</span>
 									{#if item.argumentHint}
 										<span class="truncate text-[12px] text-text-tertiary">{item.argumentHint}</span>
 									{/if}

@@ -14,6 +14,7 @@ import {
   type ByokModel,
   type ByokProviderKind,
   type ByokProviderKindInfo,
+  type UsageLimits,
 } from "@cohub/protocol";
 import type { ByokAuthSource } from "../pi-models-adapter.js";
 import {
@@ -24,6 +25,7 @@ import {
   createCodexAuthorization,
   describeCodexCredential,
   discoverCodexModels,
+  readCodexLimits,
   runCodexDeviceLogin,
 } from "./codex.js";
 
@@ -44,6 +46,7 @@ type ByokKindDefinition = {
   describe(credential: OAuthCredential): { account: string | null; plan: string | null };
   /** IDs of the models the account offers, in the provider's order. */
   discoverModels(credential: OAuthCredential, signal?: AbortSignal): Promise<string[]>;
+  readLimits(credential: OAuthCredential, signal?: AbortSignal): Promise<UsageLimits | null>;
   deviceLogin(input: {
     signal: AbortSignal;
     onDeviceCode(code: { userCode: string; verificationUri: string; expiresAt: Date }): void;
@@ -69,6 +72,7 @@ const KINDS: Record<ByokProviderKind, ByokKindDefinition> = {
     oauth: codexOAuth,
     describe: describeCodexCredential,
     discoverModels: discoverCodexModels,
+    readLimits: readCodexLimits,
     deviceLogin: runCodexDeviceLogin,
     createAuthorization: createCodexAuthorization,
     completeAuthorization: completeCodexAuthorization,
@@ -85,6 +89,10 @@ export function byokOAuth(kind: ByokProviderKind): OAuthAuth {
 
 export function describeByokCredential(kind: ByokProviderKind, credential: OAuthCredential) {
   return KINDS[kind].describe(credential);
+}
+
+export function readByokLimits(kind: ByokProviderKind, credential: OAuthCredential, signal?: AbortSignal) {
+  return KINDS[kind].readLimits(credential, signal);
 }
 
 /** The models the account offers, discovered from the provider. */
@@ -221,7 +229,7 @@ export type ByokVault = {
    * Throws `ByokUnavailableError` when the provider is revoked or cooling down, or
    * needs a new sign-in and its access token is no longer usable.
    */
-  read(provider: ByokRuntimeProvider): Promise<OAuthCredential | undefined>;
+  read(provider: ByokRuntimeProvider, options?: { duringCooldown?: boolean }): Promise<OAuthCredential | undefined>;
   /**
    * Serialized across processes by a refresh claim stored before `fn` runs, so a
    * refresh token is sent at most once. When `fn` fails with a `ByokRefreshError`

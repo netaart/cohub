@@ -14,11 +14,13 @@ type PiContext = {
   isIdle(): boolean;
   abort(): void;
   modelRegistry?: { find(provider: string, id: string): unknown };
+  model?: { provider?: string };
 };
 type Content = string | Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>;
 type Pi = {
   on(event: string, handler: (event: unknown, context: PiContext) => unknown): void;
-  sendUserMessage(content: Content, options?: { deliverAs?: "steer" | "followUp" }): void;
+  sendUserMessage(content: Content, options?: { deliverAs?: "steer" | "followUp"; expandPromptTemplates?: boolean }): void;
+  getCommands?(): Array<{ name: string; source: string }>;
   appendEntry(customType: string, data?: unknown): void;
   setModel?(model: unknown): Promise<boolean> | boolean;
   setThinkingLevel?(level: string): void;
@@ -74,6 +76,21 @@ const FORWARDED: Record<string, string[]> = {
   tool_execution_start: TOOL_FIELDS, tool_execution_update: TOOL_FIELDS, tool_execution_end: TOOL_FIELDS,
 };
 
+export const PROVIDER_RESPONSE = "after_provider_response";
+const QUOTA_HEADER = /^(?:anthropic-ratelimit-unified-|x-[a-z0-9_-]+-(?:primary|secondary)-|x-[a-z0-9_-]+-limit-name$)/;
+
+export function quotaHeaders(headers: unknown): Record<string, string> {
+  return Object.fromEntries(Object.entries((headers ?? {}) as Record<string, unknown>)
+    .flatMap(([name, value]) => typeof value === "string" && QUOTA_HEADER.test(name.toLowerCase()) ? [[name.toLowerCase(), value.slice(0, 64)]] : []));
+}
+
+/** An extension command runs without starting a Turn, so Cohub never sends one. */
+export function extensionCommand(content: Content, commands: Array<{ name: string; source: string }>): string | null {
+  const first = typeof content === "string" ? content : content.find((part) => part.type === "text")?.text ?? "";
+  const name = /^\s*\/([\w:.-]+)(?=\s|$)/.exec(first)?.[1];
+  return name && commands.some((command) => command.source === "extension" && command.name === name) ? name : null;
+}
+
 export function forwardedEvent(name: string, event: unknown): Record<string, unknown> {
   const source = (event ?? {}) as Record<string, unknown>;
   const forwarded: Record<string, unknown> = { type: name };
@@ -104,6 +121,8 @@ export default function cohub(pi: Pi) {
     // and Cohub waits for it to settle: queued behind it, the marker and the events would
     // interleave.
     if (command.turnId && !idle) return { idle, accepted: false };
+    const extension = extensionCommand(command.content, pi.getCommands?.() ?? []);
+    if (extension) throw new Error(`/${extension} is a Pi extension command; run it in Pi`);
     if (idle && command.model && context.modelRegistry && pi.setModel) {
       const model = context.modelRegistry.find(command.model.provider, command.model.id);
       if (!model || !await pi.setModel(model)) throw new Error("Model is unavailable in this Pi");
@@ -114,7 +133,7 @@ export default function cohub(pi: Pi) {
     // The marker precedes the user message, so the transcript itself records which cloud Turn it is.
     applyEnvironment(command.env);
     if (command.turnId) pi.appendEntry("cohub.turn", { turnId: command.turnId });
-    pi.sendUserMessage(command.content, idle ? undefined : { deliverAs: command.deliverAs ?? "followUp" });
+    pi.sendUserMessage(command.content, { expandPromptTemplates: true, ...(idle ? {} : { deliverAs: command.deliverAs ?? "followUp" }) });
     return { idle, accepted: true };
   };
 
@@ -164,6 +183,13 @@ export default function cohub(pi: Pi) {
       send({ type: "event", sessionId: ctx.sessionManager.getSessionId(), event: forwardedEvent(name, event) });
     });
   }
+  pi.on(PROVIDER_RESPONSE, (event, ctx) => {
+    const headers = quotaHeaders((event as { headers?: unknown } | null)?.headers);
+    if (!Object.keys(headers).length) return;
+    context = ctx;
+    if (!socket) attach(ctx);
+    send({ type: "event", sessionId: ctx.sessionManager.getSessionId(), event: { type: PROVIDER_RESPONSE, provider: ctx.model?.provider ?? null, headers } });
+  });
   // Pi replaces this instance on /new, /resume, /fork and /reload, and loads the next one only
   // after this shutdown; the next instance attaches with its own session.
   pi.on("session_shutdown", () => {

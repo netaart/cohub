@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { access, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { isModelThinkingLevel, thinkingLevelMapFor, type ContentBlock, type RuntimeExecutionEvent, type RuntimeMessage, type RuntimeTurnInput } from "@neta-art/cohub";
+import { isModelThinkingLevel, thinkingLevelMapFor, type ContentBlock, type RuntimeExecutionEvent, type RuntimeMessage, type RuntimeTurnInput, type UsageLimits } from "@neta-art/cohub";
 import { JsonRpcProcess, record, type JsonRecord } from "../json-rpc.js";
 import { describeError } from "../../network-error.js";
 import type { Executor } from "../native/execution.js";
@@ -10,6 +10,7 @@ import type { TranscriptState } from "../native/ingest.js";
 import { array, closeHost, epochSecondsIso, harnessCommand, identifiable, inlineImage, missing, probe, runningTool, text, toolTiming, turnEnvironment } from "./process.js";
 import { bestEffort, endpointHost, type ConfiguredEndpoints } from "./endpoints.js";
 import { signsNarration } from "./narration.js";
+import { claudeLimits } from "../provider-limits.js";
 import type { HarnessModel, HarnessRun, HarnessTurn } from "./types.js";
 
 const REDACTED_THINKING = "[Reasoning redacted]";
@@ -141,7 +142,7 @@ const nativeModel = (value: unknown) => { const model = text(value); return mode
 
 /** Maps stream-json output onto Cohub's streaming protocol; sub-agent traffic stays in the native transcript. */
 /** `spent`: the cumulative `total_cost_usd` a kept process already reported. */
-export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => void, identity: { provider: string; endpoints?: ConfiguredEndpoints | null; model: string | null }, spent = 0) {
+export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => void, identity: { provider: string; endpoints?: ConfiguredEndpoints | null; model: string | null; limits?: (limits: UsageLimits | null) => void }, spent = 0) {
   const messages = new Map<string, Message>();
   const owners = new Map<string, Message>();
   /** A complete call is already running: the CLI starts each tool as its block completes. */
@@ -239,6 +240,7 @@ export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => voi
       if (event.type === "rate_limit_event") {
         const info = record(event.rate_limit_info);
         rejected = info.status === "rejected" ? { resetAt: epochSecondsIso(info.resetsAt) } : null;
+        identity.limits?.(claudeLimits(info, identity.provider));
         return false;
       }
       if (event.type !== "result") return false;
@@ -311,7 +313,10 @@ export async function runStreamJson(profile: StreamJsonProfile, executor: Execut
   turn.spawned(host);
   let background = false;
   const model = input.model && input.model !== DEFAULT_MODEL ? input.model : null;
-  const translator = streamJsonTranslator(turn.emit, { provider: profile.endpoint?.(input.provider) || input.provider || profile.provider, endpoints, model }, spentBy.get(host));
+  const translator = streamJsonTranslator(turn.emit, {
+    provider: profile.endpoint?.(input.provider) || input.provider || profile.provider, endpoints, model,
+    limits: (limits) => executor.limits.report(profile.harness, limits),
+  }, spentBy.get(host));
   let message: RuntimeMessage = { ordinal: 0, content: [] };
   let begun = false;
   // Open approvals close with the process, not only when the Turn is stopped.

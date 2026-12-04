@@ -2,7 +2,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { BYOK_USAGE_WINDOW_DAYS, type ByokLogin, type ByokProvider, type ByokUser } from "@neta-art/cohub";
 import type { Command } from "commander";
 import { createClient } from "../client.js";
-import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok, table } from "../output.js";
+import { error, formatLocalDateTime, formatUsageLimits, handleHttp, json as outJson, jsonRequested, ok, table } from "../output.js";
 
 const POLL_MS = 2_000;
 
@@ -114,6 +114,7 @@ export function registerByok(program: Command): void {
         if (shared) console.log(`  Shared by ${userLabel(shared.owner)}`);
         if (own?.error && own.status !== "active") console.log(`  Error: ${own.error}`);
         console.log(`  Models: ${provider?.models.map((model) => model.id).join(", ")}`);
+        if (provider?.limits?.windows.length) console.log(`  Limits: ${formatUsageLimits(provider.limits)}`);
         if (own) {
           console.log(`  Shared with: ${own.grants.map((grant) => userLabel(grant.user)).join(", ") || "nobody"}`);
           console.log(`\n  Usage, last ${BYOK_USAGE_WINDOW_DAYS} days:`);

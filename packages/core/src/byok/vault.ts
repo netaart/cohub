@@ -172,10 +172,10 @@ export function createByokVault(db: ByokDb, box: ByokSecretBox, options: {
 
   return {
     modify,
-    async read(provider) {
+    async read(provider, options) {
       const row = await loadAccessible(db, provider);
       if (!row) return undefined;
-      if (row.cooldownUntil && row.cooldownUntil.getTime() > Date.now()) throw ByokUnavailableError.coolingDown(provider, row.cooldownUntil);
+      if (!options?.duringCooldown && row.cooldownUntil && row.cooldownUntil.getTime() > Date.now()) throw ByokUnavailableError.coolingDown(provider, row.cooldownUntil);
       return open(row);
     },
     async rejectAccess(provider, accessToken) {

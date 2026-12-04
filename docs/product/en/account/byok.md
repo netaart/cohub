@@ -68,6 +68,7 @@ Once connected, select the provider's models from the model picker in any Chat.
 - **Encrypted storage:** OAuth credentials are stored encrypted on the server (AES-256-GCM) and never enter a Sandbox, workspace file, or another user's view.
 - **Automatic refresh:** Cohub refreshes active tokens automatically in the background (hourly checks for tokens expiring within 96 hours, plus request-time refresh within 5 minutes of expiry). If a token is revoked or cannot be refreshed, status changes to **Sign in again** and you (plus anyone you shared it with) are notified. Signing in again with the same name and provider kind replaces the credential and clears the error and cooldown.
 - **Usage limits:** When the subscription reports a reached usage limit, status changes to **Limit reached · resets `<time>`**. Requests fail immediately until the reset time, and both owner and grantees are notified.
+- **Quota windows:** Each provider shows its subscription windows (for example 5 hours and 7 days) with the percentage used and the reset time, for the owner and everyone it is shared with. They are read from the provider when you open the BYOK settings, at most every 5 minutes. `cohub byok show <provider>` prints them too.
 
 ### Share a subscription with others
 

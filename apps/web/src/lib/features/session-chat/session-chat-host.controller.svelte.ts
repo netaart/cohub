@@ -3315,6 +3315,16 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		get models() {
 			return runtimeCatalog?.capabilities?.models ?? [];
 		},
+		get commands() {
+			return runtimeCatalog?.kind === "local" && isLocalHarness(composerHarness)
+				? (runtimeCatalog.capabilities?.commands?.[composerHarness]?.listed ??
+						[])
+				: [];
+		},
+		limitsFor: (harness: LocalHarness) =>
+			runtimeCatalog?.kind === "local"
+				? (runtimeCatalog.limits?.[harness] ?? [])
+				: [],
 		modelFor: localModelFor,
 		approvalFor,
 		refresh: refreshLocalModels,

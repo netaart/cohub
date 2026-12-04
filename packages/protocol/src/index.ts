@@ -20,6 +20,7 @@ export * from "./board-upgrade.js";
 export * from "./board-url.js";
 export * from "./core/content.js";
 export * from "./core/usage.js";
+export * from "./usage-limits.js";
 export * from "./model/session.js";
 export * from "./model/turn.js";
 export * from "./model/completion.js";

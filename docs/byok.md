@@ -12,6 +12,7 @@ Credentials live in `v2.byok_providers`, one row per `(user_id, name)`. They are
 - `account` and `plan` come from the ID token's claims. Owners see both; grantees see only the plan. `expires_at` is plaintext so the refresh job can find rows that are due.
 - `status` is `active` or `needs_reauth`. `needs_reauth` means the token can't be refreshed any more. It keeps the models in the catalog so sessions keep their selection. Requests keep using the current access token until `expires_at` (see below), then fail with `BYOK provider "<owner>/<name>" needs to sign in again in Settings → BYOK`, or `needs its owner to sign in again` for a grantee.
 - `cooldown_until` is set when the subscription reports a reached usage limit (see below).
+- `limits` holds the subscription's quota windows as last read from the provider (`GET /backend-api/wham/usage` for Codex); `limits_synced_at` is when a read was last claimed. Listing providers claims every visible active provider whose read is older than 5 minutes with one `UPDATE … RETURNING`, so viewers on any API pod share one request. A changed read notifies owner and grantees. The read is for display only: a window at 100% may still serve on credits, so only a refused request starts a cooldown. A new sign-in clears both columns.
 - `refresh_claim` and `refresh_claimed_at` mark a refresh in flight (see below).
 - `models` holds the IDs of the account's discovered models and `models_synced_at` when they were discovered.
 - `v2.byok_provider_grants` holds `(provider_id, grantee_id)`.

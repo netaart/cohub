@@ -1,5 +1,5 @@
 import type {
-  ApprovalMode, LocalHarness, NativeProjection, ProjectionInput, ProjectionRecord, RuntimeCapabilities, RuntimeExecutionEvent, RuntimeMessage, RuntimeTurnInput,
+  ApprovalMode, HarnessCommands, LocalHarness, NativeProjection, ProjectionInput, ProjectionRecord, RuntimeCapabilities, RuntimeExecutionEvent, RuntimeMessage, RuntimeTurnInput,
 } from "@neta-art/cohub";
 import type { CatalogCache } from "../model-catalog.js";
 import type { JsonRpcProcess } from "../json-rpc.js";
@@ -11,6 +11,7 @@ import type { ConfiguredEndpoints } from "./endpoints.js";
 
 export type HarnessExecutables = Partial<Record<LocalHarness, string>>;
 export type HarnessModel = RuntimeCapabilities["models"][number];
+export type HarnessCatalog = { models: HarnessModel[]; commands?: HarnessCommands };
 
 export type HarnessResult = {
   session: NativeSession;
@@ -93,7 +94,7 @@ export type LocalHarnessAdapter = {
   /** Executable looked up on PATH unless overridden. */
   binary: string;
   /** Fails when the harness cannot run; with `strict`, also instead of falling back to a reduced catalog. */
-  models(executable: string, cwd: string, options?: { strict?: boolean; cache?: CatalogCache }): Promise<HarnessModel[]>;
+  catalog(executable: string, cwd: string, options?: { strict?: boolean; cache?: CatalogCache }): Promise<HarnessCatalog>;
   /** Approval modes this installation enforces; absent or empty hides the choice. */
   approvalModes?(executable: string, cwd: string): Promise<ApprovalMode[]>;
   run(executor: Executor, turn: HarnessTurn): Promise<HarnessRun>;

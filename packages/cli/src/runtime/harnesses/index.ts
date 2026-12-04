@@ -9,9 +9,9 @@ import { claudeHarness } from "./claude.js";
 import { workbuddyHarness } from "./workbuddy.js";
 import { cursorHarness } from "./cursor.js";
 import { antigravityHarness } from "./antigravity.js";
-import type { HarnessExecutables, LocalHarnessAdapter, NativeTranscriptFormat } from "./types.js";
+import type { HarnessCatalog, HarnessExecutables, LocalHarnessAdapter, NativeTranscriptFormat } from "./types.js";
 
-export type { HarnessExecutables, HarnessModel, HarnessResult, LocalHarnessAdapter } from "./types.js";
+export type { HarnessCatalog, HarnessExecutables, HarnessModel, HarnessResult, LocalHarnessAdapter } from "./types.js";
 export { harnessCommand, harnessExecutableCandidates } from "./process.js";
 
 /** Every local harness is one adapter; the protocol registry lists their identities. Built lazily to tolerate import cycles. */
@@ -52,35 +52,45 @@ async function harnessFeatures(harnesses: LocalHarness[], executables: HarnessEx
   return Object.keys(approvalModes).length ? { approvalModes } : {};
 }
 
+function commandsOf(entries: Array<readonly [LocalHarness, HarnessCatalog["commands"]]>): Pick<RuntimeCapabilities, "commands"> {
+  const commands = Object.fromEntries(entries.filter(([, value]) => value));
+  return Object.keys(commands).length ? { commands } : {};
+}
+
 /**
  * Explicitly requested harnesses must all work. With `onUnavailable`, a failing harness is reported
  * and left out instead, so auto-discovery still starts with the ones that work.
  */
 export async function discoverHarnesses(harnesses: LocalHarness[], executables: HarnessExecutables, cwd: string, onUnavailable?: (harness: LocalHarness, error: unknown) => void, cache?: CatalogCache): Promise<RuntimeCapabilities> {
   const catalogs = await Promise.all(harnesses.map(async (harness) => {
-    try { return { harness, models: await adapters()[harness].models(harnessExecutable(harness, executables), cwd, { cache }) }; }
+    try { return { harness, ...await adapters()[harness].catalog(harnessExecutable(harness, executables), cwd, { cache }) }; }
     catch (error) {
       if (!onUnavailable) throw error;
       onUnavailable(harness, error);
       return null;
     }
   }));
-  const available = catalogs.filter((catalog) => catalog !== null).map((catalog) => catalog.harness);
-  return { harnesses: available, models: catalogs.flatMap((catalog) => catalog?.models ?? []), ...await harnessFeatures(available, executables, cwd) };
+  const found = catalogs.filter((catalog) => catalog !== null);
+  const available = found.map((catalog) => catalog.harness);
+  return {
+    harnesses: available, models: found.flatMap((catalog) => catalog.models),
+    ...await harnessFeatures(available, executables, cwd), ...commandsOf(found.map((catalog) => [catalog.harness, catalog.commands] as const)),
+  };
 }
 
-/** Rediscover the running harnesses' models; a harness that fails keeps its previous models. */
 export async function refreshHarnesses(current: RuntimeCapabilities, executables: HarnessExecutables, cwd: string, onUnavailable: (harness: LocalHarness, error: unknown) => void, options: { target?: LocalHarness; cache?: CatalogCache } = {}): Promise<RuntimeCapabilities> {
   const { target, cache } = options;
-  const catalogs = await Promise.all(current.harnesses.map(async (harness) => {
-    const previous = current.models.filter((model) => model.harness === harness);
+  const catalogs = await Promise.all(current.harnesses.map(async (harness): Promise<HarnessCatalog> => {
+    const previous = { models: current.models.filter((model) => model.harness === harness), commands: current.commands?.[harness] };
     if (target && harness !== target) return previous;
-    try { return await adapters()[harness].models(harnessExecutable(harness, executables), cwd, { strict: true, cache }); }
+    try { return await adapters()[harness].catalog(harnessExecutable(harness, executables), cwd, { strict: true, cache }); }
     catch (error) {
       onUnavailable(harness, error);
       return previous;
     }
   }));
-  if (target) return { ...current, models: catalogs.flat() };
-  return { harnesses: current.harnesses, models: catalogs.flat(), ...await harnessFeatures(current.harnesses, executables, cwd, current) };
+  const { commands: _commands, ...rest } = current;
+  const next = { models: catalogs.flatMap((catalog) => catalog.models), ...commandsOf(current.harnesses.map((harness, index) => [harness, catalogs[index]?.commands] as const)) };
+  if (target) return { ...rest, ...next };
+  return { harnesses: current.harnesses, ...next, ...await harnessFeatures(current.harnesses, executables, cwd, current) };
 }

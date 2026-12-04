@@ -19,6 +19,7 @@ import {
   leaveByokProvider,
   listByokProviders,
   listByokRuntimeProviders,
+  refreshByokLimits,
   revokeByokGrant,
   saveByokProvider,
   type ByokDb,
@@ -561,3 +562,38 @@ test("an access token the provider rejects is refreshed once; rejected again, or
   assert.equal(refreshes(), 1);
   await assert.rejects(unknown.auth("u-401-unknown/codex"), /needs to sign in again/);
 });
+
+test("quotas are read as they are looked at: one read per stale window for owner and grantees, for display only", async (t) => {
+  await user("u-gwen", "gwen");
+  await user("u-hank", "hank");
+  await connect({ userId: "u-gwen", name: "codex", kind: "openai-codex", credential: credential("gwen-token", hour()), models: null });
+  await grantByokProvider(db, { ownerId: "u-gwen", name: "codex", username: "hank" });
+  const resetsAt = Math.floor(Date.now() / 1000) + 3_600;
+  const calls = stubFetch(t, () => Response.json({
+    plan_type: "pro",
+    rate_limit: { primary_window: { used_percent: 100, limit_window_seconds: 18_000, reset_at: resetsAt }, secondary_window: { used_percent: 20.4, limit_window_seconds: 604_800, reset_after_seconds: 86_400 } },
+    additional_rate_limits: [{ limit_name: "GPT-5.3-Codex-Spark", metered_feature: "codex_bengalfox", rate_limit: { primary_window: { used_percent: 3 } } }, { rate_limit: null }],
+  }));
+  const vault = createByokVault(db, box);
+
+  const [byOwner, byGrantee] = await Promise.all([refreshByokLimits(db, vault, "u-gwen"), refreshByokLimits(db, vault, "u-hank")]);
+  assert.equal(calls.length, 1, "concurrent viewers share one read");
+  assert.match(calls[0]?.url ?? "", /\/backend-api\/wham\/usage$/);
+  assert.equal(calls[0]?.headers.get("authorization"), "Bearer gwen-token");
+  assert.equal(byOwner.length + byGrantee.length, 1);
+
+  const [owned] = (await listByokProviders(db, "u-gwen")).providers;
+  assert.deepEqual(owned?.limits?.windows.map((window) => [window.id, window.minutes, window.usedPercent, window.label]), [
+    ["codex:primary", 300, 100, undefined], ["codex:secondary", 10_080, 20, undefined], ["codex_bengalfox:primary", null, 3, "GPT-5.3-Codex-Spark"],
+  ]);
+  assert.equal(owned?.limits?.plan, "pro");
+  assert.equal(owned?.cooldownUntil, null, "only a refused request pauses the provider");
+  assert.deepEqual((await listByokProviders(db, "u-hank")).shared[0]?.limits, owned?.limits);
+
+  assert.deepEqual(await refreshByokLimits(db, vault, "u-hank"), [], "a fresh read is not repeated");
+  assert.equal(calls.length, 1);
+
+  await connect({ userId: "u-gwen", name: "codex", kind: "openai-codex", credential: credential("gwen-new", hour()), models: null });
+  assert.equal((await listByokProviders(db, "u-gwen")).providers[0]?.limits, null, "a new sign-in may be another account");
+});
+

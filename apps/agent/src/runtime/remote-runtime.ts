@@ -2,7 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { sessionTurns } from "@cohub/db";
 import { readRuntimeRecovery, runtimeRecoveryActive, runtimeResolutionOpen } from "@cohub/core/sessions";
 import { db } from "../db.js";
-import { assertHarnessAccess, findRuntimeModel, resolveRuntimeServiceTier, resolveRuntimeThinkingLevel, runtimeRegistrationKey, parseRuntimeRegistration, readUsageHost, supportsApprovalMode, type ApprovalMode, type LocalHarness, type RuntimeExecutionEvent, type RuntimeTurnInput, type RuntimeRecoveryState } from "@cohub/protocol";
+import { assertHarnessAccess, findRuntimeModel, harnessLabel, leadingCommand, resolveRuntimeServiceTier, resolveRuntimeThinkingLevel, runtimeRegistrationKey, parseRuntimeRegistration, readUsageHost, supportsApprovalMode, type ApprovalMode, type LocalHarness, type RuntimeExecutionEvent, type RuntimeTurnInput, type RuntimeRecoveryState } from "@cohub/protocol";
 import { redis, sendOutput } from "../redis.js";
 import { env } from "../env.js";
 import { logger } from "../logger.js";
@@ -71,6 +71,9 @@ export async function executeRemoteHarnessTurn(input: {
   const user = users.at(-1);
   const first = users[0];
   if (!user || !first || user.turnId !== input.batch.ownerTurn.id) throw new Error("Invalid Runtime batch");
+  const opening = user.content[0];
+  const harnessCommand = !input.recovery && opening?.type === "text" ? leadingCommand(opening.text) : null;
+  if (harnessCommand && capabilities.commands?.[input.harness]?.unsupported.includes(harnessCommand)) throw new Error(`/${harnessCommand} can't run from Cohub; run it in ${harnessLabel(input.harness)}`);
   const userMessageId = user.userMessageId;
   const beforeSequence = first.turnSeq;
   const traceIdentifiers = getActiveTraceIdentifiers(input.requestId?.trim() || user.turnId);

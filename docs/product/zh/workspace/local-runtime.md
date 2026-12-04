@@ -110,6 +110,12 @@ cohub prompt "重构解析器" --harness codex --service-tier priority
 - Codex 或 Claude Code 在 Cohub Turn 中请求执行命令或修改文件时，Web 输入框会出现审批卡片（允许 / 本对话内都允许 / 拒绝）。操作需要 `session.prompt.fullaccess` 权限；30 分钟无人响应会自动拒绝，Cohub 自身从不替人自动放行提权。
 - **Fast 档位（`--service-tier priority`）：** 当 Codex 模型目录声明了 `priority` 档位时，输入框会在思考深度旁显示 **Fast** 开关。该开关仅对当前 Turn 生效，不影响后续 Turn 或本地终端配置。
 
+### Harness 命令与用量额度
+
+- **命令：** 在输入框输入 `/`，会在 Cohub 模板与技能旁列出当前 Harness 自己的命令。Claude Code 列出自定义命令、技能，以及内置命令 `/usage`、`/context`、`/init`、`/security-review`、`/simplify`，其他内置命令仍可手动输入；Pi 列出提示模板与技能；Cursor 列出它从 `.cursor/commands`、`.claude/commands` 加载的命令文件；Codex 列出技能，选中后插入 `$name`。命令作为普通 Turn 执行：输出就是回复，后续 Turn 和其他 Harness 都会像普通消息一样看到它。与 Cohub 模板或技能重名时以 Cohub 的为准。
+- **不支持的命令：** 会绕过 Cohub 改变会话的命令，例如 Claude Code 的 `/clear`、`/compact`、`/model`、`/resume`、`/rewind`，Pi 扩展命令，以及 Antigravity 的 `/usage`、`/model`，会在开始前直接失败，并提示到 Harness 中运行。新建对话、切换模型请使用输入框自带的控件。
+- **用量额度：** Harness 菜单会显示订阅的各个额度窗口（例如 5 小时、7 天）的百分比和重置时间。Claude Code 与 Codex 在 Turn 运行时上报，Pi 在使用 Claude 订阅时上报。最近一次结果在 Runtime 重启后保留，`cohub runtime status` 也会输出。Cursor、WorkBuddy、Antigravity 不提供额度窗口。
+
 ## 原生会话同步与历史导入
 
 每个本地 Harness 都会增量监听本机原生会话目录，把终端里的对话同步到绑定的 Space（由服务端账本去重，绝不删除本地原生文件）。子 Agent 线程会同步为关联到父 Turn 的独立 Chat。

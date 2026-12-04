@@ -2,7 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import type { Command } from "commander";
 import { isLocalHarness, LOCAL_HARNESS_SPECS, LOCAL_HARNESSES } from "@neta-art/cohub";
 import { createClient } from "../client.js";
-import { json as outJson, jsonRequested } from "../output.js";
+import { formatUsageLimits, json as outJson, jsonRequested } from "../output.js";
 import { currentIdentityKey } from "../space.js";
 import { resolveRuntimeTarget, runtimeUp, parseRuntimeHarnesses, type RuntimeUpOptions } from "../runtime/launch.js";
 import { findNearestRuntimeSpaceBinding } from "../runtime/space-binding.js";
@@ -223,6 +223,9 @@ export function registerRuntime(program: Command) {
           if (local) printRuntimeSummary(local);
           else process.stdout.write(`Local process  Not running\nSpace  ${spaceId}\nLogs  ${result.diagnosticsPath}\n`);
           process.stdout.write(`Server  ${remote.error ? `Unknown — ${remote.error}` : remote.value?.online ? "Harness connected" : "Offline"}\nArchives  ${pendingLocalArchives} pending · ${failedLocalArchives} failed\n`);
+          for (const [harness, accounts] of Object.entries(remote.value?.limits ?? {})) {
+            for (const limits of accounts ?? []) process.stdout.write(`Limits  ${isLocalHarness(harness) ? LOCAL_HARNESS_SPECS[harness].label : harness}${accounts && accounts.length > 1 ? ` (${limits.provider})` : ""}: ${formatUsageLimits(limits)}\n`);
+          }
           const displays = remote.value?.displays ?? [];
           if (displays.length) process.stdout.write(`Displays  ${displays.map((display) => `${display.name || display.id} ${display.width}x${display.height}${display.needs?.length ? ` (needs ${display.needs.join(", ")})` : display.input ? "" : " (view only)"}`).join(" · ")}\n`);
           process.stdout.write(formatNativeSync(nativeSync.config, local?.native, nativeSync.error));

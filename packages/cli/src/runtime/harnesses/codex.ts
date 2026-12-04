@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { setTimeout as delay } from "node:timers/promises";
 import { basename, join } from "node:path";
-import { projectNativeSession, type ContentBlock, type RuntimeMessage, type RuntimeTurnInput } from "@neta-art/cohub";
+import { projectNativeSession, type ContentBlock, type HarnessCommands, type RuntimeMessage, type RuntimeTurnInput } from "@neta-art/cohub";
 import { parse as parseToml } from "smol-toml";
 import { JsonRpcProcess, record, type JsonRecord } from "../json-rpc.js";
 import { codexModelCatalog } from "../model-catalog.js";
@@ -13,10 +13,12 @@ import {
   codexArchivedSessionsDirectory, codexRolloutBytes, codexRolloutIdOf, codexSessionsDirectory, ensurePlainCodexRollout, readFirstRecord, readNativeTranscript,
 } from "../native/transcript.js";
 import { codexTranslator } from "../native/translate.js";
+import { codexRateLimits } from "../provider-limits.js";
 import { atLeast, harnessVersion } from "../native/version.js";
 import { codexApprovalMode, codexApprovalModes, codexApprovalRequest, codexDecision, resolveCodexApproval } from "./codex-approval.js";
 import { array, closeHost, harnessCommand, inlineImage, text, turnEnvironment } from "./process.js";
 import { configFilesIn, configuredHost, readConfigs, type ConfiguredEndpoints } from "./endpoints.js";
+import { catalogCommand, listedCommands } from "./commands.js";
 import type { HarnessRun, HarnessTurn, LocalHarnessAdapter, ThreadKind } from "./types.js";
 
 /** A stop request that the harness does not honour within this long ends its private process. */
@@ -149,7 +151,11 @@ async function runCodex(executor: Executor, turn: HarnessTurn): Promise<HarnessR
           void executor.approvals.request(input.sessionId, input.turnId, request, signal).then((decision) => codex.respond(requestId, codexDecision(decision)));
           return;
         }
-        if (event.method === "account/rateLimits/updated") { translator.push(event); return; }
+        if (event.method === "account/rateLimits/updated") {
+          translator.push(event);
+          executor.limits.report("codex", codexRateLimits(params, provider));
+          return;
+        }
         if (params.threadId !== threadId) return;
         const item = record(params.item);
         if (item.type === "fileChange" && Array.isArray(item.changes)) changedPaths.set(text(item.id), item.changes.map((change) => text(record(change).path)).filter(Boolean));
@@ -199,10 +205,15 @@ async function codexPrompt(input: RuntimeTurnInput): Promise<JsonRecord[]> {
   }));
 }
 
+export function codexCommands(entries: unknown[]): HarnessCommands {
+  const skills = entries.flatMap((entry) => array(record(entry).skills)).map(record).filter((skill) => skill.enabled !== false);
+  return { listed: listedCommands(skills.map((skill) => catalogCommand(text(skill.name), "$", "skill", { description: text(skill.shortDescription) || skill.description }))), unsupported: [] };
+}
+
 export const codexHarness: LocalHarnessAdapter = {
   id: "codex",
   binary: "codex",
-  async models(executable, cwd, options) {
+  async catalog(executable, cwd, options) {
     const rpc = new JsonRpcProcess(...harnessCommand(executable, ["app-server", "--listen", "stdio://"], cwd), cwd, "jsonrpc");
     try {
       await initializeCodex(rpc);
@@ -217,7 +228,8 @@ export const codexHarness: LocalHarnessAdapter = {
         if (entries.length > 2000 || cursor && cursors.has(cursor)) throw new Error("Invalid model catalog pagination");
         if (cursor) cursors.add(cursor);
       } while (cursor);
-      return codexModelCatalog(config, entries, options?.cache);
+      const skills = await rpc.request("skills/list", { cwds: [cwd] }).then((result) => codexCommands(array(result.data)), () => undefined);
+      return { models: codexModelCatalog(config, entries, options?.cache), ...(skills ? { commands: skills } : {}) };
     } finally { await rpc.close(); }
   },
   async approvalModes(executable) {

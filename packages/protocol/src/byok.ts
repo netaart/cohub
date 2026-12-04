@@ -1,3 +1,5 @@
+import type { UsageLimits } from "./usage-limits.js";
+
 /** Provider kinds a user can connect with their own subscription. */
 export const BYOK_PROVIDER_KINDS = ["openai-codex"] as const;
 export type ByokProviderKind = (typeof BYOK_PROVIDER_KINDS)[number];
@@ -43,6 +45,7 @@ export type ByokProvider = {
   error: string | null;
   /** Set while the subscription's usage limit is reached; requests fail until then. */
   cooldownUntil: string | null;
+  limits: UsageLimits | null;
   models: ByokModel[];
   grants: ByokGrant[];
   usage: ByokUsage[];
@@ -58,6 +61,7 @@ export type ByokSharedProvider = {
   plan: string | null;
   status: ByokProviderStatus;
   cooldownUntil: string | null;
+  limits: UsageLimits | null;
   models: ByokModel[];
   sharedAt: string;
 };

@@ -357,7 +357,7 @@ test("a lineage crossing projects is rejected instead of importing foreign histo
   }
 });
 
-test("Claude Code Turns follow the live branch across a compaction, merge block records and drop local commands", async () => {
+test("Claude Code Turns follow the live branch across a compaction, merge block records and answer local commands", async () => {
   const f = await fixture();
   try {
     const record = (value: Record<string, unknown>) => line({ isSidechain: false, cwd: f.root, sessionId: f.nativeSessionId, timestamp: at, ...value });
@@ -379,8 +379,9 @@ test("Claude Code Turns follow the live branch across a compaction, merge block 
       user("u4", "i1", "again"), assistant("a5", "u4", "m5", { type: "text", text: "API Error: 400" }, "stop_sequence"),
     ].join("").replace('"uuid":"a5"', '"isApiErrorMessage":true,"uuid":"a5"'));
     const transcript = await readClaudeTranscript(f.path, f.nativeSessionId);
-    assert.deepEqual(transcript.turns.map((turn) => [turn.key, turn.parentKey, turn.result?.status, turn.ended ?? false]), [["u1", null, "completed", false], ["u3", "u1", "interrupted", true], ["u4", "u3", "failed", false]]);
-    const [, run, failed] = transcript.turns;
+    assert.deepEqual(transcript.turns.map((turn) => [turn.key, turn.parentKey, turn.result?.status, turn.ended ?? false]), [["u1", null, "completed", false], ["c1", "u1", "completed", false], ["u3", "c1", "interrupted", true], ["u4", "u3", "failed", false]]);
+    const [, command, run, failed] = transcript.turns;
+    assert.deepEqual([command?.userContent, command?.messages.map((message) => message.content)], [[{ type: "text", text: "/model" }], [[{ type: "text", text: "Set model" }]]]);
     assert.deepEqual(run?.messages.map((message) => message.content.map((block) => block.type)), [["thinking", "tool_use", "tool_result"]]);
     assert.equal(failed?.messages[0]?.errorMessage, "API Error: 400");
     assert.equal(transcript.turns[0]?.cloudTurnId, "u1", "the prompt id is the marker Cohub sets");

@@ -1,4 +1,4 @@
-import { resolveHarness, RUNTIME_MAX_BATCH_INPUT_BYTES, RUNTIME_MAX_BATCH_MESSAGES } from "@cohub/protocol";
+import { leadingCommand, resolveHarness, RUNTIME_MAX_BATCH_INPUT_BYTES, RUNTIME_MAX_BATCH_MESSAGES } from "@cohub/protocol";
 
 /**
  * Bound one claim so a single Runtime execution stays inside the transfer budget.
@@ -30,6 +30,15 @@ export function limitBatchToExecutionSettings<T extends { meta: unknown }>(turns
   if (!first) return turns;
   const end = turns.findIndex((turn) => settingsOf(turn) !== settingsOf(first));
   return end === -1 ? turns : turns.slice(0, end);
+}
+
+export function limitBatchToCommands<T extends { userContent: unknown }>(turns: T[]): T[] {
+  const command = (turn: T) => {
+    const first = Array.isArray(turn.userContent) ? turn.userContent[0] as { type?: unknown; text?: unknown } | undefined : undefined;
+    return first?.type === "text" && typeof first.text === "string" && leadingCommand(first.text) !== null;
+  };
+  const end = turns.findIndex(command);
+  return end === 0 ? turns.slice(0, 1) : end > 0 ? turns.slice(0, end) : turns;
 }
 
 /** Merged follow-ups run as one Turn, so the newest context window request in the batch wins. */

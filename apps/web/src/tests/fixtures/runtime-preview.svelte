@@ -123,6 +123,86 @@ function makeStatus(): RuntimeStatus {
 						},
 					}),
 			models,
+			commands: {
+				claude: {
+					listed: [
+						{
+							name: "usage",
+							insert: "/usage",
+							source: "builtin",
+							description:
+								"Show session cost, plan usage, and what's contributing to your limits",
+						},
+						{
+							name: "context",
+							insert: "/context",
+							source: "builtin",
+							description: "Show current context usage",
+						},
+						{
+							name: "review",
+							insert: "/review",
+							source: "custom",
+							description: "Review the current branch",
+							argumentHint: "[focus]",
+						},
+					],
+					unsupported: ["clear", "compact", "model"],
+				},
+				codex: {
+					listed: [
+						{
+							name: "imagegen",
+							insert: "$imagegen",
+							source: "skill",
+							description: "Generate images with the image tool",
+						},
+					],
+					unsupported: [],
+				},
+			},
+		},
+		limits: {
+			claude: [
+				{
+					provider: "anthropic",
+					plan: null,
+					windows: [
+						{
+							id: "five_hour",
+							minutes: 300,
+							usedPercent: 34,
+							resetsAt: new Date(Date.now() + 2.5 * 3_600_000).toISOString(),
+						},
+						{
+							id: "seven_day",
+							minutes: 10_080,
+							usedPercent: 86,
+							resetsAt: new Date(Date.now() + 3 * 86_400_000).toISOString(),
+						},
+					],
+				},
+			],
+			codex: [
+				{
+					provider: "openai",
+					plan: "plus",
+					windows: [
+						{
+							id: "codex:primary",
+							minutes: 300,
+							usedPercent: 100,
+							resetsAt: new Date(Date.now() + 40 * 60_000).toISOString(),
+						},
+						{
+							id: "codex:secondary",
+							minutes: 10_080,
+							usedPercent: 12,
+							resetsAt: new Date(Date.now() + 5 * 86_400_000).toISOString(),
+						},
+					],
+				},
+			],
 		},
 		workspace: {
 			online: previewState === "ready",
@@ -231,6 +311,12 @@ const runtime: ComposerRuntime = {
 	get models() {
 		return status.capabilities?.models ?? [];
 	},
+	get commands() {
+		return harness === "cohub"
+			? []
+			: (status.capabilities?.commands?.[harness]?.listed ?? []);
+	},
+	limitsFor: (next) => status.limits?.[next] ?? [],
 	modelFor,
 	approvalFor: (next) => ({
 		modes: status.capabilities?.approvalModes?.[next] ?? [],

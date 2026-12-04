@@ -346,7 +346,7 @@ try {
       // 6c. Approval modes and Fast on the shared server, switching on the same loaded thread.
       if (atLeast(await harnessVersion(codexBinary), CODEX_APPROVAL_MIN_VERSION)) {
         assert.deepEqual(await codexHarness.approvalModes?.(codexBinary), ["inherit", "auto", "full_access", "read_only"]);
-        const fast = (await codexHarness.models(codexBinary, project)).find((entry) => entry.serviceTiers?.some((tier) => tier.id === "priority"));
+        const fast = (await codexHarness.catalog(codexBinary, project)).models.find((entry) => entry.serviceTiers?.some((tier) => tier.id === "priority"));
         const marker = join(project, "approval-marker");
         let previous = turn("codex", "start");
         await dispatch(native, server, previous, "codex-approval-0");

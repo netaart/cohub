@@ -19,7 +19,7 @@ import {
   type ByokProvidersResponse,
 } from "@cohub/protocol";
 import { and, eq } from "drizzle-orm";
-import { cancelByokLogin, completeByokLogin, getByokLogin, notifyByokShared, publishByokChanged, startByokLogin } from "../byok.js";
+import { cancelByokLogin, completeByokLogin, getByokLogin, notifyByokShared, publishByokChanged, refreshVisibleByokLimits, startByokLogin } from "../byok.js";
 import { db } from "../db/index.js";
 import type { AuthUser, RequestPrincipal } from "../lib/middleware.js";
 import { isPlatformProviderName } from "../llm/models.js";
@@ -61,6 +61,7 @@ function parseLoginInput(value: unknown): ByokLoginInput | string {
 router.get("/byok/providers", async (c) => {
   const user = owner(c);
   if (user instanceof Response) return user;
+  refreshVisibleByokLimits(user.uuid);
   return c.json(await providersResponse(user.uuid));
 });
 

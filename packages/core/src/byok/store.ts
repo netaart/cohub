@@ -111,6 +111,7 @@ async function describeOwned(db: ByokDb, rows: ProviderRow[]): Promise<ByokProvi
     status: row.status,
     error: row.error,
     cooldownUntil: activeCooldown(row.cooldownUntil),
+    limits: row.limits ?? null,
     models: byokModels(row.kind, row.models),
     grants: grants
       .filter((grant) => grant.providerId === row.id)
@@ -150,6 +151,7 @@ export async function listByokProviders(db: ByokDb, userId: string): Promise<Byo
       plan: provider.plan,
       status: provider.status,
       cooldownUntil: activeCooldown(provider.cooldownUntil),
+      limits: provider.limits ?? null,
       models: byokModels(provider.kind, provider.models),
       sharedAt: sharedAt.toISOString(),
     })),
@@ -205,6 +207,8 @@ export async function saveByokProvider(db: ByokDb, box: ByokSecretBox, input: {
     // A sign-in whose discovery failed may be another account: list nothing until the worker discovers it.
     models: input.models,
     modelsSyncedAt: input.models ? now : null,
+    limits: null,
+    limitsSyncedAt: null,
     refreshedAt: now,
     updatedAt: now,
   };

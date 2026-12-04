@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import type { ApprovalMode, CanonicalProjectionMessage, ContentBlock, NativeProjection } from "@neta-art/cohub";
+import type { ApprovalMode, CanonicalProjectionMessage, ContentBlock, HarnessCommands, NativeProjection } from "@neta-art/cohub";
 import { JsonRpcProcess, record, type JsonRecord } from "../json-rpc.js";
 import { copyNativeArchive } from "../native/archive.js";
 import { projectChainedSession, projectionMeta, projectionToolId, rebindSessionId } from "./chained-projection.js";
@@ -9,6 +9,7 @@ import { projectDirectory, projectTranscript } from "./chained-transcript.js";
 import { answerClaudeApproval, claudeApprovalMode, claudeApprovalModes, claudePermissionMode, SessionGrants } from "./claude-approval.js";
 import { CLAUDE_REPLY_ENDED, claudeSessionHeader, claudeSubagent, readClaudeTranscript } from "./claude-transcript.js";
 import { array, harnessCommand, text } from "./process.js";
+import { catalogCommand, listedCommands, unsupportedCommands } from "./commands.js";
 import { DEFAULT_MODEL, READ_ONLY_ARGS, runStreamJson, streamJsonHelp, streamJsonModel, type StreamJsonProfile } from "./stream-json.js";
 import { configFilesIn, configuredHost, readConfigs, type ConfiguredEndpoints } from "./endpoints.js";
 import type { HarnessModel, LocalHarnessAdapter } from "./types.js";
@@ -191,16 +192,38 @@ function claudeModelCatalog(entries: unknown[], baseUrl?: string): HarnessModel[
   });
 }
 
+const LISTED_BUILTINS = new Set(["usage", "context", "init", "security-review", "simplify"]);
+/** Built-ins that would change the session behind Cohub; refused by name. */
+const SESSION_BUILTINS = new Set(["clear", "compact", "model", "effort", "fast", "rename", "resume", "rewind", "branch", "advisor", "output-style", "login", "logout", "exit"]);
+
+export function claudeCommands(entries: unknown[]): HarnessCommands {
+  const unsupported: unknown[] = [...SESSION_BUILTINS];
+  const listed = entries.map(record).map((entry) => {
+    const name = text(entry.name);
+    const builtin = entry.builtin === true;
+    if (SESSION_BUILTINS.has(name)) {
+      unsupported.push(...array(entry.aliases));
+      return null;
+    }
+    if (name.startsWith("_") || builtin && !LISTED_BUILTINS.has(name)) return null;
+    return catalogCommand(name, "/", builtin ? "builtin" : "custom", entry);
+  });
+  return { listed: listedCommands(listed), unsupported: unsupportedCommands(unsupported) };
+}
+
 export const claudeHarness: LocalHarnessAdapter = {
   id: "claude",
   binary: profile.binary,
-  async models(executable, cwd, options) {
+  async catalog(executable, cwd, options) {
     await streamJsonHelp(profile, executable, cwd);
+    let commands = claudeCommands([]);
     try {
-      const entries = array((await claudeInitialize(executable, cwd)).models);
+      const initialized = await claudeInitialize(executable, cwd);
+      const entries = array(initialized.models);
       gatewayDiscovered = entries.some(fromGateway);
+      commands = claudeCommands(array(initialized.commands));
       const models = claudeModelCatalog(entries, process.env.ANTHROPIC_BASE_URL);
-      if (models.some((model) => model.isDefault)) return models;
+      if (models.some((model) => model.isDefault)) return { models, commands };
       if (options?.strict) throw new Error("Claude Code initialize lists no default model");
     } catch (error) {
       // A CLI without the initialize model list keeps the account aliases.
@@ -208,12 +231,12 @@ export const claudeHarness: LocalHarnessAdapter = {
     }
     // Aliases follow the signed-in account; Haiku takes no effort level.
     const provider = claudeProvider(process.env.ANTHROPIC_BASE_URL);
-    return [
+    return { models: [
       streamJsonModel(profile, DEFAULT_MODEL, "Default", { reasoning: true, isDefault: true, provider }),
       streamJsonModel(profile, "opus", "Claude Opus", { reasoning: true, provider }),
       streamJsonModel(profile, "sonnet", "Claude Sonnet", { reasoning: true, provider }),
       streamJsonModel(profile, "haiku", "Claude Haiku", { reasoning: false, provider }),
-    ];
+    ], commands };
   },
   approvalModes: probeApprovalModes,
   run: (executor, turn) => runStreamJson(profile, executor, turn),
@@ -254,7 +277,7 @@ export const claudeHarness: LocalHarnessAdapter = {
     acceptsTranscript: (path, cwd) => projectTranscript(claudeSubagent(path)?.parentPath ?? path, projectsRoot(), projectPrefix(cwd)),
     header: (path, signal) => claudeSessionHeader(path, signal),
     read: (path, signal) => readClaudeTranscript(path, claudeSubagent(path)?.agentId ?? basename(path, ".jsonl"), signal),
-    boundaries: ['"promptSource"', '"subtype":"turn_duration"', '"interruptedMessageId"', '"isApiErrorMessage":true', ...CLAUDE_REPLY_ENDED.map((reason) => `"stop_reason":"${reason}"`)],
+    boundaries: ['"promptSource"', '<command-name>', '<local-command-std', '"subtype":"local_command"', '"subtype":"turn_duration"', '"interruptedMessageId"', '"isApiErrorMessage":true', ...CLAUDE_REPLY_ENDED.map((reason) => `"stop_reason":"${reason}"`)],
     turnEndRecorded: false,
     replyEnded: (turn) => CLAUDE_REPLY_ENDED.includes(turn.messages.at(-1)?.stopReason ?? ""),
     userFinalMarked: false,

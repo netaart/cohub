@@ -2,12 +2,14 @@
 import type { ByokSharedProvider } from "@neta-art/cohub";
 import { Trash2 } from "lucide-svelte";
 import Spinner from "#lib/components/Spinner.svelte";
+import UsageLimitsMeter from "#lib/components/UsageLimitsMeter.svelte";
 import UserAvatar from "#lib/components/UserAvatar.svelte";
 import * as account from "#lib/features/settings/account-data.ts";
+import { formatResetTime } from "#lib/i18n/format.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
-import { byokUserLabel, formatResetTime } from "./format.ts";
+import { byokUserLabel } from "./format.ts";
 
 const { provider, locale }: { provider: ByokSharedProvider; locale: Locale } =
 	$props();
@@ -52,6 +54,9 @@ async function leave() {
 		<p class="mt-1 truncate font-mono text-[11px] text-text-placeholder" title={provider.models.map((model) => model.id).join(", ")}>
 			{m.byok_models({ count: provider.models.length }, { locale })} · {provider.models.map((model) => model.id).join(", ")}
 		</p>
+		{#if provider.status === "active" && provider.limits?.windows.length}
+			<div class="mt-2.5 max-w-[360px]"><UsageLimitsMeter limits={[provider.limits]} {locale} /></div>
+		{/if}
 	</div>
 	<button
 		type="button"

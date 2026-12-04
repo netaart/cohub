@@ -97,7 +97,7 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
     let queuedBytes = 0;
     let chain = Promise.resolve();
     let updating: Promise<boolean> | null = null;
-    let pendingCatalog: RuntimeRegistration["capabilities"] | null = null;
+    let pendingUpdate: Partial<Pick<RuntimeRegistration, "capabilities" | "limits">> | null = null;
     let draining = false;
     let handingOff = false;
     const release = (spaceId: string, record: RuntimeRegistration) => {
@@ -107,19 +107,20 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
     };
     // Off the frame chain, so heartbeats and execution events keep flowing while Redis answers. The
     // record is swapped before anything awaiting `updating` resumes, so a racing renew sees it.
-    async function drainCatalogs(update: NonNullable<RuntimeRelayDependencies["update"]>): Promise<boolean> {
+    async function drainUpdates(update: NonNullable<RuntimeRelayDependencies["update"]>): Promise<boolean> {
       try {
-        while (pendingCatalog && current && !closed) {
+        while (pendingUpdate && current && !closed) {
           const { spaceId, record: previous } = current;
-          const next: RuntimeRegistration = { ...previous, capabilities: pendingCatalog };
-          pendingCatalog = null;
+          const next: RuntimeRegistration = { ...previous, ...pendingUpdate };
+          const fields = Object.keys(pendingUpdate);
+          pendingUpdate = null;
           if (!await update(spaceId, previous, next)) return false;
           // The close released the record it saw, which this update had already replaced.
           if (closed) { release(spaceId, next); return true; }
           current.record = next;
           const registration = registrations.get(spaceId);
           if (registration?.socket === socket) registration.record = next;
-          logger.info("runtime.control.capabilities_updated", { spaceId, runtimeId: next.runtimeId, harnesses: next.capabilities.harnesses, modelCount: next.capabilities.models.length });
+          if (fields.includes("capabilities")) logger.info("runtime.control.capabilities_updated", { spaceId, runtimeId: next.runtimeId, harnesses: next.capabilities.harnesses, modelCount: next.capabilities.models.length });
         }
         return true;
       } finally { draining = false; }
@@ -261,14 +262,13 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
             logger.info("runtime.control.handoff", { spaceId: current.spaceId, runtimeId: current.record.runtimeId, connectionId: current.record.connectionId });
             send(socket, { type: "runtime.handoff" });
           }
-          else if (frame.type === "runtime.capabilities") {
+          else if (frame.type === "runtime.capabilities" || frame.type === "runtime.limits") {
             const update = deps.update;
-            if (!update) throw new RuntimeProtocolError("Runtime capability updates are unavailable");
-            // A catalog replaces the whole registration, so only the latest one waiting matters.
-            pendingCatalog = frame.capabilities;
+            if (!update) throw new RuntimeProtocolError("Runtime registration updates are unavailable");
+            pendingUpdate = { ...pendingUpdate, ...(frame.type === "runtime.capabilities" ? { capabilities: frame.capabilities } : { limits: frame.limits }) };
             if (!draining) {
               draining = true;
-              const run = drainCatalogs(update);
+              const run = drainUpdates(update);
               updating = run;
               void run.then((updated) => {
                 if (updating === run) updating = null;

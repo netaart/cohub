@@ -377,10 +377,12 @@ async function runAntigravity(executor: Executor, turn: HarnessTurn): Promise<Ha
   return { session, resume: prepared.resume, message, host };
 }
 
+const CLI_COMMANDS = ["usage", "model"];
+
 export const antigravityHarness: LocalHarnessAdapter = {
   id: "antigravity",
   binary: BINARY,
-  async models(executable, cwd) {
+  async catalog(executable, cwd) {
     // Go's flag package prints usage on stderr.
     const help = await command(executable, ["--help"], cwd, 30_000).then(({ stdout, stderr }) => stdout + stderr, (error: { stdout?: string; stderr?: string }) => `${error.stdout ?? ""}${error.stderr ?? ""}`);
     const missingFlags = REQUIRED_FLAGS.filter((flag) => !new RegExp(`(^|\\s)${flag}(?=\\s|$)`, "m").test(help));
@@ -388,7 +390,7 @@ export const antigravityHarness: LocalHarnessAdapter = {
     const { stdout } = await command(executable, ["models"], cwd, 60_000).catch((error: unknown) => { throw commandError(error); });
     const models = antigravityModels(stdout);
     if (models.length <= 1) throw new Error("Antigravity lists no models; run `agy` to sign in");
-    return models;
+    return { models, commands: { listed: [], unsupported: [...CLI_COMMANDS] } };
   },
   approvalModes: async () => APPROVAL_MODES,
   run: runAntigravity,
