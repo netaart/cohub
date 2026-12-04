@@ -4,7 +4,7 @@ description: 安装 Cohub CLI，登录，选定目标 Space，在终端完成 Sp
 seoDescription: 安装 @neta-art/cohub-cli 并登录后，按 -s 或 COHUB_SPACE_ID 选定目标 Space，在终端运行 prompt、文件、App、Board、屏幕与模型生成命令，包含全部命令组与常见报错。
 ---
 
-这页解决一件事：不打开网页，在终端把 Cohub 里的活干完——让 Chat 做事、往 Space 里传文件、发布 App、读 Board、生成媒体。下面依次是安装、登录、CLI 如何确定目标 Space、每个顶层命令组，以及最容易遇到的报错。
+这页解决一件事：不打开网页，在终端把 Cohub 里的活干完——让 Chat 做事、往 Space 里传文件、发布 App、读 Board、生成媒体。下面依次是安装、登录、CLI 如何确定目标 Space、每个顶层命令组，以及最容易遇到的报错。完整示例见[在终端里驱动 Space 里的 AI Agent](/zh/guides/ai-agent-cli)。
 
 包名：`@neta-art/cohub-cli`（需要 Node.js 24 或更新版本）。
 

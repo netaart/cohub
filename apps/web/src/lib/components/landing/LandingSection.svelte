@@ -17,6 +17,8 @@ type Props = {
 	eyebrow?: string;
 	title: string;
 	lede?: string;
+	/** Optional inline suffix rendered at the end of the lede paragraph. */
+	ledeSuffix?: Snippet;
 	/** Centre the header block (used by the closing sections). */
 	centered?: boolean;
 	/** Visually separate the section with a hairline rule above it. */
@@ -36,6 +38,7 @@ const {
 	eyebrow,
 	title,
 	lede,
+	ledeSuffix,
 	centered = false,
 	divided = false,
 	split = false,
@@ -57,7 +60,7 @@ const {
 				{/if}
 				<h2 class="heading">{title}</h2>
 				{#if lede}
-					<p class="lede {centered ? 'mx-auto' : ''}">{lede}</p>
+					<p class="lede {centered ? 'mx-auto' : ''}">{lede}{#if ledeSuffix}{@render ledeSuffix()}{/if}</p>
 				{/if}
 			</div>
 
@@ -108,6 +111,21 @@ const {
 		line-height: 1.7;
 		color: var(--text-tertiary);
 		text-wrap: pretty;
+	}
+
+	.lede :global(.lede-link) {
+		color: var(--text-secondary);
+		text-decoration: underline;
+		text-underline-offset: 3px;
+		text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+		transition:
+			color 0.2s,
+			text-decoration-color 0.2s;
+	}
+
+	.lede :global(.lede-link:hover) {
+		color: var(--text-primary);
+		text-decoration-color: currentColor;
 	}
 
 	.split {

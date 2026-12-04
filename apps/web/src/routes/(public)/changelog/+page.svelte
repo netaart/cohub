@@ -328,6 +328,14 @@ onMount(() => {
 				<p class="mt-2 max-w-xl text-[15px] leading-relaxed text-text-secondary">
 					What's new in Cohub
 				</p>
+				<p class="mt-2 max-w-xl text-[14px] leading-relaxed text-text-tertiary">
+					Product changes are also summarized month by month on the <a
+						href="/updates"
+						rel="external"
+						class="text-text-secondary underline decoration-border-strong underline-offset-[3px] transition-colors hover:text-text-primary"
+						>updates page</a
+					>.
+				</p>
 			</header>
 
 			{#if entries.length === 0}
