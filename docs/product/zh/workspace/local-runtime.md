@@ -110,6 +110,27 @@ cohub prompt "重构解析器" --harness codex --service-tier priority
 - Codex 或 Claude Code 在 Cohub Turn 中请求执行命令或修改文件时，Web 输入框会出现审批卡片（允许 / 本对话内都允许 / 拒绝）。操作需要 `session.prompt.fullaccess` 权限；30 分钟无人响应会自动拒绝，Cohub 自身从不替人自动放行提权。
 - **Fast 档位（`--service-tier priority`）：** 当 Codex 模型目录声明了 `priority` 档位时，输入框会在思考深度旁显示 **Fast** 开关。该开关仅对当前 Turn 生效，不影响后续 Turn 或本地终端配置。
 
+### 使用 MCP 查阅公开文档
+
+Cohub 的本地 Codex Harness 可以使用 Local Runtime 所在设备上为 Codex 配置的 MCP 服务器。请在连接到该 Runtime 的私有 Space 中新建 Chat 进行查阅。
+
+如果已在 Codex 中使用 Parallel，请保留现有配置。若要匿名试用，请将以下内容添加到[本地 Codex 配置](https://developers.openai.com/codex/mcp)，让该服务器只提供搜索和网页抓取工具。
+
+```toml
+[mcp_servers.parallel]
+url = "https://mcp.parallel.ai/mcp"
+enabled_tools = ["web_search", "web_fetch"]
+```
+
+在 Chat 输入框中选择 Codex，在 Harness 菜单中选择**只读**，然后发送下方示例中的提示。如果使用 CLI，请将 `SPACE_ID` 替换为已连接的 Space ID。
+
+```bash
+cohub -s SPACE_ID prompt --harness codex --read-only --wait \
+  '使用 Parallel MCP 查找并阅读 pathlib.Path.read_text 的 Python 官方文档。说明编码参数的行为并附上来源链接。工具不可用时请说明。'
+```
+
+Parallel 会收到传给其工具的搜索词、查阅要求和 URL。请仅在提示和工具参数中使用公开资料。工具不可用时，确认 Chat 使用的是本地 Codex，并在运行 Local Runtime 的设备上执行 `codex mcp list` 检查配置。
+
 ### Harness 命令与用量额度
 
 - **命令：** 在输入框输入 `/`，会在 Cohub 模板与技能旁列出当前 Harness 自己的命令。Claude Code 列出自定义命令、技能，以及内置命令 `/usage`、`/context`、`/init`、`/security-review`、`/simplify`，其他内置命令仍可手动输入；Pi 列出提示模板与技能；Cursor 列出它从 `.cursor/commands`、`.claude/commands` 加载的命令文件；Codex 列出技能，选中后插入 `$name`。命令作为普通 Turn 执行：输出就是回复，后续 Turn 和其他 Harness 都会像普通消息一样看到它。与 Cohub 模板或技能重名时以 Cohub 的为准。

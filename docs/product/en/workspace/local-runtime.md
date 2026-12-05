@@ -110,6 +110,27 @@ cohub prompt "Refactor parser" --harness codex --service-tier priority
 - When Codex or Claude Code requests permission during a Cohub Turn, the web composer displays an approval card (**Allow**, **Allow for this chat**, or **Decline**). Answering requires `session.prompt.fullaccess`. Unanswered cards expire and decline after 30 minutes, and Cohub never auto-grants escalations.
 - **Fast tier (`--service-tier priority`):** for Codex models whose catalog declares the `priority` service tier, the composer shows a **Fast** toggle next to the thinking level. It applies only to that Turn and does not alter later Turns or local terminal defaults.
 
+### Look up public documentation with MCP
+
+Cohub's local Codex Harness can use the MCP servers configured in Codex on the machine running the Local Runtime. Use a private Space connected to that Runtime and a fresh Chat for the lookup.
+
+If you already use Parallel in Codex, keep your existing configuration. For a new anonymous setup, add the following to your [local Codex configuration](https://developers.openai.com/codex/mcp) to enable only Search and Fetch on that server.
+
+```toml
+[mcp_servers.parallel]
+url = "https://mcp.parallel.ai/mcp"
+enabled_tools = ["web_search", "web_fetch"]
+```
+
+In the Chat composer, select Codex, choose **Read only** in the Harness menu, and send the prompt from the example below. If you use the CLI, replace `SPACE_ID` with the ID of your connected Space.
+
+```bash
+cohub -s SPACE_ID prompt --harness codex --read-only --wait \
+  'Use Parallel MCP to find and read the official Python documentation for pathlib.Path.read_text. Explain how encoding works and include the source link. If the tools are unavailable, say so.'
+```
+
+Parallel receives the search queries, lookup instructions, and URLs passed to its tools. Keep the prompt and tool inputs limited to public material. If the tools are unavailable, confirm the Chat is using local Codex and check `codex mcp list` on the Runtime machine.
+
 ### Harness commands and usage limits
 
 - **Commands:** type `/` in the composer to see the selected Harness's own commands next to Cohub's templates and skills. Claude Code lists its custom commands, skills and the built-ins `/usage`, `/context`, `/init`, `/security-review` and `/simplify`; other built-ins can still be typed. Pi lists its prompt templates and skills. Cursor lists the command files it loads from `.cursor/commands` and `.claude/commands`. Codex lists its skills, which insert as `$name`. A command runs as an ordinary Turn: its output is the reply, and later Turns and other Harnesses see it like any other message. A Cohub template or skill with the same name takes precedence.
