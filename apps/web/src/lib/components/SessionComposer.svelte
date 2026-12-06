@@ -28,9 +28,7 @@ import type {
 } from "#lib/components/composer/runtime-picker.ts";
 import { mediaLightbox } from "#lib/components/media-lightbox.svelte.ts";
 import SessionChatQuickActions from "#lib/components/SessionChatQuickActions.svelte";
-import SlashCommandMenu, {
-	type SlashCommandMenuItem,
-} from "#lib/components/SlashCommandMenu.svelte";
+import SlashCommandMenu from "#lib/components/SlashCommandMenu.svelte";
 import SpaceMentionMenu from "#lib/components/SpaceMentionMenu.svelte";
 import UploadProgress from "#lib/components/UploadProgress.svelte";
 import ViewportContextBlocks from "#lib/components/ViewportContextBlocks.svelte";
@@ -113,6 +111,11 @@ import {
 } from "#lib/mentions/user.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
+import {
+	buildSlashCommandIndex,
+	type RankedSlashCommand,
+	rankSlashCommands,
+} from "#lib/slash-command-rank.ts";
 import { confirmSpaceAddress } from "#lib/space-address-resolver.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import { billingConversion } from "#lib/stores/billing-conversion.svelte.ts";
@@ -358,98 +361,23 @@ const slashCommandToken = $derived.by(() =>
 	mode === "note" ? null : getSlashCommandToken(value),
 );
 
-const filteredPromptTemplates = $derived.by<SlashCommandMenuItem[]>(() => {
-	const query = slashCommandToken?.query.toLowerCase();
-	if (query === undefined) return [];
-	const scored: SlashCommandMenuItem[] = [];
+const slashCommandIndex = $derived(
+	buildSlashCommandIndex({
+		prompts: promptTemplates,
+		skills,
+		harnessCommands: mode === "agent" ? (runtime?.commands ?? []) : [],
+		harnessLabel:
+			runtime && runtime.harness !== "cohub"
+				? harnessLabel(runtime.harness)
+				: "",
+	}),
+);
 
-	for (const item of promptTemplates) {
-		const name = item.name.toLowerCase();
-		const description = item.description.toLowerCase();
-		const category = item.category?.toLowerCase() ?? "";
-		let matchScore = 0;
-		if (!query) matchScore = 10;
-		else if (name.startsWith(query)) matchScore = 100;
-		else if (name.includes(query)) matchScore = 80;
-		else if (category.includes(query)) matchScore = 64;
-		else if (description.includes(query)) matchScore = 48;
-		else continue;
-		scored.push({
-			kind: "prompt",
-			name: item.name,
-			description: item.description,
-			scope: item.scope,
-			argumentHint: item.argumentHint,
-			category: item.category,
-			matchScore,
-		});
-	}
-
-	for (const item of skills) {
-		const label = `skill:${item.name}`;
-		const name = item.name.toLowerCase();
-		const labelLower = label.toLowerCase();
-		const description = item.description.toLowerCase();
-		const mountSlug = item.source?.mountSlug.toLowerCase() ?? "";
-		let matchScore = 0;
-		if (!query) matchScore = 9;
-		else if (labelLower.startsWith(query) || name.startsWith(query))
-			matchScore = 100;
-		else if (labelLower.includes(query) || name.includes(query))
-			matchScore = 80;
-		else if (mountSlug.includes(query)) matchScore = 64;
-		else if (description.includes(query)) matchScore = 48;
-		else continue;
-		scored.push({
-			kind: "skill",
-			name: item.name,
-			description: item.description,
-			scope: item.scope,
-			source: item.source,
-			matchScore,
-		});
-	}
-
-	const taken = new Set(
-		scored.map((item) =>
-			item.kind === "skill" ? `skill:${item.name}` : item.name,
-		),
-	);
-	const harnessGroup =
-		runtime && runtime.harness !== "cohub" ? harnessLabel(runtime.harness) : "";
-	for (const command of mode === "agent" ? (runtime?.commands ?? []) : []) {
-		if (taken.has(command.name)) continue;
-		const name = command.name.toLowerCase();
-		const description = command.description?.toLowerCase() ?? "";
-		let matchScore = 0;
-		if (!query) matchScore = 8;
-		else if (name.startsWith(query)) matchScore = 100;
-		else if (name.includes(query)) matchScore = 80;
-		else if (description.includes(query)) matchScore = 48;
-		else continue;
-		scored.push({
-			kind: "harness",
-			name: command.name,
-			insert: command.insert,
-			description: command.description ?? "",
-			argumentHint: command.argumentHint,
-			category: harnessGroup,
-			matchScore,
-		});
-	}
-
-	return scored.sort((a, b) => {
-		const scoreDelta = (b.matchScore ?? 0) - (a.matchScore ?? 0);
-		if (scoreDelta !== 0) return scoreDelta;
-		const kindDelta = a.kind.localeCompare(b.kind);
-		if (kindDelta !== 0) return kindDelta;
-		const categoryDelta = (a.category ?? a.scope ?? "").localeCompare(
-			b.category ?? b.scope ?? "",
-		);
-		if (categoryDelta !== 0) return categoryDelta;
-		return a.name.localeCompare(b.name);
-	});
-});
+const filteredPromptTemplates = $derived(
+	slashCommandToken
+		? rankSlashCommands(slashCommandIndex, slashCommandToken.query)
+		: [],
+);
 
 const slashCommandQuery = $derived(slashCommandToken?.query ?? "");
 const slashCommandActive = $derived(slashCommandToken !== null);
@@ -809,7 +737,7 @@ function closeVoiceInput() {
 	client?.close();
 }
 
-function applyPromptTemplate(item: SlashCommandMenuItem) {
+function applyPromptTemplate(item: RankedSlashCommand) {
 	const trimmedStart = value.trimStart();
 	const leadingWhitespace = value.slice(0, value.length - trimmedStart.length);
 	const firstSpace = trimmedStart.indexOf(" ");
@@ -1365,6 +1293,11 @@ $effect(() => {
 	const observer = new ResizeObserver(() => scheduleResizeTextarea());
 	for (const target of targets) observer.observe(target);
 	return () => observer.disconnect();
+});
+
+$effect(() => {
+	slashCommandQuery;
+	selectedPromptIndex = 0;
 });
 
 $effect(() => {

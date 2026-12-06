@@ -1,38 +1,31 @@
 <script lang="ts">
-import type { SkillCatalogEntry } from "@neta-art/cohub";
 import { CornerDownLeft, Loader2, SearchSlash } from "lucide-svelte";
+import { MediaQuery } from "svelte/reactivity";
 import {
 	COMPOSER_MENU_LAYER,
 	type ComposerMenuPlacement,
 } from "#lib/composer-expansion.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
+import {
+	type RankedSlashCommand,
+	slashCommandLabel,
+} from "#lib/slash-command-rank.ts";
 
-export type SlashCommandMenuItem = {
-	kind: "prompt" | "skill" | "harness";
-	name: string;
-	insert?: string;
-	description: string;
-	scope?: SkillCatalogEntry["scope"];
-	source?: SkillCatalogEntry["source"];
-	argumentHint?: string;
-	category?: string;
-	matchScore?: number;
-};
-
-type GroupedCommand = {
-	label: string;
-	items: Array<{ item: SlashCommandMenuItem; index: number }>;
+type Section = {
+	key: string;
+	label: string | null;
+	entries: Array<{ item: RankedSlashCommand; index: number }>;
 };
 
 type Props = {
-	items?: SlashCommandMenuItem[];
+	items?: RankedSlashCommand[];
 	query?: string;
 	open?: boolean;
 	placement?: ComposerMenuPlacement;
 	selectedIndex?: number;
 	loading?: boolean;
-	onselect?: (item: SlashCommandMenuItem) => void;
+	onselect?: (item: RankedSlashCommand) => void;
 	onhighlight?: (index: number) => void;
 };
 
@@ -47,78 +40,84 @@ let {
 	onhighlight,
 }: Props = $props();
 
+const RENDER_PAGE = 60;
+
 const layer = $derived(COMPOSER_MENU_LAYER[placement]);
-let desktopListEl = $state<HTMLDivElement | null>(null);
-let mobileListEl = $state<HTMLDivElement | null>(null);
+const desktop = new MediaQuery("min-width: 768px");
+let listEl = $state<HTMLDivElement | null>(null);
 
 const locale = $derived(getLocale());
 const normalizedQuery = $derived(query.trim().toLowerCase());
+const filtering = $derived(normalizedQuery.length > 0);
 const selectedItem = $derived(items[selectedIndex]);
-const groupedCommands = $derived.by<GroupedCommand[]>(() => {
-	const groups = new Map<
-		string,
-		Array<{ item: SlashCommandMenuItem; index: number }>
-	>();
-	items.forEach((item, index) => {
-		const label =
-			item.kind === "skill"
-				? commandSourceLabel(item)
-				: item.category || item.scope || "Commands";
-		const group = groups.get(label) ?? [];
-		group.push({ item, index });
-		groups.set(label, group);
-	});
-	return [...groups.entries()].map(([label, groupItems]) => ({
-		label,
-		items: groupItems,
-	}));
+let renderLimit = $derived.by(() => {
+	normalizedQuery;
+	return RENDER_PAGE;
+});
+const renderCount = $derived(Math.max(renderLimit, selectedIndex + 1));
+const hasMore = $derived(renderCount < items.length);
+const sections = $derived.by<Section[]>(() => {
+	const entries = items
+		.slice(0, renderCount)
+		.map((item, index) => ({ item, index }));
+	if (filtering) return [{ key: "results", label: null, entries }];
+	const result: Section[] = [];
+	for (const entry of entries) {
+		const last = result.at(-1);
+		if (last?.key === entry.item.group) last.entries.push(entry);
+		else
+			result.push({
+				key: entry.item.group,
+				label: sourceLabel(entry.item) || m.slash_commands({}, { locale }),
+				entries: [entry],
+			});
+	}
+	return result;
 });
 
-function highlightParts(text: string): Array<{ text: string; match: boolean }> {
-	if (!normalizedQuery) return [{ text, match: false }];
-	const lower = text.toLowerCase();
-	const index = lower.indexOf(normalizedQuery);
-	if (index === -1) return [{ text, match: false }];
-	return [
-		{ text: text.slice(0, index), match: false },
-		{ text: text.slice(index, index + normalizedQuery.length), match: true },
-		{ text: text.slice(index + normalizedQuery.length), match: false },
-	].filter((part) => part.text.length > 0);
+function highlightParts(
+	item: RankedSlashCommand,
+): Array<{ text: string; match: boolean }> {
+	const label = slashCommandLabel(item);
+	const parts: Array<{ text: string; match: boolean }> = [];
+	let cursor = 0;
+	for (const [start, end] of item.ranges) {
+		if (start > cursor)
+			parts.push({ text: label.slice(cursor, start), match: false });
+		parts.push({ text: label.slice(start, end), match: true });
+		cursor = end;
+	}
+	if (cursor < label.length)
+		parts.push({ text: label.slice(cursor), match: false });
+	return parts;
 }
 
 function itemId(index: number) {
 	return `slash-command-option-${index}`;
 }
 
-function commandLabel(item: SlashCommandMenuItem) {
-	return item.kind === "skill" ? `skill:${item.name}` : item.name;
-}
-
-const triggerOf = (item: SlashCommandMenuItem) =>
+const triggerOf = (item: RankedSlashCommand) =>
 	item.insert?.startsWith("$") ? "$" : "/";
 
-function commandSourceLabel(item: SlashCommandMenuItem) {
-	if (item.kind !== "skill") return item.category ?? item.scope ?? "";
-	if (item.category) return item.category;
+function sourceLabel(item: RankedSlashCommand) {
+	if (item.kind !== "skill") return item.category || item.scope || "";
 	if (item.source?.type === "mod")
 		return m.slash_mod({ slug: item.source.mountSlug }, { locale });
 	return m.slash_skill({ scope: item.scope ?? "" }, { locale });
 }
 
-function commandScopeLabel(item: SlashCommandMenuItem) {
-	return item.kind === "harness" ? null : commandSourceLabel(item);
+function rowTag(item: RankedSlashCommand) {
+	return filtering ? sourceLabel(item) : "";
 }
 
-function itemKey(item: SlashCommandMenuItem) {
+function itemKey(item: RankedSlashCommand) {
 	return `${item.kind}:${item.name}`;
 }
 
-function scrollSelectedIntoView(container: HTMLDivElement | null) {
-	if (!container || !open) return;
-	const active = container.querySelector<HTMLElement>(
-		`#${itemId(selectedIndex)}`,
-	);
-	active?.scrollIntoView({ block: "nearest" });
+function revealMoreNearEnd(event: Event) {
+	const list = event.currentTarget as HTMLElement;
+	if (hasMore && list.scrollTop + list.clientHeight >= list.scrollHeight - 240)
+		renderLimit = renderCount + RENDER_PAGE;
 }
 
 $effect(() => {
@@ -126,13 +125,15 @@ $effect(() => {
 	items.length;
 	open;
 	requestAnimationFrame(() => {
-		scrollSelectedIntoView(desktopListEl);
-		scrollSelectedIntoView(mobileListEl);
+		if (!listEl || !open) return;
+		listEl
+			.querySelector<HTMLElement>(`#${itemId(selectedIndex)}`)
+			?.scrollIntoView({ block: "nearest" });
 	});
 });
 </script>
 
-{#if open}
+{#if open && desktop.current}
 	<div
 		class={`pointer-events-none absolute inset-x-0 z-40 hidden ${layer.desktop}`}
 		role="presentation"
@@ -162,7 +163,7 @@ $effect(() => {
 				</div>
 			</div>
 
-			<div bind:this={desktopListEl} class="max-h-[320px] min-h-0 overflow-y-auto py-1.5" data-drawer-swipe-ignore>
+			<div bind:this={listEl} onscroll={revealMoreNearEnd} class="max-h-[320px] min-h-0 overflow-y-auto py-1.5" data-drawer-swipe-ignore>
 				{#if loading && items.length === 0}
 					<div class="flex items-center gap-2 px-3 py-3 text-[12px] text-text-tertiary">
 						<Loader2 class="h-3.5 w-3.5 animate-spin text-brand" />
@@ -177,15 +178,17 @@ $effect(() => {
 						<div class="mt-1 text-[11px] text-text-tertiary">{m.slash_hint_msg({}, { locale })}</div>
 					</div>
 				{:else}
-					{#each groupedCommands as group (group.label)}
+					{#each sections as section (section.key)}
 						<div class="px-2 pb-1 pt-1 first:pt-0">
-							<div class="px-2 pb-1 pt-1 text-[10px] font-medium uppercase tracking-[0.16em] text-text-placeholder">
-								{group.label}
-							</div>
+							{#if section.label}
+								<div class="px-2 pb-1 pt-1 text-[10px] font-medium uppercase tracking-[0.16em] text-text-placeholder">
+									{section.label}
+								</div>
+							{/if}
 							<div class="space-y-0.5">
-								{#each group.items as entry (itemKey(entry.item))}
+								{#each section.entries as entry (itemKey(entry.item))}
 									{@const active = entry.index === selectedIndex}
-									{@const label = commandLabel(entry.item)}
+									{@const tag = rowTag(entry.item)}
 									<button
 										id={itemId(entry.index)}
 										type="button"
@@ -201,7 +204,7 @@ $effect(() => {
 										<span class="min-w-0 flex-1">
 											<span class="flex min-w-0 items-baseline gap-2">
 												<span class="truncate text-[13px] font-medium leading-5">
-													<span class="text-text-tertiary">{triggerOf(entry.item)}</span>{#each highlightParts(label) as part}<span class={part.match ? 'text-brand' : ''}>{part.text}</span>{/each}
+													<span class="text-text-tertiary">{triggerOf(entry.item)}</span>{#each highlightParts(entry.item) as part}<span class={part.match ? 'text-brand' : ''}>{part.text}</span>{/each}
 												</span>
 												{#if entry.item.argumentHint}
 													<span class="truncate text-[11px] leading-4 text-text-tertiary">{entry.item.argumentHint}</span>
@@ -210,8 +213,8 @@ $effect(() => {
 											<span class="mt-0.5 block truncate text-[11px] leading-4 text-text-tertiary">{entry.item.description}</span>
 										</span>
 										<span class="flex shrink-0 items-center gap-2">
-											{#if commandScopeLabel(entry.item)}
-												<span class="tag">{commandScopeLabel(entry.item)}</span>
+											{#if tag}
+												<span class="tag">{tag}</span>
 											{/if}
 											<span class={`flex h-5 w-5 items-center justify-center rounded border border-border-subtle text-text-tertiary transition-opacity ${active ? 'opacity-100' : 'opacity-0'}`}>
 												<CornerDownLeft class="h-3 w-3" />
@@ -227,6 +230,7 @@ $effect(() => {
 		</div>
 	</div>
 
+{:else if open}
 	<div class={`absolute inset-x-0 z-40 md:hidden ${layer.mobile}`}>
 		<div class={`pointer-events-auto mx-1 ${layer.card} overflow-hidden rounded-[22px] border border-border-subtle bg-bg-content shadow-[0_18px_50px_rgba(15,23,42,0.24)]`}>
 			<div class="border-b border-border-subtle px-4 py-3">
@@ -234,7 +238,7 @@ $effect(() => {
 					<div class="min-w-0">
 						<div class="text-[12px] font-medium text-text-primary">{m.slash_commands({}, { locale })}</div>
 						<div class="mt-0.5 truncate text-[11px] text-text-tertiary">
-							{normalizedQuery ? `Filtering /${normalizedQuery}` : '{m.slash_tap_insert({}, { locale })}'}
+							{filtering ? m.slash_filtering({ q: normalizedQuery }, { locale }) : m.slash_tap_insert({}, { locale })}
 						</div>
 					</div>
 					{#if loading}
@@ -242,7 +246,7 @@ $effect(() => {
 					{/if}
 				</div>
 			</div>
-			<div bind:this={mobileListEl} class="max-h-[min(45vh,360px)] min-h-0 overflow-y-auto py-1" data-drawer-swipe-ignore>
+			<div bind:this={listEl} onscroll={revealMoreNearEnd} class="max-h-[min(45vh,360px)] min-h-0 overflow-y-auto py-1" data-drawer-swipe-ignore>
 				{#if loading && items.length === 0}
 					<div class="flex min-h-16 items-center gap-2 px-4 py-3 text-[12px] text-text-tertiary">
 						<Loader2 class="h-3.5 w-3.5 animate-spin text-brand" />
@@ -254,30 +258,37 @@ $effect(() => {
 						<div class="mt-1 text-[11px] text-text-tertiary">{m.slash_hint_msg_mobile({}, { locale })}</div>
 					</div>
 				{:else}
-					{#each items as item, index (itemKey(item))}
-						{@const active = index === selectedIndex}
-						{@const label = commandLabel(item)}
-						<button
-							id={itemId(index)}
-							type="button"
-							class={`flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left transition-colors active:bg-bg-hover ${active ? 'bg-brand/7' : ''}`}
-							onpointerdown={(event) => event.preventDefault()}
-							onclick={() => onselect?.(item)}
-						>
-							<span class={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border text-[13px] font-semibold ${active ? 'border-brand/25 bg-brand/10 text-brand' : 'border-border-subtle bg-bg-primary text-text-tertiary'}`}>{triggerOf(item)}</span>
-							<span class="min-w-0 flex-1">
-								<span class="flex min-w-0 items-baseline gap-2 text-[13px] text-text-primary">
-									<span class="shrink-0 font-medium"><span class="text-text-tertiary">{triggerOf(item)}</span>{label}</span>
-									{#if item.argumentHint}
-										<span class="truncate text-[12px] text-text-tertiary">{item.argumentHint}</span>
-									{/if}
+					{#each sections as section (section.key)}
+						{#if section.label}
+							<div class="px-4 pb-1 pt-2.5 text-[10px] font-medium uppercase tracking-[0.16em] text-text-placeholder">
+								{section.label}
+							</div>
+						{/if}
+						{#each section.entries as entry (itemKey(entry.item))}
+							{@const active = entry.index === selectedIndex}
+							{@const tag = rowTag(entry.item)}
+							<button
+								id={itemId(entry.index)}
+								type="button"
+								class={`flex min-h-14 w-full items-center gap-3 px-4 py-3 text-left transition-colors active:bg-bg-hover ${active ? 'bg-brand/7' : ''}`}
+								onpointerdown={(event) => event.preventDefault()}
+								onclick={() => onselect?.(entry.item)}
+							>
+								<span class={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px] border text-[13px] font-semibold ${active ? 'border-brand/25 bg-brand/10 text-brand' : 'border-border-subtle bg-bg-primary text-text-tertiary'}`}>{triggerOf(entry.item)}</span>
+								<span class="min-w-0 flex-1">
+									<span class="flex min-w-0 items-baseline gap-2 text-[13px] text-text-primary">
+										<span class="shrink-0 font-medium"><span class="text-text-tertiary">{triggerOf(entry.item)}</span>{#each highlightParts(entry.item) as part}<span class={part.match ? 'text-brand' : ''}>{part.text}</span>{/each}</span>
+										{#if entry.item.argumentHint}
+											<span class="truncate text-[12px] text-text-tertiary">{entry.item.argumentHint}</span>
+										{/if}
+									</span>
+									<span class="mt-0.5 block truncate text-[11px] text-text-tertiary">{entry.item.description}</span>
 								</span>
-								<span class="mt-0.5 block truncate text-[11px] text-text-tertiary">{item.description}</span>
-							</span>
-							{#if commandScopeLabel(item)}
-								<span class="tag">{commandScopeLabel(item)}</span>
-							{/if}
-						</button>
+								{#if tag}
+									<span class="tag">{tag}</span>
+								{/if}
+							</button>
+						{/each}
 					{/each}
 				{/if}
 			</div>
