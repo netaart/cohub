@@ -40,6 +40,8 @@ function payer(netBalance: number) {
   };
 }
 
+const allowAll = { allows: async () => true };
+
 const request = (n: number, spaceId: string | null = "space") => ({
   taskRunId: `task-${n}`,
   userId: "user",
@@ -56,6 +58,7 @@ test("holds must fit on top of live holds, Space wallet first", async () => {
     redis: fakeRedis(),
     billing: payer(20) as unknown as BillingOperations,
     walletBilling: payer(20) as unknown as SpaceWalletBillingOperations,
+    trialCredit: allowAll,
     info: (message, context) => logs.push([message, context]),
   });
 
@@ -79,6 +82,7 @@ test("a released hold frees the balance at once", async () => {
     redis: fakeRedis(),
     billing: payer(20) as unknown as BillingOperations,
     walletBilling: payer(0) as unknown as SpaceWalletBillingOperations,
+    trialCredit: allowAll,
   });
   const held = await holds.hold(request(1, null));
   assert.equal(held.status, "held");
@@ -101,6 +105,7 @@ test("a hold script that errors drops any hold it may have written before rethro
     },
     billing: payer(20) as unknown as BillingOperations,
     walletBilling: payer(0) as unknown as SpaceWalletBillingOperations,
+    trialCredit: allowAll,
   });
   await assert.rejects(holds.hold(request(1, null)), /timed out/);
   assert.deepEqual(calls, ["hold", "drop"]);

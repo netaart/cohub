@@ -42,9 +42,8 @@ export function serializeBillingBlocked(
     billing: {
       status: error.decision.status,
       netUsd: error.decision.netUsd,
-      ...("minimumBalanceUsd" in error.decision
-        ? { minimumBalanceUsd: error.decision.minimumBalanceUsd }
-        : { hardNegativeLimitUsd: error.decision.hardNegativeLimitUsd }),
+      ...("minimumBalanceUsd" in error.decision ? { minimumBalanceUsd: error.decision.minimumBalanceUsd } : {}),
+      ...("hardNegativeLimitUsd" in error.decision ? { hardNegativeLimitUsd: error.decision.hardNegativeLimitUsd } : {}),
       conversion,
     },
   };

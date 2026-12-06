@@ -1,11 +1,13 @@
 import { COHUB_BILLING_POLICY, createBillingUsageGate, COHUB_BILLING_TOKEN_TYPES, type BillingOperations, type BillingUsageGate, type BillingUsageGateInput, type BillingUsageRecordInput, type BillingUsageRecordResult, type SpaceWalletBillingOperations } from "@cohub/billing";
 import { spaceWalletCustomerId, walletActorReason } from "./customer.js";
 import { walletCreditsUsable } from "./policy.js";
+import { trialCreditBlocked, type TrialCreditGuard } from "./trial-guard.js";
 
 export { spaceWalletCustomerId } from "./customer.js";
 export { pinMessageBillingPayer, readMessageBillingPayers, resolveWalletMessageEligibility } from "./message-payer.js";
 export { walletCreditsUsable } from "./policy.js";
 export * from "./transfer.js";
+export * from "./trial-guard.js";
 
 export type SpaceUsagePayer = "personal" | "space_wallet";
 
@@ -28,6 +30,7 @@ const WALLET_MINIMUM_USD = COHUB_BILLING_POLICY.spaceWalletMinimumBalanceUsd;
 export function createSpaceWalletBilling(input: {
   billing: BillingOperations;
   walletBilling: SpaceWalletBillingOperations;
+  trialCredit: Pick<TrialCreditGuard, "allows">;
   warn?: (message: string, context: Record<string, unknown>) => void;
   /** Usage the caller would not be charged for skips the balance gate. */
   isFreeUsage?: (request: BillingUsageGateInput) => Promise<boolean>;
@@ -51,21 +54,29 @@ export function createSpaceWalletBilling(input: {
     return credit;
   }
 
+  async function walletAllows(request: BillingUsageGateInput & { spaceId: string }) {
+    if (!walletBilling.status.configured) return null;
+    try {
+      const credit = await creditFor(request.spaceId);
+      if (!credit || !walletCreditsUsable(credit) || credit.netUsd < WALLET_MINIMUM_USD) return null;
+      const walletGate = createBillingUsageGate({ operations: { getCreditStatus: async () => credit } });
+      const walletDecision = await walletGate.evaluate(request);
+      return walletDecision.status === "allowed" ? walletDecision : null;
+    } catch (error) {
+      input.warn?.("Space wallet preflight failed", { spaceId: request.spaceId, error });
+      return null;
+    }
+  }
+
   const gate: BillingUsageGate = {
     async evaluate(request) {
       if (await input.isFreeUsage?.(request).catch(() => false)) return { status: "allowed", balanceState: "zero", netUsd: 0 };
       const decision = await personalGate.evaluate(request);
-      if (decision.status === "allowed" || !request.spaceId || !billing.status.configured || !walletBilling.status.configured) return decision;
-      try {
-        const credit = await creditFor(request.spaceId);
-        if (!credit || !walletCreditsUsable(credit) || credit.netUsd < WALLET_MINIMUM_USD) return decision;
-        const walletGate = createBillingUsageGate({ operations: { getCreditStatus: async () => credit } });
-        const walletDecision = await walletGate.evaluate(request);
-        return walletDecision.status === "allowed" ? walletDecision : decision;
-      } catch (error) {
-        input.warn?.("Space wallet preflight failed", { spaceId: request.spaceId, error });
-        return decision;
-      }
+      const { spaceId } = request;
+      if (!spaceId || !billing.status.configured) return decision;
+      if (decision.status !== "allowed") return await walletAllows({ ...request, spaceId }) ?? decision;
+      if (await input.trialCredit.allows(request)) return decision;
+      return await walletAllows({ ...request, spaceId }) ?? trialCreditBlocked(request.source, decision.netUsd);
     },
   };
 

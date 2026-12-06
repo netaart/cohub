@@ -1,7 +1,7 @@
 import { BillingAccessBlockedError, serializeBillingWarning } from "@cohub/billing";
 import { Hono, type Context } from "hono";
 import { GENERATION_TASK_TYPE, type CreateGenerationTaskResponse } from "@cohub/protocol/generation";
-import { useAuth, authzDenied } from "../lib/middleware.js";
+import { useAuth, authzDenied, getAppSessionAppId } from "../lib/middleware.js";
 import { billingBlockedResponse } from "../lib/billing-blocked.js";
 import { hasPermission } from "../permissions.js";
 import { enqueueGeneration, GenerationRequestError } from "../generations/enqueue.js";
@@ -61,6 +61,7 @@ router.post("/", async (c) => {
       spaceId: request.spaceId,
       sessionId,
       turnId,
+      appId: getAppSessionAppId(c, request.spaceId),
       model: request.model,
       content: request.content,
       parameters: request.parameters,

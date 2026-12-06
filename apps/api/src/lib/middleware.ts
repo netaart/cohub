@@ -114,6 +114,11 @@ export const getAppSessionPrincipal = (c: Context): AppSessionPrincipal | null =
   return principal?.type === "app_session" ? principal.appSession : null;
 };
 
+export const getAppSessionAppId = (c: Context, spaceId: string): string | null => {
+  const appSession = getAppSessionPrincipal(c);
+  return appSession?.spaceId === spaceId ? appSession.appId : null;
+};
+
 export const getPreviewSessionPrincipal = (c: Context): PreviewSessionPrincipal | null => {
   const principal = c.get("principal") as RequestPrincipal | null | undefined;
   return principal?.type === "preview_session" ? principal.previewSession : null;

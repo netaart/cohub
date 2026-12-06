@@ -4,7 +4,7 @@ import { createDisabledBillingOperations, type BillingUsageRecordInput } from "@
 import { createSpaceWalletBilling, spaceWalletCustomerId } from "./index.js";
 
 const request = { spaceId: "space", userId: "user", amountUsd: 0.5, usageType: "generation.llm", sourceId: "message", operationId: "llm:message" };
-function setup(balance: number, options: { enabled?: boolean; previewFails?: boolean; debitFails?: boolean; personal?: number } = {}) {
+function setup(balance: number, options: { enabled?: boolean; previewFails?: boolean; debitFails?: boolean; personal?: number; trialAllows?: boolean } = {}) {
   const debits: BillingUsageRecordInput[] = [];
   const queries: string[] = [];
   const warnings: string[] = [];
@@ -36,7 +36,8 @@ function setup(balance: number, options: { enabled?: boolean; previewFails?: boo
       return result;
     },
   };
-  return { service: createSpaceWalletBilling({ billing, walletBilling, warn: (message) => warnings.push(message) }), debits, queries, warnings };
+  const trialCredit = { allows: async () => options.trialAllows ?? true };
+  return { service: createSpaceWalletBilling({ billing, walletBilling, trialCredit, warn: (message) => warnings.push(message) }), debits, queries, warnings };
 }
 
 test("disabled wallets preserve personal billing without provider wallet calls", async () => {

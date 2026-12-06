@@ -8,6 +8,7 @@ import {
 import { randomUUID } from "node:crypto";
 import { spaceWalletCustomerId, walletActorReason } from "./customer.js";
 import { SPACE_WALLET_TRANSFER_BENEFIT_PREFIX, SPACE_WALLET_TRANSFER_USAGE_TYPE } from "./transfer-policy.js";
+import { isPurchasedOrderGrant } from "./policy.js";
 
 const MAX_PIECES = 16;
 const LOCK_TTL_MS = 5 * 60_000;
@@ -52,7 +53,7 @@ export function transferableUsd(credit: BillingCreditStatus, transferredUsd: num
   let purchased = 0;
   for (const group of credit.groups) {
     for (const grant of group.grants) {
-      if (grant.grantKind !== "purchased" || grant.sourceType !== "order") continue;
+      if (!isPurchasedOrderGrant(grant)) continue;
       purchased += grant.originalAmountUsd ?? grant.remainingAmountUsd;
       if (grant.status === "active" && grant.availableNow !== false) remaining += grant.remainingAmountUsd;
     }

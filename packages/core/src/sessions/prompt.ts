@@ -6,6 +6,7 @@ import { isRequestSourceClientId, normalizeRequestSource, type RequestSource } f
 import { harnessAccessError, harnessLabel, harnessSchema, isApprovalMode, isLocalHarness, runtimeServiceTierIdSchema, supportsApprovalMode, type ApprovalMode, type HarnessKind, type RuntimeRegistration, type UsageCredential } from "@cohub/protocol/runtime";
 import { findRuntimeModel, isModelThinkingLevel } from "@cohub/protocol";
 import { normalizeContentBlocks } from "../content/normalize.js";
+import { promptAuthAppId } from "./prompt-auth.js";
 import type { TurnRequest } from "./continuation.js";
 import type { PromptEnv } from "./prompt-env.js";
 
@@ -535,6 +536,7 @@ export const submitSessionPrompt = async (
       provider: modelProvider.provider,
       spaceId: input.spaceId,
       sessionId: input.sessionId,
+      appId: promptAuthAppId(input.context && "auth" in input.context ? input.context.auth : null, input.spaceId),
     })) ?? null;
   if (billingDecision?.status === "blocked") {
     throw new BillingAccessBlockedError(billingDecision);

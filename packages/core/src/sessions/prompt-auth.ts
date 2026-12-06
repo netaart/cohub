@@ -41,3 +41,10 @@ export function createDelegatedPromptAuth(input: {
 export function promptAuthMatchesSpace(auth: PromptAuthContext | null | undefined, spaceId: string) {
   return Boolean(auth && auth.spaceId === spaceId);
 }
+
+export function promptAuthAppId(auth: unknown, spaceId: string): string | null {
+  if (!auth || typeof auth !== "object" || Array.isArray(auth)) return null;
+  const context = auth as { type?: unknown; source?: unknown; appId?: unknown; spaceId?: unknown };
+  const fromApp = context.type === "app_session" || (context.type === "delegated_prompt" && context.source === "app_session");
+  return fromApp && context.spaceId === spaceId && typeof context.appId === "string" && context.appId ? context.appId : null;
+}

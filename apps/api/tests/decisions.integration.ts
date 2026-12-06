@@ -16,6 +16,7 @@ const archived: Array<Record<string, unknown>> = [];
 mock.module("../src/lib/middleware.js", { namedExports: {
   useAuth: () => ({ uuid: "user-1" }),
   requireValidId: (id: string) => id === SPACE_ID,
+  getAppSessionAppId: () => null,
   authzDenied: (c: { json: (body: unknown, status: number) => Response }) => c.json({ message: "forbidden" }, 403),
 } });
 mock.module("../src/permissions.js", { namedExports: { hasPermission: async () => true } });

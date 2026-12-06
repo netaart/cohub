@@ -7,7 +7,7 @@ import {
   type SpaceWalletBillingOperations,
 } from "@cohub/billing";
 import type { GenerationReserveHold } from "@cohub/protocol/generation";
-import { spaceWalletCustomerId, walletCreditsUsable } from "../space-wallet/index.js";
+import { spaceWalletCustomerId, trialCreditBlocked, walletCreditsUsable, type TrialCreditGuard } from "../space-wallet/index.js";
 
 /**
  * Holds are a submission-time defense, not money: the generation is still charged once after success.
@@ -110,11 +110,12 @@ export function createGenerationReserveHolds(input: {
   redis: GenerationReserveRedis;
   billing: BillingOperations;
   walletBilling: SpaceWalletBillingOperations;
+  trialCredit: Pick<TrialCreditGuard, "allows">;
   /** Every hold, block, and release is logged under `[GenerationReserve]` for troubleshooting. */
   info?: Log;
   warn?: Log;
 }) {
-  const { redis, billing, walletBilling, info, warn } = input;
+  const { redis, billing, walletBilling, trialCredit, info, warn } = input;
 
   /** Spendable balance after outstanding overage, which billing settles before any new usage. */
   async function availableBalance(payer: GenerationReservePayer, amountUsd: number, usageType: string): Promise<number> {
@@ -160,6 +161,8 @@ export function createGenerationReserveHolds(input: {
     taskRunId: string;
     userId: string;
     spaceId: string | null;
+    turnId?: string | null;
+    appId?: string | null;
     model: string;
     usageType: string;
     amountUsd: number;
@@ -202,6 +205,10 @@ export function createGenerationReserveHolds(input: {
       balanceUsd = await availableBalance(payer, request.amountUsd, request.usageType);
     } catch (error) {
       throw new GenerationBillingUnavailableError(undefined, { cause: error });
+    }
+    if (billing.status.configured && !(await trialCredit.allows({ ...request, source: "generation_task" }))) {
+      const decision = trialCreditBlocked("generation_task", balanceUsd);
+      return { status: "blocked", error: new BillingAccessBlockedError(decision) };
     }
     const attempt = await tryHold(payer, request.taskRunId, request.amountUsd, balanceUsd);
     if (attempt.held) return held(payer, request.amountUsd, balanceUsd, attempt.otherHeldUsd);

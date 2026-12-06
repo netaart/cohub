@@ -24,6 +24,7 @@ mock.module("../src/referrals.js", {
   },
 });
 
+mock.module("../src/space-wallet-billing.js", { namedExports: { trialCredit: { forget: async () => undefined } } });
 const { default: router } = await import("../src/routes/billing-webhooks.route.js");
 const deliver = () => router.request("/", { method: "POST", body: "{}" });
 const reject = (error: Error) => () => Promise.reject(error);

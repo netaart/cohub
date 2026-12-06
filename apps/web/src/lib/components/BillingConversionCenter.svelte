@@ -30,11 +30,15 @@ const focus = $derived(flow.focus(intent));
 const balance = $derived(
 	typeof warning?.netUsd === "number" ? warning.netUsd : null,
 );
+const trialOnly = $derived(intent?.reason === "trial_credit_owner_only");
 const headline = $derived(
-	intent?.title ?? m.billing_conv_add_credits({}, { locale }),
+	trialOnly
+		? m.billing_conv_trial_title({}, { locale })
+		: (intent?.title ?? m.billing_conv_add_credits({}, { locale })),
 );
 const lede = $derived.by(() => {
 	if (!intent) return "";
+	if (trialOnly) return m.billing_conv_trial_lede({}, { locale });
 	if (intent.reason === "feature_not_entitled") return intent.message;
 	return focus === "packs"
 		? m.purchase_lede_packs({}, { locale })

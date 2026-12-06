@@ -2503,6 +2503,8 @@
 	"audio_playback_speed": "Playback speed",
 	"billing_conv_current_balance": "Current balance",
 	"billing_conv_add_credits": "Add credits to continue",
+	"billing_conv_trial_title": "Free credit works in your own Spaces",
+	"billing_conv_trial_lede": "Add credits to keep working here, or ask the owner to fund this Space's wallet.",
 	"billing_payment_unavailable_plain": "Payment is not available",
 	"space_new_title": "New Space",
 	"space_new_creating": "Creating…",

@@ -11,7 +11,9 @@ export class BillingAccessBlockedError extends Error {
       message ??
         (decision.conversion.reason === "minimum_balance_not_met"
           ? "Insufficient balance for video generation."
-          : "Add credits to continue."),
+          : decision.conversion.reason === "trial_credit_owner_only"
+            ? decision.conversion.message
+            : "Add credits to continue."),
     );
     this.name = "BillingAccessBlockedError";
   }

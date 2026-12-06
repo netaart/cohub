@@ -1,5 +1,5 @@
 import { billingOperations, spaceWalletBillingOperations } from "@cohub/billing";
-import { createSpaceWalletBilling, createSpaceWalletTransfers, spaceWalletCustomerId, walletCreditsUsable } from "@cohub/core/space-wallet";
+import { createSpaceWalletBilling, createSpaceWalletTransfers, createTrialCreditGuard, spaceWalletCustomerId, walletCreditsUsable } from "@cohub/core/space-wallet";
 import { isFreeLlmUsage } from "@cohub/core/usage-pricing";
 import { COHUB_SYSTEM_QUEUE, createBullmqQueue, defaultJobRetention } from "@cohub/infra/bullmq";
 import { createLogger } from "@cohub/infra/logging";
@@ -7,6 +7,7 @@ import { injectTrace } from "@cohub/infra/tracing/propagator";
 import { SPACE_WALLET_TRANSFER_RECOVER_ATTEMPTS, SPACE_WALLET_TRANSFER_RECOVER_JOB, SPACE_WALLET_UPDATED_EVENT, type SpaceWalletTransferRecoverJobData } from "@cohub/protocol";
 import { randomUUID } from "node:crypto";
 import { config } from "./config.js";
+import { db } from "./db/index.js";
 import { redisCommandClient } from "./redis.js";
 import { dispatchSpaceDomainEvent } from "./space-events.js";
 import { usagePricing } from "./usage-pricing.js";
@@ -14,9 +15,18 @@ import { usagePricing } from "./usage-pricing.js";
 const logger = createLogger({ serviceName: "cohub-api" });
 const warn = (message: string, context: Record<string, unknown>) => logger.warn(message, context);
 
+export const trialCredit = createTrialCreditGuard({
+  db,
+  billing: billingOperations,
+  cache: redisCommandClient,
+  info: (message, context) => logger.info(message, context),
+  warn,
+});
+
 export const spaceWalletBilling = createSpaceWalletBilling({
   billing: billingOperations,
   walletBilling: spaceWalletBillingOperations,
+  trialCredit,
   warn,
   isFreeUsage: isFreeLlmUsage(usagePricing),
 });

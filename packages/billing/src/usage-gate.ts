@@ -33,6 +33,7 @@ export type BillingUsageGateInput = {
   spaceId?: string | null;
   sessionId?: string | null;
   turnId?: string | null;
+  appId?: string | null;
 };
 
 export type BillingBalanceState = "positive" | "zero" | "negative";
@@ -64,6 +65,13 @@ export type BillingAccessDecision =
       balanceState: "zero" | "negative";
       netUsd: number;
       hardNegativeLimitUsd: number;
+      conversion: BillingConversionIntent;
+    }
+  | {
+      status: "blocked";
+      code: "billing_credit_limit_exceeded";
+      balanceState: BillingBalanceState;
+      netUsd: number;
       conversion: BillingConversionIntent;
     };
 

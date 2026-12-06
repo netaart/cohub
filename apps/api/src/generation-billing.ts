@@ -30,7 +30,7 @@ import { eq } from "drizzle-orm";
 import { config } from "./config.js";
 import { db } from "./db/index.js";
 import { redisBestEffortCommandClient } from "./redis.js";
-import { spaceWalletBilling } from "./space-wallet-billing.js";
+import { spaceWalletBilling, trialCredit } from "./space-wallet-billing.js";
 import { usagePricing } from "./usage-pricing.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
@@ -49,6 +49,7 @@ export const generationReserveHolds = createGenerationReserveHolds({
   redis: redisBestEffortCommandClient,
   billing: billingOperations,
   walletBilling: spaceWalletBillingOperations,
+  trialCredit,
   info: (message, context) => logger.info(message, context),
   warn: (message, context) => logger.warn(message, context),
 });
@@ -65,6 +66,7 @@ type AdmissionInput = {
   spaceId: string;
   sessionId?: string | null;
   turnId?: string | null;
+  appId?: string | null;
   model: string;
   /** The declaration's adapter type, matched by `providers` conditions. */
   provider: string | null;
@@ -133,6 +135,8 @@ async function admitBalance(input: AdmissionInput, pricing: GenerationPricingSna
         taskRunId: input.taskRunId,
         userId: input.userId,
         spaceId: input.spaceId,
+        turnId: input.turnId ?? null,
+        appId: input.appId ?? null,
         model: input.model,
         usageType: input.usageType,
         amountUsd,
@@ -163,6 +167,7 @@ async function admitBalance(input: AdmissionInput, pricing: GenerationPricingSna
       spaceId: input.spaceId,
       sessionId: input.sessionId ?? null,
       turnId: input.turnId ?? null,
+      appId: input.appId ?? null,
     });
   } catch (error) {
     if (isBillingUsageGateUnavailableError(error)) throw new GenerationBillingUnavailableError(error.message, { cause: error });

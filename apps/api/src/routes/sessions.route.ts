@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { SessionRunningError } from "@cohub/core/labels";
 import { hasPermission } from "../permissions.js";
-import { getOptionalAuth, useAuth, requireValidId, authzDenied } from "../lib/middleware.js";
+import { getAppSessionAppId, getOptionalAuth, useAuth, requireValidId, authzDenied } from "../lib/middleware.js";
 import {
   attachActiveTurns,
   getSpaceById,
@@ -141,6 +141,7 @@ router.post("/:id/turns/:turnId/speech", async (c) => {
       sessionId: session.id,
       turn,
       requestSource: getRequestSource(c),
+      appId: getAppSessionAppId(c, session.spaceId),
     });
     return c.json({ speech } satisfies SpeakTurnResponse);
   } catch (error) {

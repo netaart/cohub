@@ -94,6 +94,7 @@ function parseGenerationTaskData(data: unknown): GenerationTaskData & { pricing:
     meta: data.meta,
     pricing: parsePricing(data),
     reserveHold: parseGenerationReserveHold(data.reserveHold),
+    appId: typeof data.appId === "string" && data.appId ? data.appId : null,
   };
 }
 
@@ -334,6 +335,7 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
           spaceId,
           sessionId: sessionId ?? null,
           turnId: turnId ?? null,
+          appId: data.appId ?? null,
         });
     if (billingDecision.status === "blocked") throw new BillingAccessBlockedError(billingDecision);
 

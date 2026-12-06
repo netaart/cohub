@@ -5,6 +5,7 @@ export type BillingConversionReason =
   | "negative_balance_limit_exceeded"
   | "balance_not_positive"
   | "minimum_balance_not_met"
+  | "trial_credit_owner_only"
   | "feature_not_entitled";
 
 export type BillingConversionAudience = "free" | "paid" | "unknown";

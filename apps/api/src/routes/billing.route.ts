@@ -12,6 +12,7 @@ import {
 import { config } from "../config.js";
 import { jsonError } from "../lib/json-error.js";
 import { getOptionalAuth, useAuth } from "../lib/middleware.js";
+import { trialCredit } from "../space-wallet-billing.js";
 import { usagePricing } from "../usage-pricing.js";
 
 const router = new Hono();
@@ -444,6 +445,7 @@ router.post("/redemptions", async (c) => {
       userId: user.uuid,
       code,
     });
+    await trialCredit.forget(user.uuid);
     return c.json({ redemption });
   } catch (error) {
     if (isBillingApiError(error)) return billingApiErrorResponse(c, error);

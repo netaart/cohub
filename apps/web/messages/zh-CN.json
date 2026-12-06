@@ -2503,6 +2503,8 @@
 	"audio_playback_speed": "播放速度",
 	"billing_conv_current_balance": "当前余额",
 	"billing_conv_add_credits": "继续需要加购积分",
+	"billing_conv_trial_title": "免费额度仅限在自己的 Space 使用",
+	"billing_conv_trial_lede": "充值后即可继续在这里工作，或请 Space 所有者为 Space 钱包充值。",
 	"billing_payment_unavailable_plain": "暂不支持付款",
 	"space_new_title": "新建 Space",
 	"space_new_creating": "创建中…",

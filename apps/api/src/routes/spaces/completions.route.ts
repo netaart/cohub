@@ -17,7 +17,7 @@ import type {
 } from "@cohub/protocol";
 import { normalizeContentBlocksSafe } from "@cohub/core/content/normalize";
 import { createLogger } from "@cohub/infra/logging";
-import { authzDenied, requireValidId, useAuth } from "../../lib/middleware.js";
+import { authzDenied, getAppSessionAppId, requireValidId, useAuth } from "../../lib/middleware.js";
 import {
   formatZodIssues,
   RequestError,
@@ -388,6 +388,7 @@ router.post("/", async (c) => {
     model: gated.id,
     provider: gated.provider,
     spaceId,
+    appId: getAppSessionAppId(c, spaceId),
   });
   if (decision?.status === "blocked") {
     const blocked = new BillingAccessBlockedError(decision);

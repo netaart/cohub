@@ -12,7 +12,7 @@ import { db } from "../../db/index.js";
 import { spaceSessions, sessionTurns } from "@cohub/db";
 import { eq, and, inArray, desc, sql } from "drizzle-orm";
 import { hostPromptImages } from "../../session-images.js";
-import { useAuth, getAppSessionPrincipal, requireValidId, authzDenied } from "../../lib/middleware.js";
+import { useAuth, getAppSessionAppId, getAppSessionPrincipal, requireValidId, authzDenied } from "../../lib/middleware.js";
 import { createGenerationSessionExecution, GenerationSessionExecutionError } from "../../generation-session-execution.js";
 import {
   createInitialSpaceSession,
@@ -454,6 +454,7 @@ router.post("/:id/prompt", async (c) => {
         meta: generation.meta,
         source: resolveSessionSourceFromRequest(c, body.source),
         requestSource: getRequestSource(c),
+        appId: getAppSessionAppId(c, spaceId),
       });
       const [session, turn] = await Promise.all([
         getSpaceSessionById(execution.sessionId),

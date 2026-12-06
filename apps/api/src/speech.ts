@@ -139,6 +139,7 @@ export async function speakTurn(input: {
   sessionId: string;
   turn: SessionTurnRecord;
   requestSource: RequestSource | null;
+  appId?: string | null;
 }): Promise<TurnSpeech> {
   const { turn } = input;
   const texts = turn.status === "completed" && (turn.executionKind ?? "agent") === "agent"
@@ -183,6 +184,7 @@ export async function speakTurn(input: {
             sessionId: input.sessionId,
             taskRunId: segment.taskId,
             requestSource: input.requestSource,
+            appId: input.appId ?? null,
             speech: target,
             ...speechRequest(config, texts[index] as string),
           });

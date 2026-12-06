@@ -7,6 +7,7 @@ import {
   type BillingWebhookEvent,
 } from "@cohub/billing";
 import { qualifyReferralPayment } from "../referrals.js";
+import { trialCredit } from "../space-wallet-billing.js";
 
 const router = new Hono();
 
@@ -36,7 +37,10 @@ router.post(
       }
       throw error;
     }
-    if (event.payment) await qualifyReferralPayment(event.payment);
+    if (event.payment) {
+      await qualifyReferralPayment(event.payment);
+      await trialCredit.forget(event.payment.userId);
+    }
     return c.body(null, 204);
   },
 );

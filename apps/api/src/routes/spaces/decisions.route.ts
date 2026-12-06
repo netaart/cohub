@@ -12,7 +12,7 @@ import {
 import type { CreateSpaceDecisionInput, SpaceDecisionResult } from "@cohub/protocol";
 import { createLogger } from "@cohub/infra/logging";
 import { selectDecisionModel } from "@cohub/infra/config-runtime/decisions";
-import { authzDenied, requireValidId, useAuth } from "../../lib/middleware.js";
+import { authzDenied, getAppSessionAppId, requireValidId, useAuth } from "../../lib/middleware.js";
 import {
   formatZodIssues,
   RequestError,
@@ -199,6 +199,7 @@ router.post("/", decisionRequestBodyLimit, async (c) => {
     model: model.id,
     provider: model.provider,
     spaceId,
+    appId: getAppSessionAppId(c, spaceId),
   });
   if (gate?.status === "blocked") {
     return c.json(serializeBillingBlocked(new BillingAccessBlockedError(gate)), 402);

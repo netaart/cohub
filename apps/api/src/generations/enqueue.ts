@@ -54,7 +54,7 @@ export async function enqueueGeneration(input: GenerationRequestInput & {
   sessionId?: string | null;
   turnId?: string | null;
   taskRunId?: string;
-} & Pick<GenerationTaskData, "requestSource" | "speech">): Promise<{
+} & Pick<GenerationTaskData, "requestSource" | "speech" | "appId">): Promise<{
   taskRunId: string;
   billing: BillingAccessDecision;
   hold: GenerationReserveHold | null;
@@ -73,6 +73,7 @@ export async function enqueueGeneration(input: GenerationRequestInput & {
       spaceId: input.spaceId,
       sessionId: input.sessionId ?? null,
       turnId: input.turnId ?? null,
+      appId: input.appId ?? null,
       model: input.model,
       provider: declaration.adapter?.type ?? null,
       usageType,
@@ -93,6 +94,7 @@ export async function enqueueGeneration(input: GenerationRequestInput & {
     requestSource: input.requestSource ?? null,
     pricing,
     ...(hold ? { reserveHold: hold } : {}),
+    ...(input.appId ? { appId: input.appId } : {}),
     ...(input.speech ? { speech: input.speech } : {}),
   };
   try {
