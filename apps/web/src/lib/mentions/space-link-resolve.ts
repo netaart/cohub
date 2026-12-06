@@ -1,6 +1,5 @@
 import type { SessionRecord, SpaceRecord } from "@neta-art/cohub";
 import { sdk } from "#lib/sdk.ts";
-import { getCachedSessionListSnapshot } from "#lib/stores/session-list-cache.ts";
 import { sessionStore } from "#lib/stores/session-store.ts";
 import type { ParsedCohubSpaceLink } from "./space.ts";
 
@@ -44,17 +43,46 @@ function linkKey(link: Pick<ParsedCohubSpaceLink, "spaceId" | "sessionId">) {
 		: link.spaceId;
 }
 
-function hasSessionView(space: SpaceRecord) {
-	return Boolean(space.access?.permissions?.includes("session.view"));
+function abortable(signal?: AbortSignal) {
+	return (input: RequestInfo | URL, init?: RequestInit) =>
+		fetch(input, { ...init, signal });
 }
 
-async function getCachedSession(spaceId: string, sessionId: string) {
-	const known = sessionStore.get(sessionId);
-	if (known) return known;
-	const snapshot = await getCachedSessionListSnapshot(spaceId).catch(
-		() => null,
+async function fetchSessionMention(sessionId: string, signal?: AbortSignal) {
+	const { space, session } = await sdk.user.getSession(
+		sessionId,
+		abortable(signal),
 	);
-	return snapshot?.sessions.find((session) => session.id === sessionId) ?? null;
+	sessionStore.merge(session);
+	return {
+		key: linkKey({ spaceId: space.id, sessionId }),
+		label: buildSessionMentionLabel({ space, session }),
+	};
+}
+
+export function knownSessionSpaceId(sessionId: string) {
+	return sessionStore.get(sessionId)?.spaceId;
+}
+
+export async function confirmCohubSessionLinks(
+	sessionIds: string[],
+	options?: { signal?: AbortSignal },
+): Promise<Map<string, string>> {
+	const labels = new Map<string, string>();
+	await Promise.all(
+		sessionIds.slice(0, LINK_RESOLVE_LIMIT).map(async (sessionId) => {
+			try {
+				const { key, label } = await fetchSessionMention(
+					sessionId,
+					options?.signal,
+				);
+				labels.set(key, label);
+			} catch {
+				// Inaccessible or deleted Sessions stay plain text.
+			}
+		}),
+	);
+	return labels;
 }
 
 export async function resolveCohubLinkMentionLabels(
@@ -67,47 +95,24 @@ export async function resolveCohubLinkMentionLabels(
 		.filter((link) => link.spaceId)
 		.slice(0, options?.limit ?? LINK_RESOLVE_LIMIT);
 	const resolved = new Map<string, string>();
-	const spaces = new Map<string, SpaceRecord>();
 
 	await Promise.all(
 		unique.map(async (link) => {
 			try {
-				let space = spaces.get(link.spaceId);
-				if (!space) {
-					space = await sdk
-						.space(link.spaceId)
-						.get((input, init) =>
-							fetch(input, { ...init, signal: options?.signal }),
-						);
-					spaces.set(link.spaceId, space);
-				}
-
-				if (!link.sessionId) {
-					const name = space.name ?? space.title;
-					if (name) resolved.set(linkKey(link), name);
+				if (link.sessionId) {
+					const { key, label } = await fetchSessionMention(
+						link.sessionId,
+						options?.signal,
+					);
+					if (key === linkKey(link)) resolved.set(key, label);
 					return;
 				}
-
-				if (!hasSessionView(space)) return;
-				const cached = await getCachedSession(link.spaceId, link.sessionId);
-				const session =
-					cached ??
-					sessionStore.merge(
-						(
-							await sdk
-								.space(link.spaceId)
-								.session(link.sessionId)
-								.get((input, init) =>
-									fetch(input, { ...init, signal: options?.signal }),
-								)
-						).session,
-					);
-				resolved.set(
-					linkKey(link),
-					buildSessionMentionLabel({ space, session }),
-				);
-			} catch (error) {
-				if ((error as { name?: string })?.name === "AbortError") return;
+				const space = await sdk
+					.space(link.spaceId)
+					.get(abortable(options?.signal));
+				const name = space.name ?? space.title;
+				if (name) resolved.set(linkKey(link), name);
+			} catch {
 				// Keep unresolved links as plain text. This intentionally covers missing
 				// permissions, deleted sessions, and transient network errors.
 			}

@@ -12,6 +12,11 @@ import {
 	type SpaceAddress,
 	spaceIdAt,
 } from "#lib/stores/space-address.ts";
+import {
+	applyLinkReplacements,
+	type LinkMatch,
+	type LinkReplacement,
+} from "./link-replace.ts";
 import { COHUB_WEB_ORIGIN_SOURCE } from "./platform-origin.ts";
 
 export type SpaceMention = {
@@ -65,6 +70,10 @@ export type ParsedCohubSpaceLink = {
 	sessionId?: string;
 };
 
+export type SessionSpaceLookup = (
+	sessionId: string,
+) => string | null | undefined;
+
 const SPACE_URI_PREFIX = "cohub://spaces/";
 const SPACE_MENTION_PATTERN =
 	/@\[([^\]\n]+)\]\(cohub:\/\/spaces\/([^/\s)]+)(?:\/sessions\/([^/\s)]+))?\)/g;
@@ -72,20 +81,27 @@ const VALID_SPACE_MENTION_PREFIX_PATTERN = /[\s([{<:,;!?，。！？、；：]/;
 const ID_PATTERN =
 	"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
 const RESOURCE_PATH_END_PATTERN = "(?![a-zA-Z0-9_%/-]|\\.[a-zA-Z0-9])";
+const LINK_SUFFIX_PATTERN = `(?:[?#][^\\s)\\]]*)?${RESOURCE_PATH_END_PATTERN}`;
 const COHUB_SPACE_LINK_PATTERN = new RegExp(
-	`${COHUB_WEB_ORIGIN_SOURCE}\\/spaces\\/(${ID_PATTERN})(?:\\/sessions\\/(${ID_PATTERN}))?(?:[?#][^\\s)\\]]*)?${RESOURCE_PATH_END_PATTERN}|(^|[\\s([{<:,;!?，。！？、；：])\\/spaces\\/(${ID_PATTERN})(?:\\/sessions\\/(${ID_PATTERN}))?(?:[?#][^\\s)\\]]*)?${RESOURCE_PATH_END_PATTERN}`,
+	`${COHUB_WEB_ORIGIN_SOURCE}\\/spaces\\/(${ID_PATTERN})(?:\\/sessions\\/(${ID_PATTERN}))?${LINK_SUFFIX_PATTERN}|(^|[\\s([{<:,;!?，。！？、；：])\\/spaces\\/(${ID_PATTERN})(?:\\/sessions\\/(${ID_PATTERN}))?${LINK_SUFFIX_PATTERN}`,
+	"g",
+);
+
+const COHUB_SESSION_LINK_PATTERN = new RegExp(
+	`${COHUB_WEB_ORIGIN_SOURCE}\\/sessions\\/(${ID_PATTERN})${LINK_SUFFIX_PATTERN}`,
 	"g",
 );
 
 /** `https://cohub.live/:username/:slug[/sessions/:id]`; the path is validated separately. */
 const FRIENDLY_SPACE_LINK_PATTERN = new RegExp(
-	`${COHUB_WEB_ORIGIN_SOURCE}(\\/[^/\\s?#)\\]]+\\/[^/\\s?#)\\]]+)(?:\\/sessions\\/(${ID_PATTERN}))?(?:[?#][^\\s)\\]]*)?${RESOURCE_PATH_END_PATTERN}`,
+	`${COHUB_WEB_ORIGIN_SOURCE}(\\/[^/\\s?#)\\]]+\\/[^/\\s?#)\\]]+)(?:\\/sessions\\/(${ID_PATTERN}))?${LINK_SUFFIX_PATTERN}`,
 	"g",
 );
 
 /** Friendly Space links in `value`, with the Space id when the address is confirmed. */
 function friendlySpaceLinks(value: string) {
 	const links: Array<{
+		index: number;
 		raw: string;
 		address: SpaceAddress;
 		spaceId: string | null;
@@ -96,6 +112,7 @@ function friendlySpaceLinks(value: string) {
 		if (!address) continue;
 		const hit = spaceIdAt(address);
 		links.push({
+			index: match.index ?? 0,
 			raw: match[0],
 			address,
 			spaceId: hit?.confirmed ? hit.spaceId : null,
@@ -103,6 +120,39 @@ function friendlySpaceLinks(value: string) {
 		});
 	}
 	return links;
+}
+
+function sessionLinks(value: string, sessionSpaceId?: SessionSpaceLookup) {
+	const links: Array<{
+		index: number;
+		raw: string;
+		sessionId: string;
+		spaceId: string | null;
+	}> = [];
+	for (const match of value.matchAll(COHUB_SESSION_LINK_PATTERN)) {
+		const sessionId = match[1];
+		if (!sessionId) continue;
+		links.push({
+			index: match.index ?? 0,
+			raw: match[0],
+			sessionId,
+			spaceId: sessionSpaceId?.(sessionId) || null,
+		});
+	}
+	return links;
+}
+
+export function unresolvedCohubSessionIds(
+	value: string,
+	sessionSpaceId?: SessionSpaceLookup,
+): string[] {
+	return [
+		...new Set(
+			sessionLinks(value, sessionSpaceId)
+				.filter((link) => !link.spaceId)
+				.map((link) => link.sessionId),
+		),
+	];
 }
 
 /** Addresses of pasted friendly Space links that still need a server lookup. */
@@ -247,84 +297,68 @@ export function getCohubSpaceLinkKey(link: {
 		: link.spaceId;
 }
 
-export function parseCohubSpaceUrls(
-	value: string,
-	maxMatches = 20,
-): ParsedCohubSpaceLink[] {
-	const matches: ParsedCohubSpaceLink[] = [];
+function spaceLinkMatches(value: string, sessionSpaceId?: SessionSpaceLookup) {
+	const matches: LinkMatch<ParsedCohubSpaceLink>[] = [];
+	const add = (
+		index: number,
+		raw: string,
+		spaceId: string | null | undefined,
+		sessionId: string | undefined,
+	) => {
+		if (spaceId) matches.push({ index, link: { raw, spaceId, sessionId } });
+	};
 	for (const link of friendlySpaceLinks(value)) {
-		if (!link.spaceId || matches.length >= maxMatches) continue;
-		matches.push({
-			raw: link.raw,
-			spaceId: link.spaceId,
-			sessionId: link.sessionId,
-		});
+		add(link.index, link.raw, link.spaceId, link.sessionId);
 	}
 	for (const match of value.matchAll(COHUB_SPACE_LINK_PATTERN)) {
-		const raw = match[0] ?? "";
-		const absoluteSpaceId = match[1]?.trim();
-		const absoluteSessionId = match[2]?.trim();
-		const relativePrefix = match[3] ?? "";
-		const relativeSpaceId = match[4]?.trim();
-		const relativeSessionId = match[5]?.trim();
-		const spaceId = absoluteSpaceId ?? relativeSpaceId;
-		const sessionId = absoluteSessionId ?? relativeSessionId;
-		if (!raw || !spaceId) continue;
-		matches.push({
-			raw: raw.slice(relativePrefix.length),
-			spaceId,
-			sessionId: sessionId || undefined,
-		});
-		if (matches.length >= maxMatches) break;
+		const prefix = match[3] ?? "";
+		add(
+			(match.index ?? 0) + prefix.length,
+			match[0].slice(prefix.length),
+			match[1] ?? match[4],
+			(match[2] ?? match[5]) || undefined,
+		);
 	}
-	return matches;
+	for (const link of sessionLinks(value, sessionSpaceId)) {
+		add(link.index, link.raw, link.spaceId, link.sessionId);
+	}
+	return matches.sort((a, b) => a.index - b.index);
+}
+
+export function parseCohubSpaceUrls(
+	value: string,
+	options: { sessionSpaceId?: SessionSpaceLookup; maxMatches?: number } = {},
+): ParsedCohubSpaceLink[] {
+	const unique = new Map<string, ParsedCohubSpaceLink>();
+	for (const { link } of spaceLinkMatches(value, options.sessionSpaceId)) {
+		const key = getCohubSpaceLinkKey(link);
+		if (!unique.has(key)) unique.set(key, link);
+	}
+	return [...unique.values()].slice(0, options.maxMatches ?? 20);
+}
+
+export function cohubSpaceLinkReplacements(
+	value: string,
+	resolveLabel: (link: ParsedCohubSpaceLink) => string | null | undefined,
+	sessionSpaceId?: SessionSpaceLookup,
+): LinkReplacement[] {
+	return spaceLinkMatches(value, sessionSpaceId).map(({ index, link }) => {
+		const label = resolveLabel(link);
+		return {
+			index,
+			raw: link.raw,
+			markup: label && buildSpaceMentionMarkdown({ ...link, label }),
+		};
+	});
 }
 
 export function replaceCohubSpaceUrls(
 	value: string,
 	resolveLabel: (link: ParsedCohubSpaceLink) => string | null | undefined,
+	sessionSpaceId?: SessionSpaceLookup,
 ) {
-	const friendly = new Map(
-		friendlySpaceLinks(value).map((link) => [link.raw, link]),
+	return applyLinkReplacements(
+		value,
+		cohubSpaceLinkReplacements(value, resolveLabel, sessionSpaceId),
 	);
-	return value
-		.replace(FRIENDLY_SPACE_LINK_PATTERN, (match) => {
-			const link = friendly.get(match);
-			if (!link?.spaceId) return match;
-			const parsed = {
-				raw: match,
-				spaceId: link.spaceId,
-				sessionId: link.sessionId,
-			};
-			const label = resolveLabel(parsed);
-			return label ? buildSpaceMentionMarkdown({ ...parsed, label }) : match;
-		})
-		.replace(
-			COHUB_SPACE_LINK_PATTERN,
-			(
-				match,
-				absoluteSpaceId: string,
-				absoluteSessionId: string,
-				relativePrefix: string,
-				relativeSpaceId: string,
-				relativeSessionId: string,
-			) => {
-				const spaceId = absoluteSpaceId?.trim() || relativeSpaceId?.trim();
-				const sessionId =
-					absoluteSessionId?.trim() || relativeSessionId?.trim();
-				if (!spaceId) return match;
-				const link: ParsedCohubSpaceLink = {
-					raw: match.slice((relativePrefix ?? "").length),
-					spaceId,
-					sessionId: sessionId || undefined,
-				};
-				const label = resolveLabel(link);
-				if (!label) return match;
-				return `${relativePrefix ?? ""}${buildSpaceMentionMarkdown({
-					spaceId,
-					sessionId: sessionId || undefined,
-					label,
-				})}`;
-			},
-		);
 }

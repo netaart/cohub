@@ -1,5 +1,10 @@
 import { parseSpaceSlug, parseUsername } from "@cohub/protocol";
 import { buildPublicAppRoute } from "#lib/space-routes.ts";
+import {
+	applyLinkReplacements,
+	type LinkMatch,
+	type LinkReplacement,
+} from "./link-replace.ts";
 import { COHUB_WEB_ORIGIN_SOURCE } from "./platform-origin.ts";
 
 export type AppMention = {
@@ -110,61 +115,54 @@ export function getCohubAppLinkKey(
 	return `${link.username}/${link.spaceSlug}/${link.appSlug}`;
 }
 
-export function parseCohubAppUrls(value: string, maxMatches = 20) {
-	const matches: ParsedCohubAppLink[] = [];
+function appLinkMatches(value: string) {
+	const matches: LinkMatch<ParsedCohubAppLink>[] = [];
 	for (const match of value.matchAll(COHUB_APP_LINK_PATTERN)) {
-		const raw = match[0] ?? "";
-		const relativePrefix = match[5] ?? "";
+		const prefix = match[5] ?? "";
 		const identity = parseAppIdentity(
 			match[1] ?? match[6] ?? "",
 			match[2] ?? match[7] ?? "",
 			match[3] ?? match[8] ?? "",
 		);
-		const launchSuffix = match[4] ?? match[9] ?? "";
-		if (!raw || !identity) continue;
+		if (!identity) continue;
 		matches.push({
-			raw: raw.slice(relativePrefix.length),
-			...identity,
-			launchSuffix,
+			index: (match.index ?? 0) + prefix.length,
+			link: {
+				raw: match[0].slice(prefix.length),
+				...identity,
+				launchSuffix: match[4] ?? match[9] ?? "",
+			},
 		});
-		if (matches.length >= maxMatches) break;
 	}
 	return matches;
+}
+
+export function parseCohubAppUrls(value: string, maxMatches = 20) {
+	return appLinkMatches(value)
+		.slice(0, maxMatches)
+		.map(({ link }) => link);
+}
+
+export function cohubAppLinkReplacements(
+	value: string,
+	resolveLabel: (link: ParsedCohubAppLink) => string | null | undefined,
+): LinkReplacement[] {
+	return appLinkMatches(value).map(({ index, link }) => {
+		const label = resolveLabel(link);
+		return {
+			index,
+			raw: link.raw,
+			markup: label && buildAppMentionMarkdown({ ...link, label }),
+		};
+	});
 }
 
 export function replaceCohubAppUrls(
 	value: string,
 	resolveLabel: (link: ParsedCohubAppLink) => string | null | undefined,
 ) {
-	return value.replace(
-		COHUB_APP_LINK_PATTERN,
-		(
-			match,
-			absoluteUsername: string,
-			absoluteSpaceSlug: string,
-			absoluteAppSlug: string,
-			absoluteSuffix: string,
-			relativePrefix: string,
-			relativeUsername: string,
-			relativeSpaceSlug: string,
-			relativeAppSlug: string,
-			relativeSuffix: string,
-		) => {
-			const identity = parseAppIdentity(
-				absoluteUsername || relativeUsername,
-				absoluteSpaceSlug || relativeSpaceSlug,
-				absoluteAppSlug || relativeAppSlug,
-			);
-			const launchSuffix = absoluteSuffix || relativeSuffix || "";
-			if (!identity) return match;
-			const link = {
-				raw: match.slice((relativePrefix ?? "").length),
-				...identity,
-				launchSuffix,
-			};
-			const label = resolveLabel(link);
-			if (!label) return match;
-			return `${relativePrefix ?? ""}${buildAppMentionMarkdown({ ...link, label })}`;
-		},
+	return applyLinkReplacements(
+		value,
+		cohubAppLinkReplacements(value, resolveLabel),
 	);
 }

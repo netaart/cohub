@@ -2,16 +2,18 @@ import { USER_MENTION_URI_PREFIX } from "@cohub/protocol";
 import {
 	buildAppMentionHref,
 	buildAppMentionUri,
+	cohubAppLinkReplacements,
 	type ParsedCohubAppLink,
 	parseAppMentionUri,
-	replaceCohubAppUrls,
 } from "./app.ts";
+import { applyLinkReplacements } from "./link-replace.ts";
 import {
 	buildSpaceMentionHref,
 	buildSpaceMentionUri,
+	cohubSpaceLinkReplacements,
 	type ParsedCohubSpaceLink,
 	parseSpaceMentionUri,
-	replaceCohubSpaceUrls,
+	type SessionSpaceLookup,
 } from "./space.ts";
 
 export type ResourceMentionTextToken =
@@ -118,10 +120,11 @@ export function replaceCohubResourceUrls(
 	resolve: {
 		space: (link: ParsedCohubSpaceLink) => string | null | undefined;
 		app: (link: ParsedCohubAppLink) => string | null | undefined;
+		sessionSpaceId?: SessionSpaceLookup;
 	},
 ) {
-	return replaceCohubAppUrls(
-		replaceCohubSpaceUrls(text, resolve.space),
-		resolve.app,
-	);
+	return applyLinkReplacements(text, [
+		...cohubSpaceLinkReplacements(text, resolve.space, resolve.sessionSpaceId),
+		...cohubAppLinkReplacements(text, resolve.app),
+	]);
 }

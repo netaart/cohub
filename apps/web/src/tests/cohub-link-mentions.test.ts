@@ -5,12 +5,14 @@ import {
 	parseCohubAppUrls,
 	replaceCohubAppUrls,
 } from "#lib/mentions/app.ts";
+import { replaceCohubResourceUrls } from "#lib/mentions/resource.ts";
 import {
 	buildSpaceMentionMarkdown,
 	getCohubSpaceLinkKey,
 	parseCohubSpaceUrls,
 	replaceCohubSpaceUrls,
 	tokenizeSpaceMentionText,
+	unresolvedCohubSessionIds,
 	unresolvedCohubSpaceAddresses,
 } from "#lib/mentions/space.ts";
 import {
@@ -201,4 +203,26 @@ test("friendly Space links become mentions once their address is confirmed", () 
 		[],
 	);
 	clearSpaceAddresses();
+});
+
+test("Sessions-page links become mentions in one pass with other links", () => {
+	const url = `https://cohub.live/sessions/${SESSION_ID}?turn=3`;
+	const appUrl = "https://cohub.live/alice/studio/w/pulsewall";
+	const trap = `Trap ${appUrl}`;
+	assert.deepEqual(unresolvedCohubSessionIds(url), [SESSION_ID]);
+	assert.equal(
+		replaceCohubResourceUrls(`${url} ${appUrl}`, {
+			space: () => trap,
+			app: () => "Pulse Wall",
+			sessionSpaceId: () => SPACE_ID,
+		}),
+		`${buildSpaceMentionMarkdown({ spaceId: SPACE_ID, sessionId: SESSION_ID, label: trap })} ${buildAppMentionMarkdown(
+			{
+				username: "alice",
+				spaceSlug: "studio",
+				appSlug: "pulsewall",
+				label: "Pulse Wall",
+			},
+		)}`,
+	);
 });

@@ -82,10 +82,13 @@ import type { SpaceMentionSuggestion } from "#lib/mentions/space.ts";
 import {
 	buildSpaceMentionMarkdown,
 	parseCohubSpaceUrls,
+	unresolvedCohubSessionIds,
 	unresolvedCohubSpaceAddresses,
 } from "#lib/mentions/space.ts";
 import {
+	confirmCohubSessionLinks,
 	getCohubLinkMentionKey,
+	knownSessionSpaceId,
 	resolveCohubLinkMentionLabels,
 } from "#lib/mentions/space-link-resolve.ts";
 import {
@@ -1122,16 +1125,22 @@ function handlePaste(event: ClipboardEvent) {
 	}
 
 	const pastedSpaceLinks = clipboardText
-		? parseCohubSpaceUrls(clipboardText)
+		? parseCohubSpaceUrls(clipboardText, {
+				sessionSpaceId: knownSessionSpaceId,
+			})
 		: [];
 	const pastedAppLinks = clipboardText ? parseCohubAppUrls(clipboardText) : [];
 	const pastedAddresses = clipboardText
 		? unresolvedCohubSpaceAddresses(clipboardText)
 		: [];
+	const pastedSessionIds = clipboardText
+		? unresolvedCohubSessionIds(clipboardText, knownSessionSpaceId)
+		: [];
 	if (
 		pastedSpaceLinks.length > 0 ||
 		pastedAppLinks.length > 0 ||
-		pastedAddresses.length > 0
+		pastedAddresses.length > 0 ||
+		pastedSessionIds.length > 0
 	) {
 		event.preventDefault();
 		const spaceLabels = new Map<string, string>();
@@ -1147,6 +1156,7 @@ function handlePaste(event: ClipboardEvent) {
 			replaceCohubResourceUrls(clipboardText, {
 				space: (link) => spaceLabels.get(getCohubLinkMentionKey(link)),
 				app: (link) => appLabels.get(getCohubAppLinkKey(link)),
+				sessionSpaceId: knownSessionSpaceId,
 			});
 		let renderedSegment = renderSegment();
 		const inserted = insertSnippet(renderedSegment);
@@ -1167,21 +1177,31 @@ function handlePaste(event: ClipboardEvent) {
 		const unresolvedSpaces = pastedSpaceLinks.filter(
 			(link) => !spaceLabels.has(getCohubLinkMentionKey(link)),
 		);
-		if (unresolvedSpaces.length > 0 || pastedAddresses.length > 0) {
+		if (
+			unresolvedSpaces.length > 0 ||
+			pastedAddresses.length > 0 ||
+			pastedSessionIds.length > 0
+		) {
 			const controller = new AbortController();
 			pastedSpaceResolveController = controller;
-			// Friendly links carry no id; resolve their addresses before their labels.
-			void Promise.all(pastedAddresses.map(confirmSpaceAddress))
+			void Promise.all([
+				...pastedAddresses.map(confirmSpaceAddress),
+				confirmCohubSessionLinks(pastedSessionIds, {
+					signal: controller.signal,
+				}).then((labels) => {
+					for (const [key, label] of labels) spaceLabels.set(key, label);
+				}),
+			])
 				.then(() =>
 					resolveCohubLinkMentionLabels(
-						parseCohubSpaceUrls(clipboardText).filter(
-							(link) => !spaceLabels.has(getCohubLinkMentionKey(link)),
-						),
+						parseCohubSpaceUrls(clipboardText, {
+							sessionSpaceId: knownSessionSpaceId,
+						}).filter((link) => !spaceLabels.has(getCohubLinkMentionKey(link))),
 						{ signal: controller.signal },
 					),
 				)
 				.then((labels) => {
-					if (controller.signal.aborted || labels.size === 0) return;
+					if (controller.signal.aborted) return;
 					for (const [key, label] of labels) spaceLabels.set(key, label);
 					applyResolvedLabels();
 				})
