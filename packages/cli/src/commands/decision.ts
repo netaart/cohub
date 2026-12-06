@@ -17,6 +17,7 @@ type DecisionOptions = {
 };
 
 const REMOTE_URL = /^https?:\/\//i;
+const LIST_MODELS_HINT = "List decision models with `cohub models ls --model-type decision`";
 
 async function readJsonObject(source: string, label: string): Promise<Record<string, unknown>> {
   const text = source.trim().startsWith("{")
@@ -105,7 +106,7 @@ async function runDecisionCommand(command: Command, words: string[], opts: Decis
     if (jsonRequested(opts)) return outJson(result);
     printResult(result);
   } catch (e: unknown) {
-    handleHttp(e);
+    handleHttp(e, (e as { code?: unknown }).code === "model_not_found" ? LIST_MODELS_HINT : undefined);
   }
 }
 
@@ -124,6 +125,7 @@ Examples:
   cohub decision "I was charged twice" -q '{"refund":{"type":"noul","instructions":"Refund?"}}'
   cat ticket.txt | cohub decision -q questions.json --json
   cohub decision "Duplicate charge?" --image receipt.png -q questions.json
-  cohub decision --input request.json`)
+  cohub decision --input request.json
+  cohub models ls --model-type decision`)
     .action((words: string[], opts: DecisionOptions) => runDecisionCommand(parent, words, opts));
 }

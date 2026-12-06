@@ -187,7 +187,7 @@ cohub -s <spaceId> generate "Restyle this image" -m <model> --image input.png
 
 `cohub generate` 接受 `-m/--model`、可重复的 `--text <role>=<text>`、`--image/--video/--audio/--3d`、可重复的 `--param key=value`、`--parameters <json>`、`-o/--output`、`--inline`、`--async`、`--json`。本地输入文件默认上传成一个不公开的 URL，加 `--inline` 则留在任务内部。先用 `cohub models ls --model-type multimodal` 找模型，再用 `cohub models show <model>` 看它的文本输入角色。
 
-`cohub models ls` 展示每个 LLM 的百万 token 价格，并隐藏标记为 `hidden` 的模型；`--model-type multimodal` 按 `image`、`video`、`audio`、`3d`、`decision` 分类列出生成模型，`--json` 返回原始 `pricing`。
+`cohub models ls` 展示每个 LLM 的百万 token 价格，并隐藏标记为 `hidden` 的模型；`--model-type multimodal` 按 `image`、`video`、`audio`、`3d` 分类列出生成模型，`--json` 返回原始 `pricing`；`--model-type decision` 列出 `cohub decision` 可用的模型并标注默认模型。
 
 `cohub byok` 用设备码接入你自己的订阅并支持共享；`cohub byok list`、`show <name>`、`share`、`unshare`、`leave`、`rm` 负责日常管理。凭证与共享规则见 [BYOK](/zh/docs/account/byok)。
 

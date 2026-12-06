@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { DecisionModel } from "@cohub/protocol";
 import { createFastContentHash, resolvePlatformModelApiKey } from "./models.js";
 
 export const DECISIONS_CONFIG_PATH = ".cohub/decisions.json";
@@ -219,6 +220,19 @@ export function selectDecisionModel(
   return fallback
     ? { model: fallback, error: null }
     : { model: null, error: provider ? `No models available for provider: ${provider}` : "No decision model available. Check platform decisions.json" };
+}
+
+export function toPublicDecisionModels(models: ResolvedDecisionModel[]): DecisionModel[] {
+  const fallback = selectDecisionModel(models, {}).model;
+  return models.map((model) => ({
+    provider: model.provider,
+    id: model.id,
+    name: model.name,
+    hidden: model.hidden,
+    input: model.input,
+    maxImages: model.maxImages,
+    default: model === fallback,
+  }));
 }
 
 type RedisLike = {

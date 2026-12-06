@@ -187,7 +187,7 @@ cohub -s <spaceId> generate "Restyle this image" -m <model> --image input.png
 
 `cohub generate` takes `-m/--model`, repeatable `--text <role>=<text>`, `--image/--video/--audio/--3d`, repeatable `--param key=value`, `--parameters <json>`, `-o/--output`, `--inline`, `--async` and `--json`. Local input files are uploaded to an unlisted public URL unless you pass `--inline`. Use `cohub models ls --model-type multimodal` to find a model and `cohub models show <model>` for its text input roles.
 
-`cohub models ls` prints each LLM's per-million-token price and hides hidden models; `--model-type multimodal` lists generation models by category (`image`, `video`, `audio`, `3d`, `decision`), with `--json` for the raw `pricing` object.
+`cohub models ls` prints each LLM's per-million-token price and hides hidden models; `--model-type multimodal` lists generation models by category (`image`, `video`, `audio`, `3d`), with `--json` for the raw `pricing` object; `--model-type decision` lists the models `cohub decision` accepts and marks the default.
 
 `cohub byok` connects your own subscription with a device code and shares it with others; `cohub byok list`, `show <name>`, `share`, `unshare`, `leave` and `rm` manage it. See [BYOK](/docs/account/byok) for the credential and sharing model.
 

@@ -86,7 +86,6 @@ const GENERATION_CATEGORY_USAGE_TYPES = new Map<string, CohubBillingUsageType>([
   ["video", COHUB_BILLING_USAGE_TYPES.generationVideo],
   ["audio", COHUB_BILLING_USAGE_TYPES.generationAudio],
   ["3d", COHUB_BILLING_USAGE_TYPES.generation3d],
-  ["decision", COHUB_BILLING_USAGE_TYPES.generationDecision],
 ]);
 
 export function resolveGenerationUsageType(category: string | null | undefined): CohubBillingUsageType {

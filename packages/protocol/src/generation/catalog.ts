@@ -1,9 +1,9 @@
 import type { GenerationModelCategory, GenerationModelDeclaration } from "@neta-art/generation";
 
 export type GenerationModelVisibility = Pick<GenerationModelDeclaration, "model" | "hidden">;
-export type GenerationCategory = GenerationModelCategory;
+export type GenerationCategory = Exclude<GenerationModelCategory, "decision">;
 
-const CATEGORY_ORDER: Record<GenerationCategory, true> = { image: true, video: true, audio: true, "3d": true, decision: true };
+const CATEGORY_ORDER: Record<GenerationCategory, true> = { image: true, video: true, audio: true, "3d": true };
 
 export const GENERATION_CATEGORIES = Object.keys(CATEGORY_ORDER) as readonly GenerationCategory[];
 

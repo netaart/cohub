@@ -1,11 +1,13 @@
 import type { HttpTransport } from "../transport.js";
 import type {
+  ListDecisionModelsResponse,
   ListGenerationModelsResponse,
   ModelCatalogEntry,
   ModelStatusResponse,
 } from "../types.js";
 
 export const MULTIMODAL_MODEL_TYPE = "multimodal";
+export const DECISION_MODEL_TYPE = "decision";
 
 export type ModelsCatalog = Record<string, ModelCatalogEntry[]>;
 
@@ -23,6 +25,12 @@ export class ModelsApi {
   async listMultimodal(): Promise<ListGenerationModelsResponse> {
     return this.transport.request<ListGenerationModelsResponse>(
       `/api/models?modelType=${MULTIMODAL_MODEL_TYPE}`,
+    );
+  }
+
+  async listDecision(): Promise<ListDecisionModelsResponse> {
+    return this.transport.request<ListDecisionModelsResponse>(
+      `/api/models?modelType=${DECISION_MODEL_TYPE}`,
     );
   }
 

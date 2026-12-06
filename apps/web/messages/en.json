@@ -1452,7 +1452,6 @@
 	"generation_category_video": "Video",
 	"generation_category_audio": "Audio",
 	"generation_category_3d": "3D",
-	"generation_category_decision": "Decision",
 	"generation_category_other": "Other",
 	"generation_category_select_all": "Use all {category} models",
 	"generation_category_outside_matches": "Search all categories ({count})",

@@ -27,7 +27,7 @@ cohub models ls --model-type multimodal --json
 cohub models ls --model-type multimodal --category video --json
 ```
 
-Each model declares the `category` it produces: `image`, `video`, `audio` (speech and music), `3d`, or `decision`. Filter by category first, then compare the candidates' inputs: text-to-video and image-to-video are both `video`.
+Each model declares the `category` it produces: `image`, `video`, `audio` (speech and music), or `3d`. Filter by category first, then compare the candidates' inputs: text-to-video and image-to-video are both `video`.
 
 Before using non-default parameters or reference media, inspect the model schema for supported inputs, roles, parameters, defaults, and examples:
 

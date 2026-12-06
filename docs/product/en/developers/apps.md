@@ -282,7 +282,7 @@ if (result.status === "joined") {
 | Operation | Required scope | Allowed source |
 | --- | --- | --- |
 | Read Space configuration | `space.view` | App or viewer |
-| List models (`models.list`, `models.listMultimodal`) | *(authenticated only)* | — |
+| List models (`models.list`, `models.listMultimodal`, `models.listDecision`) | *(authenticated only)* | — |
 | Send prompt (full access) | `session.prompt.fullaccess` | App or viewer |
 | Send prompt (read-only) | `session.prompt.readonly` | App or viewer |
 | LLM completion (`completion`, `streamCompletion`) | `session.prompt.readonly` | App or viewer |

@@ -1,3 +1,4 @@
+import type { ModelOffer } from "../billing.js";
 import type { Usage } from "../core/index.js";
 
 export type DecisionQuestion =
@@ -39,4 +40,19 @@ export type SpaceDecisionResult = {
   answers: Record<string, DecisionAnswer>;
   /** `cost.total` is the upstream-reported charge for this call. */
   usage: Usage;
+};
+
+export type DecisionModel = {
+  provider: string;
+  id: string;
+  name: string;
+  hidden: boolean;
+  input: Array<"text" | "image">;
+  maxImages: number;
+  default: boolean;
+  offer?: ModelOffer | null;
+};
+
+export type ListDecisionModelsResponse = {
+  models: DecisionModel[];
 };

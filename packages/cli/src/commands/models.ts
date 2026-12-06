@@ -7,11 +7,14 @@ import {
   getAllowedGenerationModelIds,
   groupGenerationModelsByCategory,
   parseGenerationPolicyFromEnv,
+  type DecisionModel,
   type PublicGenerationDeclaration,
 } from "@neta-art/cohub";
 import { createClient } from "../client.js";
 import { explicitSpace, failSpaceTarget, resolveSpaceRef } from "../space.js";
 import { table, json as outJson, jsonRequested, error, handleHttp, type Row } from "../output.js";
+
+const MODEL_TYPES = ["llm", "multimodal", "decision"] as const;
 
 type MultimodalModelSummary = Pick<PublicGenerationDeclaration, "model" | "category" | "title" | "description" | "pricing" | "offer" | "quota">;
 
@@ -143,6 +146,29 @@ export function filterHiddenLlmModels<T extends { model: Record<string, unknown>
   return visible;
 }
 
+function filterHiddenDecisionModels(models: readonly DecisionModel[]): DecisionModel[] {
+  return models.filter((model) => !model.hidden || model.default);
+}
+
+function printDecisionModels(models: DecisionModel[]): void {
+  const hasOffer = models.some((model) => model.offer);
+  table(models.map((model) => ({
+    id: model.id,
+    provider: model.provider,
+    name: model.default ? `${model.name} (default)` : model.name,
+    input: model.input.join(", "),
+    maxImages: model.maxImages > 0 ? String(model.maxImages) : "",
+    offer: formatModelOffer(model.offer),
+  })), [
+    { key: "id", label: "Model" },
+    { key: "provider", label: "Provider" },
+    { key: "name", label: "Name" },
+    { key: "input", label: "Input" },
+    { key: "maxImages", label: "Max images" },
+    ...(hasOffer ? [{ key: "offer", label: "Offer" }] : []),
+  ]);
+}
+
 function formatContentSpec(spec: GenerationContentSpec): string {
   const details: string[] = [];
   const roles = (spec as GenerationContentSpec & { roles?: string[] }).roles;
@@ -209,7 +235,7 @@ function formatTokenCount(value: number): string {
 export function registerModels(program: Command): void {
   const cmd = program
     .command("models")
-    .description("List available LLM and multimodal models")
+    .description("List available LLM, multimodal and decision models")
     .addHelpText("after", `
 
 Examples:
@@ -218,6 +244,7 @@ Examples:
   cohub models ls --model-type multimodal
   cohub models ls --model-type multimodal --category video
   cohub models ls --model-type multimodal --json
+  cohub models ls --model-type decision
   cohub models show <model>
   cohub models show <model> --json
 `);
@@ -226,10 +253,13 @@ Examples:
     .command("ls")
     .alias("list")
     .description("List available models")
-    .option("--model-type <type>", "Model type: llm | multimodal", "llm")
+    .option("--model-type <type>", `Model type: ${MODEL_TYPES.join(" | ")}`, "llm")
     .option("--category <category>", `Multimodal category: ${GENERATION_CATEGORIES.join(" | ")}`)
     .option("--json", "Output as JSON")
     .action(async (opts: { modelType?: string; category?: string; json?: boolean }, command: Command) => {
+      if (!(MODEL_TYPES as readonly string[]).includes(opts.modelType ?? "llm")) {
+        return error("Invalid model type", `Use one of: ${MODEL_TYPES.join(", ")}`);
+      }
       if (opts.category !== undefined) {
         if (opts.modelType !== "multimodal") {
           return error("Invalid option", "--category requires --model-type multimodal");
@@ -240,6 +270,15 @@ Examples:
       }
       const client = createClient();
       try {
+        if (opts.modelType === "decision") {
+          const { models } = await client.models.listDecision();
+          if (!Array.isArray(models)) return error("Decision models unavailable", "This server cannot list decision models yet");
+          const visible = filterHiddenDecisionModels(models);
+          if (jsonRequested(opts)) return outJson({ models: visible });
+          printDecisionModels(visible);
+          return;
+        }
+
         if (opts.modelType === "multimodal") {
           const response = await client.models.listMultimodal();
           const policy = parseGenerationPolicyFromEnv(process.env);
@@ -268,10 +307,6 @@ Examples:
             { key: "description", label: "Description" },
           ]);
           return;
-        }
-
-        if (opts.modelType && opts.modelType !== "llm") {
-          return error("Invalid model type", "Use --model-type llm or --model-type multimodal");
         }
 
         const spaceRef = explicitSpace(command);

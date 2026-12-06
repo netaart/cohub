@@ -281,7 +281,7 @@ if (result.status === "joined") {
 | 操作 | 所需 scope | 可用来源 |
 | --- | --- | --- |
 | 读取 Space 配置 | `space.view` | App 或访客 |
-| 列出模型（`models.list`、`models.listMultimodal`） | *（已鉴权即可）* | — |
+| 列出模型（`models.list`、`models.listMultimodal`、`models.listDecision`） | *（已鉴权即可）* | — |
 | 发送完整权限 prompt | `session.prompt.fullaccess` | App 或访客 |
 | 发送只读 prompt | `session.prompt.readonly` | App 或访客 |
 | 单轮 LLM 补全（`completion`、`streamCompletion`） | `session.prompt.readonly` | App 或访客 |

@@ -1,5 +1,5 @@
 <script lang="ts">
-import { AudioLines, Box, Image, Scale, Sparkles, Video } from "lucide-svelte";
+import { AudioLines, Box, Image, Sparkles, Video } from "lucide-svelte";
 import type { GenerationCategoryKey } from "#lib/generation-model-catalog.ts";
 
 const {
@@ -12,7 +12,6 @@ const ICONS = {
 	video: Video,
 	audio: AudioLines,
 	"3d": Box,
-	decision: Scale,
 	other: Sparkles,
 } satisfies Record<GenerationCategoryKey, typeof Image>;
 

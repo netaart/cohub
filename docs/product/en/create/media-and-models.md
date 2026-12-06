@@ -21,6 +21,9 @@ cohub -s <space-id> models ls
 cohub models ls --model-type multimodal
 cohub models ls --model-type multimodal --category video
 
+# List decision models for cohub decision
+cohub models ls --model-type decision
+
 # Inspect full inputs, roles, parameters, and examples for one multimodal model
 cohub models show seedance-2-0-fast
 cohub models show seedance-2-0-fast --json
@@ -29,11 +32,12 @@ cohub models show seedance-2-0-fast --json
 ### Catalog output and pricing units
 
 - **LLM models (`--model-type llm`, default):** Grouped by provider (platform `cohub` plus any connected [BYOK](/docs/account/byok) providers). Columns are `ID`, `Provider`, `Context` (for example `1.0M (platform)`), `Cost`, and `Offer` (shown when an active discount applies). Costs are displayed per million tokens (`$2 /M input · $10 /M output · $0.10 /M cache read · $2.50 /M cache write`), omitting zero or absent fields.
-- **Multimodal models (`--model-type multimodal`):** Sorted by declared category (`image`, `video`, `audio`, `3d`, `decision`, or `other`). Columns are `Model`, `Category`, `Title`, `Price`, `Offer` (when present), and `Description`. Prices render in the model's declared unit: `/ image`, `/ second`, `/ request`, or `/ 1M tokens` (either a fixed amount or a `min–max` range with an optional qualifier note such as `480p–720p`).
+- **Multimodal models (`--model-type multimodal`):** Sorted by declared category (`image`, `video`, `audio`, `3d`, or `other`). Columns are `Model`, `Category`, `Title`, `Price`, `Offer` (when present), and `Description`. Prices render in the model's declared unit: `/ image`, `/ second`, `/ request`, or `/ 1M tokens` (either a fixed amount or a `min–max` range with an optional qualifier note such as `480p–720p`).
+- **Decision models (`--model-type decision`):** The models `cohub decision -m` accepts, from `.cohub/decisions.json`. Columns are `Model`, `Provider`, `Name` (the default model is marked `(default)`), `Input`, `Max images`, and `Offer` (when present). There is no price column because decisions bill the upstream-reported cost.
 - **Offers and quotas:** Personal subscription discounts and campaigns appear in the `Offer` column (for example `-50% until 2026-12-04 00:00 UTC` or `free`). Discounts never stack—the lowest multiplier wins. When a generation model is covered by a usage quota (such as daily video seconds), `cohub models show <model>` prints the quota token type and parameter, and `GET /api/billing/quotas` returns your current quota balance.
-- **Hidden models:** Models marked `hidden: true` are excluded from `cohub models ls` (mirroring the web model picker), and LLM providers with no visible models are omitted. There is no CLI flag on `cohub models ls` to list hidden models; if you know a model ID, you can still inspect a multimodal declaration with `cohub models show <model>` (subject to active generation policy) or pass `-m <model>` directly. Decision models live in `.cohub/decisions.json` and never appear in `GET /api/models`.
+- **Hidden models:** Models marked `hidden: true` are excluded from `cohub models ls` (mirroring the web model picker), and LLM providers with no visible models are omitted. There is no CLI flag on `cohub models ls` to list hidden models; if you know a model ID, you can still inspect a multimodal declaration with `cohub models show <model>` (subject to active generation policy) or pass `-m <model>` directly.
 
-Pass `--json` on `cohub models ls` or `cohub models show` to preserve raw `pricing`, `offer`, `quota`, and `model.cost` objects. Programmatically, use `GET /api/models` (`?modelType=multimodal` for generation models) or `client.models.list()`, `client.models.listMultimodal()`, and `client.models.status()` in `@neta-art/cohub`.
+Pass `--json` on `cohub models ls` or `cohub models show` to preserve raw `pricing`, `offer`, `quota`, and `model.cost` objects. Programmatically, use `GET /api/models` (`?modelType=multimodal` for generation models, `?modelType=decision` for decision models) or `client.models.list()`, `client.models.listMultimodal()`, `client.models.listDecision()`, and `client.models.status()` in `@neta-art/cohub`.
 
 ## Multimodal generation (`cohub generate`)
 
@@ -134,7 +138,7 @@ cohub decision "Does this receipt match the claimed amount?" \
 cohub decision --input request.json
 ```
 
-Options: `-q, --questions <json|path>`, `--input <path>`, `--image <path-or-url>` (repeatable), `-m, --model <model>`, `-p, --provider <provider>`, and `--json`.
+Options: `-q, --questions <json|path>`, `--input <path>`, `--image <path-or-url>` (repeatable), `-m, --model <model>`, `-p, --provider <provider>`, and `--json`. Without `-m`, the default model from `cohub models ls --model-type decision` is used.
 
 - **State shape:** `state` can be a string, a JSON object, or an array of strings and image objects (`{ "type": "image_url", "image_url": { "url": "..." } }`). Local `--image` paths upload automatically before the request is sent.
 - **Object state rule:** You cannot combine a JSON object `state` inside `--input` with CLI positional text or `--image`. Put both text and images in an array inside `--input` instead.

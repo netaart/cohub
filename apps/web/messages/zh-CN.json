@@ -1452,7 +1452,6 @@
 	"generation_category_video": "视频",
 	"generation_category_audio": "音频",
 	"generation_category_3d": "3D",
-	"generation_category_decision": "决策",
 	"generation_category_other": "其他",
 	"generation_category_select_all": "使用全部{category}模型",
 	"generation_category_outside_matches": "在全部分类中搜索（{count}）",

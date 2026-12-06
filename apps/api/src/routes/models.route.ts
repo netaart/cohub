@@ -22,6 +22,8 @@ import { withByokProviders } from "@cohub/model-runtime/byok";
 import { COHUB_BILLING_USAGE_TYPES, resolveGenerationUsageType } from "@cohub/billing";
 import type { ModelOffer } from "@cohub/protocol";
 import { toPublicGenerationDeclaration } from "@cohub/infra/config-runtime/generation-declarations";
+import { toPublicDecisionModels } from "@cohub/infra/config-runtime/decisions";
+import { loadDecisionModels } from "../decisions/models.js";
 import { loadGenerationDeclarations } from "../generations/declarations.js";
 import { priceModelListing } from "../model-offers.js";
 import { db } from "../db/index.js";
@@ -34,6 +36,7 @@ import { redisCommandClient } from "../redis.js";
 const logger = createLogger({ serviceName: "cohub-api" });
 const PLATFORM_MODELS_PATH = join(config.platformConfigRoot, "platform", ".cohub", "models.json");
 const MULTIMODAL_MODEL_TYPE = "multimodal";
+const DECISION_MODEL_TYPE = "decision";
 const getUserModelsPath = (userId: string) => join(config.platformConfigRoot, "users", userId, ".cohub", "models.json");
 
 const inflightByKey = new Map<string, Promise<ModelsConfig | null>>();
@@ -156,6 +159,15 @@ router.get("/", async (c) => {
         modelDiscounts: true,
       }));
       return c.json({ models: declarations.map((model, index) => ({ ...toPublicGenerationDeclaration(model), ...offers[index] })) });
+    }
+    if (modelType === DECISION_MODEL_TYPE) {
+      const models = toPublicDecisionModels(await loadDecisionModels(user.uuid));
+      const offers = await priceModelListing(user.uuid, models, (model) => ({
+        usageType: COHUB_BILLING_USAGE_TYPES.generationDecision,
+        model: model.id,
+        provider: model.provider,
+      }));
+      return c.json({ models: models.map((model, index) => ({ ...model, offer: offers[index]?.offer ?? null })) });
     }
 
     const spaceId = c.req.query("spaceId")?.trim() || null;

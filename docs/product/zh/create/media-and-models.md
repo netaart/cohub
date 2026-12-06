@@ -21,6 +21,9 @@ cohub -s <space-id> models ls
 cohub models ls --model-type multimodal
 cohub models ls --model-type multimodal --category video
 
+# 查看 cohub decision 可用的决策模型
+cohub models ls --model-type decision
+
 # 查看单个多模态模型的输入定义、参数与示例
 cohub models show seedance-2-0-fast
 cohub models show seedance-2-0-fast --json
@@ -29,11 +32,12 @@ cohub models show seedance-2-0-fast --json
 ### 目录列与计费单位
 
 - **LLM 模型（默认 `--model-type llm`）：** 按供应商分组（平台 `cohub` 以及你绑定的 [BYOK](/zh/docs/account/byok) 供应商），列包含 `ID`、`Provider`、`Context`（如 `1.0M (platform)`）、`Cost` 以及存在优惠时显示的 `Offer`。费用按每百万 Token 展示（例如 `$2 /M input · $10 /M output · $0.10 /M cache read · $2.50 /M cache write`），为零或未声明的项会自动省略。
-- **多模态模型（`--model-type multimodal`）：** 按声明类别排序（`image`、`video`、`audio`、`3d`、`decision` 或 `other`），列包含 `Model`、`Category`、`Title`、`Price`、`Offer`（存在时显示）和 `Description`。价格按模型声明的计费单位展示：`/ image`、`/ second`、`/ request` 或 `/ 1M tokens`（单个价格或 `min–max` 区间，可附带 `480p–720p` 等说明）。
+- **多模态模型（`--model-type multimodal`）：** 按声明类别排序（`image`、`video`、`audio`、`3d` 或 `other`），列包含 `Model`、`Category`、`Title`、`Price`、`Offer`（存在时显示）和 `Description`。价格按模型声明的计费单位展示：`/ image`、`/ second`、`/ request` 或 `/ 1M tokens`（单个价格或 `min–max` 区间，可附带 `480p–720p` 等说明）。
+- **决策模型（`--model-type decision`）：** 列出 `cohub decision -m` 可用的模型，来自 `.cohub/decisions.json`。列包含 `Model`、`Provider`、`Name`（默认模型标注 `(default)`）、`Input`、`Max images` 以及存在优惠时显示的 `Offer`。决策按上游回报的费用计费，因此没有价格列。
 - **优惠与配额：** 个人订阅折扣与活动优惠会显示在 `Offer` 列（如 `-50% until 2026-12-04 00:00 UTC` 或 `free`）。折扣不叠加，取最低倍率生效。若某多模态模型受配额规则覆盖（例如每日视频秒数），`cohub models show <model>` 会展示对应配额令牌与计数参数，也可通过 `GET /api/billing/quotas` 查询当前配额余额。
-- **隐藏模型：** 标记为 `hidden: true` 的 LLM 或多模态模型默认不会出现在 `cohub models ls` 中（与网页端模型选择器保持一致），没有可见模型的 LLM 供应商也会被省略。`cohub models ls` 不提供显示隐藏模型的参数；如果你已知模型 ID，仍可用 `cohub models show <model>` 查看多模态模型声明（受当前生成策略约束），或在调用时通过 `-m <model>` 直接指定。决策模型配置在 `.cohub/decisions.json` 中，不会出现在 `GET /api/models`。
+- **隐藏模型：** 标记为 `hidden: true` 的 LLM 或多模态模型默认不会出现在 `cohub models ls` 中（与网页端模型选择器保持一致），没有可见模型的 LLM 供应商也会被省略。`cohub models ls` 不提供显示隐藏模型的参数；如果你已知模型 ID，仍可用 `cohub models show <model>` 查看多模态模型声明（受当前生成策略约束），或在调用时通过 `-m <model>` 直接指定。
 
-加上 `--json` 可输出原始 `pricing`、`offer`、`quota` 与 `model.cost` 结构。编程访问可调用 `GET /api/models`（多模态加 `?modelType=multimodal`），或在 `@neta-art/cohub` 中使用 `client.models.list()`、`client.models.listMultimodal()` 和 `client.models.status()`。
+加上 `--json` 可输出原始 `pricing`、`offer`、`quota` 与 `model.cost` 结构。编程访问可调用 `GET /api/models`（多模态加 `?modelType=multimodal`，决策模型加 `?modelType=decision`），或在 `@neta-art/cohub` 中使用 `client.models.list()`、`client.models.listMultimodal()`、`client.models.listDecision()` 和 `client.models.status()`。
 
 ## 多模态生成（`cohub generate`）
 
@@ -134,7 +138,7 @@ cohub decision "小票金额是否与申诉一致？" \
 cohub decision --input request.json
 ```
 
-支持选项：`-q, --questions <json|path>`、`--input <path>`、`--image <path-or-url>`（可重复）、`-m, --model <model>`、`-p, --provider <provider>` 和 `--json`。
+支持选项：`-q, --questions <json|path>`、`--input <path>`、`--image <path-or-url>`（可重复）、`-m, --model <model>`、`-p, --provider <provider>` 和 `--json`。不传 `-m` 时使用 `cohub models ls --model-type decision` 中标注的默认模型。
 
 - **`state` 输入形态：** 可为纯文本字符串、JSON 对象，或由字符串与图片项（`{ "type": "image_url", "image_url": { "url": "..." } }`）组成的数组。通过 `--image` 传入的本地图片会在请求前自动上传。
 - **JSON 对象约束：** `--input` 中的 `state` 为 JSON 对象时，**不能**再与命令行位置文本或 `--image` 混用；需要混合图文时，请改用 `--input` 内的文本/图片数组。

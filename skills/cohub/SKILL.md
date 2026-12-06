@@ -84,6 +84,7 @@ For classification, triage, or scoring, `cohub decision` answers `noul` (yes/no)
 ```bash
 cohub decision "I was charged twice" -q '{"refund":{"type":"noul","instructions":"Refund?"}}' --json
 cohub decision "Duplicate charge?" --image ./receipt.png -q questions.json --json
+cohub models ls --model-type decision  # models for -m; the default is marked
 ```
 
 Useful options:

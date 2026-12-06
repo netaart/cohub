@@ -19,8 +19,6 @@ export function generationCategoryLabel(
 			return m.generation_category_audio({}, options);
 		case "3d":
 			return m.generation_category_3d({}, options);
-		case "decision":
-			return m.generation_category_decision({}, options);
 		case "other":
 			return m.generation_category_other({}, options);
 	}

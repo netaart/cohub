@@ -16,7 +16,6 @@ test("resolveGenerationUsageType maps declaration categories", () => {
 	assert.equal(resolveGenerationUsageType("video"), COHUB_BILLING_USAGE_TYPES.generationVideo);
 	assert.equal(resolveGenerationUsageType("audio"), COHUB_BILLING_USAGE_TYPES.generationAudio);
 	assert.equal(resolveGenerationUsageType("3d"), COHUB_BILLING_USAGE_TYPES.generation3d);
-	assert.equal(resolveGenerationUsageType("decision"), COHUB_BILLING_USAGE_TYPES.generationDecision);
 	assert.equal(resolveGenerationUsageType(undefined), COHUB_BILLING_USAGE_TYPES.generation);
 	assert.equal(resolveGenerationUsageType("toString"), COHUB_BILLING_USAGE_TYPES.generation);
 });

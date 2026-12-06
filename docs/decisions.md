@@ -32,15 +32,17 @@ type SpaceDecisionResult = {
 };
 ```
 
+`GET /api/models?modelType=decision` lists the catalog the caller can use: `provider`, `id`, `name`, `hidden`, `input`, `maxImages`, `default` (the model chosen when a request names none) and `offer`. Connection fields are never returned.
+
 Without `model`, selection follows catalog order like LLM completions: use the first visible model, or the first configured model if all are hidden. With `provider`, apply the same rule within that provider. An explicit model ID may select a hidden model. Put the preferred default first in the catalog; image capability does not change the order.
 
 Images arrive as URLs. The API downloads `https` images with the safe remote fetcher and sends images upstream as data URLs. For Jev, local CLI attachments, remote URLs and inline data use PNG or JPEG with a maximum edge of 1568 pixels. Images smaller than 256 pixels per side or 78400 pixels total after fitting are rejected. Other models keep the shared image normalizer for remote URLs and pass inline data URLs through unchanged. Image counts are checked against the model's `maxImages` before any upstream call.
 
-The SDK exposes `space.decision()`; the CLI exposes `cohub decision` and `cohub spaces decision`.
+The SDK exposes `space.decision()` and `client.models.listDecision()`; the CLI exposes `cohub decision`, `cohub spaces decision` and `cohub models ls --model-type decision`.
 
 ## Configuration
 
-Platform and user configuration live in `.cohub/decisions.json`. Decision models are kept out of `models.json` so they never appear in LLM pickers or `GET /api/models`. See [`examples/decisions.json`](examples/decisions.json).
+Platform and user configuration live in `.cohub/decisions.json`. Decision models are kept out of `models.json` so they never appear in LLM pickers or the default `GET /api/models` catalog. See [`examples/decisions.json`](examples/decisions.json).
 
 ```json
 {
