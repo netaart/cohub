@@ -1,7 +1,7 @@
 import { getCacheUserKey } from "#lib/cache/keys.ts";
 
-const VERSION = 1;
-const PREFIX = "cohub:sidebar-labels-expanded";
+const VERSION = 2;
+const PREFIX = `cohub:sidebar-expanded-labels:v${VERSION}`;
 
 type ExpandedLabelsCache = {
 	version: typeof VERSION;
@@ -16,12 +16,10 @@ function isBrowser() {
 }
 
 function storageKey(spaceId: string) {
-	return `${PREFIX}:${encodeURIComponent(getCacheUserKey())}:${encodeURIComponent(spaceId)}:v${VERSION}`;
+	return `${PREFIX}:${encodeURIComponent(getCacheUserKey())}:${encodeURIComponent(spaceId)}`;
 }
 
-export function getCachedExpandedLabelIdsSnapshot(
-	spaceId: string,
-): Set<string> | null {
+export function getCachedExpandedLabelIds(spaceId: string): Set<string> | null {
 	if (!isBrowser()) return null;
 	try {
 		const raw = localStorage.getItem(storageKey(spaceId));
@@ -35,21 +33,18 @@ export function getCachedExpandedLabelIdsSnapshot(
 		) {
 			return null;
 		}
-		return new Set(
-			parsed.expandedLabelIds.filter((id) => typeof id === "string" && id),
+		const ids = parsed.expandedLabelIds.filter(
+			(id) => typeof id === "string" && id,
 		);
+		return ids.length > 0 ? new Set(ids) : null;
 	} catch {
 		return null;
 	}
 }
 
-export function getCachedExpandedLabelIds(spaceId: string): Set<string> {
-	return getCachedExpandedLabelIdsSnapshot(spaceId) ?? new Set();
-}
-
 export function setCachedExpandedLabelIds(
 	spaceId: string,
-	expandedLabelIds: Set<string>,
+	expandedLabelIds: ReadonlySet<string>,
 ) {
 	if (!isBrowser()) return;
 	try {

@@ -1,14 +1,18 @@
 import {
+	DEFAULT_SESSION_INITIATOR,
 	getSessionInitiatorLabelSystemKey,
 	getSessionSourceLabelSystemKey,
-	type LabelAssignmentListItem,
-	type LabelListItem,
 	readSessionInitiator,
 	SESSION_ARCHIVED_LABEL_SYSTEM_KEY,
 	SESSION_INITIATOR_LABEL_SYSTEM_KEY_PREFIX,
 	SESSION_INITIATORS,
 	SESSION_SOURCE_LABEL_SYSTEM_KEY_PREFIX,
-	type SessionRecord,
+	type SessionInitiator,
+} from "@cohub/protocol/model";
+import type {
+	LabelAssignmentListItem,
+	LabelListItem,
+	SessionRecord,
 } from "@neta-art/cohub";
 import { buildSpaceSessionRoute } from "#lib/space-routes.ts";
 
@@ -21,8 +25,6 @@ const SESSION_SOURCE_ROOT_LABEL_SYSTEM_KEY =
 	getSessionSourceLabelSystemKey("root");
 const SESSION_INITIATOR_ROOT_LABEL_SYSTEM_KEY =
 	getSessionInitiatorLabelSystemKey("root");
-const HUMAN_INITIATOR_LABEL_SYSTEM_KEY =
-	getSessionInitiatorLabelSystemKey("human");
 
 function findSystemRootLabel(labels: LabelListItem[], systemKey: string) {
 	return (
@@ -156,16 +158,34 @@ export function isSystemLabel(
 	return false;
 }
 
-export function findDefaultExpandedLabelId(_labels: LabelListItem[]) {
-	return ALL_CHATS_LABEL_ID;
+function findInitiatorLabel(
+	labels: LabelListItem[],
+	initiator: SessionInitiator,
+) {
+	const systemKey = getSessionInitiatorLabelSystemKey(initiator);
+	return (
+		getInitiatorLabels(labels).find((label) => label.systemKey === systemKey) ??
+		null
+	);
 }
 
 export function findHumanInitiatorLabel(labels: LabelListItem[]) {
+	return findInitiatorLabel(labels, "human");
+}
+
+function findDefaultExpandedLabelId(labels: LabelListItem[]) {
 	return (
-		getInitiatorLabels(labels).find(
-			(label) => label.systemKey === HUMAN_INITIATOR_LABEL_SYSTEM_KEY,
-		) ?? null
+		findInitiatorLabel(labels, DEFAULT_SESSION_INITIATOR)?.id ??
+		ALL_CHATS_LABEL_ID
 	);
+}
+
+export function resolveExpandedLabelIds(
+	remembered: ReadonlySet<string> | undefined,
+	labels: LabelListItem[] | null,
+): ReadonlySet<string> {
+	if (remembered) return remembered;
+	return new Set(labels ? [findDefaultExpandedLabelId(labels)] : []);
 }
 
 export function isHumanSession(session: SessionRecord) {

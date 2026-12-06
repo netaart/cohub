@@ -163,13 +163,12 @@ import {
 } from "#lib/stores/session-list-cache.ts";
 import { sessionStore, startSessionSync } from "#lib/stores/session-store.ts";
 import {
-	getCachedExpandedLabelIdsSnapshot,
+	getCachedExpandedLabelIds,
 	setCachedExpandedLabelIds,
 } from "#lib/stores/sidebar-label-expanded.ts";
 import {
 	ALL_CHATS_LABEL_ID,
 	buildOptimisticLabelSessionItem,
-	findDefaultExpandedLabelId,
 	findHumanInitiatorLabel,
 	findSessionUserLabel,
 	findSessionUserRootLabel,
@@ -182,6 +181,7 @@ import {
 	isArchivedLabel,
 	isHumanSession,
 	isSystemLabel,
+	resolveExpandedLabelIds,
 	showsSessionInLabel,
 } from "#lib/stores/sidebar-source-labels.ts";
 import { toSpaceIdPath } from "#lib/stores/space-address.ts";
@@ -260,6 +260,7 @@ type SidebarSessionItem = SessionTreeItem & {
 let sessionForks = $state<SessionListForkRecord[]>([]);
 let checkpoints = $state<CheckpointRecord[]>([]);
 let labels = $state<LabelListItem[]>([]);
+let labelsSpaceId = $state<string | null>(null);
 let labelItemsBySpace = $state<
 	Record<string, Record<string, LabelAssignmentListItem[]>>
 >({});
@@ -272,7 +273,7 @@ let labelItemsPageInfoBySpace = $state<
 		Record<string, { hasMore: boolean; nextCursor: string | null }>
 	>
 >({});
-let expandedLabelIdsBySpace = $state<Record<string, Set<string>>>({});
+let expandedLabelIdsBySpace = $state<Record<string, ReadonlySet<string>>>({});
 let loadingLabelIdsBySpace = $state<Record<string, Set<string>>>({});
 /** Per space+label load tokens so stale finally blocks cannot clear a newer load. */
 const labelItemsLoadTokens = new Map<string, number>();
@@ -462,7 +463,10 @@ const currentLabelItemsPageInfoById = $derived(
 );
 const currentExpandedLabelIds = $derived(
 	currentSpaceId
-		? (expandedLabelIdsBySpace[currentSpaceId] ?? new Set<string>())
+		? resolveExpandedLabelIds(
+				expandedLabelIdsBySpace[currentSpaceId],
+				labelsSpaceId === currentSpaceId ? labels : null,
+			)
 		: new Set<string>(),
 );
 const currentLoadingLabelIds = $derived(
@@ -994,8 +998,8 @@ async function loadLabelsForSpace(spaceId: string, force = false) {
 
 	const applyLabels = (nextLabels: LabelListItem[]) => {
 		labels = nextLabels;
+		labelsSpaceId = spaceId;
 		pruneExpandedLabelIds(spaceId, nextLabels);
-		applyDefaultExpandedLabelId(spaceId, nextLabels);
 		hydrateSystemLabelDisplays(nextLabels);
 	};
 
@@ -1313,26 +1317,44 @@ async function loadLabelItems(
 	}
 }
 
-function toggleLabelExpanded(labelId: string) {
-	if (!currentSpaceId) return;
-	const spaceId = currentSpaceId;
-	const next = new Set(expandedLabelIdsBySpace[spaceId] ?? new Set<string>());
-	if (next.has(labelId)) next.delete(labelId);
-	else {
-		next.add(labelId);
-		if (labelId === ALL_CHATS_LABEL_ID) {
-			enableSessionsNetwork(spaceId);
-			void loadSessionsForSpace(spaceId, { network: true });
-		} else {
-			void loadLabelItems(labelId);
-		}
-	}
-	expandedLabelIdsBySpace = {
-		...expandedLabelIdsBySpace,
-		[spaceId]: next,
-	};
+function rememberExpandedLabelIds(spaceId: string, next: Set<string>) {
+	expandedLabelIdsBySpace = { ...expandedLabelIdsBySpace, [spaceId]: next };
 	setCachedExpandedLabelIds(spaceId, next);
 }
+
+function toggleLabelExpanded(labelId: string) {
+	if (!currentSpaceId) return;
+	const next = new Set(currentExpandedLabelIds);
+	if (!next.delete(labelId)) next.add(labelId);
+	rememberExpandedLabelIds(currentSpaceId, next);
+}
+
+let loadedExpandedLabels: {
+	spaceId: string | null;
+	labelIds: ReadonlySet<string>;
+} = { spaceId: null, labelIds: new Set() };
+
+$effect(() => {
+	const spaceId = shown && area === "spaces" ? currentSpaceId : null;
+	const expanded = currentExpandedLabelIds;
+	untrack(() => {
+		const previous =
+			loadedExpandedLabels.spaceId === spaceId
+				? loadedExpandedLabels.labelIds
+				: new Set<string>();
+		loadedExpandedLabels = { spaceId, labelIds: expanded };
+		if (!spaceId) return;
+		for (const labelId of expanded) {
+			if (previous.has(labelId)) continue;
+			if (labelId === ALL_CHATS_LABEL_ID) {
+				enableSessionsNetwork(spaceId);
+				void loadSessionsForSpace(spaceId, { network: true });
+			} else {
+				void loadLabelItems(labelId);
+			}
+		}
+	});
+});
 
 function isSessionActivityLabel(label: LabelListItem) {
 	return (
@@ -1372,11 +1394,10 @@ function refreshExpandedSessionActivityLabels(
 	spaceId: string,
 	sessionIds: string[],
 ) {
-	const expanded = expandedLabelIdsBySpace[spaceId];
-	if (!expanded || !isCurrentSpace(spaceId)) return;
+	if (!isCurrentSpace(spaceId)) return;
 	for (const label of flattenLabels(labels)) {
 		if (
-			!expanded.has(label.id) ||
+			!currentExpandedLabelIds.has(label.id) ||
 			!isSessionActivityLabel(label) ||
 			isArchivedLabel(label)
 		)
@@ -1421,42 +1442,12 @@ function optimisticPrependHumanLabelSession(
 }
 
 function restoreExpandedLabelIds(spaceId: string) {
-	const expanded = getCachedExpandedLabelIdsSnapshot(spaceId);
-	// Empty cache means "no remembered preference" — leave room for the default.
-	if (!expanded?.size) return;
+	const remembered = getCachedExpandedLabelIds(spaceId);
+	if (!remembered) return;
 	expandedLabelIdsBySpace = {
 		...expandedLabelIdsBySpace,
-		[spaceId]: expanded,
+		[spaceId]: remembered,
 	};
-	if (expanded.has(ALL_CHATS_LABEL_ID)) enableSessionsNetwork(spaceId);
-	for (const labelId of expanded) {
-		if (labelId !== ALL_CHATS_LABEL_ID) void loadLabelItems(labelId);
-	}
-}
-
-function applyDefaultExpandedLabelId(
-	spaceId: string,
-	nextLabels: LabelListItem[],
-) {
-	// Only honor a non-empty remembered preference. An empty cached set is a bad
-	// state for first paint (collapsed-all / pruned-away labels) and should not
-	// permanently block All from opening.
-	const cached = getCachedExpandedLabelIdsSnapshot(spaceId);
-	if (cached && cached.size > 0) return;
-	if (expandedLabelIdsBySpace[spaceId]?.size) return;
-	const labelId = findDefaultExpandedLabelId(nextLabels);
-	const expanded = new Set([labelId]);
-	expandedLabelIdsBySpace = {
-		...expandedLabelIdsBySpace,
-		[spaceId]: expanded,
-	};
-	setCachedExpandedLabelIds(spaceId, expanded);
-	if (labelId === ALL_CHATS_LABEL_ID) {
-		enableSessionsNetwork(spaceId);
-		void loadSessionsForSpace(spaceId, { network: true });
-	} else {
-		void loadLabelItems(labelId);
-	}
 }
 
 function pruneExpandedLabelIds(spaceId: string, nextLabels: LabelListItem[]) {
@@ -1470,48 +1461,35 @@ function pruneExpandedLabelIds(spaceId: string, nextLabels: LabelListItem[]) {
 		[...expanded].filter((labelId) => validIds.has(labelId)),
 	);
 	if (next.size === expanded.size) return;
-	expandedLabelIdsBySpace = {
-		...expandedLabelIdsBySpace,
-		[spaceId]: next,
-	};
+	if (next.size > 0) {
+		rememberExpandedLabelIds(spaceId, next);
+		return;
+	}
+	const { [spaceId]: _pruned, ...rest } = expandedLabelIdsBySpace;
+	expandedLabelIdsBySpace = rest;
 	setCachedExpandedLabelIds(spaceId, next);
-	// If every remembered id is gone, re-apply the default so the chats section
-	// does not stay fully collapsed after labels change.
-	if (next.size === 0) applyDefaultExpandedLabelId(spaceId, nextLabels);
 }
 
 function refreshExpandedLabelItems(spaceId: string) {
-	const expanded = expandedLabelIdsBySpace[spaceId];
-	if (!expanded || !isCurrentSpace(spaceId)) return;
-	for (const labelId of expanded) {
+	if (!isCurrentSpace(spaceId)) return;
+	for (const labelId of currentExpandedLabelIds) {
 		if (labelId !== ALL_CHATS_LABEL_ID)
 			void loadLabelItems(labelId, { force: true });
 	}
 }
 
 function ensureLabelExpanded(labelId: string) {
-	if (!currentSpaceId) return false;
-	const spaceId = currentSpaceId;
-	const next = new Set(expandedLabelIdsBySpace[spaceId] ?? new Set<string>());
-	if (next.has(labelId)) return false;
-	next.add(labelId);
-	expandedLabelIdsBySpace = {
-		...expandedLabelIdsBySpace,
-		[spaceId]: next,
-	};
-	setCachedExpandedLabelIds(spaceId, next);
+	if (!currentSpaceId || currentExpandedLabelIds.has(labelId)) return false;
+	rememberExpandedLabelIds(
+		currentSpaceId,
+		new Set(currentExpandedLabelIds).add(labelId),
+	);
 	return true;
 }
 
 function expandLabelAndLoadItems(labelId: string) {
-	const wasExpanded = currentExpandedLabelIds.has(labelId);
-	ensureLabelExpanded(labelId);
-	if (wasExpanded) {
-		// Already open — refresh silently so sessions stay current.
+	if (!ensureLabelExpanded(labelId))
 		void loadLabelItems(labelId, { force: true });
-		return;
-	}
-	void loadLabelItems(labelId);
 }
 
 function findOwnSessionUserLabel() {
@@ -1598,7 +1576,6 @@ function scheduleLabelAutoExpand(labelId: string) {
 	if (currentExpandedLabelIds.has(labelId)) return;
 	labelAutoExpandTimer = setTimeout(() => {
 		ensureLabelExpanded(labelId);
-		void loadLabelItems(labelId);
 		labelAutoExpandTimer = null;
 	}, 600);
 }
@@ -2313,18 +2290,15 @@ async function deleteLabel(label: LabelListItem) {
 	);
 	if (!confirmed) return;
 
+	const spaceId = currentSpaceId;
 	deletingLabelId = label.id;
 	try {
 		if (renamingLabelId === label.id) cancelRenameLabel();
-		await sdk.space(currentSpaceId).labels.delete(labelRef);
-		labels = await fetchSpaceLabelsFresh(currentSpaceId);
-		const nextExpanded = new Set(currentExpandedLabelIds);
-		nextExpanded.delete(label.id);
-		expandedLabelIdsBySpace = {
-			...expandedLabelIdsBySpace,
-			[currentSpaceId]: nextExpanded,
-		};
-		setCachedExpandedLabelIds(currentSpaceId, nextExpanded);
+		await sdk.space(spaceId).labels.delete(labelRef);
+		const nextLabels = await fetchSpaceLabelsFresh(spaceId);
+		if (!isCurrentSpace(spaceId)) return;
+		labels = nextLabels;
+		pruneExpandedLabelIds(spaceId, nextLabels);
 	} catch (error) {
 		console.warn("[labels] Failed to delete label", {
 			labelId: label.id,
@@ -2559,6 +2533,7 @@ function subscribeSidebarUpdates() {
 		({ spaceId, labels: nextLabels }) => {
 			if (!isCurrentSpace(spaceId)) return;
 			labels = nextLabels;
+			labelsSpaceId = spaceId;
 			pruneExpandedLabelIds(spaceId, nextLabels);
 			hydrateSystemLabelDisplays(nextLabels);
 		},
@@ -2601,10 +2576,9 @@ function subscribeSidebarUpdates() {
 		}>;
 		const spaceId = custom.detail?.spaceId;
 		if (!spaceId || !isCurrentSpace(spaceId)) return;
-		const expanded = expandedLabelIdsBySpace[spaceId];
-		if (!expanded) return;
 		for (const labelId of custom.detail?.affectedLabelIds ?? []) {
-			if (expanded.has(labelId)) void loadLabelItems(labelId, { force: true });
+			if (currentExpandedLabelIds.has(labelId))
+				void loadLabelItems(labelId, { force: true });
 			else void markLabelItemsStale(spaceId, labelId);
 		}
 	}
@@ -2671,6 +2645,7 @@ $effect(() => {
 		seenSessionActivity.clear();
 		sessionForks = [];
 		labels = [];
+		labelsSpaceId = null;
 		checkpoints = [];
 		tasks = [];
 		sessionsPageInfo = { hasMore: false, nextCursor: null };
@@ -2698,7 +2673,10 @@ $effect(() => {
 		cancelRenameLabel();
 		clearLabelAutoExpandTimer();
 		untrack(() => {
-			restoreExpandedLabelIds(id);
+			// The storage key is user-scoped, so restore once auth settles.
+			void authStore.ensureLoaded().then(() => {
+				if (isCurrentSpace(id)) restoreExpandedLabelIds(id);
+			});
 			// Cache-first only; network waits until All chats is expanded.
 			void loadSessionsForSpace(id, {
 				network: isSessionsNetworkEnabled(id),
@@ -2711,6 +2689,7 @@ $effect(() => {
 		seenSessionActivity.clear();
 		sessionForks = [];
 		labels = [];
+		labelsSpaceId = null;
 		sessionsPageInfo = { hasMore: false, nextCursor: null };
 		exhaustedFallbackSessionCursor = null;
 		checkpoints = [];

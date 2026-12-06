@@ -1,5 +1,6 @@
 import {
 	APP_SESSION_SOURCES,
+	DEFAULT_SESSION_INITIATOR,
 	getSessionInitiatorLabelSystemKey,
 	getSessionSourceLabelSystemKey,
 	isSessionInitiator,
@@ -24,7 +25,7 @@ export type ChatsFilter = {
 };
 
 export const DEFAULT_CHATS_FILTER: ChatsFilter = {
-	kind: "human",
+	kind: DEFAULT_SESSION_INITIATOR,
 	space: null,
 	archived: false,
 };
