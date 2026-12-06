@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { sessionTurns, spaceSessions } from "@cohub/db";
 import {
@@ -8,18 +7,27 @@ import {
   type ApprovalDecision,
   type RuntimeApproval,
   type SessionApproval,
+  type SessionPendingApproval,
 } from "@cohub/protocol";
 import { db } from "./db/index.js";
-import { redisCommandClient } from "./redis.js";
-import { dispatchRealtimeEvent } from "./channels.js";
+import { redisBestEffortCommandClient, redisCommandClient } from "./redis.js";
+import { dispatchSessionUpdated } from "./realtime-events.js";
 
 export class ApprovalError extends Error {
   constructor(message: string, readonly status: 404 | 409 | 422) { super(message); }
 }
 
-/** Invalidation only; clients read the pending list. */
 async function publishChanged(spaceId: string, sessionId: string) {
-  await dispatchRealtimeEvent({ id: randomUUID(), timestamp: Date.now(), domain: "space", type: "space.session.approvals.changed", spaceId, sessionId, payload: { sessionId } });
+  const pendingApprovalReadAt = new Date().toISOString();
+  const [[session], approvals] = await Promise.all([
+    db.select().from(spaceSessions).where(and(eq(spaceSessions.id, sessionId), eq(spaceSessions.spaceId, spaceId))).limit(1),
+    listRuntimeApprovals(spaceId, sessionId),
+  ]);
+  if (!session) return;
+  await dispatchSessionUpdated({
+    session: { ...session, pendingApproval: summarizePendingApprovals(approvals), pendingApprovalReadAt },
+    changed: ["pendingApproval"],
+  });
 }
 
 /** Only a running Turn of this Space's Session may ask. */
@@ -55,9 +63,33 @@ function parse(raw: string): SessionApproval | null {
   } catch { return null; }
 }
 
+const pendingOf = (entries: Record<string, string>): SessionApproval[] =>
+  Object.values(entries).flatMap((raw) => parse(raw) ?? []).sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+
 export async function listRuntimeApprovals(spaceId: string, sessionId: string): Promise<SessionApproval[]> {
-  const entries = await redisCommandClient.hgetall(runtimeApprovalsKey(spaceId, sessionId));
-  return Object.values(entries).flatMap((raw) => parse(raw) ?? []).sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+  return pendingOf(await redisCommandClient.hgetall(runtimeApprovalsKey(spaceId, sessionId)));
+}
+
+export function summarizePendingApprovals(approvals: SessionApproval[], turnId = approvals.at(-1)?.turnId): SessionPendingApproval | null {
+  const own = approvals.filter((approval) => approval.turnId === turnId);
+  const first = own[0];
+  if (!turnId || !first) return null;
+  const expiresAt = own.reduce((latest, approval) => Date.parse(approval.expiresAt) > Date.parse(latest) ? approval.expiresAt : latest, first.expiresAt);
+  return { turnId, requestedAt: first.requestedAt, expiresAt };
+}
+
+export async function readPendingApprovals(sessions: Array<{ id: string; spaceId: string; turnId: string }>): Promise<Map<string, SessionPendingApproval | null>> {
+  const pending = new Map<string, SessionPendingApproval | null>();
+  if (sessions.length === 0) return pending;
+  const pipeline = redisBestEffortCommandClient.pipeline();
+  for (const session of sessions) pipeline.hgetall(runtimeApprovalsKey(session.spaceId, session.id));
+  const results = (await pipeline.exec()) ?? [];
+  sessions.forEach((session, index) => {
+    const [error, entries] = results[index] ?? [];
+    if (error || !entries) return;
+    pending.set(session.id, summarizePendingApprovals(pendingOf(entries as Record<string, string>), session.turnId));
+  });
+  return pending;
 }
 
 /** The first decision wins; it reaches the Runtime through whichever Gateway holds its connection. */

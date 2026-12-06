@@ -2,6 +2,7 @@ import type { BoardSessionLive } from "@neta-art/cohub/board/render";
 import { untrack } from "svelte";
 import { SvelteSet } from "svelte/reactivity";
 import { boardSessionLive } from "#lib/board/board-session.ts";
+import { minuteClock } from "#lib/clock.svelte.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { sdk } from "#lib/sdk.ts";
 import { unreadTracker } from "#lib/stores/session-state.svelte.ts";
@@ -75,6 +76,7 @@ export function createBoardLiveSessions(input: {
 								session,
 								unreadTracker.isUnread(session, session.lastMessageId),
 								locale,
+								session.pendingApproval ? minuteClock.now : undefined,
 							)
 						: null;
 				const key = view ? JSON.stringify(view) : "";

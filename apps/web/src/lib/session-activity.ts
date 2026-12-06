@@ -1,8 +1,10 @@
+import { sessionAwaitsApproval } from "@cohub/protocol/model";
 import type { SessionRecord } from "@neta-art/cohub";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 
 export type SessionRowStatusKind =
+	| "approval"
 	| "running"
 	| "queued"
 	| "stopping"
@@ -32,11 +34,23 @@ export function getSessionStoppedLabel(
 }
 
 export function getSessionRowStatus(
-	session: Pick<SessionRecord, "activeTurn" | "lastTurnIssue">,
+	session: Pick<
+		SessionRecord,
+		"activeTurn" | "lastTurnIssue" | "pendingApproval"
+	>,
 	unread: boolean,
 	locale: Locale,
+	now?: number,
 ): SessionRowStatus {
 	const turn = session.activeTurn;
+	if (turn && sessionAwaitsApproval(session, now)) {
+		return {
+			kind: "approval",
+			label: m.session_activity_awaiting_approval({}, { locale }),
+			errorMessage: null,
+			startedAt: null,
+		};
+	}
 	if (turn) {
 		const kind =
 			turn.status === "queued"

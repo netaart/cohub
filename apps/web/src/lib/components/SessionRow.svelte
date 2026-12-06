@@ -10,7 +10,7 @@ import {
 	X,
 } from "lucide-svelte";
 import { flushSync, type Snippet } from "svelte";
-import { clock } from "#lib/clock.svelte.ts";
+import { clock, minuteClock } from "#lib/clock.svelte.ts";
 import ListRow from "#lib/components/list-page/ListRow.svelte";
 import ListRowText from "#lib/components/list-page/ListRowText.svelte";
 import type { ListRowDensity } from "#lib/components/list-page/list-row.ts";
@@ -116,6 +116,7 @@ const GLYPHS: Record<
 	Exclude<SessionRowStatusKind, "idle" | "unread">,
 	Glyph
 > = {
+	approval: { shape: "dot", tone: "warning", motion: "slow" },
 	running: { shape: "dots", tone: "activity", motion: "active" },
 	queued: { shape: "dots", tone: "muted", soft: true },
 	stopping: { shape: "dots", tone: "muted", motion: "slow" },
@@ -136,7 +137,14 @@ const dense = $derived(density === "dense");
 const isUnread = $derived(
 	unreadTracker.isUnread(session, session.lastMessageId),
 );
-const status = $derived(getSessionRowStatus(session, isUnread, locale));
+const status = $derived(
+	getSessionRowStatus(
+		session,
+		isUnread,
+		locale,
+		session.pendingApproval ? minuteClock.now : undefined,
+	),
+);
 const glyph = $derived(
 	status.kind === "idle" || status.kind === "unread"
 		? null
@@ -362,7 +370,7 @@ function visibleParticipants(list: Participant[], viewer: string | null) {
 {#snippet secondLine()}
 	{#if glyph}
 		<span class="inline-flex w-full min-w-0 items-center gap-1.5 align-top">
-			<span class="session-status" data-tone={glyph.tone} title={statusText}>
+			<span class="session-status" data-tone={glyph.tone} data-attention={status.kind === "approval" || undefined} title={statusText}>
 				<StatusGlyph {...glyph} class="[--status-glyph-size:5px]" />
 				<span class="truncate">{statusText}</span>
 			</span>
@@ -549,6 +557,11 @@ function visibleParticipants(list: Participant[], viewer: string | null) {
 	.session-status[data-tone="warning"] {
 		--status-tone: var(--color-status-starting);
 		color: var(--color-warning-soft);
+	}
+
+	.session-status[data-attention] {
+		background: color-mix(in oklab, var(--status-tone) 18%, transparent);
+		color: var(--color-text-primary);
 	}
 
 	:global(.session-row[data-unread]) {

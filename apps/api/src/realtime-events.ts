@@ -3,7 +3,7 @@ import { accessPolicies, type sessionMessages } from "@cohub/db";
 import { and, eq } from "drizzle-orm";
 import type { RealtimeMessageRecord, RealtimeSessionFork, RealtimeSessionRecord, RealtimeTaskRecord, RealtimeTurnRecord, SpacePresenceSnapshot } from "@cohub/protocol/realtime";
 import { getRealtimeSpaceRoom } from "@cohub/protocol/realtime";
-import { readSessionInitiator, type MessageRecord, type SessionActiveTurn, type SessionRecord, type SessionTurnIssue, type SessionTurnRecord } from "@cohub/protocol/model";
+import { readSessionInitiator, type MessageRecord, type SessionActiveTurn, type SessionPendingApproval, type SessionRecord, type SessionTurnIssue, type SessionTurnRecord } from "@cohub/protocol/model";
 import type { TaskRunStatus } from "@cohub/protocol/task";
 import { syncSessionBoardsLater } from "./board-session-sync.js";
 import { dispatchRealtimeEvent } from "./channels.js";
@@ -62,6 +62,8 @@ type RealtimeSessionInput = SessionRecord | {
   activeTurn?: SessionActiveTurn | null;
   activeTurnSequence?: number;
   lastTurnIssue?: SessionTurnIssue | null;
+  pendingApproval?: SessionPendingApproval | null;
+  pendingApprovalReadAt?: string;
   archivedAt?: string | null;
   meta?: unknown;
 };
@@ -81,6 +83,9 @@ export const toRealtimeSessionRecord = (session: RealtimeSessionInput): Realtime
     : {}),
   ...(session.lastTurnIssue !== undefined
     ? { lastTurnIssue: session.lastTurnIssue }
+    : {}),
+  ...(session.pendingApproval !== undefined && session.pendingApprovalReadAt
+    ? { pendingApproval: session.pendingApproval, pendingApprovalReadAt: session.pendingApprovalReadAt }
     : {}),
   externalSessionId: session.externalSessionId,
   latestMessageText: session.latestMessageText ?? null,

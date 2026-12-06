@@ -73,6 +73,8 @@ export type SessionListIndexItem = {
 		status: string | null;
 		activeTurn?: SessionRecord["activeTurn"];
 		lastTurnIssue?: SessionRecord["lastTurnIssue"];
+		pendingApproval?: SessionRecord["pendingApproval"];
+		pendingApprovalReadAt?: SessionRecord["pendingApprovalReadAt"];
 		archivedAt?: SessionRecord["archivedAt"];
 		userProfile?: SessionRecord["userProfile"];
 		participantProfiles?: SessionRecord["participantProfiles"];

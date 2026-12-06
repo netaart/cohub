@@ -107,7 +107,7 @@ function viewOf(item: SceneItem<BoardSessionItem>, context: BoardRenderContext):
 function statusColor(status: BoardSessionStatus, context: BoardRenderContext): number {
 	if (status === "running") return context.palette.activity;
 	if (status === "failed") return context.palette.error;
-	if (status === "lost") return context.palette.warning;
+	if (status === "lost" || status === "approval") return context.palette.warning;
 	return context.palette.muted;
 }
 
@@ -360,7 +360,7 @@ export const sessionCardRenderer: BoardCardRenderer = {
 	renderFar: (graphics, item, context) => {
 		if (!isSession(item)) return;
 		const { status, unavailable } = viewOf(item, context);
-		const active = !unavailable && (status === "running" || status === "failed" || status === "lost");
+		const active = !unavailable && (status === "running" || status === "approval" || status === "failed" || status === "lost");
 		drawFarPlate(graphics, item.frame, {
 			fill: context.palette.surface,
 			fillAlpha: unavailable ? 0.6 : 0.96,

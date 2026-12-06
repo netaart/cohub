@@ -7,7 +7,7 @@ process.env.LOG_LEVEL = "silent";
 let status = "running";
 const hashes = new Map<string, Map<string, string>>();
 const published: Array<{ channel: string; message: unknown }> = [];
-const realtime: unknown[] = [];
+const updates: unknown[] = [];
 const hash = (key: string) => hashes.get(key) ?? hashes.set(key, new Map()).get(key) as Map<string, string>;
 const redis = {
   multi() {
@@ -24,10 +24,13 @@ const redis = {
   hdel: async (key: string, field: string) => hash(key).delete(field) ? 1 : 0,
   publish: async (channel: string, message: string) => { published.push({ channel, message: JSON.parse(message) }); return 1; },
 };
-const select = () => ({ from: () => ({ innerJoin: () => ({ where: () => ({ limit: async () => status ? [{ status }] : [] }) }) }) });
+const select = () => ({ from: () => ({
+  innerJoin: () => ({ where: () => ({ limit: async () => status ? [{ status }] : [] }) }),
+  where: () => ({ limit: async () => [{ id: sessionId, spaceId }] }),
+}) });
 mock.module("../src/db/index.js", { namedExports: { db: { select } } });
-mock.module("../src/redis.js", { namedExports: { redisCommandClient: redis } });
-mock.module("../src/channels.js", { namedExports: { dispatchRealtimeEvent: async (event: unknown) => { realtime.push(event); } } });
+mock.module("../src/redis.js", { namedExports: { redisCommandClient: redis, redisBestEffortCommandClient: redis } });
+mock.module("../src/realtime-events.js", { namedExports: { dispatchSessionUpdated: async (input: unknown) => { updates.push(input); } } });
 const { ApprovalError, closeRuntimeApproval, decideRuntimeApproval, listRuntimeApprovals, openRuntimeApproval } = await import("../src/runtime-approvals.js");
 
 const spaceId = randomUUID(), sessionId = randomUUID(), turnId = randomUUID();
@@ -46,7 +49,7 @@ test("a running Turn's approval is listed, decided once and relayed to the Runti
   await assert.rejects(decideRuntimeApproval(spaceId, sessionId, card.id, "decline"), (error: unknown) => error instanceof ApprovalError && error.status === 404);
   assert.deepEqual(await listRuntimeApprovals(spaceId, sessionId), []);
   await new Promise((resolve) => setImmediate(resolve));
-  assert(realtime.length >= 2, "clients are told to refresh");
+  assert(updates.length >= 2, "clients are told to refresh");
 });
 
 test("only running Turns ask; closed and expired cards disappear", async () => {

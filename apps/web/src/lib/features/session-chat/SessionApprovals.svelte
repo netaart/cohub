@@ -59,8 +59,11 @@ $effect(() => {
 	load();
 	const unsubscribe = subscribeSpaceChannel(target.spaceId, (event) => {
 		if (
-			event.type === "space.session.approvals.changed" &&
-			event.sessionId === target.sessionId
+			event.type === "session.updated" &&
+			event.sessionId === target.sessionId &&
+			(event.payload as { changed?: string[] }).changed?.includes(
+				"pendingApproval",
+			)
 		)
 			load();
 	});

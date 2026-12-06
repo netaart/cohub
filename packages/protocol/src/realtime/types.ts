@@ -415,6 +415,8 @@ export type RealtimeSessionRecord = Pick<
   | "activeTurn"
   | "activeTurnSequence"
   | "lastTurnIssue"
+  | "pendingApproval"
+  | "pendingApprovalReadAt"
   | "externalSessionId"
   | "latestMessageText"
   | "lastMessageAt"

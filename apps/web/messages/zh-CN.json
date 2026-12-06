@@ -515,6 +515,7 @@
 	"sidebar_new_label": "新建标签",
 	"sidebar_no_labels": "暂无标签",
 	"sidebar_unread": "未读",
+	"session_activity_awaiting_approval": "等待确认",
 	"session_activity_running": "运行中",
 	"session_activity_running_for": "运行中 {duration}",
 	"session_activity_queued": "排队中",

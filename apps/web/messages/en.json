@@ -515,6 +515,7 @@
 	"sidebar_new_label": "New label",
 	"sidebar_no_labels": "No labels yet",
 	"sidebar_unread": "Unread",
+	"session_activity_awaiting_approval": "Needs approval",
 	"session_activity_running": "Running",
 	"session_activity_running_for": "Running {duration}",
 	"session_activity_queued": "Queued",

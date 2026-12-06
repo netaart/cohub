@@ -157,6 +157,21 @@ export type SessionTurnIssue = {
   errorMessage: string | null;
 };
 
+export type SessionPendingApproval = {
+  turnId: string;
+  requestedAt: string;
+  expiresAt: string;
+};
+
+export const sessionAwaitsApproval = (
+  session: Pick<SessionRecord, "activeTurn" | "pendingApproval">,
+  now = Date.now(),
+): boolean => {
+  const pending = session.pendingApproval;
+  const turn = session.activeTurn;
+  return Boolean(pending && turn && turn.id === pending.turnId && turn.status !== "queued" && Date.parse(pending.expiresAt) > now);
+};
+
 export const SESSION_ARCHIVED_LABEL_SYSTEM_KEY = "session:archived";
 
 export type SessionArchiveFilter = "exclude" | "only" | "include";
@@ -175,6 +190,8 @@ export type SessionRecord = {
   activeTurn?: SessionActiveTurn | null;
   activeTurnSequence?: number;
   lastTurnIssue?: SessionTurnIssue | null;
+  pendingApproval?: SessionPendingApproval | null;
+  pendingApprovalReadAt?: string;
   externalSessionId: string | null;
   meta: Record<string, unknown> | null;
   latestMessageText: string | null;

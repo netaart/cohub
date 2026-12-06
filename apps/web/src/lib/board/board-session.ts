@@ -26,8 +26,9 @@ export function boardSessionLive(
 	session: SessionRecord,
 	unread: boolean,
 	locale: Locale,
+	now?: number,
 ): BoardSessionLive {
-	const row = getSessionRowStatus(session, unread, locale);
+	const row = getSessionRowStatus(session, unread, locale, now);
 	const status: BoardSessionStatus = row.kind === "unread" ? "idle" : row.kind;
 	const title =
 		getSessionListTitle(session) ?? m.sidebar_new_chat({}, { locale });

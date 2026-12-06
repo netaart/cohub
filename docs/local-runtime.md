@@ -301,8 +301,9 @@ Use local settings replaces it, which then runs the Runtime's defaults.
 **Approval cards.** When Codex asks to run a command or change files during a Cohub Turn
 (`item/commandExecution/requestApproval`, `item/fileChange/requestApproval`), the Runtime sends an
 `approval` native event through the Gateway; the API keeps it in Redis (`runtime:approvals:*`) and
-tells the Space room (`space.session.approvals.changed`), and the composer shows a card with the
-command or files, its reason and working directory. Allow, Allow for this chat (where Codex offers
+publishes the Session's `pendingApproval` (Turn and times only) in a `session.updated` event. Chat
+lists show the Chat as needing approval, and the composer shows a card with the command or files,
+its reason and working directory. Allow, Allow for this chat (where Codex offers
 it) and Decline need `session.prompt.fullaccess`; the first answer wins and reaches the Runtime as
 a `runtime.approval.decision` push from whichever Gateway holds its connection. A card nobody
 answers within 30 minutes, a Turn that ends or is stopped, and a Runtime that loses its connection

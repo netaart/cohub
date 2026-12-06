@@ -1,10 +1,11 @@
-import { readSessionInitiator, type SessionArchiveFilter, type SessionRecord } from "@neta-art/cohub";
+import { readSessionInitiator, sessionAwaitsApproval, type SessionArchiveFilter, type SessionRecord } from "@neta-art/cohub";
 import type { Column } from "./output.js";
 
-type SessionStatusFields = Pick<SessionRecord, "activeTurn" | "lastTurnIssue" | "archivedAt">;
+type SessionStatusFields = Pick<SessionRecord, "activeTurn" | "lastTurnIssue" | "pendingApproval" | "archivedAt">;
 
 export function sessionStatusText(session: Partial<SessionStatusFields>): string {
   const turn = session.activeTurn;
+  if (turn && sessionAwaitsApproval(session)) return "awaiting approval";
   if (turn) return turn.status === "abort_requested" ? "stopping" : turn.status;
   if (session.archivedAt) return "archived";
   const issue = session.lastTurnIssue;
