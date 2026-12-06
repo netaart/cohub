@@ -10,6 +10,10 @@ import { formatDate, formatDateTime } from "#lib/i18n/format.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { multiplierLabel } from "#lib/model-pricing.ts";
 import { m } from "#lib/paraglide/messages.js";
+import {
+	attributionKindLabel,
+	attributionName,
+} from "#lib/resource-kit/model-usage.ts";
 import { formatBalance } from "./format.ts";
 import {
 	type LedgerRun,
@@ -156,6 +160,7 @@ $effect(() => onBillingChange(() => void feed.refresh()));
 	{@const sub = detail(run.first)}
 	{@const pricing = run.first.kind === "usage" ? runPricing(run.items) : null}
 	{@const pricingText = pricing ? pricingSummary(pricing) : ""}
+	{@const attribution = run.first.kind === "usage" ? run.first.attribution : null}
 	<span class="flex w-3.5 shrink-0 justify-center text-text-tertiary">
 		{#if run.items.length > 1}<ChevronRight class="h-3 w-3 transition-transform duration-150 {open ? 'rotate-90' : ''}" />{/if}
 	</span>
@@ -166,7 +171,10 @@ $effect(() => onBillingChange(() => void feed.refresh()));
 			{#if run.items.length > 1}<span class="shrink-0 font-mono text-[11px] text-text-tertiary">×{run.items.length}</span>{/if}
 			{#if statusLabel(run.status)}<span class="tag shrink-0">{statusLabel(run.status)}</span>{/if}
 		</span>
-		<span class="mt-0.5 block font-mono text-[11px] tabular-nums text-text-placeholder">{timeRange(run)}</span>
+		<span class="mt-0.5 flex min-w-0 items-baseline gap-1.5 text-[11px] text-text-placeholder">
+			<span class="shrink-0 font-mono tabular-nums">{timeRange(run)}</span>
+			{#if attribution}<span class="min-w-0 truncate" title={attributionKindLabel(attribution.kind, locale)}>· {attributionName(attribution, locale)}</span>{/if}
+		</span>
 	</span>
 	<span class="flex shrink-0 flex-col items-end">
 		{@render amount(run.amountUsd, run.status)}

@@ -13,6 +13,7 @@ import {
   type PricingPayer,
 } from "@cohub/billing";
 import type { Job } from "bullmq";
+import { chargedBy } from "@cohub/core/model-usage";
 import { parseGenerationReserveHold, refundGenerationQuota } from "@cohub/core/generation-billing";
 import { pricedReason } from "@cohub/core/usage-pricing";
 import { generationReserveHolds } from "../generation-billing.js";
@@ -33,7 +34,8 @@ import type { TaskPayload } from "@cohub/protocol/task";
 import { defaultJobRetention } from "@cohub/infra/bullmq";
 import { config } from "../config.js";
 import { normalizeGenerationError, withGenerationRetry } from "../generation-errors.js";
-import { recordGenerationUsageStatsHourly } from "../generation-usage-stats.js";
+import { countOutputMedia, recordGenerationFailure, recordGenerationSuccess, type GenerationUsageRecord } from "../generation-usage-stats.js";
+import { modelCategoryFromDeclaration, normalizeUsageAttribution } from "@cohub/protocol/model-usage";
 import { createGenerationTaskFetch } from "../generation-task-fetch.js";
 import { redisCommandClient } from "../redis.js";
 import { enqueueTask } from "./enqueue.js";
@@ -95,45 +97,13 @@ function parseGenerationTaskData(data: unknown): GenerationTaskData & { pricing:
     pricing: parsePricing(data),
     reserveHold: parseGenerationReserveHold(data.reserveHold),
     appId: typeof data.appId === "string" && data.appId ? data.appId : null,
+    attribution: normalizeUsageAttribution(data.attribution),
   };
 }
 
 function getGenerationApiKey(): string {
   if (!config.generationApiKey) throw new GenerationConfigError("Missing required env: GENERATION_API_KEY");
   return config.generationApiKey;
-}
-
-async function recordGenerationStatsSafe(input: {
-  taskRunId: string;
-  userId: string;
-  spaceId: string;
-  sessionId?: string | null;
-  usageType: string;
-  adapterType?: string | null;
-  model: string;
-  costTotal: number;
-}) {
-  try {
-    await recordGenerationUsageStatsHourly({
-      taskRunId: input.taskRunId,
-      userId: input.userId,
-      spaceId: input.spaceId,
-      sessionId: input.sessionId,
-      usageType: input.usageType,
-      adapterType: input.adapterType ?? null,
-      model: input.model,
-      costTotal: input.costTotal,
-    });
-  } catch (error) {
-    console.warn("[UsageStats] failed to record generation usage stats", {
-      userId: input.userId,
-      spaceId: input.spaceId,
-      model: input.model,
-      usageType: input.usageType,
-      taskRunId: input.taskRunId,
-      error,
-    });
-  }
 }
 
 /**
@@ -155,6 +125,7 @@ async function enqueueGenerationBillingRetry(input: {
   payer: GenerationBillingRetryTaskData["payer"];
   reason: string;
   quota: GenerationUsageBilling["quota"];
+  modelUsage: GenerationBillingRetryTaskData["modelUsage"];
 }) {
   const data: GenerationBillingRetryTaskData = {
     schemaVersion: 2,
@@ -169,6 +140,7 @@ async function enqueueGenerationBillingRetry(input: {
     payer: input.payer ?? null,
     reason: input.reason,
     ...(input.quota ? { quota: input.quota } : {}),
+    modelUsage: input.modelUsage,
   };
   // Credit consumption remains idempotent via operationId `generation:${taskRunId}`.
   await enqueueTask({
@@ -209,7 +181,8 @@ async function recordGenerationUsageBilling(input: {
   sessionId?: string | null;
   turnId?: string | null;
   payer: GenerationBillingRetryTaskData["payer"];
-}): Promise<GenerationUsageBilling> {
+  usage: GenerationUsageRecord;
+}): Promise<{ billing: GenerationUsageBilling; charged?: GenerationUsageRecord["charged"] }> {
   // An unpinned charge is priced for the user; the wallet router swaps in the wallet price if it pays.
   const charge = chargeFor(input.pricing, input.payer ?? "personal", input.officialCostUsd, input.model);
   const walletCharge = input.payer ? null : chargeFor(input.pricing, "space_wallet", input.officialCostUsd, input.model);
@@ -234,16 +207,17 @@ async function recordGenerationUsageBilling(input: {
     usageType: input.usageType,
     adapterType: input.adapterType ?? null,
   };
-  if (charge.skipReason) return { ...billingPricing, status: "skipped", reason: charge.skipReason };
+  if (charge.skipReason) return { billing: { ...billingPricing, status: "skipped", reason: charge.skipReason } };
   if (!billingOperations.status.configured) {
-    return { ...billingPricing, status: "skipped", reason: "billing_not_configured" };
+    return { billing: { ...billingPricing, status: "skipped", reason: "billing_not_configured" } };
   }
   if (!input.taskRunId) {
-    return { ...billingPricing, status: "skipped", reason: "missing_task_run_id" };
+    return { billing: { ...billingPricing, status: "skipped", reason: "missing_task_run_id" } };
   }
 
   try {
     const result = await spaceWalletBilling.recordUsage({
+      attribution: input.usage.attribution,
       retryOnly: input.retryOnly,
       payer: input.payer,
       spaceId: input.spaceId,
@@ -265,13 +239,15 @@ async function recordGenerationUsageBilling(input: {
     }
     if (result.status === "disabled" || result.status === "skipped") {
       return {
-        ...billingPricing,
-        ...charged,
-        status: "skipped",
-        reason: result.status === "disabled" ? "billing_disabled" : "record_failed",
+        billing: {
+          ...billingPricing,
+          ...charged,
+          status: "skipped",
+          reason: result.status === "disabled" ? "billing_disabled" : "record_failed",
+        },
       };
     }
-    return { ...billingPricing, ...charged, status: result.status === "overage" ? "overage" : "recorded" };
+    return { billing: { ...billingPricing, ...charged, status: result.status === "overage" ? "overage" : "recorded" }, charged: chargedBy(result) };
   } catch (error) {
     console.warn("[Billing] failed to record generation usage; enqueueing retry", { ...context, error });
     await enqueueGenerationBillingRetry({
@@ -289,10 +265,11 @@ async function recordGenerationUsageBilling(input: {
       payer: input.payer,
       reason: charge.reason,
       quota,
+      modelUsage: { operation: input.usage.operation, modelCategory: input.usage.modelCategory, attribution: input.usage.attribution ?? null },
     }).catch((enqueueError) => {
       console.warn("[Billing] failed to enqueue generation billing retry", { ...context, error: enqueueError });
     });
-    return { ...billingPricing, status: "skipped", reason: "record_failed" };
+    return { billing: { ...billingPricing, status: "skipped", reason: "record_failed" } };
   }
 }
 
@@ -307,6 +284,13 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
   const data = parseGenerationTaskData(payload.data);
   const taskRunId = context?.taskRunId ?? String(job.id ?? "");
   let delivered = false;
+  let usage: GenerationUsageRecord | null = null;
+  let gatewayRequests = 0;
+  let attemptStart = 0;
+  const recordFailedAttempt = async () => {
+    if (usage && gatewayRequests > attemptStart) await recordGenerationFailure(taskRunId, usage);
+    attemptStart = gatewayRequests;
+  };
   const runnable = await markGenerationSessionRunning(taskRunId).catch((error) => {
     console.warn("[GenerationSession] failed to mark turn running", error);
     return null;
@@ -339,7 +323,6 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
         });
     if (billingDecision.status === "blocked") throw new BillingAccessBlockedError(billingDecision);
 
-    let gatewayRequests = 0;
     const client = createGenerationClient({
       models: [declaration],
       includeBuiltinModels: false,
@@ -350,6 +333,16 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
       }),
       ...(config.generationBaseUrl ? { baseUrl: config.generationBaseUrl } : {}),
     });
+    usage = {
+      userId,
+      spaceId,
+      sessionId,
+      operation: payload.type === TURN_SPEECH_TASK_TYPE ? "speech" : "generation",
+      modelCategory: modelCategoryFromDeclaration(declaration.category),
+      provider: declaration.adapter?.type ?? null,
+      model: data.model,
+      attribution: data.attribution,
+    };
     const result = await withGenerationRetry(
       () => client.generateResult({
         model: data.model,
@@ -359,15 +352,16 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
       }),
       {
         gatewayRequests: () => gatewayRequests,
-        onRetry: (error) => console.warn("[Generation] retrying after a provider failure", {
-          taskRunId,
-          model: data.model,
-          error: normalizeGenerationError(error).message,
-        }),
+        onRetry: async (error) => {
+          console.warn("[Generation] retrying after a provider failure", { taskRunId, model: data.model, error: normalizeGenerationError(error).message });
+          await recordFailedAttempt();
+        },
       },
     );
 
-    const billing = await recordGenerationUsageBilling({
+    const providerUsage = usage;
+    usage = null;
+    const { billing, charged } = await recordGenerationUsageBilling({
       retryOnly: job.attemptsMade > 0 || job.attemptsStarted > 1,
       userId,
       taskRunId,
@@ -380,6 +374,7 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
       sessionId,
       turnId,
       payer: data.reserveHold?.payer.type ?? null,
+      usage: providerUsage,
     });
     if (data.reserveHold) {
       // An uncommitted charge keeps its hold; the billing retry releases it once the debit lands, else the TTL does.
@@ -404,17 +399,7 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
       });
     }
 
-    // Success-only rollup (idempotent via taskRunId). Failures stay out to avoid retry noise.
-    await recordGenerationStatsSafe({
-      taskRunId,
-      userId,
-      spaceId,
-      sessionId,
-      usageType,
-      adapterType: declaration.adapter?.type,
-      model: data.model,
-      costTotal: result.cost ?? 0,
-    });
+    await recordGenerationSuccess(taskRunId, { ...providerUsage, costUsd: result.cost ?? 0, mediaCount: countOutputMedia(result.content), charged });
 
     const taskResult = {
       model: data.model,
@@ -432,6 +417,7 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
     });
     return taskResult;
   } catch (error) {
+    await recordFailedAttempt();
     // Quota covers results the user receives; a task that never persisted its output gets it back.
     if (!delivered) {
       await refundGenerationQuota({ billing: billingOperations, taskRunId, userId, quota: data.pricing.quota, error: (message, details) => console.error(message, details) });

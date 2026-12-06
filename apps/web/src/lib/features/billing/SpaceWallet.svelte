@@ -12,6 +12,10 @@ import { AccountResource } from "#lib/features/settings/account-resource.svelte.
 import { formatCurrency, formatDateTime } from "#lib/i18n/format.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
+import {
+	attributionKindLabel,
+	attributionName,
+} from "#lib/resource-kit/model-usage.ts";
 import { sdk } from "#lib/sdk.ts";
 import { buildSpaceRootRoute } from "#lib/space-routes.ts";
 import { cacheSpaceRecordSoon } from "#lib/stores/space-record-cache.ts";
@@ -187,6 +191,9 @@ onMount(() => {
                 <span class="shrink-0">{formatDateTime(item.createdAt, locale)}</span>
                 {#if item.actorUserId}
                   <UserIdentity name={profile?.displayName ?? item.actorUserId.slice(0, 8)} avatarUrl={profile?.avatarUrl} username={profile?.username} seed={item.actorUserId} size="xxs" class="min-w-0" nameClass="truncate" />
+                {/if}
+                {#if item.kind === "usage" && item.attribution}
+                  <span class="min-w-0 truncate" title={attributionKindLabel(item.attribution.kind, locale)}>· {attributionName(item.attribution, locale)}</span>
                 {/if}
               </div>
             </div>

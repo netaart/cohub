@@ -14,6 +14,8 @@ import { jsonError } from "../lib/json-error.js";
 import { getOptionalAuth, useAuth } from "../lib/middleware.js";
 import { trialCredit } from "../space-wallet-billing.js";
 import { usagePricing } from "../usage-pricing.js";
+import { readLedgerTags } from "../usage-attributions.js";
+import { db } from "../db/index.js";
 
 const router = new Hono();
 const BILLING_PAGE_SIZE = 10;
@@ -213,10 +215,11 @@ router.get("/balance-activities", async (c) => {
     filter: filter as BillingBalanceActivityFilter | undefined,
     quotaTokenTypes: [...(await quotaParameters()).keys()],
   });
-  if (!legacyPage) return c.json({ activities });
+  const items = (await readLedgerTags(db, activities.items)).map(({ actorUserId: _actor, ...item }) => item);
+  if (!legacyPage) return c.json({ activities: { ...activities, items } });
   const hasMore = activities.nextCursor !== null && offset + limit < LEGACY_ACTIVITY_MAX_OFFSET;
   return c.json({
-    activities: { ...activities, page: legacyPage, pagination: { hasMore, nextPage: hasMore ? legacyPage + 1 : null } },
+    activities: { ...activities, items, page: legacyPage, pagination: { hasMore, nextPage: hasMore ? legacyPage + 1 : null } },
   });
 });
 

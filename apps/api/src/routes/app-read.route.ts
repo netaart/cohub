@@ -25,6 +25,9 @@ import { getLikeCount } from "@cohub/core/labels";
 import { publicAppPath, redirectTarget, resolvePublicSpace } from "../slug-history.js";
 import { getAppWebViews, getAppViewStats } from "../app-view-stats.js";
 import { SLUG_RE, getAppById, getAppCurrentVersion, getAppVersionByNumber, getAppVersionContent, getPublishedAppContent, recordResolvedAppView, resolveAppPublisher } from "./app-content.js";
+import { loadAppModelUsage } from "../usage-attributions.js";
+
+const APP_STATS_DAYS = 30;
 
 /** Revalidate so a publish shows on the next load; version content is immutable. */
 const PUBLIC_APP_HTTP_CACHE = "public, no-cache";
@@ -291,8 +294,12 @@ router.get("/:id/stats", async (c) => {
   const app = await getAppById(id);
   if (!app) return c.json({ message: "app not found" }, 404);
   if (!(await hasPermission(user, "app.manage", { spaceId: app.spaceId }))) return authzDenied(c);
-  const [stats, totalLikes] = await Promise.all([getAppViewStats(app.id), getLikeCount(db, "app", app.id)]);
-  return c.json({ ...stats, summary: { ...stats.summary, totalLikes } });
+  const [stats, totalLikes, modelUsage] = await Promise.all([
+    getAppViewStats(app.id),
+    getLikeCount(db, "app", app.id),
+    loadAppModelUsage(db, app.id, APP_STATS_DAYS),
+  ]);
+  return c.json({ ...stats, summary: { ...stats.summary, totalLikes }, modelUsage });
 });
 
 router.get("/:id", async (c) => {

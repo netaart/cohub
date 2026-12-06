@@ -1,7 +1,7 @@
-import { generationUsageStatsHourly, tokenUsageStatsHourly } from "@cohub/db";
+import { modelUsageStatsHourly } from "@cohub/db";
 import { resolveHarness, type HarnessKind, type UsageCredential } from "@cohub/protocol/runtime";
-import { sql } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
+import { sql, type SQL } from "drizzle-orm";
+import type { AnyPgColumn, PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 
 const toFiniteNumber = (value: unknown): number => {
   const numberValue = Number(value);
@@ -184,31 +184,70 @@ function summarizeUsageHourly(hourly: readonly UsageSummary[]): UsageSummary {
 	);
 }
 
-/** Column selection shared by all usage queries. */
-export const USAGE_SELECT_COLUMNS = {
-  bucketStartAt: tokenUsageStatsHourly.bucketStartAt,
-  totalTokens: tokenUsageStatsHourly.totalTokens,
-  inputTokens: tokenUsageStatsHourly.inputTokens,
-  outputTokens: tokenUsageStatsHourly.outputTokens,
-  cacheReadTokens: tokenUsageStatsHourly.cacheReadTokens,
-  cacheWriteTokens: tokenUsageStatsHourly.cacheWriteTokens,
-  costInput: tokenUsageStatsHourly.costInput,
-  costOutput: tokenUsageStatsHourly.costOutput,
-  costCacheRead: tokenUsageStatsHourly.costCacheRead,
-  costCacheWrite: tokenUsageStatsHourly.costCacheWrite,
-  costTotal: tokenUsageStatsHourly.costTotal,
-  requestCount: tokenUsageStatsHourly.requestCount,
-  successCount: tokenUsageStatsHourly.successCount,
-  errorCount: tokenUsageStatsHourly.errorCount,
-  harness: tokenUsageStatsHourly.harness,
-  credential: tokenUsageStatsHourly.credential,
-  provider: tokenUsageStatsHourly.provider,
-  host: tokenUsageStatsHourly.host,
-  model: tokenUsageStatsHourly.model,
-} as const;
+const usage = modelUsageStatsHourly;
+const sum = (column: AnyPgColumn) => sql<number>`coalesce(sum(${column}), 0)::float8`;
+const sumUsd = (column: AnyPgColumn) => sql<string>`coalesce(sum(${column}), 0)::text`;
+const orNull = (column: AnyPgColumn) => sql<string | null>`nullif(${column}, '')`;
+
+const usageRowColumns = (masked: boolean) => ({
+  bucketStartAt: usage.bucketStartAt,
+  modelCategory: usage.modelCategory,
+  harness: usage.harness,
+  credential: usage.credential,
+  provider: masked ? publicUsageLabel(usage.provider) : orNull(usage.provider),
+  host: masked ? publicUsageLabel(usage.host) : orNull(usage.host),
+  model: orNull(usage.model),
+  totalTokens: sum(usage.totalTokens),
+  inputTokens: sum(usage.inputTokens),
+  outputTokens: sum(usage.outputTokens),
+  cacheReadTokens: sum(usage.cacheReadTokens),
+  cacheWriteTokens: sum(usage.cacheWriteTokens),
+  costInput: sumUsd(usage.costInputUsd),
+  costOutput: sumUsd(usage.costOutputUsd),
+  costCacheRead: sumUsd(usage.costCacheReadUsd),
+  costCacheWrite: sumUsd(usage.costCacheWriteUsd),
+  costTotal: sumUsd(usage.costTotalUsd),
+  requestCount: sum(usage.requestCount),
+  successCount: sum(usage.successCount),
+  errorCount: sum(usage.errorCount),
+});
+
+/** Trending keeps its original scope; widen these to rank more operations. */
+export const LLM_TRENDING_SCOPE = sql`${usage.modelCategory} = 'llm' and ${usage.operation} in ('agent_turn', 'compaction', 'image_to_text', 'unknown')`;
+export const GENERATION_TRENDING_SCOPE = sql`${usage.modelCategory} <> 'llm' and ${usage.operation} in ('generation', 'speech', 'unknown')`;
+
+const generationUsageType = (category: string) => category === "uncategorized" ? "generation" : `generation.${category}`;
+
+// biome-ignore lint/suspicious/noExplicitAny: any Postgres driver.
+type Executor = PgDatabase<PgQueryResultHKT, any, any>;
+
+export async function loadUsageRows(db: Executor, where: SQL, options: { masked?: boolean } = {}): Promise<{ rows: UsageRow[]; generationRows: GenerationUsageRow[] }> {
+  const grouped = await db.select(usageRowColumns(options.masked ?? false)).from(usage).where(where).groupBy(
+    usage.bucketStartAt, usage.modelCategory, usage.harness, usage.credential, usage.provider, usage.host, usage.model,
+  );
+  const rows: UsageRow[] = [];
+  const generationRows: GenerationUsageRow[] = [];
+  for (const { modelCategory, ...row } of grouped) {
+    if (modelCategory === "llm") {
+      rows.push(row);
+      continue;
+    }
+    generationRows.push({
+      bucketStartAt: row.bucketStartAt,
+      costTotal: row.costTotal,
+      requestCount: row.requestCount,
+      successCount: row.successCount,
+      errorCount: row.errorCount,
+      provider: row.provider ?? "unknown",
+      model: row.model,
+      usageType: generationUsageType(modelCategory),
+    });
+  }
+  return { rows, generationRows };
+}
 
 export const publicUsageLabel = (column: AnyPgColumn) => sql<string | null>`case
-  when ${tokenUsageStatsHourly.credential} <> 'user' or ${column} is null then ${column}
+  when ${usage.credential} <> 'user' or nullif(${column}, '') is null then nullif(${column}, '')
   when char_length(${column}) > 7 then left(${column}, 2) || '***' || right(${column}, 2)
   else left(${column}, 1) || '***' end`;
 
@@ -398,17 +437,6 @@ export function aggregateUserModelRankings(
       .map((row) => ({ ...row, costTotal: Number(row.costTotal.toFixed(8)) })),
   };
 }
-
-export const GENERATION_USAGE_SELECT_COLUMNS = {
-  bucketStartAt: generationUsageStatsHourly.bucketStartAt,
-  costTotal: generationUsageStatsHourly.costTotal,
-  requestCount: generationUsageStatsHourly.requestCount,
-  successCount: generationUsageStatsHourly.successCount,
-  errorCount: generationUsageStatsHourly.errorCount,
-  provider: generationUsageStatsHourly.provider,
-  model: generationUsageStatsHourly.model,
-  usageType: generationUsageStatsHourly.usageType,
-} as const;
 
 /** Aggregate generation usage rows into hourly buckets and a summary. */
 function aggregateGenerationUsageRows(

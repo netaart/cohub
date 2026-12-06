@@ -40,6 +40,7 @@ import { billingBlockedResponse } from "../../lib/billing-blocked.js";
 import { getRequestSource, resolveSessionSourceFromRequest } from "../../lib/request-source.js";
 import { resolvePromptModelCredential } from "../../llm/models.js";
 import { applySessionLabels, resolveLabelRefIds } from "./session-labels.js";
+import { getRequestAttribution } from "../../lib/request-attribution.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 const router = new Hono();
@@ -455,6 +456,7 @@ router.post("/:id/prompt", async (c) => {
         source: resolveSessionSourceFromRequest(c, body.source),
         requestSource: getRequestSource(c),
         appId: getAppSessionAppId(c, spaceId),
+        attribution: getRequestAttribution(c),
       });
       const [session, turn] = await Promise.all([
         getSpaceSessionById(execution.sessionId),
@@ -625,6 +627,7 @@ router.post("/:id/prompt", async (c) => {
         accessMode,
         env: promptEnv,
         context: { kind: "public_api", requestId: getCurrentRequestId(), auth: await getPromptAuthContext(c, spaceId) },
+        attribution: getRequestAttribution(c),
       }, {}, requestedModel && requestedProvider && modelCredential
         ? { prevalidatedModel: { provider: requestedProvider, model: requestedModel, credential: modelCredential } }
         : {});

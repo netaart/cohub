@@ -24,6 +24,7 @@ import { resolveSessionTurnOrigin } from "@cohub/core/sessions";
 import { turnEventRequestSource } from "@cohub/protocol/model";
 import { buildAppActionCommand } from "@cohub/core/apps";
 import { SPACE_HOOK_TASK_TYPE, type SpaceHookEventEnvelope } from "@cohub/protocol";
+import { hookAttributionId } from "@cohub/protocol/model-usage";
 import { APP_ACTION_EXECUTION_SOURCE } from "@cohub/protocol/task";
 import type { TaskPayload } from "@cohub/protocol/task";
 import type { Job } from "bullmq";
@@ -308,6 +309,9 @@ async function runCommandHook(input: {
             viewerUserId: input.userId,
           }
         : {}),
+      attribution: uses
+        ? { kind: "app_action", id: uses.appId, versionId: uses.appVersionId }
+        : { kind: "hook", id: hookAttributionId(input.spaceId, input.hook.path) },
       env: mergeSpaceHookExecutionEnv({
         userEnv: input.hook.env,
         hookEnv: input.hookEnv,

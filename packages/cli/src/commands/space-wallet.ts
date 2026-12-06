@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Command } from "commander";
 import { authSource } from "../auth.js";
 import { createClient } from "../client.js";
+import { ATTRIBUTION_COLUMN } from "../model-usage.js";
 import { handleHttp, json as outJson, jsonRequested, ok, table, warn } from "../output.js";
 import { resolveSpace } from "../space.js";
 
@@ -52,7 +53,7 @@ export function registerSpaceWallet(spaces: Command): void {
     try {
       const value = await (await space()).activities(opts.cursor);
       if (jsonRequested(opts)) return outJson(value);
-      table(value.items, [{ key: "title", label: "Activity" }, { key: "amountUsd", label: "Amount (USD)" }, { key: "actorUserId", label: "User" }, { key: "createdAt", label: "Date" }]);
+      table(value.items, [{ key: "title", label: "Activity" }, { key: "amountUsd", label: "Amount (USD)" }, { key: "actorUserId", label: "User" }, ATTRIBUTION_COLUMN, { key: "createdAt", label: "Date" }]);
       if (value.nextCursor) console.log(`\n  More: --cursor ${value.nextCursor}`);
     } catch (cause) { handleHttp(cause); }
   });

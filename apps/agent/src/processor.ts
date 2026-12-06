@@ -38,6 +38,7 @@ import { createTurnExecutionToken, getQueueWaitMs, logSpaceBootstrapWarning, res
 import { BUSY_RETRY_MAX_DELAY_MS, clearRetryState, requeueTurnJob } from "./turn-retry.js";
 import { type TurnUserMessage, clearActiveTurnContext, contentToAgentMessage, normalizeTurnUserMeta, setActiveTurnContext } from "./turn-context.js";
 import { getShellCommandBlock, runDirectShellCommandTurn } from "./shell-command-turn.js";
+import { normalizeUsageAttribution } from "@cohub/protocol/model-usage";
 
 const sessionHandles = new Map<string, SessionHandle>();
 const tools = createSandboxCodingTools();
@@ -432,6 +433,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
 
       const ownerUserMessageId = batch.executionBatch.anchorUserMessageId ?? turnUserMessages.at(-1)?.userMessageId ?? null;
       const executionScopes = getPromptAuthScopes(promptContext?.auth, data.spaceId);
+      const attribution = normalizeUsageAttribution(ownerMeta.attribution);
       const executionToken = await createTurnExecutionToken({
         accessMode,
         actorUserId,
@@ -440,6 +442,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
         turnId: batch.ownerTurn.id,
         source: ownerMeta.source,
         promptAuth: promptContext?.auth,
+        attribution,
       });
       const turnMetrics = { llmRoundCount: 0, toolCallCount: 0 };
       const assistantMessageTiming = { startedAt: null as string | null };
@@ -495,6 +498,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
             actorUserId,
             executionToken,
             executionScopes,
+            attribution,
             sourceClientId,
             fileVisibility,
             requestId,
@@ -567,6 +571,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
           actorUserId,
           executionToken,
           executionScopes,
+          attribution,
           sourceClientId,
           fileVisibility,
           requestId,

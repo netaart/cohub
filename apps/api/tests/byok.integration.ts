@@ -7,7 +7,8 @@ import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-code
 import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
-import { recordTokenUsage, tokenUsageIncrements } from "@cohub/core/sessions";
+import { recordModelUsage } from "@cohub/core/model-usage";
+import { llmMessageUsageRecords } from "@cohub/core/sessions";
 import * as schema from "@cohub/db";
 import {
   BYOK_REFRESH_LEAD_MS,
@@ -347,9 +348,11 @@ test("owners see each user's session usage recorded under <owner>/<name>; a prov
 
   const space = "00000000-0000-4000-8000-000000000001";
   const session = "00000000-0000-4000-8000-00000000000a";
-  const record = (userId: string | null, provider: string, totalTokens: number, message: { role?: string; meta?: Record<string, unknown>; errorMessage?: string } = {}) => Promise.all(
-    tokenUsageIncrements(
+  const record = (userId: string | null, provider: string, totalTokens: number, message: { role?: string; meta?: Record<string, unknown>; errorMessage?: string } = {}) => recordModelUsage(
+    db,
+    llmMessageUsageRecords(
       {
+        id: crypto.randomUUID(),
         sessionId: session,
         role: message.role ?? "assistant",
         provider,
@@ -360,8 +363,8 @@ test("owners see each user's session usage recorded under <owner>/<name>; a prov
         stopReason: message.errorMessage ? "error" : "stop",
         createdAt: new Date(),
       },
-      { spaceId: space, userId },
-    ).map((increment) => recordTokenUsage(db, increment)),
+      { spaceId: space, userId, attribution: null },
+    ),
   );
   await record("u-hal", "gus/codex", 120);
   await record("u-hal", "gus/codex", 15, { errorMessage: "failed" });
@@ -375,7 +378,7 @@ test("owners see each user's session usage recorded under <owner>/<name>; a prov
 
   assert.deepEqual((await deleteByokProvider(db, "u-gus", "codex")).sort(), ["u-gus", "u-hal"]);
   assert.deepEqual(await listByokRuntimeProviders(db, "u-hal"), []);
-  await client.query("UPDATE v2.token_usage_stats_hourly SET bucket_start_at = bucket_start_at - interval '1 hour'");
+  await client.query("UPDATE v2.model_usage_stats_hourly SET bucket_start_at = bucket_start_at - interval '1 hour'");
   await connect({ userId: "u-gus", name: "codex", kind: "openai-codex", credential: credential("t", hour()), models: null });
   assert.deepEqual((await listByokProviders(db, "u-gus")).providers[0]?.usage, []);
 });

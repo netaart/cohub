@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import type { UsageAttribution } from "@cohub/protocol/model-usage";
 
 import { verifyExecutionGrant, type ExecutionGrantPayload } from "./execution-grants.js";
 export type { AuthUserProfile } from "@cohub/identity";
@@ -31,6 +32,7 @@ export type ExecutionAuthPrincipal = {
   turnId: string | null;
   source: string;
   scopes: string[];
+  attribution: UsageAttribution | null;
   expiresAt: number;
 };
 
@@ -54,6 +56,7 @@ function toExecutionAuthPrincipal(grant: ExecutionGrantPayload): ExecutionAuthPr
     turnId: grant.turnId,
     source: grant.source,
     scopes: grant.scopes ?? [],
+    attribution: grant.attribution ?? null,
     expiresAt: grant.exp * 1000,
   };
 }

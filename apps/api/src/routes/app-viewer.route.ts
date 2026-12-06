@@ -25,6 +25,7 @@ import {
 import { hasPermission, resolveUserSpacePermissions } from "../permissions.js";
 import { createAppSessionToken, APP_SESSION_TTL_SECONDS, APP_VIEWER_GRANT_TTL_SECONDS } from "../app-sessions.js";
 import { APP_ACTION_EXECUTION_SOURCE } from "@cohub/protocol/task";
+import type { UsageAttribution } from "@cohub/protocol/model-usage";
 import { serializeAppRecord, wrapAppRecord, type AppWire } from "./apps-wire.js";
 import { getRequestSource } from "../lib/request-source.js";
 import { requiresSpaceAppAccess } from "../app-access.js";
@@ -154,6 +155,7 @@ async function buildAppAuthorizationPayload(
     token: createAppSessionToken({
       userUuid: user.uuid,
       appId: app.id,
+      appVersionId: app.currentVersionId,
       spaceId: app.spaceId,
       appScopes: app.appScopes as Permission[],
       viewerScopes: scopes,
@@ -231,6 +233,7 @@ router.post("/:id/actions/:action/run", appActionBodyLimit, async (c) => {
       appVersionId: version.id,
       action,
       executionScopes,
+      attribution: { kind: "app_action", id: app.id, versionId: version.id } satisfies UsageAttribution,
       ...(sourceClientId ? { sourceClientId } : {}),
     },
   });
@@ -251,6 +254,7 @@ router.post("/:id/session", async (c) => {
   const token = createAppSessionToken({
     userUuid: user.uuid,
     appId: app.id,
+    appVersionId: app.currentVersionId,
     spaceId: app.spaceId,
     appScopes: app.appScopes as Permission[],
     ...(await brokerTokenEpoch(user, body?.broker === true)),

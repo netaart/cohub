@@ -1,3 +1,4 @@
+import type { UsageAttribution } from "@cohub/protocol/model-usage";
 import type { GenerationPolicy } from "@cohub/protocol/generation";
 import type { SpaceFsUploadTargetVersion } from "@cohub/protocol/fs";
 import type { LocalHarness } from "@cohub/protocol/runtime";
@@ -87,6 +88,7 @@ export type AgentRunCommandJobData = {
   generationPolicy?: GenerationPolicy | null;
   env?: Record<string, string> | null;
   executionScopes?: string[] | null;
+  attribution?: UsageAttribution | null;
   requestId?: string | null;
   trace?: Record<string, unknown>;
   origin?: AgentRunCommandOrigin | null;

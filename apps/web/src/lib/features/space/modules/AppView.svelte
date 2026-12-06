@@ -237,6 +237,7 @@ onDestroy(() => {
             {locale}
             stats={workStats}
             totals={appDetailController.totals}
+            versions={appVersions}
             loading={workStatsLoading}
             error={workStatsError}
             onRetry={() => void appDetailController.loadStats(appDetail.id)}

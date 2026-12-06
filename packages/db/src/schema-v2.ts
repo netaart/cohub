@@ -956,6 +956,7 @@ export const sessionMessages = v2.table(
   }),
 );
 
+/** Legacy, read-only: superseded by `model_usage_stats_hourly`; kept as the only copy of its history. */
 export const tokenUsageStatsHourly = v2.table(
   "token_usage_stats_hourly",
   {
@@ -1006,6 +1007,8 @@ export const tokenUsageStatsHourly = v2.table(
 );
 
 /**
+ * Legacy, read-only: superseded by `model_usage_stats_hourly`; kept as the only copy of its history.
+ *
  * Hourly multimodal generation usage rollups.
  * Mirrors token_usage_stats_hourly shape for trending / usage aggregation, but
  * dimensions on usageType instead of token breakdowns.
@@ -1051,6 +1054,76 @@ export const generationUsageStatsHourly = v2.table(
     sessionBucketIdx: index("v2_idx_generation_usage_stats_hourly_session_bucket").on(table.sessionId, table.bucketStartAt),
     usageTypeBucketIdx: index("v2_idx_generation_usage_stats_hourly_usage_type_bucket").on(table.usageType, table.bucketStartAt),
     providerModelBucketIdx: index("v2_idx_generation_usage_stats_hourly_provider_model_bucket").on(table.provider, table.model, table.bucketStartAt),
+  }),
+);
+
+/** See docs/model-usage.md. */
+export const modelUsageStatsHourly = v2.table(
+  "model_usage_stats_hourly",
+  {
+    bucketStartAt: timestamp("bucket_start_at", { withTimezone: true }).notNull(),
+    userId: varchar("user_id", { length: 255 }).notNull(),
+    spaceId: uuid("space_id").notNull(),
+    sessionId: uuid("session_id").notNull(),
+    operation: varchar("operation", { length: 32 }).notNull(),
+    modelCategory: varchar("model_category", { length: 32 }).notNull(),
+    harness: varchar("harness", { length: 32 }).notNull(),
+    credential: varchar("credential", { length: 16 }).notNull(),
+    provider: varchar("provider", { length: 100 }).notNull(),
+    host: varchar("host", { length: 255 }).notNull(),
+    model: varchar("model", { length: 255 }).notNull(),
+    attributionKind: varchar("attribution_kind", { length: 16 }).notNull(),
+    attributionId: varchar("attribution_id", { length: 512 }).notNull(),
+    attributionVersionId: varchar("attribution_version_id", { length: 64 }).notNull(),
+    dimsKey: uuid("dims_key").notNull().generatedAlwaysAs(sql`md5(
+      "user_id" || chr(31) || "space_id"::text || chr(31) || "session_id"::text || chr(31) ||
+      "operation" || chr(31) || "model_category" || chr(31) || "harness" || chr(31) ||
+      "credential" || chr(31) || "provider" || chr(31) || "host" || chr(31) || "model" || chr(31) ||
+      "attribution_kind" || chr(31) || "attribution_id" || chr(31) || "attribution_version_id"
+    )::uuid`),
+    requestCount: integer("request_count").notNull().default(0),
+    successCount: integer("success_count").notNull().default(0),
+    errorCount: integer("error_count").notNull().default(0),
+    inputTokens: bigint("input_tokens", { mode: "number" }).notNull().default(0),
+    outputTokens: bigint("output_tokens", { mode: "number" }).notNull().default(0),
+    cacheReadTokens: bigint("cache_read_tokens", { mode: "number" }).notNull().default(0),
+    cacheWriteTokens: bigint("cache_write_tokens", { mode: "number" }).notNull().default(0),
+    totalTokens: bigint("total_tokens", { mode: "number" }).notNull().default(0),
+    mediaCount: integer("media_count").notNull().default(0),
+    costInputUsd: numeric("cost_input_usd", { precision: 18, scale: 8 }).notNull().default("0"),
+    costOutputUsd: numeric("cost_output_usd", { precision: 18, scale: 8 }).notNull().default("0"),
+    costCacheReadUsd: numeric("cost_cache_read_usd", { precision: 18, scale: 8 }).notNull().default("0"),
+    costCacheWriteUsd: numeric("cost_cache_write_usd", { precision: 18, scale: 8 }).notNull().default("0"),
+    costTotalUsd: numeric("cost_total_usd", { precision: 18, scale: 8 }).notNull().default("0"),
+    chargedPersonalUsd: numeric("charged_personal_usd", { precision: 18, scale: 8 }),
+    chargedWalletUsd: numeric("charged_wallet_usd", { precision: 18, scale: 8 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    dims: uniqueIndex("v2_uq_model_usage_stats_hourly_dims").on(table.bucketStartAt, table.dimsKey),
+    bucketIdx: index("v2_idx_model_usage_stats_hourly_bucket").on(table.bucketStartAt),
+    userBucketIdx: index("v2_idx_model_usage_stats_hourly_user_bucket").on(table.userId, table.bucketStartAt),
+    spaceBucketIdx: index("v2_idx_model_usage_stats_hourly_space_bucket").on(table.spaceId, table.bucketStartAt),
+    sessionBucketIdx: index("v2_idx_model_usage_stats_hourly_session_bucket").on(table.sessionId, table.bucketStartAt),
+    providerModelBucketIdx: index("v2_idx_model_usage_stats_hourly_provider_model_bucket").on(table.provider, table.model, table.bucketStartAt),
+    attributionBucketIdx: index("v2_idx_model_usage_stats_hourly_attribution_bucket")
+      .on(table.attributionKind, table.attributionId, table.bucketStartAt)
+      .where(sql`${table.attributionKind} <> 'none'`),
+  }),
+);
+
+export const modelUsageBackfills = v2.table(
+  "model_usage_backfills",
+  {
+    source: varchar("source", { length: 32 }).notNull(),
+    bucketStartAt: timestamp("bucket_start_at", { withTimezone: true }).notNull(),
+    rebuiltGroups: integer("rebuilt_groups").notNull(),
+    copiedGroups: integer("copied_groups").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.source, table.bucketStartAt] }),
   }),
 );
 

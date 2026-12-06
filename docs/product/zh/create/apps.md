@@ -129,6 +129,7 @@ cohub apps rm <appId> --yes
 
 - `apps download` 直接从 CDN 恢复已发布的文件或目录产物，并校验 SHA-256。带有同目录配套资源的 HTML 文件会恢复为目录包。Board App 与端口 App 不支持下载。
 - `apps like` 与 `apps unlike` 用于点赞或取消点赞；`apps get` 会返回公开点赞总数。
+- `apps stats` 除浏览量外，还汇总近 30 天通过该 App 产生的 AI 用量（Chat、补全、生成等）：请求数、用户数、token 与官方成本，并按版本、方式和模型类别拆分。只显示汇总，不包含具体用户或其实际扣费。
 - 在 `apps publish` 或 `apps update` 中可使用 `--hide-cohub-bar` / `--show-cohub-bar` 控制页脚栏显示（Pro 和 Max 订阅包含）。
 
 ## 推广链接

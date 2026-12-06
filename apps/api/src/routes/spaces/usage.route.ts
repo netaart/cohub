@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { eq, and, gte, lte, desc } from "drizzle-orm";
+import { eq, and, gte, lte, type SQL } from "drizzle-orm";
 import { db } from "../../db/index.js";
 import * as schema from "@cohub/db";
 import { getOptionalAuth, requireValidId, authzDenied } from "../../lib/middleware.js";
@@ -8,10 +8,9 @@ import { createLogger } from "@cohub/infra/logging";
 import {
   aggregateUsage,
   buildUsageDateRange,
-  GENERATION_USAGE_SELECT_COLUMNS,
+  loadUsageRows,
   resolveUsageDays,
   stripUsageCost,
-  USAGE_SELECT_COLUMNS,
   type GenerationUsageRow,
   type UsageRow,
 } from "../../usage-aggregation.js";
@@ -36,29 +35,9 @@ router.get("/", async (c) => {
   let generationRows: GenerationUsageRow[];
   let includeCost: boolean;
   try {
-    [rows, generationRows, includeCost] = await Promise.all([
-      db
-        .select(USAGE_SELECT_COLUMNS)
-        .from(schema.tokenUsageStatsHourly)
-        .where(
-          and(
-            eq(schema.tokenUsageStatsHourly.spaceId, spaceId),
-            gte(schema.tokenUsageStatsHourly.bucketStartAt, startDate),
-            lte(schema.tokenUsageStatsHourly.bucketStartAt, now),
-          ),
-        )
-        .orderBy(desc(schema.tokenUsageStatsHourly.bucketStartAt)),
-      db
-        .select(GENERATION_USAGE_SELECT_COLUMNS)
-        .from(schema.generationUsageStatsHourly)
-        .where(
-          and(
-            eq(schema.generationUsageStatsHourly.spaceId, spaceId),
-            gte(schema.generationUsageStatsHourly.bucketStartAt, startDate),
-            lte(schema.generationUsageStatsHourly.bucketStartAt, now),
-          ),
-        )
-        .orderBy(desc(schema.generationUsageStatsHourly.bucketStartAt)),
+    const usage = schema.modelUsageStatsHourly;
+    [{ rows, generationRows }, includeCost] = await Promise.all([
+      loadUsageRows(db, and(eq(usage.spaceId, spaceId), gte(usage.bucketStartAt, startDate), lte(usage.bucketStartAt, now)) as SQL),
       canViewSpaceCost(user, spaceId),
     ]);
   } catch (error) {

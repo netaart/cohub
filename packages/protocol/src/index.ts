@@ -54,6 +54,7 @@ export * from "./system-jobs.js";
 export * from "./turn-origin.js";
 export * from "./turn-reply.js";
 export * from "./provenance.js";
+export * from "./model-usage.js";
 export * from "./public-identifiers.js";
 export * from "./public-files.js";
 export * from "./desktop-command.js";

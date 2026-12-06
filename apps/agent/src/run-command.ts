@@ -125,6 +125,7 @@ export async function processRunCommandJob(job: Job<AgentRunCommandJobData>): Pr
         turnId: data.origin?.turnId ?? null,
         source: data.source?.trim() || "run_command",
         scopes: executionScopes,
+        attribution: data.attribution,
       })
     : null;
   const spaceEnv = await loadSpaceEnvSnapshot(data.spaceId);

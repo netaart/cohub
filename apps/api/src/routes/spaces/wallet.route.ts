@@ -20,6 +20,7 @@ import { isBillingApiError } from "../../lib/billing-api-error.js";
 import { hasPermission } from "../../permissions.js";
 import { dispatchSpaceWalletUpdated, spaceWalletTransfers } from "../../space-wallet-billing.js";
 import { getProfilesByUuids } from "../../user-profiles.js";
+import { spaceAttributionView, readLedgerTags } from "../../usage-attributions.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 
@@ -36,14 +37,6 @@ const transferSchema = z.object({
   id: z.uuid(),
   amountUsd: z.number().int().min(SPACE_WALLET_TRANSFER_MIN_USD).max(SPACE_WALLET_TRANSFER_MAX_USD),
 });
-const ACTOR_PATTERN = /^actor_user_id=([^;]+); /;
-const decodeActor = (value: string) => {
-  try {
-    return decodeURIComponent(value);
-  } catch {
-    return null;
-  }
-};
 
 router.use("*", async (c, next) => {
   const spaceId = c.req.param("id");
@@ -148,10 +141,12 @@ router.get("/activities", async (c) => {
   const cursor = c.req.query("cursor") || null;
   if (cursor && !parseBalanceActivityCursor(cursor)) return c.json({ message: "Invalid cursor", code: "invalid_cursor" }, 400);
   if (!spaceWalletBillingOperations.status.configured) return c.json({ items: [], nextCursor: null } satisfies SpaceWalletActivityPage);
-  const activities = await spaceWalletBillingOperations.listBalanceActivities({ userId: spaceWalletCustomerId(spaceId), cursor, limit: 30, createCustomer: false });
+  const [activities, view] = await Promise.all([
+    spaceWalletBillingOperations.listBalanceActivities({ userId: spaceWalletCustomerId(spaceId), cursor, limit: 30, createCustomer: false }),
+    spaceAttributionView(user, spaceId),
+  ]);
   const items: SpaceWalletActivity[] = [];
-  for (const item of activities.items) {
-    const actor = item.description?.match(ACTOR_PATTERN)?.[1];
+  for (const item of await readLedgerTags(db, activities.items, view)) {
     const previous = items.at(-1);
     if (previous && item.kind === "grant" && previous.kind === "grant" && item.sourceId?.startsWith("cohub:swt:") && previous.sourceId === item.sourceId) {
       previous.amountUsd += item.amountUsd;
@@ -160,7 +155,8 @@ router.get("/activities", async (c) => {
     items.push({
       id: item.id, kind: item.kind, title: item.title,
       amountUsd: item.amountUsd, createdAt: item.createdAt, sourceId: item.sourceId,
-      actorUserId: actor ? decodeActor(actor) : null,
+      actorUserId: item.actorUserId,
+      attribution: item.attribution,
     });
   }
   return c.json({ items, nextCursor: activities.nextCursor } satisfies SpaceWalletActivityPage);

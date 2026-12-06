@@ -152,6 +152,11 @@
       "types": "./dist/provenance.d.ts",
       "default": "./dist/provenance.js"
     },
+    "./model-usage": {
+      "source": "./src/model-usage.ts",
+      "types": "./dist/model-usage.d.ts",
+      "default": "./dist/model-usage.js"
+    },
     "./desktop-command": {
       "source": "./src/desktop-command.ts",
       "types": "./dist/desktop-command.d.ts",

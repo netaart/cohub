@@ -1,3 +1,5 @@
+import type { UsageAttributionSubject } from "./model-usage.js";
+
 export type SpaceWalletSummary = {
   spaceId: string;
   balanceUsd: number;
@@ -10,6 +12,7 @@ export type SpaceWalletActivity = {
   title: string;
   amountUsd: number;
   actorUserId: string | null;
+  attribution?: UsageAttributionSubject | null;
   sourceId: string | null;
   createdAt: string;
 };

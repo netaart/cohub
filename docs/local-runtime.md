@@ -826,8 +826,8 @@ Never infer that a disconnected execution has stopped.
   runs alongside a Turn's preparation; one that fails or takes over a second records no host and
   never fails the Turn. Hourly usage keeps
   both under credential `user`, masked in public views as [model credentials](model-credentials.md#billing-and-usage)
-  describes. `scripts/rebuild-local-token-usage.ts` restores the reported provider of usage recorded
-  as `local` before migration `0090`. Usage jobs that run on a worker mismatched with migration
+  describes. The [model usage](model-usage.md) backfill rebuilds history recorded as `local` before
+  migration `0090` from its messages, restoring the reported provider. Usage jobs that run on a worker mismatched with migration
   `0089` or `0090` fail unclaimed; re-drive them with `scripts/requeue-unaggregated-usage.ts`.
 
 ## Verification

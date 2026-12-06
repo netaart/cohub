@@ -10,11 +10,13 @@ import { parseGenerationBillingRetryData } from "./generation-billing-retry-data
 import { registerTask } from "./registry.js";
 import { recordGenerationTaskBilling, updateGenerationTurnBilling } from "./generation-session.js";
 import { spaceWalletBilling } from "../space-wallet-billing.js";
+import { chargedBy } from "@cohub/core/model-usage";
 import { spaceWalletCustomerId } from "@cohub/core/space-wallet";
 import { taskRuns } from "@cohub/db";
 import { eq } from "drizzle-orm";
 import { db } from "../db.js";
 import { generationReserveHolds } from "../generation-billing.js";
+import { recordGenerationCharge } from "../generation-usage-stats.js";
 import { markTurnPaidBySpaceWallet } from "../space-wallet-turn.js";
 
 /**
@@ -42,6 +44,7 @@ registerTask(GENERATION_BILLING_RETRY_TASK_TYPE, async (job: Job) => {
   }
 
   const result = await spaceWalletBilling.recordUsage({
+    attribution: data.modelUsage?.attribution ?? null,
     spaceId: payload.spaceId,
     retryOnly: true,
     payer: data.payer,
@@ -85,6 +88,20 @@ registerTask(GENERATION_BILLING_RETRY_TASK_TYPE, async (job: Job) => {
         : {}),
   } satisfies GenerationUsageBilling;
   await (data.payer ? recordGenerationTaskBilling : updateGenerationTurnBilling)(data.taskRunId, billing);
+  const paid = chargedBy(result);
+  if (payload.spaceId && paid) {
+    await recordGenerationCharge(data.taskRunId, {
+      userId: data.userId,
+      spaceId: payload.spaceId,
+      sessionId: payload.sessionId,
+      operation: data.modelUsage?.operation ?? "generation",
+      modelCategory: data.modelUsage?.modelCategory ?? "uncategorized",
+      provider: data.adapterType ?? null,
+      model: data.model,
+      attribution: data.modelUsage?.attribution ?? null,
+      charged: paid,
+    });
+  }
   if (result.payer === "space_wallet" && payload.spaceId && payload.turnId && billing.status !== "skipped") {
     await markTurnPaidBySpaceWallet(payload.spaceId, payload.turnId).catch((error) => console.warn("[Billing] failed to flag a Space wallet Turn", { taskRunId: data.taskRunId, error }));
   }

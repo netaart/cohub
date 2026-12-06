@@ -2,6 +2,7 @@ import { and, eq, inArray, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { sessionTurns, spaceSessions, spaces } from "@cohub/db";
 import type { ContentBlock } from "@cohub/protocol/core";
+import { normalizeUsageAttribution } from "@cohub/protocol/model-usage";
 import {
   failedBeforeRun,
   formatSpaceMention,
@@ -166,6 +167,7 @@ async function wakeCaller(
       origin: delivery.origin,
       accessMode,
       intent: "followup",
+      attribution: normalizeUsageAttribution(meta.attribution),
     });
     return true;
   } catch (error) {

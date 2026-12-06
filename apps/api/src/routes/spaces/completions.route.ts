@@ -45,6 +45,12 @@ import {
 import { spaceWalletBilling } from "../../space-wallet-billing.js";
 import { admitPricing } from "../../usage-pricing.js";
 import { priceUsage, type FrozenPricing } from "@cohub/core/usage-pricing";
+import type { ModelUsageRecord } from "@cohub/core/model-usage";
+import type { UsageAttribution } from "@cohub/protocol/model-usage";
+import { usageCredentialMeta } from "@cohub/protocol/runtime";
+import { getRequestAttribution } from "../../lib/request-attribution.js";
+import { chargedBy } from "@cohub/core/model-usage";
+import { recordRequestModelUsage } from "../../model-usage.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 const router = new Hono();
@@ -214,11 +220,12 @@ async function recordCompletionBilling(input: {
   aborted: boolean;
   error: RunCompletionOutcome["error"];
   price: FrozenPricing;
-}) {
-  if (!billingOperations.status.configured) return;
-  if (input.aborted || input.error) return;
+  attribution: UsageAttribution | null;
+}): Promise<ModelUsageRecord["charged"]> {
+  if (!billingOperations.status.configured) return null;
+  if (input.aborted || input.error) return null;
   const officialUsd = normalizePositiveUsd(input.usage?.cost?.total);
-  if (officialUsd <= 0) return;
+  if (officialUsd <= 0) return null;
   let amountUsd = officialUsd;
 
   try {
@@ -227,6 +234,7 @@ async function recordCompletionBilling(input: {
     const priced = priceUsage(quote, officialUsd, `Raw LLM completion ${input.provider}/${input.model}`);
     amountUsd = priced.amountUsd;
     const result = await spaceWalletBilling.recordUsage({
+      attribution: input.attribution,
       spaceId: input.spaceId,
       userId: input.userId,
       ...priced,
@@ -244,6 +252,7 @@ async function recordCompletionBilling(input: {
         model: input.model,
       });
     }
+    return chargedBy(result);
   } catch (error) {
     logger.warn("[Billing] failed to record raw completion usage", {
       userId: input.userId,
@@ -253,6 +262,7 @@ async function recordCompletionBilling(input: {
       model: input.model,
       error,
     });
+    return null;
   }
 }
 
@@ -410,9 +420,10 @@ router.post("/", async (c) => {
     signal: c.req.raw.signal,
   };
 
+  const attribution = getRequestAttribution(c);
   const finalize = async (outcome: RunCompletionOutcome) => {
     const completedAt = new Date();
-    if (model.credential !== "user") await recordCompletionBilling({
+    const charged = model.credential !== "user" ? await recordCompletionBilling({
       spaceId,
       completionId,
       userId: user.uuid,
@@ -422,8 +433,9 @@ router.post("/", async (c) => {
       aborted: outcome.aborted,
       error: outcome.error,
       price,
-    });
-    await Promise.all(outcome.imageToTextCalls.map((call, index) => call.status === "succeeded" && imageToTextConfig?.model.credential !== "user"
+      attribution,
+    }) : null;
+    const fallbackCharges = await Promise.all(outcome.imageToTextCalls.map((call, index) => call.status === "succeeded" && imageToTextConfig?.model.credential !== "user"
       ? recordCompletionBilling({
           spaceId,
           completionId: `${completionId}:image-to-text:${call.messageIndex}:${call.imageIndex}:${index}`,
@@ -434,8 +446,35 @@ router.post("/", async (c) => {
           aborted: false,
           error: null,
           price,
+          attribution,
         })
-      : Promise.resolve()));
+      : Promise.resolve(null)));
+    const base = { at: completedAt, userId: user.uuid, spaceId, modelCategory: "llm" as const, attribution };
+    const succeeded = !outcome.aborted && !outcome.error;
+    recordRequestModelUsage([
+      {
+        ...base,
+        operation: "completion",
+        ...usageCredentialMeta(model),
+        provider: model.provider,
+        model: model.id,
+        usage: outcome.usage,
+        succeeded: succeeded ? 1 : 0,
+        failed: succeeded ? 0 : 1,
+        charged,
+      },
+      ...outcome.imageToTextCalls.map((call, index): ModelUsageRecord => ({
+        ...base,
+        operation: "image_to_text",
+        ...usageCredentialMeta(imageToTextConfig?.model),
+        provider: call.provider,
+        model: call.model,
+        usage: call.usage,
+        succeeded: call.status === "succeeded" ? 1 : 0,
+        failed: call.status === "succeeded" ? 0 : 1,
+        charged: fallbackCharges[index] ?? null,
+      })),
+    ]);
     archiveCompletionBestEffort({
       completionId,
       spaceId,

@@ -3,6 +3,7 @@ import { basename } from "node:path";
 import { getCohubContext, HttpError, isUserAppFilter, type CohubHttpClient, type Permission, type AppCreateInput, type AppMeta, type AppStatus, type AppUpdateInput, type AppVersionRecord, type AppViewStatsResponse, type AppVisibility } from "@neta-art/cohub";
 import type { Command } from "commander";
 import { createClient, createClientWithAccessToken } from "../client.js";
+import { printAppModelUsage } from "../model-usage.js";
 import { error, handleHttp, json as outJson, jsonRequested, ok, table } from "../output.js";
 import { explicitSpaceFlag, failSpaceTarget, resolveSpace, resolveSpacePath, resolveSpaceRef } from "../space.js";
 import { downloadApp } from "../app-download.js";
@@ -240,6 +241,7 @@ function printAppStats(stats: AppViewStatsResponse): void {
       { key: "views", label: "Views" },
     ]);
   }
+  printAppModelUsage(stats.modelUsage);
 }
 
 export async function getAppStatsByRef(client: CohubHttpClient, app: string): Promise<AppViewStatsResponse> {
@@ -383,7 +385,7 @@ export function registerApps(program: Command): void {
 
   appsCmd
     .command("stats <app>")
-    .description("Show view statistics by id, URL, mention URI, or username/space/app")
+    .description("Show view and model usage statistics by id, URL, mention URI, or username/space/app")
     .option("--json", "Output as JSON")
     .action(async (app: string, opts: { json?: boolean }) => {
       const client = createClient();

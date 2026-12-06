@@ -1,5 +1,7 @@
 import { COHUB_BILLING_POLICY, createBillingUsageGate, COHUB_BILLING_TOKEN_TYPES, type BillingOperations, type BillingUsageGate, type BillingUsageGateInput, type BillingUsageRecordInput, type BillingUsageRecordResult, type SpaceWalletBillingOperations } from "@cohub/billing";
-import { spaceWalletCustomerId, walletActorReason } from "./customer.js";
+import type { UsageAttribution } from "@cohub/protocol/model-usage";
+import { tagUsageReason } from "../model-usage/reason.js";
+import { spaceWalletCustomerId } from "./customer.js";
 import { walletCreditsUsable } from "./policy.js";
 import { trialCreditBlocked, type TrialCreditGuard } from "./trial-guard.js";
 
@@ -21,6 +23,7 @@ export type WalletUsageInput = BillingUsageRecordInput & {
   payer?: SpaceUsagePayer | null;
   pinPayer?: (payer: SpaceUsagePayer) => Promise<SpaceUsagePayer>;
   spaceWalletCharge?: { amountUsd: number; reason?: string };
+  attribution?: UsageAttribution | null;
 };
 
 export type WalletUsageResult = BillingUsageRecordResult & { payer: SpaceUsagePayer; depleted: boolean };
@@ -96,11 +99,11 @@ export function createSpaceWalletBilling(input: {
   }
 
   async function settle(request: WalletUsageInput): Promise<WalletUsageResult> {
-    const { spaceId, retryOnly, payer, pinPayer, spaceWalletCharge, ...usage } = request;
+    const { spaceId, retryOnly, payer, pinPayer, spaceWalletCharge, attribution, ...usage } = request;
     const walletAmountUsd = spaceWalletCharge?.amountUsd ?? usage.amountUsd;
     const charge = async (to: SpaceUsagePayer): Promise<WalletUsageResult> => {
       if (to === "personal") {
-        const result = await billing.recordUsage(usage);
+        const result = await billing.recordUsage(attribution ? { ...usage, reason: tagUsageReason({ attribution }, usage.reason) } : usage);
         return { ...result, payer: to, depleted: result.status === "overage" };
       }
       if (!spaceId) throw new Error("A Space wallet charge requires a spaceId");
@@ -108,7 +111,7 @@ export function createSpaceWalletBilling(input: {
         ...usage,
         ...(spaceWalletCharge ?? {}),
         userId: spaceWalletCustomerId(spaceId),
-        reason: walletActorReason(usage.userId, spaceWalletCharge?.reason ?? usage.reason),
+        reason: tagUsageReason({ actorUserId: usage.userId, attribution }, spaceWalletCharge?.reason ?? usage.reason),
       });
       if (result.status === "overage") input.warn?.("Space wallet usage created overage", { spaceId, operationId: usage.operationId, amountUsd: walletAmountUsd });
       return { ...result, payer: to, depleted: result.status === "overage" };

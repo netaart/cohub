@@ -13,6 +13,17 @@ export type {
   ModelQuotaOffer,
 } from "@cohub/protocol";
 import type { ModelOffer, WorkspaceUsage } from "@cohub/protocol";
+import type { UsageAttributionRanking, UsageAttributionSubject } from "@cohub/protocol/model-usage";
+export type {
+  AppModelUsageStats,
+  ModelCategory,
+  ModelUsageOperation,
+  ModelUsageTotals,
+  UsageAttribution,
+  UsageAttributionKind,
+  UsageAttributionRanking,
+  UsageAttributionSubject,
+} from "@cohub/protocol/model-usage";
 import type { AppRecord } from "./apis/apps.js";
 export type { SessionArchiveFilter, SessionStats, ExecutionStats, TurnMetrics, RequestMetric } from "@cohub/protocol/model";
 import type { MediaFacts } from "@cohub/protocol/core";
@@ -616,6 +627,7 @@ export type BillingBalanceActivity = {
   createdAt: string;
   /** Usage paid entirely from a quota balance, in its raw units; `amountUsd` is then 0. */
   quota?: { tokenType: string; units: number } | null;
+  attribution?: UsageAttributionSubject | null;
 };
 
 export type BillingBalanceActivityFilter = "usage" | "grant" | "refund";
@@ -1932,6 +1944,7 @@ export type UserActivityRankings = {
     status: "published" | "disabled";
     viewCount: number;
   }>;
+  attributions?: UsageAttributionRanking[];
 };
 
 export type UserActivityResponse = SpaceUsageResponse & {
@@ -1965,6 +1978,7 @@ export type SpaceActivityResponse = SpaceUsageResponse & {
     llmModels: UserActivityRankings["llmModels"];
     generationModels: UserActivityRankings["generationModels"];
     apps: SpaceActivityAppRanking[];
+    attributions?: UsageAttributionRanking[];
   };
   contributors: {
     items: SpaceActivityContributor[];

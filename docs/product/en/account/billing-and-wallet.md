@@ -30,7 +30,7 @@ Open **Settings → Billing** (`/settings/billing`) to review:
 
 - **Balance and plan header:** Current net balance, active plan name and renewal or end date, credits expiring within 7 days, plus actions to **Top up**, **Upgrade** (or **Change plan**), and **Redeem code**.
 - **Credit sources:** Expand to inspect active credit grants and quota grants with remaining/original amounts and expiry dates, or load used up and expired sources.
-- **Activity tab:** Chronological ledger grouped by day, filterable by **All**, **Usage**, **Grant**, and **Refund**. Select **Usage by space and model** (`/settings/activity`) for token, cost, and request totals across Spaces.
+- **Activity tab:** Chronological ledger grouped by day, filterable by **All**, **Usage**, **Grant**, and **Refund**. Select **Usage by space and model** (`/settings/activity`) for token, cost, and request totals across Spaces, and what you spent on each App, schedule, hook, or channel. Usage rows in the ledger name the App or automation they ran for.
 - **Plans tab** (`/settings/billing?tab=plans`): Compare subscription plans, purchase one-time credit packs, and review subscription history.
 
 ### Check billing and usage from the CLI

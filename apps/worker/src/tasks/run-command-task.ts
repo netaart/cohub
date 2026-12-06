@@ -1,3 +1,4 @@
+import { normalizeUsageAttribution } from "@cohub/protocol/model-usage";
 import { QueueEvents } from "bullmq";
 import { COHUB_AGENT_TURNS_QUEUE, createBullmqConnectionOptions } from "@cohub/infra/bullmq";
 import {
@@ -165,6 +166,7 @@ async function notifyRunCommandCompletion(input: {
       origin: input.origin,
     },
     accessMode: "full_access",
+    attribution: normalizeUsageAttribution(input.payload.data?.attribution),
   });
 }
 
@@ -189,6 +191,7 @@ registerTask(RUN_COMMAND_TASK_TYPE, async (job) => {
   const executionScopes = normalizePermissionScopes(Array.isArray(data.executionScopes) ? data.executionScopes : []);
   const origin = parseOrigin(data.origin);
   const notify = parseNotify(data.notify);
+  const attribution = normalizeUsageAttribution(data.attribution);
   if (!spaceId) throw new Error("spaceId is required for run_command task");
   if (!command) throw new Error("command is required for run_command task");
 
@@ -214,6 +217,7 @@ registerTask(RUN_COMMAND_TASK_TYPE, async (job) => {
     ...(generationPolicy ? { generationPolicy } : {}),
     ...(promptEnv ? { env: promptEnv } : {}),
     ...(executionScopes.length > 0 ? { executionScopes } : {}),
+    ...(attribution ? { attribution } : {}),
     requestId: origin?.requestId ?? null,
     origin,
   });

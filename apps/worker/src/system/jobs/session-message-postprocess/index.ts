@@ -1,7 +1,9 @@
 import { billingOperations, COHUB_BILLING_TOKEN_TYPES, COHUB_BILLING_USAGE_TYPES, normalizePositiveUsd } from "@cohub/billing";
 import { pinMessageBillingPayer, readMessageBillingPayers, type SpaceUsagePayer } from "@cohub/core/space-wallet";
-import { readImageToTextCalls, recordTokenUsage, resolveUsageActorUserId, tokenUsageIncrements } from "@cohub/core/sessions";
-import { sessionMessages, spaceSessions } from "@cohub/db";
+import { llmMessageUsageRecords, readImageToTextCalls, resolveUsageActorUserId, type MessageUsageCharge } from "@cohub/core/sessions";
+import { recordModelUsage } from "@cohub/core/model-usage";
+import { sessionMessages, sessionTurns, spaceSessions } from "@cohub/db";
+import { normalizeUsageAttribution, type UsageAttribution } from "@cohub/protocol/model-usage";
 import {
   isLlmUsageMessage,
   SESSION_MESSAGE_POSTPROCESS_JOB,
@@ -10,7 +12,7 @@ import {
 } from "@cohub/protocol";
 import { readUsageCredential } from "@cohub/protocol/runtime";
 import type { Job } from "bullmq";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import { createLogger } from "@cohub/infra/logging";
 import { db } from "../../../db.js";
 import { registerSystemJob } from "../../registry.js";
@@ -57,9 +59,11 @@ const recordBilling = async (input: {
   charges: LlmCharge[];
   price: FrozenPricing;
   payers: Record<string, SpaceUsagePayer>;
+  attribution: UsageAttribution | null;
 }) => {
   const results = await Promise.all(input.charges.map(async (charge) => {
     const result = await spaceWalletBilling.recordUsage({
+      attribution: input.attribution,
       spaceId: input.spaceId,
       userId: input.userId,
       payer: input.payers[charge.operationId] ?? null,
@@ -70,17 +74,22 @@ const recordBilling = async (input: {
       sourceId: input.sourceId,
       operationId: charge.operationId,
     });
-    return result;
+    return { operationId: charge.operationId, result };
   }));
+  const charged = new Map<string, MessageUsageCharge>();
+  for (const { operationId, result } of results) {
+    if (result.status === "recorded" || result.status === "overage") charged.set(operationId, { payer: result.payer, amountUsd: result.amountUsd });
+  }
   return {
-    depleted: results.some((result) => result.depleted),
-    walletPaid: results.some((result) => result.payer === "space_wallet" && (result.status === "recorded" || result.status === "overage")),
+    charged,
+    depleted: results.some(({ result }) => result.depleted),
+    walletPaid: results.some(({ result }) => result.payer === "space_wallet" && (result.status === "recorded" || result.status === "overage")),
   };
 };
 
-const aggregateUsage = async (message: typeof sessionMessages.$inferSelect, spaceId: string, userId: string | null) => {
+const aggregateUsage = async (message: typeof sessionMessages.$inferSelect, context: Parameters<typeof llmMessageUsageRecords>[1]) => {
   if (message.usageAggregatedAt) return;
-  const increments = tokenUsageIncrements(message, { spaceId, userId });
+  const records = llmMessageUsageRecords(message, context);
   await db.transaction(async (tx) => {
     const [claimed] = await tx
       .update(sessionMessages)
@@ -88,20 +97,22 @@ const aggregateUsage = async (message: typeof sessionMessages.$inferSelect, spac
       .where(and(eq(sessionMessages.id, message.id), isNull(sessionMessages.usageAggregatedAt)))
       .returning({ id: sessionMessages.id });
     if (!claimed) return;
-    for (const increment of increments) await recordTokenUsage(tx, increment);
+    await recordModelUsage(tx, records);
   });
 };
 
 registerSystemJob(SESSION_MESSAGE_POSTPROCESS_JOB, async (job: Job) => {
   const { sessionId, messageId } = job.data as SessionMessagePostprocessJobData;
   const [context] = await db
-    .select({ message: sessionMessages, spaceId: spaceSessions.spaceId })
+    .select({ message: sessionMessages, spaceId: spaceSessions.spaceId, attribution: sql<unknown>`${sessionTurns.meta}->'attribution'` })
     .from(sessionMessages)
     .innerJoin(spaceSessions, eq(spaceSessions.id, sessionMessages.sessionId))
+    .leftJoin(sessionTurns, eq(sessionTurns.id, sessionMessages.turnId))
     .where(and(eq(sessionMessages.id, messageId), eq(sessionMessages.sessionId, sessionId)))
     .limit(1);
   if (!context) throw new Error(`Session message not found: ${messageId}`);
   const { message, spaceId } = context;
+  const attribution = normalizeUsageAttribution(context.attribution);
   if (!isLlmUsageMessage(message)) return { ok: true, skipped: "non_llm_usage" };
 
   const usage = normalizeUsage(message.usage);
@@ -126,6 +137,7 @@ registerSystemJob(SESSION_MESSAGE_POSTPROCESS_JOB, async (job: Job) => {
     charges,
     price,
     payers: readMessageBillingPayers(meta),
+    attribution,
   }) : null;
   if (billed?.depleted && userId && message.turnId) {
     await stopTurnsOnBillingBlock({ db, redis: redisCommandClient, gate: spaceWalletBilling.gate }, {
@@ -143,7 +155,7 @@ registerSystemJob(SESSION_MESSAGE_POSTPROCESS_JOB, async (job: Job) => {
     await markTurnPaidBySpaceWallet(spaceId, message.turnId)
       .catch((error: unknown) => logger.warn("[Billing] failed to flag a Space wallet Turn", { spaceId, sessionId, turnId: message.turnId, error }));
   }
-  await aggregateUsage(message, spaceId, userId);
+  await aggregateUsage(message, { spaceId, userId, attribution, charges: billed?.charged });
 
   return { ok: true };
 });

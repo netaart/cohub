@@ -36,6 +36,7 @@ import type { SessionFilesResponse } from "@cohub/protocol/model";
 import { getSessionRuntimeRecovery, getSessionRuntimeTurn } from "../runtime.js";
 import { listSessionFiles } from "../session-files.js";
 import { toSessionSpace } from "../session-space.js";
+import { getRequestAttribution } from "../lib/request-attribution.js";
 
 
 const logger = createLogger({ serviceName: "cohub-api" });
@@ -142,6 +143,7 @@ router.post("/:id/turns/:turnId/speech", async (c) => {
       turn,
       requestSource: getRequestSource(c),
       appId: getAppSessionAppId(c, session.spaceId),
+      attribution: getRequestAttribution(c),
     });
     return c.json({ speech } satisfies SpeakTurnResponse);
   } catch (error) {

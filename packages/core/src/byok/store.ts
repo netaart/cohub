@@ -1,6 +1,6 @@
-import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import { byokProviderGrants, byokProviders, tokenUsageStatsHourly, userProfiles } from "@cohub/db";
+import { byokProviderGrants, byokProviders, modelUsageStatsHourly, userProfiles } from "@cohub/db";
 import {
   byokModels,
   describeByokCredential,
@@ -77,7 +77,7 @@ async function describeOwned(db: ByokDb, rows: ProviderRow[]): Promise<ByokProvi
   const ids = rows.map((row) => row.id);
   const owners = await loadUsers(db, rows.map((row) => row.userId));
   const windowStart = usageWindowStart();
-  const t = tokenUsageStatsHourly;
+  const t = modelUsageStatsHourly;
   const catalogName = (row: ProviderRow) => {
     const username = owners.get(row.userId)?.username;
     return username ? byokProviderName(username, row.name) : null;
@@ -98,7 +98,7 @@ async function describeOwned(db: ByokDb, rows: ProviderRow[]): Promise<ByokProvi
         totalTokens: sql<number>`sum(${t.totalTokens})::bigint`,
       })
       .from(t)
-      .where(and(eq(t.credential, "user"), isNotNull(t.userId), or(sql`false`, ...rows.map(usedBy))))
+      .where(and(eq(t.credential, "user"), ne(t.userId, ""), or(sql`false`, ...rows.map(usedBy))))
       .groupBy(t.provider, t.userId),
   ]);
   const users = await loadUsers(db, [...grants.map((grant) => grant.granteeId), ...usage.map((item) => item.userId)]);

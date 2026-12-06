@@ -10,6 +10,7 @@ import {
 	loadSpaceActivity,
 	stripActivityCost,
 } from "../../space-activity.js";
+import { spaceAttributionView } from "../../usage-attributions.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 const router = new Hono();
@@ -26,13 +27,17 @@ router.get("/", async (c) => {
 	if (!spaceId || !requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
 	if (!(await hasPermission(user, "space.view", { spaceId }))) return authzDenied(c);
 
-	const includeCost = await canViewSpaceCost(user, spaceId);
+	const [includeCost, attributionView] = await Promise.all([
+		canViewSpaceCost(user, spaceId),
+		spaceAttributionView(user, spaceId),
+	]);
 
 	try {
 		const activity = await loadSpaceActivity({
 			spaceId,
 			daysParam: c.req.query("days"),
 			masked: !includeCost,
+			attributionView,
 		});
 		return c.json(includeCost ? activity : stripActivityCost(activity));
 	} catch (error) {

@@ -4,7 +4,8 @@ import {
   readSessionTitleSource,
   setSessionTitleMeta,
 } from "@cohub/core/sessions";
-import { sessionMessages, spaceSessions } from "@cohub/db";
+import { recordModelUsage, type ModelUsageRecord } from "@cohub/core/model-usage";
+import { sessionMessages, sessionTurns, spaceSessions } from "@cohub/db";
 import type {
   ModelTaskConfig,
   ModelTaskModelConfig,
@@ -13,10 +14,12 @@ import {
   SESSION_TITLE_GENERATE_JOB,
   type SessionTitleGenerateJobData,
 } from "@cohub/protocol";
-import type { ContentBlock } from "@cohub/protocol/core";
+import type { ContentBlock, Usage } from "@cohub/protocol/core";
+import { normalizeUsageAttribution } from "@cohub/protocol/model-usage";
+import { usageCredentialMeta } from "@cohub/protocol/runtime";
 import type { Api, ImageContent, Model } from "@earendil-works/pi-ai";
 import type { Job } from "bullmq";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { db } from "../../../db.js";
 import { createModelsFromRegistry } from "@cohub/model-runtime/pi-models-adapter";
 import { loadModelTasksConfig } from "../../../model-tasks.js";
@@ -100,7 +103,7 @@ async function generateTitle(input: {
   const titleModel = toRuntimeModel(input.task.model);
   const supportsImages = titleModel.input.includes("image");
   const { parts: content, hasImages } = buildSessionTitleContent(input.content, supportsImages);
-  let imageUsage: unknown = null;
+  let imageUsage: Usage | null = null;
 
   if (hasImages && !supportsImages && input.imageToText) {
     const images = buildSessionTitleContent(input.content, true).parts
@@ -111,7 +114,7 @@ async function generateTitle(input: {
         ...images,
       ]);
       content.push({ type: "text", text: description.text });
-      imageUsage = description.usage;
+      imageUsage = description.usage as Usage;
     }
   }
   if (content.length === 0) return null;
@@ -120,16 +123,21 @@ async function generateTitle(input: {
     rawOutput: title.text,
     title: normalizeSessionTitle(title.text),
     usage: { title: title.usage, ...(imageUsage ? { imageToText: imageUsage } : {}) },
+    calls: [
+      { operation: "session_title" as const, model: input.task.model, usage: title.usage as Usage },
+      ...(imageUsage && input.imageToText ? [{ operation: "image_to_text" as const, model: input.imageToText.model, usage: imageUsage }] : []),
+    ],
   };
 }
 
 export async function runSessionTitleGenerateJob(data: SessionTitleGenerateJobData) {
-  const [context] = await db.select({ session: spaceSessions, message: sessionMessages })
+  const [context] = await db.select({ session: spaceSessions, message: sessionMessages, attribution: sql<unknown>`${sessionTurns.meta}->'attribution'` })
     .from(spaceSessions)
     .innerJoin(sessionMessages, and(
       eq(sessionMessages.id, data.messageId),
       eq(sessionMessages.sessionId, spaceSessions.id),
     ))
+    .leftJoin(sessionTurns, eq(sessionTurns.id, sessionMessages.turnId))
     .where(eq(spaceSessions.id, data.sessionId))
     .limit(1);
   if (!context) return { ok: true, skipped: "missing_context" };
@@ -166,7 +174,23 @@ export async function runSessionTitleGenerateJob(data: SessionTitleGenerateJobDa
       })),
       updatedAt: new Date(),
     }).where(eq(spaceSessions.id, data.sessionId)).returning();
-    return next ?? null;
+    if (!next) return null;
+    await recordModelUsage(tx, generated.calls.map(({ operation, model, usage }): ModelUsageRecord => ({
+      at: new Date(),
+      userId: data.userId ?? session.userUuid,
+      spaceId: session.spaceId,
+      sessionId: session.id,
+      operation,
+      modelCategory: "llm",
+      ...usageCredentialMeta(model),
+      provider: model.provider,
+      model: model.id,
+      attribution: normalizeUsageAttribution(context.attribution),
+      succeeded: 1,
+      failed: 0,
+      usage,
+    })));
+    return next;
   });
   if (!updated) return { ok: true, skipped: "title_changed" };
 

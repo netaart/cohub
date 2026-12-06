@@ -16,6 +16,7 @@ import { enqueueTask } from "./tasks.js";
 import { onTurnSettled } from "./turn-settled.js";
 import { defaultJobRetention } from "@cohub/infra/bullmq";
 import { admitGeneration, GenerationBillingUnavailableError, GenerationPricingUnavailableError, releaseGenerationAdmission, type GenerationAdmission } from "./generation-billing.js";
+import type { UsageAttribution } from "@cohub/protocol/model-usage";
 
 async function retryDatabaseOperation<T>(operation: () => Promise<T>, attempts = 3): Promise<T> {
   let lastError: unknown;
@@ -49,6 +50,7 @@ export async function createGenerationSessionExecution(input: {
   source?: string | null;
   requestSource?: RequestSource | null;
   appId?: string | null;
+  attribution?: UsageAttribution | null;
 }) {
   const requestedSessionId = input.sessionId?.trim() || null;
   const requestedClientMessageId = input.clientMessageId?.trim() || null;
@@ -101,6 +103,7 @@ export async function createGenerationSessionExecution(input: {
     source: newSession.source,
     ...(input.requestSource ? { requestSource: input.requestSource } : {}),
     initiator: readTurnInitiator({ source: newSession.source, requestSource: input.requestSource }),
+    ...(input.attribution ? { attribution: input.attribution } : {}),
   };
   let enqueued = false;
   let sessionId = input.sessionId?.trim() || null;
@@ -140,7 +143,7 @@ export async function createGenerationSessionExecution(input: {
     const placeholderText = placeholder.content.find((block) => block.type === "text")?.text ?? null;
     await persistMessageNode({ spaceId: input.spaceId, sessionId, userId: input.userId, idempotencyKey: `generation:${taskRunId}:result`, message: { role: "assistant", content: placeholder.content, text: placeholderText, model: input.model, meta: { ...placeholder.meta, messageKind: "generation_result", turnId, generationTaskId: taskRunId, generationStatus: "queued" } } });
     await setGenerationTurnAssistantProjection({ sessionId, turnId, content: placeholder.content, text: placeholderText, model: input.model, taskId: taskRunId });
-    await enqueueTask({ type: "generation", spaceId: input.spaceId, sessionId, turnId, userId: input.userId, data: { model: input.model, content: input.content, parameters, meta: input.meta, requestSource: null, pricing, ...(hold ? { reserveHold: hold } : {}), ...(input.appId ? { appId: input.appId } : {}) } }, { taskRunId, attempts: 1, ...defaultJobRetention }).catch(() => {
+    await enqueueTask({ type: "generation", spaceId: input.spaceId, sessionId, turnId, userId: input.userId, data: { model: input.model, content: input.content, parameters, meta: input.meta, requestSource: null, attribution: input.attribution ?? null, pricing, ...(hold ? { reserveHold: hold } : {}), ...(input.appId ? { appId: input.appId } : {}) } }, { taskRunId, attempts: 1, ...defaultJobRetention }).catch(() => {
       throw new GenerationSessionExecutionError(503, "generation_queue_unavailable", "Generation queue is temporarily unavailable.");
     });
     enqueued = true;

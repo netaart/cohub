@@ -54,7 +54,7 @@ export async function enqueueGeneration(input: GenerationRequestInput & {
   sessionId?: string | null;
   turnId?: string | null;
   taskRunId?: string;
-} & Pick<GenerationTaskData, "requestSource" | "speech" | "appId">): Promise<{
+} & Pick<GenerationTaskData, "requestSource" | "speech" | "appId" | "attribution">): Promise<{
   taskRunId: string;
   billing: BillingAccessDecision;
   hold: GenerationReserveHold | null;
@@ -92,6 +92,7 @@ export async function enqueueGeneration(input: GenerationRequestInput & {
     parameters,
     meta: input.meta,
     requestSource: input.requestSource ?? null,
+    ...(input.attribution ? { attribution: input.attribution } : {}),
     pricing,
     ...(hold ? { reserveHold: hold } : {}),
     ...(input.appId ? { appId: input.appId } : {}),

@@ -137,6 +137,11 @@ test("stripActivityCost zeroes every cost surface while keeping the shape", () =
         { provider: "openai.images", model: "seedream", requestCount: 1, costTotal: 1 },
       ],
       apps: [],
+      attributions: [{
+        attribution: { kind: "app" as const, id: "app-1", name: "Demo", spaceId: null },
+        requestCount: 1, successCount: 1, errorCount: 0, totalTokens: 10, mediaCount: 0, costTotal: 1,
+        chargedUsd: 1, chargedComplete: true,
+      }],
     },
     contributors: {
       memberCount: 1,
@@ -161,6 +166,8 @@ test("stripActivityCost zeroes every cost surface while keeping the shape", () =
   assert.equal(stripped.generation.hourly[0]?.costTotal, 0);
   assert.equal(stripped.rankings.llmModels[0]?.costTotal, 0);
   assert.equal(stripped.rankings.generationModels[0]?.costTotal, 0);
+  assert.equal(stripped.rankings.attributions[0]?.costTotal, 0);
+  assert.equal(stripped.rankings.attributions[0]?.chargedUsd, null);
   assert.equal(stripped.contributors.items[0]?.costTotal, 0);
   // Non-cost fields survive untouched.
   assert.equal(stripped.contributors.items[0]?.tokens, 10);

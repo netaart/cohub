@@ -1,4 +1,5 @@
 import { createExecutionGrantService } from "@cohub/core/security";
+import type { UsageAttribution } from "@cohub/protocol/model-usage";
 import { env } from "./env.js";
 
 const service = createExecutionGrantService({ signingKey: env.APP_ENCRYPTION_KEY });
@@ -15,6 +16,7 @@ export async function createAgentExecutionToken(input: {
   turnId: string | null;
   source: string;
   scopes?: string[];
+  attribution?: UsageAttribution | null;
 }) {
   const grant = await service.createExecutionGrant({
     actorUserId: input.actorUserId,
@@ -28,6 +30,7 @@ export async function createAgentExecutionToken(input: {
     turnId: input.turnId,
     source: input.source,
     scopes: input.scopes,
+    attribution: input.attribution,
   });
   return grant.token;
 }

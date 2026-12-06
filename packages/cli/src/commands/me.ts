@@ -1,6 +1,7 @@
 import { type BillingBalanceActivityFilter, isSessionInitiator, isSessionSourceKey, SESSION_INITIATORS, SESSION_SOURCE_KEYS } from "@neta-art/cohub";
 import type { Command } from "commander";
 import { createClient } from "../client.js";
+import { ATTRIBUTION_COLUMN, printAttributionRankings } from "../model-usage.js";
 import { formatLocalDateTime, handleHttp, json as outJson, jsonRequested, table } from "../output.js";
 import { SESSION_INITIATOR_COLUMN, SESSION_STATUS_COLUMN, sessionArchiveFilter } from "../session-status.js";
 
@@ -125,6 +126,7 @@ export function registerMe(program: Command): void {
           { key: "title", label: "Activity" },
           { key: "description", label: "Detail" },
           { key: "amountUsd", label: "Amount (USD)" },
+          ATTRIBUTION_COLUMN,
           { key: "createdAt", label: "Date" },
         ]);
         if (activities.nextCursor) console.log(`\n  More: --cursor ${activities.nextCursor}`);
@@ -169,6 +171,7 @@ export function registerMe(program: Command): void {
           { key: "successCount", label: "Success" },
           { key: "errorCount", label: "Errors" },
         ]);
+        printAttributionRankings(activity.rankings.attributions, true);
       } catch (e: unknown) {
         handleHttp(e);
       }

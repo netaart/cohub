@@ -29,6 +29,11 @@ import { loadDecisionModels } from "../../decisions/models.js";
 import { spaceWalletBilling } from "../../space-wallet-billing.js";
 import { admitPricing } from "../../usage-pricing.js";
 import { priceUsage, type FrozenPricing } from "@cohub/core/usage-pricing";
+import type { ModelUsageRecord } from "@cohub/core/model-usage";
+import type { UsageAttribution } from "@cohub/protocol/model-usage";
+import { getRequestAttribution } from "../../lib/request-attribution.js";
+import { chargedBy } from "@cohub/core/model-usage";
+import { recordRequestModelUsage } from "../../model-usage.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 const router = new Hono();
@@ -90,7 +95,8 @@ async function recordDecisionBilling(input: {
   model: string;
   costUsd: number | null;
   price: FrozenPricing;
-}) {
+  attribution: UsageAttribution | null;
+}): Promise<ModelUsageRecord["charged"]> {
   // Unlike completions, the charge comes from the cost the upstream reports.
   const officialUsd = normalizePositiveUsd(input.costUsd);
   if (officialUsd <= 0) {
@@ -100,9 +106,9 @@ async function recordDecisionBilling(input: {
       model: input.model,
       cost: input.costUsd,
     });
-    return;
+    return null;
   }
-  if (!billingOperations.status.configured) return;
+  if (!billingOperations.status.configured) return null;
   let amountUsd = officialUsd;
   try {
     const usageType = COHUB_BILLING_USAGE_TYPES.generationDecision;
@@ -110,6 +116,7 @@ async function recordDecisionBilling(input: {
     const priced = priceUsage(quote, officialUsd, `Decision call ${input.provider}/${input.model}`);
     amountUsd = priced.amountUsd;
     const result = await spaceWalletBilling.recordUsage({
+      attribution: input.attribution,
       spaceId: input.spaceId,
       userId: input.userId,
       ...priced,
@@ -125,6 +132,7 @@ async function recordDecisionBilling(input: {
         amountUsd,
       });
     }
+    return chargedBy(result);
   } catch (error) {
     logger.warn("[Billing] failed to record decision usage", {
       userId: input.userId,
@@ -132,6 +140,7 @@ async function recordDecisionBilling(input: {
       amountUsd,
       error,
     });
+    return null;
   }
 }
 
@@ -240,9 +249,22 @@ router.post("/", decisionRequestBodyLimit, async (c) => {
     clientAborted: outcome.status === "aborted",
     error: outcome.status === "failed" ? { code: outcome.error.code, message: outcome.error.message } : null,
   };
+  const attribution = getRequestAttribution(c);
+  const usage = {
+    at: completedAt,
+    userId: user.uuid,
+    spaceId,
+    operation: "decision" as const,
+    modelCategory: "llm" as const,
+    credential: "platform" as const,
+    provider: model.provider,
+    model: model.id,
+    attribution,
+  };
 
   if (outcome.status !== "succeeded") {
     archiveDecisionBestEffort({ ...archive, costUsd: null });
+    recordRequestModelUsage([{ ...usage, succeeded: 0, failed: 1 }]);
     if (outcome.status === "aborted") {
       return requestErrorResponse(c, 400, "decision_aborted", "Decision request was aborted.");
     }
@@ -256,7 +278,7 @@ router.post("/", decisionRequestBodyLimit, async (c) => {
 
   const costUsd = outcome.usage.cost?.total ?? null;
   archiveDecisionBestEffort({ ...archive, costUsd });
-  await recordDecisionBilling({
+  const charged = await recordDecisionBilling({
     spaceId,
     decisionId,
     userId: user.uuid,
@@ -264,7 +286,9 @@ router.post("/", decisionRequestBodyLimit, async (c) => {
     model: model.id,
     costUsd,
     price,
+    attribution,
   });
+  recordRequestModelUsage([{ ...usage, usage: outcome.usage, succeeded: 1, failed: 0, charged }]);
 
   const result: SpaceDecisionResult = {
     decisionId,

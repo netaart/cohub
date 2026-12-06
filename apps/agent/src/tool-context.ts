@@ -4,6 +4,7 @@ import type { PromptEnv } from "@cohub/core/sessions";
 import type { ImageInputCache } from "@cohub/model-runtime/image-content";
 import type { Permission } from "@cohub/core/permissions";
 import type { AgentFileVisibility } from "./runtime/workspace-visibility.js";
+import type { UsageAttribution } from "@cohub/protocol/model-usage";
 
 export type TurnTelemetryMetrics = {
   llmRoundCount: number;
@@ -26,6 +27,7 @@ export type ToolExecutionContext = {
   actorUserId?: string | null;
   executionToken?: string | null;
   executionScopes?: Permission[] | null;
+  attribution?: UsageAttribution | null;
   /**
    * Frontend instance that originated this work, propagated from request
    * provenance so `cohub` inside the sandbox can address the same UI.

@@ -21,7 +21,7 @@ const codeKey = (appId: string, origin: string, challenge: string, code: string)
 
 type StoredSession = { userUuid: string; epoch: string };
 
-type BoundApp = { id: string; spaceId: string; appScopes: string[] };
+type BoundApp = { id: string; spaceId: string; appScopes: string[]; currentVersionId: string | null };
 
 export function createAppBrowserSessionRouter(resolveApp: (origin: string, id: string) => Promise<BoundApp | null>) {
   const router = new Hono().basePath("/:id/browser-session");
@@ -79,7 +79,7 @@ export function createAppBrowserSessionRouter(resolveApp: (origin: string, id: s
     }
     const app = await resolveApp(origin, id);
     if (!app) return c.json({ message: "App origin unavailable" }, 403);
-    const token = createAppSessionToken({ userUuid, appId: id, spaceId: app.spaceId, appScopes: app.appScopes as Permission[], browserEpoch: epoch ?? "" });
+    const token = createAppSessionToken({ userUuid, appId: id, appVersionId: app.currentVersionId, spaceId: app.spaceId, appScopes: app.appScopes as Permission[], browserEpoch: epoch ?? "" });
     return c.json({ token, viewer: { userUuid }, expiresIn: APP_SESSION_TTL_SECONDS });
   });
 

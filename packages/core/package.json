@@ -44,6 +44,10 @@
       "types": "./dist/space-wallet/index.d.ts",
       "default": "./dist/space-wallet/index.js"
     },
+    "./model-usage": {
+      "types": "./dist/model-usage/index.d.ts",
+      "default": "./dist/model-usage/index.js"
+    },
     "./space-mods": {
       "types": "./dist/space-mods/index.d.ts",
       "default": "./dist/space-mods/index.js"

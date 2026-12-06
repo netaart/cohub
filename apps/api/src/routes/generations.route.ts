@@ -9,6 +9,7 @@ import { createGenerationTaskRequestSchema } from "../generations/schema.js";
 import { getSpaceSessionById } from "../space-sessions.js";
 import { getSessionTurnById } from "../session-turns.js";
 import { getRequestSource } from "../lib/request-source.js";
+import { getRequestAttribution } from "../lib/request-attribution.js";
 
 const router = new Hono();
 
@@ -67,6 +68,7 @@ router.post("/", async (c) => {
       parameters: request.parameters,
       meta: request.meta,
       requestSource: getRequestSource(c),
+      attribution: getRequestAttribution(c),
     });
     return c.json({
       taskRunId,

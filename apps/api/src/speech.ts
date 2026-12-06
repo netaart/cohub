@@ -24,6 +24,7 @@ import { enqueueGeneration, validateGenerationRequest } from "./generations/enqu
 import { dispatchTurnUpdated } from "./session-output.js";
 import { toTimelineTurnRecord } from "./session-turns.js";
 import { readSpaceFile, spaceFsJsonError } from "./space-fs-backend.js";
+import type { UsageAttribution } from "@cohub/protocol/model-usage";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 
@@ -140,6 +141,7 @@ export async function speakTurn(input: {
   turn: SessionTurnRecord;
   requestSource: RequestSource | null;
   appId?: string | null;
+  attribution: UsageAttribution | null;
 }): Promise<TurnSpeech> {
   const { turn } = input;
   const texts = turn.status === "completed" && (turn.executionKind ?? "agent") === "agent"
@@ -185,6 +187,7 @@ export async function speakTurn(input: {
             taskRunId: segment.taskId,
             requestSource: input.requestSource,
             appId: input.appId ?? null,
+            attribution: input.attribution,
             speech: target,
             ...speechRequest(config, texts[index] as string),
           });

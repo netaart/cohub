@@ -1,6 +1,7 @@
 import type { AppDevice } from "@cohub/protocol/app-devices";
 import type { HttpTransport } from "../transport.js";
 import type { RequestSource } from "@cohub/protocol/provenance";
+import type { AppModelUsageStats } from "@cohub/protocol/model-usage";
 import type { AppArtifactDescriptor, AppContentKind, AppDomainListResponse, AppDomainRecord, AppPromotionEventKey, AppVersionSource } from "@cohub/protocol";
 import { grantCoversOffline, type Permission, type PublicSlugRedirect, type PublicUserProfile, type SpacePublicProfile } from "../types.js";
 
@@ -204,6 +205,7 @@ export type AppViewStatsResponse = {
   };
   daily: Array<{ date: string; views: number }>;
   sources: Array<{ source: AppViewSource; views: number }>;
+  modelUsage?: AppModelUsageStats;
 };
 
 export type AppPromotionProvider = "generic" | "meta";

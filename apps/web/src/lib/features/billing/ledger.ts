@@ -108,7 +108,7 @@ function dayKey(date: Date) {
 
 function runKey(item: BillingBalanceActivity) {
 	if (item.kind !== "usage" || transferActivityKind(item)) return null;
-	return `${item.usageType}|${plainReason(item.description)}|${item.status === "covered" ? "" : "overage"}|${item.quota ? "quota" : ""}`;
+	return `${item.usageType}|${plainReason(item.description)}|${item.status === "covered" ? "" : "overage"}|${item.quota ? "quota" : ""}|${item.attribution ? `${item.attribution.kind}:${item.attribution.id}` : ""}`;
 }
 
 function mergedStatus(

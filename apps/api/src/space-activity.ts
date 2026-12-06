@@ -2,19 +2,20 @@ import type { SpaceRole } from "@cohub/db";
 import {
 	appViewStatsHourly,
 	apps,
-	generationUsageStatsHourly as generationUsage,
+	modelUsageStatsHourly,
 	spaceMembers,
 	spaces,
-	tokenUsageStatsHourly as tokenUsage,
 } from "@cohub/db";
-import { and, asc, desc, eq, gte, lt, lte, sql } from "drizzle-orm";
+import { MODEL_USAGE_NO_SESSION } from "@cohub/core/model-usage";
+import type { UsageAttributionRanking } from "@cohub/protocol/model-usage";
+import { and, desc, eq, gte, lt, lte, sql, type SQL } from "drizzle-orm";
 import { createLogger } from "@cohub/infra/logging";
 import { db } from "./db/index.js";
 import {
 	aggregateUsage,
 	aggregateUserModelRankings,
 	buildUsageDateRange,
-	publicUsageLabel,
+	loadUsageRows,
 	resolveUsageDays,
 	stripUsageCost,
 	type GenerationUsageRow,
@@ -22,6 +23,7 @@ import {
 	type UsageRow,
 	type UserModelRankings,
 } from "./usage-aggregation.js";
+import { appTitle, loadAttributionRankings, type SpaceAttributionView } from "./usage-attributions.js";
 import {
 	fallbackPublicUserProfile,
 	getProfilesByUuids,
@@ -77,6 +79,7 @@ export type SpaceActivityResponse = UsageAggregation & {
 	days: number;
 	rankings: UserModelRankings & {
 		apps: SpaceActivityAppRanking[];
+		attributions: UsageAttributionRanking[];
 	};
 	contributors: SpaceActivityContributors;
 };
@@ -96,6 +99,12 @@ export function stripActivityCost(
 				...row,
 				costTotal: 0,
 			})),
+			attributions: activity.rankings.attributions.map((row) => ({
+				...row,
+				costTotal: 0,
+				chargedUsd: null,
+				chargedComplete: false,
+			})),
 		},
 		contributors: {
 			...activity.contributors,
@@ -111,9 +120,6 @@ export function stripActivityCost(
 export const MAX_CONTRIBUTORS = 50;
 /** Mirror the /me/activity app ranking depth. */
 const MAX_APP_RANKINGS = 5;
-/** Generation rollup sentinel for work that has no session context. */
-const GENERATION_USAGE_SESSION_NONE =
-	"00000000-0000-4000-8000-000000000000";
 
 type ContributorUsageRow = {
 	userUuid: string;
@@ -141,9 +147,8 @@ export function serializeActivityRange(startDate: Date, now: Date) {
 }
 
 /**
- * Merge both usage domains before ranking. The aggregation happens in
- * PostgreSQL, so Node receives at most MAX_CONTRIBUTORS rows and never needs
- * to load a range's per-hour/per-session detail rows.
+ * Aggregated in PostgreSQL, so Node receives at most MAX_CONTRIBUTORS rows and never
+ * loads a range's per-hour/per-session detail rows.
  */
 function contributorUsageQuery(
 	spaceId: string,
@@ -152,52 +157,24 @@ function contributorUsageQuery(
 ) {
 	const { startAt, endAt } = serializeActivityRange(startDate, now);
 	return db.execute<ContributorUsageRow>(sql`
-		WITH contributor_usage AS (
-			SELECT
-				user_id AS user_uuid,
-				total_tokens::double precision AS tokens,
-				request_count::double precision AS requests,
-				cost_total::double precision AS cost_total,
-				session_id,
-				bucket_start_at AS last_active_at
-			FROM v2.token_usage_stats_hourly
-			WHERE
-				space_id = ${spaceId}::uuid
-				AND bucket_start_at >= ${startAt}::timestamptz
-				AND bucket_start_at <= ${endAt}::timestamptz
-				AND user_id IS NOT NULL
-				AND user_id <> 'unknown'
-
-			UNION ALL
-
-			SELECT
-				user_id AS user_uuid,
-				0::double precision AS tokens,
-				request_count::double precision AS requests,
-				cost_total::double precision AS cost_total,
-				NULLIF(session_id, ${GENERATION_USAGE_SESSION_NONE}::uuid) AS session_id,
-				bucket_start_at AS last_active_at
-			FROM v2.generation_usage_stats_hourly
-			WHERE
-				space_id = ${spaceId}::uuid
-				AND bucket_start_at >= ${startAt}::timestamptz
-				AND bucket_start_at <= ${endAt}::timestamptz
-				AND user_id IS NOT NULL
-				AND user_id <> 'unknown'
-		)
 		SELECT
-			user_uuid AS "userUuid",
-			COALESCE(SUM(tokens), 0)::double precision AS tokens,
-			COALESCE(SUM(requests), 0)::double precision AS requests,
-			COALESCE(SUM(cost_total), 0)::double precision AS "costTotal",
-			COUNT(DISTINCT session_id)::int AS "sessionCount",
-			MAX(last_active_at) AS "lastActiveAt"
-		FROM contributor_usage
-		GROUP BY user_uuid
+			user_id AS "userUuid",
+			COALESCE(SUM(total_tokens), 0)::double precision AS tokens,
+			COALESCE(SUM(request_count), 0)::double precision AS requests,
+			COALESCE(SUM(cost_total_usd), 0)::double precision AS "costTotal",
+			COUNT(DISTINCT NULLIF(session_id, ${MODEL_USAGE_NO_SESSION}::uuid))::int AS "sessionCount",
+			MAX(bucket_start_at) AS "lastActiveAt"
+		FROM v2.model_usage_stats_hourly
+		WHERE
+			space_id = ${spaceId}::uuid
+			AND bucket_start_at >= ${startAt}::timestamptz
+			AND bucket_start_at <= ${endAt}::timestamptz
+			AND user_id <> ''
+		GROUP BY user_id
 		ORDER BY
-			SUM(tokens) DESC,
-			SUM(requests) DESC,
-			user_uuid ASC
+			SUM(total_tokens) DESC,
+			SUM(request_count) DESC,
+			user_id ASC
 		LIMIT ${MAX_CONTRIBUTORS}
 	`);
 }
@@ -214,26 +191,13 @@ function rankSpaceApps(rows: SpaceAppRow[]): SpaceActivityAppRanking[] {
 			return {
 				appId: row.id,
 				slug: row.slug,
-				title: workTitle(row.meta, row.slug),
+				title: appTitle(row.meta, row.slug),
 				status,
 				viewCount: toFiniteNumber(row.viewCount),
 			};
 		})
 		.sort((a, b) => b.viewCount - a.viewCount)
 		.slice(0, MAX_APP_RANKINGS);
-}
-
-function workTitle(meta: unknown, slug: string): string {
-	if (!meta || typeof meta !== "object" || Array.isArray(meta)) return slug;
-	const value = meta as Record<string, unknown>;
-	const extracted =
-		value.extracted && typeof value.extracted === "object" && !Array.isArray(value.extracted)
-			? (value.extracted as Record<string, unknown>)
-			: null;
-	for (const candidate of [value.title, value.name, extracted?.title]) {
-		if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
-	}
-	return slug;
 }
 
 /**
@@ -245,95 +209,25 @@ export async function loadSpaceActivity(input: {
 	spaceId: string;
 	daysParam: string | undefined;
 	masked: boolean;
+	attributionView: SpaceAttributionView;
 }): Promise<SpaceActivityResponse> {
 	const days = resolveUsageDays(input.daysParam);
 	const { startDate, now } = buildUsageDateRange(days);
 
-	let usageRows: UsageRow[];
-	let generationRows: GenerationUsageRow[];
+	const usageWhere = and(
+		eq(modelUsageStatsHourly.spaceId, input.spaceId),
+		gte(modelUsageStatsHourly.bucketStartAt, startDate),
+		lte(modelUsageStatsHourly.bucketStartAt, now),
+	) as SQL;
+	let usageRows: { rows: UsageRow[]; generationRows: GenerationUsageRow[] };
 	let memberRows: { userId: string; role: SpaceRole }[];
 	let appRows: SpaceAppRow[];
 	let contributorRows: ContributorUsageRow[];
+	let attributions: UsageAttributionRanking[];
 	try {
-		[usageRows, generationRows, memberRows, appRows, contributorRows] =
+		[usageRows, memberRows, appRows, contributorRows, attributions] =
 			await Promise.all([
-				db
-					.select({
-						bucketStartAt: tokenUsage.bucketStartAt,
-						totalTokens: sql<number>`coalesce(sum(${tokenUsage.totalTokens}), 0)::double precision`,
-						inputTokens: sql<number>`coalesce(sum(${tokenUsage.inputTokens}), 0)::double precision`,
-						outputTokens: sql<number>`coalesce(sum(${tokenUsage.outputTokens}), 0)::double precision`,
-						cacheReadTokens: sql<number>`coalesce(sum(${tokenUsage.cacheReadTokens}), 0)::double precision`,
-						cacheWriteTokens: sql<number>`coalesce(sum(${tokenUsage.cacheWriteTokens}), 0)::double precision`,
-						costInput: sql<string>`coalesce(sum(${tokenUsage.costInput}), 0)::text`,
-						costOutput: sql<string>`coalesce(sum(${tokenUsage.costOutput}), 0)::text`,
-						costCacheRead: sql<string>`coalesce(sum(${tokenUsage.costCacheRead}), 0)::text`,
-						costCacheWrite: sql<string>`coalesce(sum(${tokenUsage.costCacheWrite}), 0)::text`,
-						costTotal: sql<string>`coalesce(sum(${tokenUsage.costTotal}), 0)::text`,
-						requestCount: sql<number>`coalesce(sum(${tokenUsage.requestCount}), 0)::double precision`,
-						successCount: sql<number>`coalesce(sum(${tokenUsage.successCount}), 0)::double precision`,
-						errorCount: sql<number>`coalesce(sum(${tokenUsage.errorCount}), 0)::double precision`,
-						harness: tokenUsage.harness,
-						credential: tokenUsage.credential,
-						provider: input.masked ? publicUsageLabel(tokenUsage.provider) : tokenUsage.provider,
-						host: input.masked ? publicUsageLabel(tokenUsage.host) : tokenUsage.host,
-						model: tokenUsage.model,
-					})
-					.from(tokenUsage)
-					.where(
-						and(
-							eq(tokenUsage.spaceId, input.spaceId),
-							gte(tokenUsage.bucketStartAt, startDate),
-							lte(tokenUsage.bucketStartAt, now),
-						),
-					)
-					.groupBy(
-						tokenUsage.bucketStartAt,
-						tokenUsage.harness,
-						tokenUsage.credential,
-						tokenUsage.provider,
-						tokenUsage.host,
-						tokenUsage.model,
-					)
-					.orderBy(
-						asc(tokenUsage.bucketStartAt),
-						asc(tokenUsage.harness),
-						asc(tokenUsage.credential),
-						asc(tokenUsage.provider),
-						asc(tokenUsage.host),
-						asc(tokenUsage.model),
-					),
-				db
-					.select({
-						bucketStartAt: generationUsage.bucketStartAt,
-						costTotal: sql<string>`coalesce(sum(${generationUsage.costTotal}), 0)::text`,
-						requestCount: sql<number>`coalesce(sum(${generationUsage.requestCount}), 0)::double precision`,
-						successCount: sql<number>`coalesce(sum(${generationUsage.successCount}), 0)::double precision`,
-						errorCount: sql<number>`coalesce(sum(${generationUsage.errorCount}), 0)::double precision`,
-						provider: generationUsage.provider,
-						model: generationUsage.model,
-						usageType: generationUsage.usageType,
-					})
-					.from(generationUsage)
-					.where(
-						and(
-							eq(generationUsage.spaceId, input.spaceId),
-							gte(generationUsage.bucketStartAt, startDate),
-							lte(generationUsage.bucketStartAt, now),
-						),
-					)
-					.groupBy(
-						generationUsage.bucketStartAt,
-						generationUsage.provider,
-						generationUsage.model,
-						generationUsage.usageType,
-					)
-					.orderBy(
-						asc(generationUsage.bucketStartAt),
-						asc(generationUsage.provider),
-						asc(generationUsage.model),
-						asc(generationUsage.usageType),
-					),
+				loadUsageRows(db, usageWhere, { masked: input.masked }),
 				db
 					.select({ userId: spaceMembers.userId, role: spaceMembers.role })
 					.from(spaceMembers)
@@ -360,14 +254,15 @@ export async function loadSpaceActivity(input: {
 					.orderBy(desc(sql`coalesce(sum(${appViewStatsHourly.viewCount}), 0)`))
 					.limit(MAX_APP_RANKINGS),
 				contributorUsageQuery(input.spaceId, startDate, now),
+				loadAttributionRankings(db, usageWhere, "space_wallet", input.attributionView),
 			]);
 	} catch (error) {
 		logger.error("[space-activity] DB query failed", error);
 		throw error;
 	}
 
-	const usage = aggregateUsage(usageRows, generationRows);
-	const modelRankings = aggregateUserModelRankings(usageRows, generationRows);
+	const usage = aggregateUsage(usageRows.rows, usageRows.generationRows);
+	const modelRankings = aggregateUserModelRankings(usageRows.rows, usageRows.generationRows);
 
 	// Profiles load only for the contributors actually returned (≤50 rows).
 	const contributorUuids = contributorRows.map((row) => row.userUuid);
@@ -401,6 +296,7 @@ export async function loadSpaceActivity(input: {
 			llmModels: modelRankings.llmModels,
 			generationModels: modelRankings.generationModels,
 			apps: rankSpaceApps(appRows),
+			attributions,
 		},
 		contributors: {
 			items: contributors,

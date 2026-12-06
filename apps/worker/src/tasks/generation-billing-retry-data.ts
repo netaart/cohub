@@ -3,6 +3,7 @@ import type {
   GenerationBillingRetryTaskDataV2,
   GenerationModelDiscountSnapshot,
 } from "@cohub/protocol/generation";
+import { MODEL_CATEGORIES, MODEL_USAGE_OPERATIONS, normalizeUsageAttribution } from "@cohub/protocol/model-usage";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -34,6 +35,13 @@ function parseQuota(value: unknown): { tokenType: string; requested: number; cov
   return typeof tokenType === "string" && Number.isSafeInteger(requested) && Number.isSafeInteger(covered)
     ? { tokenType, requested: requested as number, covered: covered as number }
     : null;
+}
+
+function parseModelUsage(value: unknown): GenerationBillingRetryTaskDataV2["modelUsage"] {
+  if (!isRecord(value)) return undefined;
+  const operation = MODEL_USAGE_OPERATIONS.find((item) => item === value.operation);
+  const modelCategory = MODEL_CATEGORIES.find((item) => item === value.modelCategory);
+  return operation && modelCategory ? { operation, modelCategory, attribution: normalizeUsageAttribution(value.attribution) } : undefined;
 }
 
 function parsePinnedPayer(value: unknown): "personal" | "space_wallet" | null {
@@ -68,6 +76,7 @@ export function parseGenerationBillingRetryData(data: unknown): GenerationBillin
     ...(payer ? { payer } : {}),
     ...(typeof data.reason === "string" && data.reason.trim() ? { reason: data.reason.slice(0, 1024) } : {}),
     ...(parseQuota(data.quota) ? { quota: parseQuota(data.quota) } : {}),
+    ...(parseModelUsage(data.modelUsage) ? { modelUsage: parseModelUsage(data.modelUsage) } : {}),
   };
   if (data.schemaVersion === undefined || data.schemaVersion === 1) {
     return {

@@ -124,14 +124,14 @@ export function isRetryableGenerationError(error: unknown): boolean {
 
 export async function withGenerationRetry<T>(
   run: () => Promise<T>,
-  options: { gatewayRequests: () => number; onRetry: (error: unknown) => void; delayMs?: number },
+  options: { gatewayRequests: () => number; onRetry: (error: unknown) => void | Promise<void>; delayMs?: number },
 ): Promise<T> {
   const before = options.gatewayRequests();
   try {
     return await run();
   } catch (error) {
     if (options.gatewayRequests() - before > 1 || !isRetryableGenerationError(error)) throw error;
-    options.onRetry(error);
+    await options.onRetry(error);
     await sleep(options.delayMs ?? RETRY_DELAY_MS);
     return run();
   }

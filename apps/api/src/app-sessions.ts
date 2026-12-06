@@ -12,6 +12,7 @@ export type AppSessionPayload = {
   typ: "app_session";
   userUuid: string;
   appId: string;
+  appVersionId?: string;
   /** App home space — the only space `appScopes` apply to. */
   spaceId: string;
   /** Publisher-granted scopes for the app home space. */
@@ -53,6 +54,7 @@ export const APP_VIEWER_GRANT_TTL_SECONDS = 14 * 24 * 60 * 60;
 export function createAppSessionToken(input: {
   userUuid: string;
   appId: string;
+  appVersionId?: string | null;
   spaceId: string;
   appScopes: Permission[];
   /** Display-only snapshot of the scopes consented by this mint's authorize call. */
@@ -69,6 +71,7 @@ export function createAppSessionToken(input: {
     typ: "app_session",
     userUuid: input.userUuid,
     appId: input.appId,
+    ...(input.appVersionId ? { appVersionId: input.appVersionId } : {}),
     spaceId: input.spaceId,
     appScopes,
     // Keep the old claim name for published Work clients that inspect JWTs.

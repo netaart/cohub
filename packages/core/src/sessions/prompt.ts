@@ -5,6 +5,7 @@ import { normalizeSessionTurnOrigin, readTurnInitiator, type SessionTurnIntent, 
 import { isRequestSourceClientId, normalizeRequestSource, type RequestSource } from "@cohub/protocol/provenance";
 import { harnessAccessError, harnessLabel, harnessSchema, isApprovalMode, isLocalHarness, runtimeServiceTierIdSchema, supportsApprovalMode, type ApprovalMode, type HarnessKind, type RuntimeRegistration, type UsageCredential } from "@cohub/protocol/runtime";
 import { findRuntimeModel, isModelThinkingLevel } from "@cohub/protocol";
+import { hookAttributionId, normalizeUsageAttribution, type UsageAttribution } from "@cohub/protocol/model-usage";
 import { normalizeContentBlocks } from "../content/normalize.js";
 import { promptAuthAppId } from "./prompt-auth.js";
 import type { TurnRequest } from "./continuation.js";
@@ -166,6 +167,7 @@ export type SubmitSessionPromptInput = {
   env?: PromptEnv | null;
   intent?: SessionTurnIntent | null;
   context?: SubmitSessionPromptContext | null;
+  attribution?: UsageAttribution | null;
 };
 
 export type SubmitSessionPromptResult = {
@@ -309,6 +311,17 @@ function normalizeDirectShellCommandContent(content: ContentBlock[]): ContentBlo
   const command = rawText.slice(1);
   if (!command.trim()) throw new Error("shell command is empty");
   return [{ type: "shell_command", command, rawText } satisfies ContentBlock];
+}
+
+export function resolvePromptAttribution(input: Pick<SubmitSessionPromptInput, "spaceId" | "context" | "attribution">): UsageAttribution | null {
+  const { context } = input;
+  if (context?.kind === "scheduled_task") return normalizeUsageAttribution({ kind: "schedule", id: context.cronJobId || context.taskRunId });
+  if (context?.kind === "space_hook") return normalizeUsageAttribution({ kind: "hook", id: hookAttributionId(input.spaceId, context.hookPath) });
+  if (context?.kind === "channel") return normalizeUsageAttribution({ kind: "channel", id: context.spaceChannelId });
+  const explicit = normalizeUsageAttribution(input.attribution);
+  if (explicit) return explicit;
+  const auth = context && "auth" in context ? context.auth : null;
+  return auth?.appId ? normalizeUsageAttribution({ kind: "app", id: auth.appId }) : null;
 }
 
 const hasDelegatedAuth = (context: SubmitSessionPromptContext | null | undefined) =>
@@ -552,6 +565,7 @@ export const submitSessionPrompt = async (
   const origin = input.origin !== undefined
     ? normalizeSessionTurnOrigin(input.origin)
     : requestSource?.turnId ? await deps.resolveOrigin?.(requestSource, originKind) ?? null : null;
+  const attribution = resolvePromptAttribution(input);
   const baseMeta = {
     source: input.source,
     initiator: readTurnInitiator({ source: input.source, context: input.context, origin, requestSource }),
@@ -580,6 +594,7 @@ export const submitSessionPrompt = async (
     env: input.env ?? null,
     billing: billingDecision?.status === "allowed_with_debt" ? billingDecision : null,
     context: input.context ?? null,
+    ...(attribution ? { attribution } : {}),
   };
 
   const turn = await deps.createSessionTurn({

@@ -129,6 +129,7 @@ cohub apps rm <appId> --yes
 
 - `apps download` restores published file and directory artifacts directly from the CDN and verifies SHA-256 checksums. HTML files with companion assets restore as a directory bundle. Board and port Apps are not downloadable.
 - `apps like` and `apps unlike` update your like on an App; `apps get` returns the public like count.
+- Besides views, `apps stats` totals the AI usage run through the App over the last 30 days (chats, completions, generations and more): requests, users, tokens and official cost, by version, operation and model category. It shows aggregates only, never individual viewers or what they were charged.
 - Pass `--hide-cohub-bar` or `--show-cohub-bar` on `apps publish` or `apps update` to control the Cohub footer bar (Pro and Max plans).
 
 ## Promotion links

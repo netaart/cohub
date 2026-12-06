@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { normalizeUsageAttribution, type UsageAttribution } from "@cohub/protocol/model-usage";
 import { normalizePermissionScopes, type Permission } from "../permissions/index.js";
 
 const EXECUTION_GRANT_TTL_SECONDS = 24 * 60 * 60;
@@ -17,6 +18,8 @@ export type ExecutionGrantPayload = {
   turnId: string | null;
   source: string;
   scopes?: Permission[];
+  /** Usage attribution only; never an authorization input. */
+  attribution?: UsageAttribution;
   exp: number;
   iat: number;
 };
@@ -39,6 +42,7 @@ export type ExecutionGrantService = {
     turnId: string | null;
     source: string;
     scopes?: string[];
+    attribution?: UsageAttribution | null;
   }): Promise<SessionExecutionGrant>;
   verifyExecutionGrant(token: string): Promise<ExecutionGrantPayload | null>;
 };
@@ -65,6 +69,7 @@ export function createExecutionGrantService(input: {
       const spaceId = grantInput.spaceId?.trim();
       if (!spaceId) throw new Error("Execution grant requires a non-empty spaceId");
       const nowSeconds = Math.floor(now().getTime() / 1000);
+      const attribution = normalizeUsageAttribution(grantInput.attribution);
       const payload: ExecutionGrantPayload = {
         actorUserId: grantInput.actorUserId?.trim() || null,
         ...(grantInput.viewerUserId?.trim() ? { viewerUserId: grantInput.viewerUserId.trim() } : {}),
@@ -77,6 +82,7 @@ export function createExecutionGrantService(input: {
         turnId: grantInput.turnId?.trim() || null,
         source: grantInput.source?.trim() || "prompt",
         scopes: normalizePermissionScopes(grantInput.scopes ?? []),
+        ...(attribution ? { attribution } : {}),
         iat: nowSeconds,
         exp: nowSeconds + EXECUTION_GRANT_TTL_SECONDS,
       };
@@ -116,6 +122,7 @@ export function createExecutionGrantService(input: {
       if (typeof parsedPayload.exp !== "number" || !Number.isFinite(parsedPayload.exp)) return null;
       if (typeof parsedPayload.iat !== "number" || !Number.isFinite(parsedPayload.iat)) return null;
       if (parsedPayload.exp <= Math.floor(now().getTime() / 1000)) return null;
+      const attribution = normalizeUsageAttribution(parsedPayload.attribution);
 
       return {
         actorUserId: typeof parsedPayload.actorUserId === "string" && parsedPayload.actorUserId.trim() ? parsedPayload.actorUserId.trim() : null,
@@ -129,6 +136,7 @@ export function createExecutionGrantService(input: {
         turnId: typeof parsedPayload.turnId === "string" && parsedPayload.turnId.trim() ? parsedPayload.turnId.trim() : null,
         source: parsedPayload.source.trim(),
         scopes: normalizePermissionScopes(Array.isArray(parsedPayload.scopes) ? parsedPayload.scopes : []),
+        ...(attribution ? { attribution } : {}),
         exp: parsedPayload.exp,
         iat: parsedPayload.iat,
       };

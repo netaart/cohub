@@ -7,6 +7,7 @@ import {
 } from "@neta-art/cohub";
 import type { Command } from "commander";
 import { createClient } from "../client.js";
+import { formatCost, formatNumber, printAttributionRankings } from "../model-usage.js";
 import {
 	error,
 	handleHttp,
@@ -60,12 +61,6 @@ export function parseActivityDays(value: string | undefined): number {
 	}
 	return days;
 }
-
-const formatNumber = (value: unknown): string =>
-	new Intl.NumberFormat("en-US").format(Number(value) || 0);
-
-const formatCost = (value: unknown): string =>
-	`$${(Number(value) || 0).toFixed(2)}`;
 
 function relativeTime(timestamp: string | null): string {
 	if (!timestamp) return "";
@@ -130,7 +125,7 @@ export function printActivityReport(activity: SpaceActivityResponse): void {
 		]);
 	}
 
-	const { llmModels, generationModels, apps } = activity.rankings;
+	const { llmModels, generationModels, apps, attributions } = activity.rankings;
 	if (llmModels.length > 0) {
 		console.log("\n  Top LLM models:");
 		table(llmModels, [
@@ -152,6 +147,7 @@ export function printActivityReport(activity: SpaceActivityResponse): void {
 			...(showCost ? [{ key: "costTotal", label: "Cost", format: formatCost }] : []),
 		]);
 	}
+	printAttributionRankings(attributions, showCost);
 	if (apps.length > 0) {
 		console.log("\n  Most viewed apps:");
 		table(toAppRankingRows(apps), [

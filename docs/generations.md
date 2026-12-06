@@ -99,9 +99,7 @@ API and worker deployments roll independently. Deploy the worker (and shared bil
 
 ## Usage stats
 
-Successful provider calls upsert into `v2.generation_usage_stats_hourly` (space / user / session / usageType / adapter / model / hour). Idempotency peeks Redis before write and commits the key only after a successful DB upsert, so a failed write can retry. Dimension columns are NOT NULL with sentinels. The `provider` column stores the **adapter type** (e.g. `openai.images`). Stats are success-only (`errorCount` stays 0 by design).
-
-Gate resolves modality from request content; billing/stats re-resolve after success using output content (preferred) then request content.
+Generations land in the shared [model usage](model-usage.md) rollup with operation `generation` or `speech`, the declaration's category, the adapter type as `provider`, output media count and the charge. A success counts once per task run (claimed in Redis, released if the write fails); each failed provider attempt counts as a failed request. A charge that lands later through `generation.billing_retry` is added in the hour it settles.
 
 These rollups feed:
 

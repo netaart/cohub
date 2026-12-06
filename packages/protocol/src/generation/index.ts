@@ -1,6 +1,7 @@
 import type { GenerationContentBlock, GenerationModelDeclaration } from "@neta-art/generation";
 import type { BillingPayload, ModelOffer, ModelQuotaOffer } from "../billing.js";
 import type { RequestSource } from "../provenance.js";
+import type { ModelCategory, ModelUsageOperation, UsageAttribution } from "../model-usage.js";
 import type { TurnSpeechTarget } from "../speech.js";
 export * from "./catalog.js";
 export * from "./policy.js";
@@ -52,6 +53,8 @@ export type GenerationTaskData = {
   meta?: Record<string, unknown>;
   /** Server-derived request provenance. Never forwarded to the generation provider. */
   requestSource?: RequestSource | null;
+  /** Server-resolved; never accepted from the public request. */
+  attribution?: UsageAttribution | null;
   /** Server-resolved pricing snapshot. This field is never accepted from the public request. */
   pricing?: GenerationPricingSnapshot;
   /** Pre-pricing-rules snapshot, still read from tasks queued before the upgrade. */
@@ -107,6 +110,7 @@ type GenerationBillingRetryTaskDataBase = {
   reason?: string;
   /** Quota coverage of the original charge, kept on the result the retry rewrites. */
   quota?: GenerationUsageBilling["quota"];
+  modelUsage?: { operation: ModelUsageOperation; modelCategory: ModelCategory; attribution?: UsageAttribution | null };
 };
 
 /** Legacy payloads already queued before model-discount snapshots were introduced. */

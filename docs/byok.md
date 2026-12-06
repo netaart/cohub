@@ -49,7 +49,7 @@ Every credential read and refresh re-checks the grant inside the same query. A r
 
 ## Usage
 
-BYOK usage has no table of its own. Like any user-credential model, messages served by a BYOK provider, compactions included, land in `token_usage_stats_hourly` with `credential = 'user'` and provider `<owner username>/<name>`, whoever made them. The owner's provider list sums those rows by user over the last 30 days (`BYOK_USAGE_WINDOW_DAYS`), counting from the hour the provider was connected. Rows whose user is unknown are left out. After the owner changes username, usage recorded under the old name no longer shows.
+BYOK usage has no table of its own. Like any user-credential model, messages served by a BYOK provider, compactions included, land in the [model usage](model-usage.md) rollup with `credential = 'user'` and provider `<owner username>/<name>`, whoever made them. The owner's provider list sums those rows by user over the last 30 days (`BYOK_USAGE_WINDOW_DAYS`), counting from the hour the provider was connected. Rows whose user is unknown are left out. After the owner changes username, usage recorded under the old name no longer shows.
 
 Only Agent Session usage is counted. Raw completions (`cohub completion`, `/completions`) have no Session, so they never reach the hourly table. They still check grants and cooldowns and count against the subscription's plan.
 

@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { sql, and, gte, lt, isNotNull, ne } from "drizzle-orm";
+import { sql, and, gte, lt, ne } from "drizzle-orm";
 import { db } from "../db/index.js";
 import * as schema from "@cohub/db";
 import { getSpacePublicProfile } from "../lib/middleware.js";
@@ -13,7 +13,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { config } from "../config.js";
 import { redisCommandClient } from "../redis.js";
-import { asUsageCredential, publicUsageLabel } from "../usage-aggregation.js";
+import { asUsageCredential, GENERATION_TRENDING_SCOPE, LLM_TRENDING_SCOPE, publicUsageLabel } from "../usage-aggregation.js";
 import { resolveHarness } from "@cohub/protocol/runtime";
 
 const router = new Hono();
@@ -108,20 +108,21 @@ async function loadTrendingSpaces() {
 
   const rows = await db
     .select({
-      spaceId: schema.tokenUsageStatsHourly.spaceId,
-      totalTokens: sql<number>`SUM(${schema.tokenUsageStatsHourly.totalTokens})`.as("total_tokens"),
-      costTotal: sql<string>`SUM(${schema.tokenUsageStatsHourly.costTotal})`.as("cost_total"),
-      sessionCount: sql<number>`COUNT(DISTINCT ${schema.tokenUsageStatsHourly.sessionId})`.as("session_count"),
-      requestCount: sql<number>`SUM(${schema.tokenUsageStatsHourly.requestCount})`.as("request_count"),
+      spaceId: schema.modelUsageStatsHourly.spaceId,
+      totalTokens: sql<number>`SUM(${schema.modelUsageStatsHourly.totalTokens})`.as("total_tokens"),
+      costTotal: sql<string>`SUM(${schema.modelUsageStatsHourly.costTotalUsd})`.as("cost_total"),
+      sessionCount: sql<number>`COUNT(DISTINCT ${schema.modelUsageStatsHourly.sessionId})`.as("session_count"),
+      requestCount: sql<number>`SUM(${schema.modelUsageStatsHourly.requestCount})`.as("request_count"),
     })
-    .from(schema.tokenUsageStatsHourly)
+    .from(schema.modelUsageStatsHourly)
     .where(
       and(
-        gte(schema.tokenUsageStatsHourly.bucketStartAt, yesterdayStart),
-        lt(schema.tokenUsageStatsHourly.bucketStartAt, todayStart),
+        gte(schema.modelUsageStatsHourly.bucketStartAt, yesterdayStart),
+        lt(schema.modelUsageStatsHourly.bucketStartAt, todayStart),
+        LLM_TRENDING_SCOPE,
       ),
     )
-    .groupBy(schema.tokenUsageStatsHourly.spaceId)
+    .groupBy(schema.modelUsageStatsHourly.spaceId)
     .orderBy(sql`total_tokens DESC`)
     .limit(10);
 
@@ -167,20 +168,21 @@ async function loadTrendingUsers() {
 
   const rows = await db
     .select({
-      userId: schema.tokenUsageStatsHourly.userId,
-      totalTokens: sql<number>`SUM(${schema.tokenUsageStatsHourly.totalTokens})`.as("total_tokens"),
-      costTotal: sql<string>`SUM(${schema.tokenUsageStatsHourly.costTotal})`.as("cost_total"),
-      sessionCount: sql<number>`COUNT(DISTINCT ${schema.tokenUsageStatsHourly.sessionId})`.as("session_count"),
-      requestCount: sql<number>`SUM(${schema.tokenUsageStatsHourly.requestCount})`.as("request_count"),
+      userId: schema.modelUsageStatsHourly.userId,
+      totalTokens: sql<number>`SUM(${schema.modelUsageStatsHourly.totalTokens})`.as("total_tokens"),
+      costTotal: sql<string>`SUM(${schema.modelUsageStatsHourly.costTotalUsd})`.as("cost_total"),
+      sessionCount: sql<number>`COUNT(DISTINCT ${schema.modelUsageStatsHourly.sessionId})`.as("session_count"),
+      requestCount: sql<number>`SUM(${schema.modelUsageStatsHourly.requestCount})`.as("request_count"),
     })
-    .from(schema.tokenUsageStatsHourly)
+    .from(schema.modelUsageStatsHourly)
     .where(
       and(
-        gte(schema.tokenUsageStatsHourly.bucketStartAt, yesterdayStart),
-        lt(schema.tokenUsageStatsHourly.bucketStartAt, todayStart),
+        gte(schema.modelUsageStatsHourly.bucketStartAt, yesterdayStart),
+        lt(schema.modelUsageStatsHourly.bucketStartAt, todayStart),
+        LLM_TRENDING_SCOPE,
       ),
     )
-    .groupBy(schema.tokenUsageStatsHourly.userId)
+    .groupBy(schema.modelUsageStatsHourly.userId)
     .orderBy(sql`total_tokens DESC`)
     .limit(10);
 
@@ -207,7 +209,7 @@ async function loadTrendingUsers() {
 async function loadTrendingModels() {
   const { yesterdayStart, todayStart } = getYesterdayWindow();
   const modelsCatalog = await loadPlatformModelsCatalog();
-  const usage = schema.tokenUsageStatsHourly;
+  const usage = schema.modelUsageStatsHourly;
   const provider = publicUsageLabel(usage.provider);
 
   const rows = await db
@@ -217,12 +219,12 @@ async function loadTrendingModels() {
       provider,
       model: usage.model,
       totalTokens: sql<number>`SUM(${usage.totalTokens})`.as("total_tokens"),
-      costTotal: sql<string>`SUM(${usage.costTotal})`.as("cost_total"),
+      costTotal: sql<string>`SUM(${usage.costTotalUsd})`.as("cost_total"),
       sessionCount: sql<number>`COUNT(DISTINCT ${usage.sessionId})`.as("session_count"),
       requestCount: sql<number>`SUM(${usage.requestCount})`.as("request_count"),
     })
     .from(usage)
-    .where(and(gte(usage.bucketStartAt, yesterdayStart), lt(usage.bucketStartAt, todayStart)))
+    .where(and(gte(usage.bucketStartAt, yesterdayStart), lt(usage.bucketStartAt, todayStart), LLM_TRENDING_SCOPE))
     .groupBy(usage.harness, usage.credential, provider, usage.model)
     .orderBy(sql`total_tokens DESC`)
     .limit(10);
@@ -253,19 +255,20 @@ async function loadGenerationTrendingSpaces() {
 
   const rows = await db
     .select({
-      spaceId: schema.generationUsageStatsHourly.spaceId,
-      costTotal: sql<string>`SUM(${schema.generationUsageStatsHourly.costTotal})`.as("cost_total"),
-      sessionCount: sql<number>`COUNT(DISTINCT ${schema.generationUsageStatsHourly.sessionId})`.as("session_count"),
-      requestCount: sql<number>`SUM(${schema.generationUsageStatsHourly.requestCount})`.as("request_count"),
+      spaceId: schema.modelUsageStatsHourly.spaceId,
+      costTotal: sql<string>`SUM(${schema.modelUsageStatsHourly.costTotalUsd})`.as("cost_total"),
+      sessionCount: sql<number>`COUNT(DISTINCT ${schema.modelUsageStatsHourly.sessionId})`.as("session_count"),
+      requestCount: sql<number>`SUM(${schema.modelUsageStatsHourly.requestCount})`.as("request_count"),
     })
-    .from(schema.generationUsageStatsHourly)
+    .from(schema.modelUsageStatsHourly)
     .where(
       and(
-        gte(schema.generationUsageStatsHourly.bucketStartAt, yesterdayStart),
-        lt(schema.generationUsageStatsHourly.bucketStartAt, todayStart),
+        gte(schema.modelUsageStatsHourly.bucketStartAt, yesterdayStart),
+        lt(schema.modelUsageStatsHourly.bucketStartAt, todayStart),
+        GENERATION_TRENDING_SCOPE,
       ),
     )
-    .groupBy(schema.generationUsageStatsHourly.spaceId)
+    .groupBy(schema.modelUsageStatsHourly.spaceId)
     .orderBy(sql`request_count DESC`, sql`cost_total DESC`)
     .limit(10);
 
@@ -310,21 +313,21 @@ async function loadGenerationTrendingUsers() {
 
   const rows = await db
     .select({
-      userId: schema.generationUsageStatsHourly.userId,
-      costTotal: sql<string>`SUM(${schema.generationUsageStatsHourly.costTotal})`.as("cost_total"),
-      sessionCount: sql<number>`COUNT(DISTINCT ${schema.generationUsageStatsHourly.sessionId})`.as("session_count"),
-      requestCount: sql<number>`SUM(${schema.generationUsageStatsHourly.requestCount})`.as("request_count"),
+      userId: schema.modelUsageStatsHourly.userId,
+      costTotal: sql<string>`SUM(${schema.modelUsageStatsHourly.costTotalUsd})`.as("cost_total"),
+      sessionCount: sql<number>`COUNT(DISTINCT ${schema.modelUsageStatsHourly.sessionId})`.as("session_count"),
+      requestCount: sql<number>`SUM(${schema.modelUsageStatsHourly.requestCount})`.as("request_count"),
     })
-    .from(schema.generationUsageStatsHourly)
+    .from(schema.modelUsageStatsHourly)
     .where(
       and(
-        gte(schema.generationUsageStatsHourly.bucketStartAt, yesterdayStart),
-        lt(schema.generationUsageStatsHourly.bucketStartAt, todayStart),
-        isNotNull(schema.generationUsageStatsHourly.userId),
-        ne(schema.generationUsageStatsHourly.userId, "unknown"),
+        gte(schema.modelUsageStatsHourly.bucketStartAt, yesterdayStart),
+        lt(schema.modelUsageStatsHourly.bucketStartAt, todayStart),
+        GENERATION_TRENDING_SCOPE,
+        ne(schema.modelUsageStatsHourly.userId, ""),
       ),
     )
-    .groupBy(schema.generationUsageStatsHourly.userId)
+    .groupBy(schema.modelUsageStatsHourly.userId)
     .orderBy(sql`request_count DESC`, sql`cost_total DESC`)
     .limit(10);
 
@@ -352,20 +355,21 @@ async function loadGenerationTrendingModels() {
 
   const rows = await db
     .select({
-      provider: schema.generationUsageStatsHourly.provider,
-      model: schema.generationUsageStatsHourly.model,
-      costTotal: sql<string>`SUM(${schema.generationUsageStatsHourly.costTotal})`.as("cost_total"),
-      sessionCount: sql<number>`COUNT(DISTINCT ${schema.generationUsageStatsHourly.sessionId})`.as("session_count"),
-      requestCount: sql<number>`SUM(${schema.generationUsageStatsHourly.requestCount})`.as("request_count"),
+      provider: schema.modelUsageStatsHourly.provider,
+      model: schema.modelUsageStatsHourly.model,
+      costTotal: sql<string>`SUM(${schema.modelUsageStatsHourly.costTotalUsd})`.as("cost_total"),
+      sessionCount: sql<number>`COUNT(DISTINCT ${schema.modelUsageStatsHourly.sessionId})`.as("session_count"),
+      requestCount: sql<number>`SUM(${schema.modelUsageStatsHourly.requestCount})`.as("request_count"),
     })
-    .from(schema.generationUsageStatsHourly)
+    .from(schema.modelUsageStatsHourly)
     .where(
       and(
-        gte(schema.generationUsageStatsHourly.bucketStartAt, yesterdayStart),
-        lt(schema.generationUsageStatsHourly.bucketStartAt, todayStart),
+        gte(schema.modelUsageStatsHourly.bucketStartAt, yesterdayStart),
+        lt(schema.modelUsageStatsHourly.bucketStartAt, todayStart),
+        GENERATION_TRENDING_SCOPE,
       ),
     )
-    .groupBy(schema.generationUsageStatsHourly.provider, schema.generationUsageStatsHourly.model)
+    .groupBy(schema.modelUsageStatsHourly.provider, schema.modelUsageStatsHourly.model)
     .orderBy(sql`request_count DESC`, sql`cost_total DESC`)
     .limit(10);
 

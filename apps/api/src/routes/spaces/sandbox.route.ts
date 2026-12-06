@@ -9,6 +9,7 @@ import { RUN_COMMAND_TASK_TYPE } from "@cohub/core/commands";
 import { hasPermission } from "../../permissions.js";
 import type { AuthUser } from "../../lib/middleware.js";
 import { getRequestSource } from "../../lib/request-source.js";
+import { getRequestAttribution } from "../../lib/request-attribution.js";
 
 const router = new Hono();
 
@@ -78,6 +79,7 @@ router.post("/:id/commands", async (c) => {
   if (command.length > MAX_COMMAND_LENGTH) return c.json({ message: `command is too long; max ${MAX_COMMAND_LENGTH} characters` }, 400);
   const cwd = "/workspace";
   const sourceClientId = getRequestSource(c)?.clientId;
+  const attribution = getRequestAttribution(c);
 
   const { taskRunId } = await enqueueTask({
     type: RUN_COMMAND_TASK_TYPE,
@@ -88,6 +90,7 @@ router.post("/:id/commands", async (c) => {
       cwd,
       source: "command_palette",
       ...(sourceClientId ? { sourceClientId } : {}),
+      ...(attribution ? { attribution } : {}),
     },
   });
 

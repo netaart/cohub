@@ -1,7 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { and, desc, eq, gte, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, lt, sql, type SQL } from "drizzle-orm";
 import * as schema from "@cohub/db";
 import { db } from "../db/index.js";
 import { parseSessionArchiveFilter } from "@cohub/core/labels";
@@ -32,15 +32,16 @@ import {
 import {
   aggregateUsage,
   aggregateUserModelRankings,
-  GENERATION_USAGE_SELECT_COLUMNS,
   InvalidUsageRangeError,
   resolveUserUsageRange,
-  USAGE_SELECT_COLUMNS,
+  loadUsageRows,
   type GenerationUsageRow,
   type UsageRow,
 } from "../usage-aggregation.js";
 import { createLogger } from "@cohub/infra/logging";
 import { getReferralDashboard, rotateReferralCode } from "../referrals.js";
+import type { UsageAttributionRanking } from "@cohub/protocol/model-usage";
+import { appTitle, loadAttributionRankings } from "../usage-attributions.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 
@@ -354,18 +355,6 @@ function finiteNumber(value: unknown) {
   return Number.isFinite(number) ? number : 0;
 }
 
-function workTitle(meta: unknown, slug: string) {
-  if (!meta || typeof meta !== "object" || Array.isArray(meta)) return slug;
-  const value = meta as Record<string, unknown>;
-  const extracted = value.extracted && typeof value.extracted === "object" && !Array.isArray(value.extracted)
-    ? value.extracted as Record<string, unknown>
-    : null;
-  for (const candidate of [value.title, value.name, extracted?.title]) {
-    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
-  }
-  return slug;
-}
-
 async function loadUserWorkRankings(userId: string, startDate: Date, endDate: Date) {
   const rows = await db
     .select({
@@ -401,7 +390,7 @@ async function loadUserWorkRankings(userId: string, startDate: Date, endDate: Da
     spaceId: row.spaceId,
     spaceName: row.spaceName,
     slug: row.slug,
-    title: workTitle(row.meta, row.slug),
+    title: appTitle(row.meta, row.slug),
     status: row.status,
     viewCount: finiteNumber(row.viewCount),
   }));
@@ -430,38 +419,21 @@ router.get("/activity", async (c) => {
   let rows: UsageRow[];
   let generationRows: GenerationUsageRow[];
   let workRankings: Awaited<ReturnType<typeof loadUserWorkRankings>>;
+  let attributions: UsageAttributionRanking[];
   try {
-    [rows, generationRows, workRankings] = await Promise.all([
-      db
-        .select(USAGE_SELECT_COLUMNS)
-        .from(schema.tokenUsageStatsHourly)
-        .where(
-          and(
-            eq(schema.tokenUsageStatsHourly.userId, identity.uuid),
-            gte(schema.tokenUsageStatsHourly.bucketStartAt, startDate),
-            lt(schema.tokenUsageStatsHourly.bucketStartAt, endDate),
-          ),
-        )
-        .orderBy(desc(schema.tokenUsageStatsHourly.bucketStartAt)),
-      db
-        .select(GENERATION_USAGE_SELECT_COLUMNS)
-        .from(schema.generationUsageStatsHourly)
-        .where(
-          and(
-            eq(schema.generationUsageStatsHourly.userId, identity.uuid),
-            gte(schema.generationUsageStatsHourly.bucketStartAt, startDate),
-            lt(schema.generationUsageStatsHourly.bucketStartAt, endDate),
-          ),
-        )
-        .orderBy(desc(schema.generationUsageStatsHourly.bucketStartAt)),
+    const usage = schema.modelUsageStatsHourly;
+    const own = and(eq(usage.userId, identity.uuid), gte(usage.bucketStartAt, startDate), lt(usage.bucketStartAt, endDate)) as SQL;
+    [{ rows, generationRows }, workRankings, attributions] = await Promise.all([
+      loadUsageRows(db, own),
       loadUserWorkRankings(identity.uuid, startDate, endDate),
+      loadAttributionRankings(db, own, "personal"),
     ]);
   } catch (error) {
     logger.error("[me/activity] DB query failed", error);
     return c.json({ message: "failed to load activity data" }, 500);
   }
 
-  const rankings = { ...aggregateUserModelRankings(rows, generationRows), apps: workRankings };
+  const rankings = { ...aggregateUserModelRankings(rows, generationRows), apps: workRankings, attributions };
   return c.json({ ...aggregateUsage(rows, generationRows), days, range, rankings });
 });
 
