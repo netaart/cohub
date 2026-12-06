@@ -61,3 +61,20 @@ test("media cues start where each clip shows, through sequenced animations", () 
 	assert.deepEqual(boardMediaCues(document, "show").map(({ at, end, time }) => ({ at, end, time })), [{ at: 3000, end: 4500, time: 500 }]);
 	assert.equal(Math.round(boardMediaCues(document, "jump")[0]?.at ?? 0), 8000);
 });
+
+test("media cues follow every forward pass of a nested clock", () => {
+	const { editor } = setup();
+	editor.placeOnTimeline(["clip"], 200, { duration: 300 });
+	const cues = (keyframes: Array<{ at: number; value: number; ease?: string }>) => {
+		const document = {
+			...editor.document,
+			animations: {
+				...editor.document.animations,
+				show: { duration: 3000, delay: 0, loop: false, end: "hold", play: "manual", markers: [], tracks: { cut: { target: "cut", property: "time", composite: "replace", interpolation: "auto", keyframes } } },
+			},
+		} as typeof editor.document;
+		return boardMediaCues(document, "show").map(({ at, end, time }) => [Math.round(at), Math.round(end), Math.round(time)]);
+	};
+	assert.deepEqual(cues([{ at: 0, value: 0 }, { at: 1000, value: 1000 }, { at: 1000, value: 0 }, { at: 2000, value: 1000 }]), [[200, 500, 0], [1200, 1500, 0]]);
+	assert.deepEqual(cues([{ at: 0, value: 1000 }, { at: 2000, value: 300, ease: "step-end" }, { at: 3000, value: 0, ease: "step-end" }]), [[2000, 3000, 100]]);
+});

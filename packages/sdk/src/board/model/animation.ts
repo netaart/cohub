@@ -259,10 +259,15 @@ function mixColor(a: unknown, b: unknown, t: number, resolve: BoardColorResolver
 	if (left === null || right === null) return t < 1 ? a : b;
 	const from = typeof left === "number" ? { color: left, alpha: 1 } : left;
 	const to = typeof right === "number" ? { color: right, alpha: 1 } : right;
-	const alpha = lerp(from.alpha, to.alpha, t);
-	const channel = (shift: number) => alpha > 0 ? Math.round(lerp(((from.color >> shift) & 0xff) * from.alpha, ((to.color >> shift) & 0xff) * to.alpha, t) / alpha) : 0;
+	const rawAlpha = lerp(from.alpha, to.alpha, t);
+	const alpha = Math.min(1, Math.max(0, rawAlpha));
+	const channel = (shift: number) => {
+		if (rawAlpha <= 0) return 0;
+		const value = lerp(((from.color >> shift) & 0xff) * from.alpha, ((to.color >> shift) & 0xff) * to.alpha, t) / rawAlpha;
+		return Math.min(0xff, Math.max(0, Math.round(value)));
+	};
 	const rgb = hex((channel(16) << 16) | (channel(8) << 8) | channel(0));
-	return alpha >= 1 ? rgb : `${rgb}${Math.round(Math.max(0, alpha) * 255).toString(16).padStart(2, "0")}`;
+	return alpha >= 1 ? rgb : `${rgb}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
 }
 
 export function parseHexColor(color: BoardColor): number | null {

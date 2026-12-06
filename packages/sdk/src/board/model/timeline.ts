@@ -6,7 +6,7 @@ import {
 	type BoardTrack,
 } from "@cohub/protocol";
 import { parseBoardMediaSource } from "@cohub/protocol/board-model";
-import { compileBoardTrack, sampleBoardTrack } from "./animation.js";
+import { boardEase, type CompiledTrack, compileBoardTrack, sampleBoardTrack } from "./animation.js";
 import { createBoardEntityId } from "./items/id.js";
 import { sameJson } from "./json.js";
 
@@ -266,16 +266,17 @@ function curveOf(ease: string): Curve | null {
 
 const format = (curve: Curve) => `cubic-bezier(${curve.map((value) => Number(value.toFixed(4))).join(", ")})`;
 
+const cubic = (p1: number, p2: number, t: number) => 3 * p1 * t * (1 - t) ** 2 + 3 * p2 * t ** 2 * (1 - t) + t ** 3;
+
 function splitEase(ease: string | undefined, progress: number): [string | undefined, string | undefined] {
 	const curve = ease && ease.trim() !== "linear" ? curveOf(ease) : null;
 	if (!ease || !curve) return [ease, ease];
 	const [x1, y1, x2, y2] = curve;
-	const bezier = (a: number, b: number, t: number) => 3 * a * t * (1 - t) ** 2 + 3 * b * t ** 2 * (1 - t) + t ** 3;
 	let low = 0;
 	let high = 1;
 	for (let index = 0; index < 40; index += 1) {
 		const mid = (low + high) / 2;
-		if (bezier(x1, x2, mid) < progress) low = mid;
+		if (cubic(x1, x2, mid) < progress) low = mid;
 		else high = mid;
 	}
 	const t = (low + high) / 2;
@@ -416,29 +417,91 @@ export type BoardMediaCue = { id: string; kind: "audio" | "video"; src: string; 
 
 const CUES_MAX = 4096;
 const INVERT_STEPS = 24;
+const CUE_BLOCK = 64;
 
-function parentClock(track: BoardTrack): (value: number) => number | null {
-	const compiled = compileBoardTrack("", "", track, "animation");
-	const { keyframes } = track;
-	return (value) => {
-		if (!compiled) return null;
-		for (const [index, a] of keyframes.entries()) {
-			if (typeof a.value !== "number") continue;
-			if (a.value === value) return a.at;
-			const b = keyframes[index + 1];
-			if (typeof b?.value !== "number" || (value - a.value) * (value - b.value) >= 0) continue;
-			const rising = b.value > a.value;
-			let low = a.at;
-			let high = b.at;
-			for (let step = 0; step < INVERT_STEPS; step += 1) {
-				const middle = (low + high) / 2;
-				if ((Number(sampleBoardTrack(compiled, middle)) < value) === rising) low = middle;
-				else high = middle;
-			}
-			return high;
+function easeOutline(ease: string | undefined): Array<[number, number]> {
+	const key = ease?.trim();
+	if (key === "step-start" || key === "step-end" || /^steps\(\s*1\s*[,)]/.test(key ?? "")) {
+		const y = boardEase(key)(0);
+		return [[0, y], [1, y]];
+	}
+	const curve = key ? curveOf(key) : null;
+	if (!curve) return [];
+	const [x1, y1, x2, y2] = curve;
+	const a = 3 * y1 - 3 * y2 + 1;
+	const b = 2 * y2 - 4 * y1;
+	const discriminant = b * b - 4 * a * y1;
+	const roots = Math.abs(a) < 1e-9 ? [-y1 / b] : discriminant > 0 ? [-1, 1].map((sign) => (-b + sign * Math.sqrt(discriminant)) / (2 * a)) : [];
+	return roots
+		.filter((t) => t > 1e-9 && t < 1 - 1e-9)
+		.sort((p, q) => p - q)
+		.map((t) => [cubic(x1, x2, t), cubic(y1, y2, t)]);
+}
+
+type ForwardRun = { from: number; to: number; low: number; high: number };
+
+function forwardRuns(track: BoardTrack): ForwardRun[] {
+	const runs: ForwardRun[] = [];
+	let previous = Number.NaN;
+	const visit = (at: number, value: unknown) => {
+		if (typeof value !== "number") {
+			previous = Number.NaN;
+			return;
 		}
-		return null;
+		const run = runs.at(-1);
+		if (run && value >= previous) {
+			run.to = at;
+			run.high = value;
+		} else runs.push({ from: at, to: at, low: value, high: value });
+		previous = value;
 	};
+	track.keyframes.forEach(({ at, value, ease }, index) => {
+		const before = track.keyframes[index - 1];
+		if (before && at > before.at && typeof before.value === "number" && typeof value === "number")
+			for (const [progress, y] of easeOutline(track.interpolation === "step" ? "step-end" : ease))
+				visit(before.at + (at - before.at) * progress, before.value + (value - before.value) * y);
+		visit(at, value);
+	});
+	return runs.filter((run, index) => run.from < run.to || index === 0 || index === runs.length - 1);
+}
+
+function invert(track: CompiledTrack, run: ForwardRun, value: number): number {
+	if (value <= run.low) return run.from;
+	let low = run.from;
+	let high = run.to;
+	for (let step = 0; step < INVERT_STEPS; step += 1) {
+		const middle = (low + high) / 2;
+		if (Number(sampleBoardTrack(track, middle)) < value) low = middle;
+		else high = middle;
+	}
+	return high;
+}
+
+function nestedCues(track: BoardTrack, nested: readonly BoardMediaCue[]): BoardMediaCue[] {
+	const clock = compileBoardTrack("", "", track, "animation");
+	const cues: BoardMediaCue[] = [];
+	if (!clock) return cues;
+	const blockEnds: number[] = [];
+	for (let first = 0; first < nested.length; first += CUE_BLOCK)
+		blockEnds.push(Math.max(...nested.slice(first, first + CUE_BLOCK).map((cue) => cue.end)));
+	const runs = forwardRuns(track);
+	for (const [index, run] of runs.entries()) {
+		for (let first = 0; first < nested.length && (nested[first] as BoardMediaCue).at <= run.high; first += CUE_BLOCK) {
+			if ((blockEnds[first / CUE_BLOCK] as number) <= run.low) continue;
+			for (let next = first; next < Math.min(first + CUE_BLOCK, nested.length); next += 1) {
+				const cue = nested[next] as BoardMediaCue;
+				if (cue.at > run.high) break;
+				if (cue.end <= run.low) continue;
+				const start = Math.max(cue.at, run.low);
+				const at = invert(clock, run, start);
+				const turnsBack = index < runs.length - 1;
+				const end = cue.end <= run.high ? invert(clock, run, cue.end) : turnsBack ? run.to : run.to + cue.end - run.high;
+				const landed = Math.max(start, Number(sampleBoardTrack(clock, at)));
+				if (end > at && cues.push({ ...cue, at, end, time: cue.time + landed - cue.at }) >= CUES_MAX) return cues;
+			}
+		}
+	}
+	return cues;
 }
 
 export function boardMediaCues(document: BoardDocument, animationId: string): BoardMediaCue[] {
@@ -450,25 +513,20 @@ export function boardMediaCues(document: BoardDocument, animationId: string): Bo
 		memo.set(id, []);
 		const animation = document.animations[id];
 		if (!animation) return cues;
-		const clips = new Set<string>();
+		const clips = new Map<string, { visible?: BoardTrack; play?: BoardTrack }>();
 		for (const track of Object.values(animation.tracks)) {
-			if (track.property === "props.time") clips.add(track.target);
-			else if (track.property === "time" && document.animations[track.target]) {
-				const toParent = parentClock(track);
-				const from = track.keyframes.find((keyframe) => typeof keyframe.value === "number")?.value as number | undefined;
-				for (const cue of local(track.target)) {
-					const start = from !== undefined && cue.at < from && cue.end > from ? from : cue.at;
-					const at = toParent(start);
-					if (at !== null) cues.push({ ...cue, at, end: toParent(cue.end) ?? at + cue.end - start, time: cue.time + start - cue.at });
-				}
-			}
+			if (track.composite === "replace" && (track.property === "props.time" || track.property === VISIBLE)) {
+				const clip = clips.get(track.target) ?? {};
+				clips.set(track.target, clip);
+				if (track.property === VISIBLE) clip.visible ??= track;
+				else clip.play ??= track;
+			} else if (track.property === "time" && document.animations[track.target]) cues.push(...nestedCues(track, local(track.target)));
 		}
-		for (const target of clips) {
+		for (const [target, clip] of clips) {
 			const item = document.items[target];
-			if ((item?.type !== "audio" && item?.type !== "video") || !parseBoardMediaSource(item.props.src)) continue;
-			const play = findBoardKeyTrack(animation.tracks, target, "props.time")?.[1];
-			const span = boardTargetSpan(document, animation, target);
-			if (play && span) cues.push({ id: target, kind: item.type, src: item.props.src, at: span.start, end: span.end, time: playValue(document, play, span.start) });
+			if (!clip.play || (item?.type !== "audio" && item?.type !== "video") || !parseBoardMediaSource(item.props.src)) continue;
+			const span = boardClipSpan(clip, animation.duration);
+			if (span) cues.push({ id: target, kind: item.type, src: item.props.src, at: span.start, end: span.end, time: playValue(document, clip.play, span.start) });
 		}
 		cues.sort((a, b) => a.at - b.at);
 		cues.length = Math.min(cues.length, CUES_MAX);
