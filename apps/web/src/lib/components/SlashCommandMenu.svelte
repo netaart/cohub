@@ -111,7 +111,7 @@ function rowTag(item: RankedSlashCommand) {
 }
 
 function itemKey(item: RankedSlashCommand) {
-	return `${item.kind}:${item.name}`;
+	return `${item.kind}:${item.insert ?? item.name}`;
 }
 
 function revealMoreNearEnd(event: Event) {
@@ -121,14 +121,14 @@ function revealMoreNearEnd(event: Event) {
 }
 
 $effect(() => {
-	selectedIndex;
+	const list = open ? listEl : null;
+	const id = itemId(selectedIndex);
 	items.length;
-	open;
+	if (!list) return;
 	requestAnimationFrame(() => {
-		if (!listEl || !open) return;
-		listEl
-			.querySelector<HTMLElement>(`#${itemId(selectedIndex)}`)
-			?.scrollIntoView({ block: "nearest" });
+		list.querySelector<HTMLElement>(`#${id}`)?.scrollIntoView({
+			block: "nearest",
+		});
 	});
 });
 </script>

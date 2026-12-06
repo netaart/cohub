@@ -97,9 +97,10 @@ export function buildSlashCommandIndex(input: {
 				: `skill:${item.scope}`,
 		});
 	}
-	const taken = new Set(commands.map(slashCommandLabel));
+	const taken = new Set(commands.map((c) => `/${slashCommandLabel(c)}`));
 	for (const item of input.harnessCommands) {
-		if (taken.has(item.name)) continue;
+		if (taken.has(item.insert)) continue;
+		taken.add(item.insert);
 		commands.push({
 			kind: "harness",
 			name: item.name,
@@ -161,7 +162,7 @@ export function rankSlashCommands(
 			skillQuery === null || !isSkill
 				? matchEntry(entry, query)
 				: skillQuery
-					? matchName(entry, skillQuery)
+					? matchEntry(entry, skillQuery)
 					: { tier: Tier.prefix, ranges: [] };
 		if (isSkill && typingNamespace && (!match || match.tier < Tier.group)) {
 			buckets[Tier.group].push({

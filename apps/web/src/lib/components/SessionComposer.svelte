@@ -376,7 +376,7 @@ const slashCommandIndex = $derived(
 	}),
 );
 
-const filteredPromptTemplates = $derived(
+const slashCommandResults = $derived(
 	slashCommandToken
 		? rankSlashCommands(slashCommandIndex, slashCommandToken.query)
 		: [],
@@ -879,7 +879,7 @@ function handleComposerFocus() {
 	prewarmSpaceMentionCorpus(authStore.userUuid);
 	if (
 		slashCommandActive &&
-		(filteredPromptTemplates.length > 0 || slashCommandLoading)
+		(slashCommandResults.length > 0 || slashCommandLoading)
 	) {
 		showPromptSuggestions = true;
 	}
@@ -1324,7 +1324,7 @@ $effect(() => {
 	const shouldShow =
 		slashCommandActive &&
 		!showSpaceMentions &&
-		(filteredPromptTemplates.length > 0 || slashCommandLoading);
+		(slashCommandResults.length > 0 || slashCommandLoading);
 	showPromptSuggestions = shouldShow;
 	if (!shouldShow) {
 		selectedPromptIndex = 0;
@@ -1332,7 +1332,7 @@ $effect(() => {
 	}
 	selectedPromptIndex = Math.min(
 		selectedPromptIndex,
-		Math.max(filteredPromptTemplates.length - 1, 0),
+		Math.max(slashCommandResults.length - 1, 0),
 	);
 });
 
@@ -1537,39 +1537,39 @@ $effect(() => {
 								return;
 							}
 
-							if (showPromptSuggestions && (filteredPromptTemplates.length > 0 || slashCommandLoading)) {
+							if (showPromptSuggestions && (slashCommandResults.length > 0 || slashCommandLoading)) {
 								const key = event.key.toLowerCase();
 								const isEmacsNext = event.ctrlKey && !event.metaKey && !event.altKey && key === 'n';
 								const isEmacsPrevious = event.ctrlKey && !event.metaKey && !event.altKey && key === 'p';
 
-								if (filteredPromptTemplates.length > 0 && (event.key === 'ArrowDown' || isEmacsNext)) {
+								if (slashCommandResults.length > 0 && (event.key === 'ArrowDown' || isEmacsNext)) {
 									event.preventDefault();
-									selectedPromptIndex = Math.min(selectedPromptIndex + 1, filteredPromptTemplates.length - 1);
+									selectedPromptIndex = Math.min(selectedPromptIndex + 1, slashCommandResults.length - 1);
 									return;
 								}
-								if (filteredPromptTemplates.length > 0 && (event.key === 'ArrowUp' || isEmacsPrevious)) {
+								if (slashCommandResults.length > 0 && (event.key === 'ArrowUp' || isEmacsPrevious)) {
 									event.preventDefault();
 									selectedPromptIndex = Math.max(selectedPromptIndex - 1, 0);
 									return;
 								}
-								if (filteredPromptTemplates.length > 0 && event.key === 'Home') {
+								if (slashCommandResults.length > 0 && event.key === 'Home') {
 									event.preventDefault();
 									selectedPromptIndex = 0;
 									return;
 								}
-								if (filteredPromptTemplates.length > 0 && event.key === 'End') {
+								if (slashCommandResults.length > 0 && event.key === 'End') {
 									event.preventDefault();
-									selectedPromptIndex = filteredPromptTemplates.length - 1;
+									selectedPromptIndex = slashCommandResults.length - 1;
 									return;
 								}
 								if (
-									filteredPromptTemplates.length > 0 &&
+									slashCommandResults.length > 0 &&
 									(event.key === 'Tab' ||
 										(event.key === 'Enter' && !isComposingKeyboardEvent(event)))
 								) {
 									if (!(event.key === 'Enter' && event.shiftKey)) {
 										event.preventDefault();
-										const selected = filteredPromptTemplates[selectedPromptIndex];
+										const selected = slashCommandResults[selectedPromptIndex];
 										if (selected) applyPromptTemplate(selected);
 										return;
 									}
@@ -1605,7 +1605,7 @@ $effect(() => {
 					<SlashCommandMenu
 						open={showPromptSuggestions}
 						placement={slashMenuPlacement}
-						items={filteredPromptTemplates}
+						items={slashCommandResults}
 						query={slashCommandQuery}
 						selectedIndex={selectedPromptIndex}
 						loading={slashCommandLoading}

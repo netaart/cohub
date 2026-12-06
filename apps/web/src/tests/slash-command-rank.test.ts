@@ -36,12 +36,15 @@ const index = buildSlashCommandIndex({
 	harnessCommands: [
 		{ name: "resume", insert: "/resume", source: "builtin" },
 		{ name: "review", insert: "/review", source: "builtin" },
+		{ name: "review", insert: "$review", source: "skill" },
 	],
 	harnessLabel: "Claude Code",
 });
 
 const labels = (query: string) =>
-	rankSlashCommands(index, query).map((item) => `/${slashCommandLabel(item)}`);
+	rankSlashCommands(index, query).map(
+		(item) => item.insert ?? `/${slashCommandLabel(item)}`,
+	);
 
 test("browse order keeps each group contiguous, nearest scope first", () => {
 	assert.deepEqual(labels(""), [
@@ -53,6 +56,7 @@ test("browse order keeps each group contiguous, nearest scope first", () => {
 		"/skill:release",
 		"/skill:lint",
 		"/resume",
+		"$review",
 	]);
 });
 
@@ -61,7 +65,9 @@ test("typing promotes by match quality and otherwise keeps browse order", () => 
 		"/review",
 		"/skill:release",
 		"/resume",
+		"$review",
 		"/fix-regression",
 		"/skill:code-review",
 	]);
+	assert.deepEqual(labels("skill:cr"), ["/skill:code-review"]);
 });
