@@ -525,6 +525,7 @@ function createRemoteBashOperations(): BashOperations {
                 ...(env ?? {}),
                 ...(ctx?.env ?? {}),
                 ...(ctx?.generationPolicy ? { [GENERATION_POLICY_ENV_KEY]: encodeGenerationPolicy(ctx.generationPolicy) } : {}),
+                COHUB_HARNESS: "cohub",
                 ...(ctx?.model ? {
                   COHUB_MODEL_PROVIDER: ctx.model.provider,
                   COHUB_MODEL_ID: ctx.model.id,

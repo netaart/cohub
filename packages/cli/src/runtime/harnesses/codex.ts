@@ -16,7 +16,7 @@ import { codexTranslator } from "../native/translate.js";
 import { codexRateLimits } from "../provider-limits.js";
 import { atLeast, harnessVersion } from "../native/version.js";
 import { codexApprovalMode, codexApprovalModes, codexApprovalRequest, codexDecision, resolveCodexApproval } from "./codex-approval.js";
-import { array, closeHost, harnessCommand, inlineImage, text, turnEnvironment } from "./process.js";
+import { array, closeHost, harnessCommand, inlineImage, sessionEnvironment, text, turnEnvironment } from "./process.js";
 import { configFilesIn, configuredHost, readConfigs, type ConfiguredEndpoints } from "./endpoints.js";
 import { catalogCommand, listedCommands } from "./commands.js";
 import type { HarnessRun, HarnessTurn, LocalHarnessAdapter, ThreadKind } from "./types.js";
@@ -100,7 +100,7 @@ async function runCodex(executor: Executor, turn: HarnessTurn): Promise<HarnessR
       ...(approval ? approval.thread : input.accessMode === "read_only" ? { sandbox: "read-only" } : {}),
       // Tools of a shared server otherwise see the environment of whoever started that server.
       config: {
-        "shell_environment_policy.set.COHUB_SPACE_ID": input.spaceId, "shell_environment_policy.set.COHUB_SESSION_ID": input.sessionId,
+        ...Object.fromEntries(Object.entries(sessionEnvironment(input)).map(([key, value]) => [`shell_environment_policy.set.${key}`, value])),
         ...(codex.shared ? { thread_unload_delay_secs: CODEX_UNLOAD_DELAY_SECS } : {}),
       },
     };

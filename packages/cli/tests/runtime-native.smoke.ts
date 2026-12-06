@@ -69,7 +69,7 @@ const model = createServer(async (request, response) => {
     // A real model takes a moment before its first tool call; the Runtime's context lands meanwhile.
     await new Promise((resolve) => setTimeout(resolve, 500));
     const bash = request_.tools?.some((tool) => tool.name === "bash");
-    const command = run ?? "echo turn=$COHUB_TURN_ID session=$COHUB_SESSION_ID";
+    const command = run ?? "echo turn=$COHUB_TURN_ID session=$COHUB_SESSION_ID model=$COHUB_HARNESS:$COHUB_MODEL_PROVIDER/$COHUB_MODEL_ID";
     // "escalate" asks to run it outside the sandbox, which needs an approval.
     const escalate = /escalate/.test(lastUser) ? { sandbox_permissions: "require_escalated", justification: "needs to write" } : {};
     const call = { id: "fc_1", type: "function_call", call_id: `call_${Date.now()}`, name: bash ? "bash" : "exec_command", arguments: JSON.stringify(bash ? { command } : { cmd: command, ...escalate }) };
@@ -230,7 +230,7 @@ async function codexDesktop(binary: string): Promise<Terminal & { exited: Promis
 try {
   if (piBinary) {
     await mkdir(join(home, "pi", "extensions"), { recursive: true });
-    await writeFile(join(home, "pi", "extensions", "fixture-provider.ts"), `export default (pi: { registerProvider(name: string, config: unknown): void }) => pi.registerProvider("cohub-fixture", { baseUrl: ${JSON.stringify(modelUrl)}, api: "openai-responses", apiKey: "fixture", models: [{ id: "fixture", name: "Fixture", reasoning: false, input: ["text"], contextWindow: 128000, maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }] });\n`);
+    await writeFile(join(home, "pi", "extensions", "fixture-provider.ts"), `export default (pi: { registerProvider(name: string, config: unknown): void }) => pi.registerProvider("cohub-fixture", { baseUrl: ${JSON.stringify(modelUrl)}, api: "openai-responses", apiKey: "fixture", models: ["fixture", "fixture-web"].map((id) => ({ id, name: id, reasoning: false, input: ["text"], contextWindow: 128000, maxTokens: 1024, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } })) });\n`);
     await installPiExtension();
     const { native, server, close } = await runtime("pi");
     try {
@@ -265,15 +265,16 @@ try {
 
       // 3b. Tools in the long-lived terminal Pi see the Space, Session and Turn they work for,
       //     both for a Turn the web sends and for one the terminal user runs.
-      const webEnv = turn("pi", "envcheck from the web", { sessionId, context: { complete: true, revision: "r", throughTurnId: web.turnId, settledTurnIds: [web.turnId], messages: [] } });
+      const webEnv = turn("pi", "envcheck from the web", { sessionId, model: "fixture-web", context: { complete: true, revision: "r", throughTurnId: web.turnId, settledTurnIds: [web.turnId], messages: [] } });
       const webResult = await dispatch(native, server, webEnv, "pi-3", web.turnId);
-      assert.match(text(webResult.event.message.content), new RegExp(`turn=${webEnv.turnId} session=${sessionId}`));
+      assert.match(text(webResult.event.message.content), new RegExp(`turn=${webEnv.turnId} session=${sessionId} model=pi:cohub-fixture/fixture-web`));
       const settledBefore = [...server.turns.values()].filter((entry) => entry.settled).length;
+      await tui.request("set_model", { provider: "cohub-fixture", modelId: "fixture" });
       await tui.request("prompt", { message: "envcheck from the terminal" });
       await until("terminal envcheck Turn is recorded", () => [...server.turns.values()].filter((entry) => entry.settled).length > settledBefore);
       const terminalEnvTurn = server.batches.flatMap((batch) => batch.turns).filter((entry) => entry.result).at(-1);
       const toolOutput = JSON.stringify(terminalEnvTurn?.result?.messages);
-      assert.match(toolOutput, new RegExp(`turn=${terminalEnvTurn?.turnId} session=${sessionId}`), "the terminal Turn's own id reaches its tools");
+      assert.match(toolOutput, new RegExp(`turn=${terminalEnvTurn?.turnId} session=${sessionId} model=pi:cohub-fixture/fixture(?!-web)`), "the terminal Turn's own id and model reach its tools");
       console.log("pi: tools know their Turn, from the web and from the terminal ✓");
 
       // 4. The web's stop reaches a terminal Turn; Pi records it as aborted.
@@ -321,10 +322,10 @@ try {
       const rows = await readRows(result.session.path);
       assert(rows.some((row) => row.payload?.item?.client_id === first.turnId), "the rollout records the Cohub Turn id");
       console.log("codex: Cohub Turn on the shared app-server ✓");
-      const envcheck = turn("codex", "envcheck", { sessionId: first.sessionId, context: { complete: true, revision: "r", throughTurnId: first.turnId, settledTurnIds: [first.turnId], messages: [] } });
+      const envcheck = turn("codex", "envcheck", { sessionId: first.sessionId, model: "fixture-next", context: { complete: true, revision: "r", throughTurnId: first.turnId, settledTurnIds: [first.turnId], messages: [] } });
       const envResult = await dispatch(native, server, envcheck, "codex-env", first.turnId);
-      assert.match(JSON.stringify(envResult.event.message.content) + JSON.stringify(await readRows(result.session.path)), new RegExp(`session=${first.sessionId}`), "shared-server tools see their Session");
-      console.log("codex: tools on the shared server see their Session ✓");
+      assert.match(JSON.stringify(envResult.event.message.content) + JSON.stringify(await readRows(result.session.path)), new RegExp(`session=${first.sessionId} model=codex:/fixture-next`), "shared-server tools see their Session and model");
+      console.log("codex: tools on the shared server see their Session and model ✓");
 
       // 6b. Once the Cohub Turn ends, Codex Desktop's own app-server can continue the thread.
       //     Codex honours the per-thread unload delay from 0.164; before, the server-wide one applies.

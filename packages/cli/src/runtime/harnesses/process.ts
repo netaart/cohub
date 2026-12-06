@@ -75,8 +75,13 @@ export function toolTiming(startedAt: unknown, completedAt: unknown = new Date()
 /** Private per-user state shared by this machine's Runtimes, outside any harness's own data. */
 export const localStateDirectory = () => join(process.env.XDG_STATE_HOME?.trim() || join(homedir(), ".local", "state"), "cohub");
 
+export const sessionEnvironment = (input: RuntimeTurnInput) => ({
+  COHUB_SPACE_ID: input.spaceId, COHUB_SESSION_ID: input.sessionId,
+  COHUB_HARNESS: input.harness, COHUB_MODEL_PROVIDER: input.provider ?? "", COHUB_MODEL_ID: input.model ?? "",
+});
+
 /** Variables a Turn's tools see, so a `cohub` call inside a tool knows where it runs. */
-export const turnEnvironment = (input: RuntimeTurnInput) => ({ COHUB_SPACE_ID: input.spaceId, COHUB_SESSION_ID: input.sessionId, COHUB_TURN_ID: input.turnId });
+export const turnEnvironment = (input: RuntimeTurnInput) => ({ ...sessionEnvironment(input), COHUB_TURN_ID: input.turnId });
 
 export async function inlineImage(block: Extract<ContentBlock, { type: "image" }>) {
   if (block.source.type === "base64") return { type: "image" as const, data: block.source.data, mimeType: block.source.media_type };

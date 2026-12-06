@@ -15,7 +15,7 @@ export type CommandTask = {
 export type CommandEnd = { status: string; summary: string; outputFile: string | null } | null;
 export type CommandListener = { started(task: CommandTask): void; ended(task: CommandTask, end: CommandEnd): void };
 
-export type HostTuning = { model: string | null; effort: string | null };
+export type HostTuning = { model: string | null; effort: string | null; env: Record<string, string> };
 const CONTROL_TIMEOUT_MS = 10_000;
 
 export type ReplyHandler = { event(event: JsonRecord): void; answer?(request: JsonRecord, signal: AbortSignal): Promise<JsonRecord> };
@@ -93,7 +93,11 @@ export class HostActivity {
     if (!current || (current.effort && !next.effort)) return false;
     if (current.model !== next.model && !await this.control({ subtype: "set_model", model: next.model ?? "default" })) return false;
     this.tuning = { ...current, model: next.model };
-    if (next.effort && current.effort !== next.effort && !await this.control({ subtype: "apply_flag_settings", settings: { effortLevel: next.effort } })) return false;
+    const settings = {
+      ...(next.effort && current.effort !== next.effort ? { effortLevel: next.effort } : {}),
+      ...(JSON.stringify(current.env) !== JSON.stringify(next.env) ? { env: next.env } : {}),
+    };
+    if (Object.keys(settings).length > 0 && !await this.control({ subtype: "apply_flag_settings", settings })) return false;
     this.tuning = next;
     return true;
   }

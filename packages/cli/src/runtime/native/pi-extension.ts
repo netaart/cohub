@@ -14,7 +14,7 @@ type PiContext = {
   isIdle(): boolean;
   abort(): void;
   modelRegistry?: { find(provider: string, id: string): unknown };
-  model?: { provider?: string };
+  model?: { provider?: string; id?: string };
 };
 type Content = string | Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>;
 type Pi = {
@@ -180,6 +180,7 @@ export default function cohub(pi: Pi) {
     pi.on(name, (event, ctx) => {
       context = ctx;
       if (!socket) attach(ctx);
+      if (name === "agent_start" && socket && !socket.destroyed) applyEnvironment({ COHUB_HARNESS: "pi", COHUB_MODEL_PROVIDER: ctx.model?.provider ?? null, COHUB_MODEL_ID: ctx.model?.id ?? null });
       send({ type: "event", sessionId: ctx.sessionManager.getSessionId(), event: forwardedEvent(name, event) });
     });
   }

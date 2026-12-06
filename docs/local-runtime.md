@@ -263,7 +263,7 @@ are archived so a conversation can be restored natively on another machine.
   by default, so web and terminal drive the same live thread. Cohub never restarts or stops it:
   `detach` and `down` print `codex app-server daemon stop` instead. The server is started with the
   login environment minus Cohub credentials; each thread only gets its cwd, an explicitly chosen
-  model, the selected approval mode (below), and `COHUB_SPACE_ID` / `COHUB_SESSION_ID`. Approvals
+  model, the selected approval mode (below), and the Session's tool environment (below). Approvals
   of the Turns Cohub started become cards on the web (below); Cohub never answers a terminal
   user's approvals.
   Declining, an older Codex or a failed start degrade the same way: Cohub Turns use a private
@@ -374,11 +374,13 @@ silence it asks for attention, since a killed client writes no end record, and t
 stop. It is never guessed finished.
 
 **Tool environment.** Tools find their Space, Session and Turn in `COHUB_SPACE_ID`,
-`COHUB_SESSION_ID` and `COHUB_TURN_ID`. A process Cohub starts for one Turn gets all three; a Claude Code
-process kept across Turns gets Space and Session. A connected Pi runs
-many Turns, so the extension updates its process environment per Turn, for web and terminal Turns
-alike. A shared Codex thread carries Space and Session in its thread config; per-Turn ids are not
-possible there. When a request names a Session but no Turn, the API fills in the Session's running
+`COHUB_SESSION_ID` and `COHUB_TURN_ID`, and the model in `COHUB_HARNESS`, `COHUB_MODEL_PROVIDER` and
+`COHUB_MODEL_ID` (empty when unknown), as in a cloud Sandbox. A process Cohub starts for one Turn gets all
+of them; a Claude Code process kept across Turns gets all but the Turn id, updated in place when the
+model changes. A connected Pi runs many Turns, so the extension updates its process environment per
+Turn, for web and terminal Turns alike, with the model Pi runs. A shared Codex thread carries all but the
+Turn id in its thread config, applied when Cohub resumes it; while another client holds the thread open,
+it keeps the values it was opened with. When a request names a Session but no Turn, the API fills in the Session's running
 local Turn if it belongs to the caller's Runtime.
 
 **实时面** 与持久化分开：Pi 通过扩展、共享 Codex 通过服务端事件逐 token 推送预览（每 250ms 至多一次，只发生变化的消息）；

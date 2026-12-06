@@ -8,7 +8,7 @@ import { HostActivity } from "./host-activity.js";
 import { describeError } from "../../network-error.js";
 import type { Executor } from "../native/execution.js";
 import type { TranscriptState } from "../native/ingest.js";
-import { array, closeHost, epochSecondsIso, harnessCommand, identifiable, inlineImage, missing, probe, runningTool, text, toolTiming, turnEnvironment } from "./process.js";
+import { array, closeHost, epochSecondsIso, harnessCommand, identifiable, inlineImage, missing, probe, runningTool, sessionEnvironment, text, toolTiming, turnEnvironment } from "./process.js";
 import { bestEffort, endpointHost, type ConfiguredEndpoints } from "./endpoints.js";
 import { signsNarration } from "./narration.js";
 import { claudeLimits } from "../provider-limits.js";
@@ -300,7 +300,8 @@ export async function runStreamJson(profile: StreamJsonProfile, executor: Execut
   const effort = isModelThinkingLevel(input.thinkingLevel) && input.thinkingLevel !== "off" ? input.thinkingLevel : null;
   const executable = executor.executables[profile.harness] || profile.binary;
   const model = input.model && input.model !== DEFAULT_MODEL ? input.model : null;
-  const tuning = { model, effort };
+  const environment = sessionEnvironment(input);
+  const tuning = { model, effort, env: environment };
   const permissions = [...(input.accessMode === "read_only" ? READ_ONLY_ARGS : approvals?.args ?? ["--permission-mode", "acceptEdits"]), ...profile.args ?? []];
   const tuned = [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
   const launch = JSON.stringify([executable, permissions, profile.tunes ? null : tuned]);
@@ -313,8 +314,7 @@ export async function runStreamJson(profile: StreamJsonProfile, executor: Execut
   const [content, endpoints] = await Promise.all([prompt(profile, input), lookup ? bestEffort(() => lookup(executor.cwd)) : null]);
   signal.throwIfAborted();
   const kept = profile.warm ? await executor.warm.take(input.sessionId, prepared.resume === "native" ? session.nativeSessionId : "", launch, tuning) : null;
-  const { COHUB_TURN_ID: _turnId, ...sessionEnvironment } = turnEnvironment(input);
-  const host = kept ?? new JsonRpcProcess(...harnessCommand(executable, args, executor.cwd), executor.cwd, "stream", profile.warm ? sessionEnvironment : turnEnvironment(input));
+  const host = kept ?? new JsonRpcProcess(...harnessCommand(executable, args, executor.cwd), executor.cwd, "stream", profile.warm ? environment : turnEnvironment(input));
   turn.spawned(host);
   const activity = HostActivity.of(host);
   activity.tuning ??= tuning;
