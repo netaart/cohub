@@ -346,6 +346,19 @@ test("history waits for an import, which runs newest first, pauses, resumes and 
     }
     const ingest = w.ingest({ enabledAt, harnesses: ["codex"] });
     await ingest.load();
+    // Hold the import inside the upload that reaches two Turns, so pausing lands while the
+    // queue still has files. Racing a timer lets a fast disk finish all six before `pauseImport`.
+    const ingestTurns = server.transport.ingest.bind(server.transport);
+    let release: (() => void) | undefined;
+    let held: Promise<void> | undefined;
+    server.transport.ingest = async (event) => {
+      const result = await ingestTurns(event);
+      if (!held && server.turns.size >= 2) {
+        held = new Promise<void>((resolve) => { release = resolve; });
+        await held;
+      }
+      return result;
+    };
     ingest.connect(server.transport);
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.equal(server.turns.size, 0, "conversations from before sync are not taken without consent");
@@ -353,8 +366,9 @@ test("history waits for an import, which runs newest first, pauses, resumes and 
     assert.deepEqual(plan.map((item) => item.nativeSessionId), [...ids].reverse(), "newest first");
     const job = await ingest.startImport({}, 1);
     assert.equal(job.files, 6);
-    await until(() => server.turns.size >= 2);
+    await until(() => held !== undefined);
     ingest.pauseImport();
+    release?.();
     await until(() => ingest.status().import.running === 0);
     const imported = server.turns.size;
     assert(imported < 12, "a pause stops taking new conversations");
