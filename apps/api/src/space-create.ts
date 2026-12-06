@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { chmod, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
+import { resolveSessionInitiatorLabelId } from "@cohub/core/labels/session-attribution";
 import { createLogger } from "@cohub/infra/logging";
+import { DEFAULT_SESSION_INITIATOR } from "@cohub/protocol/model";
 import type { SandboxSpecId } from "@cohub/sandbox-controller";
 import { spaceChannels, spaceMembers, spaceMods, spaces } from "@cohub/db";
 import { eq, sql } from "drizzle-orm";
@@ -256,6 +258,8 @@ async function insertOwnedSpaceRecord(
       createdBy: input.user.uuid,
       updatedBy: input.user.uuid,
     });
+
+    await resolveSessionInitiatorLabelId(tx as unknown as typeof db, createdSpace.id, DEFAULT_SESSION_INITIATOR);
 
     if (mods.length > 0) {
       await tx.insert(spaceMods).values(mods);

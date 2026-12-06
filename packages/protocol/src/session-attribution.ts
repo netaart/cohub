@@ -68,6 +68,8 @@ export const SESSION_INITIATORS = ["human", "agent", "automation"] as const;
 
 export type SessionInitiator = (typeof SESSION_INITIATORS)[number];
 
+export const DEFAULT_SESSION_INITIATOR: SessionInitiator = "human";
+
 export const isSessionInitiator = (value: unknown): value is SessionInitiator =>
   (SESSION_INITIATORS as readonly unknown[]).includes(value);
 

@@ -7,6 +7,7 @@ export { normalizeSentTurnRef, readSentTurns } from "../sent-turns.js";
 export type { SentTurnRef } from "../sent-turns.js";
 export {
   APP_SESSION_SOURCES,
+  DEFAULT_SESSION_INITIATOR,
   getSessionInitiatorLabelSystemKey,
   getSessionSourceLabelSystemKey,
   isSessionInitiator,
