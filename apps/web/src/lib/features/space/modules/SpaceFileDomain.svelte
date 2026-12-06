@@ -18,6 +18,7 @@ import type { BoardDocument } from "@neta-art/cohub/board";
 import type { BoardAutomationActivity } from "@neta-art/cohub/board/presence";
 import { fade } from "svelte/transition";
 import type { BoardCollaboratorProfile } from "#lib/board/board-collaborator.ts";
+import type { BoardRuntimeViewState } from "#lib/board/runtime/board-runtime.ts";
 import AppPublishDialog from "#lib/components/AppPublishDialog.svelte";
 import ResizeHandle from "#lib/components/ResizeHandle.svelte";
 import WorkspaceWindowsPane from "#lib/components/WorkspaceWindowsPane.svelte";
@@ -222,16 +223,7 @@ export type SpaceFileDomainProps = {
 		path: string,
 		range: { start: number; end: number } | null,
 	) => void;
-	onBoardViewStateChange?: (state: {
-		path: string;
-		visibleRect: {
-			x: number;
-			y: number;
-			width: number;
-			height: number;
-		} | null;
-		selectedNodes: Array<{ id: string; type: string; title?: string }>;
-	}) => void;
+	onBoardViewStateChange?: (state: BoardRuntimeViewState) => void;
 };
 
 let {

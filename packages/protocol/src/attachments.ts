@@ -34,6 +34,11 @@ export type ViewportSelectedNode = {
   title?: string;
 };
 
+export type ViewportBoardPlayhead = {
+  animationId: string;
+  time: number;
+};
+
 export type ViewportFileContext = {
   kind: "file";
   path: string;
@@ -47,6 +52,7 @@ export type ViewportBoardContext = {
   boardId?: string;
   visibleRect?: ViewportVisibleRect;
   selectedNodes?: ViewportSelectedNode[];
+  playhead?: ViewportBoardPlayhead;
 };
 
 export type ViewportPortContext = {
@@ -110,13 +116,26 @@ function escapeViewportLabel(value: string) {
   return value.replace(/[\r\n`]/g, "_").trim();
 }
 
+const MAX_LISTED_SELECTED_NODES = 50;
+
 function formatSelectedNodes(nodes: ViewportSelectedNode[] | undefined) {
   if (!nodes || nodes.length === 0) return "";
-  const labels = nodes.map((node) => {
+  const labels = nodes.slice(0, MAX_LISTED_SELECTED_NODES).map((node) => {
+    const id = escapeViewportLabel(node.id);
+    const type = escapeViewportLabel(node.type);
     const title = node.title ? escapeViewportLabel(node.title) : "";
-    return title || escapeViewportLabel(node.id);
+    return title ? `${title} (${id}, ${type})` : `${id} (${type})`;
   });
+  const hidden = nodes.length - labels.length;
+  if (hidden > 0) labels.push(`… +${hidden} more`);
   return `selected: ${labels.join(", ")}`;
+}
+
+function formatPlayheadTime(ms: number) {
+  const tenths = Math.max(0, Math.round(ms / 100));
+  const minutes = Math.floor(tenths / 600);
+  const seconds = ((tenths % 600) / 10).toFixed(1).padStart(4, "0");
+  return `${minutes}:${seconds}`;
 }
 
 export function formatViewportContextLabel(context: ViewportContext): string {
@@ -130,7 +149,8 @@ export function formatViewportContextLabel(context: ViewportContext): string {
     const selected = context.selectedNodes?.length
       ? ` · ${context.selectedNodes.length} selected`
       : "";
-    return `${name}${selected}`;
+    const time = context.playhead ? ` · ${formatPlayheadTime(context.playhead.time)}` : "";
+    return `${name}${selected}${time}`;
   }
   if (context.kind === "app") return context.label;
   if (context.kind === "media") {
@@ -178,6 +198,9 @@ export function formatViewportContextLine(context: ViewportContext): string {
         ? [`id: ${escapeViewportLabel(context.boardId)}`]
         : []),
       formatSelectedNodes(context.selectedNodes),
+      context.playhead
+        ? `playhead: ${escapeViewportLabel(context.playhead.animationId)} @ ${Math.round(context.playhead.time)}ms`
+        : "",
       formatVisibleRect(context.visibleRect),
     ].filter(Boolean);
     const suffix = details.length > 0 ? ` (${details.join("; ")})` : "";
@@ -279,6 +302,10 @@ export function parseViewportContextsFromMeta(
             ];
           })
         : undefined;
+      const playhead =
+        record.playhead && typeof record.playhead === "object" && !Array.isArray(record.playhead)
+          ? (record.playhead as Record<string, unknown>)
+          : null;
       result.push({
         kind: "board",
         path: record.path,
@@ -300,6 +327,9 @@ export function parseViewportContextsFromMeta(
             }
           : {}),
         ...(selectedNodes && selectedNodes.length > 0 ? { selectedNodes } : {}),
+        ...(playhead && typeof playhead.animationId === "string" && isFiniteNumber(playhead.time)
+          ? { playhead: { animationId: playhead.animationId, time: playhead.time } }
+          : {}),
       });
       continue;
     }

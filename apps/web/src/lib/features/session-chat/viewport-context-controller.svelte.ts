@@ -1,6 +1,7 @@
 import {
 	type ViewportAppContext,
 	type ViewportBoardContext,
+	type ViewportBoardPlayhead,
 	type ViewportContext,
 	type ViewportFileContext,
 	type ViewportMediaContext,
@@ -26,6 +27,7 @@ export type BoardViewportObservation = {
 	path: string;
 	visibleRect?: ViewportVisibleRect | null;
 	selectedNodes?: ViewportSelectedNode[] | null;
+	playhead?: ViewportBoardPlayhead | null;
 };
 
 type MarkedMedia = ViewportMediaContext & { marks: ViewportMediaMark[] };
@@ -102,6 +104,13 @@ function buildFileContext(
 	};
 }
 
+function samePlayhead(
+	a: ViewportBoardPlayhead | null | undefined,
+	b: ViewportBoardPlayhead | null | undefined,
+) {
+	return a?.animationId === b?.animationId && a?.time === b?.time;
+}
+
 function buildBoardContext(
 	source: { path: string; boardId?: string | null },
 	observation?: BoardViewportObservation | null,
@@ -122,6 +131,7 @@ function buildBoardContext(
 				}
 			: {}),
 		...(selectedNodes.length > 0 ? { selectedNodes } : {}),
+		...(observation?.playhead ? { playhead: { ...observation.playhead } } : {}),
 	};
 }
 
@@ -282,7 +292,8 @@ export function createViewportContextController() {
 			sameSelectedNodes(
 				prev.selectedNodes ?? undefined,
 				next.selectedNodes ?? undefined,
-			)
+			) &&
+			samePlayhead(prev.playhead, next.playhead)
 		) {
 			return;
 		}
@@ -366,10 +377,7 @@ export function createViewportContextController() {
 
 	function setBoardViewState(
 		path: string,
-		state: {
-			visibleRect?: ViewportVisibleRect | null;
-			selectedNodes?: ViewportSelectedNode[] | null;
-		},
+		state: Omit<BoardViewportObservation, "path">,
 	) {
 		if (!path) return;
 		if (activeSource?.kind === "board" && activeSource.path !== path) {
@@ -380,6 +388,7 @@ export function createViewportContextController() {
 			path,
 			visibleRect: state.visibleRect ?? undefined,
 			selectedNodes: state.selectedNodes ?? undefined,
+			playhead: state.playhead ?? undefined,
 		};
 
 		// Coalesce pan/zoom bursts to one state write per frame.

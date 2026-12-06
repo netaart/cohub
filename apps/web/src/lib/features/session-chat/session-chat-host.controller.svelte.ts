@@ -4913,6 +4913,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		viewport.setBoardViewState(state.path, {
 			visibleRect: state.visibleRect,
 			selectedNodes: state.selectedNodes,
+			playhead: state.playhead,
 		});
 	}
 

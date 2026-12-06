@@ -2,6 +2,7 @@ import type {
 	BoardPatch,
 	BoardPlaybackCommand,
 	BoardPlaybackSnapshot,
+	ViewportBoardPlayhead,
 } from "@cohub/protocol";
 import type { AppNavigationOpenMessage } from "@cohub/protocol/app-navigation";
 import type { AppRuntimeShellContext } from "@neta-art/cohub";
@@ -19,6 +20,7 @@ export type BoardRuntimeViewState = {
 	path: string;
 	visibleRect: { x: number; y: number; width: number; height: number } | null;
 	selectedNodes: Array<{ id: string; type: string; title?: string }>;
+	playhead: ViewportBoardPlayhead | null;
 };
 
 export type BoardRuntimeMode = "edit" | "play" | "view";

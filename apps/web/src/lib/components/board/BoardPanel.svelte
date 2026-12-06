@@ -33,6 +33,7 @@ import {
 import {
 	type BoardClipboardPayload,
 	type BoardKeyCommand,
+	type BoardViewState,
 	defaultBoardTool,
 	handleBoardKeyDown,
 	handleBoardKeyUp,
@@ -40,6 +41,7 @@ import {
 import {
 	nextLocalPlayback,
 	playbackClockAt,
+	playbackSettlesAt,
 } from "@neta-art/cohub/board/player";
 import { createBoardPresence } from "@neta-art/cohub/board/presence";
 import {
@@ -767,6 +769,7 @@ function openTask(item: Extract<BoardSceneItem, { type: "task" }>) {
 }
 let replayOpen = $state(false);
 let animationOpen = $state(false);
+let editorViewState = $state.raw<BoardViewState | null>(null);
 let playbackBar = $state<ReturnType<typeof BoardPlaybackBar> | null>(null);
 let localPlayback = $state<BoardPlaybackSnapshot | null>(null);
 const activePlayback = $derived(onPlayback ? playback : localPlayback);
@@ -1001,8 +1004,37 @@ const editor = createBoardEditor({
 	readonly: !editable,
 	onCommit: (patch) => onCommit?.(patch, editor.document),
 	onViewStateChange: (state) => {
-		onViewStateChange?.({ path, ...state });
+		editorViewState = state;
 	},
+});
+const viewPlayhead = $derived(animationOpen ? editor.playhead : null);
+let playbackSettled = $state(0);
+$effect(() => {
+	const playback = activePlayback;
+	const settlesAt = playback
+		? playbackSettlesAt(playback, editor.document)
+		: null;
+	if (settlesAt === null) return;
+	const timer = setTimeout(
+		() => playbackSettled++,
+		Math.max(0, settlesAt - Date.now()) + 1,
+	);
+	return () => clearTimeout(timer);
+});
+const shownPlayhead = $derived.by(() => {
+	if (viewPlayhead) return viewPlayhead;
+	const playback = activePlayback;
+	if (!playback) return null;
+	playbackSettled;
+	const clock = playbackClockAt(playback, editor.document, Date.now());
+	return clock.advancing || clock.time === null
+		? null
+		: { animationId: playback.animationId, time: clock.time };
+});
+$effect(() => {
+	const state = editorViewState;
+	const playhead = shownPlayhead;
+	if (state) untrack(() => onViewStateChange?.({ path, ...state, playhead }));
 });
 
 const room = untrack(() => presence);
@@ -1828,7 +1860,7 @@ onDestroy(() => {
 	title={path}
 	selection={editor.selection}
 	view={exportView}
-	playhead={animationOpen ? editor.playhead : null}
+	playhead={viewPlayhead}
 	{videoBlocked}
 	inputs={recordedInputs}
 	onExportVideo={(request) => void exportVideo(request)}

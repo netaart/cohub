@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BoardPlaybackSnapshot } from "@cohub/protocol";
-import { createBoardPlayer, playbackClockAt } from "../../src/board/player/index.js";
+import { createBoardPlayer, playbackClockAt, playbackSettlesAt } from "../../src/board/player/index.js";
 import { boardDocument } from "./fixtures.js";
 
 function playing(animationId: string, position = 0): BoardPlaybackSnapshot {
@@ -15,6 +15,7 @@ const document = boardDocument({
 		reset: { duration: 1000, end: "reset" },
 		loop: { duration: 1000, loop: true },
 		paused: { duration: 1000, markers: [{ at: 400, pause: true }] },
+		loopPaused: { duration: 1000, loop: true, markers: [{ at: 400, pause: true }] },
 	},
 });
 
@@ -25,6 +26,12 @@ test("a playback advances only while its position moves", () => {
 	assert.deepEqual(playbackClockAt(playing("loop"), document, 5250), { time: 250, advancing: true });
 	assert.deepEqual(playbackClockAt(playing("paused"), document, 900), { time: 400, advancing: false });
 	assert.deepEqual(playbackClockAt({ ...playing("hold", 300), status: "paused" }, document, 900), { time: 300, advancing: false });
+});
+
+test("a playback knows when it stops on its own", () => {
+	assert.equal(playbackSettlesAt(playing("hold"), document), 1000);
+	assert.equal(playbackSettlesAt(playing("loop"), document), null);
+	assert.equal(playbackSettlesAt(playing("loopPaused"), document), 400);
 });
 
 test("a finished playback holds its last frame without running", () => {
