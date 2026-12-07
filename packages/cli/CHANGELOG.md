@@ -1,5 +1,24 @@
 # @neta-art/cohub-cli
 
+## 10.44.0
+
+### Minor Changes
+
+- 1183a39: Show what model usage ran on behalf of: `cohub apps stats` prints the App's model usage with breakdowns by kind, version, operation and category; `cohub spaces activity` and `cohub me activity` rank usage by source (App, schedule, hook, channel or direct) with what was charged, `+` marking a lower bound; `cohub spaces wallet activity` and `cohub me billing-activity` add a Source column.
+- aaf3e34: List decision models: `GET /api/models?modelType=decision` and `client.models.listDecision()` return the models `space.decision()` accepts, with the default marked and any personal offer. `cohub models ls --model-type decision` prints them and `cohub decision` points there when a model is not found. Generation models no longer have a `decision` category, so `--category decision` is gone.
+
+### Patch Changes
+
+- d3175a3: Local Runtime tools see the Turn's model: `COHUB_HARNESS`, `COHUB_MODEL_PROVIDER` and `COHUB_MODEL_ID` are set like in a cloud Sandbox. A kept Claude Code process updates them when the Chat switches model, and a linked Pi sets them from its own model for terminal Turns too.
+- 719f2bc: A Claude Code Turn that a finished background task starts now shows as running from its first reply, instead of appearing only once it ends, so Chats it opens with `cohub spaces prompt` are attributed to it and labelled Agent.
+- afed73b: Session records carry `pendingApproval` while a local Harness waits on a person's approval, with `sessionAwaitsApproval` to read it; Board session cards and `cohub spaces sessions ls` show such Chats as awaiting approval.
+- Updated dependencies [b37dc9e]
+- Updated dependencies [134e566]
+- Updated dependencies [aaf3e34]
+- Updated dependencies [afed73b]
+- Updated dependencies [7a1cf74]
+  - @neta-art/cohub@13.38.0
+
 ## 10.43.0
 
 ### Minor Changes

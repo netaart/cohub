@@ -1,5 +1,18 @@
 # @neta-art/cohub
 
+## 13.38.0
+
+### Minor Changes
+
+- 134e566: Board viewport contexts name each selected item as `title (id, type)` and can carry the paused animation time as `playhead` (`ViewportBoardPlayhead`: `animationId` and `time` in milliseconds). `playbackSettlesAt` gives the wall-clock time a playing snapshot stops on its own.
+- aaf3e34: List decision models: `GET /api/models?modelType=decision` and `client.models.listDecision()` return the models `space.decision()` accepts, with the default marked and any personal offer. `cohub models ls --model-type decision` prints them and `cohub decision` points there when a model is not found. Generation models no longer have a `decision` category, so `--category decision` is gone.
+- afed73b: Session records carry `pendingApproval` while a local Harness waits on a person's approval, with `sessionAwaitsApproval` to read it; Board session cards and `cohub spaces sessions ls` show such Chats as awaiting approval.
+
+### Patch Changes
+
+- b37dc9e: Board animations under an overshooting ease (such as the timeline's Overshoot) no longer flash black on color tracks. Shared playback now preloads the sound and video of a nested animation every time it plays forward, including a replay and clips shown only while its clock overshoots, skips clips the clock jumps over, and no longer slows down quadratically with the number of clips (1,600 clips: 9 s → under 10 ms).
+- 7a1cf74: Billing blocks can carry the `trial_credit_owner_only` conversion reason: free signup credit only pays for usage in Spaces its user owns, through an App, or once the account has paid.
+
 ## 13.37.0
 
 ### Minor Changes
