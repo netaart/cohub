@@ -37,13 +37,9 @@ function generationRun() {
   };
 }
 
-test("generation creator can view their own pricing", () => {
+test("generation pricing is visible to its creator and removed from collaborator views without mutating storage", () => {
   const run = generationRun();
   assert.equal(sanitizeTaskRunPricingForViewer(run, "creator_1"), run);
-});
-
-test("generation pricing is removed from collaborator task views without mutating storage", () => {
-  const run = generationRun();
   const sanitized = sanitizeTaskRunPricingForViewer(run, "collaborator_1");
 
   assert.deepEqual(sanitized.payload, {

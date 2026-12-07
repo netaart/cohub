@@ -131,7 +131,7 @@ test("HttpTransport attaches X-Cohub-Source-* from requestSource", async () => {
 	});
 });
 
-test("readRequestSourceFromEnv defaults via for sandbox env", () => {
+test("readRequestSourceFromEnv reads sandbox and legacy sandbox env, defaulting via", () => {
 	const source = readRequestSourceFromEnv(
 		{
 			COHUB_SPACE_ID: "11111111-1111-1111-1111-111111111111",
@@ -155,9 +155,6 @@ test("readRequestSourceFromEnv defaults via for sandbox env", () => {
 			[COHUB_SOURCE_HEADER.via]: "cli",
 		},
 	);
-});
-
-test("readRequestSourceFromEnv supports legacy Sandbox version env", () => {
 	assert.deepEqual(
 		readRequestSourceFromEnv({ IMAGE_VERSION: "cohub-sandbox:legacy" }),
 		{ sandboxVersion: "cohub-sandbox:legacy" },
@@ -165,7 +162,6 @@ test("readRequestSourceFromEnv supports legacy Sandbox version env", () => {
 });
 
 test("readRequestSourceFromEnv drops invalid UUIDs; via-only is valid", () => {
-	// Invalid space id is dropped; via alone remains a valid channel source.
 	assert.deepEqual(
 		readRequestSourceFromEnv({ COHUB_SPACE_ID: "not-a-uuid", COHUB_SOURCE_VIA: "cli" }),
 		{ via: "cli" },

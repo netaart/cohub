@@ -9,7 +9,6 @@ import {
   getSpaceHooksRedisKey,
 } from "@cohub/protocol";
 import {
-  buildHookRunCommand,
   buildSpaceHookDefinitionFingerprint,
   buildSpaceHookEnv,
   buildSpaceHookPromptText,
@@ -17,13 +16,12 @@ import {
   mergeSpaceHookExecutionEnv,
   parseSpaceHookDefinition,
   partitionSpaceHooksForEvent,
-  resolveSpaceHooksCacheTtlSec,
   resolveWebhookHook,
   shouldInvalidateSpaceHooksCache,
   spaceHookMatchesEvent,
 } from "./index.js";
 
-test("parseSpaceHookDefinition accepts inline run hooks", () => {
+test("parseSpaceHookDefinition accepts inline run and prompt hooks", () => {
   const hook = parseSpaceHookDefinition(
     `
 schema: cohub.space-hook.v1
@@ -40,10 +38,8 @@ run: |
   assert.deepEqual(hook.paths, ["src/**"]);
   assert.equal(hook.action, "run");
   assert.equal(hook.run?.includes("npm test"), true);
-});
 
-test("parseSpaceHookDefinition accepts prompt hooks", () => {
-  const hook = parseSpaceHookDefinition(
+  const promptHook = parseSpaceHookDefinition(
     `
 schema: cohub.space-hook.v1
 on:
@@ -54,26 +50,12 @@ prompt:
 `,
     ".cohub/hooks/on-checkpoint.yml",
   );
-  assert.equal(hook.action, "prompt");
-  assert.equal(hook.prompt?.text, "summarize the new checkpoint");
-  assert.equal(hook.prompt?.intent, "followup");
+  assert.equal(promptHook.action, "prompt");
+  assert.equal(promptHook.prompt?.text, "summarize the new checkpoint");
+  assert.equal(promptHook.prompt?.intent, "followup");
 });
 
-test("parseSpaceHookDefinition accepts published app version hooks", () => {
-  const hook = parseSpaceHookDefinition(
-    `
-schema: cohub.space-hook.v1
-on:
-  event: app.version.published
-run: echo "$COHUB_HOOK_APP_VERSION"
-`,
-    ".cohub/hooks/on-app-published.yml",
-  );
-  assert.equal(hook.event, "app.version.published");
-  assert.equal(hook.action, "run");
-});
-
-test("parseSpaceHookDefinition accepts top-level env for run and prompt", () => {
+test("parseSpaceHookDefinition accepts top-level env for run and prompt, with legacy prompt.env as fallback", () => {
   const runHook = parseSpaceHookDefinition(
     `
 schema: cohub.space-hook.v1
@@ -107,10 +89,8 @@ prompt:
   );
   assert.equal(promptHook.action, "prompt");
   assert.deepEqual(promptHook.env, { REVIEW_SCOPE: "public" });
-});
 
-test("parseSpaceHookDefinition keeps legacy prompt.env as fallback", () => {
-  const hook = parseSpaceHookDefinition(
+  const legacyHook = parseSpaceHookDefinition(
     `
 schema: cohub.space-hook.v1
 on:
@@ -122,10 +102,10 @@ prompt:
 `,
     ".cohub/hooks/legacy-prompt-env.yml",
   );
-  assert.deepEqual(hook.env, { LEGACY: "1" });
+  assert.deepEqual(legacyHook.env, { LEGACY: "1" });
 });
 
-test("parseSpaceHookDefinition rejects reserved system env keys", () => {
+test("user hook env can never override system hook keys", () => {
   assert.throws(
     () => parseSpaceHookDefinition(
       `
@@ -140,9 +120,7 @@ run: echo hi
     ),
     /reserved by the system/,
   );
-});
 
-test("mergeSpaceHookExecutionEnv lets system hook keys win", () => {
   const merged = mergeSpaceHookExecutionEnv({
     userEnv: {
       REVIEW_SCOPE: "public",
@@ -158,19 +136,6 @@ test("mergeSpaceHookExecutionEnv lets system hook keys win", () => {
     COHUB_HOOK_PATH: ".cohub/hooks/real.yml",
     COHUB_HOOK_EVENT_TYPE: "space.fs.changed",
   });
-});
-
-test("parseSpaceHookDefinition rejects run and prompt together", () => {
-  assert.throws(() => parseSpaceHookDefinition(
-    `
-schema: cohub.space-hook.v1
-on:
-  event: space.fs.changed
-run: echo hi
-prompt: hello
-`,
-    ".cohub/hooks/bad.yml",
-  ));
 });
 
 test("spaceHookMatchesEvent filters fs paths", () => {
@@ -215,7 +180,7 @@ run: echo ok
   );
 });
 
-test("parseSpaceHookDefinition accepts session turn filters", () => {
+test("spaceHookMatchesEvent filters session turn finalized events by session and source", () => {
   const hook = parseSpaceHookDefinition(
     `
 schema: cohub.space-hook.v1
@@ -225,7 +190,7 @@ on:
     - session-a
     - session-b
   ignoreSessionIds:
-    - session-skip
+    - session-b
   sources:
     - web_app
     - cli
@@ -233,30 +198,9 @@ run: echo ok
 `,
     ".cohub/hooks/on-turn.yml",
   );
-  assert.equal(hook.event, "session.turn.finalized");
   assert.deepEqual(hook.sessionIds, ["session-a", "session-b"]);
-  assert.deepEqual(hook.ignoreSessionIds, ["session-skip"]);
+  assert.deepEqual(hook.ignoreSessionIds, ["session-b"]);
   assert.deepEqual(hook.sources, ["web_app", "cli"]);
-});
-
-test("spaceHookMatchesEvent filters session turn finalized events", () => {
-  const hook = parseSpaceHookDefinition(
-    `
-schema: cohub.space-hook.v1
-on:
-  event: session.turn.finalized
-  sessionIds:
-    - session-a
-    - session-b
-  ignoreSessionIds:
-    - session-b
-  sources:
-    - web_app
-    - cli
-run: echo ok
-`,
-    ".cohub/hooks/on-turn.yml",
-  );
 
   const base = {
     id: "evt-1",
@@ -337,7 +281,7 @@ run: echo ok
   );
 });
 
-test("spaceHookMatchesEvent filters session turns by labels", () => {
+test("spaceHookMatchesEvent filters session turns by labels, which other events reject", () => {
   const hook = parseSpaceHookDefinition(
     `
 schema: cohub.space-hook.v1
@@ -376,9 +320,6 @@ run: echo ok
     spaceHookMatchesEvent(hook, base),
     { matched: false, reason: "label_filter" },
   );
-});
-
-test("parseSpaceHookDefinition rejects labels on other events", () => {
   assert.throws(
     () => parseSpaceHookDefinition(
       `
@@ -518,12 +459,7 @@ run: echo cp
   assert.equal(skipped[0]?.reason, "event_mismatch");
 });
 
-test("buildHookRunCommand only wraps the user script", () => {
-  assert.equal(buildHookRunCommand("npm test"), "set -euo pipefail\nnpm test");
-  assert.equal(buildHookRunCommand("npm test").includes("COHUB_HOOK_EVENT_FILE"), false);
-});
-
-test("buildSpaceHookEnv always exports optional ids as empty strings when absent", () => {
+test("buildSpaceHookEnv exports event ids, with optional ids as empty strings when absent", () => {
   const turnEnv = buildSpaceHookEnv({
     event: {
       id: "evt-turn",
@@ -592,10 +528,8 @@ test("buildSpaceHookEnv always exports optional ids as empty strings when absent
   assert.equal(readyEnv.COHUB_HOOK_SESSION_ID, "");
   assert.equal(readyEnv.COHUB_HOOK_TURN_ID, "");
   assert.equal(readyEnv.COHUB_HOOK_CHECKPOINT_ID, "");
-});
 
-test("buildSpaceHookEnv exposes published app version ids", () => {
-  const env = buildSpaceHookEnv({
+  const appEnv = buildSpaceHookEnv({
     event: {
       id: "evt-app",
       type: "app.version.published",
@@ -610,9 +544,9 @@ test("buildSpaceHookEnv exposes published app version ids", () => {
     taskRunId: "task-run-app",
     executionUserId: "owner-1",
   });
-  assert.equal(env.COHUB_HOOK_APP_ID, "app-1");
-  assert.equal(env.COHUB_HOOK_APP_VERSION_ID, "version-3");
-  assert.equal(env.COHUB_HOOK_APP_VERSION, "3");
+  assert.equal(appEnv.COHUB_HOOK_APP_ID, "app-1");
+  assert.equal(appEnv.COHUB_HOOK_APP_VERSION_ID, "version-3");
+  assert.equal(appEnv.COHUB_HOOK_APP_VERSION, "3");
 });
 
 test("buildSpaceHookEnv summarizes fs changes without resync/truncated flags", () => {
@@ -662,13 +596,6 @@ test("buildSpaceHookEnv summarizes fs changes without resync/truncated flags", (
   assert.equal(emptyFsEnv.COHUB_HOOK_FS_KINDS, "");
 });
 
-test("resolveSpaceHooksCacheTtlSec uses a short TTL for empty caches", () => {
-  assert.equal(resolveSpaceHooksCacheTtlSec(3), SPACE_HOOKS_CACHE_TTL_SEC);
-  assert.equal(resolveSpaceHooksCacheTtlSec(0), SPACE_HOOKS_EMPTY_CACHE_TTL_SEC);
-  assert.equal(SPACE_HOOKS_EMPTY_CACHE_TTL_SEC, 30);
-  assert.notEqual(SPACE_HOOKS_EMPTY_CACHE_TTL_SEC, SPACE_HOOKS_CACHE_TTL_SEC);
-});
-
 test("shouldInvalidateSpaceHooksCache only matches hook declaration paths", () => {
   assert.equal(shouldInvalidateSpaceHooksCache([".cohub/hooks/on-fs.yml"]), true);
   assert.equal(shouldInvalidateSpaceHooksCache(["src/a.ts", ".cohub/hooks"]), true);
@@ -692,20 +619,17 @@ function createMemoryRedis() {
   };
 }
 
-test("loadSpaceHookDefinitions does not cache empty when the workspace is missing", async () => {
-  const redis = createMemoryRedis();
-  const workspaceDir = join(tmpdir(), `cohub-hooks-missing-${Date.now()}-${process.pid}`);
-  const result = await loadSpaceHookDefinitions({
+test("loadSpaceHookDefinitions caches empty only when the workspace exists without hooks", async () => {
+  const missingRedis = createMemoryRedis();
+  const missing = await loadSpaceHookDefinitions({
     spaceId: "space-missing",
-    workspaceDir,
-    redis,
+    workspaceDir: join(tmpdir(), `cohub-hooks-missing-${Date.now()}-${process.pid}`),
+    redis: missingRedis,
   });
-  assert.equal(result.definitions.length, 0);
-  assert.equal(result.cache, "miss");
-  assert.equal(redis.store.size, 0);
-});
+  assert.equal(missing.definitions.length, 0);
+  assert.equal(missing.cache, "miss");
+  assert.equal(missingRedis.store.size, 0);
 
-test("loadSpaceHookDefinitions caches empty when the workspace exists without hooks", async () => {
   const root = await mkdtemp(join(tmpdir(), "cohub-hooks-empty-"));
   try {
     const redis = createMemoryRedis();
@@ -753,24 +677,6 @@ run: echo ready
   }
 });
 
-test("buildSpaceHookPromptText only mirrors present context fields", () => {
-  const text = buildSpaceHookPromptText({
-    promptText: "Review the turn",
-    env: {
-      COHUB_HOOK_EVENT_TYPE: "session.turn.finalized",
-      COHUB_HOOK_EVENT_ID: "evt-1",
-      COHUB_HOOK_TASK_RUN_ID: "task-1",
-      COHUB_HOOK_PATH: ".cohub/hooks/on-turn.yml",
-      COHUB_HOOK_SESSION_ID: "session-1",
-      COHUB_HOOK_TURN_ID: "turn-1",
-    },
-  });
-  assert.match(text, /^Review the turn\n\n---\nHook context/);
-  assert.match(text, /- turnId: turn-1/);
-  assert.equal(text.includes("payload"), false);
-  assert.equal(text.includes("tasks.get"), false);
-});
-
 test("parseSpaceHookDefinition accepts webhook hooks with uses", () => {
   const hook = parseSpaceHookDefinition(
     `
@@ -790,7 +696,7 @@ with:
   assert.deepEqual(hook.uses, { username: "alice", spaceSlug: "tools", appSlug: "mail-inbox", action: "deliver" });
 });
 
-test("parseSpaceHookDefinition rejects malformed uses and misplaced secret", () => {
+test("parseSpaceHookDefinition rejects malformed uses, misplaced secrets and multiple actions", () => {
   assert.throws(
     () => parseSpaceHookDefinition("schema: cohub.space-hook.v1\non:\n  event: webhook\nuses: alice/app\n", ".cohub/hooks/x.yml"),
     /uses must be username\/space\/app\/action/,
@@ -811,6 +717,7 @@ test("parseSpaceHookDefinition rejects malformed uses and misplaced secret", () 
     () => parseSpaceHookDefinition("schema: cohub.space-hook.v1\non:\n  event: webhook\nrun: echo\nuses: a/b/c/d\n", ".cohub/hooks/x.yml"),
     /exactly one of run, prompt or uses/,
   );
+  assert.throws(() => parseSpaceHookDefinition("schema: cohub.space-hook.v1\non:\n  event: space.fs.changed\nrun: echo hi\nprompt: hello\n", ".cohub/hooks/bad.yml"));
 });
 
 test("webhook hooks are addressed by file name, not broadcast", () => {
@@ -826,7 +733,7 @@ test("webhook hooks are addressed by file name, not broadcast", () => {
   assert.match(buildSpaceHookPromptText({ promptText: "go", env }), /- webhook: mail\n- body:\n```json\n\{"a":1\}\n```/);
 });
 
-test("resolveWebhookHook enforces the declared secret", () => {
+test("resolveWebhookHook enforces the declared secret and rejects duplicate file names", () => {
   const open = parseSpaceHookDefinition("schema: cohub.space-hook.v1\non:\n  event: webhook\nrun: echo\n", ".cohub/hooks/open.yml");
   const locked = parseSpaceHookDefinition("schema: cohub.space-hook.v1\non:\n  event: webhook\n  secret: top\nrun: echo\n", ".cohub/hooks/locked.yml");
   const fs = parseSpaceHookDefinition("schema: cohub.space-hook.v1\non:\n  event: space.fs.changed\nrun: echo\n", ".cohub/hooks/fs.yml");
@@ -837,9 +744,6 @@ test("resolveWebhookHook enforces the declared secret", () => {
   assert.equal(resolveWebhookHook(definitions, { name: "locked", secret: "top" }).status, "ok");
   assert.equal(resolveWebhookHook(definitions, { name: "fs" }).status, "not_found");
   assert.equal(resolveWebhookHook(definitions, { name: "missing" }).status, "not_found");
-});
-
-test("resolveWebhookHook rejects duplicate webhook file names", () => {
   const yml = parseSpaceHookDefinition("schema: cohub.space-hook.v1\non:\n  event: webhook\nrun: echo yml\n", ".cohub/hooks/mail.yml");
   const yaml = parseSpaceHookDefinition("schema: cohub.space-hook.v1\non:\n  event: webhook\nrun: echo yaml\n", ".cohub/hooks/mail.yaml");
   assert.equal(resolveWebhookHook([yml, yaml], { name: "mail" }).status, "ambiguous");

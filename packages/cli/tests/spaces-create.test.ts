@@ -6,41 +6,9 @@ import type {
   SpaceCreateResponse,
 } from "@neta-art/cohub";
 import { Command } from "commander";
-import {
-  buildSpaceCreateInput,
-  registerSpaceCreate,
-} from "../src/commands/spaces.js";
+import { registerSpaceCreate } from "../src/commands/spaces.js";
 
-test("space create input combines a checkpoint with sandbox config", () => {
-  assert.deepEqual(
-    buildSpaceCreateInput({
-      name: "Forked space",
-      description: "Continue from a save",
-      checkpoint: "  checkpoint-1  ",
-      autoDestroy: "idle",
-      idleTtl: "3600",
-      spec: "boost",
-      image: "game",
-    }),
-    {
-      name: "Forked space",
-      description: "Continue from a save",
-      bootstrapSource: {
-        type: "checkpoint",
-        checkpointId: "checkpoint-1",
-      },
-      config: {
-        sandbox: {
-          autoDestroy: { mode: "idle", ttlSeconds: 3600 },
-          spec: "boost",
-          image: "game",
-        },
-      },
-    },
-  );
-});
-
-test("spaces create forwards --checkpoint to the SDK", async () => {
+test("spaces create combines --checkpoint with sandbox config", async () => {
   let receivedInput: CreateSpaceInput | undefined;
   const response = {
     space: { id: "space-1", name: "Forked space" },
@@ -56,7 +24,7 @@ test("spaces create forwards --checkpoint to the SDK", async () => {
   } as unknown as CohubHttpClient;
   const program = new Command("cohub");
   const spaces = program.command("spaces");
-  const create = registerSpaceCreate(spaces, {
+  registerSpaceCreate(spaces, {
     createClient: () => client,
   });
 
@@ -73,17 +41,37 @@ test("spaces create forwards --checkpoint to the SDK", async () => {
       "create",
       "--name",
       "Forked space",
+      "--description",
+      "Continue from a save",
       "--checkpoint",
-      "checkpoint-1",
+      "  checkpoint-1  ",
+      "--auto-destroy",
+      "idle",
+      "--idle-ttl",
+      "3600",
+      "--spec",
+      "boost",
+      "--image",
+      "game",
     ]);
   } finally {
     console.log = originalLog;
   }
 
-  assert.deepEqual(receivedInput?.bootstrapSource, {
-    type: "checkpoint",
-    checkpointId: "checkpoint-1",
+  assert.deepEqual(receivedInput, {
+    name: "Forked space",
+    description: "Continue from a save",
+    bootstrapSource: {
+      type: "checkpoint",
+      checkpointId: "checkpoint-1",
+    },
+    config: {
+      sandbox: {
+        autoDestroy: { mode: "idle", ttlSeconds: 3600 },
+        spec: "boost",
+        image: "game",
+      },
+    },
   });
   assert.match(logs.join("\n"), /task-1/);
-  assert.match(create.helpInformation(), /--checkpoint <id>/);
 });

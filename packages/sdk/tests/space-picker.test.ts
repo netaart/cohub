@@ -13,7 +13,7 @@ const spaces = [
 	{ id: "c", name: "Gamma", ownerUserUuid: "viewer", isPinned: false },
 ];
 
-test("space picker filters mine/pinned and searches names", () => {
+test("space picker filters, orders recent ids first, and limits", () => {
 	assert.equal(normalizeSpacePickerQuery("  AL pha  "), "al pha");
 	assert.deepEqual(
 		filterSpacePickerItems(spaces, { filter: "mine", viewerUserUuid: "viewer" }).map(
@@ -31,9 +31,6 @@ test("space picker filters mine/pinned and searches names", () => {
 		),
 		["c"],
 	);
-});
-
-test("space picker orders provided recent ids first, then by name", () => {
 	assert.deepEqual(
 		orderSpacePickerItems(spaces, ["c", "a"]).map((space) => space.id),
 		["c", "a", "b"],
@@ -43,9 +40,6 @@ test("space picker orders provided recent ids first, then by name", () => {
 		orderSpacePickerItems(spaces).map((space) => space.id),
 		["a", "b", "c"],
 	);
-});
-
-test("select applies filter, order, and limit", () => {
 	assert.deepEqual(
 		selectSpacePickerItems(spaces, {
 			filter: "all",

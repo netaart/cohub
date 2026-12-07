@@ -32,12 +32,9 @@ test("checkout accepts only this App's HTTPS page or bound origins", async () =>
   });
 });
 
-test("normalizes valid Work purchase attempt ids", () => {
+test("normalizes valid Work purchase attempt ids and rejects invalid ones", () => {
   assert.equal(normalizePurchaseAttemptId(" attempt_123 "), "attempt_123");
   assert.equal(normalizePurchaseAttemptId("a".repeat(128)), "a".repeat(128));
-});
-
-test("rejects invalid Work purchase attempt ids", () => {
   assert.equal(normalizePurchaseAttemptId(undefined), null);
   assert.equal(normalizePurchaseAttemptId(""), null);
   assert.equal(normalizePurchaseAttemptId("attempt.with.dot"), null);

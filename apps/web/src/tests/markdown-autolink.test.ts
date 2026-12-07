@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { renderMarkdown } from "../lib/markdown.ts";
 
-test("renderMarkdown ends autolinks before Chinese prose punctuation", async () => {
+test("renderMarkdown ends autolinks before Chinese punctuation and quotation marks", async () => {
 	const html = await renderMarkdown(
 		"PR 已创建: https://github.com/netaart/cohub/pull/342，改动一行。见 https://example.com/a（说明）与 https://example.com/b。",
 	);
@@ -19,19 +19,16 @@ test("renderMarkdown ends autolinks before Chinese prose punctuation", async () 
 		html,
 		/<a href="https:\/\/example\.com\/b"[^>]*>https:\/\/example\.com\/b<\/a>。/,
 	);
-});
 
-test("renderMarkdown ends autolinks before Chinese quotation marks", async () => {
-	const html = await renderMarkdown(
+	const quoted = await renderMarkdown(
 		"他说“看 https://example.com”然后走了，见 https://example.com/a‘说明’结束。",
 	);
-
 	assert.match(
-		html,
+		quoted,
 		/<a href="https:\/\/example\.com"[^>]*>https:\/\/example\.com<\/a>”然后走了/,
 	);
 	assert.match(
-		html,
+		quoted,
 		/<a href="https:\/\/example\.com\/a"[^>]*>https:\/\/example\.com\/a<\/a>‘说明’结束。/,
 	);
 });

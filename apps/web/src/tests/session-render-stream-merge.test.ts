@@ -1,15 +1,84 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ContentBlock } from "@cohub/protocol/core";
+import type {
+	SessionTurnRecord,
+	StoredIntermediateMessage,
+} from "@cohub/protocol/model";
 import { mergeStreamingDeltaBlocks } from "../lib/session-streaming.ts";
-import type { TimelineItem } from "../lib/session-tree.ts";
+import type { TimelineItem, TurnFooterPhase } from "../lib/session-tree.ts";
 import {
 	buildProcessEntries,
-	buildStreamingPreviewBlocks,
 	createTurnTimelineBuilder,
 } from "../lib/session-turn-render.ts";
 
 const buildTurnTimelineItems = createTurnTimelineBuilder();
+
+type Streaming = NonNullable<
+	Parameters<typeof buildTurnTimelineItems>[0]["streaming"]
+>;
+
+function turn(overrides: Partial<SessionTurnRecord> = {}): SessionTurnRecord {
+	return {
+		id: "t1",
+		sessionId: "s1",
+		userUuid: null,
+		sequence: 1,
+		status: "running",
+		intent: "steer",
+		userContent: [{ type: "text", text: "hi" }],
+		userText: "hi",
+		assistantContent: null,
+		assistantText: null,
+		provider: null,
+		model: null,
+		stopReason: null,
+		errorMessage: null,
+		finalUsage: null,
+		totalUsage: null,
+		summary: null,
+		intermediateIndex: null,
+		intermediateSummary: null,
+		meta: null,
+		startedAt: null,
+		durationMs: null,
+		completedAt: null,
+		createdAt: "2026-01-01T00:00:00.000Z",
+		updatedAt: "2026-01-01T00:00:00.000Z",
+		...overrides,
+	};
+}
+
+function message(
+	content: ContentBlock[],
+	text = "",
+): StoredIntermediateMessage {
+	return {
+		id: "m1",
+		sessionId: "s1",
+		role: "assistant",
+		content,
+		text,
+		provider: null,
+		model: null,
+		stopReason: null,
+		errorMessage: null,
+		usage: null,
+		durationMs: null,
+		toolCallsObjectKey: null,
+		meta: null,
+		createdAt: "2026-01-01T00:00:00.000Z",
+	};
+}
+
+function toolUse(): ContentBlock {
+	return {
+		type: "tool_use",
+		id: "tool-1",
+		name: "bash",
+		input: { command: "pwd" },
+	};
+}
 
 function liveBlockTypes(items: TimelineItem[]) {
 	const process = items.find((item) => item.kind === "process");
@@ -61,60 +130,10 @@ test("mergeStreamingDeltaBlocks appends text deltas by stream index", () => {
 	assert.equal(textBlocks2[0]?.text, "before!");
 	assert.equal(textBlocks2[1]?.text, "after");
 });
-
-test("buildStreamingPreviewBlocks preserves stream block order", () => {
-	const blocks = buildStreamingPreviewBlocks([
-		{ type: "text", text: "answer", _meta: { streamIndex: 2 } },
-		{ type: "thinking", thinking: "reasoning", _meta: { streamIndex: 3 } },
-	]);
-
-	assert.deepEqual(
-		blocks.map((block) => block.type),
-		["text", "thinking"],
-	);
-	assert.equal(
-		(blocks[0] as Extract<ContentBlock, { type: "text" }>)._meta?.streamIndex,
-		2,
-	);
-	assert.equal(
-		(blocks[1] as Extract<ContentBlock, { type: "thinking" }>)._meta
-			?.streamIndex,
-		3,
-	);
-});
-
 test("buildTurnTimelineItems renders settled steps and the live message in one process", () => {
 	const items = buildTurnTimelineItems({
 		sessionId: "s1",
-		turns: [
-			{
-				id: "t1",
-				sessionId: "s1",
-				userUuid: null,
-				sequence: 1,
-				status: "running",
-				intent: "steer",
-				userContent: [{ type: "text", text: "hi" }],
-				userText: "hi",
-				assistantContent: null,
-				assistantText: null,
-				provider: null,
-				model: null,
-				stopReason: null,
-				errorMessage: null,
-				finalUsage: null,
-				totalUsage: null,
-				summary: null,
-				intermediateIndex: null,
-				intermediateSummary: null,
-				meta: null,
-				startedAt: null,
-				durationMs: null,
-				completedAt: null,
-				createdAt: "2026-01-01T00:00:00.000Z",
-				updatedAt: "2026-01-01T00:00:00.000Z",
-			},
-		],
+		turns: [turn()],
 		streaming: {
 			sessionId: "s1",
 			turnId: "t1",
@@ -126,28 +145,16 @@ test("buildTurnTimelineItems renders settled steps and the live message in one p
 				},
 			],
 			intermediateMessages: [
-				{
-					id: "m1",
-					sessionId: "s1",
-					role: "assistant",
-					content: [
+				message(
+					[
 						{
 							type: "text",
 							text: "previous answer",
 							_meta: { streamIndex: 1 },
 						},
 					],
-					text: "previous answer",
-					provider: null,
-					model: null,
-					stopReason: null,
-					errorMessage: null,
-					usage: null,
-					durationMs: null,
-					toolCallsObjectKey: null,
-					meta: null,
-					createdAt: "2026-01-01T00:00:00.000Z",
-				},
+					"previous answer",
+				),
 			],
 			status: "streaming",
 		},
@@ -168,33 +175,11 @@ test("buildTurnTimelineItems keeps the live message as the only answer while a p
 	const items = buildTurnTimelineItems({
 		sessionId: "s1",
 		turns: [
-			{
-				id: "t1",
-				sessionId: "s1",
-				userUuid: null,
-				sequence: 1,
-				status: "running",
-				intent: "steer",
-				userContent: [{ type: "text", text: "hi" }],
-				userText: "hi",
+			turn({
 				assistantContent: [{ type: "text", text: "partial final patch" }],
 				assistantText: "partial final patch",
-				provider: null,
-				model: null,
-				stopReason: null,
-				errorMessage: null,
-				finalUsage: null,
-				totalUsage: null,
-				summary: null,
-				intermediateIndex: null,
-				intermediateSummary: null,
-				meta: null,
-				startedAt: null,
-				durationMs: null,
-				completedAt: null,
-				createdAt: "2026-01-01T00:00:00.000Z",
 				updatedAt: "2026-01-01T00:00:01.000Z",
-			},
+			}),
 		],
 		streaming: {
 			sessionId: "s1",
@@ -216,191 +201,26 @@ test("buildTurnTimelineItems keeps the live message as the only answer while a p
 	assert.deepEqual(liveBlockTypes(items), ["thinking", "text"]);
 });
 
-test("buildTurnTimelineItems keeps streaming intermediate messages after final turn patch", () => {
-	const items = buildTurnTimelineItems({
-		sessionId: "s1",
-		turns: [
-			{
-				id: "t1",
-				sessionId: "s1",
-				userUuid: null,
-				sequence: 1,
-				status: "completed",
-				intent: "steer",
-				userContent: [{ type: "text", text: "hi" }],
-				userText: "hi",
-				assistantContent: [{ type: "text", text: "final" }],
-				assistantText: "final",
-				provider: null,
-				model: null,
-				stopReason: "end_turn",
-				errorMessage: null,
-				finalUsage: null,
-				totalUsage: null,
-				summary: null,
-				intermediateIndex: null,
-				intermediateSummary: null,
-				meta: null,
-				startedAt: null,
-				durationMs: null,
-				completedAt: "2026-01-01T00:00:01.000Z",
-				createdAt: "2026-01-01T00:00:00.000Z",
-				updatedAt: "2026-01-01T00:00:01.000Z",
-			},
-		],
-		streaming: {
-			sessionId: "s1",
-			turnId: "t1",
-			contentBlocks: [{ type: "text", text: "final" }],
-			intermediateMessages: [
-				{
-					id: "m1",
-					sessionId: "s1",
-					role: "assistant",
-					content: [{ type: "text", text: "previous answer" }],
-					text: "previous answer",
-					provider: null,
-					model: null,
-					stopReason: null,
-					errorMessage: null,
-					usage: null,
-					durationMs: null,
-					toolCallsObjectKey: null,
-					meta: null,
-					createdAt: "2026-01-01T00:00:00.000Z",
-				},
-			],
-			status: "streaming",
-		},
-	});
-
-	const process = items.find(
-		(item) => item.kind === "process" && item.streaming,
-	);
-	assert.equal(process?.kind, "process");
-	assert.equal(
-		process?.kind === "process" ? process.summary?.messageCount : 0,
-		1,
-	);
-	assert.equal(
-		process?.kind === "process" ? process.intermediateMessages?.[0]?.text : "",
-		"previous answer",
-	);
-});
-
-test("buildTurnTimelineItems keeps active running process streaming when live details are empty", () => {
-	const items = buildTurnTimelineItems({
-		sessionId: "s1",
-		turns: [
-			{
-				id: "t1",
-				sessionId: "s1",
-				userUuid: null,
-				sequence: 1,
-				status: "running",
-				intent: "steer",
-				userContent: [{ type: "text", text: "hi" }],
-				userText: "hi",
-				assistantContent: null,
-				assistantText: null,
-				provider: null,
-				model: null,
-				stopReason: null,
-				errorMessage: null,
-				finalUsage: null,
-				totalUsage: null,
-				summary: null,
-				intermediateIndex: null,
-				intermediateSummary: {
-					messageCount: 2,
-					toolCallCount: 1,
-				},
-				meta: null,
-				startedAt: null,
-				durationMs: null,
-				completedAt: null,
-				createdAt: "2026-01-01T00:00:00.000Z",
-				updatedAt: "2026-01-01T00:00:00.000Z",
-			},
-		],
-		streaming: {
-			sessionId: "s1",
-			turnId: "t1",
-			contentBlocks: [{ type: "text", text: "current" }],
-			intermediateMessages: [],
-			status: "streaming",
-		},
-	});
-
-	const process = items.find((item) => item.kind === "process");
-	assert.equal(process?.kind, "process");
-	assert.equal(process?.kind === "process" ? process.streaming : false, true);
-	assert.equal(
-		process?.kind === "process" ? process.summary?.messageCount : 0,
-		2,
-	);
-	assert.equal(
-		process?.kind === "process" ? process.intermediateMessages : null,
-		undefined,
-	);
-});
-
 test("buildTurnTimelineItems keeps completed handoff process details while persisted index catches up", () => {
 	const items = buildTurnTimelineItems({
 		sessionId: "s1",
 		turns: [
-			{
-				id: "t1",
-				sessionId: "s1",
-				userUuid: null,
-				sequence: 1,
+			turn({
 				status: "completed",
-				intent: "steer",
-				userContent: [{ type: "text", text: "hi" }],
-				userText: "hi",
 				assistantContent: [{ type: "text", text: "final" }],
 				assistantText: "final",
-				provider: null,
-				model: null,
 				stopReason: "end_turn",
-				errorMessage: null,
-				finalUsage: null,
-				totalUsage: null,
-				summary: null,
-				intermediateIndex: null,
-				intermediateSummary: {
-					messageCount: 1,
-					toolCallCount: 0,
-				},
-				meta: null,
-				startedAt: null,
-				durationMs: null,
+				intermediateSummary: { messageCount: 1, toolCallCount: 0 },
 				completedAt: "2026-01-01T00:00:01.000Z",
-				createdAt: "2026-01-01T00:00:00.000Z",
 				updatedAt: "2026-01-01T00:00:01.000Z",
-			},
+			}),
 		],
 		streaming: {
 			sessionId: "s1",
 			turnId: "t1",
 			contentBlocks: [],
 			intermediateMessages: [
-				{
-					id: "m1",
-					sessionId: "s1",
-					role: "assistant",
-					content: [{ type: "text", text: "previous answer" }],
-					text: "previous answer",
-					provider: null,
-					model: null,
-					stopReason: null,
-					errorMessage: null,
-					usage: null,
-					durationMs: null,
-					toolCallsObjectKey: null,
-					meta: null,
-					createdAt: "2026-01-01T00:00:00.000Z",
-				},
+				message([{ type: "text", text: "previous answer" }], "previous answer"),
 			],
 			status: "completed",
 		},
@@ -421,64 +241,12 @@ test("buildTurnTimelineItems keeps completed handoff process details while persi
 test("buildTurnTimelineItems places waiting status in turn footer at the end", () => {
 	const items = buildTurnTimelineItems({
 		sessionId: "s1",
-		turns: [
-			{
-				id: "t1",
-				sessionId: "s1",
-				userUuid: null,
-				sequence: 1,
-				status: "running",
-				intent: "steer",
-				userContent: [{ type: "text", text: "hi" }],
-				userText: "hi",
-				assistantContent: null,
-				assistantText: null,
-				provider: null,
-				model: null,
-				stopReason: null,
-				errorMessage: null,
-				finalUsage: null,
-				totalUsage: null,
-				summary: null,
-				intermediateIndex: null,
-				intermediateSummary: null,
-				meta: null,
-				startedAt: null,
-				durationMs: null,
-				completedAt: null,
-				createdAt: "2026-01-01T00:00:00.000Z",
-				updatedAt: "2026-01-01T00:00:00.000Z",
-			},
-		],
+		turns: [turn()],
 		streaming: {
 			sessionId: "s1",
 			turnId: "t1",
 			contentBlocks: [],
-			intermediateMessages: [
-				{
-					id: "m1",
-					sessionId: "s1",
-					role: "assistant",
-					content: [
-						{
-							type: "tool_use",
-							id: "tool-1",
-							name: "bash",
-							input: { command: "pwd" },
-						},
-					],
-					text: "",
-					provider: null,
-					model: null,
-					stopReason: null,
-					errorMessage: null,
-					usage: null,
-					durationMs: null,
-					toolCallsObjectKey: null,
-					meta: null,
-					createdAt: "2026-01-01T00:00:00.000Z",
-				},
-			],
+			intermediateMessages: [message([toolUse()])],
 			status: "streaming",
 			runtimePhase: "llm_call_started",
 			runtimeProvider: "openai",
@@ -498,7 +266,6 @@ test("buildTurnTimelineItems places waiting status in turn footer at the end", (
 	const processIndex = items.findIndex((item) => item.kind === "process");
 	const footerIndex = items.findIndex((item) => item.kind === "turn_footer");
 	assert.ok(processIndex >= 0);
-	assert.ok(footerIndex >= 0);
 	assert.ok(footerIndex > processIndex);
 	assert.equal(footerIndex, items.length - 1);
 	assert.equal(
@@ -515,382 +282,94 @@ test("buildTurnTimelineItems places waiting status in turn footer at the end", (
 	);
 });
 
-test("buildTurnTimelineItems labels direct generation startup separately", () => {
-	const items = buildTurnTimelineItems({
-		sessionId: "s1",
-		turns: [
-			{
-				id: "t1",
-				sessionId: "s1",
-				userUuid: null,
-				sequence: 1,
-				status: "running",
-				intent: "steer",
-				userContent: [{ type: "text", text: "hi" }],
-				userText: "hi",
-				assistantContent: null,
-				assistantText: null,
-				provider: null,
-				model: null,
-				stopReason: null,
-				errorMessage: null,
-				finalUsage: null,
-				totalUsage: null,
-				summary: null,
-				intermediateIndex: null,
-				intermediateSummary: null,
-				meta: null,
-				startedAt: null,
-				durationMs: null,
-				completedAt: null,
-				createdAt: "2026-01-01T00:00:00.000Z",
-				updatedAt: "2026-01-01T00:00:00.000Z",
-			},
+test("buildTurnTimelineItems shows the turn footer only while no live content streams", () => {
+	const cases: Array<[Partial<Streaming>, TurnFooterPhase | null]> = [
+		[
+			{ executionKind: "direct_generation", status: "pending" },
+			"starting_generation",
 		],
-		streaming: {
+		[
+			{ contentBlocks: [{ type: "text", text: "hello" }], runtimePhase: null },
+			null,
+		],
+		[
+			{
+				contentBlocks: [{ type: "thinking", thinking: "still thinking" }],
+				runtimePhase: "llm_call_started",
+			},
+			null,
+		],
+		[
+			{ intermediateMessages: [message([toolUse()])], runtimePhase: null },
+			"waiting_model",
+		],
+		[
+			{ contentBlocks: [toolUse()], runtimePhase: "llm_call_started" },
+			"waiting_model",
+		],
+	];
+	for (const [streaming, phase] of cases) {
+		const items = buildTurnTimelineItems({
 			sessionId: "s1",
-			turnId: "t1",
-			executionKind: "direct_generation",
-			contentBlocks: [],
-			status: "pending",
-		},
-	});
-
-	assert.equal(
-		items.some((item) => item.kind === "process"),
-		false,
-	);
-	const footer = items.find((item) => item.kind === "turn_footer");
-	assert.equal(footer?.kind, "turn_footer");
-	assert.equal(
-		footer?.kind === "turn_footer" ? footer.phase : null,
-		"starting_generation",
-	);
-	assert.equal(items.at(-1)?.kind, "turn_footer");
+			turns: [turn()],
+			streaming: {
+				sessionId: "s1",
+				turnId: "t1",
+				contentBlocks: [],
+				status: "streaming",
+				...streaming,
+			},
+		});
+		const footer = items.find((item) => item.kind === "turn_footer");
+		assert.equal(footer?.kind === "turn_footer" ? footer.phase : null, phase);
+		if (phase) assert.equal(items.at(-1)?.kind, "turn_footer");
+	}
 });
 
-test("buildTurnTimelineItems hides turn footer once assistant content is streaming", () => {
-	const items = buildTurnTimelineItems({
-		sessionId: "s1",
-		turns: [
-			{
-				id: "t1",
-				sessionId: "s1",
-				userUuid: null,
-				sequence: 1,
-				status: "running",
-				intent: "steer",
-				userContent: [{ type: "text", text: "hi" }],
-				userText: "hi",
-				assistantContent: null,
-				assistantText: null,
-				provider: null,
-				model: null,
-				stopReason: null,
-				errorMessage: null,
-				finalUsage: null,
-				totalUsage: null,
-				summary: null,
-				intermediateIndex: null,
-				intermediateSummary: null,
-				meta: null,
-				startedAt: null,
-				durationMs: null,
-				completedAt: null,
-				createdAt: "2026-01-01T00:00:00.000Z",
-				updatedAt: "2026-01-01T00:00:00.000Z",
-			},
-		],
-		streaming: {
+test("buildTurnTimelineItems shows the final message duration, or total duration and cost for direct generation", () => {
+	const completed = {
+		status: "completed",
+		assistantContent: [{ type: "text", text: "final" }],
+		assistantText: "final",
+		startedAt: "2026-01-01T00:00:00.000Z",
+		completedAt: "2026-01-01T00:00:08.000Z",
+		durationMs: 8000,
+		updatedAt: "2026-01-01T00:00:08.000Z",
+	} satisfies Partial<SessionTurnRecord>;
+	const assistantMeta = (record: SessionTurnRecord) => {
+		const assistant = buildTurnTimelineItems({
 			sessionId: "s1",
-			turnId: "t1",
-			contentBlocks: [{ type: "text", text: "hello" }],
-			status: "streaming",
-			runtimePhase: null,
-		},
-	});
+			turns: [record],
+		}).find(
+			(item) => item.kind === "message" && item.message.role === "assistant",
+		);
+		return assistant?.kind === "message" ? assistant.message.meta : null;
+	};
 
 	assert.equal(
-		items.some((item) => item.kind === "turn_footer"),
-		false,
-	);
-	assert.deepEqual(liveBlockTypes(items), ["text"]);
-});
-
-test("buildTurnTimelineItems hides waiting footer when live content already exists", () => {
-	const items = buildTurnTimelineItems({
-		sessionId: "s1",
-		turns: [
-			{
-				id: "t1",
-				sessionId: "s1",
-				userUuid: null,
-				sequence: 1,
-				status: "running",
-				intent: "steer",
-				userContent: [{ type: "text", text: "hi" }],
-				userText: "hi",
-				assistantContent: null,
-				assistantText: null,
-				provider: null,
-				model: null,
-				stopReason: null,
-				errorMessage: null,
-				finalUsage: null,
-				totalUsage: null,
-				summary: null,
-				intermediateIndex: null,
-				intermediateSummary: null,
-				meta: null,
-				startedAt: null,
-				durationMs: null,
-				completedAt: null,
-				createdAt: "2026-01-01T00:00:00.000Z",
-				updatedAt: "2026-01-01T00:00:00.000Z",
-			},
-		],
-		streaming: {
-			sessionId: "s1",
-			turnId: "t1",
-			contentBlocks: [{ type: "thinking", thinking: "still thinking" }],
-			status: "streaming",
-			runtimePhase: "llm_call_started",
-			runtimeModel: "gpt-5",
-		},
-	});
-
-	assert.equal(
-		items.some((item) => item.kind === "turn_footer"),
-		false,
-	);
-});
-
-test("buildTurnTimelineItems shows waiting footer between intermediate rounds", () => {
-	const items = buildTurnTimelineItems({
-		sessionId: "s1",
-		turns: [
-			{
-				id: "t1",
-				sessionId: "s1",
-				userUuid: null,
-				sequence: 1,
-				status: "running",
-				intent: "steer",
-				userContent: [{ type: "text", text: "hi" }],
-				userText: "hi",
-				assistantContent: null,
-				assistantText: null,
-				provider: null,
-				model: null,
-				stopReason: null,
-				errorMessage: null,
-				finalUsage: null,
-				totalUsage: null,
-				summary: null,
-				intermediateIndex: null,
-				intermediateSummary: null,
-				meta: null,
-				startedAt: null,
-				durationMs: null,
-				completedAt: null,
-				createdAt: "2026-01-01T00:00:00.000Z",
-				updatedAt: "2026-01-01T00:00:00.000Z",
-			},
-		],
-		streaming: {
-			sessionId: "s1",
-			turnId: "t1",
-			contentBlocks: [],
-			intermediateMessages: [
-				{
-					id: "m1",
-					sessionId: "s1",
-					role: "assistant",
-					content: [
-						{
-							type: "tool_use",
-							id: "tool-1",
-							name: "bash",
-							input: { command: "pwd" },
-						},
-					],
-					text: "",
-					provider: null,
-					model: null,
-					stopReason: null,
-					errorMessage: null,
-					usage: null,
-					durationMs: null,
-					toolCallsObjectKey: null,
-					meta: null,
-					createdAt: "2026-01-01T00:00:00.000Z",
-				},
-			],
-			status: "streaming",
-			runtimePhase: null,
-		},
-	});
-
-	const processIndex = items.findIndex((item) => item.kind === "process");
-	const footerIndex = items.findIndex((item) => item.kind === "turn_footer");
-	assert.ok(processIndex >= 0);
-	assert.ok(footerIndex > processIndex);
-	assert.equal(
-		items[footerIndex]?.kind === "turn_footer"
-			? items[footerIndex].phase
-			: null,
-		"waiting_model",
-	);
-});
-
-test("buildTurnTimelineItems keeps waiting footer when only residual tool blocks remain", () => {
-	const items = buildTurnTimelineItems({
-		sessionId: "s1",
-		turns: [
-			{
-				id: "t1",
-				sessionId: "s1",
-				userUuid: null,
-				sequence: 1,
-				status: "running",
-				intent: "steer",
-				userContent: [{ type: "text", text: "hi" }],
-				userText: "hi",
-				assistantContent: null,
-				assistantText: null,
-				provider: null,
-				model: null,
-				stopReason: null,
-				errorMessage: null,
-				finalUsage: null,
-				totalUsage: null,
-				summary: null,
-				intermediateIndex: null,
-				intermediateSummary: null,
-				meta: null,
-				startedAt: null,
-				durationMs: null,
-				completedAt: null,
-				createdAt: "2026-01-01T00:00:00.000Z",
-				updatedAt: "2026-01-01T00:00:00.000Z",
-			},
-		],
-		streaming: {
-			sessionId: "s1",
-			turnId: "t1",
-			contentBlocks: [
-				{
-					type: "tool_use",
-					id: "tool-1",
-					name: "bash",
-					input: { command: "pwd" },
-				},
-			],
-			status: "streaming",
-			runtimePhase: "llm_call_started",
-			runtimeModel: "gpt-5",
-		},
-	});
-
-	const footer = items.find((item) => item.kind === "turn_footer");
-	assert.equal(footer?.kind, "turn_footer");
-	assert.equal(
-		footer?.kind === "turn_footer" ? footer.phase : null,
-		"waiting_model",
-	);
-});
-
-test("buildTurnTimelineItems exposes persisted assistant duration metadata", () => {
-	const items = buildTurnTimelineItems({
-		sessionId: "s1",
-		turns: [
-			{
-				id: "t1",
-				sessionId: "s1",
-				userUuid: null,
-				sequence: 1,
-				status: "completed",
-				intent: "steer",
-				userContent: [{ type: "text", text: "hi" }],
-				userText: "hi",
-				assistantContent: [{ type: "text", text: "final" }],
-				assistantText: "final",
-				provider: null,
-				model: null,
+		assistantMeta(
+			turn({
+				...completed,
 				stopReason: "end_turn",
-				errorMessage: null,
-				finalUsage: null,
-				totalUsage: null,
-				summary: null,
-				intermediateIndex: null,
-				intermediateSummary: null,
 				meta: { finalMessageDurationMs: 1523 },
-				startedAt: "2026-01-01T00:00:00.000Z",
-				completedAt: "2026-01-01T00:00:03.000Z",
-				durationMs: 3000,
-				createdAt: "2026-01-01T00:00:00.000Z",
-				updatedAt: "2026-01-01T00:00:03.000Z",
-			},
-		],
-	});
-
-	const assistant = items.find(
-		(item) => item.kind === "message" && item.message.role === "assistant",
-	);
-	assert.equal(assistant?.kind, "message");
-	assert.equal(
-		assistant?.kind === "message" ? assistant.message.meta?.durationMs : null,
+			}),
+		)?.durationMs,
 		1523,
 	);
-});
-
-test("buildTurnTimelineItems uses total duration and cost for direct generation", () => {
-	const items = buildTurnTimelineItems({
-		sessionId: "s1",
-		turns: [
-			{
-				id: "t-create",
-				sessionId: "s1",
-				userUuid: null,
-				sequence: 1,
-				executionKind: "direct_generation",
-				status: "completed",
-				intent: "followup",
-				userContent: [{ type: "text", text: "create" }],
-				userText: "create",
-				assistantContent: [{ type: "text", text: "created" }],
-				assistantText: "created",
-				provider: "generation",
-				model: "image-model",
-				stopReason: null,
-				errorMessage: null,
-				finalUsage: { cost: { total: 0.012 } },
-				totalUsage: { cost: { total: 0.012 } },
-				summary: null,
-				intermediateIndex: null,
-				intermediateSummary: null,
-				meta: null,
-				startedAt: "2026-01-01T00:00:00.000Z",
-				completedAt: "2026-01-01T00:00:08.000Z",
-				durationMs: 8000,
-				createdAt: "2026-01-01T00:00:00.000Z",
-				updatedAt: "2026-01-01T00:00:08.000Z",
-			},
-		],
-	});
-
-	const assistant = items.find(
-		(item) => item.kind === "message" && item.message.role === "assistant",
+	const generation = assistantMeta(
+		turn({
+			...completed,
+			id: "t-create",
+			executionKind: "direct_generation",
+			intent: "followup",
+			provider: "generation",
+			model: "image-model",
+			finalUsage: { cost: { total: 0.012 } },
+			totalUsage: { cost: { total: 0.012 } },
+		}),
 	);
-	assert.equal(assistant?.kind, "message");
-	assert.equal(
-		assistant?.kind === "message" ? assistant.message.meta?.durationMs : null,
-		8000,
-	);
-	assert.deepEqual(
-		assistant?.kind === "message" ? assistant.message.meta?.usage : null,
-		{ cost: { total: 0.012 } },
-	);
+	assert.equal(generation?.durationMs, 8000);
+	assert.deepEqual(generation?.usage, { cost: { total: 0.012 } });
 });
 
 test("buildTurnTimelineItems never renders a queued follow-up as the streaming turn", () => {
@@ -898,55 +377,21 @@ test("buildTurnTimelineItems never renders a queued follow-up as the streaming t
 		sessionId: "s1",
 		// The live turn record is not loaded yet; only a queued follow-up is.
 		turns: [
-			{
+			turn({
 				id: "turn-queued",
-				sessionId: "s1",
-				userUuid: null,
 				sequence: 2,
 				status: "queued",
 				intent: "followup",
 				userContent: [{ type: "text", text: "queued follow-up" }],
 				userText: "queued follow-up",
-				assistantContent: null,
-				assistantText: null,
-				provider: null,
-				model: null,
-				stopReason: null,
-				errorMessage: null,
-				finalUsage: null,
-				totalUsage: null,
-				summary: null,
-				intermediateIndex: null,
-				intermediateSummary: null,
-				meta: null,
-				startedAt: null,
-				durationMs: null,
-				completedAt: null,
-				createdAt: "2026-01-01T00:00:00.000Z",
-				updatedAt: "2026-01-01T00:00:00.000Z",
-			},
+			}),
 		],
 		streaming: {
 			sessionId: "s1",
 			turnId: "turn-running",
 			contentBlocks: [],
 			intermediateMessages: [
-				{
-					id: "m1",
-					sessionId: "s1",
-					role: "assistant",
-					content: [{ type: "text", text: "working" }],
-					text: "working",
-					provider: null,
-					model: null,
-					stopReason: null,
-					errorMessage: null,
-					usage: null,
-					durationMs: null,
-					toolCallsObjectKey: null,
-					meta: null,
-					createdAt: "2026-01-01T00:00:00.000Z",
-				},
+				message([{ type: "text", text: "working" }], "working"),
 			],
 			status: "streaming",
 		},
@@ -1016,7 +461,6 @@ test("restoring a running Turn never invents a starting footer or thinking block
 		true,
 	);
 });
-
 test("buildProcessEntries settles the live message in place and folds silent steps", () => {
 	const step = (id: string, ordinal: number | null, text = id) => ({
 		id,

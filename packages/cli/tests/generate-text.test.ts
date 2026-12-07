@@ -97,97 +97,34 @@ test("generate keeps the request body unchanged without --text", async () => {
   assert.equal(run.requests[0]?.body, baselineBody);
 });
 
-test("generate sends several --text blocks in the given order without a positional prompt", async () => {
-  const run = await runGenerate([
-    "--model",
-    "song2",
-    "--text",
-    "prompt=upbeat synthwave",
-    "--text",
-    "lyrics=[Verse] Neon lights",
-    "--text",
-    "abc=X:1",
-    "--async",
-  ]);
-
-  assert.deepEqual(generationBody(run).content, [
-    { type: "text", text: "upbeat synthwave", meta: { role: "prompt" } },
-    { type: "text", text: "[Verse] Neon lights", meta: { role: "lyrics" } },
-    { type: "text", text: "X:1", meta: { role: "abc" } },
-  ]);
+test("generate turns the prompt and --text values into ordered text blocks before media", async () => {
+  const cases: Array<[string, string[], GenerationBody["content"]]> = [
+    ["several --text blocks in order", ["--text", "prompt=upbeat synthwave", "--text", "lyrics=[Verse] Neon lights", "--text", "abc=X:1"], [
+      { type: "text", text: "upbeat synthwave", meta: { role: "prompt" } },
+      { type: "text", text: "[Verse] Neon lights", meta: { role: "lyrics" } },
+      { type: "text", text: "X:1", meta: { role: "abc" } },
+    ]],
+    ["equals signs and newlines stay in the value", ["--text", "lyrics=[Verse]\nLine one = still text\nLine two"], [
+      { type: "text", text: "[Verse]\nLine one = still text\nLine two", meta: { role: "lyrics" } },
+    ]],
+    ["roles are trimmed", ["--text", "  lyrics  =[Verse] Neon lights"], [
+      { type: "text", text: "[Verse] Neon lights", meta: { role: "lyrics" } },
+    ]],
+    ["the positional prompt comes first without a role, media last", ["A calm lake", "--text", "prompt=cinematic", "--image", "https://cdn.example.test/input.png", "--audio", "https://cdn.example.test/input.mp3"], [
+      { type: "text", text: "A calm lake" },
+      { type: "text", text: "cinematic", meta: { role: "prompt" } },
+      { type: "image", source: { type: "url", url: "https://cdn.example.test/input.png" } },
+      { type: "audio", source: { type: "url", url: "https://cdn.example.test/input.mp3" } },
+    ]],
+  ];
+  for (const [label, argv, content] of cases) {
+    const body = generationBody(await runGenerate([...argv, "--model", "song2", "--param", "seed=7", "--async"]));
+    assert.deepEqual(body.content, content, label);
+    assert.deepEqual(body.parameters, { seed: 7 }, label);
+  }
 });
 
-test("generate keeps equals signs and newlines inside --text values", async () => {
-  const run = await runGenerate([
-    "--model",
-    "song2",
-    "--text",
-    "lyrics=[Verse]\nLine one = still text\nLine two",
-    "--async",
-  ]);
-
-  assert.deepEqual(generationBody(run).content, [
-    { type: "text", text: "[Verse]\nLine one = still text\nLine two", meta: { role: "lyrics" } },
-  ]);
-});
-
-test("generate sends the positional prompt first without a role", async () => {
-  const run = await runGenerate([
-    "A calm lake",
-    "--model",
-    "song2",
-    "--text",
-    "prompt=upbeat synthwave",
-    "--async",
-  ]);
-
-  assert.deepEqual(generationBody(run).content, [
-    { type: "text", text: "A calm lake" },
-    { type: "text", text: "upbeat synthwave", meta: { role: "prompt" } },
-  ]);
-});
-
-test("generate trims surrounding spaces from --text roles", async () => {
-  const run = await runGenerate([
-    "--model",
-    "song2",
-    "--text",
-    "  lyrics  =[Verse] Neon lights",
-    "--async",
-  ]);
-
-  assert.deepEqual(generationBody(run).content, [
-    { type: "text", text: "[Verse] Neon lights", meta: { role: "lyrics" } },
-  ]);
-});
-
-test("generate orders text blocks before media and keeps parameters", async () => {
-  const run = await runGenerate([
-    "A calm lake",
-    "--model",
-    "test-model",
-    "--text",
-    "prompt=cinematic",
-    "--image",
-    "https://cdn.example.test/input.png",
-    "--audio",
-    "https://cdn.example.test/input.mp3",
-    "--param",
-    "seed=7",
-    "--async",
-  ]);
-
-  const body = generationBody(run);
-  assert.deepEqual(body.content, [
-    { type: "text", text: "A calm lake" },
-    { type: "text", text: "cinematic", meta: { role: "prompt" } },
-    { type: "image", source: { type: "url", url: "https://cdn.example.test/input.png" } },
-    { type: "audio", source: { type: "url", url: "https://cdn.example.test/input.mp3" } },
-  ]);
-  assert.deepEqual(body.parameters, { seed: 7 });
-});
-
-test("generate rejects invalid --text values before sending", async () => {
+test("generate rejects a missing prompt or invalid --text values before sending", async () => {
   const cases = [
     ["missing equals sign", "lyrics"],
     ["empty role", "=abc"],
@@ -202,11 +139,7 @@ test("generate rejects invalid --text values before sending", async () => {
     assert.match(stderr, /Invalid --text/, `${label}: missing error`);
     assert.match(stderr, /--text <role>=<text>/, `${label}: error does not say what to pass`);
   }
-});
-
-test("generate requires a prompt or --text before sending", async () => {
   const run = await runGenerate(["--model", "song2", "--async"]);
-
   assert.equal(run.requests.length, 0);
   assert.match(run.stderr.join(""), /prompt/);
 });

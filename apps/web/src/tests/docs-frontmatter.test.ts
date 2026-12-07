@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { parseDocsFrontmatter } from "#lib/docs/parse.ts";
 
-test("docs frontmatter keeps the visible description apart from seoDescription", () => {
+test("docs frontmatter keeps the visible description apart from an optional seoDescription", () => {
 	const { frontmatter } = parseDocsFrontmatter(
 		[
 			"---",
@@ -18,12 +18,10 @@ test("docs frontmatter keeps the visible description apart from seoDescription",
 		frontmatter.seoDescription,
 		"How to create and configure a Space, with naming and access.",
 	);
-});
 
-test("docs frontmatter without seoDescription leaves it empty", () => {
-	const { frontmatter } = parseDocsFrontmatter(
+	const plain = parseDocsFrontmatter(
 		"---\ntitle: Chats\ndescription: Use Chats.\n---\nBody",
-	);
-	assert.equal(frontmatter.description, "Use Chats.");
-	assert.equal(frontmatter.seoDescription, "");
+	).frontmatter;
+	assert.equal(plain.description, "Use Chats.");
+	assert.equal(plain.seoDescription, "");
 });

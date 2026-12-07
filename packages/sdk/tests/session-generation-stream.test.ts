@@ -111,89 +111,6 @@ const createSnapshot = () => ({
 	},
 });
 
-test("generation subscriptions compact duplicate keyless snapshot intermediates", async () => {
-	const websocket = new WebsocketClient({
-		url: "ws://localhost",
-		getAccessToken: () => "token",
-	});
-	websocket.state = "open";
-	const generation = new SessionGenerationStreamClient(
-		websocket,
-		"space-1",
-		"session-1",
-	);
-	const snapshot = createSnapshot().snapshot;
-	snapshot.intermediateMessages = [
-		{
-			messageId: null,
-			messageOrdinal: null,
-			content: [{ type: "text", text: "same" }],
-		},
-		{
-			messageId: null,
-			messageOrdinal: null,
-			content: [{ type: "text", text: "same" }],
-		},
-	];
-
-	let intermediateCount = 0;
-	const stop = generation.subscribe(
-		{
-			state: (event) => {
-				intermediateCount = event.intermediateMessages.length;
-			},
-		},
-		{ initialSnapshot: snapshot },
-	);
-	await delay(0);
-	stop();
-
-	assert.equal(intermediateCount, 1);
-});
-
-test("generation subscriptions compact snapshot intermediates by ordinal", async () => {
-	const websocket = new WebsocketClient({
-		url: "ws://localhost",
-		getAccessToken: () => "token",
-	});
-	websocket.state = "open";
-	const generation = new SessionGenerationStreamClient(
-		websocket,
-		"space-1",
-		"session-1",
-	);
-	const snapshot = createSnapshot().snapshot;
-	snapshot.intermediateMessages = [
-		{
-			messageId: "turn:turn-1:assistant:0",
-			messageOrdinal: 0,
-			content: [{ type: "text", text: "synthetic" }],
-		},
-		{
-			messageId: "db-message-1",
-			messageOrdinal: 0,
-			content: [{ type: "text", text: "db" }],
-		},
-	];
-
-	let intermediateMessages: Array<{ content: unknown[] }> = [];
-	const stop = generation.subscribe(
-		{
-			state: (event) => {
-				intermediateMessages = event.intermediateMessages;
-			},
-		},
-		{ initialSnapshot: snapshot },
-	);
-	await delay(0);
-	stop();
-
-	assert.equal(intermediateMessages.length, 1);
-	assert.deepEqual(intermediateMessages[0]?.content, [
-		{ type: "text", text: "db" },
-	]);
-});
-
 test("compacted system messages are intermediate generation commits", () => {
 	const message = {
 		id: "compact-message",
@@ -208,7 +125,7 @@ test("compacted system messages are intermediate generation commits", () => {
 	assert.equal(commit.isFinal, false);
 });
 
-test("snapshot compaction messages stay where they ran, not at their retained anchor", async () => {
+test("snapshot intermediates are deduplicated and compactions stay where they ran", async () => {
 	const websocket = new WebsocketClient({
 		url: "ws://localhost",
 		getAccessToken: () => "token",
@@ -219,51 +136,72 @@ test("snapshot compaction messages stay where they ran, not at their retained an
 		"space-1",
 		"session-1",
 	);
-	const snapshot = {
-		...createSnapshot().snapshot,
-		intermediateMessages: [
+	const cases = [
+		{
+			intermediates: [
+				{ messageId: null, messageOrdinal: null, content: [{ type: "text", text: "same" }] },
+				{ messageId: null, messageOrdinal: null, content: [{ type: "text", text: "same" }] },
+			],
+			expected: [[null, "same"]],
+		},
+		{
+			intermediates: [
+				{ messageId: "turn:turn-1:assistant:0", messageOrdinal: 0, content: [{ type: "text", text: "synthetic" }] },
+				{ messageId: "db-message-1", messageOrdinal: 0, content: [{ type: "text", text: "db" }] },
+			],
+			expected: [["db-message-1", "db"]],
+		},
+		{
+			intermediates: [
+				{
+					id: "retained-message",
+					sequence: 10,
+					messageId: "retained-message",
+					messageOrdinal: 1,
+					content: [{ type: "text", text: "retained" }],
+				},
+				{
+					id: "later-message",
+					sequence: 11,
+					messageId: "later-message",
+					messageOrdinal: 2,
+					content: [{ type: "text", text: "later" }],
+				},
+				{
+					id: "compact-message",
+					sequence: 12,
+					role: "system" as const,
+					messageId: "compact-message",
+					messageOrdinal: null,
+					content: [{ type: "system_note" as const, note_type: "compacted" as const, text: "summary" }],
+					meta: {
+						messageKind: "compacted",
+						compaction: { placement: { beforeMessageId: "retained-message" } },
+					},
+				},
+			],
+			expected: [["retained-message", "retained"], ["later-message", "later"], ["compact-message", "summary"]],
+		},
+	];
+
+	for (const { intermediates, expected } of cases) {
+		const snapshot = { ...createSnapshot().snapshot, intermediateMessages: intermediates };
+		let actual: unknown[] = [];
+		const stop = generation.subscribe(
 			{
-				id: "retained-message",
-				sequence: 10,
-				messageId: "retained-message",
-				messageOrdinal: 1,
-				content: [{ type: "text", text: "retained" }],
-			},
-			{
-				id: "later-message",
-				sequence: 11,
-				messageId: "later-message",
-				messageOrdinal: 2,
-				content: [{ type: "text", text: "later" }],
-			},
-			{
-				id: "compact-message",
-				sequence: 12,
-				role: "system" as const,
-				messageId: "compact-message",
-				messageOrdinal: null,
-				content: [{ type: "system_note" as const, note_type: "compacted" as const, text: "summary" }],
-				meta: {
-					messageKind: "compacted",
-					compaction: { placement: { beforeMessageId: "retained-message" } },
+				state: (event) => {
+					actual = event.intermediateMessages.map((message) => [
+						message.messageId,
+						(message.content[0] as { text?: string } | undefined)?.text,
+					]);
 				},
 			},
-		],
-	};
-
-	let messageIds: Array<string | null> = [];
-	const stop = generation.subscribe(
-		{
-			state: (event) => {
-				messageIds = event.intermediateMessages.map((message) => message.messageId);
-			},
-		},
-		{ initialSnapshot: snapshot },
-	);
-	await delay(0);
-	stop();
-
-	assert.deepEqual(messageIds, ["retained-message", "later-message", "compact-message"]);
+			{ initialSnapshot: snapshot as ReturnType<typeof createSnapshot>["snapshot"] },
+		);
+		await delay(0);
+		stop();
+		assert.deepEqual(actual, expected);
+	}
 });
 
 test("generation subscriptions can seed from a snapshot and replay buffered patches", async () => {

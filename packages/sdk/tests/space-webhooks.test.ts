@@ -18,12 +18,7 @@ function createApi(handler?: (sent: Sent) => unknown) {
   return { api: new SpaceWebhooksApi(transport, "space-1"), sent };
 }
 
-test("SpaceWebhooksApi.path builds the public trigger path", () => {
-  const { api } = createApi();
-  assert.equal(api.path("mail"), "/api/spaces/space-1/webhooks/mail");
-});
-
-test("SpaceWebhooksApi.trigger posts JSON and forwards the secret header", async () => {
+test("SpaceWebhooksApi triggers with an optional secret header and lists webhooks", async () => {
   const { api, sent } = createApi(() => ({ taskRunId: "task-1", hook: ".cohub/hooks/mail.yml", eventId: "event-1" }));
   const result = await api.trigger("mail", { from: "a@b.c" }, { secret: "wh_1" });
 
@@ -35,20 +30,13 @@ test("SpaceWebhooksApi.trigger posts JSON and forwards the secret header", async
   assert.equal(headers[SPACE_HOOK_WEBHOOK_SECRET_HEADER], "wh_1");
   assert.equal((sent[0]?.init as { skipUnauthorizedHandler?: boolean })?.skipUnauthorizedHandler, true);
   assert.equal(result.taskRunId, "task-1");
-});
+  assert.equal(api.path("mail"), "/api/spaces/space-1/webhooks/mail");
 
-test("SpaceWebhooksApi.trigger omits the secret header when absent", async () => {
-  const { api, sent } = createApi();
   await api.trigger("mail");
+  const bare = sent[1]?.init?.headers as Record<string, string>;
+  assert.equal(SPACE_HOOK_WEBHOOK_SECRET_HEADER in bare, false);
+  assert.equal(sent[1]?.init?.body, "null");
 
-  const headers = sent[0]?.init?.headers as Record<string, string>;
-  assert.equal(SPACE_HOOK_WEBHOOK_SECRET_HEADER in headers, false);
-  assert.equal(sent[0]?.init?.body, "null");
-});
-
-test("SpaceWebhooksApi.list targets the space webhook collection", async () => {
-  const { api, sent } = createApi(() => ({ items: [] }));
   await api.list();
-
-  assert.equal(sent[0]?.path, "/api/spaces/space-1/webhooks");
+  assert.equal(sent[2]?.path, "/api/spaces/space-1/webhooks");
 });

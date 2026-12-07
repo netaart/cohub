@@ -38,4 +38,6 @@ test("sandboxd archives must ship the binary with its notices", () => {
   for (const entries of [[], ["cohub-sandboxd"], ["LICENSE"], ["cohub-sandboxd", "LICENSE"], ["cohub-sandboxd", "LICENSE", "../NOTICE"], ["cohub-sandboxd", "LICENSE", "/NOTICE"], ["cohub-sandboxd", "LICENSE", "NOTICE", "extra"], ["cohub-sandboxd", "LICENSE", "LICENSE"]]) {
     assert.equal(validSandboxdArchiveEntries(entries, "linux"), false);
   }
+  assert(validSandboxdArchiveEntries(["cohub-sandboxd.exe", "LICENSE", "NOTICE"], "windows"));
+  assert.equal(validSandboxdArchiveEntries(["cohub-sandboxd", "LICENSE", "NOTICE"], "windows"), false);
 });

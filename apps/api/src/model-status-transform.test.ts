@@ -146,7 +146,7 @@ test("falls back to probe data when online has no usable 5m samples", () => {
 	assert.equal(entry?.checkedAt, null);
 });
 
-test("uses the shortest non-empty online window for the recent rate", () => {
+test("uses the shortest non-empty online window for the recent rate, or none when all are empty", () => {
 	const raw: RawStatus = {
 		overall_status: "operational",
 		online: {
@@ -175,22 +175,6 @@ test("uses the shortest non-empty online window for the recent rate", () => {
 					],
 					heartbeats: [],
 				},
-			],
-		},
-	};
-
-	const entry = buildModelStatusResponse(raw).models["sparse-model"];
-	assert.equal(entry?.successRate5m, null);
-	assert.equal(entry?.successRateRecent, 90);
-	assert.equal(entry?.successRateRecentWindowMinutes, 30);
-});
-
-test("leaves the recent rate empty when every recent window is empty", () => {
-	const raw: RawStatus = {
-		overall_status: "unknown",
-		online: {
-			window: { start: WINDOW_START, minutes: 24 * 60 },
-			models: [
 				{
 					model: "idle-model",
 					status: "unknown",
@@ -207,8 +191,13 @@ test("leaves the recent rate empty when every recent window is empty", () => {
 		},
 	};
 
-	const entry = buildModelStatusResponse(raw).models["idle-model"];
+	const { models } = buildModelStatusResponse(raw);
+	const entry = models["sparse-model"];
 	assert.equal(entry?.successRate5m, null);
-	assert.equal(entry?.successRateRecent, null);
-	assert.equal(entry?.successRateRecentWindowMinutes, null);
+	assert.equal(entry?.successRateRecent, 90);
+	assert.equal(entry?.successRateRecentWindowMinutes, 30);
+	const idle = models["idle-model"];
+	assert.equal(idle?.successRate5m, null);
+	assert.equal(idle?.successRateRecent, null);
+	assert.equal(idle?.successRateRecentWindowMinutes, null);
 });

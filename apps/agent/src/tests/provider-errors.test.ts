@@ -23,13 +23,10 @@ function assistantError(errorMessage: string): AssistantMessage {
   };
 }
 
-test("retries upstream HTTP/2 stream failures", () => {
+test("retries upstream HTTP/2 stream failures and blocked replays unless aborted", () => {
   for (const errorMessage of [http2Error, "upstream_http2_stream_error", "Upstream HTTP/2 stream failed"]) {
     assert.equal(isRetryableProviderError(assistantError(errorMessage)), true, errorMessage);
   }
-});
-
-test("classifies blocked upstream replays as retryable", () => {
   for (const errorMessage of ["upstream_replay_blocked", replayBlockedError, `Error Code ${replayBlockedError}`]) {
     const message = assistantError(errorMessage);
     message.content = [{ type: "text", text: "Checking the current file." }];

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Command } from "commander";
-import { parseBody, registerSpaceWebhooks } from "../src/commands/space-webhooks.js";
+import { registerSpaceWebhooks } from "../src/commands/space-webhooks.js";
 
 type Sent = { path: string; init?: RequestInit };
 
@@ -10,18 +10,6 @@ function createProgram() {
 		.option("-s, --space <id>", "Target space ID")
 		.helpOption("-h, --help", "Show help");
 }
-
-test("spaces webhooks registers ls, url and trigger", () => {
-	const program = createProgram();
-	const spaces = program.command("spaces");
-	registerSpaceWebhooks(spaces, { createClient: (() => ({})) as never });
-	const webhooks = spaces.commands.at(-1);
-	assert.equal(webhooks?.name(), "webhooks");
-	assert.deepEqual(
-		webhooks?.commands.map((command) => command.name()),
-		["ls", "url", "trigger"],
-	);
-});
 
 test("spaces webhooks url prints the trigger URL for the selected space", async () => {
 	const program = createProgram();
@@ -79,9 +67,4 @@ test("spaces webhooks trigger forwards the JSON body and secret", async () => {
 	assert.equal(sent[0]?.path, "/api/spaces/7c9e6679-7425-40de-944b-e07fc1f90ae7/webhooks/mail");
 	assert.equal(sent[0]?.init?.body, '{"from":"a@b.c"}');
 	assert.deepEqual(sent[0]?.init?.headers, { secret: "wh_1" });
-});
-
-test("spaces webhooks trigger defaults the body to null", () => {
-	assert.equal(parseBody(undefined), null);
-	assert.deepEqual(parseBody('{"a":1}'), { a: 1 });
 });

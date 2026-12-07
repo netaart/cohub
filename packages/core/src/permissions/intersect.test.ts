@@ -14,6 +14,7 @@ describe("intersectPermissionScopes", () => {
       "session.prompt.fullaccess",
       "file.view",
     ]);
+    assert.deepEqual(intersectPermissionScopes(perms(["member.manage", "space.edit"]), perms(["space.view"])), []);
   });
 
   it("honours implications: full access keeps read-only alive", () => {
@@ -25,10 +26,6 @@ describe("intersectPermissionScopes", () => {
       intersectPermissionScopes(perms(["file.view.filtered"]), perms(["file.view"])),
       ["file.view.filtered"],
     );
-  });
-
-  it("returns nothing when the viewer lost every granted scope", () => {
-    assert.deepEqual(intersectPermissionScopes(perms(["member.manage", "space.edit"]), perms(["space.view"])), []);
   });
 
   it("deduplicates and preserves order", () => {

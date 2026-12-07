@@ -11,7 +11,7 @@ const image: ContentBlock = {
   source: { type: "url", url: "https://example.com/image.png" },
 };
 
-test("keeps text and images for a multimodal title model", () => {
+test("keeps images for a multimodal title model and leaves them out of text-only input", () => {
   const result = buildSessionTitleContent([
     { type: "text", text: "Identify this interface" },
     image,
@@ -21,12 +21,10 @@ test("keeps text and images for a multimodal title model", () => {
   assert.equal(result.parts.length, 2);
   assert.equal(result.parts[0]?.type, "text");
   assert.equal(result.parts[1]?.type, "image");
-});
 
-test("leaves images out of text-only title input for image-to-text fallback", () => {
-  const result = buildSessionTitleContent([image], false);
-  assert.equal(result.hasImages, true);
-  assert.deepEqual(result.parts, []);
+  const textOnly = buildSessionTitleContent([image], false);
+  assert.equal(textOnly.hasImages, true);
+  assert.deepEqual(textOnly.parts, []);
 });
 
 test("unwraps generation request content before title generation", () => {

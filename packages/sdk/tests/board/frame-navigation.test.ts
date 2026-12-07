@@ -18,7 +18,7 @@ after(() => {
 	globalThis.cancelAnimationFrame = caf;
 });
 
-test("frames read in rows and step by direction", () => {
+test("frames read in rows and step by direction; named plain frames are pages, unnamed ones are seen through", () => {
 	const regions = boardFrameRegions(boardScene(grid));
 	assert.deepEqual(regions.map((region) => region.id), ["a", "b", "c", "d", "e"]);
 	const step = (id: string, to: Parameters<typeof boardRegionStep>[2]) =>
@@ -27,11 +27,9 @@ test("frames read in rows and step by direction", () => {
 	assert.equal(step("d", "right"), "e");
 	assert.equal(step("b", "right"), "c");
 	assert.equal(step("a", "up"), null);
-});
 
-test("named plain frames are pages; unnamed ones are seen through", () => {
 	const hidden = (x: number, label = "") => ({ ...frame(x, 0), props: { decoration: "none", label } });
-	const regions = boardFrameRegions(
+	const nested = boardFrameRegions(
 		boardScene({
 			group: { ...hidden(0), size: { width: 3000, height: 540 } },
 			inside: { ...frame(0, 0), parent: "group" },
@@ -39,7 +37,7 @@ test("named plain frames are pages; unnamed ones are seen through", () => {
 			detail: { ...frame(3200, 100), parent: "station" },
 		}),
 	);
-	assert.deepEqual(regions.map((region) => [region.id, region.label]), [["inside", undefined], ["station", "Station"]]);
+	assert.deepEqual(nested.map((region) => [region.id, region.label]), [["inside", undefined], ["station", "Station"]]);
 });
 
 test("presenting never moves a card, by swipe or long press", () => {

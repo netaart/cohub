@@ -7,7 +7,7 @@ import {
   relayAuthClose,
 } from "./local-sandbox-auth.js";
 
-test("expired or invalid tokens are rejected as 401 without calling the API", () => {
+test("expired or invalid tokens are rejected as 401 and third-party access as 403", () => {
   assert.deepEqual(describeLocalSandboxTokenFailure(new AuthorizationError("Jwt is invalid", 401)), {
     ok: false,
     status: 401,
@@ -18,9 +18,6 @@ test("expired or invalid tokens are rejected as 401 without calling the API", ()
     status: 401,
     message: LOCAL_SANDBOX_INVALID_TOKEN_MESSAGE,
   });
-});
-
-test("third-party access is rejected as 403", () => {
   assert.deepEqual(
     describeLocalSandboxTokenFailure(new AuthorizationError("Current service does not allow third-party access", 403)),
     { ok: false, status: 403, message: "forbidden" },

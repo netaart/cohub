@@ -127,35 +127,13 @@ it("reports browser upload progress without changing the fetch fallback", async 
   }
 });
 
-it("does not create an upload plan for an already-aborted request", async () => {
-  let requestCount = 0;
-  const transport = {
-    request: async () => {
-      requestCount += 1;
-      throw new Error("unexpected request");
-    },
-  } as unknown as HttpTransport;
-  const controller = new AbortController();
-  controller.abort();
-
-  const api = new PublicAssetsApi(transport);
-  await assert.rejects(
-    api.uploadChatAttachment({
-      file: new Blob(["test"], { type: "text/plain" }),
-      mimeType: "text/plain",
-      filename: "file.txt",
-      signal: controller.signal,
-    }),
-    (error: unknown) => error instanceof Error && error.name === "AbortError",
-  );
-  assert.equal(requestCount, 0);
-});
-
-it("forwards abort signals to upload plan requests", async () => {
+it("forwards abort signals to upload plan requests and skips them once aborted", async () => {
   const controller = new AbortController();
   let requestSignal: AbortSignal | null | undefined;
+  let requestCount = 0;
   const transport = {
     request: async (_path: string, init: RequestInit) => {
+      requestCount += 1;
       requestSignal = init.signal;
       return {
         expiresAt: "2026-01-01T00:00:00.000Z",
@@ -178,4 +156,16 @@ it("forwards abort signals to upload plan requests", async () => {
   }, { signal: controller.signal });
 
   assert.equal(requestSignal, controller.signal);
+
+  controller.abort();
+  await assert.rejects(
+    api.uploadChatAttachment({
+      file: new Blob(["test"], { type: "text/plain" }),
+      mimeType: "text/plain",
+      filename: "file.txt",
+      signal: controller.signal,
+    }),
+    (error: unknown) => error instanceof Error && error.name === "AbortError",
+  );
+  assert.equal(requestCount, 1);
 });

@@ -33,22 +33,13 @@ async function cacheFile(value: unknown): Promise<string> {
   return path;
 }
 
-test("explicit space prefers -s over COHUB_SPACE_ID", () => {
+test("explicit space prefers -s over COHUB_SPACE_ID, else is null", () => {
   const previous = process.env.COHUB_SPACE_ID;
   process.env.COHUB_SPACE_ID = "from-env";
   try {
     assert.equal(explicitSpace(programWithSpace("from-flag")), "from-flag");
     assert.equal(explicitSpace(programWithSpace()), "from-env");
-  } finally {
-    if (previous === undefined) delete process.env.COHUB_SPACE_ID;
-    else process.env.COHUB_SPACE_ID = previous;
-  }
-});
-
-test("explicit space is null when neither flag nor env is set", () => {
-  const previous = process.env.COHUB_SPACE_ID;
-  delete process.env.COHUB_SPACE_ID;
-  try {
+    delete process.env.COHUB_SPACE_ID;
     assert.equal(explicitSpace(programWithSpace()), null);
   } finally {
     if (previous === undefined) delete process.env.COHUB_SPACE_ID;
@@ -83,14 +74,10 @@ test("execution token does not fall back to a local Logto session", () => {
   assert.equal(identityKeyFrom({ env: "prod", executionToken: jwt({ sub: "exec-1" }), idToken: session }), "prod:exec-1");
 });
 
-test("home space cache returns a matching unexpired entry", async () => {
-  const path = await cacheFile({ key: "prod:user-alice", spaceId: "space-1", cachedAt: Date.now() });
-  assert.equal(readHomeSpaceCache(path, "prod:user-alice"), "space-1");
-});
-
-test("home space cache isolates identities and drops expired or corrupt entries", async () => {
+test("home space cache returns a matching entry, isolates identities and drops expired or corrupt entries", async () => {
   const now = Date.now();
   const fresh = await cacheFile({ key: "prod:user-alice", spaceId: "space-1", cachedAt: now });
+  assert.equal(readHomeSpaceCache(fresh, "prod:user-alice"), "space-1");
   assert.equal(readHomeSpaceCache(fresh, "prod:user-bob"), null);
 
   const expired = await cacheFile({ key: "prod:user-alice", spaceId: "space-1", cachedAt: now - DAY_MS - 1 });

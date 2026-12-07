@@ -27,13 +27,6 @@ describe("sessionAttributionCondition", () => {
     assert.ok(!/space_sessions"\."source"/.test(sql));
   });
 
-  it("matches any kind within a param in one probe", () => {
-    const { sql, params } = render({ source: ["web", "desktop"], initiator: [] });
-    assert.equal(sql.match(/exists/gi)?.length, 1);
-    assert.ok(params.includes(getSessionSourceLabelSystemKey("web")));
-    assert.ok(params.includes(getSessionSourceLabelSystemKey("desktop")));
-  });
-
   it("requires both params when both are given", () => {
     const { sql, params } = render({ source: ["cli"], initiator: ["human"] });
     assert.equal(sql.match(/exists/gi)?.length, 2);

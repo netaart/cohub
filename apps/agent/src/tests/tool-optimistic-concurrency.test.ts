@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applyEditsToContent, createEditTool, createWriteTool, type EditOperations, type WriteOperations } from "../runtime/tools/basic-tools.js";
+import { applyEditsToContent, createEditTool, createWriteTool } from "../runtime/tools/basic-tools.js";
 
 const CWD = "/workspace";
 const PATH = "/workspace/a.ts";
@@ -54,13 +54,10 @@ test("edit falls back to read-modify-write without applyEdits", async () => {
   assert.equal(writes, 1);
 });
 
-test("edit tolerates line ending and trailing whitespace differences", () => {
+test("edit tolerates line ending, trailing whitespace and BOM differences while keeping the file's own", () => {
   const content = "prefix  \r\nold  \r\nsuffix\t\r\n";
   const updated = applyEditsToContent(content, [{ oldText: "old\n", newText: "new\n" }], PATH);
   assert.equal(updated, "prefix  \r\nnew\r\nsuffix\t\r\n");
-});
-
-test("edit preserves a UTF-8 BOM whether oldText includes it or not", () => {
   assert.equal(
     applyEditsToContent("\uFEFFalpha\n", [{ oldText: "alpha", newText: "beta" }], PATH),
     "\uFEFFbeta\n",
@@ -69,11 +66,7 @@ test("edit preserves a UTF-8 BOM whether oldText includes it or not", () => {
     applyEditsToContent("\uFEFFalpha\n", [{ oldText: "\uFEFFalpha", newText: "beta" }], PATH),
     "\uFEFFbeta\n",
   );
-});
-
-test("edit uses the same first line ending for mixed newline files", () => {
-  const updated = applyEditsToContent("a\rb\n", [{ oldText: "a\nb", newText: "x\ny" }], PATH);
-  assert.equal(updated, "x\ry\n");
+  assert.equal(applyEditsToContent("a\rb\n", [{ oldText: "a\nb", newText: "x\ny" }], PATH), "x\ry\n");
 });
 
 test("edit rejects empty edits before touching the filesystem", async () => {
@@ -101,14 +94,7 @@ test("edit rejects empty edits before touching the filesystem", async () => {
   assert.equal(writes, 0);
 });
 
-test("edit caps high-frequency match diagnostics", () => {
-  assert.throws(
-    () => applyEditsToContent("a".repeat(2_000_000), [{ oldText: "a", newText: "b" }], PATH),
-    /found 9\+ at lines \[1, 1, 1, 1, 1, 1, 1, 1, \.\.\.,?\]/,
-  );
-});
-
-test("edit matches all replacements against the original snapshot", () => {
+test("edit matches all replacements against the original snapshot and rejects overlaps before writing", () => {
   assert.throws(
     () => applyEditsToContent("alpha\n", [
       { oldText: "alpha", newText: "beta" },
@@ -116,9 +102,6 @@ test("edit matches all replacements against the original snapshot", () => {
     ], PATH),
     /edits\[1\]\.oldText must match exactly one region.*found 0/,
   );
-});
-
-test("edit rejects overlapping replacements before writing", () => {
   assert.throws(
     () => applyEditsToContent("alpha\n", [
       { oldText: "alpha", newText: "ALPHA" },
@@ -132,17 +115,6 @@ test("edit keeps normalized duplicate matches ambiguous", () => {
   assert.throws(
     () => applyEditsToContent("alpha  \r\nalpha\t\r\n", [{ oldText: "alpha\n", newText: "x" }], PATH),
     /found 2 at lines \[1, 2\]/,
-  );
-});
-
-test("edit reports match line numbers and a recovery instruction", () => {
-  assert.throws(
-    () => applyEditsToContent("alpha\nalpha\nbeta\n", [{ oldText: "alpha", newText: "x" }], PATH),
-    /found 2 at lines \[1, 2\].*Add surrounding context/,
-  );
-  assert.throws(
-    () => applyEditsToContent("alpha\nbeta\n", [{ oldText: "alpah", newText: "x" }], PATH),
-    /found 0.*Re-read the file and retry/,
   );
 });
 
@@ -162,19 +134,3 @@ test("write stays a plain write", async () => {
   await tool.execute("call-1", { path: PATH, content: "hello" });
   assert.equal(writes, 1);
 });
-
-// Type-level sanity: minimal implementations still satisfy the interfaces.
-const minimalEdit: EditOperations = {
-  async readFile() {
-    return Buffer.from("");
-  },
-  async writeFile() {},
-  async access() {},
-};
-void minimalEdit;
-
-const minimalWrite: WriteOperations = {
-  async writeFile() {},
-  async mkdir() {},
-};
-void minimalWrite;

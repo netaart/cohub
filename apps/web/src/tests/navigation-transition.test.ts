@@ -6,14 +6,19 @@ import {
 	matchMobileSessionNavTransition,
 } from "#lib/navigation-transition.ts";
 
-test("the Space root is a mobile session landing path", () => {
+test("the Space root is a session landing that joins list-to-chat transitions", () => {
 	assert.equal(isSpaceSessionLandingPath("/spaces/space-id"), true);
 	assert.equal(isSpaceSessionLandingPath("/spaces/space-id/"), true);
 	assert.equal(isSpaceSessionLandingPath("/spaces/new"), false);
 	assert.equal(isSpaceSessionLandingPath("/spaces/space-id/settings"), false);
-});
 
-test("the Space root participates in list-to-chat transitions", () => {
+	assert.equal(isSpaceSessionDetailPath("/spaces/space-id/sessions/123"), true);
+	assert.equal(
+		isSpaceSessionDetailPath("/spaces/space-id/sessions/new"),
+		false,
+	);
+	assert.equal(isSpaceSessionDetailPath("/spaces/space-id"), false);
+
 	assert.equal(
 		matchMobileSessionNavTransition("/sessions", "/spaces/space-id"),
 		"session-forward",
@@ -29,13 +34,4 @@ test("the Space root participates in list-to-chat transitions", () => {
 		),
 		"session-forward",
 	);
-});
-
-test("session detail matching still excludes the new landing", () => {
-	assert.equal(isSpaceSessionDetailPath("/spaces/space-id/sessions/123"), true);
-	assert.equal(
-		isSpaceSessionDetailPath("/spaces/space-id/sessions/new"),
-		false,
-	);
-	assert.equal(isSpaceSessionDetailPath("/spaces/space-id"), false);
 });

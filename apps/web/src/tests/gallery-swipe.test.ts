@@ -50,25 +50,21 @@ function drag(
 	swipe.onPointerUp(pointer(1, to[0], to[1], 1_100));
 }
 
-test("pages to the next item past the distance threshold", () => {
-	const { swipe, moves, outcomes } = setup();
-	drag(swipe, [300, 200], [180, 205]);
-	assert.deepEqual(moves.at(-1), { x: -120, y: 0 });
-	assert.deepEqual(outcomes, ["next"]);
-});
+test("pages past the distance threshold or on a flick, and snaps back otherwise", () => {
+	const far = setup();
+	drag(far.swipe, [300, 200], [180, 205]);
+	assert.deepEqual(far.moves.at(-1), { x: -120, y: 0 });
+	assert.deepEqual(far.outcomes, ["next"]);
 
-test("snaps back from a short, slow drag", () => {
-	const { swipe, outcomes } = setup();
-	drag(swipe, [200, 200], [240, 200]);
-	assert.deepEqual(outcomes, [null]);
-});
+	const short = setup();
+	drag(short.swipe, [200, 200], [240, 200]);
+	assert.deepEqual(short.outcomes, [null]);
 
-test("pages on a short flick", () => {
-	const { swipe, outcomes } = setup();
-	swipe.onPointerDown(pointer(1, 200, 200, 0));
-	swipe.onPointerMove(pointer(1, 240, 200, 40));
-	swipe.onPointerUp(pointer(1, 240, 200, 50));
-	assert.deepEqual(outcomes, ["prev"]);
+	const flick = setup();
+	flick.swipe.onPointerDown(pointer(1, 200, 200, 0));
+	flick.swipe.onPointerMove(pointer(1, 240, 200, 40));
+	flick.swipe.onPointerUp(pointer(1, 240, 200, 50));
+	assert.deepEqual(flick.outcomes, ["prev"]);
 });
 
 test("resists and never pages past the first item", () => {

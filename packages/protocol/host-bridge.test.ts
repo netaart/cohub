@@ -31,15 +31,14 @@ const parseRequest = (text: string) => {
   }
 };
 
-for (const { name, text, request } of envelope.requests) {
-  test(`fixture request: ${name}`, () => assert.deepEqual(parseRequest(text), request));
-}
+test("agrees with native hosts on the shared envelope fixtures", () => {
+  for (const { name, text, request } of envelope.requests) assert.deepEqual(parseRequest(text), request, name);
+  for (const { name, json } of [...envelope.replies, ...envelope.events]) {
+    assert.equal(hostBridgeMessageSchema.safeParse(json).success, true, name);
+  }
+});
 
-for (const { name, json } of [...envelope.replies, ...envelope.events]) {
-  test(`fixture message: ${name}`, () => assert.equal(hostBridgeMessageSchema.safeParse(json).success, true));
-}
-
-test("hello accepts every known capability and drops unknown ones", () => {
+test("hello keeps known capabilities, reads unknown platforms as unknown and never gates on version", () => {
   const known = hostBridgeHelloSchema.safeParse({
     type: "hello",
     version: HOST_BRIDGE_VERSION,
@@ -57,9 +56,7 @@ test("hello accepts every known capability and drops unknown ones", () => {
     capabilities: ["auth.token", "teleport"],
   });
   assert.deepEqual(newer.success && newer.data.capabilities, ["auth.token"]);
-});
 
-test("hello reads an unknown platform as unknown and ignores extra fields", () => {
   const parsed = hostBridgeHelloSchema.safeParse({
     type: "hello",
     version: 1,
@@ -75,9 +72,6 @@ test("hello reads an unknown platform as unknown and ignores extra fields", () =
     hostId: "install-1",
     capabilities: [],
   });
-});
-
-test("a newer host version still parses; version never gates calls", () => {
   assert.equal(
     hostBridgeHelloSchema.safeParse({
       type: "hello",
@@ -140,11 +134,11 @@ test("every method validates its own params and result", () => {
   assert.equal(session.result.safeParse({ authenticated: true }).success, false);
 });
 
-for (const [path, content] of Object.entries(generatedFiles())) {
-  test(`${path} is current; run generate:host-bridge after changing the protocol`, () => {
-    assert.equal(readFileSync(repositoryFile(path), "utf8"), content);
-  });
-}
+test("generated host bridge files are current", () => {
+  for (const [path, content] of Object.entries(generatedFiles())) {
+    assert.equal(readFileSync(repositoryFile(path), "utf8"), content, `${path} is stale; run generate:host-bridge`);
+  }
+});
 
 test("the Android manifest leaves native-apps.json's browser-only paths to the browser", () => {
   const manifest = readFileSync(repositoryFile("apps/android/app/src/main/AndroidManifest.xml"), "utf8");

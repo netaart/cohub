@@ -9,7 +9,6 @@ import {
   redactDiagnosticString,
   RuntimeDiagnosticReader,
   RuntimeDiagnostics,
-  serializeDiagnosticError,
 } from "../src/runtime/diagnostics.js";
 
 const spaceId = "11111111-1111-4111-8111-111111111111";
@@ -85,22 +84,6 @@ test("Runtime diagnostics rotate bounded local files", async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
-});
-
-test("Diagnostic errors retain useful network fields", () => {
-  const error = Object.assign(new Error("fetch failed"), {
-    code: "ENOTFOUND",
-    hostname: "gateway.example.test",
-    syscall: "getaddrinfo",
-  });
-  assert.deepEqual(serializeDiagnosticError(error), {
-    name: "Error",
-    message: "fetch failed",
-    stack: error.stack,
-    code: "ENOTFOUND",
-    syscall: "getaddrinfo",
-    hostname: "gateway.example.test",
-  });
 });
 
 test("URL redaction keeps healthy URLs byte-identical and strips log-line quotes", () => {

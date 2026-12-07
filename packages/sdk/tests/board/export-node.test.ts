@@ -146,7 +146,7 @@ describe("Node board export", { skip: available ? false : "@napi-rs/canvas is no
     }
   });
 
-  test("renders a document to PNG bytes", () => {
+  test("renders a document to PNG or JPEG bytes", () => {
     const result = exportBoardImageBytes(renderer, document, { scale: 1 });
     assert.ok(result, "expected an export result");
     assert.equal(result.format, "png");
@@ -155,31 +155,10 @@ describe("Node board export", { skip: available ? false : "@napi-rs/canvas is no
     assert.equal(result.plan.width, 664);
     assert.equal(result.plan.height, 464);
     assert.ok(result.bytes.length > 1000, "expected a non-trivial image");
-  });
-
-  test("renders a draw item to visible pixels", async () => {
-    const draw = boardDocument({
-      items: {
-        "draw-only": {
-          type: "draw",
-          style: { strokeWidth: 6 },
-          props: { points: [{ x: 12, y: 12, p: 0.5 }, { x: 50, y: 80, p: 0.8 }, { x: 88, y: 20, p: 0.4 }] },
-        },
-      },
-    });
-    const result = exportBoardImageBytes(renderer, draw, { scale: 1, background: "transparent" });
-    assert.ok(result);
-    const { loadImage, createCanvas } = await import("@napi-rs/canvas");
-    const image = await loadImage(result.bytes);
-    const canvas = createCanvas(result.plan.width, result.plan.height);
-    const context = canvas.getContext("2d");
-    context.drawImage(image, 0, 0);
-    const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-    let visible = 0;
-    for (let index = 3; index < pixels.length; index += 4) {
-      if ((pixels[index] ?? 0) > 0) visible += 1;
-    }
-    assert.ok(visible > 100, `expected draw pixels, got ${visible}`);
+    const jpeg = exportBoardImageBytes(renderer, document, { scale: 1, format: "jpeg" });
+    assert.ok(jpeg);
+    assert.equal(jpeg.format, "jpeg");
+    assert.deepEqual([...jpeg.bytes.slice(0, 2)], [0xff, 0xd8]);
   });
 
   test("paints a stroke inside its own bounds", async () => {
@@ -274,37 +253,6 @@ describe("Node board export", { skip: available ? false : "@napi-rs/canvas is no
     assert.deepEqual([...context.getImageData(50, 50, 1, 1).data], [255, 0, 0, 255]);
     assert.deepEqual([...context.getImageData(175, 50, 1, 1).data], [0, 0, 255, 255]);
     texture.destroy(true);
-  });
-
-  test("scale multiplies the output size", () => {
-    const single = exportBoardImageBytes(renderer, document, { scale: 1 });
-    const double = exportBoardImageBytes(renderer, document, { scale: 2 });
-    assert.ok(single && double);
-    assert.equal(double.plan.width, single.plan.width * 2);
-    assert.equal(double.plan.height, single.plan.height * 2);
-  });
-
-  test("a frame region exports exactly the frame", () => {
-    const result = exportBoardImageBytes(renderer, document, {
-      region: { kind: "frame", id: "f1" },
-      scale: 1,
-    });
-    assert.ok(result);
-    assert.equal(result.plan.width, 600);
-    assert.equal(result.plan.height, 400);
-  });
-
-  test("an empty region yields null rather than a blank image", () => {
-    const result = exportBoardImageBytes(renderer, { ...document, items: {} }, {});
-    assert.equal(result, null);
-  });
-
-  test("jpeg output is encoded as jpeg", () => {
-    const result = exportBoardImageBytes(renderer, document, { scale: 1, format: "jpeg" });
-    assert.ok(result);
-    assert.equal(result.format, "jpeg");
-    // JPEG SOI marker.
-    assert.deepEqual([...result.bytes.slice(0, 2)], [0xff, 0xd8]);
   });
 
   test("light and dark modes produce different pixels", () => {

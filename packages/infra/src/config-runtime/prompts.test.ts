@@ -11,19 +11,16 @@ import {
   parsePromptTemplateFromText,
 } from "./prompts.js";
 
-test("parsePromptFrontmatter extracts attributes and body", () => {
+test("parsePromptFrontmatter extracts attributes and body, or returns raw markdown", () => {
   const parsed = parsePromptFrontmatter(
     "---\ndescription: demo\ncategory: debug\n---\nBody line",
   );
   assert.equal(parsed.attributes.description, "demo");
   assert.equal(parsed.attributes.category, "debug");
   assert.equal(parsed.body, "Body line");
-});
-
-test("parsePromptFrontmatter returns raw markdown without frontmatter", () => {
-  const parsed = parsePromptFrontmatter("Just text");
-  assert.deepEqual(parsed.attributes, {});
-  assert.equal(parsed.body, "Just text");
+  const raw = parsePromptFrontmatter("Just text");
+  assert.deepEqual(raw.attributes, {});
+  assert.equal(raw.body, "Just text");
 });
 
 test("parsePromptTemplateFromText parses quick-action, button-label and order", () => {
@@ -39,7 +36,7 @@ test("parsePromptTemplateFromText parses quick-action, button-label and order", 
   assert.equal(template.content, "Do the thing");
 });
 
-test("parsePromptTemplateFromText keeps quickAction unset for normal prompts", () => {
+test("parsePromptTemplateFromText keeps quickAction unset for normal prompts and normalizes truthy and falsy spellings", () => {
   const template = parsePromptTemplateFromText(
     "---\ndescription: Plain\n---\nBody",
     "/space/.agents/prompts/plain.md",
@@ -48,9 +45,7 @@ test("parsePromptTemplateFromText keeps quickAction unset for normal prompts", (
   assert.equal(template.quickAction, undefined);
   assert.equal(template.buttonLabel, undefined);
   assert.equal(template.order, undefined);
-});
 
-test("parsePromptTemplateFromText normalizes quick-action truthy and falsy spellings", () => {
   const truthy = parsePromptTemplateFromText(
     "---\nquick-action: yes\n---\nBody",
     "/space/.agents/prompts/a.md",
@@ -80,7 +75,7 @@ test("parsePromptTemplateFromText normalizes quick-action truthy and falsy spell
   assert.equal(invalid.quickAction, undefined);
 });
 
-test("isPromptTemplate validates quick action fields", () => {
+test("isPromptTemplate validates quick action fields and legacy configs omit them", () => {
   assert.equal(
     isPromptTemplate({
       name: "a",
@@ -116,9 +111,6 @@ test("isPromptTemplate validates quick action fields", () => {
     }),
     false,
   );
-});
-
-test("isPromptTemplatesConfig accepts legacy entries without quick action fields", () => {
   assert.equal(
     isPromptTemplatesConfig({
       templates: [

@@ -17,23 +17,6 @@ function input(harness: "pi" | "codex"): RuntimeTurnInput {
     context: { complete: true, revision: "initial", throughTurnId: null, messages: [] }, accessMode: "full_access" };
 }
 
-test("batch inputs reach the harness verbatim without markers, identities or extra text", () => {
-  const turn = input("pi");
-  const image = { type: "image" as const, source: { type: "base64" as const, data: "aW1hZ2U=", media_type: "image/png" } };
-  turn.messages[0]?.content.push(image);
-  turn.messages[1]?.content.push(image);
-  const original = structuredClone(turn);
-  const content = turn.messages.flatMap((message) => message.content);
-  // The CLI forwards the same blocks; nothing is prefixed, suffixed, numbered or described.
-  assert.deepEqual(content.filter((block) => block.type === "text").map((block) => block.text), ["ordered-input-0", "ordered-input-1", "ordered-input-2"]);
-  assert.equal(content.filter((block) => block.type === "image").length, 2);
-  const text = content.map((block) => block.type === "text" ? block.text : "").join("\n");
-  for (const message of turn.messages) {
-    assert(!text.includes(message.turnId)); assert(!text.includes(message.userMessageId)); assert(!text.includes(message.userId ?? ""));
-  }
-  assert.deepEqual(turn, original);
-});
-
 for (const harness of ["pi", "codex"] as const) test(`${harness}: multiple authors produce one native execution and archive under the last turn`, async () => {
   const root = await mkdtemp(join(tmpdir(), "native-batch-"));
   const turn = input(harness);

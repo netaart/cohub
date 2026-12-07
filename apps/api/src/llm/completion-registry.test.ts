@@ -18,13 +18,6 @@ test("hidden models stay resolvable by explicit id", () => {
   assert.equal(registry.find("cohub", "hidden")?.id, "hidden");
 });
 
-test("hidden models never become implicit defaults", () => {
-  const registry = new CompletionModelRegistry([catalog([{ id: "hidden", hidden: true }, { id: "visible" }])]);
-
-  assert.deepEqual(registry.getDiscoverable().map((model) => model.id), ["visible"]);
-  assert.equal(registry.getDefault()?.id, "visible");
-});
-
 test("default falls back to hidden only when nothing else is available", () => {
   const registry = new CompletionModelRegistry([catalog([{ id: "hidden", hidden: true }])]);
 

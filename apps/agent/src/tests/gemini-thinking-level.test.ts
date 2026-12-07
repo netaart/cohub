@@ -53,7 +53,7 @@ function sentBody(modelId: string, options: SimpleStreamOptions = {}) {
 const thinkingConfig = async (modelId: string, options?: SimpleStreamOptions) =>
   ((await sentBody(modelId, options)).generationConfig as { thinkingConfig?: unknown }).thinkingConfig;
 
-test("Gemini 4 sends the requested reasoning as thinkingLevel", async () => {
+test("Gemini 4 sends the requested reasoning as thinkingLevel while Gemini 2.5 keeps a budget", async () => {
   assert.deepEqual(await thinkingConfig("gemini-4-argon", { reasoning: "low" }), { includeThoughts: true, thinkingLevel: "LOW" });
   assert.deepEqual(await thinkingConfig("gemini-4-argon", { reasoning: "medium" }), { includeThoughts: true, thinkingLevel: "MEDIUM" });
   assert.deepEqual(await thinkingConfig("gemini-4-argon", { reasoning: "high" }), { includeThoughts: true, thinkingLevel: "HIGH" });
@@ -61,8 +61,5 @@ test("Gemini 4 sends the requested reasoning as thinkingLevel", async () => {
   assert.deepEqual(await thinkingConfig("gemini-4-argon", { reasoning: "xhigh" }), { includeThoughts: true, thinkingLevel: "HIGH" });
   // Thinking cannot be disabled, so "off" uses the lowest supported level.
   assert.deepEqual(await thinkingConfig("gemini-4-argon"), { thinkingLevel: "LOW" });
-});
-
-test("Gemini 2.5 keeps its thinking budget", async () => {
   assert.deepEqual(await thinkingConfig("gemini-2.5-flash", { reasoning: "high" }), { includeThoughts: true, thinkingBudget: 24576 });
 });

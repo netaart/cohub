@@ -19,31 +19,39 @@ const provider = {
 };
 const platform: ModelsConfig = { providers: { cohub: provider, otherPlatform: provider } };
 
-for (const name of ["cohub", "otherPlatform"]) {
-  test(`${name}: users cannot change any platform price through catalog overrides`, () => {
+const names = ["cohub", "otherPlatform"];
+const taskNames = ["sessionTitle", "imageToText"] as const;
+
+test("users cannot change any platform price through catalog overrides", () => {
+  for (const name of names) {
     for (const price of [zero, ...Object.keys(cost).map((field) => ({ ...cost, [field]: 0 }))]) {
       const user: ModelsConfig = { providers: { [name]: { models: [{ id: "chat", cost: price }] } } };
-      assert.equal(mergeModelsConfigs(platform, user).providers[name]?.models?.[0]?.cost, cost);
-      assert.equal(resolveRuntimeModelsConfig({ platform, user }).providers[name]?.models?.[0]?.cost, cost);
-      assert.equal(isRuntimeModelAvailable([platform, user], name, "chat"), true);
+      const label = `${name} ${JSON.stringify(price)}`;
+      assert.equal(mergeModelsConfigs(platform, user).providers[name]?.models?.[0]?.cost, cost, label);
+      assert.equal(resolveRuntimeModelsConfig({ platform, user }).providers[name]?.models?.[0]?.cost, cost, label);
+      assert.equal(isRuntimeModelAvailable([platform, user], name, "chat"), true, label);
       assert.equal(resolveRuntimeModelsConfig({
         platform,
         user: parseCachedModelsConfig(JSON.stringify(createCachedModelsConfig({ content: user })))?.content,
-      }).providers[name]?.models?.[0]?.cost, cost);
+      }).providers[name]?.models?.[0]?.cost, cost, label);
     }
-  });
+  }
+});
 
-  test(`${name}: omitted or matching prices always retain the platform price object`, () => {
+test("omitted or matching prices always retain the platform price object", () => {
+  for (const name of names) {
     for (const model of [{ id: "chat", contextWindow: 200000 }, { id: "chat", cost: { ...cost }, contextWindow: 200000 }]) {
       const user = { providers: { [name]: { models: [model] } } };
       const runtime = resolveRuntimeModelsConfig({ platform, user });
-      assert.equal(runtime.providers[name]?.models?.[0]?.cost, cost);
-      assert.equal(runtime.providers[name]?.models?.[0]?.contextWindow, 200000);
+      assert.equal(runtime.providers[name]?.models?.[0]?.cost, cost, name);
+      assert.equal(runtime.providers[name]?.models?.[0]?.contextWindow, 200000, name);
     }
-  });
+  }
+});
 
-  for (const taskName of ["sessionTitle", "imageToText"] as const) {
-    test(`${name}/${taskName}: catalog prices are filtered and explicit task price changes are rejected`, () => {
+test("task catalog prices are filtered and explicit task price changes are rejected", () => {
+  for (const name of names) {
+    for (const taskName of taskNames) {
       for (const fromCatalog of [false, true]) {
         const resolve = () => resolveModelTasksConfig({
           platformModels: platform,
@@ -53,30 +61,34 @@ for (const name of ["cohub", "otherPlatform"]) {
             model: { provider: name, id: "chat", ...(fromCatalog ? {} : { cost: zero }) },
           } },
         });
-        if (fromCatalog) assert.deepEqual(resolve()[taskName]?.model.cost, cost);
-        else assert.throws(resolve, /cannot override platform model pricing: cost/);
+        if (fromCatalog) assert.deepEqual(resolve()[taskName]?.model.cost, cost, `${name}/${taskName}`);
+        else assert.throws(resolve, /cannot override platform model pricing: cost/, `${name}/${taskName}`);
       }
       assert.throws(() => resolveModelTasksConfig({
         platformModels: platform,
         userTasks: { [taskName]: { prompt: "Describe the input.", model: { provider: name, id: "chat", cost: { input: 0 } } } },
-      }), /cannot override platform model pricing: cost/);
-    });
+      }), /cannot override platform model pricing: cost/, `${name}/${taskName}`);
+    }
+  }
+});
 
-    test(`${name}/${taskName}: matching prices are accepted and platform task prices remain trusted`, () => {
+test("matching task prices are accepted and platform task prices remain trusted", () => {
+  for (const name of names) {
+    for (const taskName of taskNames) {
       const selected = resolveModelTasksConfig({
         platformModels: platform,
         userTasks: { [taskName]: { prompt: "Describe the input.", model: { provider: name, id: "chat", cost: { ...cost } } } },
       })[taskName];
-      assert.deepEqual(selected?.model.cost, cost);
+      assert.deepEqual(selected?.model.cost, cost, `${name}/${taskName}`);
       const platformTask = resolveModelTasksConfig({
         platformModels: platform,
         platformTasks: { [taskName]: { prompt: "Describe the input.", model: { provider: name, id: "chat", cost: zero } } },
         userTasks: { [taskName]: { prompt: "User prompt." } },
       })[taskName];
-      assert.deepEqual(platformTask?.model.cost, zero);
-    });
+      assert.deepEqual(platformTask?.model.cost, zero, `${name}/${taskName}`);
+    }
   }
-}
+});
 
 test("custom connections retain their own catalog and task prices", () => {
   const user: ModelsConfig = { providers: { custom: {

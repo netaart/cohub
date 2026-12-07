@@ -17,15 +17,7 @@ const spaceMentionUri = (spaceId: string, sessionId?: string) =>
 const appMentionUri = (username: string, spaceSlug: string, appSlug: string) =>
   `cohub://apps/${username}/${spaceSlug}/${appSlug}`;
 
-test("parseMentions extracts space and session mentions", () => {
-  const text = `See @[Core](${spaceMentionUri(OTHER_SPACE)}) and @[Fork](${spaceMentionUri(OTHER_SPACE, OTHER_SESSION)}).`;
-  assert.deepEqual(parseMentions(text), [
-    { type: "space", spaceId: OTHER_SPACE, label: "Core" },
-    { type: "space", spaceId: OTHER_SPACE, sessionId: OTHER_SESSION, label: "Fork" },
-  ]);
-});
-
-test("parseMentions extracts app mentions in source order", () => {
+test("parseMentions extracts app mentions in source order and ignores invalid public identities", () => {
   const appUri = appMentionUri("alice", "studio", "launch");
   const text = `See @[Launch](${appUri}) before @[Core](${spaceMentionUri(OTHER_SPACE)}).`;
   assert.deepEqual(parseMentions(text), [
@@ -38,9 +30,6 @@ test("parseMentions extracts app mentions in source order", () => {
     },
     { type: "space", spaceId: OTHER_SPACE, label: "Core" },
   ]);
-});
-
-test("parseMentions ignores invalid app public identities", () => {
   assert.deepEqual(parseMentions(`@[Invalid](${appMentionUri("alice--dev", "studio", "launch")})`), []);
   assert.deepEqual(parseMentions(`@[Invalid](${appMentionUri("alice", "studio", "bad.slug")})`), []);
 });
@@ -65,7 +54,7 @@ test("fileTargetId round-trips through parseFileTargetId", () => {
   assert.deepEqual(parseFileTargetId(id), { spaceId: SPACE, path: "/workspace/a.ts" });
 });
 
-test("mentions in user content become turn-sourced edges, self-mention kept", () => {
+test("mentions in user content become counted turn-sourced edges, self-mention kept", () => {
   const userContent: ContentBlock[] = [
     {
       type: "text",
@@ -87,6 +76,15 @@ test("mentions in user content become turn-sourced edges, self-mention kept", ()
   }
   assert.ok(mentions.some((m) => m.targetType === "space" && m.targetId === OTHER_SPACE));
   assert.ok(mentions.some((m) => m.targetType === "session" && m.targetId === SESSION));
+
+  const repeated = extractTurnReferences({
+    spaceId: SPACE,
+    sessionId: SESSION,
+    turnId: TURN,
+    userContent: [{ type: "text", text: `@[A](${spaceMentionUri(OTHER_SPACE)}) then @[A again](${spaceMentionUri(OTHER_SPACE)})` }],
+  }).filter((r) => r.kind === "mention");
+  assert.equal(repeated.length, 1);
+  assert.equal(repeated[0]?.count, 2);
 });
 
 test("app mentions become stable public-reference edges", () => {
@@ -107,24 +105,6 @@ test("app mentions become stable public-reference edges", () => {
     spaceSlug: "studio",
     appSlug: "launch",
   });
-});
-
-test("repeated mention of the same target increments count", () => {
-  const userContent: ContentBlock[] = [
-    {
-      type: "text",
-      text: `@[A](${spaceMentionUri(OTHER_SPACE)}) then @[A again](${spaceMentionUri(OTHER_SPACE)})`,
-    },
-  ];
-  const refs = extractTurnReferences({
-    spaceId: SPACE,
-    sessionId: SESSION,
-    turnId: TURN,
-    userContent,
-  });
-  const mentions = refs.filter((r) => r.kind === "mention");
-  assert.equal(mentions.length, 1);
-  assert.equal(mentions[0]?.count, 2);
 });
 
 test("tool calls are recorded in full, including self-space", () => {
@@ -149,9 +129,10 @@ test("tool calls are recorded in full, including self-space", () => {
   );
 });
 
-test("filesystem tools become file_* edges with normalized {spaceId}:path targets", () => {
+test("filesystem tools become counted file_* edges with normalized {spaceId}:path targets", () => {
   const assistantContent: ContentBlock[] = [
     { type: "tool_use", id: "r1", name: "read", input: { path: "README.md" } },
+    { type: "tool_use", id: "r2", name: "read", input: { path: "./README.md" } },
     { type: "tool_use", id: "w1", name: "write", input: { path: "/tmp/out.log" } },
     { type: "tool_use", id: "e1", name: "edit", input: { path: "./src/a.ts" } },
     { type: "tool_use", id: "l1", name: "ls", input: {} },
@@ -165,7 +146,7 @@ test("filesystem tools become file_* edges with normalized {spaceId}:path target
   });
   const byKind = new Map(refs.map((r) => [`${r.kind}|${r.targetId}`, r]));
 
-  assert.ok(byKind.has(`agent_tool_file_read|${SPACE}:/workspace/README.md`));
+  assert.equal(byKind.get(`agent_tool_file_read|${SPACE}:/workspace/README.md`)?.count, 2);
   assert.ok(byKind.has(`agent_tool_file_write|${SPACE}:/tmp/out.log`));
   assert.ok(byKind.has(`agent_tool_file_edit|${SPACE}:/workspace/src/a.ts`));
   // ls with no path defaults to the workspace root.
@@ -181,22 +162,6 @@ test("filesystem tools become file_* edges with normalized {spaceId}:path target
     assert.equal(ref.sourceSpaceId, SPACE);
     assert.equal(ref.sourceSessionId, SESSION);
   }
-});
-
-test("repeated file access to the same path within a turn increments count", () => {
-  const assistantContent: ContentBlock[] = [
-    { type: "tool_use", id: "r1", name: "read", input: { path: "a.ts" } },
-    { type: "tool_use", id: "r2", name: "read", input: { path: "./a.ts" } },
-  ];
-  const refs = extractTurnReferences({
-    spaceId: SPACE,
-    sessionId: SESSION,
-    turnId: TURN,
-    assistantContent,
-  });
-  const reads = refs.filter((r) => r.kind === "agent_tool_file_read");
-  assert.equal(reads.length, 1);
-  assert.equal(reads[0]?.count, 2);
 });
 
 test("extraction is deterministic and combines all signals", () => {

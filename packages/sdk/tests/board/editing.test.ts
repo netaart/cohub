@@ -17,13 +17,10 @@ import { boardDocument, sceneItem } from "./fixtures.js";
 
 // ─── Snapping ───────────────────────────────────────────────────────
 
-test("computeSnap snaps a near-aligned edge and emits a guide", () => {
+test("computeSnap snaps near-aligned edges and the grid, and leaves far rects alone", () => {
 	const result = computeSnap({ x: 102, y: 0, width: 50, height: 50 }, [{ x: 0, y: 0, width: 100, height: 50 }], { threshold: 8 });
 	assert.equal(result.dx, -2);
 	assert.ok(result.guides.some((guide) => guide.axis === "x" && guide.at === 100));
-});
-
-test("computeSnap leaves far rects alone and snaps to the grid", () => {
 	const far = computeSnap({ x: 200, y: 0, width: 50, height: 50 }, [{ x: 0, y: 0, width: 100, height: 50 }], { threshold: 8 });
 	assert.deepEqual([far.dx, far.dy], [0, 0]);
 	assert.equal(computeSnap({ x: 33, y: 0, width: 10, height: 10 }, [], { threshold: 8, gridSize: 32 }).dx, -1);
@@ -31,13 +28,10 @@ test("computeSnap leaves far rects alone and snaps to the grid", () => {
 
 // ─── Shape definitions ──────────────────────────────────────────────
 
-test("an ellipse hits its center and misses its corners", () => {
+test("hit tests follow the drawn shape: ellipses miss their corners, strokes hit near their ink", () => {
 	const ellipse = sceneItem("e", { type: "shape", size: { width: 100, height: 100 }, props: { geometry: "ellipse" } });
 	assert.equal(registry.hitTest(ellipse, worldPoint(50, 50)), true);
 	assert.equal(registry.hitTest(ellipse, worldPoint(2, 2)), false);
-});
-
-test("a stroke hits near its ink only", () => {
 	const draw = sceneItem("d", { type: "draw", style: { strokeWidth: 4 }, props: { points: [{ x: 0, y: 0 }, { x: 100, y: 0 }] } });
 	assert.equal(registry.hitTest(draw, worldPoint(50, 1)), true);
 	assert.equal(registry.hitTest(draw, worldPoint(50, 60)), false);
@@ -55,23 +49,13 @@ test("content-scaling items lock their aspect; containers do not", () => {
 
 // ─── Factories ──────────────────────────────────────────────────────
 
-test("factories write only what differs from the schema defaults", () => {
+test("factories write only non-default values and store points relative to their position", () => {
 	const text = createTextBoardItem("Hello", 10, 20, "neutral", "t").item;
 	assert.deepEqual(text.position, { x: 10, y: 20 });
 	assert.deepEqual(text.style, {});
 	const shape = createShapeBoardItem("diamond", 0, 0, "rose", "s").item;
 	assert.equal(shape.type === "shape" && shape.props.geometry, "diamond");
 	assert.equal(shape.style.stroke, "rose");
-});
-
-test("a text item is as large as its measured layout", () => {
-	const item = sceneItem("t", createTextBoardItem("Hello", 0, 0).item as never);
-	const layout = layoutBoardText(item.props as never);
-	assert.equal(item.frame.width, layout.width);
-	assert.equal(item.frame.height, layout.height);
-});
-
-test("strokes and arrows store their points relative to their position", () => {
 	const draw = createDrawBoardItem([{ x: 10, y: 20, p: 0.5 }, { x: 30, y: 60, p: 0.5 }], "brand").item;
 	assert.deepEqual(draw.position, { x: 10, y: 20 });
 	assert.deepEqual(draw.type === "draw" && draw.props.points.at(-1), { x: 20, y: 40, p: 0.5 });
@@ -80,6 +64,13 @@ test("strokes and arrows store their points relative to their position", () => {
 	assert.deepEqual(arrow.type === "arrow" && arrow.props.end, { x: 50, y: -20 });
 	const bound = createArrowBoardItem({ x: 0, y: 0 }, { item: "target" }, "brand").item;
 	assert.deepEqual(bound.type === "arrow" && bound.props.end, { item: "target", anchor: "auto" });
+});
+
+test("a text item is as large as its measured layout", () => {
+	const item = sceneItem("t", createTextBoardItem("Hello", 0, 0).item as never);
+	const layout = layoutBoardText(item.props as never);
+	assert.equal(item.frame.width, layout.width);
+	assert.equal(item.frame.height, layout.height);
 });
 
 test("mediaFrameSize keeps the natural aspect and falls back when unknown", () => {

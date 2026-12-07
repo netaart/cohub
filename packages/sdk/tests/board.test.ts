@@ -73,6 +73,9 @@ test("tracks drive JSON paths: vectors, colors, nested props and the camera", ()
 	assert.deepEqual(lecture.items.card?.position, { x: 100, y: 100 });
 	const at = applyBoardEvaluation(lecture, result);
 	assert.deepEqual(at.items.card?.position, { x: 100, y: 50 });
+	const idle = evaluateBoardAnimations(compiled, {});
+	assert.equal(idle.items.size, 0);
+	assert.deepEqual(idle.camera, {});
 });
 
 test("an overshooting ease clamps colors instead of overflowing their channels", () => {
@@ -83,12 +86,6 @@ test("an overshooting ease clamps colors instead of overflowing their channels",
 		} } },
 	}));
 	assert.equal(evaluateBoardAnimations(compiled, { a: 700 }).items.get("card")?.style.fill, "#00ff00");
-});
-
-test("animations absent from the times contribute nothing", () => {
-	const result = evaluateBoardAnimations(compileBoardAnimations(lecture), {});
-	assert.equal(result.items.size, 0);
-	assert.deepEqual(result.camera, {});
 });
 
 test("of several replace tracks the latest started wins; sub-paths refine whole values", () => {

@@ -43,16 +43,14 @@ function serve(
 const htmlNavigation = { headers: { Accept: "text/html" } };
 
 describe("standalone App serving", () => {
-	it("maps directory paths into the immutable published asset root", () => {
+	it("maps paths into the published asset root, and file Apps to their entry document only", () => {
 		assert.equal(
 			resolveStandaloneAssetUrl(content, "/assets/app.js")?.href,
 			"https://assets.cohub.live/apps/one/content/assets/app.js",
 		);
 		assert.equal(resolveStandaloneAssetUrl(content, "/../secret"), null);
 		assert.equal(resolveStandaloneAssetUrl(content, "/%2fsecret"), null);
-	});
 
-	it("limits file Apps to their entry document", () => {
 		const file = { ...content, targetType: "file" as const };
 		assert.equal(resolveStandaloneAssetUrl(file, "/")?.href, file.url);
 		assert.equal(resolveStandaloneAssetUrl(file, "/assets/app.js"), null);
@@ -109,29 +107,41 @@ describe("standalone App serving", () => {
 		assert.equal(response.status, 304);
 	});
 
-	it("returns an uncached 502 when the App resolver is unavailable", async () => {
-		const fetcher: typeof fetch = async () =>
-			new Response("upstream failed", { status: 503 });
-		const url = new URL(
-			"https://850e8400-e29b-41d4-a716-446655440000.apps.cohub.live/",
-		);
-		const response = await serve(url, fetcher);
-		assert.equal(response.status, 502);
-		assert.equal(response.headers.get("cache-control"), "no-store");
-		assert.match(await response.text(), /App metadata unavailable/);
-	});
-
-	it("does not cache upstream errors", async () => {
-		const fetcher: typeof fetch = async (input) =>
-			String(input).includes("/api/apps/by-origin")
-				? Response.json(detail)
-				: new Response("missing", { status: 404 });
-		const url = new URL(
-			"https://650e8400-e29b-41d4-a716-446655440000.apps.cohub.live/missing.js",
-		);
-		const response = await serve(url, fetcher);
-		assert.equal(response.status, 404);
-		assert.equal(response.headers.get("cache-control"), "no-store");
+	it("never caches resolver, upstream or asset-origin failures", async () => {
+		const cases: Array<[string, typeof fetch, number, RegExp | null]> = [
+			[
+				"850e8400-e29b-41d4-a716-446655440000",
+				async () => new Response("upstream failed", { status: 503 }),
+				502,
+				/App metadata unavailable/,
+			],
+			[
+				"650e8400-e29b-41d4-a716-446655440000",
+				async (input) =>
+					String(input).includes("/api/apps/by-origin")
+						? Response.json(detail)
+						: new Response("missing", { status: 404 }),
+				404,
+				null,
+			],
+			[
+				"750e8400-e29b-41d4-a716-446655440000",
+				async (input) => {
+					if (String(input).includes("/api/apps/by-origin"))
+						return Response.json(detail);
+					throw new Error("offline");
+				},
+				502,
+				/App asset unavailable/,
+			],
+		];
+		for (const [appId, fetcher, status, body] of cases) {
+			const url = new URL(`https://${appId}.apps.cohub.live/assets/app.js`);
+			const response = await serve(url, fetcher);
+			assert.equal(response.status, status);
+			assert.equal(response.headers.get("cache-control"), "no-store");
+			if (body) assert.match(await response.text(), body);
+		}
 	});
 
 	it("rejects cross-origin asset redirects", async () => {
@@ -149,21 +159,6 @@ describe("standalone App serving", () => {
 		const response = await serve(url, fetcher);
 		assert.equal(response.status, 502);
 		assert.equal(response.headers.get("cache-control"), "no-store");
-	});
-
-	it("returns an uncached 502 when the asset origin is unavailable", async () => {
-		const fetcher: typeof fetch = async (input) => {
-			if (String(input).includes("/api/apps/by-origin"))
-				return Response.json(detail);
-			throw new Error("offline");
-		};
-		const url = new URL(
-			"https://750e8400-e29b-41d4-a716-446655440000.apps.cohub.live/assets/app.js",
-		);
-		const response = await serve(url, fetcher);
-		assert.equal(response.status, 502);
-		assert.equal(response.headers.get("cache-control"), "no-store");
-		assert.match(await response.text(), /App asset unavailable/);
 	});
 
 	it("records one view for an HTML navigation and falls back to the entry document", async () => {

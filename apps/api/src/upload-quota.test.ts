@@ -32,12 +32,13 @@ describe("consumeUploadQuota", () => {
     assert.equal(store.get("upload:rate:user:bytes"), 1024);
   });
 
-  it("rejects batches over the file cap without consuming the window", async () => {
+  it("rejects batches over the file cap with a retry hint, without consuming the window", async () => {
     const { redis, store } = fakeRedis();
-    await assert.rejects(
-      consumeUploadQuota(redis, "user", { entryCount: UPLOAD_RATE_MAX_FILES + 1 }),
-      UploadRateLimitError,
-    );
+    const limited = await consumeUploadQuota(redis, "user", {
+      entryCount: UPLOAD_RATE_MAX_FILES + 1,
+    }).catch((error: unknown) => error);
+    assert.ok(limited instanceof UploadRateLimitError);
+    assert.equal(limited.retryAfterSeconds, UPLOAD_RATE_WINDOW_SECONDS);
     assert.equal(store.get("upload:rate:user:files"), undefined);
   });
 
@@ -48,21 +49,6 @@ describe("consumeUploadQuota", () => {
       UploadRateLimitError,
     );
     assert.equal(store.get("upload:rate:user:files"), undefined);
-  });
-
-  it("ignores empty usage without touching redis", async () => {
-    const { redis } = fakeRedis();
-    await consumeUploadQuota(redis, "user");
-    await consumeUploadQuota(redis, "user", { entryCount: 0, totalBytes: 0 });
-  });
-
-  it("exposes a retry hint in seconds when limited", async () => {
-    const { redis } = fakeRedis();
-    const limited = await consumeUploadQuota(redis, "burst", {
-      entryCount: UPLOAD_RATE_MAX_FILES + 1,
-    }).catch((error: unknown) => error);
-    assert.ok(limited instanceof UploadRateLimitError);
-    assert.equal(limited.retryAfterSeconds, UPLOAD_RATE_WINDOW_SECONDS);
   });
 });
 

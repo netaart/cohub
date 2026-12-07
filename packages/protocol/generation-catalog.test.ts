@@ -11,25 +11,20 @@ const models = [
   { model: "explicit", hidden: true },
 ];
 
-test("hidden generation models are excluded from default discovery", () => {
+test("hidden generation models are excluded from default discovery unless explicitly included", () => {
   assert.equal(isGenerationModelHidden(models[0]), false);
   assert.equal(isGenerationModelHidden(models[1]), true);
   assert.deepEqual(
     filterDiscoverableGenerationModels(models).map((model) => model.model),
     ["visible"],
   );
-});
-
-test("explicit generation model ids remain discoverable", () => {
   assert.deepEqual(
     filterDiscoverableGenerationModels(models, {
       includeModelIds: ["explicit", "missing"],
     }).map((model) => model.model),
     ["visible", "explicit"],
   );
-});
 
-test("generation model discovery preserves source data and order", () => {
   const snapshot = structuredClone(models);
   const filtered = filterDiscoverableGenerationModels(models, {
     includeModelIds: new Set(["hidden"]),

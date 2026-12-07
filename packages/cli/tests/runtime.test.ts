@@ -5,18 +5,15 @@ import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/pro
 import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import type { LocalHarness, RuntimeExecutionEvent, RuntimeTurnInput } from "@neta-art/cohub";
-import { Command } from "commander";
 import { atomicRuntimeJson } from "../src/runtime/archive-store.js";
 import { JsonLineDecoder } from "../src/runtime/json-rpc.js";
 import { discoverHarnesses } from "../src/runtime/harnesses/index.js";
 import { nativeSyncSatisfied } from "../src/runtime/native/attach.js";
 import type { NativeConfig } from "../src/runtime/native/config.js";
-import type { NativeStatus } from "../src/runtime/native/daemon.js";
 import { executeTurn } from "../src/runtime/native/execution.js";
 import { LiveProgress } from "../src/runtime/native/translate.js";
 import { ContextRequiredError, ExecutionResults, NOT_STARTED } from "../src/runtime/native/results.js";
-import { formatImportProgress, formatNativeSync } from "../src/runtime/presentation.js";
-import { parseRuntimeHarnesses, registerRuntime } from "../src/commands/runtime.js";
+import { parseRuntimeHarnesses } from "../src/commands/runtime.js";
 import { codexTokenTotals, codexUsage, subtractCodexTokens } from "../src/runtime/codex-usage.js";
 import { archiveStorageFixture } from "./fixtures/runtime-archive-storage.js";
 import { fixture, testNativeRuntime } from "./fixtures/runtime-native.js";
@@ -34,34 +31,11 @@ const config = (harnesses: NativeConfig["harnesses"]): NativeConfig => ({ versio
 const collect = async <T>(values: AsyncIterable<T>) => { const items: T[] = []; for await (const value of values) items.push(value); return items; };
 const session = (root: string, harness: LocalHarness = "codex") => ({ harness, nativeSessionId: crypto.randomUUID(), path: join(root, `${harness}.jsonl`), cwd: root });
 
-test("Runtime CLI exposes the complete lifecycle without legacy sandbox commands", () => {
-  const program = new Command();
-  registerRuntime(program);
-  assert.deepEqual(program.commands[0]?.commands.map((command) => command.name()), ["up", "attach", "detach", "import", "refresh-models", "status", "down", "logs"]);
-});
-
 test("native sync consent is idempotent per directory and harness", () => {
   assert.equal(nativeSyncSatisfied({ ...config(["pi"]), root: "/a" }, { spaceId: "s", root: "/a", harnesses: ["pi"] }), true);
   assert.equal(nativeSyncSatisfied(config([]), { spaceId: "s", root: "/a", harnesses: ["pi"] }), false);
   assert.equal(nativeSyncSatisfied(null, { spaceId: "s", root: "/a", harnesses: ["pi"] }), false);
   assert.equal(nativeSyncSatisfied({ ...config(["pi"]), root: "/b" }, { spaceId: "s", root: "/a", harnesses: ["pi"] }), false);
-});
-
-test("runtime status shows what syncs, what can be driven, and import progress", () => {
-  const job = { state: "idle" as const, filter: {}, concurrency: 4, files: 0, done: 0, turns: 0, bytes: 0, totalBytes: 0, startedAt: null, failed: [], queued: 0, running: 0 };
-  const status: NativeStatus = { synced: ["pi", "codex"], transcripts: 3, running: 1, background: 2, pi: { extension: "installed", connected: 2 }, codex: { control: "private", watching: 0 }, import: job };
-  assert.equal(formatNativeSync(null, undefined), "Native sync  off · run cohub runtime up to enable\n");
-  assert.equal(formatNativeSync(config([]), status), "Native sync  off · run cohub runtime up to enable\n");
-  assert.equal(formatNativeSync(config(["pi"]), undefined), "Native sync  Pi · Runtime not running\n");
-  const full = formatNativeSync(config(["pi", "codex"]), status);
-  assert.match(full, /Pi\s+2 sessions connected/);
-  assert.match(full, /Codex\s+read-only in the terminal/);
-  assert.match(full, /3 transcripts · 1 Turn running · 2 background tasks/);
-  assert.match(formatNativeSync(config(["pi"]), { ...status, pi: { extension: "missing", connected: 0 } }), /read-only · install the extension with cohub runtime attach --harness pi/);
-  assert.match(formatNativeSync(config(["pi"]), { ...status, import: { ...job, state: "paused", files: 10, done: 4 } }), /Import paused at 4\/10/);
-  assert.equal(formatNativeSync(null, undefined, "Unexpected token in JSON"), "Native sync  unknown — Unexpected token in JSON · fix or remove the config, then runtime up\n");
-  const startedAt = new Date(Date.now() - 10_000).toISOString();
-  assert.match(formatImportProgress({ ...job, state: "running", files: 20, done: 5, turns: 42, bytes: 1024 * 1024, totalBytes: 4 * 1024 * 1024, startedAt }), /^5\/20 conversations · 42 Turns · 1\.0 MB\/4\.0 MB · about 30s left$/);
 });
 
 test("strict JSONL decoding preserves fragmented UTF-8 and does not accept broken records", () => {

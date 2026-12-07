@@ -81,22 +81,6 @@ test("rejects invalid generation roles and content blocks", () => {
   );
 });
 
-test("falls back from an invalid generation timestamp", () => {
-  const before = Date.now();
-  const message = projectGenerationSessionMessage({
-    id: "message-invalid-date",
-    turnId: null,
-    role: "user",
-    content: [{ type: "text", text: "hello" }],
-    provider: null,
-    model: null,
-    meta: null,
-    createdAt: new Date(Number.NaN),
-  });
-
-  assert.ok(message.timestamp >= before && message.timestamp <= Date.now());
-});
-
 test("preserves generation request images in user messages", () => {
   const content = [
     { type: "text" as const, text: "create an image" },

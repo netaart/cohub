@@ -27,8 +27,9 @@ function planFor(items: Record<string, unknown>, input: Omit<Parameters<typeof p
   return planBoardExport({ scene: boardScene(items), ...input });
 }
 
-test("planBoardExport returns null for an empty document", () => {
+test("planBoardExport returns null for an empty document or an unknown frame", () => {
   assert.equal(planFor({}, { region: { kind: "all" } }), null);
+  assert.equal(planFor({ a: box(0, 0) }, { region: { kind: "frame", id: "missing" } }), null);
 });
 
 test("all region unions every item and applies default padding", () => {
@@ -74,13 +75,6 @@ test("frame region draws the frame as a page, with what it contains", () => {
   assert.deepEqual(result.world, { x: 0, y: 0, width: 500, height: 400 });
 });
 
-test("frame region returns null for an unknown id", () => {
-  const plan = planFor({ a: box(0, 0) }, {
-    region: { kind: "frame", id: "missing" },
-  });
-  assert.equal(plan, null);
-});
-
 test("rect region selects intersecting items and is not padded", () => {
   const plan = planFor({ a: box(0, 0), b: box(800, 0) }, {
     region: { kind: "rect", rect: frame(0, 0, 200, 200) },
@@ -104,42 +98,33 @@ test("explicit padding overrides the per-region default", () => {
   assert.deepEqual(plan.world, { x: -10, y: -10, width: 120, height: 120 });
 });
 
-test("scale is clamped to the edge budget and reported as clamped", () => {
-  const plan = planFor({ a: box(0, 0) }, {
+test("scale is clamped to the edge and pixel budgets for any region size", () => {
+  const wide = planFor({ a: box(0, 0) }, {
     region: { kind: "rect", rect: frame(0, 0, 4000, 100) },
     scale: 8,
     maxEdge: 8192,
   });
-  assert.ok(plan);
-  assert.ok(plan.clamped, "expected the plan to report clamping");
-  assert.ok(plan.width <= 8192, `width ${plan.width} exceeded the edge budget`);
-  assert.equal(plan.requestedScale, 8);
-  assert.ok(plan.scale < 8);
-});
+  assert.ok(wide);
+  assert.ok(wide.clamped, "expected the plan to report clamping");
+  assert.ok(wide.width <= 8192, `width ${wide.width} exceeded the edge budget`);
+  assert.equal(wide.requestedScale, 8);
+  assert.ok(wide.scale < 8);
 
-test("scale is clamped to the pixel budget even when each edge fits", () => {
-  const plan = planFor({ a: box(0, 0) }, {
+  const square = planFor({ a: box(0, 0) }, {
     region: { kind: "rect", rect: frame(0, 0, 4000, 4000) },
     scale: 2,
     maxEdge: 8192,
     maxPixels: 4_000_000,
   });
-  assert.ok(plan);
-  assert.ok(plan.clamped);
-  assert.ok(plan.width * plan.height <= 4_000_000 + 8192);
-});
+  assert.ok(square);
+  assert.ok(square.clamped);
+  assert.ok(square.width * square.height <= 4_000_000 + 8192);
 
-/**
- * The budgets exist to keep a renderer from being asked for a texture it cannot
- * allocate, so they have to hold for *any* world size — a lower bound on scale
- * would quietly let a huge board through.
- */
-for (const [width, height] of [
-  [1_000_000, 1_000_000],
-  [1_000_000_000, 1_000_000_000],
-  [4_000_000, 100],
-] as const) {
-  test(`a ${width}x${height} region still respects both budgets`, () => {
+  for (const [width, height] of [
+    [1_000_000, 1_000_000],
+    [1_000_000_000, 1_000_000_000],
+    [4_000_000, 100],
+  ] as const) {
     const plan = planFor({ a: box(0, 0) }, {
       region: { kind: "rect", rect: frame(0, 0, width, height) },
       scale: 2,
@@ -155,8 +140,8 @@ for (const [width, height] of [
     );
     assert.ok(plan.clamped);
     assert.ok(plan.width >= 1 && plan.height >= 1);
-  });
-}
+  }
+});
 
 test("a non-finite or non-positive scale falls back to a usable one", () => {
   for (const scale of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {

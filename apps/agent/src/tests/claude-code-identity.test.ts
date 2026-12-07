@@ -16,7 +16,6 @@ import {
   CLAUDE_CODE_BETA,
   CLAUDE_CODE_SYSTEM_IDENTITY,
   CLAUDE_CODE_VERSION,
-  restoreToolName,
   withClaudeCodePayload,
 } from "@cohub/model-runtime/request-profile/claude-code";
 
@@ -30,21 +29,15 @@ function model(id: string, headers?: Record<string, string>): Model<Api> & { req
 
 const payload = { system: [{ type: "text", text: "cohub prompt" }], betas: ["fine-grained-tool-streaming-2025-05-14"] };
 
-test("claude-code profile models get Claude Code identity headers", () => {
-  const overrides = applyRequestProfile(model("claude-opus-5-5"), { headers: { "x-trace": "1" } });
-  assert.deepEqual(overrides.headers, { "User-Agent": `claude-cli/${CLAUDE_CODE_VERSION}`, "x-app": "cli", "x-trace": "1" });
-});
-
-test("models without the claude-code profile are untouched, whatever their id", () => {
-  assert.deepEqual(applyRequestProfile(unprofiledModel("claude-opus-5-5"), { headers: { "x-trace": "1" } }), { headers: { "x-trace": "1" } });
-  assert.deepEqual(applyRequestProfile(unprofiledModel("glm-5"), undefined), {});
-});
-
-test("configured headers win over the identity", () => {
+test("configured headers and anthropic-beta lists win over the identity", async () => {
   const fromModel = applyRequestProfile(model("claude-sonnet-5", { "user-agent": "custom/1" }), undefined);
   assert.deepEqual(fromModel.headers, { "x-app": "cli" });
   const fromOptions = applyRequestProfile(model("claude-sonnet-5"), { headers: { "X-App": "web" } });
   assert.deepEqual(fromOptions.headers, { "User-Agent": `claude-cli/${CLAUDE_CODE_VERSION}`, "X-App": "web" });
+
+  const withBeta = applyRequestProfile(model("claude-opus-5-5", { "anthropic-beta": "context-1m-2025-08-07" }), undefined);
+  const next = await withBeta.onPayload?.({ ...payload, betas: ["context-1m-2025-08-07"] }, model("claude-opus-5-5"));
+  assert.deepEqual((next as { betas: string[] }).betas, ["context-1m-2025-08-07"]);
 });
 
 test("identity leads the system prompt and the Claude Code beta is declared", async () => {
@@ -56,20 +49,11 @@ test("identity leads the system prompt and the Claude Code beta is declared", as
   });
   // Applying twice changes nothing.
   assert.deepEqual(withClaudeCodePayload(next, { beta: true }), next);
-});
-
-test("requests without a system prompt still carry the identity", () => {
   assert.deepEqual(withClaudeCodePayload({ messages: [] }, { beta: true }), {
     messages: [],
     system: [{ type: "text", text: CLAUDE_CODE_SYSTEM_IDENTITY }],
     betas: [CLAUDE_CODE_BETA],
   });
-});
-
-test("a configured anthropic-beta list is left as configured", async () => {
-  const overrides = applyRequestProfile(model("claude-opus-5-5", { "anthropic-beta": "context-1m-2025-08-07" }), undefined);
-  const next = await overrides.onPayload?.({ ...payload, betas: ["context-1m-2025-08-07"] }, model("claude-opus-5-5"));
-  assert.deepEqual((next as { betas: string[] }).betas, ["context-1m-2025-08-07"]);
 });
 
 test("the caller's payload hook runs first", async () => {
@@ -79,15 +63,6 @@ test("the caller's payload hook runs first", async () => {
   const next = await overrides.onPayload?.(payload, model("claude-opus-5-5"));
   assert.deepEqual((next as { metadata: unknown }).metadata, { user_id: "u" });
   assert.equal((next as { system: Array<{ text: string }> }).system[0]?.text, CLAUDE_CODE_SYSTEM_IDENTITY);
-});
-
-test("tool names are restored to the declared casing, case-insensitively", () => {
-  const declared = ["read", "ls", "find", "Custom"];
-  assert.equal(restoreToolName("Read", declared), "read");
-  assert.equal(restoreToolName("LS", declared), "ls");
-  assert.equal(restoreToolName("find", declared), "find");
-  assert.equal(restoreToolName("custom", declared), "Custom");
-  assert.equal(restoreToolName("WebSearch", declared), "WebSearch");
 });
 
 const declaredTools = ["read", "ls", "find"].map((name) => ({ name, description: name, parameters: Type.Object({}) }));

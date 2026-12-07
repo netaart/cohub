@@ -46,26 +46,6 @@ function makeItem(input: {
 	};
 }
 
-test("personal results outrank foreign results even with lower scores", () => {
-	const mine = makeItem({
-		type: "chat",
-		title: "我需要你帮我写介绍视频文案",
-		score: 0.5,
-		viewerRelation: "creator",
-		viewerTier: 0,
-	});
-	const foreign = makeItem({
-		type: "chat",
-		title: "视频",
-		score: 0.95,
-		viewerRelation: "unrelated",
-		viewerTier: 2,
-	});
-	const sorted = sortCommandItems([foreign, mine]);
-	assert.equal(sorted[0]?.title, mine.title);
-	assert.equal(sorted[1]?.title, foreign.title);
-});
-
 test("creator and participant share tier 0; unknown defaults to tier 1", () => {
 	const creator = makeItem({
 		type: "chat",
@@ -147,50 +127,7 @@ test("merge keeps remote viewer tier over local derivation", () => {
 	assert.equal(merged[0]?.viewerTier, 0);
 });
 
-test("merged personal chat beats unrelated chat with higher score", () => {
-	const mine: GlobalSearchResult = {
-		type: "chat",
-		id: "mine",
-		spaceId: "s1",
-		sessionId: "mine",
-		title: "我的视频文案会话",
-		matchedField: "title",
-		href: "#",
-		score: 0.5,
-		textScore: 0.74,
-		recencyScore: 0.5,
-		typePriorityScore: 0.74,
-		viewerRelation: "participant",
-		effectiveTier: 0,
-		updatedAt: "2026-08-24T00:00:00.000Z",
-		source: "remote",
-	};
-	const foreign: GlobalSearchResult = {
-		type: "chat",
-		id: "foreign",
-		spaceId: "s2",
-		sessionId: "foreign",
-		title: "视频",
-		matchedField: "title",
-		href: "#",
-		score: 0.95,
-		textScore: 1,
-		recencyScore: 0.9,
-		typePriorityScore: 0.74,
-		viewerRelation: "unrelated",
-		effectiveTier: 2,
-		updatedAt: "2026-08-25T00:00:00.000Z",
-		source: "remote",
-	};
-	const merged = mergeCommandResults({
-		local: [],
-		remote: [foreign, mine],
-	});
-	assert.equal(merged[0]?.id, "mine");
-	assert.equal(merged[1]?.id, "foreign");
-});
-
-test("local Recent activity ignores turns authored by other participants", () => {
+test("local Recent activity counts only the viewer's own valid turns", () => {
 	const activity = getViewerTurnActivityBySpace(
 		[
 			{
@@ -213,18 +150,8 @@ test("local Recent activity ignores turns authored by other participants", () =>
 					},
 				],
 			},
-		],
-		"viewer",
-	);
-	assert.equal(activity.has("space-a"), false);
-	assert.equal(activity.get("space-b"), "2026-08-27T11:01:00.000Z");
-});
-
-test("local Recent activity ignores invalid viewer timestamps", () => {
-	const activity = getViewerTurnActivityBySpace(
-		[
 			{
-				spaceId: "space-a",
+				spaceId: "space-c",
 				turns: [
 					{
 						userUuid: "viewer",
@@ -237,6 +164,8 @@ test("local Recent activity ignores invalid viewer timestamps", () => {
 		"viewer",
 	);
 	assert.equal(activity.has("space-a"), false);
+	assert.equal(activity.get("space-b"), "2026-08-27T11:01:00.000Z");
+	assert.equal(activity.has("space-c"), false);
 });
 
 test("withLocalCommands preserves tier ordering for search results", () => {

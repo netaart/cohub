@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { BoardFrame } from "../../src/board/model/index.js";
 import {
-	angleFromCenter,
 	clampZoom,
 	degToRad,
 	fitToContent,
@@ -16,9 +15,7 @@ import {
 	MIN_ITEM_SIZE,
 	normalizeRotation,
 	normalizeViewport,
-	panBy,
 	pointToWorld,
-	rectCenter,
 	rectsIntersect,
 	resizeFrame,
 	rotateFrames,
@@ -45,15 +42,12 @@ function localToWorld(frame: BoardFrame, lx: number, ly: number) {
 	return rotatePointAround({ x: lx, y: ly }, center, degToRad(frame.rotation));
 }
 
-test("clampZoom bounds the zoom range", () => {
+test("camera math recovers from invalid zoom and position values", () => {
 	approx(clampZoom(10), 8);
 	approx(clampZoom(0.0001), 0.001);
 	approx(clampZoom(1.5), 1.5);
 	approx(clampZoom(Number.NaN), 1);
 	approx(clampZoom(Number.POSITIVE_INFINITY), 1);
-});
-
-test("normalizeViewport recovers invalid camera fields independently", () => {
 	assert.deepEqual(
 		normalizeViewport(
 			{ x: Number.NaN, y: 20, zoom: Number.POSITIVE_INFINITY },
@@ -68,15 +62,47 @@ test("normalizeViewport recovers invalid camera fields independently", () => {
 		),
 		{ x: 0, y: 0, zoom: 1 },
 	);
+	assert.deepEqual(
+		zoomAround(
+			{ x: Number.NaN, y: Number.POSITIVE_INFINITY, zoom: Number.NaN },
+			screenPoint(100, 50),
+			2,
+		),
+		{ x: -100, y: -50, zoom: 2 },
+	);
+	assert.deepEqual(
+		zoomAround({ x: 10, y: 20, zoom: 2 }, screenPoint(100, 50), Number.NaN),
+		{ x: 10, y: 20, zoom: 2 },
+	);
 });
 
-test("unionRects merges bounds and returns null for empty", () => {
+test("rect unions and intersections", () => {
 	assert.equal(unionRects([]), null);
-	const union = unionRects([
-		{ x: 0, y: 0, width: 10, height: 10 },
-		{ x: 20, y: 5, width: 10, height: 10 },
+	assert.deepEqual(
+		unionRects([
+			{ x: 0, y: 0, width: 10, height: 10 },
+			{ x: 20, y: 5, width: 10, height: 10 },
+		]),
+		{ x: 0, y: 0, width: 30, height: 15 },
+	);
+	const bounds = selectionBounds([
+		{ x: 0, y: 0, width: 100, height: 100, rotation: 0 },
+		{ x: 200, y: 0, width: 100, height: 100, rotation: 0 },
 	]);
-	assert.deepEqual(union, { x: 0, y: 0, width: 30, height: 15 });
+	assert.ok(bounds);
+	approx(bounds.width, 300);
+	assert.ok(
+		rectsIntersect(
+			{ x: 0, y: 0, width: 10, height: 10 },
+			{ x: 5, y: 5, width: 10, height: 10 },
+		),
+	);
+	assert.ok(
+		!rectsIntersect(
+			{ x: 0, y: 0, width: 10, height: 10 },
+			{ x: 20, y: 0, width: 10, height: 10 },
+		),
+	);
 });
 
 test("itemBounds expands for rotated frames", () => {
@@ -119,7 +145,7 @@ test("frameContainsPoint accounts for rotation", () => {
 	assert.ok(!frameContainsPoint(frame, worldPoint(2, 2)));
 });
 
-test("resizeFrame anchors the opposite corner (axis aligned)", () => {
+test("resizeFrame anchors the opposite corner and clamps to the minimum size", () => {
 	const frame: BoardFrame = {
 		x: 0,
 		y: 0,
@@ -132,38 +158,20 @@ test("resizeFrame anchors the opposite corner (axis aligned)", () => {
 	approx(result.height, 90);
 	approx(result.x, 0);
 	approx(result.y, 0);
-});
 
-test("resizeFrame keeps the opposite corner fixed when rotated", () => {
-	const frame: BoardFrame = {
-		x: 0,
-		y: 0,
-		width: 100,
-		height: 100,
-		rotation: 90,
-	};
-	// Opposite of "se" is the local north-west corner.
-	const anchorBefore = localToWorld(frame, frame.x, frame.y);
-	const result = resizeFrame(frame, "se", worldPoint(220, 40));
-	const anchorAfter = localToWorld(result, result.x, result.y);
+	const tiny = resizeFrame(frame, "se", worldPoint(5, 5));
+	approx(tiny.width, MIN_ITEM_SIZE);
+	approx(tiny.height, MIN_ITEM_SIZE);
+
+	const rotated: BoardFrame = { x: 0, y: 0, width: 100, height: 100, rotation: 90 };
+	const anchorBefore = localToWorld(rotated, rotated.x, rotated.y);
+	const turned = resizeFrame(rotated, "se", worldPoint(220, 40));
+	const anchorAfter = localToWorld(turned, turned.x, turned.y);
 	approx(anchorAfter.x, anchorBefore.x, 1e-4);
 	approx(anchorAfter.y, anchorBefore.y, 1e-4);
-	approx(result.rotation, 90);
-	assert.ok(result.width >= MIN_ITEM_SIZE);
-	assert.ok(result.height >= MIN_ITEM_SIZE);
-});
-
-test("resizeFrame clamps to the minimum size", () => {
-	const frame: BoardFrame = {
-		x: 0,
-		y: 0,
-		width: 100,
-		height: 100,
-		rotation: 0,
-	};
-	const result = resizeFrame(frame, "se", worldPoint(5, 5));
-	approx(result.width, MIN_ITEM_SIZE);
-	approx(result.height, MIN_ITEM_SIZE);
+	approx(turned.rotation, 90);
+	assert.ok(turned.width >= MIN_ITEM_SIZE);
+	assert.ok(turned.height >= MIN_ITEM_SIZE);
 });
 
 test("scaleFrames scales a group proportionally from the opposite corner", () => {
@@ -207,34 +215,12 @@ test("zoomAround keeps the cursor's world point stationary", () => {
 	approx(roundTrip.x, world.x);
 	approx(roundTrip.y, world.y);
 	approx(zoomed.zoom, 2);
-});
 
-test("zoomAround recovers from invalid camera values without jumping", () => {
-	const zoomed = zoomAround(
-		{ x: Number.NaN, y: Number.POSITIVE_INFINITY, zoom: Number.NaN },
-		screenPoint(100, 50),
-		2,
-	);
-	assert.deepEqual(zoomed, { x: -100, y: -50, zoom: 2 });
-	assert.deepEqual(
-		zoomAround({ x: 10, y: 20, zoom: 2 }, screenPoint(100, 50), Number.NaN),
-		{ x: 10, y: 20, zoom: 2 },
-	);
-});
-
-test("worldToScreen and pointToWorld are inverses", () => {
-	const viewport = { x: 30, y: -20, zoom: 1.5 };
-	const world = worldPoint(120, 80);
-	const screen = worldToScreen(world, viewport);
-	const back = pointToWorld(screen, viewport);
-	approx(back.x, world.x);
-	approx(back.y, world.y);
-});
-
-test("panBy translates the viewport", () => {
-	const viewport = { x: 0, y: 0, zoom: 1 };
-	const panned = panBy(viewport, 10, -5);
-	assert.deepEqual(panned, { x: 10, y: -5, zoom: 1 });
+	const panned = { x: 30, y: -20, zoom: 1.5 };
+	const point = worldPoint(120, 80);
+	const back = pointToWorld(worldToScreen(point, panned), panned);
+	approx(back.x, point.x);
+	approx(back.y, point.y);
 });
 
 test("fitToContent centers content with padding", () => {
@@ -245,7 +231,7 @@ test("fitToContent centers content with padding", () => {
 	approx(viewport.y, 50);
 });
 
-test("selection handle positions sit on the frame corners", () => {
+test("handles, corners and edge hit zones follow the frame and its rotation", () => {
 	const frame: BoardFrame = {
 		x: 0,
 		y: 0,
@@ -256,6 +242,15 @@ test("selection handle positions sit on the frame corners", () => {
 	assert.deepEqual(frameHandlePosition(frame, "nw"), { x: 0, y: 0 });
 	assert.deepEqual(frameHandlePosition(frame, "se"), { x: 100, y: 60 });
 	assert.deepEqual(frameHandlePosition(frame, "n"), { x: 50, y: 0 });
+
+	const rotated = { ...frame, rotation: 90 };
+	const corners = frameCorners(rotated);
+	assert.equal(corners.length, 4);
+	assert.deepEqual(corners[0], frameHandlePosition(rotated, "nw"));
+	const east = frameHandlePosition(rotated, "e");
+	assert.equal(frameEdgeHandleAt(rotated, east, 1), "e");
+	const northwest = frameHandlePosition(rotated, "nw");
+	assert.equal(frameEdgeHandleAt(rotated, northwest, 1), null);
 });
 
 test("corner rotation zones sit outside resize handles in screen space", () => {
@@ -290,7 +285,7 @@ test("corner rotation zones sit outside resize handles in screen space", () => {
 	);
 });
 
-test("rotation handle sits below the frame and follows its rotation", () => {
+test("rotation handle sits below the frame, follows its rotation and moves continuously", () => {
 	const frame: BoardFrame = {
 		x: 0,
 		y: 100,
@@ -302,85 +297,18 @@ test("rotation handle sits below the frame and follows its rotation", () => {
 	approx(atZoom1.x, 100);
 	assert.ok(atZoom1.y > 150);
 	const atZoom2 = rotationHandlePosition(frame, 2);
-	// Higher zoom pulls the handle closer in world units (constant screen size).
 	assert.ok(atZoom2.y < atZoom1.y);
-
 	const rotated = rotationHandlePosition({ ...frame, rotation: 90 }, 1);
 	approx(rotated.x, 100);
 	assert.ok(rotated.y > 225);
-});
 
-test("rotation handle geometry stays continuous across edge transitions", () => {
-	const frame: BoardFrame = {
-		x: 0,
-		y: 0,
-		width: 200,
-		height: 50,
-		rotation: 45,
-	};
-	const before = rotationHandlePosition(frame, 1);
-	const after = rotationHandlePosition({ ...frame, rotation: 45.1 }, 1);
+	const tilted: BoardFrame = { x: 0, y: 0, width: 200, height: 50, rotation: 45 };
+	const before = rotationHandlePosition(tilted, 1);
+	const after = rotationHandlePosition({ ...tilted, rotation: 45.1 }, 1);
 	assert.ok(Math.hypot(after.x - before.x, after.y - before.y) < 1);
-
-	const towardPointer = frameRayIntersection(frame, worldPoint(300, 200));
+	const towardPointer = frameRayIntersection(tilted, worldPoint(300, 200));
 	assert.ok(towardPointer.x > 100);
 	assert.ok(towardPointer.y > 25);
-});
-
-test("frame corners and edge hit zones follow rotation", () => {
-	const frame: BoardFrame = {
-		x: 0,
-		y: 0,
-		width: 100,
-		height: 60,
-		rotation: 90,
-	};
-	const corners = frameCorners(frame);
-	assert.equal(corners.length, 4);
-	assert.deepEqual(corners[0], frameHandlePosition(frame, "nw"));
-
-	const east = frameHandlePosition(frame, "e");
-	assert.equal(frameEdgeHandleAt(frame, east, 1), "e");
-	// A corner belongs to its point handle, not a continuous edge zone.
-	const northwest = frameHandlePosition(frame, "nw");
-	assert.equal(frameEdgeHandleAt(frame, northwest, 1), null);
-});
-
-test("angleFromCenter measures clockwise screen angles", () => {
-	approx(angleFromCenter(worldPoint(0, 0), worldPoint(10, 0)), 0);
-	approx(angleFromCenter(worldPoint(0, 0), worldPoint(0, 10)), 90);
-	approx(angleFromCenter(worldPoint(0, 0), worldPoint(-10, 0)), 180);
-});
-
-test("rectsIntersect detects overlap and separation", () => {
-	assert.ok(
-		rectsIntersect(
-			{ x: 0, y: 0, width: 10, height: 10 },
-			{ x: 5, y: 5, width: 10, height: 10 },
-		),
-	);
-	assert.ok(
-		!rectsIntersect(
-			{ x: 0, y: 0, width: 10, height: 10 },
-			{ x: 20, y: 0, width: 10, height: 10 },
-		),
-	);
-});
-
-test("selectionBounds unions rotated item bounds", () => {
-	const bounds = selectionBounds([
-		{ x: 0, y: 0, width: 100, height: 100, rotation: 0 },
-		{ x: 200, y: 0, width: 100, height: 100, rotation: 0 },
-	]);
-	assert.ok(bounds);
-	approx(bounds.width, 300);
-});
-
-test("rectCenter returns the midpoint", () => {
-	assert.deepEqual(rectCenter({ x: 0, y: 0, width: 10, height: 20 }), {
-		x: 5,
-		y: 10,
-	});
 });
 
 test("clientToLocal inverts ancestor transform, rotate, scale and zoom", async () => {

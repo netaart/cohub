@@ -33,21 +33,19 @@ describe("mergeUserSessionListBranches", () => {
     );
     assert.equal(page.pageInfo.hasMore, true);
     assert.equal(page.pageInfo.nextCursor, encodeSessionListCursor(page.sessions.at(-1)));
-  });
 
-  it("dedupes by session id across branches", () => {
     const shared = session("s1", "2026-07-12T12:00:00.000Z");
-    const page = mergeUserSessionListBranches([[shared], [shared, session("p1", "2026-07-12T11:00:00.000Z")]], 10);
+    const deduped = mergeUserSessionListBranches([[shared], [shared, session("p1", "2026-07-12T11:00:00.000Z")]], 10);
     assert.deepEqual(
-      page.sessions.map((row) => row.id),
+      deduped.sessions.map((row) => row.id),
       ["s1", "p1"],
     );
-    assert.equal(page.pageInfo.hasMore, false);
-    assert.equal(page.pageInfo.nextCursor, null);
+    assert.equal(deduped.pageInfo.hasMore, false);
+    assert.equal(deduped.pageInfo.nextCursor, null);
   });
 
-  it("keeps null lastMessageAt after timed rows (NULLS LAST)", () => {
-    const page = mergeUserSessionListBranches(
+  it("keeps null lastMessageAt last (NULLS LAST) and breaks ties by id DESC", () => {
+    const nulls = mergeUserSessionListBranches(
       [
         [session("null-a", null), session("timed", "2026-07-12T01:00:00.000Z")],
         [session("null-b", null)],
@@ -55,12 +53,10 @@ describe("mergeUserSessionListBranches", () => {
       10,
     );
     assert.deepEqual(
-      page.sessions.map((row) => row.id),
+      nulls.sessions.map((row) => row.id),
       ["timed", "null-b", "null-a"],
     );
-  });
 
-  it("breaks ties by id DESC when activity timestamps match", () => {
     const stamp = "2026-07-12T05:00:00.000Z";
     const page = mergeUserSessionListBranches(
       [
@@ -77,7 +73,7 @@ describe("mergeUserSessionListBranches", () => {
 });
 
 describe("pickSessionsPreservingOrder", () => {
-  it("keeps the original activity order across spaces", () => {
+  it("keeps the original activity order across spaces and drops hidden rows", () => {
     const ordered = [
       { id: "s-new", spaceId: "space-b" },
       { id: "s-mid", spaceId: "space-a" },
@@ -89,17 +85,8 @@ describe("pickSessionsPreservingOrder", () => {
       pickSessionsPreservingOrder(ordered, visibleIds).map((row) => row.id),
       ["s-new", "s-mid", "s-old"],
     );
-  });
-
-  it("drops rows missing from the visibility set without reordering survivors", () => {
-    const ordered = [
-      { id: "a" },
-      { id: "hidden" },
-      { id: "b" },
-      { id: "c" },
-    ];
     assert.deepEqual(
-      pickSessionsPreservingOrder(ordered, new Set(["c", "a", "b"])).map((row) => row.id),
+      pickSessionsPreservingOrder([{ id: "a" }, { id: "hidden" }, { id: "b" }, { id: "c" }], new Set(["c", "a", "b"])).map((row) => row.id),
       ["a", "b", "c"],
     );
   });
@@ -108,14 +95,11 @@ describe("pickSessionsPreservingOrder", () => {
 describe("decodeSessionListCursor", () => {
   const id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
 
-  it("returns null for missing or blank cursors", () => {
+  it("parses timed and null-activity cursors, round-trips encoding, and treats blank as none", () => {
     assert.equal(decodeSessionListCursor(null), null);
     assert.equal(decodeSessionListCursor(undefined), null);
     assert.equal(decodeSessionListCursor(""), null);
     assert.equal(decodeSessionListCursor("   "), null);
-  });
-
-  it("parses timed and null-activity cursors", () => {
     assert.deepEqual(decodeSessionListCursor(`2026-07-12T10:00:00.000Z|${id}`), {
       date: new Date("2026-07-12T10:00:00.000Z"),
       id,
@@ -124,9 +108,7 @@ describe("decodeSessionListCursor", () => {
       date: null,
       id,
     });
-  });
 
-  it("round-trips encode → decode", () => {
     const timed = encodeSessionListCursor(session(id, "2026-07-12T10:00:00.000Z"));
     const idle = encodeSessionListCursor(session(id, null));
     assert.deepEqual(decodeSessionListCursor(timed), {
@@ -159,12 +141,9 @@ describe("decodeSessionListCursor", () => {
 });
 
 describe("parseSessionAttributionFilter", () => {
-  it("returns null when no filter is given", () => {
+  it("parses, trims and dedupes comma-separated kinds, or returns null without a filter", () => {
     assert.equal(parseSessionAttributionFilter({}), null);
     assert.equal(parseSessionAttributionFilter({ source: "  ", initiator: "" }), null);
-  });
-
-  it("parses, trims and dedupes comma-separated kinds", () => {
     assert.deepEqual(parseSessionAttributionFilter({ source: " WEB , feishu,web" }), {
       source: ["web", "feishu"],
       initiator: [],

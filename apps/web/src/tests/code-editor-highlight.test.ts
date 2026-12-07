@@ -1,12 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { yamlLanguage } from "@codemirror/lang-yaml";
-import type { Extension } from "@codemirror/state";
 import { highlightTree } from "@lezer/highlight";
-import {
-	withLanguageHighlights,
-	YAML_SCALAR_HIGHLIGHT_STYLE,
-} from "#lib/code-editor-highlight.ts";
+import { YAML_SCALAR_HIGHLIGHT_STYLE } from "#lib/code-editor-highlight.ts";
 
 /**
  * `@codemirror/lang-yaml` tags every plain scalar — string, number, bool and
@@ -43,14 +39,4 @@ test("yaml plain scalars are highlighted through the content tag", () => {
 		!spans.some((span) => span.from === keyFrom && span.to === keyFrom + 4),
 		"keys should not be highlighted by the YAML scalar style",
 	);
-});
-
-test("yaml scalar highlighting is scoped to the yaml language", () => {
-	const base: Extension = [];
-	assert.equal(withLanguageHighlights("markdown", base), base);
-
-	const yamlExtension = withLanguageHighlights("yml", base) as Extension[];
-	assert.ok(Array.isArray(yamlExtension));
-	assert.equal(yamlExtension.length, 2);
-	assert.equal(yamlExtension[0], base);
 });

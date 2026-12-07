@@ -33,15 +33,18 @@ test("attach round-trips the embedder and shell", () => {
   });
 });
 
-test("attach rejects a malformed embedder or shell", () => {
+test("attach and shell.changed reject a malformed or missing embedder or shell", () => {
   const base = { protocol: "cohub.app.embed", version: 1, type: "attach", embedId: "e" };
   assert.equal(parseAppEmbedAttach({ ...base, embedder: { appId: "nope" }, shell: null }), null);
   assert.equal(parseAppEmbedAttach({ ...base, embedder: { appId: APP_ID }, shell: { space: { id: "x" } } }), null);
   assert.equal(parseAppEmbedAttach({ ...base, embedder: { appId: APP_ID }, shell: "space" }), null);
   assert.equal(parseAppEmbedAttach({ ...base, embedder: { appId: APP_ID }, shell: null })?.shell, null);
+  const envelope = { protocol: "cohub.app.embed", version: 1, embedId: "embed-1" };
+  assert.equal(parseAppEmbedShellChanged({ ...envelope, type: "shell.changed" }), null);
+  assert.equal(parseAppEmbedAttach({ ...envelope, type: "attach", embedder: { appId: APP_ID } }), null);
 });
 
-test("shell hints tolerate a missing shell and drop oversized names", () => {
+test("shell hints tolerate a missing shell, drop oversized names and keep the Space → Session → Turn hierarchy", () => {
   assert.equal(parseAppEmbedShell(null), null);
   assert.equal(parseAppEmbedShell(undefined), undefined);
   assert.deepEqual(parseAppEmbedShell({ space: null, session: null, turn: null }), {
@@ -54,9 +57,6 @@ test("shell hints tolerate a missing shell and drop oversized names", () => {
     { space: { id: SPACE_ID, name: null }, session: null, turn: null },
   );
   assert.equal(parseAppEmbedShell({ space: { id: SPACE_ID } }), undefined);
-});
-
-test("shell hints keep the Space → Session → Turn hierarchy", () => {
   assert.equal(parseAppEmbedShell({ space: null, session: { id: SESSION_ID }, turn: null }), undefined);
   assert.equal(
     parseAppEmbedShell({ space: { id: SPACE_ID }, session: null, turn: { id: SESSION_ID } }),
@@ -80,12 +80,6 @@ test("shell.changed and close.request carry the embed id", () => {
     embedId: "embed-1",
   });
   assert.equal(parseAppEmbedCloseRequest({ protocol: "cohub.app.embed", version: 1, type: "close.request" }), null);
-});
-
-test("a missing shell is rejected rather than read as null", () => {
-  const base = { protocol: "cohub.app.embed", version: 1, embedId: "embed-1" };
-  assert.equal(parseAppEmbedShellChanged({ ...base, type: "shell.changed" }), null);
-  assert.equal(parseAppEmbedAttach({ ...base, type: "attach", embedder: { appId: APP_ID } }), null);
 });
 
 test("attach.request is a bare envelope", () => {

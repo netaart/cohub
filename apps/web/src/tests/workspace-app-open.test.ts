@@ -50,41 +50,49 @@ function overlayMeta(): AppMeta {
 	return { presentation: { surface: "overlay" } };
 }
 
-test("an explicit overlay request opens an overlay and does not look up meta", async () => {
+test("an explicit surface request wins without looking up meta", async () => {
 	const ports = recordingPorts({
 		loadMeta: async () => overlayMeta(),
 	});
-	const result = await openPublishedApp({ ...OPEN, surface: "overlay" }, ports);
-	assert.deepEqual(result, { ok: true, surface: "overlay" });
+	assert.deepEqual(
+		await openPublishedApp({ ...OPEN, surface: "overlay" }, ports),
+		{ ok: true, surface: "overlay" },
+	);
+	assert.deepEqual(
+		await openPublishedApp(
+			{ ...OPEN, surface: "window", meta: overlayMeta() },
+			ports,
+		),
+		{ ok: true, surface: "window" },
+	);
 	assert.equal(ports.overlays.length, 1);
-	assert.equal(ports.windows.length, 0);
+	assert.equal(ports.windows.length, 1);
 	assert.deepEqual(ports.loads, []);
 });
 
-test("an explicit window request wins over a declared overlay", async () => {
-	const ports = recordingPorts();
-	const result = await openPublishedApp(
-		{ ...OPEN, surface: "window", meta: overlayMeta() },
-		ports,
-	);
-	assert.deepEqual(result, { ok: true, surface: "window" });
-	assert.equal(ports.windows.length, 1);
-	assert.equal(ports.overlays.length, 0);
-});
-
-test("a published overlay declaration opens as an overlay", async () => {
-	const ports = recordingPorts();
+test("a published overlay declaration, given or loaded, opens as an overlay", async () => {
+	const ports = recordingPorts({
+		loadMeta: async () => overlayMeta(),
+	});
 	const result = await openPublishedApp(
 		{ ...OPEN, meta: overlayMeta() },
 		ports,
 	);
 	assert.deepEqual(result, { ok: true, surface: "overlay" });
+	assert.deepEqual(ports.loads, []);
 	const overlay = ports.overlays[0] as {
 		invocation: { surface: string; source: string; spaceId: string };
 	};
 	assert.equal(overlay.invocation.surface, "overlay");
 	assert.equal(overlay.invocation.source, "user");
 	assert.equal(overlay.invocation.spaceId, "space-1");
+
+	assert.deepEqual(await openPublishedApp(OPEN, ports), {
+		ok: true,
+		surface: "overlay",
+	});
+	assert.deepEqual(ports.loads, ["app-1"]);
+	assert.equal(ports.overlays.length, 2);
 });
 
 test("known window meta, or no declaration, opens as a tab without fetching", async () => {
@@ -105,16 +113,6 @@ test("known window meta, or no declaration, opens as a tab without fetching", as
 	assert.deepEqual(ports.loads, []);
 	assert.equal(ports.overlays.length, 0);
 	assert.equal(ports.windows.length, 2);
-});
-
-test("missing meta loads the published declaration before choosing a surface", async () => {
-	const ports = recordingPorts({
-		loadMeta: async () => overlayMeta(),
-	});
-	const result = await openPublishedApp(OPEN, ports);
-	assert.deepEqual(result, { ok: true, surface: "overlay" });
-	assert.deepEqual(ports.loads, ["app-1"]);
-	assert.equal(ports.overlays.length, 1);
 });
 
 test("a failed meta lookup falls back to a window", async () => {

@@ -13,13 +13,10 @@ const PROD = "{id}.apps.cohub.live";
 const DEV = "{id}-dev.netaverses.cc";
 
 describe("parseCohubAppHostTemplate", () => {
-  it("accepts a single-token hostname and normalizes case", () => {
+  it("accepts a single-token hostname, normalizes case and treats absent configuration as disabled", () => {
     assert.equal(parseCohubAppHostTemplate(PROD), PROD);
     assert.equal(parseCohubAppHostTemplate("  {ID}.Apps.Cohub.Live  "), PROD);
     assert.equal(parseCohubAppHostTemplate(DEV), DEV);
-  });
-
-  it("treats absent configuration as disabled", () => {
     assert.equal(parseCohubAppHostTemplate(undefined), null);
     assert.equal(parseCohubAppHostTemplate(null), null);
     assert.equal(parseCohubAppHostTemplate("   "), null);

@@ -37,43 +37,7 @@ function createMessage(): AgentMessage {
   } as AgentMessage;
 }
 
-test("Agent projects JSONL sidecar descriptions while custom entries stay out of normal context", async () => {
-  const { prepareAgentImagesForModel } = await import("../runtime/image-to-text.js");
-  const sessionManager = SessionManager.create("/workspace", "/tmp");
-  const message = createMessage();
-  const sourceEntryId = sessionManager.appendMessage(message, { id: "entry-u1" });
-  sessionManager.appendCustomEntry("image_description.v1", {
-    sourceEntryId,
-    imageIndex: 0,
-    text: "A terminal displaying a build result.",
-    provider: "cohub",
-    model: "vlm",
-    usage: { input: 10, output: 5, totalTokens: 15 },
-    generatedAt: "2026-08-03T10:00:00.000Z",
-  });
-
-  assert.equal(sessionManager.buildSessionContext().messages.length, 1);
-  const context = { systemPrompt: "", messages: [message] } as Context;
-  const prepared = await prepareAgentImagesForModel({
-    context,
-    targetModel: textModel,
-    config,
-    sessionManager,
-    sessionId: "session-1",
-    executionTurnId: "turn-current",
-  });
-
-  assert.equal(prepared.calls.length, 0);
-  const projectedContent = prepared.context.messages[0]?.content;
-  const originalContent = context.messages[0]?.content;
-  assert.ok(Array.isArray(projectedContent));
-  assert.ok(Array.isArray(originalContent));
-  assert.equal((projectedContent[1] as { type: string }).type, "text");
-  assert.match((projectedContent[1] as { text: string }).text, /terminal displaying/);
-  assert.equal((originalContent[1] as { type: string }).type, "image");
-});
-
-test("Agent projection keeps uncloneable tool references and does not mutate the original context", async () => {
+test("Agent projects JSONL sidecar descriptions without mutating the context or exposing custom entries", async () => {
   const { prepareAgentImagesForModel } = await import("../runtime/image-to-text.js");
   const sessionManager = SessionManager.create("/workspace", "/tmp");
   const message = createMessage();
@@ -87,6 +51,7 @@ test("Agent projection keeps uncloneable tool references and does not mutate the
     usage: { input: 8, output: 4, totalTokens: 12 },
     generatedAt: "2026-08-03T10:00:00.000Z",
   });
+  assert.equal(sessionManager.buildSessionContext().messages.length, 1);
 
   const execute = async () => ({ content: [{ type: "text", text: "ok" }] });
   const tools = [{ name: "shell", description: "Run a command", parameters: {}, execute }];

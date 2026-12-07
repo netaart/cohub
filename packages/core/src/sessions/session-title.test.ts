@@ -8,13 +8,12 @@ const image: ContentBlock = {
   source: { type: "url", url: "https://example.com/image.png" },
 };
 
-test("derives a normalized fallback title from message text", () => {
+test("derives a normalized fallback title from text, generation requests or images", () => {
   assert.equal(deriveSessionFallbackTitle({
     content: [{ type: "text", text: "  Plan   the release  " }],
   }), "Plan the release");
-});
+  assert.equal(deriveSessionFallbackTitle({ content: [image] }), "Image");
 
-test("unwraps generation request content", () => {
   const content: ContentBlock[] = [{
     type: "text",
     text: JSON.stringify({
@@ -23,10 +22,6 @@ test("unwraps generation request content", () => {
     }),
   }];
   assert.equal(deriveSessionFallbackTitle({ content, generationRequest: true }), "Create a product mockup");
-});
-
-test("uses an image fallback when no text is available", () => {
-  assert.equal(deriveSessionFallbackTitle({ content: [image] }), "Image");
 });
 
 test("uses the original direct shell command as a deterministic title", () => {
@@ -45,7 +40,7 @@ test("only generates titles for model-supported content", () => {
   assert.equal(shouldGenerateSessionTitle({ content: [{ type: "text", text: "  " }] }), false);
 });
 
-test("fails open for malformed message content", () => {
+test("fails open for malformed message and generation request content", () => {
   for (const content of [
     [null],
     [{}],
@@ -57,9 +52,6 @@ test("fails open for malformed message content", () => {
       content: content as unknown as ContentBlock[],
     }), null);
   }
-});
-
-test("fails open for malformed generation request content", () => {
   for (const nested of [[null], [{}], [{ type: "image", source: null }]]) {
     const content: ContentBlock[] = [{
       type: "text",

@@ -10,43 +10,37 @@ import {
 	shouldRequestRuntimeStatus,
 } from "../lib/features/space/runtime-status-policy.ts";
 
-test("a never-probed Space is requested immediately", () => {
-	const state = createRuntimeStatusFreshness();
-	assert.equal(shouldRequestRuntimeStatus(state, { now: 1_000 }), true);
-});
-
-test("a recent success collapses duplicate probes", () => {
-	const state = createRuntimeStatusFreshness();
-	state.lastSuccessAt = 10_000;
+test("probes run when never made, stale, past backoff or forced", () => {
 	assert.equal(
-		shouldRequestRuntimeStatus(state, {
+		shouldRequestRuntimeStatus(createRuntimeStatusFreshness(), { now: 1_000 }),
+		true,
+	);
+
+	const fresh = createRuntimeStatusFreshness();
+	fresh.lastSuccessAt = 10_000;
+	assert.equal(
+		shouldRequestRuntimeStatus(fresh, {
 			now: 10_000 + RUNTIME_STATUS_MIN_INTERVAL_MS - 1,
 		}),
 		false,
 	);
 	assert.equal(
-		shouldRequestRuntimeStatus(state, {
+		shouldRequestRuntimeStatus(fresh, {
 			now: 10_000 + RUNTIME_STATUS_MIN_INTERVAL_MS,
 		}),
 		true,
 	);
-});
 
-test("an explicit force ignores freshness and backoff", () => {
-	const state = createRuntimeStatusFreshness();
-	state.lastSuccessAt = 10_000;
-	state.retryAt = 60_000;
+	const backingOff = createRuntimeStatusFreshness();
+	backingOff.retryAt = 60_000;
+	assert.equal(shouldRequestRuntimeStatus(backingOff, { now: 59_999 }), false);
+	assert.equal(shouldRequestRuntimeStatus(backingOff, { now: 60_000 }), true);
+
+	backingOff.lastSuccessAt = 10_000;
 	assert.equal(
-		shouldRequestRuntimeStatus(state, { now: 11_000, force: true }),
+		shouldRequestRuntimeStatus(backingOff, { now: 11_000, force: true }),
 		true,
 	);
-});
-
-test("an active backoff window suppresses probes", () => {
-	const state = createRuntimeStatusFreshness();
-	state.retryAt = 60_000;
-	assert.equal(shouldRequestRuntimeStatus(state, { now: 59_999 }), false);
-	assert.equal(shouldRequestRuntimeStatus(state, { now: 60_000 }), true);
 });
 
 test("missing routes back off far longer than transient failures", () => {

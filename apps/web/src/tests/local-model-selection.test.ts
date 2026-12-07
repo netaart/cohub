@@ -37,39 +37,26 @@ test("local requests restore per harness from what was sent", () => {
 		turn(1, "pi", { model: "pi-model", thinkingLevel: "xhigh" }),
 		turn(2, "codex", { model: "codex-model", thinkingLevel: "off" }),
 		turn(3, "cohub", { model: "cloud-model", thinkingLevel: "high" }),
-	];
-	assert.deepEqual(resolveLocalModelFromTurns(turns, "pi"), {
-		provider: "fixture",
-		id: "pi-model",
-		thinkingLevel: "xhigh",
-	});
-	assert.deepEqual(resolveLocalModelFromTurns(turns, "codex"), {
-		provider: "fixture",
-		id: "codex-model",
-		thinkingLevel: "off",
-	});
-});
-
-test("a request without a model does not resurrect an earlier override", () => {
-	const turns = [
-		turn(1, "pi", { model: "pi-model", thinkingLevel: "xhigh" }),
-		turn(2, "pi"),
-	];
-	assert.equal(resolveLocalModelFromTurns(turns, "pi"), null);
-});
-
-test("direct generations are not local requests", () => {
-	const turns = [
-		turn(1, "pi", { model: "pi-model" }),
 		{
-			...turn(2, "pi", { model: "image-model", thinkingLevel: "max" }),
+			...turn(4, "codex", { model: "image-model", thinkingLevel: "max" }),
 			executionKind: "direct_generation" as const,
 		},
 	];
 	assert.deepEqual(resolveLocalModelFromTurns(turns, "pi"), {
 		provider: "fixture",
 		id: "pi-model",
+		thinkingLevel: "xhigh",
 	});
+	assert.deepEqual(
+		resolveLocalModelFromTurns(turns, "codex"),
+		{ provider: "fixture", id: "codex-model", thinkingLevel: "off" },
+		"direct generations are not local requests",
+	);
+	assert.equal(
+		resolveLocalModelFromTurns([...turns, turn(5, "pi")], "pi"),
+		null,
+		"a request without a model does not resurrect an earlier override",
+	);
 });
 
 const catalog: RuntimeCapabilities["models"] = [
@@ -95,16 +82,14 @@ const catalog: RuntimeCapabilities["models"] = [
 	{ harness: "codex", provider: "openai", id: "plain", name: "Plain" },
 ];
 
-test("without a request the Harness default model runs at its default level", () => {
-	assert.deepEqual(resolveLocalModel(catalog, null), {
+test("requests resolve against the Runtime catalog and its default model", () => {
+	const fallback = {
 		provider: "openai",
 		id: "default",
 		name: "Default model",
 		thinkingLevel: "medium",
-	});
-});
-
-test("a requested level is clamped to the requested model", () => {
+	};
+	assert.deepEqual(resolveLocalModel(catalog, null), fallback);
 	assert.deepEqual(
 		resolveLocalModel(catalog, {
 			provider: "openai",
@@ -112,11 +97,36 @@ test("a requested level is clamped to the requested model", () => {
 			thinkingLevel: "low",
 		}),
 		{ provider: "openai", id: "deep", name: "Deep", thinkingLevel: "medium" },
+		"a requested level is clamped to the requested model",
 	);
 	assert.equal(
 		resolveLocalModel(catalog, { provider: "openai", id: "deep" })
 			?.thinkingLevel,
 		"high",
+	);
+	assert.deepEqual(
+		resolveLocalModel(catalog, {
+			provider: "openai",
+			id: "plain",
+			thinkingLevel: "high",
+		}),
+		{ provider: "openai", id: "plain", name: "Plain" },
+		"a model without a level choice sends no level",
+	);
+	assert.deepEqual(
+		resolveLocalModel(catalog, {
+			provider: "openai",
+			id: "removed",
+			thinkingLevel: "xhigh",
+		}),
+		fallback,
+	);
+
+	const legacy = catalog.map(({ isDefault: _, ...model }) => model);
+	assert.equal(resolveLocalModel(legacy, null), null);
+	assert.equal(
+		resolveLocalModel(legacy, { provider: "openai", id: "deep" })?.id,
+		"deep",
 	);
 });
 
@@ -146,37 +156,6 @@ test("ultra is offered only where declared and restores from a request", () => {
 			"codex",
 		)?.thinkingLevel,
 		"ultra",
-	);
-});
-
-test("a model without a level choice sends no level", () => {
-	assert.deepEqual(
-		resolveLocalModel(catalog, {
-			provider: "openai",
-			id: "plain",
-			thinkingLevel: "high",
-		}),
-		{ provider: "openai", id: "plain", name: "Plain" },
-	);
-});
-
-test("a model the Runtime no longer offers falls back to the default at its own level", () => {
-	assert.deepEqual(
-		resolveLocalModel(catalog, {
-			provider: "openai",
-			id: "removed",
-			thinkingLevel: "xhigh",
-		}),
-		resolveLocalModel(catalog, null),
-	);
-});
-
-test("a catalog without a declared default resolves only explicit requests", () => {
-	const legacy = catalog.map(({ isDefault: _, ...model }) => model);
-	assert.equal(resolveLocalModel(legacy, null), null);
-	assert.equal(
-		resolveLocalModel(legacy, { provider: "openai", id: "deep" })?.id,
-		"deep",
 	);
 });
 

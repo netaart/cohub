@@ -21,13 +21,11 @@ const window = (contextWindow: number): ModelsConfig => ({ providers: { cohub: {
 
 const chat = (config: ModelsConfig) => config.providers.cohub?.models?.[0];
 
-test("platform value applies when nothing overrides it", () => {
-  const model = chat(resolveModelsConfigContext({ platform }));
-  assert.equal(model?.contextWindow, 200_000);
-  assert.equal(model?.contextWindowSource, "platform");
-});
-
 test("priority is platform < mod < user, and later mods win", () => {
+  const base = chat(resolveModelsConfigContext({ platform }));
+  assert.equal(base?.contextWindow, 200_000);
+  assert.equal(base?.contextWindowSource, "platform");
+
   const mods = [{ config: window(150_000), ref: "first" }, { config: window(120_000), ref: "studio" }];
   const modded = chat(resolveModelsConfigContext({ platform, mods }));
   assert.equal(modded?.contextWindow, 120_000);

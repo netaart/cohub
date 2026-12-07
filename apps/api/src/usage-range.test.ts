@@ -102,21 +102,24 @@ test("model rankings reuse usage rows and aggregate matching models", () => {
   });
 });
 
-test("user usage range defaults to 30 rolling days", () => {
+test("user usage range defaults to 30 rolling days and treats date-only to as an exclusive UTC boundary", () => {
   const result = resolveUserUsageRange({}, now);
   assert.equal(result.days, 30);
   assert.equal(result.range.to, now.toISOString());
   assert.equal(result.startDate.toISOString(), "2026-07-17T12:00:00.000Z");
+
+  const dated = resolveUserUsageRange({ from: "2026-08-01", to: "2026-08-08" }, now);
+  assert.equal(dated.days, 7);
+  assert.equal(dated.startDate.toISOString(), "2026-08-01T00:00:00.000Z");
+  assert.equal(dated.endDate.toISOString(), "2026-08-08T00:00:00.000Z");
 });
 
-test("user usage range treats date-only to as an exclusive UTC boundary", () => {
-  const result = resolveUserUsageRange({ from: "2026-08-01", to: "2026-08-08" }, now);
-  assert.equal(result.days, 7);
-  assert.equal(result.startDate.toISOString(), "2026-08-01T00:00:00.000Z");
-  assert.equal(result.endDate.toISOString(), "2026-08-08T00:00:00.000Z");
-});
-
-test("user usage range rejects conflicting and unbounded inputs", () => {
+test("user usage range accepts up to 366 days and rejects conflicting, unbounded or longer inputs", () => {
+  assert.equal(resolveUserUsageRange({ days: "366" }, now).days, 366);
+  assert.throws(
+    () => resolveUserUsageRange({ days: "367" }, now),
+    /between 1 and 366/,
+  );
   assert.throws(
     () => resolveUserUsageRange({ days: "30", from: "2026-08-01" }, now),
     InvalidUsageRangeError,
@@ -132,13 +135,5 @@ test("user usage range rejects conflicting and unbounded inputs", () => {
   assert.throws(
     () => resolveUserUsageRange({ from: "2025-01-01", to: "2026-08-08" }, now),
     /cannot exceed 366 days/,
-  );
-});
-
-test("user usage range accepts 366 days and rejects larger values", () => {
-  assert.equal(resolveUserUsageRange({ days: "366" }, now).days, 366);
-  assert.throws(
-    () => resolveUserUsageRange({ days: "367" }, now),
-    /between 1 and 366/,
   );
 });

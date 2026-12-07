@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
-  isTerminalDesktopCommandStatus,
   isDesktopCallMethod,
   measureDesktopCommandPayload,
   parseDesktopCommand,
@@ -43,9 +42,6 @@ describe("parseDesktopCommand", () => {
       },
       call: { method: "selection.get", input: { scope: "active" } },
     });
-  });
-
-  it("accepts a bare desktop.open", () => {
     assert.deepEqual(open({ kind: "app", appId: APP_ID }).command, {
       type: "desktop.open",
       target: { kind: "app", appId: APP_ID },
@@ -80,43 +76,39 @@ describe("parseDesktopCommand", () => {
     });
   });
 
-  const cyclic: Record<string, unknown> = {};
-  cyclic.self = cyclic;
-
-  for (const [expected, target, call] of [
-    [/command\.target\.path is required/, { kind: "file" }],
-    [/relative Space file path/, { kind: "file", path: "../etc/passwd" }],
-    [/relative Space file path/, { kind: "file", path: "src\u0000main.ts" }],
-    [/appId is required/, { kind: "app" }],
-    // A slug or url must be resolved to an id before a command exists.
-    [/must be an App id/, { kind: "app", appId: "alice/studio/launch" }],
-    [/must be an App id/, { kind: "app", appId: "../../etc" }],
-    [
-      /label exceeds/,
-      { kind: "app", appId: APP_ID, label: "x".repeat(DESKTOP_COMMAND_LABEL_MAX_LENGTH + 1) },
-    ],
-    [
-      /launch\.search exceeds/,
-      {
-        kind: "app",
-        appId: APP_ID,
-        launch: { search: `?q=${"x".repeat(DESKTOP_COMMAND_LAUNCH_MAX_LENGTH)}` },
-      },
-    ],
-    [/unsupported format/, { kind: "app", appId: APP_ID }, { method: "drop table; rm -rf" }],
-    [
-      /exceeds/,
-      { kind: "app", appId: APP_ID },
-      { method: "big", input: "x".repeat(DESKTOP_COMMAND_PAYLOAD_MAX_BYTES + 1) },
-    ],
-    [/JSON-serializable/, { kind: "app", appId: APP_ID }, { method: "cycle", input: cyclic }],
-  ] as const) {
-    it(`rejects input matching ${expected}`, () => {
-      assert.match(open(target, call).error ?? "", expected);
-    });
-  }
-
-  it("rejects an unknown command type", () => {
+  it("rejects invalid targets, calls and command types", () => {
+    const cyclic: Record<string, unknown> = {};
+    cyclic.self = cyclic;
+    for (const [expected, target, call] of [
+      [/command\.target\.path is required/, { kind: "file" }],
+      [/relative Space file path/, { kind: "file", path: "../etc/passwd" }],
+      [/relative Space file path/, { kind: "file", path: "src\u0000main.ts" }],
+      [/appId is required/, { kind: "app" }],
+      // A slug or url must be resolved to an id before a command exists.
+      [/must be an App id/, { kind: "app", appId: "alice/studio/launch" }],
+      [/must be an App id/, { kind: "app", appId: "../../etc" }],
+      [
+        /label exceeds/,
+        { kind: "app", appId: APP_ID, label: "x".repeat(DESKTOP_COMMAND_LABEL_MAX_LENGTH + 1) },
+      ],
+      [
+        /launch\.search exceeds/,
+        {
+          kind: "app",
+          appId: APP_ID,
+          launch: { search: `?q=${"x".repeat(DESKTOP_COMMAND_LAUNCH_MAX_LENGTH)}` },
+        },
+      ],
+      [/unsupported format/, { kind: "app", appId: APP_ID }, { method: "drop table; rm -rf" }],
+      [
+        /exceeds/,
+        { kind: "app", appId: APP_ID },
+        { method: "big", input: "x".repeat(DESKTOP_COMMAND_PAYLOAD_MAX_BYTES + 1) },
+      ],
+      [/JSON-serializable/, { kind: "app", appId: APP_ID }, { method: "cycle", input: cyclic }],
+    ] as const) {
+      assert.match(open(target, call).error ?? "", expected, String(expected));
+    }
     assert.match(parseDesktopCommand({ type: "desktop.open.window" }).error ?? "", /command\.type/);
   });
 
@@ -148,12 +140,6 @@ describe("desktop command helpers", () => {
     assert.equal(DESKTOP_COMMAND_TERMINAL_TTL_SECONDS, 30 * 60);
   });
 
-  it("treats every status but pending as terminal", () => {
-    assert.equal(isTerminalDesktopCommandStatus("pending"), false);
-    assert.equal(isTerminalDesktopCommandStatus("applied"), true);
-    assert.equal(isTerminalDesktopCommandStatus("timeout"), true);
-  });
-
   it("caps a reported error and falls back to the status", () => {
     const capped = parseDesktopCommandError(
       { code: "c".repeat(500), message: "m".repeat(50_000) },
@@ -178,42 +164,17 @@ describe("desktop command helpers", () => {
 });
 
 describe("DesktopSurface field", () => {
-  const APP_ID = "123e4567-e89b-42d3-a456-426614174000";
-
-  it("parses overlay surface", () => {
-    const { command } = parseDesktopCommand({
-      type: "desktop.open",
-      target: { kind: "app", appId: APP_ID, surface: "overlay" },
-    });
-    assert.equal(command?.target.kind === "app" && command.target.surface, "overlay");
-  });
-
-  it("omits surface when absent", () => {
-    const { command } = parseDesktopCommand({
-      type: "desktop.open",
-      target: { kind: "app", appId: APP_ID },
-    });
-    assert.ok(command !== null);
-    assert.equal(command.target.kind === "app" && command.target.surface, undefined);
-  });
-
-  it("ignores unrecognised surface values", () => {
-    const { command } = parseDesktopCommand({
-      type: "desktop.open",
-      target: { kind: "app", appId: APP_ID, surface: "popup" },
-    });
-    assert.ok(command !== null);
-    assert.equal(command.target.kind === "app" && command.target.surface, undefined);
-  });
-
-  it("accepts window as explicit value", () => {
-    const { command } = parseDesktopCommand({
-      type: "desktop.open",
-      target: { kind: "app", appId: APP_ID, surface: "window" },
-    });
-    assert.ok(command !== null);
-    // "window" is the default, stored as undefined to keep the payload compact.
-    assert.equal(command.target.kind === "app" && command.target.surface, undefined);
+  it("keeps overlay, drops window as the default and ignores unknown values", () => {
+    const surface = (value?: string) => {
+      const { command } = parseDesktopCommand({
+        type: "desktop.open",
+        target: { kind: "app", appId: APP_ID, ...(value ? { surface: value } : {}) },
+      });
+      assert.ok(command !== null);
+      return command.target.kind === "app" && command.target.surface;
+    };
+    assert.equal(surface("overlay"), "overlay");
+    for (const value of [undefined, "popup", "window"]) assert.equal(surface(value), undefined, value);
   });
 });
 

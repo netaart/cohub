@@ -14,16 +14,13 @@ const song2 = {
 	},
 } as unknown as PublicGenerationDeclaration;
 
-test("board generation accepts a JSON object for an object parameter", () => {
+test("board generation requires a JSON object for an object parameter and still checks numbers", () => {
 	assert.equal(
 		validateBoardGenerationParameters(song2, {
 			harmony: { follow: ["intro", "verse", "chorus", "outro"] },
 		}),
 		null,
 	);
-});
-
-test("board generation rejects text and arrays for an object parameter", () => {
 	assert.equal(
 		validateBoardGenerationParameters(song2, {
 			harmony: '{"follow":["verse"]}',
@@ -34,9 +31,6 @@ test("board generation rejects text and arrays for an object parameter", () => {
 		validateBoardGenerationParameters(song2, { harmony: ["verse"] }),
 		"harmony must be a JSON object.",
 	);
-});
-
-test("board generation keeps checking numbers as before", () => {
 	assert.equal(
 		validateBoardGenerationParameters(song2, { seed: 1.5 }),
 		"seed must be a valid integer.",
@@ -47,11 +41,8 @@ test("board generation keeps checking numbers as before", () => {
 	);
 });
 
-test("cached generation models keep declarations with object parameters", () => {
+test("cached generation models keep object parameters but reject a non-object default", () => {
 	assert.equal(isValidCachedGenerationModel(song2), true);
-});
-
-test("cached generation models reject an object parameter with a non-object default", () => {
 	const broken = structuredClone(song2) as unknown as {
 		parameters: Record<string, Record<string, unknown>>;
 	};

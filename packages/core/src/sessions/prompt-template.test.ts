@@ -3,7 +3,7 @@ import test from "node:test";
 import { expandPromptContent } from "./prompt.js";
 import { parsePromptCommand, renderPromptTemplate } from "./prompt-template.js";
 
-test("renders Cohub IDs and prompt arguments", () => {
+test("renders Cohub IDs, split positional arguments and $@ verbatim", () => {
   const rendered = renderPromptTemplate(
     "Session {{cohub.session.id}} in {{ cohub.space.id }} for {{cohub.user.uuid}}: $1 / $@",
     { args: ["first", "second"], argsText: "first second" },
@@ -11,6 +11,10 @@ test("renders Cohub IDs and prompt arguments", () => {
   );
 
   assert.equal(rendered, "Session session-1 in space-1 for user-1: first / first second");
+
+  const command = parsePromptCommand('/plan\na "b  c"');
+  assert.ok(command);
+  assert.equal(renderPromptTemplate("$1|$2|$@", command), 'a|b  c|a "b  c"');
 });
 
 test("preserves unknown and unavailable system variables", () => {
@@ -26,12 +30,6 @@ test("preserves unknown and unavailable system variables", () => {
 test("does not interpret system variables introduced through arguments", () => {
   const rendered = renderPromptTemplate("Value: $1", { args: ["{{cohub.session.id}}"], argsText: "{{cohub.session.id}}" }, { sessionId: "session-1" });
   assert.equal(rendered, "Value: {{cohub.session.id}}");
-});
-
-test("renders $@ verbatim and positional arguments split", () => {
-  const command = parsePromptCommand('/plan\na "b  c"');
-  assert.ok(command);
-  assert.equal(renderPromptTemplate("$1|$2|$@", command), 'a|b  c|a "b  c"');
 });
 
 test("passes session context through prompt expansion", async () => {
@@ -56,7 +54,7 @@ test("passes session context through prompt expansion", async () => {
   });
 });
 
-test("local harness expands prompt templates and forwards skills to the service", async () => {
+test("local harness expands prompt templates and passes skills the service declines through", async () => {
   const calls: string[] = [];
   const deps = {
     expandPromptTemplate: async () => {
@@ -95,6 +93,7 @@ test("local harness expands prompt templates and forwards skills to the service"
   assert.deepEqual(calls, ["template", "skill:/skill:review"]);
   assert.equal(skill.skillUsage, null);
   assert.equal(skill.promptTemplate, null);
+  assert.equal(skill.content[0] && skill.content[0].type === "text" ? skill.content[0].text : "", "/skill:review");
 
   const shell = await expandPromptContent(deps, {
     content: [{ type: "text", text: "!ls -la" }],
@@ -171,26 +170,6 @@ test("local harness forwards skill commands to the skill service with the harnes
   assert.deepEqual(skillCalls, ["pi"]);
   assert.equal(result.skillUsage?.name, "review");
   assert.equal(result.promptTemplate, null);
-});
-
-test("local harness passes unknown-to-platform skills through when the service declines", async () => {
-  const deps = {
-    expandPromptTemplate: async () => null,
-    expandSkillCommand: async () => null,
-  };
-
-  const result = await expandPromptContent(deps, {
-    content: [{ type: "text", text: "/skill:local-only" }],
-    userId: "user-1",
-    spaceId: "space-1",
-    harness: "pi",
-    sandboxSemantics: false,
-  });
-
-  assert.equal(result.skillUsage, null);
-  assert.equal(result.promptTemplate, null);
-  assert.equal(result.content[0]?.type, "text");
-  assert.equal(result.content[0] && result.content[0].type === "text" ? result.content[0].text : "", "/skill:local-only");
 });
 
 test("expands the leading text block and keeps attachments", async () => {

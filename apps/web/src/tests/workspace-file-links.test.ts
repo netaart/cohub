@@ -6,20 +6,16 @@ import {
 	parsePublicFileHref,
 } from "#lib/workspace-file-links.ts";
 
-test("resolves workspace-prefixed paths", () => {
+test("resolves workspace-prefixed and relative paths", () => {
 	assert.equal(normalizeWorkspaceFileLink("/workspace/a/b.md"), "a/b.md");
 	assert.equal(normalizeWorkspaceFileLink("workspace/a/b.md"), "a/b.md");
 	assert.equal(normalizeWorkspaceFileLink("/workspace/a/../b.md"), "b.md");
-});
 
-test("resolves relative paths against the workspace root without a base path", () => {
 	// Chat markdown has no base file: relative references resolve from /workspace.
 	assert.equal(normalizeWorkspaceFileLink("./a.md"), "a.md");
 	assert.equal(normalizeWorkspaceFileLink("a/b.png"), "a/b.png");
 	assert.equal(normalizeWorkspaceFileLink("../a.md"), null);
-});
 
-test("resolves relative paths against the current file directory", () => {
 	const basePath = "docs/guides/note.md";
 	assert.equal(
 		normalizeWorkspaceFileLink("./a.md", { basePath }),

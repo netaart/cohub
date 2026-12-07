@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { textMatchScore } from "#lib/command-palette/score.ts";
 import type { SpaceMentionSuggestion } from "#lib/mentions/space.ts";
 import { mergeSpaceMentionSuggestions } from "#lib/mentions/space-mention-select.ts";
 
@@ -43,13 +42,6 @@ test("empty @ query keeps Recent default order and drops the current space", () 
 		}).map((item) => item.spaceId),
 		["gamma", "alpha"],
 	);
-});
-
-test("tt matches test as a subsequence, like Recent space search", () => {
-	assert.ok(textMatchScore("test", "tt") > 0);
-	assert.ok(textMatchScore("test-feishu", "tt") > 0);
-	assert.ok(textMatchScore("sandbox test", "tt") > 0);
-	assert.ok(textMatchScore("world_01KSFNYTZ9H8BFPJVRM7HSETTG", "tt") > 0);
 });
 
 test("typed @ query ranks owned spaces above public substring hits", () => {

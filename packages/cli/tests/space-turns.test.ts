@@ -76,32 +76,15 @@ test("space turn CLI options preserve filters and stable cursors", () => {
   );
 });
 
-test("space turn CLI options reject invalid author, time, and limit", () => {
-  assert.throws(
-    () => parseSpaceTurnListOptions({ author: "team" }),
-    InvalidSpaceTurnCliOptionsError,
-  );
-  assert.throws(
-    () => parseSpaceTurnListOptions({ before: "not-a-time" }),
-    InvalidSpaceTurnCliOptionsError,
-  );
-  assert.throws(
-    () => parseSpaceTurnListOptions({ limit: "101" }),
-    InvalidSpaceTurnCliOptionsError,
-  );
-});
-
-test("session cursors start at the first turn sequence", () => {
+test("space turn CLI options reject invalid author, time, limit, cursor and direction", () => {
+  for (const options of [{ author: "team" }, { before: "not-a-time" }, { limit: "101" }]) {
+    assert.throws(() => parseSpaceTurnListOptions(options), InvalidSpaceTurnCliOptionsError);
+  }
   assert.equal(parseSessionTurnCursor("1"), 1);
-  assert.throws(() => parseSessionTurnCursor("0"), InvalidSpaceTurnCliOptionsError);
-  assert.throws(() => parseSessionTurnCursor("-1"), InvalidSpaceTurnCliOptionsError);
-});
-
-test("turn list rejects direction outside session mode", () => {
-  assert.throws(
-    () => validateSpaceTurnListMode({ direction: "newer" }),
-    InvalidSpaceTurnCliOptionsError,
-  );
+  for (const cursor of ["0", "-1"]) {
+    assert.throws(() => parseSessionTurnCursor(cursor), InvalidSpaceTurnCliOptionsError);
+  }
+  assert.throws(() => validateSpaceTurnListMode({ direction: "newer" }), InvalidSpaceTurnCliOptionsError);
   assert.doesNotThrow(() => validateSpaceTurnListMode({ session: "session-1", direction: "newer" }));
 });
 
@@ -123,13 +106,11 @@ test("space turn table rows retain identifiers, authors, and previews", () => {
 });
 
 test("spaces turns ls forwards parsed options to the selected space", async () => {
-  const program = new Command("cohub")
-    .option("-s, --space <id>", "Target space ID")
-    .helpOption("-h, --help", "Show help");
+  const program = new Command("cohub").option("-s, --space <id>", "Target space ID");
   const spaces = program.command("spaces");
   let calledSpaceId = "";
   let calledOptions: SpaceTurnListOptions | null = null;
-  const turns = registerSpaceTurns(spaces, {
+  registerSpaceTurns(spaces, {
     createClient: () => ({
       space: (spaceId) => ({
         turns: {
@@ -178,6 +159,4 @@ test("spaces turns ls forwards parsed options to the selected space", async () =
   assert.equal(calledSpaceId, "7c9e6679-7425-40de-944b-e07fc1f90ae7");
   assert.equal(calledOptions, null);
   assert.match(logs.join("\n"), /next cursor: 6/);
-  assert.match(turns.helpInformation(), /Browse turns across the space/);
-  assert.match(turns.commands[0]?.helpInformation() ?? "", /--after <cursor>/);
 });

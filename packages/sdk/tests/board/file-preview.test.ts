@@ -15,54 +15,32 @@ const facts = (
 	mimeType = "text/markdown",
 ) => buildFileSnapshot({ path, content, mimeType });
 
-test("standard YAML frontmatter yields title, cover and excerpt", () => {
+test("frontmatter in any common fence yields title, cover and excerpt", () => {
 	const snapshot = facts(
 		"---\ntitle: My Doc\ncover: ./cover.png\n---\n\n# Heading\n\nBody text here.",
 	);
 	assert.equal(snapshot.title, "My Doc");
 	assert.equal(snapshot.coverPath, "docs/cover.png");
 	assert.equal(snapshot.excerpt, "Heading\nBody text here.");
-});
-
-test("BOM, leading blanks and trailing fence whitespace still split", () => {
-	assert.equal(
-		facts("\uFEFF---\ntitle: BOM Doc\n---\nBody").title,
-		"BOM Doc",
-	);
+	assert.equal(facts("\uFEFF---\ntitle: BOM Doc\n---\nBody").title, "BOM Doc");
 	assert.equal(facts("\n\n---\ntitle: X\n---\nBody").title, "X");
 	assert.equal(facts("---\ntitle: X\n--- \nBody").title, "X");
 	assert.equal(facts("---\ntitle: X\n...\nBody").title, "X");
-});
-
-test("TOML +++ frontmatter is recognised", () => {
 	assert.equal(facts('+++\ntitle = "Hugo"\n+++\nBody').title, "Hugo");
-});
-
-test("name / label / heading frontmatter keys become the title", () => {
 	assert.equal(facts("---\nname: Agent Skill\n---\nBody").title, "Agent Skill");
 	assert.equal(facts("---\nlabel: Labeled\n---\nBody").title, "Labeled");
 	assert.equal(facts("---\nheading: Head\n---\nBody").title, "Head");
 });
 
-test("block scalar indicators are not used as titles", () => {
-	const snapshot = facts("---\ntitle: >\n  Long title\n---\nBody");
-	assert.equal(snapshot.title, "notes");
-	assert.equal(snapshot.excerpt, "Body");
-});
-
-test("H1 is promoted to title and removed from the excerpt", () => {
-	const snapshot = facts("# Real Heading\n\nSome body");
-	assert.equal(snapshot.title, "Real Heading");
-	assert.equal(snapshot.excerpt, "Some body");
-});
-
-test("setext H1 is promoted to title", () => {
-	const snapshot = facts("Real Heading\n============\n\nSome body");
-	assert.equal(snapshot.title, "Real Heading");
-	assert.equal(snapshot.excerpt, "Some body");
-});
-
-test("filename stem is the last-resort title and drops the extension", () => {
+test("without a frontmatter title, an H1 or the filename stem becomes the title", () => {
+	const blockScalar = facts("---\ntitle: >\n  Long title\n---\nBody");
+	assert.equal(blockScalar.title, "notes");
+	assert.equal(blockScalar.excerpt, "Body");
+	for (const content of ["# Real Heading\n\nSome body", "Real Heading\n============\n\nSome body"]) {
+		const snapshot = facts(content);
+		assert.equal(snapshot.title, "Real Heading");
+		assert.equal(snapshot.excerpt, "Some body");
+	}
 	assert.equal(fileStem("docs/notes.md"), "notes");
 	assert.equal(fileStem(".npmrc"), ".npmrc");
 	assert.equal(
@@ -71,14 +49,9 @@ test("filename stem is the last-resort title and drops the extension", () => {
 	);
 });
 
-test("nested image.src is accepted as a cover", () => {
-	const snapshot = facts("---\nimage:\n  src: ./hero.png\n---\nBody");
-	assert.equal(snapshot.coverPath, "docs/hero.png");
-});
-
-test("bare image values that are not paths are ignored", () => {
-	const snapshot = facts("---\nimage: landscape\n---\nBody");
-	assert.equal(snapshot.coverPath, undefined);
+test("nested image.src is a cover; bare image values that are not paths are ignored", () => {
+	assert.equal(facts("---\nimage:\n  src: ./hero.png\n---\nBody").coverPath, "docs/hero.png");
+	assert.equal(facts("---\nimage: landscape\n---\nBody").coverPath, undefined);
 });
 
 test("json files take name/description/cover and skip raw excerpt", () => {

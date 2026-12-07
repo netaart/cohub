@@ -80,6 +80,15 @@ const withFile = (path: string, id?: string): AppRuntimeContext => ({
 test("close.prepare waits for the App before answering", async () => {
 	const { transport, sent, fromHost } = createTransport();
 	const api = new AppWindowApi(transport, createRuntime());
+	api.setState({ dirty: true });
+	fromHost(buildAppRuntimeClosePrepare("dirty"));
+	await settle();
+	assert.equal(sent.at(-1)?.ok, false);
+	api.setState({ dirty: false });
+	fromHost(buildAppRuntimeClosePrepare("clean"));
+	await settle();
+	assert.equal(sent.at(-1)?.ok, true);
+
 	let flushed = false;
 	api.onBeforeClose(async () => {
 		await settle();
@@ -102,21 +111,6 @@ test("close.prepare waits for the App before answering", async () => {
 	fromHost(buildAppRuntimeClosePrepare("close-3"));
 	await settle();
 	assert.equal(sent.at(-1)?.ok, false);
-});
-
-test("without a close handler, only a clean window may close", async () => {
-	const { transport, sent, fromHost } = createTransport();
-	const api = new AppWindowApi(transport, createRuntime());
-	const stop = api.onDrop({ accept: ["file"], drop: () => {} });
-	api.setState({ dirty: true });
-	fromHost(buildAppRuntimeClosePrepare("dirty"));
-	await settle();
-	assert.equal(sent.at(-1)?.ok, false);
-	api.setState({ dirty: false });
-	fromHost(buildAppRuntimeClosePrepare("clean"));
-	await settle();
-	assert.equal(sent.at(-1)?.ok, true);
-	stop();
 });
 
 test("onDrop declares accepted kinds and receives resources on drop only", () => {

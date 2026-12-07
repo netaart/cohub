@@ -22,12 +22,9 @@ function fakeRedis(value: string | null) {
 }
 
 describe("parseCachedTotalViews", () => {
-  it("accepts non-negative safe integers", () => {
+  it("accepts non-negative safe integers and rejects corrupted entries instead of coercing them to zero", () => {
     assert.equal(parseCachedTotalViews("0"), 0);
     assert.equal(parseCachedTotalViews("1234"), 1234);
-  });
-
-  it("rejects corrupted entries instead of coercing them to zero", () => {
     for (const value of [null, "", "abc", "-5", "1.5", "1e3", "9007199254740992"]) {
       assert.equal(parseCachedTotalViews(value), null, `expected ${value} to be rejected`);
     }

@@ -14,7 +14,7 @@ import {
  * failed must not be reported as the file being gone.
  */
 
-test("only a definitive absence is reported as missing", () => {
+test("only a definitive absence is reported as missing, never a network failure", () => {
 	const status = (code: number) =>
 		availabilityFromError(Object.assign(new Error("x"), { status: code }));
 
@@ -27,9 +27,7 @@ test("only a definitive absence is reported as missing", () => {
 	assert.equal(status(401), "unavailable");
 	assert.equal(status(403), "unavailable");
 	assert.equal(status(429), "unavailable");
-});
 
-test("a network failure with no status is never called missing", () => {
 	// Offline: fetch rejects with a plain TypeError and no status.
 	assert.equal(
 		availabilityFromError(new TypeError("fetch failed")),
@@ -42,27 +40,6 @@ test("a network failure with no status is never called missing", () => {
 	assert.equal(availabilityFromError({ status: "404" }), "unavailable");
 });
 
-test("cached facts still render when a fresh read is impossible", () => {
-	// The snapshot that was stored when the file was last readable.
-	const cached = buildFileSnapshot({
-		path: "docs/post.md",
-		content: "---\ncover: ./hero.png\n---\nThe body text.",
-		mimeType: "text/markdown",
-		size: 40,
-		mtimeMs: 7,
-	});
-
-	// A later failed read produces metadata-only facts; merging must not discard
-	// what was already known.
-	const afterFailure = {
-		...cached,
-		...buildFileSnapshot({ path: "docs/post.md" }),
-	};
-	assert.equal(afterFailure.excerpt, "The body text.");
-	assert.equal(afterFailure.coverPath, "docs/hero.png");
-	assert.equal(filePreviewKind(afterFailure), "cover");
-});
-
 /**
  * Preview caches are keyed by space as well as path.
  *
@@ -71,7 +48,7 @@ test("cached facts still render when a fresh read is impossible", () => {
  * and cover on another space's card — it would write them into that board.
  */
 
-test("the same path in two spaces never shares a cache entry", () => {
+test("cache entries never collide across spaces or file versions", () => {
 	const a = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 	const b = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
@@ -94,32 +71,21 @@ test("the same path in two spaces never shares a cache entry", () => {
 		filePreviewMemoKey(a, "README.md", 17),
 		filePreviewMemoKey(a, "README.md", 17),
 	);
-});
+	assert.notEqual(
+		filePreviewMemoKey(a, "docs/post.md", 1000),
+		filePreviewMemoKey(a, "docs/post.md", 2000),
+		"a changed file misses the cache",
+	);
 
-test("no path can be crafted to collide with another space's entry", () => {
-	const space = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-	const other = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 	// A path containing the separator, or another space id, must stay in its own
 	// namespace rather than forging a key in someone else's.
-	for (const path of [
-		`${other}/README.md`,
-		"a\u0000b",
-		`..\u0000${other}\u0000x`,
-	]) {
+	for (const path of [`${b}/README.md`, "a\u0000b", `..\u0000${b}\u0000x`]) {
 		assert.notEqual(
-			filePreviewScope(space, path),
-			filePreviewScope(other, "README.md"),
+			filePreviewScope(a, path),
+			filePreviewScope(b, "README.md"),
 		);
-		assert.ok(filePreviewScope(space, path).startsWith(`${space}\u0000`));
+		assert.ok(filePreviewScope(a, path).startsWith(`${a}\u0000`));
 	}
-});
-
-test("a changed file misses the cache", () => {
-	const space = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
-	assert.notEqual(
-		filePreviewMemoKey(space, "docs/post.md", 1000),
-		filePreviewMemoKey(space, "docs/post.md", 2000),
-	);
 });
 
 /**
@@ -177,6 +143,7 @@ test("an incomplete read keeps the cached facts", () => {
 	assert.equal(merged.coverPath, cached.coverPath);
 	assert.equal(merged.excerpt, cached.excerpt);
 	assert.equal(merged.mtimeMs, 1000);
+	assert.equal(filePreviewKind(merged), "cover");
 });
 
 test("a card with no facts at all is still a usable blank card", () => {

@@ -127,8 +127,12 @@ test("structured cancellation is not an error or denial", async () => {
   assert.deepEqual(replies[0].result, { status: "cancelled" });
 });
 
-test("unknown scopes and account/space mismatches fail before consent", async () => {
-  for (const input of [{ scopes: ["file.view", "unknown"] }, { target: { kind: "account" } }]) {
+test("unknown scopes, account/space mismatches, and offline account access fail before consent", async () => {
+  for (const input of [
+    { scopes: ["file.view", "unknown"] },
+    { target: { kind: "account" } },
+    { target: { kind: "account" }, scopes: ["user.space.list"], offline: true },
+  ]) {
     const { core, replies, requests } = setup();
     await core.handleMessage(request(input));
     assert.equal(replies[0].code, "invalid_request");
@@ -223,12 +227,6 @@ test("offline access asks the viewer and sends the flag with their consent", asy
   const authorize = requests.filter((entry) => entry.url.endsWith("/authorize"));
   assert.equal(authorize.at(-1)?.body?.offline, true);
   assert.equal(authorize.at(-1)?.body?.silent, undefined);
-});
-
-test("offline access is refused for account permissions", async () => {
-  const { core, replies } = setup();
-  await core.handleMessage(request({ target: { kind: "account" }, scopes: ["user.space.list"], offline: true }));
-  assert.equal(replies.at(-1)?.code, "invalid_request");
 });
 
 test("only broker tokens are marked to end with the account's web sign-out", async () => {

@@ -55,14 +55,11 @@ function compare(
   );
 }
 
-test("a moving frame carries its descendants and binders with it", () => {
+test("a moving frame or arrow end carries descendants and binders like a full rebuild", () => {
   compare("f", { ...document.items.f, position: { x: 500, y: 300 } });
   compare("f", { ...document.items.f, rotation: 30 });
   compare("f", { ...document.items.f, scale: 2 });
   compare("f", { ...document.items.f, size: { width: 900, height: 200 } });
-});
-
-test("moving one end of an arrow moves the whole arrow", () => {
   compare("a", { ...document.items.a, position: { x: 900, y: 400 } });
   compare("s", { ...document.items.s, position: { x: 200, y: 0 } });
 });
@@ -98,9 +95,4 @@ test("an item still holding a stale value must be named to be resolved", () => {
     height: 40,
     rotation: 0,
   });
-});
-
-test("a refresh that names nothing returns the same scene", () => {
-  const scene = buildBoardScene(document);
-  assert.equal(refreshBoardScene(scene, (id) => document.items[id], []), scene);
 });

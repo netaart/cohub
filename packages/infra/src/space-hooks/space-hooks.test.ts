@@ -31,7 +31,7 @@ function emptyCachePayload(spaceId = "space-1") {
   });
 }
 
-test("buildSpaceHookTaskId is stable for the same event", () => {
+test("hook task and dispatch job ids are stable per event and distinct from each other", () => {
   const a = buildSpaceHookTaskId({
     spaceId: "space-1",
     eventId: "event-1",
@@ -44,24 +44,16 @@ test("buildSpaceHookTaskId is stable for the same event", () => {
   });
   assert.equal(a, b);
   assert.match(a, /^space-hook-[0-9a-f]{24}$/);
-});
-
-test("buildSpaceHookDispatchJobId is stable and distinct from execute id", () => {
   const dispatchId = buildSpaceHookDispatchJobId({
     spaceId: "space-1",
     eventId: "event-1",
     eventType: "space.fs.changed",
   });
-  const taskId = buildSpaceHookTaskId({
-    spaceId: "space-1",
-    eventId: "event-1",
-    eventType: "space.fs.changed",
-  });
   assert.match(dispatchId, /^space-hook-dispatch-[0-9a-f]{24}$/);
-  assert.notEqual(dispatchId, taskId);
+  assert.notEqual(dispatchId, a);
 });
 
-test("isReentrantSpaceHookEvent blocks hook-generated turns", () => {
+test("isReentrantSpaceHookEvent blocks hook-generated turns and task events", () => {
   assert.equal(
     isReentrantSpaceHookEvent({
       type: "session.turn.finalized",
@@ -84,31 +76,82 @@ test("isReentrantSpaceHookEvent blocks hook-generated turns", () => {
     }),
     false,
   );
+  const basePayload = {
+    task: { id: "task-1", type: "generation", status: "completed", jobId: "job-1" },
+    changed: ["status"],
+  };
+  assert.equal(
+    isReentrantSpaceHookEvent({ type: "task.updated", payload: basePayload }),
+    false,
+  );
+  // Hook execution task itself must not re-trigger task hooks.
+  assert.equal(
+    isReentrantSpaceHookEvent({
+      type: "task.updated",
+      payload: {
+        task: {
+          id: "task-2",
+          type: "space_hook",
+          status: "completed",
+          jobId: "space-hook-abc123",
+        },
+        changed: ["status"],
+      },
+    }),
+    true,
+  );
+  // run_command child spawned by a hook must not re-trigger task hooks.
+  assert.equal(
+    isReentrantSpaceHookEvent({
+      type: "task.updated",
+      payload: {
+        task: {
+          id: "task-3",
+          type: "run_command",
+          status: "completed",
+          jobId: "run-command-space-hook-abc123__hooks-gen.yml",
+        },
+        changed: ["status"],
+      },
+    }),
+    true,
+  );
+  // Plain run_command tasks stay hookable.
+  assert.equal(
+    isReentrantSpaceHookEvent({
+      type: "task.updated",
+      payload: {
+        task: {
+          id: "task-4",
+          type: "run_command",
+          status: "failed",
+          jobId: "run-command-other-task",
+        },
+        changed: ["status"],
+      },
+    }),
+    false,
+  );
 });
 
-test("maybeEnqueueSpaceHookTask does not broadcast webhook events", async () => {
-  const calls: unknown[] = [];
-  const result = await maybeEnqueueSpaceHookTask({
-    event: {
-      type: "webhook",
-      spaceId: "space-1",
-      payload: { name: "mail", body: { x: 1 } },
-    },
-    enqueue: async (name, payload, options) => {
-      calls.push({ name, payload, options });
-      return { id: "job-1" };
-    },
-  });
-  assert.equal(result, null);
-  assert.equal(calls.length, 0);
-});
-
-test("maybeEnqueueSpaceHookTask skips non-hookable and re-entrant events", async () => {
+test("maybeEnqueueSpaceHookTask skips webhook, non-hookable and re-entrant events", async () => {
   const calls: unknown[] = [];
   const enqueue = async (name: string, payload: unknown, options: unknown) => {
     calls.push({ name, payload, options });
     return { id: "job-1" };
   };
+
+  assert.equal(
+    await maybeEnqueueSpaceHookTask({
+      event: {
+        type: "webhook",
+        spaceId: "space-1",
+        payload: { name: "mail", body: { x: 1 } },
+      },
+      enqueue,
+    }),
+    null,
+  );
 
   assert.equal(
     await maybeEnqueueSpaceHookTask({
@@ -217,65 +260,6 @@ test("maybeEnqueueSpaceHookTask skips when cache confirms empty definitions", as
   assert.equal(calls.length, 0);
 });
 
-test("isReentrantSpaceHookEvent blocks hook-generated task events", () => {
-  const basePayload = {
-    task: { id: "task-1", type: "generation", status: "completed", jobId: "job-1" },
-    changed: ["status"],
-  };
-  assert.equal(
-    isReentrantSpaceHookEvent({ type: "task.updated", payload: basePayload }),
-    false,
-  );
-  // Hook execution task itself must not re-trigger task hooks.
-  assert.equal(
-    isReentrantSpaceHookEvent({
-      type: "task.updated",
-      payload: {
-        task: {
-          id: "task-2",
-          type: "space_hook",
-          status: "completed",
-          jobId: "space-hook-abc123",
-        },
-        changed: ["status"],
-      },
-    }),
-    true,
-  );
-  // run_command child spawned by a hook must not re-trigger task hooks.
-  assert.equal(
-    isReentrantSpaceHookEvent({
-      type: "task.updated",
-      payload: {
-        task: {
-          id: "task-3",
-          type: "run_command",
-          status: "completed",
-          jobId: "run-command-space-hook-abc123__hooks-gen.yml",
-        },
-        changed: ["status"],
-      },
-    }),
-    true,
-  );
-  // Plain run_command tasks stay hookable.
-  assert.equal(
-    isReentrantSpaceHookEvent({
-      type: "task.updated",
-      payload: {
-        task: {
-          id: "task-4",
-          type: "run_command",
-          status: "failed",
-          jobId: "run-command-other-task",
-        },
-        changed: ["status"],
-      },
-    }),
-    false,
-  );
-});
-
 test("maybeEnqueueSpaceHookTask accepts task.updated and still skips task.created", async () => {
   const calls: unknown[] = [];
   const enqueue = async (name: string, payload: unknown, options: unknown) => {
@@ -330,14 +314,9 @@ test("maybeEnqueueSpaceHookTask accepts task.updated and still skips task.create
   assert.equal(calls.length, 1);
 });
 
-test("maybeEnqueueSpaceHookTask invalidates empty cache when hooks path changes", async () => {
-  const calls: unknown[] = [];
-  const redis = createMemoryRedis({
-    [getSpaceHooksRedisKey("space-1")]: emptyCachePayload(),
-  });
-
-  const result = await maybeEnqueueSpaceHookTask({
-    event: {
+test("maybeEnqueueSpaceHookTask invalidates an empty cache when hooks change or the workspace is ready", async () => {
+  for (const event of [
+    {
       id: "event-hooks",
       type: "space.fs.changed",
       spaceId: "space-1",
@@ -345,45 +324,31 @@ test("maybeEnqueueSpaceHookTask invalidates empty cache when hooks path changes"
         changes: [{ path: ".cohub/hooks/on-fs.yml", kind: "create" }],
       },
     },
-    enqueue: async (name, payload, options) => {
-      calls.push({ name, payload, options });
-      return { id: "job-1" };
-    },
-    redis,
-  });
-
-  assert.ok(result);
-  assert.equal(calls.length, 1);
-  assert.equal(redis.store.has(getSpaceHooksRedisKey("space-1")), false);
-  assert.equal(
-    (calls[0] as { name: string }).name,
-    SPACE_HOOK_DISPATCH_JOB,
-  );
-});
-
-test("maybeEnqueueSpaceHookTask invalidates empty cache on workspace.ready", async () => {
-  const calls: unknown[] = [];
-  const redis = createMemoryRedis({
-    [getSpaceHooksRedisKey("space-1")]: emptyCachePayload(),
-  });
-
-  const result = await maybeEnqueueSpaceHookTask({
-    event: {
+    {
       id: "event-ready",
       type: "space.workspace.ready",
       spaceId: "space-1",
     },
-    enqueue: async (name, payload, options) => {
-      calls.push({ name, payload, options });
-      return { id: "job-1" };
-    },
-    redis,
-  });
+  ]) {
+    const calls: unknown[] = [];
+    const redis = createMemoryRedis({
+      [getSpaceHooksRedisKey("space-1")]: emptyCachePayload(),
+    });
 
-  assert.ok(result);
-  assert.equal(calls.length, 1);
-  assert.equal(redis.store.has(getSpaceHooksRedisKey("space-1")), false);
-  assert.equal((calls[0] as { name: string }).name, SPACE_HOOK_DISPATCH_JOB);
+    const result = await maybeEnqueueSpaceHookTask({
+      event,
+      enqueue: async (name, payload, options) => {
+        calls.push({ name, payload, options });
+        return { id: "job-1" };
+      },
+      redis,
+    });
+
+    assert.ok(result, event.type);
+    assert.equal(calls.length, 1, event.type);
+    assert.equal(redis.store.has(getSpaceHooksRedisKey("space-1")), false, event.type);
+    assert.equal((calls[0] as { name: string }).name, SPACE_HOOK_DISPATCH_JOB, event.type);
+  }
 });
 
 test("maybeEnqueueSpaceHookTask still gates bootstrap resync when cache is empty", async () => {

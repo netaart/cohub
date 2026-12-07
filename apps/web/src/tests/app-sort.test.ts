@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AppRecord } from "@neta-art/cohub";
-import {
-	compareAppsByRecentUpdate,
-	sortAppsByRecentUpdate,
-} from "#lib/app-sort.ts";
+import { sortAppsByRecentUpdate } from "#lib/app-sort.ts";
 
 function app(
 	id: string,
@@ -32,46 +29,29 @@ function app(
 	} as AppRecord;
 }
 
-test("sortAppsByRecentUpdate mirrors the API: updated_at desc, created_at desc", () => {
+test("sortAppsByRecentUpdate mirrors the API: updated_at desc, created_at desc, undated last", () => {
 	const older = app("a", "2026-07-20T01:00:00.000Z");
 	const newer = app("b", "2026-07-20T05:00:00.000Z");
 	const middle = app("c", "2026-07-20T03:00:00.000Z");
-	assert.deepEqual(
-		sortAppsByRecentUpdate([older, newer, middle]).map((item) => item.id),
-		["b", "c", "a"],
-	);
-});
-
-test("compareAppsByRecentUpdate breaks ties on created_at", () => {
 	const firstCreated = app(
-		"a",
+		"d",
 		"2026-07-20T02:00:00.000Z",
 		"2026-07-19T00:00:00.000Z",
 	);
 	const laterCreated = app(
-		"b",
+		"e",
 		"2026-07-20T02:00:00.000Z",
 		"2026-07-19T06:00:00.000Z",
 	);
-	assert.equal(compareAppsByRecentUpdate(firstCreated, laterCreated) > 0, true);
+	const undated = app("f", null, null);
+	const input = [undated, older, firstCreated, newer, laterCreated, middle];
 	assert.deepEqual(
-		sortAppsByRecentUpdate([firstCreated, laterCreated]).map((item) => item.id),
-		["b", "a"],
-	);
-});
-
-test("missing timestamps sort last and inputs are not mutated", () => {
-	const dated = app("a", "2026-07-20T01:00:00.000Z");
-	const undated = app("b", null, null);
-	const input = [undated, dated];
-	const sorted = sortAppsByRecentUpdate(input);
-	assert.deepEqual(
-		sorted.map((item) => item.id),
-		["a", "b"],
+		sortAppsByRecentUpdate(input).map((item) => item.id),
+		["b", "c", "e", "d", "a", "f"],
 	);
 	// A fresh array is returned; the caller's list keeps its old order.
 	assert.deepEqual(
 		input.map((item) => item.id),
-		["b", "a"],
+		["f", "a", "d", "b", "e", "c"],
 	);
 });

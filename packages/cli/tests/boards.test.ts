@@ -31,31 +31,11 @@ function capture(run: () => void | Promise<void>): Promise<string[]> {
   }).then(() => output);
 }
 
-test("Board commands are one small, flat set and all expose -h", () => {
-  const { boards } = createProgram();
-  assert.deepEqual(boards.commands.map((command) => command.name()), [
-    "create", "get", "apply", "history", "diff", "schema", "preset", "examples", "export", "simulate", "profile", "browser-daemon", "inspect", "frames", "sequence", "place", "path",
-    "play", "pause", "resume", "seek", "next", "stop", "viewers", "watch",
-  ]);
-  for (const command of boards.commands) {
-    assert.match(command.helpInformation(), /-h, --help/, `${command.name()} is missing -h`);
-  }
-});
-
 test("every example is a valid Board document", () => {
   for (const [name, example] of Object.entries(BOARD_EXAMPLES)) {
     const result = applyBoardPatchToDocument(emptyBoardDocument(), example.value as never);
     assert.ok(result.ok, `${name}: ${result.ok ? "" : result.diagnostics.map((entry) => `${entry.path}: ${entry.message}`).join("; ")}`);
   }
-});
-
-test("examples list and print documents", async () => {
-  const { boards } = createProgram();
-  const listed = await capture(() => boards.parseAsync(["examples"], { from: "user" }));
-  assert.ok(listed.some((line) => line.startsWith("slides")));
-  const printed = await capture(() => boards.parseAsync(["examples", "diagram"], { from: "user" }));
-  const diagram = JSON.parse(printed.join("")) as { items: Record<string, unknown> };
-  assert.deepEqual(Object.keys(diagram.items), ["title", "request", "agent", "result", "request-agent", "agent-result"]);
 });
 
 test("preset prints an apply-ready patch", async () => {

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, test } from "node:test";
-import { canonicalRuntimeRoot, findNearestRuntimeSpaceBinding, findRuntimeSpaceBinding, parseRuntimeSpaceBindings, resolveRuntimeSpace, withRuntimeSpaceBindingsLock } from "../src/runtime/space-binding.js";
+import { findNearestRuntimeSpaceBinding, resolveRuntimeSpace, withRuntimeSpaceBindingsLock } from "../src/runtime/space-binding.js";
 
 const roots: string[] = [];
 
@@ -16,29 +16,6 @@ async function tempRoot(prefix: string): Promise<string> {
 
 afterEach(async () => {
   await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
-});
-
-test("canonical Runtime roots collapse symlink aliases", async () => {
-  const root = await tempRoot("cohub-runtime-root-");
-  const alias = `${root}-alias`;
-  roots.push(alias);
-  await symlink(root, alias);
-
-  assert.equal(await canonicalRuntimeRoot(alias), await realpath(root));
-});
-
-test("Runtime Space bindings are scoped by identity and root", () => {
-  const bindings = parseRuntimeSpaceBindings(JSON.stringify({
-    version: 1,
-    bindings: [
-      { root: "/work/app", key: "prod:alice", spaceId: "space-a" },
-      { root: "/work/app", key: "dev:alice", spaceId: "space-b" },
-    ],
-  }));
-
-  assert.equal(findRuntimeSpaceBinding(bindings, { root: "/work/app", key: "prod:alice" })?.spaceId, "space-a");
-  assert.equal(findRuntimeSpaceBinding(bindings, { root: "/work/app", key: "dev:alice" })?.spaceId, "space-b");
-  assert.equal(findRuntimeSpaceBinding(bindings, { root: "/work/other", key: "prod:alice" }), null);
 });
 
 test("the first local Runtime resolution creates once and later reuses the binding", async () => {

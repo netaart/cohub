@@ -3,7 +3,6 @@ import { test } from "node:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { validSandboxdArchiveEntries } from "../src/commands/sandboxd-binary.js";
 import { harnessCommand } from "../src/runtime/harnesses/index.js";
 
 // Verbatim cmd-shim 9 (npm) and @zkochan/cmd-shim 9 (pnpm) output for bin/codex.js.
@@ -34,9 +33,3 @@ for (const [manager, cmd] of Object.entries(shims)) {
     assert.deepEqual(harnessCommand("codex", ["app-server"], directory), [process.execPath, [join(directory, entry), "app-server"]]);
   });
 }
-
-test("Windows sandboxd archives ship the .exe binary", () => {
-  assert(validSandboxdArchiveEntries(["cohub-sandboxd.exe", "LICENSE", "NOTICE"], "windows"));
-  assert.equal(validSandboxdArchiveEntries(["cohub-sandboxd", "LICENSE", "NOTICE"], "windows"), false);
-  assert(validSandboxdArchiveEntries(["cohub-sandboxd", "LICENSE", "NOTICE"], "linux"));
-});

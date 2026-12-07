@@ -4,7 +4,6 @@ import {
   isQQRateLimitError,
   parseQQGatewayBot,
   parseRetryAfterMs,
-  QQApiClient,
   QQApiError,
   qqWebsocketUrlFromApiBase,
 } from "./api.js";
@@ -23,13 +22,6 @@ test("qqWebsocketUrlFromApiBase derives the well-known websocket path", () => {
   assert.equal(qqWebsocketUrlFromApiBase("https://api.sgroup.qq.com/"), "wss://api.sgroup.qq.com/websocket");
   assert.equal(qqWebsocketUrlFromApiBase("https://sandbox.api.sgroup.qq.com"), "wss://sandbox.api.sgroup.qq.com/websocket");
   assert.equal(qqWebsocketUrlFromApiBase("http://localhost:8080"), "ws://localhost:8080/websocket");
-});
-
-test("QQApiClient connects with the well-known websocket URL", () => {
-  const client = new QQApiClient({ appId: "app", clientSecret: "secret" });
-  assert.equal(client.websocketUrl(), "wss://api.sgroup.qq.com/websocket");
-  const sandbox = new QQApiClient({ appId: "app", clientSecret: "secret", baseUrl: "https://sandbox.api.sgroup.qq.com" });
-  assert.equal(sandbox.websocketUrl(), "wss://sandbox.api.sgroup.qq.com/websocket");
 });
 
 test("parseQQGatewayBot reads url and session_start_limit", () => {

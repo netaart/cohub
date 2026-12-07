@@ -6,56 +6,30 @@ import {
   resolveFeishuMessageRelations,
 } from "./utils.js";
 
-test("p2p replies without a thread stay in the chat conversation", () => {
-  const relations = resolveFeishuMessageRelations({
-    chat_type: "p2p",
-    parent_id: "message-parent",
-    root_id: "message-root",
-  });
+test("p2p and group replies stay in the chat conversation unless they carry an explicit thread id", () => {
+  for (const chat_type of ["p2p", "group"] as const) {
+    const reply = resolveFeishuMessageRelations({
+      chat_type,
+      parent_id: "message-parent",
+      root_id: "message-root",
+    });
+    assert.deepEqual(reply, {
+      conversationThreadId: null,
+      parentMessageId: "message-parent",
+      rootMessageId: "message-root",
+      threadId: null,
+    }, chat_type);
+    assert.equal(buildFeishuBindingKey("chat-1", reply.conversationThreadId), "feishu:conversation:chat-1", chat_type);
 
-  assert.deepEqual(relations, {
-    conversationThreadId: null,
-    parentMessageId: "message-parent",
-    rootMessageId: "message-root",
-    threadId: null,
-  });
-  assert.equal(buildFeishuBindingKey("chat-1", relations.conversationThreadId), "feishu:conversation:chat-1");
-});
-
-test("p2p thread messages use the explicit thread id", () => {
-  const relations = resolveFeishuMessageRelations({
-    chat_type: "p2p",
-    parent_id: "message-parent",
-    root_id: "message-root",
-    thread_id: "thread-1",
-  });
-
-  assert.equal(relations.conversationThreadId, "thread-1");
-  assert.equal(buildFeishuBindingKey("chat-1", relations.conversationThreadId), "feishu:conversation:chat-1:thread-1");
-});
-
-test("group replies without a thread stay in the chat conversation", () => {
-  const relations = resolveFeishuMessageRelations({
-    chat_type: "group",
-    parent_id: "message-parent",
-    root_id: "message-root",
-  });
-
-  assert.equal(relations.conversationThreadId, null);
-  assert.equal(relations.parentMessageId, "message-parent");
-  assert.equal(relations.rootMessageId, "message-root");
-});
-
-test("group thread messages use only the explicit thread id", () => {
-  const relations = resolveFeishuMessageRelations({
-    chat_type: "group",
-    parent_id: "message-parent",
-    root_id: "message-root",
-    thread_id: "thread-1",
-  });
-
-  assert.equal(relations.conversationThreadId, "thread-1");
-  assert.equal(buildFeishuBindingKey("chat-1", relations.conversationThreadId), "feishu:conversation:chat-1:thread-1");
+    const thread = resolveFeishuMessageRelations({
+      chat_type,
+      parent_id: "message-parent",
+      root_id: "message-root",
+      thread_id: "thread-1",
+    });
+    assert.equal(thread.conversationThreadId, "thread-1", chat_type);
+    assert.equal(buildFeishuBindingKey("chat-1", thread.conversationThreadId), "feishu:conversation:chat-1:thread-1", chat_type);
+  }
 });
 
 test("Feishu provider events omit only sensitive top-level fields", () => {
@@ -72,9 +46,6 @@ test("Feishu provider events omit only sensitive top-level fields", () => {
     nested,
   });
   assert.equal((providerEvent as { nested: unknown }).nested, nested);
-});
-
-test("Feishu provider event filtering preserves non-object values", () => {
   assert.equal(filterFeishuProviderEvent(null), null);
   assert.equal(filterFeishuProviderEvent("event"), "event");
 });

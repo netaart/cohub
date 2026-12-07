@@ -22,13 +22,9 @@ function makeUser(
 	};
 }
 
-test("arePresenceUsersEqual matches identical users", () => {
+test("arePresenceUsersEqual detects profile, meta and metas changes", () => {
 	assert.equal(arePresenceUsersEqual([makeUser()], [makeUser()]), true);
-});
-
-test("arePresenceUsersEqual detects profile changes when meta is null", () => {
-	const current = [makeUser()];
-	const next = [
+	for (const next of [
 		makeUser({
 			profile: {
 				userUuid: "user-1",
@@ -37,20 +33,16 @@ test("arePresenceUsersEqual detects profile changes when meta is null", () => {
 				username: null,
 			},
 		}),
-	];
-	assert.equal(arePresenceUsersEqual(current, next), false);
-});
-
-test("arePresenceUsersEqual detects metas changes when meta is null", () => {
-	const current = [makeUser({ meta: null, metas: [] })];
-	const next = [
-		makeUser({ meta: null, metas: [{ panels: [{ kind: "session" }] }] }),
-	];
-	assert.equal(arePresenceUsersEqual(current, next), false);
-});
-
-test("arePresenceUsersEqual detects meta changes", () => {
-	const current = [makeUser({ meta: { panels: [{ kind: "session" }] } })];
-	const next = [makeUser({ meta: { panels: [{ kind: "files" }] } })];
-	assert.equal(arePresenceUsersEqual(current, next), false);
+		makeUser({ metas: [{ panels: [{ kind: "session" }] }] }),
+		makeUser({ meta: { panels: [{ kind: "files" }] } }),
+	]) {
+		assert.equal(arePresenceUsersEqual([makeUser()], [next]), false);
+	}
+	assert.equal(
+		arePresenceUsersEqual(
+			[makeUser({ meta: { panels: [{ kind: "session" }] } })],
+			[makeUser({ meta: { panels: [{ kind: "files" }] } })],
+		),
+		false,
+	);
 });

@@ -3,7 +3,7 @@ import test from "node:test";
 import { TasksApi } from "../src/apis/tasks.js";
 import type { HttpTransport } from "../src/transport.js";
 
-test("wait rejects an already-aborted signal before requesting", async () => {
+test("wait rejects an aborted signal or invalid timing before requesting", async () => {
 	const controller = new AbortController();
 	controller.abort();
 	let requested = false;
@@ -18,10 +18,6 @@ test("wait rejects an already-aborted signal before requesting", async () => {
 		(error) => error instanceof DOMException && error.name === "AbortError",
 	);
 	assert.equal(requested, false);
-});
-
-test("wait rejects invalid timing options", async () => {
-	const transport = { request: async () => ({}) } as unknown as HttpTransport;
 	const tasks = new TasksApi(transport);
 	await assert.rejects(() => tasks.wait("task-1", { timeoutMs: Number.NaN }), /timeoutMs/);
 	await assert.rejects(() => tasks.wait("task-1", { pollIntervalMs: 1 }), /pollIntervalMs/);
@@ -43,7 +39,7 @@ test("wait returns immediately for a terminal task", async () => {
 	assert.equal(task.status, "completed");
 });
 
-test("getMany deduplicates task IDs and scopes the batch to a Space", async () => {
+test("getMany deduplicates task IDs, scopes the batch to a Space, and skips empty batches", async () => {
 	const requests: string[] = [];
 	const transport = {
 		request(path: string) {
@@ -63,19 +59,7 @@ test("getMany deduplicates task IDs and scopes the batch to a Space", async () =
 	assert.equal(url.searchParams.get("ids"), "task-1,task-2");
 	assert.equal(url.searchParams.get("spaceId"), "space-1");
 	assert.equal(url.searchParams.get("limit"), "2");
-});
 
-test("getMany avoids a request for an empty batch", async () => {
-	let requested = false;
-	const transport = {
-		request() {
-			requested = true;
-			return Promise.resolve({ runs: [] });
-		},
-	} as unknown as HttpTransport;
-
-	const result = await new TasksApi(transport).getMany([]);
-
-	assert.deepEqual(result, { runs: [] });
-	assert.equal(requested, false);
+	assert.deepEqual(await tasks.getMany([]), { runs: [] });
+	assert.equal(requests.length, 1);
 });

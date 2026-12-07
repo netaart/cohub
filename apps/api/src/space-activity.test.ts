@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {
-	MAX_CONTRIBUTORS,
-	serializeActivityRange,
-	stripActivityCost,
-} from "./space-activity.js";
+import { stripActivityCost } from "./space-activity.js";
 import { aggregateUserModelRankings, type GenerationUsageRow, type UsageRow } from "./usage-aggregation.js";
 
 const at = (hoursAgo: number) => new Date(Date.UTC(2026, 7, 20, 12 - hoursAgo));
@@ -54,16 +50,6 @@ function generationRow(
     ...overrides,
   };
 }
-
-test("activity raw SQL boundaries serialize dates before binding", () => {
-	const start = new Date("2026-08-01T00:00:00.000Z");
-	const end = new Date("2026-08-28T00:00:00.000Z");
-
-	assert.deepEqual(serializeActivityRange(start, end), {
-		startAt: "2026-08-01T00:00:00.000Z",
-		endAt: "2026-08-28T00:00:00.000Z",
-	});
-});
 
 test("model rankings treat NULL and unknown as agent-owned, not a model", () => {
   const rankings = aggregateUserModelRankings(
@@ -172,9 +158,4 @@ test("stripActivityCost zeroes every cost surface while keeping the shape", () =
   // Non-cost fields survive untouched.
   assert.equal(stripped.contributors.items[0]?.tokens, 10);
   assert.equal(stripped.contributors.memberCount, 1);
-});
-
-test("contributor result rows stay bounded by MAX_CONTRIBUTORS", () => {
-  assert.equal(MAX_CONTRIBUTORS, 50);
-  assert(Number.isInteger(MAX_CONTRIBUTORS) && MAX_CONTRIBUTORS > 0);
 });

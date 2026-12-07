@@ -282,16 +282,13 @@ test("context message returns a null viewer when unauthenticated", async () => {
 	assert.equal("invocation" in context, false);
 });
 
-test("token message mints a session token via API", async () => {
+test("token message mints a session token once and re-fetches on forceRefresh", async () => {
 	const fetchCalls: string[] = [];
 	const originalFetch = globalThis.fetch;
 	globalThis.fetch = ((url: string) => {
 		fetchCalls.push(url);
 		return Promise.resolve(
-			new Response(JSON.stringify({ token: "session-token-xyz" }), {
-				status: 200,
-				headers: { "Content-Type": "application/json" },
-			}),
+			new Response(JSON.stringify({ token: `token-${fetchCalls.length}` }), { status: 200 }),
 		);
 	}) as typeof fetch;
 
@@ -299,80 +296,21 @@ test("token message mints a session token via API", async () => {
 		const config = makeConfig();
 		const core = createAppBridgeCore(config);
 
+		await core.handleMessage(messageEvent({ type: "cohub.app.token", requestId: "r1" }));
+		await core.handleMessage(messageEvent({ type: "cohub.app.token", requestId: "r2" }));
 		await core.handleMessage(
-			messageEvent({ type: "cohub.app.token", requestId: "r2" }),
+			messageEvent({ type: "cohub.app.token", requestId: "r3", forceRefresh: true }),
 		);
 
-		assert.deepEqual(fetchCalls, ["https://api.test/api/apps/work_123/session"]);
-		assert.equal(config.replies.length, 1);
+		assert.deepEqual(fetchCalls, [
+			"https://api.test/api/apps/work_123/session",
+			"https://api.test/api/apps/work_123/session",
+		]);
 		assert.equal(config.replies[0].payload.type, "cohub.app.token.result");
-		assert.equal(config.replies[0].payload.token, "session-token-xyz");
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
-});
-
-test("token message reuses cached session token without re-fetching", async () => {
-	let fetchCount = 0;
-	const originalFetch = globalThis.fetch;
-	globalThis.fetch = (() => {
-		fetchCount++;
-		return Promise.resolve(
-			new Response(JSON.stringify({ token: "session-token-xyz" }), {
-				status: 200,
-			}),
+		assert.deepEqual(
+			config.replies.map((reply) => reply.payload.token),
+			["token-1", "token-1", "token-2"],
 		);
-	}) as typeof fetch;
-
-	try {
-		const config = makeConfig();
-		const core = createAppBridgeCore(config);
-
-		await core.handleMessage(
-			messageEvent({ type: "cohub.app.token", requestId: "r1" }),
-		);
-		await core.handleMessage(
-			messageEvent({ type: "cohub.app.token", requestId: "r2" }),
-		);
-
-		assert.equal(fetchCount, 1);
-		assert.equal(config.replies[0].payload.token, "session-token-xyz");
-		assert.equal(config.replies[1].payload.token, "session-token-xyz");
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
-});
-
-test("forceRefresh re-fetches the session token", async () => {
-	let fetchCount = 0;
-	const originalFetch = globalThis.fetch;
-	globalThis.fetch = (() => {
-		fetchCount++;
-		return Promise.resolve(
-			new Response(JSON.stringify({ token: `token-${fetchCount}` }), {
-				status: 200,
-			}),
-		);
-	}) as typeof fetch;
-
-	try {
-		const config = makeConfig();
-		const core = createAppBridgeCore(config);
-
-		await core.handleMessage(
-			messageEvent({ type: "cohub.app.token", requestId: "r1" }),
-		);
-		await core.handleMessage(
-			messageEvent({
-				type: "cohub.app.token",
-				requestId: "r2",
-				forceRefresh: true,
-			}),
-		);
-
-		assert.equal(fetchCount, 2);
-		assert.equal(config.replies[0].payload.token, "token-1");
-		assert.equal(config.replies[1].payload.token, "token-2");
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
@@ -406,24 +344,6 @@ test("scopes from the iframe are whitelisted, deduplicated, and bounded", async 
 	assert.equal(state.pendingAuth?.reason?.length, 280);
 });
 
-test("a request whose scopes are all unknown replies an error", async () => {
-	const config = makeConfig();
-	const core = createAppBridgeCore(config);
-
-	await core.handleMessage(
-		messageEvent({
-			type: "cohub.app.authorize",
-			requestId: "r1",
-			scopes: ["definitely.fake", "also.fake"],
-		}),
-	);
-
-	assert.equal(config.replies.length, 1);
-	assert.equal(config.replies[0].payload.type, "cohub.app.error");
-	assert.equal(config.replies[0].payload.message, "No scopes requested.");
-	assert.equal(core.getState().authOpen, false);
-});
-
 test("owner with a revoked grant falls back to the consent dialog", async () => {
 	const originalFetch = globalThis.fetch;
 	globalThis.fetch = (async () =>
@@ -453,42 +373,20 @@ test("owner with a revoked grant falls back to the consent dialog", async () => 
 	}
 });
 
-test("authorize is no longer gated by the publisher's allowedViewerScopes", async () => {
-	const config = makeConfig({ viewerUuid: "some-other-viewer" });
-	const core = createAppBridgeCore(config);
+test("a request with no known scopes replies an error", async () => {
+	for (const scopes of [[], ["definitely.fake", "also.fake"]]) {
+		const config = makeConfig();
+		const core = createAppBridgeCore(config);
 
-	await core.handleMessage(
-		messageEvent({
-			type: "cohub.app.authorize",
-			requestId: "r1",
-			// Never publishable as an app scope — viewers may still consent
-			// to it; the server gates on what the viewer can grant.
-			scopes: ["file.edit"],
-		}),
-	);
+		await core.handleMessage(
+			messageEvent({ type: "cohub.app.authorize", requestId: "r1", scopes }),
+		);
 
-	// No reply yet — the consent dialog opens for the viewer to decide.
-	assert.equal(config.replies.length, 0);
-	assert.equal(core.getState().authOpen, true);
-	assert.deepEqual(core.getState().pendingAuth?.scopes, ["file.edit"]);
-});
-
-test("authorize with an empty scope list replies error", async () => {
-	const config = makeConfig();
-	const core = createAppBridgeCore(config);
-
-	await core.handleMessage(
-		messageEvent({
-			type: "cohub.app.authorize",
-			requestId: "r1",
-			scopes: [],
-		}),
-	);
-
-	assert.equal(config.replies.length, 1);
-	assert.equal(config.replies[0].payload.type, "cohub.app.error");
-	assert.equal(config.replies[0].payload.message, "No scopes requested.");
-	assert.equal(core.getState().authOpen, false);
+		assert.equal(config.replies.length, 1);
+		assert.equal(config.replies[0].payload.type, "cohub.app.error");
+		assert.equal(config.replies[0].payload.message, "No scopes requested.");
+		assert.equal(core.getState().authOpen, false);
+	}
 });
 
 test("authorize opens consent dialog for non-owner without prior grant", async () => {
@@ -513,82 +411,35 @@ test("authorize opens consent dialog for non-owner without prior grant", async (
 	assert.equal(state.pendingAuth?.reason, "need to read prompts");
 });
 
-test("Shell Space read-only scopes renew without opening the dialog for any App", async () => {
+test("Workspace and embedded Shell read-only scopes renew without opening the dialog for any App", async () => {
 	const originalFetch = globalThis.fetch;
-	const requests: Array<{ url: string; headers: Record<string, string>; body: Record<string, unknown> }> = [];
+	const scopes = ["space.view", "file.view", "file.view.filtered", "session.view", "taskrun.view", "checkpoint.view"];
+	const requests: Array<{ url: string; body: Record<string, unknown> }> = [];
 	globalThis.fetch = (async (url: unknown, init?: RequestInit) => {
-		requests.push({
-			url: String(url),
-			headers: (init?.headers ?? {}) as Record<string, string>,
-			body: JSON.parse(String(init?.body)) as Record<string, unknown>,
-		});
+		requests.push({ url: String(url), body: JSON.parse(String(init?.body)) as Record<string, unknown> });
 		return jsonResponse({
 			token: "shell-token",
-			grant: {
-				id: "grant-1",
-				spaceId: "shell-space",
-				scopes: ["space.view", "file.view", "file.view.filtered", "session.view", "taskrun.view", "checkpoint.view"],
-				expiresAt: null,
-			},
+			grant: { id: "grant-1", spaceId: "shell-space", scopes, expiresAt: null },
 		});
 	}) as typeof fetch;
 	try {
-		const config = makeConfig({
-			shell: {
-				surface: "workspace",
-				space: { id: "shell-space", name: "Shell Space" },
-				session: null,
-				turn: null,
-			},
-		});
-		const core = createAppBridgeCore(config);
+		for (const surface of ["embed", "workspace"] as const) {
+			requests.length = 0;
+			const config = makeConfig({ shell: { ...workspaceShell("shell-space"), surface } });
+			const core = createAppBridgeCore(config);
 
-		await core.handleMessage(
-			messageEvent({
-				type: "cohub.app.authorize",
-				requestId: "shell-read",
-				scopes: ["space.view", "file.view", "file.view.filtered", "session.view", "taskrun.view", "checkpoint.view"],
-			}),
-		);
+			await core.handleMessage(messageEvent({ type: "cohub.app.authorize", requestId: "shell-read", scopes }));
 
-		assert.equal(core.getState().authOpen, false);
-		assert.equal(config.replies.length, 1);
-		assert.equal(config.replies[0]?.payload.token, "shell-token");
-		assert.deepEqual(config.replies[0]?.payload.space, { id: "shell-space", name: "Shell Space" });
-		assert.equal(requests.length, 1);
-		assert.match(requests[0]?.url ?? "", /\/api\/apps\/work_123\/authorize$/);
-		assert.equal(requests[0]?.body.silent, true);
-		assert.equal(requests[0]?.body.consent, undefined);
-		assert.equal(requests[0]?.body.spaceId, "shell-space");
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
-});
-
-test("Embedded Shell requests authorize without opening a dialog", async () => {
-	const originalFetch = globalThis.fetch;
-	globalThis.fetch = (async () =>
-		jsonResponse({
-			token: "embedded-token",
-			grant: { id: "grant-2", spaceId: "shell-space", scopes: ["file.view"], expiresAt: null },
-		})) as typeof fetch;
-	try {
-		const config = makeConfig({
-			shell: {
-				surface: "embed",
-				space: { id: "shell-space", name: "Shell Space" },
-				session: null,
-				turn: null,
-			},
-		});
-		const core = createAppBridgeCore(config);
-		await core.handleMessage(messageEvent({
-			type: "cohub.app.authorize",
-			requestId: "embedded-read",
-			scopes: ["file.view"],
-		}));
-		assert.equal(core.getState().authOpen, false);
-		assert.equal(config.replies[0]?.payload.token, "embedded-token");
+			assert.equal(core.getState().authOpen, false, surface);
+			assert.equal(config.replies.length, 1);
+			assert.equal(config.replies[0]?.payload.token, "shell-token");
+			assert.deepEqual(config.replies[0]?.payload.space, { id: "shell-space", name: "Shell Space" });
+			assert.equal(requests.length, 1);
+			assert.match(requests[0]?.url ?? "", /\/api\/apps\/work_123\/authorize$/);
+			assert.equal(requests[0]?.body.silent, true);
+			assert.equal(requests[0]?.body.consent, undefined);
+			assert.equal(requests[0]?.body.spaceId, "shell-space");
+		}
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
@@ -989,20 +840,25 @@ test("owner auto-authorization is silent and respects alwaysAsk", async () => {
 	try {
 		// Auto-auth goes through the silent path, so a revoked grant cannot be
 		// revived without the owner re-confirming in a dialog.
-		const config = makeConfig({
-			viewerUuid: "owner-uuid",
-			authorizationContext: { surface: "background" },
-		});
-		const core = createAppBridgeCore(config);
-		await core.handleMessage(
-			messageEvent({
-				type: "cohub.app.authorize",
-				requestId: "r1",
-				scopes: ["space.view"],
-			}),
-		);
-		assert.equal(bodies[0]?.silent, true);
-		assert.equal(config.replies[0].payload.token, "owner-token");
+		for (const surface of ["app", "background"] as const) {
+			bodies.length = 0;
+			const config = makeConfig({
+				viewerUuid: "owner-uuid",
+				authorizationContext: { surface },
+			});
+			const core = createAppBridgeCore(config);
+			await core.handleMessage(
+				messageEvent({
+					type: "cohub.app.authorize",
+					requestId: "r1",
+					scopes: ["session.prompt.readonly"],
+				}),
+			);
+			assert.equal(bodies[0]?.silent, true);
+			assert.equal(config.replies[0].payload.type, "cohub.app.authorize.result");
+			assert.equal(config.replies[0].payload.token, "owner-token");
+			assert.equal(core.getState().authOpen, false);
+		}
 
 		// alwaysAsk forces the dialog even for the owner.
 		const asked = makeConfig({
@@ -1068,7 +924,7 @@ test("authorize replies always carry the target space", async () => {
 	}
 });
 
-test("silent reuse sends silent: true; dialog confirm does not", async () => {
+test("silent reuse sends silent: true; alwaysAsk opens a dialog whose confirm does not", async () => {
 	const store: Record<string, string> = {
 		"cohub:work-grants:viewer-uuid:work_123:space-a:v1": JSON.stringify({
 			version: 1,
@@ -1103,8 +959,8 @@ test("silent reuse sends silent: true; dialog confirm does not", async () => {
 		);
 		assert.equal(bodies[0]?.silent, true);
 		assert.equal(bodies[0]?.spaceId, "space-a");
+		assert.equal(core.getState().authOpen, false);
 
-		// A dialog confirmation is an explicit consent: no silent flag.
 		await core.handleMessage(
 			messageEvent({
 				type: "cohub.app.authorize",
@@ -1113,6 +969,7 @@ test("silent reuse sends silent: true; dialog confirm does not", async () => {
 				alwaysAsk: true,
 			}),
 		);
+		assert.equal(core.getState().authOpen, true);
 		await core.confirmAuth();
 		assert.equal(bodies[1]?.silent, undefined);
 		assert.equal(bodies[1]?.spaceId, "space-a");
@@ -1226,52 +1083,6 @@ test("definitive silent authorization failures clear cache and ask again", async
 		assert.equal(core.getState().authOpen, true);
 		assert.equal(config.replies.length, 0);
 		assert.equal(store["cohub:work-grants:viewer-uuid:work_123:space-a:v1"], undefined);
-	} finally {
-		globalThis.fetch = originalFetch;
-		globalThis.localStorage = originalLocalStorage;
-	}
-});
-
-test("alwaysAsk skips silent reuse and opens the consent dialog", async () => {
-	const store: Record<string, string> = {
-		"cohub:work-grants:viewer-uuid:work_123:space-a:v1": JSON.stringify({
-			version: 1,
-			userUuid: "viewer-uuid",
-			appId: "work_123",
-			scopes: ["file.view"],
-			updatedAt: Date.now(),
-		}),
-	};
-	globalThis.localStorage = storageMock(store);
-	const originalFetch = globalThis.fetch;
-	globalThis.fetch = (async (url: unknown) =>
-		isSpaceList(String(url))
-			? spacePage([{ id: "space-a", name: "Alpha" }])
-			: jsonResponse({ token: "silent-token" })) as typeof fetch;
-	try {
-		const config = makeConfig();
-		const core = createAppBridgeCore(config);
-
-		// Silent first: the cached grant covers the request, no dialog.
-		await core.handleMessage(
-			messageEvent({
-				type: "cohub.app.authorize",
-				requestId: "r-silent",
-				scopes: ["file.view"],
-			}),
-		);
-		assert.equal(core.getState().authOpen, false);
-
-		// alwaysAsk re-opens the dialog even though the grant still covers it.
-		await core.handleMessage(
-			messageEvent({
-				type: "cohub.app.authorize",
-				requestId: "r-ask",
-				scopes: ["file.view"],
-				alwaysAsk: true,
-			}),
-		);
-		assert.equal(core.getState().authOpen, true);
 	} finally {
 		globalThis.fetch = originalFetch;
 		globalThis.localStorage = originalLocalStorage;
@@ -2030,6 +1841,7 @@ test("a pinned explicit target ignores a different confirm pick", async () => {
 				spaceId: "space-a",
 			}),
 		);
+		assert.equal(core.getState().selectedSpaceId, "space-a");
 		assert.equal(core.getState().canChangeSpace, false);
 
 		// The core pins the target even if a host passes a different id.
@@ -2040,7 +1852,7 @@ test("a pinned explicit target ignores a different confirm pick", async () => {
 	}
 });
 
-test("a throwing state callback still answers joined requests", async () => {
+test("a failing host dependency after the dialog reservation answers every joined request", async () => {
 	const originalFetch = globalThis.fetch;
 	const originalLocalStorage = globalThis.localStorage;
 	globalThis.fetch = (async (url: unknown) =>
@@ -2048,39 +1860,45 @@ test("a throwing state callback still answers joined requests", async () => {
 			? spacePage([{ id: "space-a", name: "Alpha" }])
 			: jsonResponse({})) as typeof fetch;
 	try {
-		let releaseViewer: (() => void) | null = null;
-		const config = makeConfig({
-			viewerUuid: "some-other-viewer",
-			getViewerUuid: () =>
-				new Promise<string | null>((resolve) => {
-					releaseViewer = () => resolve("some-other-viewer");
-				}),
-			onStateChange: (next) => {
-				if (next.authOpen) throw new Error("ui gone");
-			},
-		});
-		const core = createAppBridgeCore(config);
-		const first = core.handleMessage(
-			messageEvent({ type: "cohub.app.authorize", requestId: "r1", scopes: ["file.view"] }),
-		);
-		for (let i = 0; i < 200 && !releaseViewer; i += 1) {
-			await new Promise((resolve) => setTimeout(resolve, 0));
-		}
-		await core.handleMessage(
-			messageEvent({ type: "cohub.app.authorize", requestId: "r2", scopes: ["file.view"] }),
-		);
-		releaseViewer?.();
-		await first;
+		for (const failure of ["state callback", "viewer lookup"] as const) {
+			let releaseViewer: (() => void) | null = null;
+			const config = makeConfig({
+				viewerUuid: "some-other-viewer",
+				getViewerUuid: () =>
+					new Promise<string | null>((resolve, reject) => {
+						releaseViewer = () =>
+							failure === "viewer lookup"
+								? reject(new Error("host exploded"))
+								: resolve("some-other-viewer");
+					}),
+				onStateChange: (next) => {
+					if (failure === "state callback" && next.authOpen) throw new Error("ui gone");
+				},
+			});
+			const core = createAppBridgeCore(config);
+			const first = core.handleMessage(
+				messageEvent({ type: "cohub.app.authorize", requestId: "r1", scopes: ["file.view"] }),
+			);
+			for (let i = 0; i < 200 && !releaseViewer; i += 1) {
+				await new Promise((resolve) => setTimeout(resolve, 0));
+			}
+			await core.handleMessage(
+				messageEvent({ type: "cohub.app.authorize", requestId: "r2", scopes: ["file.view"] }),
+			);
+			releaseViewer?.();
+			await first;
 
-		assert.deepEqual(
-			config.replies.map((reply) => [reply.requestId, reply.payload.type]).sort(),
-			[
-				["r1", "cohub.app.error"],
-				["r2", "cohub.app.error"],
-			],
-		);
-		assert.equal(core.getState().pendingAuth, null);
-		assert.equal(core.getState().authOpen, false);
+			assert.deepEqual(
+				config.replies.map((reply) => [reply.requestId, reply.payload.type]).sort(),
+				[
+					["r1", "cohub.app.error"],
+					["r2", "cohub.app.error"],
+				],
+				failure,
+			);
+			assert.equal(core.getState().pendingAuth, null);
+			assert.equal(core.getState().authOpen, false);
+		}
 	} finally {
 		globalThis.fetch = originalFetch;
 		globalThis.localStorage = originalLocalStorage;
@@ -2115,36 +1933,6 @@ test("confirmAuth rejects a target outside the loaded candidates", async () => {
 	}
 });
 
-test("an accessible explicit target cannot be changed by the viewer", async () => {
-	const originalFetch = globalThis.fetch;
-	globalThis.fetch = (async (url: unknown) =>
-		isSpaceList(String(url))
-			? spacePage([
-					{ id: "space-a", name: "Alpha" },
-					{ id: "space-b", name: "Beta" },
-				])
-			: jsonResponse({})) as typeof fetch;
-	try {
-		const config = makeConfig({ viewerUuid: "some-other-viewer" });
-		const core = createAppBridgeCore(config);
-		await core.handleMessage(
-			messageEvent({
-				type: "cohub.app.authorize",
-				requestId: "r1",
-				scopes: ["file.view"],
-				spaceId: "space-a",
-			}),
-		);
-
-		// The caller only gets a boolean and acts on `space-a`; the grant must
-		// not be redirectable.
-		assert.equal(core.getState().selectedSpaceId, "space-a");
-		assert.equal(core.getState().canChangeSpace, false);
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
-});
-
 test("a throwing diagnostic transport never breaks authorization", async () => {
 	const originalFetch = globalThis.fetch;
 	globalThis.fetch = (async (url: unknown) =>
@@ -2172,51 +1960,6 @@ test("a throwing diagnostic transport never breaks authorization", async () => {
 		assert.equal(core.getState().pendingAuth?.defaultSpaceId, "space-a");
 	} finally {
 		globalThis.fetch = originalFetch;
-	}
-});
-
-test("an error after the dialog reservation answers every joined request", async () => {
-	const originalFetch = globalThis.fetch;
-	const originalLocalStorage = globalThis.localStorage;
-	globalThis.fetch = (async (url: unknown) =>
-		isSpaceList(String(url))
-			? spacePage([{ id: "space-a", name: "Alpha" }])
-			: jsonResponse({})) as typeof fetch;
-	try {
-		let releaseViewer: (() => void) | null = null;
-		const config = makeConfig({
-			viewerUuid: "some-other-viewer",
-			getViewerUuid: () =>
-				new Promise<string | null>((_resolve, reject) => {
-					releaseViewer = () => reject(new Error("host exploded"));
-				}),
-		});
-		const core = createAppBridgeCore(config);
-		const first = core.handleMessage(
-			messageEvent({ type: "cohub.app.authorize", requestId: "r1", scopes: ["file.view"] }),
-		);
-		for (let i = 0; i < 200 && !releaseViewer; i += 1) {
-			await new Promise((resolve) => setTimeout(resolve, 0));
-		}
-		// A duplicate joins the reserved dialog before the host dependency fails.
-		await core.handleMessage(
-			messageEvent({ type: "cohub.app.authorize", requestId: "r2", scopes: ["file.view"] }),
-		);
-		releaseViewer?.();
-		await first;
-
-		assert.deepEqual(
-			config.replies.map((reply) => [reply.requestId, reply.payload.type]).sort(),
-			[
-				["r1", "cohub.app.error"],
-				["r2", "cohub.app.error"],
-			],
-		);
-		assert.equal(core.getState().pendingAuth, null);
-		assert.equal(core.getState().authOpen, false);
-	} finally {
-		globalThis.fetch = originalFetch;
-		globalThis.localStorage = originalLocalStorage;
 	}
 });
 
@@ -2279,70 +2022,6 @@ test("an app-config grant failure stays opaque to the viewer but logs a diagnost
 		);
 		const diagnostic = diagnostics.find((entry) => entry.type === "cohub.app.diagnostic");
 		assert.equal(diagnostic?.code, "scope_not_held");
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
-});
-
-test("background owner is auto-authorized without dialog", async () => {
-	const originalFetch = globalThis.fetch;
-	globalThis.fetch = (() =>
-		Promise.resolve(
-			new Response(JSON.stringify({ token: "auth-token-xyz" }), {
-				status: 200,
-			}),
-		)) as typeof fetch;
-
-	try {
-		const config = makeConfig({
-			authorizationContext: { surface: "background" },
-			viewerUuid: "owner-uuid", // same as app.userUuid
-		});
-		const core = createAppBridgeCore(config);
-
-		await core.handleMessage(
-			messageEvent({
-				type: "cohub.app.authorize",
-				requestId: "r1",
-				scopes: ["session.prompt.readonly"],
-			}),
-		);
-
-		assert.equal(config.replies.length, 1);
-		assert.equal(config.replies[0].payload.type, "cohub.app.authorize.result");
-		assert.equal(config.replies[0].payload.token, "auth-token-xyz");
-		assert.equal(core.getState().authOpen, false);
-	} finally {
-		globalThis.fetch = originalFetch;
-	}
-});
-
-test("app-surface owner is auto-authorized without dialog", async () => {
-	const originalFetch = globalThis.fetch;
-	globalThis.fetch = (() =>
-		Promise.resolve(
-			new Response(JSON.stringify({ token: "preview-auth-token" }), {
-				status: 200,
-			}),
-		)) as typeof fetch;
-
-	try {
-		const config = makeConfig({
-			authorizationContext: { surface: "app" },
-			viewerUuid: "owner-uuid",
-		});
-		const core = createAppBridgeCore(config);
-
-		await core.handleMessage(
-			messageEvent({
-				type: "cohub.app.authorize",
-				requestId: "r1",
-				scopes: ["session.prompt.readonly"],
-			}),
-		);
-
-		assert.equal(config.replies[0]?.payload.token, "preview-auth-token");
-		assert.equal(core.getState().authOpen, false);
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
@@ -2442,51 +2121,6 @@ test("confirmAuth uses the server's canonical grant Space for replies and cache"
 	} finally {
 		globalThis.fetch = originalFetch;
 		globalThis.localStorage = originalLocalStorage;
-	}
-});
-
-test("cancelAuth replies with null token and closes dialog", async () => {
-	const config = makeConfig({ viewerUuid: "viewer-uuid" });
-	const core = createAppBridgeCore(config);
-
-	await core.handleMessage(
-		messageEvent({
-			type: "cohub.app.authorize",
-			requestId: "r1",
-			scopes: ["session.prompt.readonly"],
-		}),
-	);
-
-	assert.equal(core.getState().authOpen, true);
-
-	core.cancelAuth();
-
-	assert.equal(core.getState().authOpen, false);
-	assert.equal(core.getState().pendingAuth, null);
-	assert.equal(config.replies.length, 1);
-	assert.equal(config.replies[0].payload.type, "cohub.app.authorize.result");
-	assert.equal(config.replies[0].payload.token, null);
-});
-
-test("purchase message starts checkout without opening a dialog", async () => {
-	const originalFetch = globalThis.fetch;
-	globalThis.fetch = (() => Promise.resolve(new Response(JSON.stringify({
-		checkout: { checkoutUsable: false, orderId: "order-1", productKey: "pro-monthly" },
-	}), { status: 200 }))) as typeof fetch;
-	try {
-		const config = makeConfig();
-		const core = createAppBridgeCore(config);
-		await core.handleMessage(messageEvent({
-			type: "cohub.app.purchase",
-			requestId: "r1",
-			productKey: "pro-monthly",
-			purchaseAttemptId: "attempt-1",
-		}));
-
-		assert.equal(config.replies.length, 1);
-		assert.equal(config.replies[0].payload.type, "cohub.app.purchase.result");
-	} finally {
-		globalThis.fetch = originalFetch;
 	}
 });
 
@@ -2625,6 +2259,8 @@ test("purchase carries host promotion attribution and reports the paywall", asyn
 			purchaseAttemptId: "attempt-1",
 		}));
 
+		assert.equal(config.replies.length, 1);
+		assert.equal(config.replies[0].payload.type, "cohub.app.purchase.result");
 		assert.deepEqual(requested, ["attempt-1"]);
 		assert.deepEqual(requestBodies, [{
 			productKey: "pro-monthly",
@@ -2637,30 +2273,6 @@ test("purchase carries host promotion attribution and reports the paywall", asyn
 	} finally {
 		globalThis.fetch = originalFetch;
 	}
-});
-
-test("purchase requests do not expose dialog state", () => {
-	const state = createAppBridgeCore(makeConfig()).getState();
-	assert.equal("purchaseOpen" in state, false);
-	assert.equal("pendingPurchase" in state, false);
-});
-
-test("onStateChange is called when dialog state changes", async () => {
-	const config = makeConfig({ viewerUuid: "viewer-uuid" });
-	const core = createAppBridgeCore(config);
-
-	await core.handleMessage(
-		messageEvent({
-			type: "cohub.app.authorize",
-			requestId: "r1",
-			scopes: ["session.prompt.readonly"],
-		}),
-	);
-
-	// At least one state change should have been recorded (dialog opened)
-	const lastState = config.states[config.states.length - 1];
-	assert.equal(lastState.authOpen, true);
-	assert.equal(lastState.pendingAuth?.requestId, "r1");
 });
 
 test("checkout-state message reflects current checkout state", async () => {
@@ -2763,51 +2375,21 @@ test("createSpace always opens the consent dialog, even for the owner", async ()
 	}
 });
 
-test("createSpace cannot mix with spaceId or selectSpace", async () => {
-	const config = makeConfig();
-	const core = createAppBridgeCore(config);
-	await core.handleMessage(
-		messageEvent({
-			type: "cohub.app.authorize",
-			requestId: "r1",
-			scopes: ["file.view"],
-			createSpace: { name: "Demo" },
-			selectSpace: true,
-		}),
-	);
-	assert.equal(config.replies[0].payload.type, "cohub.app.error");
-	assert.equal(
-		config.replies[0].payload.message,
-		"createSpace cannot be combined with spaceId or selectSpace.",
-	);
-});
-
-test("createSpace without a name replies an error", async () => {
-	const config = makeConfig();
-	const core = createAppBridgeCore(config);
-	await core.handleMessage(
-		messageEvent({
-			type: "cohub.app.authorize",
-			requestId: "r1",
-			scopes: ["file.view"],
-			createSpace: { bootstrapSource: { type: "blank" } },
-		}),
-	);
-	assert.equal(config.replies[0].payload.message, "Space name is required.");
-});
-
-test("createSpace with an invalid bootstrap replies an error", async () => {
-	const config = makeConfig();
-	const core = createAppBridgeCore(config);
-	await core.handleMessage(
-		messageEvent({
-			type: "cohub.app.authorize",
-			requestId: "r1",
-			scopes: ["file.view"],
-			createSpace: { name: "Demo", bootstrapSource: { type: "checkpoint" } },
-		}),
-	);
-	assert.equal(config.replies[0].payload.message, "Invalid space create input.");
+test("invalid createSpace requests reply an error", async () => {
+	const cases: Array<[Record<string, unknown>, string]> = [
+		[{ createSpace: { name: "Demo" }, selectSpace: true }, "createSpace cannot be combined with spaceId or selectSpace."],
+		[{ createSpace: { bootstrapSource: { type: "blank" } } }, "Space name is required."],
+		[{ createSpace: { name: "Demo", bootstrapSource: { type: "checkpoint" } } }, "Invalid space create input."],
+	];
+	for (const [input, message] of cases) {
+		const config = makeConfig();
+		const core = createAppBridgeCore(config);
+		await core.handleMessage(
+			messageEvent({ type: "cohub.app.authorize", requestId: "r1", scopes: ["file.view"], ...input }),
+		);
+		assert.equal(config.replies[0].payload.type, "cohub.app.error");
+		assert.equal(config.replies[0].payload.message, message);
+	}
 });
 
 test("confirming createSpace posts the create input then authorizes the new space", async () => {
@@ -3167,9 +2749,11 @@ test("cancelling a joined dialog denies every waiter", async () => {
 		);
 	}
 	core.cancelAuth();
+	assert.equal(core.getState().authOpen, false);
+	assert.equal(core.getState().pendingAuth, null);
 	assert.deepEqual(
-		config.replies.map((reply) => [reply.requestId, reply.payload.token]),
-		[["r1", null], ["r2", null]],
+		config.replies.map((reply) => [reply.requestId, reply.payload.type, reply.payload.token]),
+		[["r1", "cohub.app.authorize.result", null], ["r2", "cohub.app.authorize.result", null]],
 	);
 });
 

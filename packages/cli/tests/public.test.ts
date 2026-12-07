@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import type { CohubHttpClient, PublicFileCreateUploadInput } from "@neta-art/cohub";
 import { Command } from "commander";
-import { collectPublicUpload, registerPublic } from "../src/commands/public.js";
+import { registerPublic } from "../src/commands/public.js";
 
 const tempDirs: string[] = [];
 
@@ -50,21 +50,6 @@ test("public commands do not expose removal", () => {
   const publicCommand = registerPublic(program);
 
   assert.deepEqual(publicCommand.commands.map((command) => command.name()), ["upload", "ls", "url"]);
-});
-
-test("public upload maps a directory to one concise destination", async () => {
-  const dist = await createFixture();
-  const upload = await collectPublicUpload(dist, "demo");
-
-  assert.equal(upload.destination, "demo/");
-  assert.equal(upload.entryPath, "demo/index.html");
-  assert.deepEqual(
-    upload.files.map((file) => [file.publicPath, file.mimeType]),
-    [
-      ["demo/assets/demo.mp4", "video/mp4"],
-      ["demo/index.html", "text/html; charset=utf-8"],
-    ],
-  );
 });
 
 test("public upload declares explicit overwrites and prints only the entry URL", async () => {

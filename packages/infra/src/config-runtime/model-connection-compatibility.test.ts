@@ -134,27 +134,22 @@ const changes = [
   { unknownConnection: "user" },
 ];
 
-for (const change of changes) {
-  const field = Object.keys(change)[0];
-  test(`matching key aliases cannot authorize a changed provider ${field}`, (t) => {
-    platformKey(t);
+test("matching key aliases cannot authorize a changed provider or model connection field", (t) => {
+  platformKey(t);
+  for (const change of changes) {
+    const field = Object.keys(change)[0];
     const platform = platformConfig();
-    const user = { providers: { cohub: { ...copiedProvider(platform), ...change } } };
-    assert.deepEqual(mergeModelsConfigs(platform, user), platform);
-    assert.deepEqual(resolveRuntimeModelsConfig({ platform, user }), resolveRuntimeModelsConfig({ platform }));
-    assert.equal(isRuntimeModelAvailable([platform, user], "cohub", "chat"), true);
-  });
-
-  test(`matching provider connection cannot authorize a changed model ${field}`, (t) => {
-    platformKey(t);
-    const platform = platformConfig();
-    const user = { providers: { cohub: {
+    const provider = { providers: { cohub: { ...copiedProvider(platform), ...change } } };
+    assert.deepEqual(mergeModelsConfigs(platform, provider), platform, `provider ${field}`);
+    assert.deepEqual(resolveRuntimeModelsConfig({ platform, user: provider }), resolveRuntimeModelsConfig({ platform }), `provider ${field}`);
+    assert.equal(isRuntimeModelAvailable([platform, provider], "cohub", "chat"), true, `provider ${field}`);
+    const model = { providers: { cohub: {
       ...copiedProvider(platform), models: [{ id: "chat", ...change }],
     } } };
-    assert.deepEqual(mergeModelsConfigs(platform, user), platform);
-    assert.deepEqual(resolveRuntimeModelsConfig({ platform, user }), resolveRuntimeModelsConfig({ platform }));
-  });
-}
+    assert.deepEqual(mergeModelsConfigs(platform, model), platform, `model ${field}`);
+    assert.deepEqual(resolveRuntimeModelsConfig({ platform, user: model }), resolveRuntimeModelsConfig({ platform }), `model ${field}`);
+  }
+});
 
 test("a model-specific endpoint cannot be replaced by its provider endpoint", () => {
   const platform = platformConfig();
@@ -218,9 +213,9 @@ test("stale model IDs and unknown catalog extensions leave platform models intac
   assert.deepEqual(mergeModelsConfigs(platform, user), platform);
 });
 
-for (const name of ["sessionTitle", "imageToText"] as const) {
-  test(`${name}: matching catalog and task declarations keep platform auth and user parameters`, (t) => {
-    platformKey(t);
+test("matching catalog and task declarations keep platform auth and user parameters", (t) => {
+  platformKey(t);
+  for (const name of ["sessionTitle", "imageToText"] as const) {
     const platform = platformConfig();
     const userProvider = copiedProvider(platform);
     const chat = userProvider.models?.[0];
@@ -234,15 +229,17 @@ for (const name of ["sessionTitle", "imageToText"] as const) {
         apiKey: "COMPAT_PLATFORM_KEY", maxTokens: 4096, headers: { "X-Platform": "cohub", "X-Route": "default" },
       } } },
     })[name];
-    assert.equal(task?.model.apiKey, "resolved-platform-credential");
-    assert.equal(task?.model.contextWindow, 200000);
-    assert.equal(task?.model.maxTokens, 4096);
-    assert.equal(task?.model.baseUrl, "https://platform.example.test/v1");
-  });
+    assert.equal(task?.model.apiKey, "resolved-platform-credential", name);
+    assert.equal(task?.model.contextWindow, 200000, name);
+    assert.equal(task?.model.maxTokens, 4096, name);
+    assert.equal(task?.model.baseUrl, "https://platform.example.test/v1", name);
+  }
+});
 
-  test(`${name}: catalog filtering and explicit task validation prevent endpoint redirection`, (t) => {
-    platformKey(t);
-    const platform = platformConfig();
+test("catalog filtering and explicit task validation prevent endpoint redirection", (t) => {
+  platformKey(t);
+  const platform = platformConfig();
+  for (const name of ["sessionTitle", "imageToText"] as const) {
     for (const level of ["provider", "model", "task"]) {
       const provider = copiedProvider(platform);
       const taskModel = { provider: "cohub", id: "chat", apiKey: "COMPAT_PLATFORM_KEY", baseUrl: "https://platform.example.test/v1" };
@@ -254,22 +251,24 @@ for (const name of ["sessionTitle", "imageToText"] as const) {
         userTasks: { [name]: { prompt: "Describe the input.", model: taskModel } },
       });
       if (level === "task") {
-        assert.throws(resolve, /cannot override platform model connection or extension field: baseUrl/);
+        assert.throws(resolve, /cannot override platform model connection or extension field: baseUrl/, name);
       } else {
         const task = resolve()[name];
-        assert.equal(task?.model.baseUrl, "https://platform.example.test/v1");
-        assert.equal(task?.model.apiKey, "resolved-platform-credential");
+        assert.equal(task?.model.baseUrl, "https://platform.example.test/v1", `${name} ${level}`);
+        assert.equal(task?.model.apiKey, "resolved-platform-credential", `${name} ${level}`);
       }
     }
-  });
+  }
+});
 
-  test(`${name}: task key equality uses the raw platform alias`, (t) => {
-    platformKey(t);
+test("task key equality uses the raw platform alias", (t) => {
+  platformKey(t);
+  for (const name of ["sessionTitle", "imageToText"] as const) {
     assert.throws(() => resolveModelTasksConfig({
       platformModels: platformConfig(),
       userTasks: { [name]: { prompt: "Describe the input.", model: {
         provider: "cohub", id: "chat", apiKey: "resolved-platform-credential",
       } } },
-    }), { message: "User model cohub/chat cannot override platform model connection or extension field: apiKey" });
-  });
-}
+    }), { message: "User model cohub/chat cannot override platform model connection or extension field: apiKey" }, name);
+  }
+});

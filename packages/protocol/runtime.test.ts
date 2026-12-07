@@ -48,6 +48,10 @@ test("Runtime protocol validates execution identities, native archive versions a
   assert(!runtimeClientFrameSchema.safeParse({ ...recovery, executions: [] }).success);
   assert(!runtimeClientFrameSchema.safeParse({ ...recovery, executions: [{ sessionId: "bad", turnId: crypto.randomUUID(), harness: "pi" }] }).success);
   assert(!runtimeClientFrameSchema.safeParse({ ...recovery, executions: Array.from({ length: 65 }, () => recovery.executions[0]) }).success);
+  assert(runtimeReadySchema.safeParse({ type: "runtime.ready", connectionId: crypto.randomUUID() }).success);
+  for (const connectionId of [undefined, null, "", "invalid", 1]) {
+    assert.equal(runtimeReadySchema.safeParse({ type: "runtime.ready", connectionId }).success, false);
+  }
 });
 
 test("Runtime registration parsing fails closed for corrupt and incompatible Redis values", () => {
@@ -55,13 +59,6 @@ test("Runtime registration parsing fails closed for corrupt and incompatible Red
   assert.deepEqual(parseRuntimeRegistration(JSON.stringify(registration)), registration);
   for (const raw of ["{", "null", "[]", "42", JSON.stringify({ capabilities: registration.capabilities }), JSON.stringify({ ...registration, connectionId: "bad" }), JSON.stringify({ ...registration, endpoint: "https://example.com" }), JSON.stringify({ ...registration, capabilities: { harnesses: ["unknown"], models: [] } })]) {
     assert.equal(parseRuntimeRegistration(raw), null);
-  }
-});
-
-test("Runtime ready requires a valid connection identity", () => {
-  assert(runtimeReadySchema.safeParse({ type: "runtime.ready", connectionId: crypto.randomUUID() }).success);
-  for (const connectionId of [undefined, null, "", "invalid", 1]) {
-    assert.equal(runtimeReadySchema.safeParse({ type: "runtime.ready", connectionId }).success, false);
   }
 });
 

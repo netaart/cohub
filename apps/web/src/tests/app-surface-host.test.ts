@@ -191,7 +191,7 @@ test("a context sync failure is explicit and does not block later calls", async 
 	assert.deepEqual(await recovered, { ok: true });
 });
 
-test("a call waits for a newly mounted App to announce readiness", async () => {
+test("a call waits for the App to announce readiness and resolves on its answer", async () => {
 	const { host, posted, ready, respond } = mountHost();
 	const pending = host.call({
 		method: "image.open",
@@ -203,32 +203,13 @@ test("a call waits for a newly mounted App to announce readiness", async () => {
 	assert.equal(posted.length, 0, "the host must not post before surface.ready");
 
 	ready(["image.open"]);
-	await flush();
-	assert.equal(posted.at(-1)?.message.method, "image.open");
-	respond({ requestId: posted.at(-1)?.message.requestId, ok: true });
-	assert.deepEqual(await pending, { ok: true });
-});
-
-test("a call resolves when the App acknowledges it", async () => {
-	const { host, posted, ready, respond } = mountHost();
-	ready(["selection.get"]);
 	assert.equal(host.ready, true);
-	assert.deepEqual(host.methods, ["selection.get"]);
-
-	const pending = host.call({
-		method: "selection.get",
-		input: { scope: "active" },
-		commandId: "command-1",
-	});
+	assert.deepEqual(host.methods, ["image.open"]);
 	await flush();
 	assert.equal(posted.at(-1)?.origin, ORIGIN);
-	assert.equal(posted.at(-1)?.message.method, "selection.get");
+	assert.equal(posted.at(-1)?.message.method, "image.open");
 	assert.equal(posted.at(-1)?.message.commandId, "command-1");
-
-	respond({
-		requestId: posted.at(-1)?.message.requestId,
-		ok: true,
-	});
+	respond({ requestId: posted.at(-1)?.message.requestId, ok: true });
 	assert.deepEqual(await pending, { ok: true });
 });
 
@@ -253,15 +234,15 @@ test("messages from another origin or window cannot answer for the surface", asy
 	assert.equal(result.ok === false && result.code, "surface_timeout");
 });
 
-test("an unannounced method fails fast instead of hanging", async () => {
-	const { host, ready } = mountHost();
-	ready(["selection.get"]);
+test("unannounced methods and silent Apps fail fast instead of hanging", async () => {
+	const announced = mountHost();
+	announced.ready(["selection.get"]);
+	const missing = await announced.host.call({
+		method: "nope",
+		commandId: "command-1",
+	});
+	assert.equal(missing.ok === false && missing.code, "method_not_found");
 
-	const result = await host.call({ method: "nope", commandId: "command-1" });
-	assert.equal(result.ok === false && result.code, "method_not_found");
-});
-
-test("an App that never registers methods reports not-ready", async () => {
 	const { host } = mountHost();
 	const result = await host.call({
 		method: "ping",
@@ -279,12 +260,8 @@ test("an untrusted frame origin is never posted to", async () => {
 	assert.equal(posted.length, 0);
 });
 
-// A reload must not leave a caller stuck on its timer, in flight or not yet ready.
-for (const [name, announce] of [
-	["in flight", true],
-	["still waiting for readiness", false],
-] as const) {
-	test(`reset promptly settles a call ${name}`, async () => {
+test("reset promptly settles a call in flight or still waiting for readiness", async () => {
+	for (const announce of [true, false]) {
 		const { host, ready } = mountHost();
 		if (announce) ready(["ping"]);
 
@@ -302,5 +279,5 @@ for (const [name, announce] of [
 		assert.equal(result.ok === false && result.code, "surface_reset");
 		assert.ok(Date.now() - startedAt < 500, "reset should settle promptly");
 		assert.equal(host.ready, false);
-	});
-}
+	}
+});

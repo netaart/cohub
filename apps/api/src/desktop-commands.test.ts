@@ -29,11 +29,8 @@ const input = {
 };
 
 describe("canAppSessionSettleDesktopCommand", () => {
-  it("accepts only a command targeting the current app", () => {
+  it("accepts only a command from the same user targeting the current app", () => {
     assert.equal(canAppSessionSettleDesktopCommand(record(), input), true);
-  });
-
-  it("rejects another user or app", () => {
     assert.equal(
       canAppSessionSettleDesktopCommand(record({ actorUserId: "user-2" }), input),
       false,

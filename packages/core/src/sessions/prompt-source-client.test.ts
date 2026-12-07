@@ -32,16 +32,14 @@ const captureTurnMeta = async (sourceClientId: string | null) => {
   return turnMetas[0];
 };
 
-test("prompt meta keeps source and source client id as sibling fields", async () => {
+test("prompt meta keeps source and a valid source client id as sibling fields", async () => {
   const meta = await captureTurnMeta(` ${CLIENT_ID} `);
   assert.equal(meta?.source, "web");
   assert.equal(meta?.sourceClientId, CLIENT_ID);
-});
 
-test("prompt meta rejects an invalid source client id", async () => {
-  const meta = await captureTurnMeta("invalid client id");
-  assert.equal(meta?.source, "web");
-  assert.equal(meta?.sourceClientId, undefined);
+  const invalid = await captureTurnMeta("invalid client id");
+  assert.equal(invalid?.source, "web");
+  assert.equal(invalid?.sourceClientId, undefined);
 });
 
 test("enqueue uses the created turn space instead of the request space", async () => {

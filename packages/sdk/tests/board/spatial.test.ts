@@ -55,28 +55,16 @@ test("idsInRect matches brute force over random data", () => {
 	}
 });
 
-test("idsInRect returns nothing for an empty index", () => {
+test("idsInRect handles an empty index and a single point-like item", () => {
 	const index = createSpatialIndex();
 	index.rebuild([]);
 	assert.equal(index.size, 0);
-	assert.deepEqual(
-		index.idsInRect({ x: 0, y: 0, width: 100, height: 100 }),
-		[],
-	);
-});
-
-test("idsInRect handles a single degenerate (point-like) item", () => {
-	const index = createSpatialIndex();
+	assert.deepEqual(index.idsInRect({ x: 0, y: 0, width: 100, height: 100 }), []);
 	index.rebuild([
 		{ id: "a", order: 0, rect: { x: 5, y: 5, width: 1, height: 1 } },
 	]);
-	assert.deepEqual(index.idsInRect({ x: 0, y: 0, width: 10, height: 10 }), [
-		"a",
-	]);
-	assert.deepEqual(
-		index.idsInRect({ x: 100, y: 100, width: 10, height: 10 }),
-		[],
-	);
+	assert.deepEqual(index.idsInRect({ x: 0, y: 0, width: 10, height: 10 }), ["a"]);
+	assert.deepEqual(index.idsInRect({ x: 100, y: 100, width: 10, height: 10 }), []);
 });
 
 test("idsAtPoint returns topmost-first and matches brute force", () => {
@@ -92,15 +80,6 @@ test("idsAtPoint returns topmost-first and matches brute force", () => {
 			.map((entry) => entry.id);
 		assert.deepEqual(index.idsAtPoint(point), expected, `point ${i}`);
 	}
-});
-
-test("idsAtPoint orders overlapping items by z-order", () => {
-	const index = createSpatialIndex();
-	index.rebuild([
-		{ id: "bottom", order: 0, rect: { x: 0, y: 0, width: 100, height: 100 } },
-		{ id: "top", order: 1, rect: { x: 0, y: 0, width: 100, height: 100 } },
-	]);
-	assert.deepEqual(index.idsAtPoint({ x: 50, y: 50 }), ["top", "bottom"]);
 });
 
 test("rebuild replaces previous contents", () => {

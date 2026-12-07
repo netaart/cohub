@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { test } from "node:test";
 import { DESKTOP_COMMAND_MAX_TIMEOUT_MS } from "@cohub/protocol/desktop-command";
 import { DesktopCommandsApi } from "../src/apis/desktop-commands.js";
 import type { HttpTransport } from "../src/transport.js";
@@ -33,21 +33,14 @@ const createApi = () => {
   return { api: new DesktopCommandsApi(transport), requests: () => requests };
 };
 
-describe("DesktopCommandsApi.wait", () => {
-  it("accepts the maximum wait duration", async () => {
-    const { api, requests } = createApi();
-    const result = await api.wait("cmd-1", { timeoutMs: DESKTOP_COMMAND_MAX_TIMEOUT_MS });
-
-    assert.equal(result.status, "applied");
-    assert.equal(requests(), 1);
-  });
+test("DesktopCommandsApi.wait accepts the maximum duration and rejects invalid timeouts before requesting", async () => {
+  const { api, requests } = createApi();
+  const result = await api.wait("cmd-1", { timeoutMs: DESKTOP_COMMAND_MAX_TIMEOUT_MS });
+  assert.equal(result.status, "applied");
+  assert.equal(requests(), 1);
 
   for (const timeoutMs of [0, -1, DESKTOP_COMMAND_MAX_TIMEOUT_MS + 1, Number.POSITIVE_INFINITY]) {
-    it(`rejects an invalid timeout of ${timeoutMs}`, async () => {
-      const { api, requests } = createApi();
-
-      await assert.rejects(() => api.wait("cmd-1", { timeoutMs }), RangeError);
-      assert.equal(requests(), 0);
-    });
+    await assert.rejects(() => api.wait("cmd-1", { timeoutMs }), RangeError, String(timeoutMs));
   }
+  assert.equal(requests(), 1);
 });

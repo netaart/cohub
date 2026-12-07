@@ -31,25 +31,18 @@ function collect(events: RgEvent[], limit: number, chunkSize = 7) {
   return { result, text, matchLines: text.split("\n").filter((line) => /:\d+: /.test(line)) };
 }
 
-test("the grep limit counts matches, not rg begin/end events", () => {
-  const events = Array.from({ length: 60 }, (_, index) => rgFileEvents(`./f${index}.txt`, [{ line: 1, text: `hit ${index}` }])).flat();
-  events.push({ type: "summary" });
+test("the grep limit counts matches, not rg begin/end events, and says when it truncates", () => {
+  const events = (count: number) => Array.from({ length: count }, (_, index) => rgFileEvents(`./f${index}.txt`, [{ line: 1, text: `hit ${index}` }])).flat();
 
-  const { result, text, matchLines } = collect(events, 100);
+  const under = collect([...events(60), { type: "summary" }], 100);
+  assert.equal(under.matchLines.length, 60);
+  assert.doesNotMatch(under.text, /limit reached/);
+  assert.equal(under.result.details, undefined);
 
-  assert.equal(matchLines.length, 60);
-  assert.doesNotMatch(text, /limit reached/);
-  assert.equal(result.details, undefined);
-});
-
-test("the grep limit truncates at the requested match count and says so", () => {
-  const events = Array.from({ length: 150 }, (_, index) => rgFileEvents(`./f${index}.txt`, [{ line: 3, text: `hit ${index}` }])).flat();
-
-  const { result, text, matchLines } = collect(events, 100);
-
-  assert.equal(matchLines.length, 100);
-  assert.match(text, /100 matches limit reached/);
-  assert.equal(result.details?.matchLimitReached, 100);
+  const over = collect(events(150), 100);
+  assert.equal(over.matchLines.length, 100);
+  assert.match(over.text, /100 matches limit reached/);
+  assert.equal(over.result.details?.matchLimitReached, 100);
 });
 
 test("context lines do not consume the match limit", () => {

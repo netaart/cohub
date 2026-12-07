@@ -70,18 +70,12 @@ test("nothing is usable before the handshake", async () => {
   assert.equal(bridge.connected, false);
   assert.equal(bridge.supports("auth.token"), false);
 
-  const status = await bridge.ready();
+  const [status] = await Promise.all([bridge.ready(), bridge.ready()]);
+  await bridge.ready();
   assert.equal(status?.platform, "android");
   assert.equal(bridge.connected, true);
   assert.equal(bridge.supports("auth.token"), true);
   assert.equal(bridge.supports("filePicker"), false);
-});
-
-test("the handshake runs once no matter how often ready is called", async () => {
-  const host = createFakeHost();
-  const bridge = createHostBridge({ channel: host.channel });
-  await Promise.all([bridge.ready(), bridge.ready()]);
-  await bridge.ready();
   assert.equal(host.requests().filter((r) => r.method === "host.describe").length, 1);
 });
 
@@ -90,14 +84,6 @@ test("a silent host leaves the bridge disconnected", async () => {
   const bridge = createHostBridge({ channel: host.channel, handshakeTimeoutMs: 10 });
   assert.equal(await bridge.ready(), null);
   assert.equal(bridge.connected, false);
-});
-
-test("a pushed hello also connects, for older hosts", async () => {
-  const host = createFakeHost({ autoDescribe: false });
-  const bridge = createHostBridge({ channel: host.channel });
-  host.hello();
-  assert.equal(bridge.connected, true);
-  assert.equal(bridge.supports("share"), true);
 });
 
 test("call round-trips and pairs the response by id", async () => {
@@ -111,16 +97,10 @@ test("call round-trips and pairs the response by id", async () => {
 
   host.reply(request?.id as string, "token-1");
   assert.equal(await pending, "token-1");
-});
 
-test("null means no session, not an error", async () => {
-  const host = createFakeHost();
-  const bridge = createHostBridge({ channel: host.channel });
-  await bridge.ready();
-
-  const pending = bridge.call("auth.getAccessToken");
+  const anonymous = bridge.call("auth.getAccessToken");
   host.reply(host.lastRequestId(), null);
-  assert.equal(await pending, null);
+  assert.equal(await anonymous, null);
 });
 
 test("host errors surface as a typed error", async () => {
@@ -188,7 +168,7 @@ test("dispose rejects in-flight calls and detaches", async () => {
   assert.equal(bridge.connected, false);
 });
 
-test("malformed host messages are ignored", async () => {
+test("malformed host messages are ignored and a pushed hello connects older hosts", async () => {
   const host = createFakeHost({ autoDescribe: false });
   const bridge = createHostBridge({ channel: host.channel });
 
@@ -198,6 +178,7 @@ test("malformed host messages are ignored", async () => {
 
   host.hello();
   assert.equal(bridge.connected, true);
+  assert.equal(bridge.supports("share"), true);
 });
 
 test("writeHostFile streams frames within the host's window, then commits", async () => {

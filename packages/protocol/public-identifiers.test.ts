@@ -8,13 +8,10 @@ import {
 } from "./src/public-identifiers.js";
 
 describe("public identifier parsing", () => {
-  it("keeps reserved historical usernames readable", () => {
+  it("keeps reserved historical usernames readable and enforces hyphen and length boundaries", () => {
     assert.equal(parseUsername(" Changelog "), "changelog");
     assert.equal(parseUsername("alice"), "alice");
     assert.equal(parseUsername("bad--name"), null);
-  });
-
-  it("enforces username hyphen and length boundaries", () => {
     for (const valid of ["a", "0", "a-b", "a-b-c", "a".repeat(39), `a${"-b".repeat(19)}`]) {
       assert.equal(parseUsername(valid), valid);
     }
@@ -30,7 +27,7 @@ describe("public identifier parsing", () => {
 });
 
 describe("public identifier assignment", () => {
-  it("blocks platform paths for usernames and space slugs", () => {
+  it("blocks platform paths per identifier kind and accepts ordinary identifiers", () => {
     assert.deepEqual(validatePublicIdentifierAssignment("username", "docs"), {
       value: null,
       reason: "reserved",
@@ -39,24 +36,15 @@ describe("public identifier assignment", () => {
       value: null,
       reason: "reserved",
     });
-  });
-
-  it("reserves apps as a username so /apps/<space> stays a platform path", () => {
     assert.equal(isReservedPublicIdentifier("username", "apps"), true);
     assert.deepEqual(validatePublicIdentifierAssignment("username", "apps"), {
       value: null,
       reason: "reserved",
     });
-  });
-
-  it("reserves nested public route discriminators only for space slugs", () => {
     assert.equal(isReservedPublicIdentifier("spaceSlug", "join"), true);
     assert.equal(isReservedPublicIdentifier("spaceSlug", "w"), true);
     assert.equal(isReservedPublicIdentifier("username", "join"), false);
     assert.equal(isReservedPublicIdentifier("username", "w"), false);
-  });
-
-  it("accepts ordinary public identifiers", () => {
     assert.deepEqual(validatePublicIdentifierAssignment("username", "alice-2"), {
       value: "alice-2",
       reason: null,

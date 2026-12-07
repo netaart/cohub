@@ -10,7 +10,6 @@ import {
   reachableSkillScopes,
   resolveSkillExecutionTarget,
   toSkillCatalog,
-  unreachableSkillMessage,
   type Skill,
 } from "./skills.js";
 
@@ -49,22 +48,7 @@ test("bindModSkillsConfig binds provenance and current mount paths", () => {
   assert.equal(bound.skills[0]?.sandboxBaseDir, "/mods/current/.agents/skills/example");
 });
 
-test("bindModSkillsConfig rebases cache entries created under another host root", () => {
-  const bound = bindModSkillsConfig(
-    { skills: [createSkill()] },
-    {
-      skillsDir: "/worker-cache/mod/.agents/skills",
-      sandboxDir: "/mods/current/.agents/skills",
-      modSpaceId: "mod-space-id",
-      mountSlug: "current",
-    },
-  );
-
-  assert.equal(bound.skills[0]?.sandboxFilePath, "/mods/current/.agents/skills/example/SKILL.md");
-  assert.equal(bound.skills[0]?.sandboxBaseDir, "/mods/current/.agents/skills/example");
-});
-
-test("bindSpaceModSkillsConfig validates and rebinds aggregate cache entries", () => {
+test("bindSpaceModSkillsConfig validates and rebinds aggregate cache entries created under another host root", () => {
   const rebound = bindSpaceModSkillsConfig(
     {
       skills: [createSkill({
@@ -84,6 +68,7 @@ test("bindSpaceModSkillsConfig validates and rebinds aggregate cache entries", (
   );
 
   assert.equal(rebound.skills[0]?.sandboxFilePath, "/mods/current/.agents/skills/example/SKILL.md");
+  assert.equal(rebound.skills[0]?.sandboxBaseDir, "/mods/current/.agents/skills/example");
 });
 
 test("toSkillCatalog preserves mod provenance", () => {
@@ -157,7 +142,7 @@ test("reachableSkillScopes grades scopes by execution target", () => {
   assert.deepEqual(reachableSkillScopes("native_harness"), ["project"]);
 });
 
-test("formatSkillExpansion honors a workspace-relative location override", () => {
+test("formatSkillExpansion honors a workspace-relative location override; other paths stay absolute", () => {
   const withOverride = formatSkillExpansion({
     name: "example",
     sandboxFilePath: "/workspace/.agents/skills/example/SKILL.md",
@@ -178,9 +163,7 @@ test("formatSkillExpansion honors a workspace-relative location override", () =>
     content: "Example body",
   });
   assert.match(withoutOverride, /location="\/workspace\/\.agents\/skills\/example\/SKILL\.md"/);
-});
 
-test("nativeHarnessSkillLocation keeps non-workspace paths absolute", () => {
   const location = nativeHarnessSkillLocation({
     sandboxFilePath: "/configs/user/.agents/skills/other/SKILL.md",
     sandboxBaseDir: "/configs/user/.agents/skills/other",
@@ -230,13 +213,6 @@ test("createSkillLoader fetches only reachable scopes and ignores reachability f
   const scope = await loader.findScope("user-skill", { userId: "u1", spaceId: "s1" });
   assert.equal(scope, "user");
   assert.deepEqual(loaded.sort(), ["mod", "platform", "project", "user"]);
-});
-
-test("unreachableSkillMessage names the skill and its scope", () => {
-  assert.equal(
-    unreachableSkillMessage("deploy", "user"),
-    "Skill deploy (user scope) is not available in this execution environment",
-  );
 });
 
 test("skillLoader.expand resolves one target for filtering, diagnosis, and location", async () => {

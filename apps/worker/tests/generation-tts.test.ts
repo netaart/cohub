@@ -14,7 +14,7 @@ function generationClient(model: string) {
   };
 }
 
-test("validates the documented Qwen voice design request", () => {
+test("validates the documented Qwen voice design and public URL clone requests", () => {
   const { client, declaration } = generationClient("qwen-audio-3.1-tts-flash");
   const resolved = client.validate({
     model: declaration.model,
@@ -23,11 +23,8 @@ test("validates the documented Qwen voice design request", () => {
   });
 
   assert.equal(resolved.meta.voice_prompt, "A calm, clear male narrator with a warm tone");
-});
 
-test("validates the documented Qwen public URL clone request", () => {
-  const { client, declaration } = generationClient("qwen-audio-3.1-tts-flash");
-  const resolved = client.validate({
+  const clone = client.validate({
     model: declaration.model,
     content: [
       { type: "text", text: "Welcome to Cohub. This voice follows the reference recording." },
@@ -35,5 +32,5 @@ test("validates the documented Qwen public URL clone request", () => {
     ],
   });
 
-  assert.equal(resolved.request.content[1]?.type, "audio");
+  assert.equal(clone.request.content[1]?.type, "audio");
 });

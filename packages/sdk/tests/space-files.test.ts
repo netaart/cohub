@@ -10,15 +10,14 @@ function jsonResponse(body: unknown = {}) {
   });
 }
 
-test("space file mutations forward client mutation ids", async () => {
+test("space file and board mutations forward client mutation ids", async () => {
   const requests: Array<{ url: string; init?: RequestInit }> = [];
   const fetch: Fetch = async (input, init) => {
     requests.push({ url: String(input), init });
     return jsonResponse();
   };
-  const files = new CohubHttpClient({ baseUrl: "https://api.example.test", fetch })
-    .space("space-1")
-    .files;
+  const space = new CohubHttpClient({ baseUrl: "https://api.example.test", fetch }).space("space-1");
+  const files = space.files;
 
   await files.createDir("docs", "mutation-dir");
   await files.delete("docs", true, "mutation-delete");
@@ -39,6 +38,12 @@ test("space file mutations forward client mutation ids", async () => {
     fromPath: "a.txt",
     toPath: "b.txt",
     mutationId: "mutation-move",
+  });
+
+  await space.boards.create({ path: "plan.board", mutationId: "mutation-board" });
+  assert.deepEqual(JSON.parse(String(requests[3]?.init?.body)), {
+    path: "plan.board",
+    mutationId: "mutation-board",
   });
 });
 
@@ -138,24 +143,6 @@ test("space file URL resolution stops waiting for a stuck request at its deadlin
   assert.equal(requestSignal?.aborted, false, "other callers may still share the request");
   t.mock.timers.tick(30_000);
   assert.equal(requestSignal?.aborted, true, "a stalled shared request is abandoned");
-});
-
-test("board creation forwards its mutation id", async () => {
-  const requests: Array<{ url: string; init?: RequestInit }> = [];
-  const fetch: Fetch = async (input, init) => {
-    requests.push({ url: String(input), init });
-    return jsonResponse();
-  };
-  const boards = new CohubHttpClient({ baseUrl: "https://api.example.test", fetch })
-    .space("space-1")
-    .boards;
-
-  await boards.create({ path: "plan.board", mutationId: "mutation-board" });
-
-  assert.deepEqual(JSON.parse(String(requests[0]?.init?.body)), {
-    path: "plan.board",
-    mutationId: "mutation-board",
-  });
 });
 
 test("space file reads revalidate a cached body by ETag", async () => {

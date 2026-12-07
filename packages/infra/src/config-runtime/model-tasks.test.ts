@@ -35,8 +35,10 @@ const userModels: ModelsConfig = {
   },
 };
 
-for (const name of ["sessionTitle", "imageToText"] as const) {
-  test(`${name}: prompt-only changes keep the trusted task destination and credentials together`, () => {
+const names = ["sessionTitle", "imageToText"] as const;
+
+test("prompt-only changes keep the trusted task destination and credentials together", () => {
+  for (const name of names) {
     const task = resolveModelTasksConfig({
       platformModels, platformTasks, userModels,
       userTasks: { [name]: { prompt: "User prompt." } },
@@ -45,9 +47,11 @@ for (const name of ["sessionTitle", "imageToText"] as const) {
     assert.equal(task.prompt, "User prompt.");
     assert.equal(task.model.baseUrl, "https://platform.example.test/v1");
     assert.equal(task.model.apiKey, name === "sessionTitle" ? "synthetic-task-key" : "synthetic-platform-key");
-  });
+  }
+});
 
-  test(`${name}: selecting a user provider never inherits platform task secrets`, () => {
+test("selecting a user provider never inherits platform task secrets", () => {
+  for (const name of names) {
     const task = resolveModelTasksConfig({
       platformModels, platformTasks, userModels,
       userTasks: { [name]: { model: { provider: "custom", id: "vision" } } },
@@ -57,9 +61,11 @@ for (const name of ["sessionTitle", "imageToText"] as const) {
     assert.equal(task.model.apiKey, "user-literal-key");
     assert.equal(task.model.headers, undefined);
     assert.ok(!JSON.stringify(task).includes("synthetic-"));
-  });
+  }
+});
 
-  test(`${name}: a user may select and tune a fixed platform catalog model`, () => {
+test("a user may select and tune a fixed platform catalog model", () => {
+  for (const name of names) {
     const task = resolveModelTasksConfig({
       platformModels, platformTasks,
       userTasks: { [name]: { model: { provider: "cohub", id: "vision", maxTokens: 42 } } },
@@ -68,9 +74,11 @@ for (const name of ["sessionTitle", "imageToText"] as const) {
     assert.equal(task.model.apiKey, "synthetic-platform-key");
     assert.equal(task.model.baseUrl, "https://platform.example.test/v1");
     assert.equal(task.model.maxTokens, 42);
-  });
+  }
+});
 
-  test(`${name}: untrusted transport changes cannot carry a platform credential`, () => {
+test("untrusted transport changes cannot carry a platform credential", () => {
+  for (const name of names) {
     for (const override of [
       { baseUrl: "https://user.example.test/v1" },
       { api: "openai-responses" },
@@ -83,24 +91,28 @@ for (const name of ["sessionTitle", "imageToText"] as const) {
       assert.throws(() => resolveModelTasksConfig({
         platformModels, platformTasks,
         userTasks: { [name]: { model: { provider: "cohub", id: "vision", ...override } } },
-      }), /cannot override platform model connection/);
+      }), /cannot override platform model connection/, `${name} ${Object.keys(override)[0]}`);
     }
-  });
+  }
+});
 
-  test(`${name}: partial task models cannot inherit hidden platform task fields`, () => {
+test("partial task models cannot inherit hidden platform task fields", () => {
+  for (const name of names) {
     assert.throws(() => resolveModelTasksConfig({
       platformModels, platformTasks,
       userTasks: { [name]: { model: { baseUrl: "https://user.example.test" } } },
-    }), /incomplete/);
-  });
+    }), /incomplete/, name);
+  }
+});
 
-  test(`${name}: platform credentials only apply to configured model IDs`, () => {
+test("platform credentials only apply to configured model IDs", () => {
+  for (const name of names) {
     assert.throws(() => resolveModelTasksConfig({
       platformModels, platformTasks,
       userTasks: { [name]: { model: { provider: "cohub", id: "unconfigured" } } },
-    }), /configured platform model/);
-  });
-}
+    }), /configured platform model/, name);
+  }
+});
 
 test("standalone user task keys remain literals; ambient adapters and missing keys are rejected", () => {
   const model = {

@@ -22,7 +22,7 @@ after(() => {
 });
 
 describe("user upload storage", () => {
-  it("signs and returns the exact content length", () => {
+  it("signs and returns the exact content length, including zero", () => {
     const signed = createUserUploadPutUrl({
       kind: "space_upload",
       objectKey: "uploads/space/upload/file",
@@ -36,15 +36,12 @@ describe("user upload storage", () => {
       "content-type": "text/plain",
       "content-length": "42",
     });
-  });
 
-  it("preserves a zero-byte content length", () => {
-    const signed = createUserUploadPutUrl({
+    const empty = createUserUploadPutUrl({
       kind: "space_upload",
       objectKey: "uploads/space/upload/empty",
       contentLength: 0,
     });
-
-    assert.equal(signed.headers?.["content-length"], "0");
+    assert.equal(empty.headers?.["content-length"], "0");
   });
 });

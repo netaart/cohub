@@ -32,12 +32,7 @@ async function parseTaskList(argv: string[]): Promise<TaskListFilters> {
   return receivedFilters;
 }
 
-test("tasks ls passes a trailing --space filter to the API", async () => {
-  const filters = await parseTaskList(["tasks", "ls", "--space", "space-1"]);
-  assert.equal(filters?.spaceId, "space-1");
-});
-
-test("tasks ls accepts the root space option", async () => {
-  const filters = await parseTaskList(["--space", "space-2", "tasks", "ls"]);
-  assert.equal(filters?.spaceId, "space-2");
+test("tasks ls filters by --space before or after the subcommand", async () => {
+  assert.equal((await parseTaskList(["tasks", "ls", "--space", "space-1"]))?.spaceId, "space-1");
+  assert.equal((await parseTaskList(["--space", "space-2", "tasks", "ls"]))?.spaceId, "space-2");
 });

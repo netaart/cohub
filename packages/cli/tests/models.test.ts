@@ -10,38 +10,20 @@ test("formatModelOffer renders the personal discount and when it ends", () => {
 	assert.equal(formatModelOffer(null), "");
 });
 
-test("formatGenerationPrice renders a flat unit price", () => {
-	assert.equal(formatGenerationPrice({ unit: "image", amount: 0.04 }), "$0.04 / image");
+test("formatGenerationPrice renders flat, ranged and annotated prices with meaningful precision", () => {
+	const cases: Array<[Parameters<typeof formatGenerationPrice>[0], string]> = [
+		[{ unit: "image", amount: 0.04 }, "$0.04 / image"],
+		[{ unit: "1m_tokens", amount: 0.0003 }, "$0.0003 / 1M tokens"],
+		[{ unit: "image", amount: 5 }, "$5 / image"],
+		[{ unit: "image", amount: 0 }, "$0 / image"],
+		[{ unit: "second", min: 0.1, max: 0.5 }, "$0.10–$0.50 / second"],
+		[{ unit: "request", min: 0.02, max: 0.02 }, "$0.02 / request"],
+		[{ unit: "image", amount: 0.04, note: "std-pro" }, "$0.04 / image · std-pro"],
+	];
+	for (const [price, expected] of cases) assert.equal(formatGenerationPrice(price), expected);
 });
 
-test("formatGenerationPrice preserves tiny per-token precision", () => {
-	assert.equal(formatGenerationPrice({ unit: "1m_tokens", amount: 0.0003 }), "$0.0003 / 1M tokens");
-});
-
-test("formatGenerationPrice drops fractional digits on whole dollars", () => {
-	assert.equal(formatGenerationPrice({ unit: "image", amount: 5 }), "$5 / image");
-});
-
-test("formatGenerationPrice renders a free model without a fake fraction", () => {
-	assert.equal(formatGenerationPrice({ unit: "image", amount: 0 }), "$0 / image");
-});
-
-test("formatGenerationPrice renders a min–max range when the price varies", () => {
-	assert.equal(formatGenerationPrice({ unit: "second", min: 0.1, max: 0.5 }), "$0.10–$0.50 / second");
-});
-
-test("formatGenerationPrice collapses an equal min–max range", () => {
-	assert.equal(formatGenerationPrice({ unit: "request", min: 0.02, max: 0.02 }), "$0.02 / request");
-});
-
-test("formatGenerationPrice appends a qualifier note", () => {
-	assert.equal(
-		formatGenerationPrice({ unit: "image", amount: 0.04, note: "std-pro" }),
-		"$0.04 / image · std-pro",
-	);
-});
-
-test("toMultimodalModelSummary keeps pricing structured for JSON output", () => {
+test("toMultimodalModelSummary keeps pricing structured for JSON output and omits absent fields", () => {
 	const declaration: PublicGenerationDeclaration = {
 		schema: "neta.generation.model.v1",
 		model: "gpt-image-2",
@@ -57,70 +39,30 @@ test("toMultimodalModelSummary keeps pricing structured for JSON output", () => 
 		description: "Image generation model.",
 		pricing: { unit: "image", amount: 0.04 },
 	});
+	assert.deepEqual(toMultimodalModelSummary({ schema: "neta.generation.model.v1", model: "unnamed-model", content: { input: [] } }), { model: "unnamed-model" });
 });
 
-test("toMultimodalModelSummary omits absent optional fields", () => {
-	const declaration: PublicGenerationDeclaration = {
-		schema: "neta.generation.model.v1",
-		model: "unnamed-model",
-		content: { input: [] },
-	};
-
-	assert.deepEqual(toMultimodalModelSummary(declaration), { model: "unnamed-model" });
+test("formatLlmModelCost renders declared per-million-token rates and nothing for a missing or malformed cost", () => {
+	const cases: Array<[Parameters<typeof formatLlmModelCost>[0], string]> = [
+		[{ cost: { input: 3, output: 15 } }, "$3 /M input · $15 /M output"],
+		[{ cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } }, "$3 /M input · $15 /M output · $0.30 /M cache read · $3.75 /M cache write"],
+		[{ cost: { input: 3, output: 15, cacheRead: 0 } }, "$3 /M input · $15 /M output"],
+		[{ cost: { input: 0.0003, output: 0.0015 } }, "$0.0003 /M input · $0.0015 /M output"],
+		[{}, ""],
+		[{ cost: { input: "free", output: 15 } }, ""],
+	];
+	for (const [model, expected] of cases) assert.equal(formatLlmModelCost(model), expected);
 });
 
-test("formatLlmModelCost renders per-million-token input and output rates", () => {
-	assert.equal(formatLlmModelCost({ cost: { input: 3, output: 15 } }), "$3 /M input · $15 /M output");
-});
-
-test("formatLlmModelCost appends cache rates when declared", () => {
-	assert.equal(
-		formatLlmModelCost({ cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } }),
-		"$3 /M input · $15 /M output · $0.30 /M cache read · $3.75 /M cache write",
+test("filterHiddenLlmModels drops hidden models and providers left empty", () => {
+	assert.deepEqual(
+		filterHiddenLlmModels({
+			anthropic: [{ model: { hidden: true } }, { model: {} }, { model: { hidden: false } }],
+			google: [{ model: { hidden: true } }],
+			openai: [{ model: {} }],
+		}),
+		{ anthropic: [{ model: {} }, { model: { hidden: false } }], openai: [{ model: {} }] },
 	);
-});
-
-test("formatLlmModelCost omits zero-value components", () => {
-	assert.equal(
-		formatLlmModelCost({ cost: { input: 3, output: 15, cacheRead: 0 } }),
-		"$3 /M input · $15 /M output",
-	);
-});
-
-test("formatLlmModelCost preserves sub-cent precision", () => {
-	assert.equal(formatLlmModelCost({ cost: { input: 0.0003, output: 0.0015 } }), "$0.0003 /M input · $0.0015 /M output");
-});
-
-test("formatLlmModelCost returns empty when cost is absent", () => {
-	assert.equal(formatLlmModelCost({}), "");
-});
-
-test("formatLlmModelCost ignores a malformed cost bag", () => {
-	assert.equal(formatLlmModelCost({ cost: { input: "free", output: 15 } }), "");
-});
-
-test("filterHiddenLlmModels drops hidden models", () => {
-	const catalog = {
-		anthropic: [
-			{ model: { hidden: true } },
-			{ model: {} },
-			{ model: { hidden: false } },
-		],
-	};
-
-	assert.deepEqual(filterHiddenLlmModels(catalog), { anthropic: [{ model: {} }, { model: { hidden: false } }] });
-});
-
-test("filterHiddenLlmModels removes providers with no visible models", () => {
-	const catalog = {
-		anthropic: [{ model: { hidden: true } }],
-		openai: [{ model: {} }],
-	};
-
-	assert.deepEqual(filterHiddenLlmModels(catalog), { openai: [{ model: {} }] });
-});
-
-test("filterHiddenLlmModels returns an empty catalog when everything is hidden", () => {
 	assert.deepEqual(filterHiddenLlmModels({ anthropic: [{ model: { hidden: true } }] }), {});
 });
 

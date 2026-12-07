@@ -64,13 +64,10 @@ test("projects prompt, model, and outputs", () => {
 		],
 	);
 	assert.equal(view.outputs[0]?.width, 1600);
-});
-
-test("leaves text-only results without outputs", () => {
-	const view = toGenerationTaskView(
-		taskRun({ result: { output: [{ type: "text", text: "Could you try again?" }] } }),
+	assert.deepEqual(
+		toGenerationTaskView(taskRun({ result: { output: [{ type: "text", text: "Could you try again?" }] } })).outputs,
+		[],
 	);
-	assert.deepEqual(view.outputs, []);
 });
 
 test("folds a cover image into media sharing its provider id", () => {
@@ -96,75 +93,55 @@ test("folds a cover image into media sharing its provider id", () => {
 	assert.equal(view.outputs[0]?.durationMs, 30_000);
 });
 
-test("folds cover-role frames into videos in order, keeping last frames", () => {
+test("folds video frames into the right video and keeps unmatched frames", () => {
 	const url = (name: string) => `https://cdn.example.com/${name}`;
-	const view = toGenerationTaskView(
-		taskRun({
-			result: {
-				output: [
-					{ type: "video", source: { url: url("a.mp4") } },
-					{ type: "video", source: { url: url("b.mp4") } },
-					{ type: "image", meta: { role: "first_frame" }, source: { url: url("a.webp") } },
-					{ type: "image", meta: { role: "first_frame" }, source: { url: url("b.webp") } },
-					{ type: "image", meta: { role: "last_frame" }, source: { url: url("end.webp") } },
-					{ type: "image", meta: { role: "cover" }, source: { data: "AAAA" } },
-				],
-			},
-		}),
-	);
-	assert.deepEqual(
-		view.outputs.map((output) => [output.index, output.type, output.previewUrl]),
+	const cases: Array<[unknown[], unknown[]]> = [
 		[
-			[0, "video", url("a.webp")],
-			[1, "video", url("b.webp")],
-			[4, "image", null],
-			[5, "image", null],
+			[
+				{ type: "video", source: { url: url("a.mp4") } },
+				{ type: "video", source: { url: url("b.mp4") } },
+				{ type: "image", meta: { role: "first_frame" }, source: { url: url("a.webp") } },
+				{ type: "image", meta: { role: "first_frame" }, source: { url: url("b.webp") } },
+				{ type: "image", meta: { role: "last_frame" }, source: { url: url("end.webp") } },
+				{ type: "image", meta: { role: "cover" }, source: { data: "AAAA" } },
+			],
+			[
+				[0, "video", url("a.webp")],
+				[1, "video", url("b.webp")],
+				[4, "image", null],
+				[5, "image", null],
+			],
 		],
-	);
-});
-
-test("keeps a last frame that shares the video's provider id", () => {
-	const url = (name: string) => `https://cdn.example.com/${name}`;
-	const view = toGenerationTaskView(
-		taskRun({
-			result: {
-				output: [
-					{ type: "video", meta: { id: "t1" }, source: { url: url("clip.mp4") } },
-					{ type: "image", meta: { id: "t1", role: "last_frame" }, source: { url: url("last.webp") } },
-					{ type: "image", meta: { id: "t1", role: "first_frame" }, source: { url: url("first.webp") } },
-				],
-			},
-		}),
-	);
-	assert.deepEqual(
-		view.outputs.map((output) => [output.index, output.type, output.previewUrl]),
 		[
-			[0, "video", url("first.webp")],
-			[1, "image", null],
+			[
+				{ type: "video", meta: { id: "t1" }, source: { url: url("clip.mp4") } },
+				{ type: "image", meta: { id: "t1", role: "last_frame" }, source: { url: url("last.webp") } },
+				{ type: "image", meta: { id: "t1", role: "first_frame" }, source: { url: url("first.webp") } },
+			],
+			[
+				[0, "video", url("first.webp")],
+				[1, "image", null],
+			],
 		],
-	);
-});
-
-test("never gives a video frame to audio listed before the video", () => {
-	const frame = "https://cdn.example.com/first.webp";
-	const view = toGenerationTaskView(
-		taskRun({
-			result: {
-				output: [
-					{ type: "audio", source: { url: "https://cdn.example.com/song.mp3" } },
-					{ type: "video", source: { url: "https://cdn.example.com/clip.mp4" } },
-					{ type: "image", meta: { role: "first_frame" }, source: { url: frame } },
-				],
-			},
-		}),
-	);
-	assert.deepEqual(
-		view.outputs.map((output) => [output.type, output.previewUrl]),
 		[
-			["audio", null],
-			["video", frame],
+			[
+				{ type: "audio", source: { url: url("song.mp3") } },
+				{ type: "video", source: { url: url("clip.mp4") } },
+				{ type: "image", meta: { role: "first_frame" }, source: { url: url("first.webp") } },
+			],
+			[
+				[0, "audio", null],
+				[1, "video", url("first.webp")],
+			],
 		],
-	);
+	];
+	for (const [output, expected] of cases) {
+		const view = toGenerationTaskView(taskRun({ result: { output } }));
+		assert.deepEqual(
+			view.outputs.map((item) => [item.index, item.type, item.previewUrl]),
+			expected,
+		);
+	}
 });
 
 test("resolves remote and inline output sources", () => {

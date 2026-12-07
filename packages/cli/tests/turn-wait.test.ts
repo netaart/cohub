@@ -137,36 +137,28 @@ test("a turn that finished before subscribing settles at once", async () => {
   assert.equal(result.response.turn.assistantText, "Already done");
 });
 
-test("streaming prints only new text of the waited turn", async () => {
-  const turns = { "turn-1": makeTurn() };
-  const fake = createFakeRealtime(turns);
-  const chunks: string[] = [];
-  const pending = fake.wait({ onTextDelta: (delta) => chunks.push(delta) });
+test("streaming prints only new text of the waited turn, and a rewritten stream is reported incomplete", async () => {
+  const cases = [
+    { texts: ["Hi ", "Hi there!"], complete: true },
+    { texts: ["Hello wrld", "Hello world"], complete: false },
+  ];
+  for (const { texts, complete } of cases) {
+    const turns = { "turn-1": makeTurn() };
+    const fake = createFakeRealtime(turns);
+    const chunks: string[] = [];
+    const pending = fake.wait({ onTextDelta: (delta) => chunks.push(delta) });
 
-  await tick();
-  fake.emitText("turn-1", "m1", "Hi ");
-  fake.emitText("other-turn", "m9", "NOPE");
-  fake.emitText("turn-1", "m1", "Hi there!");
-  turns["turn-1"] = makeTurn({ status: "completed", assistantContent: textBlock("Hi there!") });
-  fake.emitFinalized("turn-1");
+    await tick();
+    for (const text of texts) {
+      fake.emitText("turn-1", "m1", text);
+      fake.emitText("other-turn", "m9", "NOPE");
+    }
+    turns["turn-1"] = makeTurn({ status: "completed", assistantContent: textBlock(texts.at(-1) ?? "") });
+    fake.emitFinalized("turn-1");
 
-  const result = await pending;
-  assert.deepEqual(chunks, ["Hi ", "there!"]);
-  assert.equal(result.streamComplete, true);
-});
-
-test("a stream that does not match the final reply is reported incomplete", async () => {
-  const turns = { "turn-1": makeTurn() };
-  const fake = createFakeRealtime(turns);
-  const pending = fake.wait({ onTextDelta: () => {} });
-
-  await tick();
-  fake.emitText("turn-1", "m1", "Hello wrld");
-  fake.emitText("turn-1", "m1", "Hello world");
-  turns["turn-1"] = makeTurn({ status: "completed", assistantContent: textBlock("Hello world") });
-  fake.emitFinalized("turn-1");
-
-  assert.equal((await pending).streamComplete, false);
+    assert.equal((await pending).streamComplete, complete, texts.join(" -> "));
+    if (complete) assert.deepEqual(chunks, ["Hi ", "there!"]);
+  }
 });
 
 test("a reconnect reconciles a missed finalize", async () => {

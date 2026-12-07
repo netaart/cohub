@@ -13,12 +13,9 @@ after(() => {
   else process.env.TZ = originalTimezone;
 });
 
-test("formats timestamps in the system timezone with an explicit offset", () => {
+test("formats timestamps in the system timezone with an explicit offset, and invalid ones as empty", () => {
   assert.equal(formatLocalDateTime("2026-09-23T08:01:02.000Z"), "2026-09-23 16:01:02 +08:00");
   assert.equal(formatEpochMs(Date.parse("2026-09-23T08:01:02.000Z")), "2026-09-23 16:01:02 +08:00");
-});
-
-test("returns an empty value for missing or invalid timestamps", () => {
   assert.equal(formatLocalDateTime(null), "");
   assert.equal(formatLocalDateTime("not-a-date"), "");
   assert.equal(formatEpochMs(""), "");

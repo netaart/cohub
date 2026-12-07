@@ -109,15 +109,13 @@ describe("viewport offset guard", () => {
 		assert.equal(page.state.scrollToCalls, 1);
 	});
 
-	test("leaves the document alone while an input is focused", () => {
+	test("leaves the document alone while an input or contenteditable is focused", () => {
 		page.focus("TEXTAREA");
 		page.pan(200);
 		page.resize();
 		assert.equal(page.state.scrollY, 200);
 		assert.equal(page.state.scrollToCalls, 0);
-	});
 
-	test("treats contenteditable as a focused input", () => {
 		page.focus("DIV", true);
 		page.pan(120);
 		page.resize();
@@ -129,13 +127,6 @@ describe("viewport offset guard", () => {
 		page.pan(300);
 		page.resize();
 		assert.equal(page.state.scrollY, 300);
-		assert.equal(page.state.scrollToCalls, 0);
-	});
-
-	test("does not scroll when the document is already at origin", () => {
-		page.resize();
-		page.blur();
-		page.flushTimers();
 		assert.equal(page.state.scrollToCalls, 0);
 	});
 

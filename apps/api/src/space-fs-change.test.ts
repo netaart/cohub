@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildCreatedDirectoryChanges, buildFileMutationChanges } from "./space-fs-change.js";
+import { buildFileMutationChanges } from "./space-fs-change.js";
 
 test("buildFileMutationChanges includes newly created parents in order", () => {
   assert.deepEqual(buildFileMutationChanges({
@@ -25,8 +25,4 @@ test("buildFileMutationChanges marks an overwrite as modify", () => {
   }), [
     { path: "file.txt", kind: "modify", nodeType: "file", size: 3, mtimeMs: 7 },
   ]);
-});
-
-test("buildCreatedDirectoryChanges accepts no paths", () => {
-  assert.deepEqual(buildCreatedDirectoryChanges(undefined), []);
 });

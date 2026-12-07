@@ -156,13 +156,15 @@ test("file and cached parameter overrides resolve identically without mutating r
   assert.equal(cachedUser?.content?.providers.cohub?.apiKey, undefined);
 });
 
-for (const name of ["sessionTitle", "imageToText"] as const) {
-  const platformTasks = { [name]: {
-    prompt: "Describe the input.",
-    model: { provider: "cohub", id: "chat", apiKey: "platform-task-key", contextWindow: 120000 },
-  } };
+const names = ["sessionTitle", "imageToText"] as const;
+const tasksFor = (name: (typeof names)[number]) => ({ [name]: {
+  prompt: "Describe the input.",
+  model: { provider: "cohub", id: "chat", apiKey: "platform-task-key", contextWindow: 120000 },
+} });
 
-  test(`${name}: explicit model selection uses catalog parameters followed by task parameters`, () => {
+test("explicit model selection uses catalog parameters followed by task parameters", () => {
+  for (const name of names) {
+    const platformTasks = tasksFor(name);
     const task = resolveModelTasksConfig({
       platformModels: platform, platformTasks, userModels: user,
       userTasks: { [name]: { model: { provider: "cohub", id: "chat", maxTokens: 8192, thinkingLevelMap: { high: null } } } },
@@ -173,18 +175,24 @@ for (const name of ["sessionTitle", "imageToText"] as const) {
     assert.equal(task?.model.apiKey, "platform-key");
     assert.equal(task?.model.baseUrl, "https://platform.example.test/v1");
     assert.deepEqual(task?.model.headers, { "X-Provider": "platform", "X-Model": "chat" });
-  });
+  }
+});
 
-  test(`${name}: prompt-only changes keep the complete platform task model`, () => {
+test("prompt-only changes keep the complete platform task model", () => {
+  for (const name of names) {
+    const platformTasks = tasksFor(name);
     const task = resolveModelTasksConfig({
       platformModels: platform, platformTasks, userModels: user,
       userTasks: { [name]: { prompt: "User prompt." } },
     })[name];
     assert.equal(task?.model.contextWindow, 120000);
     assert.equal(task?.model.apiKey, "platform-task-key");
-  });
+  }
+});
 
-  test(`${name}: unrelated parameter entries do not disable the selected task model`, () => {
+test("unrelated parameter entries do not disable the selected task model", () => {
+  for (const name of names) {
+    const platformTasks = tasksFor(name);
     const task = resolveModelTasksConfig({
       platformModels: platform, platformTasks,
       userModels: { providers: { cohub: { models: [
@@ -196,9 +204,12 @@ for (const name of ["sessionTitle", "imageToText"] as const) {
     })[name];
     assert.equal(task?.model.contextWindow, 200000);
     assert.equal(task?.model.apiKey, "platform-key");
-  });
+  }
+});
 
-  test(`${name}: reserved provider and transport restrictions also apply with catalog overrides`, () => {
+test("reserved provider and transport restrictions also apply with catalog overrides", () => {
+  for (const name of names) {
+    const platformTasks = tasksFor(name);
     assert.throws(() => resolveModelTasksConfig({
       platformModels: platform, platformTasks, userModels: user,
       userTasks: { [name]: { model: { provider: "cohub", id: "chat", baseUrl: "https://user.example.test" } } },
@@ -219,5 +230,5 @@ for (const name of ["sessionTitle", "imageToText"] as const) {
       userModels: { providers: { cohub: { models: [{ id: "retired", contextWindow: 200000 }] } } },
       userTasks: { [name]: { model: { provider: "cohub", id: "retired" } } },
     }), /configured platform model/);
-  });
-}
+  }
+});

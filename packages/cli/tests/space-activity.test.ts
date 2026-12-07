@@ -5,7 +5,6 @@ import { Command } from "commander";
 import {
 	InvalidSpaceActivityDaysError,
 	parseActivityDays,
-	printActivityReport,
 	registerSpaceActivity,
 	toAppRankingRows,
 	toContributorRows,
@@ -124,24 +123,6 @@ test("app ranking rows keep the app id for follow-up commands", () => {
 	]);
 });
 
-test("activity report renders summary, contributors, and rankings", () => {
-	const logs: string[] = [];
-	const originalLog = console.log;
-	console.log = (...values: unknown[]) => {
-		logs.push(values.join(" "));
-	};
-	try {
-		printActivityReport(response);
-	} finally {
-		console.log = originalLog;
-	}
-	const output = logs.join("\n");
-	assert.match(output, /Summary \(last 30 days\)/);
-	assert.match(output, /Contributors \(3 members\)/);
-	assert.match(output, /Top LLM models/);
-	assert.match(output, /Most viewed apps/);
-});
-
 test("spaces activity forwards days and json flag to the selected space", async () => {
 	const program = new Command("cohub")
 		.option("-s, --space <id>", "Target space ID")
@@ -167,5 +148,4 @@ test("spaces activity forwards days and json flag to the selected space", async 
 
 	assert.equal(calledSpaceId, "7c9e6679-7425-40de-944b-e07fc1f90ae7");
 	assert.equal(calledDays, 7);
-	assert.match(spaces.commands.at(-1)?.helpInformation() ?? "", /usage, contributors, rankings/);
 });

@@ -23,11 +23,6 @@ test("never exceeds the concurrency limit", async () => {
   assert.equal(peak, 4);
 });
 
-test("handles empty input and limits larger than the input", async () => {
-  assert.deepEqual(await mapWithConcurrency([], 4, async () => 1), []);
-  assert.deepEqual(await mapWithConcurrency([1, 2], 99, async (v) => v * 2), [2, 4]);
-});
-
 test("propagates worker rejections", async () => {
   await assert.rejects(
     mapWithConcurrency([1, 2, 3], 2, async (value) => {

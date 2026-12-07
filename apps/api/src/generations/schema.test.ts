@@ -18,7 +18,7 @@ const meshy = () => {
   return declaration;
 };
 
-test("accepts 3d content blocks with a URL or inline source", () => {
+test("accepts 3d content blocks with a URL or inline source and rejects unknown or sourceless blocks", () => {
   const parsed = createGenerationTaskRequestSchema.parse(request([
     { type: "3d", source: { type: "url", url: MODEL_URL }, meta: { task_id: "task_1" } },
     { type: "3d", source: { type: "base64", mediaType: "model/gltf-binary", data: "Z2xURg==" } },
@@ -30,14 +30,11 @@ test("accepts 3d content blocks with a URL or inline source", () => {
     meta: { task_id: "task_1" },
   });
   assert.equal(parsed.content[1]?.type, "3d");
-});
-
-test("rejects unknown content block types and 3d blocks without a source", () => {
   assert.equal(createGenerationTaskRequestSchema.safeParse(request([{ type: "mesh", text: "x" }])).success, false);
   assert.equal(createGenerationTaskRequestSchema.safeParse(request([{ type: "3d" }])).success, false);
 });
 
-test("resolves a Meshy retexture of a 3d block against the meshy declaration", () => {
+test("resolves a Meshy retexture against the meshy declaration only with the model to texture", () => {
   const parsed = createGenerationTaskRequestSchema.parse(request(
     [
       { type: "3d", source: { type: "url", url: MODEL_URL } },
@@ -52,9 +49,6 @@ test("resolves a Meshy retexture of a 3d block against the meshy declaration", (
     enable_pbr: true,
     target_formats: ["glb"],
   });
-});
-
-test("rejects a Meshy retexture without the model to texture", () => {
-  const parsed = createGenerationTaskRequestSchema.parse(request([{ type: "text", text: "polished bronze" }]));
-  assert.throws(() => resolveGenerationRequestParameters(meshy(), parsed), GenerationValidationError);
+  const textOnly = createGenerationTaskRequestSchema.parse(request([{ type: "text", text: "polished bronze" }]));
+  assert.throws(() => resolveGenerationRequestParameters(meshy(), textOnly), GenerationValidationError);
 });

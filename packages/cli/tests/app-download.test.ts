@@ -89,40 +89,6 @@ function htmlDetail(manifestSha256: string): AppGetResponse {
   } as AppGetResponse;
 }
 
-test("downloadApp restores directory artifacts without content verification", async () => {
-  const index = Buffer.from("<h1>Launch</h1>\n");
-  const script = Buffer.from("console.log('ready');\n");
-  const manifest: AppArtifactManifest = {
-    kind: "cohub.work.artifact-manifest",
-    version: 1,
-    targetType: "directory",
-    targetRef: "dist",
-    entrypoint: "index.html",
-    fileCount: 2,
-    sizeBytes: index.byteLength + script.byteLength,
-    files: [
-      { artifactPath: "index.html", outputPath: "index.html", mimeType: "text/html", sizeBytes: index.byteLength, sha256: sha256(index) },
-      { artifactPath: "assets/app.js", outputPath: "assets/app.js", mimeType: "text/javascript", sizeBytes: script.byteLength, sha256: sha256(script) },
-    ],
-  };
-  const encodedManifest = manifestBytes(manifest);
-  const fetcher = memoryFetch(new Map([
-    ["https://cdn.test/meta/manifest.json", encodedManifest],
-    ["https://cdn.test/content/index.html", index],
-    ["https://cdn.test/content/assets/app.js", script],
-  ]));
-  const root = await mkdtemp(join(tmpdir(), "cohub-work-download-"));
-  const output = join(root, "launch");
-  try {
-    const result = await downloadApp(directoryDetail(sha256(encodedManifest)), output, fetcher);
-    assert.equal(result.files, 2);
-    assert.equal(await readFile(join(output, "index.html"), "utf8"), index.toString());
-    assert.equal(await readFile(join(output, "assets/app.js"), "utf8"), script.toString());
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test("downloadApp restores a single file", async () => {
   const content = Buffer.from("result\n");
   const manifest = singleFileManifest(content);

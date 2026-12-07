@@ -18,7 +18,7 @@ afterEach(() => {
   else process.env.COHUB_WEB_URL = originalWebUrl;
 });
 
-test("space invite CLI options map days and limits to API input", () => {
+test("space invite CLI options map days and limits, and reject unsafe values", () => {
   assert.deepEqual(
     parseSpaceInvitationCreateOptions({
       role: "guest",
@@ -31,21 +31,9 @@ test("space invite CLI options map days and limits to API input", () => {
       maxUses: 25,
     },
   );
-});
-
-test("space invite CLI options reject unsafe values", () => {
-  assert.throws(
-    () => parseSpaceInvitationCreateOptions({ role: "owner" }),
-    InvalidSpaceInvitationCliOptionsError,
-  );
-  assert.throws(
-    () => parseSpaceInvitationCreateOptions({ days: "31" }),
-    InvalidSpaceInvitationCliOptionsError,
-  );
-  assert.throws(
-    () => parseSpaceInvitationCreateOptions({ maxUses: "10001" }),
-    InvalidSpaceInvitationCliOptionsError,
-  );
+  for (const options of [{ role: "owner" }, { days: "31" }, { maxUses: "10001" }]) {
+    assert.throws(() => parseSpaceInvitationCreateOptions(options), InvalidSpaceInvitationCliOptionsError);
+  }
 });
 
 test("spaces invites create prints the friendly invite URL", async () => {

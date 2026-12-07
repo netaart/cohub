@@ -27,12 +27,15 @@ function spaceUrl(origin: string, withSession = false) {
 	return `${origin}/spaces/${SPACE_ID}${withSession ? `/sessions/${SESSION_ID}` : ""}`;
 }
 
-test("parses space links on the primary cohub.live domain", () => {
+test("parses current, legacy and root-relative space links", () => {
 	for (const origin of [
 		"https://cohub.live",
 		"https://www.cohub.live",
 		"https://dev.cohub.live",
 		"http://cohub.live",
+		"https://cohub.run",
+		"https://dev.cohub.run",
+		"http://localhost:5173",
 	]) {
 		const matches = parseCohubSpaceUrls(`看看 ${spaceUrl(origin)} 这个空间`);
 		assert.equal(matches.length, 1, origin);
@@ -40,45 +43,38 @@ test("parses space links on the primary cohub.live domain", () => {
 		assert.equal(matches[0]?.spaceId, SPACE_ID);
 		assert.equal(matches[0]?.sessionId, undefined);
 	}
-});
 
-test("keeps legacy cohub.run and localhost space links convertible", () => {
-	for (const origin of [
-		"https://cohub.run",
-		"https://dev.cohub.run",
-		"http://localhost:5173",
-	]) {
-		const [match] = parseCohubSpaceUrls(spaceUrl(origin));
-		assert.equal(match?.spaceId, SPACE_ID);
-	}
-});
-
-test("parses session-scoped space links with query and hash", () => {
-	const [match] = parseCohubSpaceUrls(
+	const [session] = parseCohubSpaceUrls(
 		`${spaceUrl("https://cohub.live", true)}?x=1#frag`,
 	);
-	assert.equal(match?.spaceId, SPACE_ID);
-	assert.equal(match?.sessionId, SESSION_ID);
+	assert.equal(session?.spaceId, SPACE_ID);
+	assert.equal(session?.sessionId, SESSION_ID);
+	const [legacy] = parseCohubSpaceUrls(spaceUrl("https://cohub.run", true));
+	assert.ok(session && legacy);
+	assert.equal(getCohubSpaceLinkKey(session), getCohubSpaceLinkKey(legacy));
+
+	const relative = parseCohubSpaceUrls(`参考 /spaces/${SPACE_ID} 里的内容`);
+	assert.equal(relative.length, 1);
+	assert.equal(relative[0]?.raw, `/spaces/${SPACE_ID}`);
 });
 
-test("parses root-relative space links after a boundary", () => {
-	const matches = parseCohubSpaceUrls(`参考 /spaces/${SPACE_ID} 里的内容`);
-	assert.equal(matches.length, 1);
-	assert.equal(matches[0]?.spaceId, SPACE_ID);
-	assert.equal(matches[0]?.raw, `/spaces/${SPACE_ID}`);
-});
-
-test("rejects lookalike hosts for space links", () => {
-	for (const text of [
-		`https://cohub.live.evil.example/spaces/${SPACE_ID}`,
-		`https://notcohub.live/spaces/${SPACE_ID}`,
-		`https://example.com/spaces/${SPACE_ID}`,
+test("rejects lookalike hosts for space and work links", () => {
+	for (const host of [
+		"https://cohub.live.evil.example",
+		"https://notcohub.live",
+		"https://example.com",
 	]) {
-		assert.deepEqual(parseCohubSpaceUrls(text), [], text);
+		assert.deepEqual(parseCohubSpaceUrls(`${host}/spaces/${SPACE_ID}`), []);
+		assert.deepEqual(parseCohubAppUrls(`${host}/alice/studio/w/pulsewall`), []);
+		const foreign = `${host}/spaces/${SPACE_ID}`;
+		assert.equal(
+			replaceCohubSpaceUrls(foreign, () => "X"),
+			foreign,
+		);
 	}
 });
 
-test("replaces cohub.live space links with space mentions", () => {
+test("replaces resolved space links with space mentions", () => {
 	const replaced = replaceCohubSpaceUrls(
 		`合并 ${spaceUrl("https://cohub.live")} 的进展`,
 		() => "Design Studio",
@@ -91,22 +87,15 @@ test("replaces cohub.live space links with space mentions", () => {
 	const mention = tokens.find((token) => token.type === "spaceMention");
 	assert.equal(mention?.label, "Design Studio");
 	assert.equal(mention?.spaceId, SPACE_ID);
-});
 
-test("leaves unresolved or lookalike space links untouched", () => {
-	const text = spaceUrl("https://cohub.live");
+	const unresolved = spaceUrl("https://cohub.live");
 	assert.equal(
-		replaceCohubSpaceUrls(text, () => null),
-		text,
-	);
-	const foreign = `https://example.com/spaces/${SPACE_ID}`;
-	assert.equal(
-		replaceCohubSpaceUrls(foreign, () => "X"),
-		foreign,
+		replaceCohubSpaceUrls(unresolved, () => null),
+		unresolved,
 	);
 });
 
-test("parses work links on the primary cohub.live domain", () => {
+test("parses current, legacy and root-relative work links", () => {
 	for (const origin of [
 		"https://cohub.live",
 		"https://www.cohub.live",
@@ -129,9 +118,7 @@ test("parses work links on the primary cohub.live domain", () => {
 			},
 		);
 	}
-});
 
-test("keeps legacy cohub.run and root-relative work links convertible", () => {
 	const [absolute] = parseCohubAppUrls(
 		"https://cohub.run/alice/studio/w/pulsewall?view=board#today",
 	);
@@ -154,24 +141,6 @@ test("replaces cohub.live work links with work mentions", () => {
 			label: "Pulse Wall",
 		})} 试试`,
 	);
-});
-
-test("rejects lookalike hosts for work links", () => {
-	for (const text of [
-		"https://cohub.live.evil.example/alice/studio/w/pulsewall",
-		"https://notcohub.live/alice/studio/w/pulsewall",
-		"https://example.com/alice/studio/w/pulsewall",
-	]) {
-		assert.deepEqual(parseCohubAppUrls(text), [], text);
-	}
-});
-
-test("space link keys stay stable across domains", () => {
-	const [live] = parseCohubSpaceUrls(spaceUrl("https://cohub.live", true));
-	const [legacy] = parseCohubSpaceUrls(spaceUrl("https://cohub.run", true));
-	assert.ok(live);
-	assert.ok(legacy);
-	assert.equal(getCohubSpaceLinkKey(live), getCohubSpaceLinkKey(legacy));
 });
 
 test("friendly Space links become mentions once their address is confirmed", () => {

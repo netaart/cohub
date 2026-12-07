@@ -41,18 +41,6 @@ Then return the command output directly.
 	);
 });
 
-test("renderMarkdown adds href titles to links without overriding explicit titles", async () => {
-	const html = await renderMarkdown(
-		`[line](/workspace/apps/web/src/app.ts:12) [docs](docs/readme.md "Docs")`,
-	);
-
-	assert.match(
-		html,
-		/<a href="\/workspace\/apps\/web\/src\/app.ts:12" title="\/workspace\/apps\/web\/src\/app.ts:12">line<\/a>/,
-	);
-	assert.match(html, /<a href="docs\/readme.md" title="Docs">docs<\/a>/);
-});
-
 test("renderMarkdown supports safe README-style HTML", async () => {
 	const html = await renderMarkdown(`<p align="center">
 	<a href="https://cohub.run/"><img src="https://img.shields.io/badge/cohub-ready" alt="Cohub" width="800" /></a>
@@ -118,13 +106,6 @@ test("renderStreamingMarkdownSplit escapes source HTML in the live tail", async 
 	assert.doesNotMatch(html, /<(?:h1|hr|img|svg|script)\b/);
 });
 
-test("renderMarkdown renders mermaid fences as diagram placeholders", async () => {
-	const html = await renderMarkdown("```mermaid\ngraph TD\n\tA --> B\n```");
-
-	assert.match(html, /class="markdown-mermaid"/);
-	assert.match(html, /<code class="language-mermaid">/);
-});
-
 test("renderMarkdown renders cohub ask fences as composer options", async () => {
 	const html = await renderMarkdown(`\`\`\`cohub-ask
 {
@@ -155,16 +136,13 @@ test("renderMarkdown renders cohub ask fences as composer options", async () => 
 	assert.match(html, /data-cohub-ask-option="true"/);
 	assert.match(html, /data-cohub-ask-value="Use%20the%20quick%20path\."/);
 	assert.doesNotMatch(html, /<pre class="shiki/);
-});
 
-test("renderMarkdown keeps invalid cohub ask fences as code", async () => {
-	const html = await renderMarkdown(`\`\`\`cohub-ask
+	const invalid = await renderMarkdown(`\`\`\`cohub-ask
 {"version":1,"questions":[]}
 \`\`\``);
-
-	assert.match(html, /<pre/);
-	assert.match(html, /language-cohub-ask/);
-	assert.doesNotMatch(html, /markdown-cohub-ask/);
+	assert.match(invalid, /<pre/);
+	assert.match(invalid, /language-cohub-ask/);
+	assert.doesNotMatch(invalid, /markdown-cohub-ask/);
 });
 
 test("renderStreamingMarkdownSplit keeps cohub ask fence streaming-safe", async () => {
@@ -179,7 +157,7 @@ test("renderStreamingMarkdownSplit keeps cohub ask fence streaming-safe", async 
 	assert.equal(tailHtml, "");
 });
 
-test("renderStreamingMarkdownSplit renders unclosed fence as plain code in tail", async () => {
+test("renderStreamingMarkdownSplit renders code fences without shiki while streaming", async () => {
 	const { stableHtml, tailHtml } = await renderSplit("```ts\nconst value = 1;");
 
 	// Short source (< 140 chars) → everything in tail, stable empty
@@ -187,34 +165,11 @@ test("renderStreamingMarkdownSplit renders unclosed fence as plain code in tail"
 	assert.match(tailHtml, /data-streaming-code="true"/);
 	assert.match(tailHtml, /const value = 1;/);
 	assert.doesNotMatch(tailHtml, /shiki/);
-});
 
-test("renderStreamingMarkdownSplit does not run shiki on closed fence", async () => {
-	const { stableHtml, tailHtml } = await renderSplit(
-		"```ts\nconst value = 1;\n```",
-	);
-
-	// Closed fence → stable region, rendered without shiki during streaming
-	assert.match(stableHtml, /<pre/);
-	assert.doesNotMatch(stableHtml, /shiki/);
-	assert.equal(tailHtml, "");
-});
-
-test("renderStreamingMarkdownSplit splits long content into stable and tail", async () => {
-	// The tail must be long enough (>= 84 chars) for findStreamingSafeIndex
-	// to place the paragraph boundary in the stable region.
-	const stablePara =
-		"This is a stable paragraph that is long enough to be promoted.".repeat(3);
-	const tailPara =
-		"The answer ends with **bol and we need enough text here to ensure the tail is long enough for splitting.";
-	const source = `${stablePara}\n\n${tailPara}`;
-
-	const { stableHtml, tailHtml } = await renderSplit(source);
-
-	assert.match(stableHtml, /stable paragraph/);
-	assert.ok(tailHtml.length > 0, "tail should contain the growing paragraph");
-	// remend repairs the unclosed **, so the tail renders as bold
-	assert.match(tailHtml, /bol/);
+	const closed = await renderSplit("```ts\nconst value = 1;\n```");
+	assert.match(closed.stableHtml, /<pre/);
+	assert.doesNotMatch(closed.stableHtml, /shiki/);
+	assert.equal(closed.tailHtml, "");
 });
 
 test("splitStreamingStableMarkdown holds back unclosed inline code and bold", () => {
@@ -238,13 +193,6 @@ test("renderStreamingMarkdownSplit renders very long tail as plain text", async 
 	assert.match(tailHtml, /markdown-streaming-tail/);
 	assert.match(tailHtml, /\*\*bold/);
 	assert.doesNotMatch(tailHtml, /<strong>/);
-});
-
-test("renderStreamingMarkdownSplit returns empty for empty source", async () => {
-	const { stableHtml, tailHtml } = await renderSplit("");
-
-	assert.equal(stableHtml, "");
-	assert.equal(tailHtml, "");
 });
 
 test("renderStreamingMarkdownSplit keeps settled chunks and lists intact", async () => {

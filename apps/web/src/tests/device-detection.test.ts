@@ -13,16 +13,10 @@ const IPAD_USER_AGENT =
 	"Mozilla/5.0 (iPad; CPU OS 18_6 like Mac OS X) AppleWebKit/605.1.15 " +
 	"(KHTML, like Gecko) Version/18.6 Mobile/15E148 Safari/604.1";
 
-test("classifies a Windows touchscreen browser as desktop", () => {
+test("classifies desktop, mobile, tablet and unknown user agents", () => {
 	assert.equal(getDeviceType(WINDOWS_CHROME_USER_AGENT), "desktop");
-});
-
-test("classifies mobile and tablet user agents", () => {
 	assert.equal(getDeviceType(IPHONE_USER_AGENT), "mobile");
 	assert.equal(getDeviceType(IPAD_USER_AGENT), "tablet");
-});
-
-test("returns unknown when the user agent has no platform classification", () => {
 	assert.equal(getDeviceType("Mozilla/5.0"), "unknown");
 	assert.equal(getDeviceType(""), "unknown");
 });

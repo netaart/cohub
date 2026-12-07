@@ -15,7 +15,7 @@ const transfer = (data: Record<string, string>) =>
 		types: Object.keys(data),
 	}) as unknown as DataTransfer;
 
-test("a resource drag hands over its resources, without Space resources", () => {
+test("a resource drag hands over its resources; folders and plain text offer nothing", () => {
 	const resources = readTransferResources(
 		transfer({
 			"application/x-cohub-resource": JSON.stringify({
@@ -43,9 +43,7 @@ test("a resource drag hands over its resources, without Space resources", () => 
 		{ type: "task", ref: "t1", taskRunId: "t1", snapshot: { status: "done" } },
 	]);
 	assert.deepEqual(dropTypesOf(resources ?? []), ["file", "task"]);
-});
 
-test("a folder drag carries only a path and offers nothing", () => {
 	assert.equal(
 		readTransferResources(transfer({ "text/cohub-path": "docs/" })),
 		null,

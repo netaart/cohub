@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { test } from "node:test";
 import {
   isDecorativeNewChatBackground,
   parseSpaceConfig,
@@ -14,50 +14,18 @@ function background(value: unknown) {
   return parsed;
 }
 
-describe("New Chat background decorative classification", () => {
-  it("treats image and video backgrounds as decoration", () => {
-    assert.equal(
-      isDecorativeNewChatBackground(
-        background({ type: "image", url: "https://example.com/bg.png" }),
-      ),
-      true,
-    );
-    assert.equal(
-      isDecorativeNewChatBackground(
-        background({ type: "video", url: "https://example.com/bg.mp4" }),
-      ),
-      true,
-    );
-  });
-
-  it("treats a space-local html board as content, not decoration", () => {
-    const parsed = background({ type: "html", url: "onboarding/index.html" });
-    assert.deepEqual(parsed.source, {
-      kind: "space",
-      path: "onboarding/index.html",
-    });
-    // Regression guard: hiding this pruned focusable CTAs from the
-    // accessibility tree while they stayed keyboard-reachable (WCAG 4.1.2).
-    assert.equal(isDecorativeNewChatBackground(parsed), false);
-  });
-
-  it("treats an external html background as content too", () => {
-    assert.equal(
-      isDecorativeNewChatBackground(
-        background({ type: "html", url: "https://example.com/board.html" }),
-      ),
-      false,
-    );
-  });
-
-  it("defaults an unknown type to html, so it stays exposed", () => {
-    // parseBackground falls back to type "html" for unrecognized values;
-    // that fallback must not become a way to hide interactive content.
-    assert.equal(
-      isDecorativeNewChatBackground(
-        background({ type: "canvas", url: "onboarding/index.html" }),
-      ),
-      false,
-    );
+test("only image and video New Chat backgrounds are decoration; html stays exposed", () => {
+  for (const [value, decorative] of [
+    [{ type: "image", url: "https://example.com/bg.png" }, true],
+    [{ type: "video", url: "https://example.com/bg.mp4" }, true],
+    [{ type: "html", url: "onboarding/index.html" }, false],
+    [{ type: "html", url: "https://example.com/board.html" }, false],
+    [{ type: "canvas", url: "onboarding/index.html" }, false],
+  ] as const) {
+    assert.equal(isDecorativeNewChatBackground(background(value)), decorative, JSON.stringify(value));
+  }
+  assert.deepEqual(background({ type: "html", url: "onboarding/index.html" }).source, {
+    kind: "space",
+    path: "onboarding/index.html",
   });
 });

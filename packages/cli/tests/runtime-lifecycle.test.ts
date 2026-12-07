@@ -4,22 +4,20 @@ import { chmod, mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs
 import { installedHarnesses, harnessExecutableCandidates } from "../src/runtime/harnesses/index.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Command } from "commander";
-import { registerRuntime } from "../src/commands/runtime.js";
+import { parseRuntimeDisplay } from "../src/runtime/launch.js";
 import { createDiagnosticConsole } from "../src/runtime/presentation.js";
 import { sandboxOutputLevel } from "../src/runtime/supervisor.js";
 import { RuntimeDiagnostics, readRuntimeDiagnosticEvents } from "../src/runtime/diagnostics.js";
 import { resolveRuntimeSpace } from "../src/runtime/space-binding.js";
 
-test("-n is a boolean alias for --new; name and detach remain explicit", () => {
-  const program = new Command(); registerRuntime(program);
-  const up = program.commands[0]?.commands.find((item) => item.name() === "up");
-  assert(up);
-  const option = up.options.find((item) => item.short === "-n");
-  assert.equal(option?.long, "--new");
-  assert.equal(option?.required, false);
-  assert(up.options.some((item) => item.long === "--detach" && item.short === "-d"));
-  assert(up.options.some((item) => item.long === "--name" && item.required));
+test("screen sharing defaults to available desktops and respects opt-out", () => {
+  assert.equal(parseRuntimeDisplay(undefined, "darwin", {}), "auto");
+  assert.equal(parseRuntimeDisplay(undefined, "win32", {}), "auto");
+  assert.equal(parseRuntimeDisplay(undefined, "linux", { DISPLAY: ":0" }), "auto");
+  assert.equal(parseRuntimeDisplay(undefined, "linux", {}), undefined);
+  assert.equal(parseRuntimeDisplay(false, "darwin", {}), undefined);
+  assert.equal(parseRuntimeDisplay("xvfb:1280x720", "linux", {}), "xvfb:1280x720");
+  assert.throws(() => parseRuntimeDisplay(true, "linux", {}), /No X11 session/);
 });
 
 test("ordinary up discovers installed Harnesses without defaulting to an absent Pi", async () => {

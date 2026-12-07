@@ -40,12 +40,6 @@ test("redactText scrubs JWTs, sk-/ghp_/github_pat_ prefixes and sensitive JSON k
 	);
 });
 
-test("redactText redacts Bearer tokens", () => {
-	const out = redactText("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJ4IjoxfQ.abc1234567890 done");
-	assert.ok(out.includes("Bearer [redacted]"), `bearer redacted, got: ${out}`);
-	assert.equal(JWT_RE.test(out), false, "no JWT residue");
-});
-
 test("redactText fast-paths benign text unchanged", () => {
 	const benign = "lorem ipsum dolor sit amet ".repeat(5);
 	assert.equal(redactText(benign), benign);
@@ -72,7 +66,11 @@ test("redactValue redacts sensitive keys by name at any depth", () => {
 	);
 });
 
-test("redactValue scrubs secrets inside plain string payloads", () => {
+test("redactText and redactValue scrub Bearer tokens in plain strings", () => {
+	const text = redactText("Authorization: Bearer eyJhbGciOiJIUzI1NiJ9.eyJ4IjoxfQ.abc1234567890 done");
+	assert.ok(text.includes("Bearer [redacted]"), `bearer redacted, got: ${text}`);
+	assert.equal(JWT_RE.test(text), false, "no JWT residue");
+
 	const out = redactValue(
 		"Bearer eyJhbGciOiJIUzI1NiJ9.eyJ4IjoxfQ.abc1234567890 tail",
 	);

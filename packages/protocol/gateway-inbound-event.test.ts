@@ -15,7 +15,7 @@ const baseEvent = {
   content: [{ type: "text" as const, text: "hello" }],
 };
 
-test("gateway inbound events preserve provider-owned raw events", () => {
+test("gateway inbound events preserve optional provider-owned raw events", () => {
   const providerEvent = {
     schema: "provider-specific",
     nested: { thread_id: "thread-1", values: [null, true, 42] },
@@ -24,10 +24,5 @@ test("gateway inbound events preserve provider-owned raw events", () => {
   const parsed = gatewayInboundEventSchema.parse({ ...baseEvent, providerEvent });
 
   assert.equal(parsed.providerEvent, providerEvent);
-});
-
-test("gateway inbound events do not require a provider event", () => {
-  const parsed = gatewayInboundEventSchema.parse(baseEvent);
-
-  assert.equal("providerEvent" in parsed, false);
+  assert.equal("providerEvent" in gatewayInboundEventSchema.parse(baseEvent), false);
 });

@@ -35,22 +35,17 @@ function createTestApp(previewHostnames: readonly string[] = ["preview.test"]) {
   return app;
 }
 
-test("preview router does not intercept later routes", async () => {
+test("preview routes remain preview-host only and never intercept later routes", async () => {
   const app = createTestApp();
-  const response = await app.request("/internal/ping", {
+  const ping = await app.request("/internal/ping", {
     headers: { host: "api-dev.cohub.run" },
   });
+  assert.equal(ping.status, 200);
+  assert.deepEqual(await ping.json(), { ok: true });
 
-  assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true });
-});
-
-test("preview routes remain preview-host only", async () => {
-  const app = createTestApp();
   const response = await app.request("/__session", {
     headers: { host: "api-dev.cohub.run" },
   });
-
   assert.equal(response.status, 404);
   assert.deepEqual(await response.json(), { message: "not found" });
 });

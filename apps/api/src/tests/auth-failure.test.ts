@@ -21,7 +21,7 @@ test("classifies JWT verification failures without exposing the original error",
   assert.equal(JSON.stringify(failure).includes("must-not-escape"), false);
 });
 
-test("distinguishes common signature, expiry, and JWKS failures", () => {
+test("distinguishes JWT, JWKS and Cohub-required claim failures", () => {
   const classify = (code: string, claim?: string) =>
     describeUserAccessTokenFailure(
       new AuthorizationError("Jwt is invalid", 401, { code, claim }),
@@ -40,9 +40,6 @@ test("distinguishes common signature, expiry, and JWKS failures", () => {
   assert.deepEqual(classify("ERR_JWKS_TIMEOUT"), {
     reason: "jwks_timeout",
   });
-});
-
-test("classifies Cohub-required claim failures", () => {
   assert.deepEqual(
     describeUserAccessTokenFailure(
       new AuthorizationError("Jwt sub is missing", 401),

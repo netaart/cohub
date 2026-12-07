@@ -49,14 +49,8 @@ test("keeps GIFs original and traces variants back to their source", () => {
 	});
 });
 
-test("picks the smallest covering variant size", () => {
-	assert.equal(mediaVariantSize(100), 192);
-	assert.equal(mediaVariantSize(192), 192);
-	assert.equal(mediaVariantSize(500), 768);
-	assert.equal(mediaVariantSize(9000), 1536);
-});
-
 test("orders previews: cover, video snapshot, then probed first frame", () => {
+	assert.deepEqual([100, 192, 500, 9000].map(mediaVariantSize), [192, 192, 768, 1536]);
 	assert.deepEqual(
 		mediaPreviewCandidates(
 			{ type: "video", url: video, previewUrl: `${OSS}/cover.jpg` },

@@ -10,7 +10,7 @@ const event = {
 };
 
 describe("buildMetaPromotionPayload", () => {
-  it("omits test_event_code by default", () => {
+  it("includes test_event_code only when one is configured", () => {
     const payload = buildMetaPromotionPayload({
       eventName: "ViewContent",
       eventTime: 1_700_000_000,
@@ -24,10 +24,8 @@ describe("buildMetaPromotionPayload", () => {
       content_ids: ["work-1"],
       content_type: "product",
     });
-  });
 
-  it("includes a configured Meta test event code", () => {
-    const payload = buildMetaPromotionPayload({
+    const tested = buildMetaPromotionPayload({
       eventName: "ViewContent",
       eventTime: 1_700_000_000,
       event,
@@ -37,10 +35,10 @@ describe("buildMetaPromotionPayload", () => {
       testEventCode: "TEST89717",
     });
 
-    assert.equal(payload.test_event_code, "TEST89717");
-    assert.equal(payload.data[0]?.event_id, "event-1");
+    assert.equal(tested.test_event_code, "TEST89717");
+    assert.equal(tested.data[0]?.event_id, "event-1");
     assert.equal(
-      payload.data[0]?.event_source_url,
+      tested.data[0]?.event_source_url,
       "https://cohub.neta.art/work?cohub_campaign=promotion-1",
     );
   });

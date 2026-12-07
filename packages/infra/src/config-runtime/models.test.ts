@@ -64,7 +64,7 @@ test("parseModelsConfig validates known provider and model fields", () => {
   }
 });
 
-test("parseModelsConfig keeps valid provider-specific extensions", () => {
+test("parseModelsConfig keeps valid provider-specific extensions and accepts every request profile", () => {
   const parsed = parseModelsConfig(JSON.stringify({
     providers: {
       cohub: {
@@ -75,17 +75,14 @@ test("parseModelsConfig keeps valid provider-specific extensions", () => {
     },
   }));
   assert.equal(parsed.providers.cohub?.models?.[0]?.routingTier, "fast");
-});
-
-test("parseModelsConfig accepts every request profile", () => {
-  const parsed = parseModelsConfig(JSON.stringify({
+  const profiles = parseModelsConfig(JSON.stringify({
     providers: {
       claude: { requestProfile: "claude-code", models: [{ id: "claude-opus-5-5" }] },
       codex: { models: [{ id: "gpt-5.6-sol", requestProfile: "codex" }] },
     },
   }));
-  assert.equal(parsed.providers.claude?.requestProfile, "claude-code");
-  assert.equal(parsed.providers.codex?.models?.[0]?.requestProfile, "codex");
+  assert.equal(profiles.providers.claude?.requestProfile, "claude-code");
+  assert.equal(profiles.providers.codex?.models?.[0]?.requestProfile, "codex");
 });
 
 test("catalog model URLs cannot redirect platform connections", () => {

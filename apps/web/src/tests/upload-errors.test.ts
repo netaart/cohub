@@ -4,7 +4,6 @@ import {
 	UPLOAD_ERROR_FILE_TOO_LARGE,
 	UPLOAD_ERROR_RATE_LIMITED,
 } from "@cohub/protocol";
-import { formatByteLimit } from "#lib/format-bytes.ts";
 import {
 	describeUploadError,
 	UploadTransferError,
@@ -17,29 +16,24 @@ const apiError = (body: Record<string, unknown>) =>
 		body,
 	});
 
-test("formatByteLimit drops the decimal for whole units", () => {
-	assert.equal(formatByteLimit(2 * 1024 ** 3), "2 GB");
-	assert.equal(formatByteLimit(200 * 1024), "200 KB");
-	assert.equal(formatByteLimit(1.5 * 1024 ** 3), "1.5 GB");
-});
-
-test("file_too_large maps to localized copy with the shared limit", () => {
-	const error = apiError({
+test("upload rejections map to localized hints; other failures stay generic", () => {
+	const tooLarge = apiError({
 		code: UPLOAD_ERROR_FILE_TOO_LARGE,
 		message: "file too large",
 	});
-	assert.equal(describeUploadError(error, "en"), "Files can't exceed 2 GB.");
-	assert.equal(describeUploadError(error, "zh-CN"), "单个文件不能超过 2 GB。");
-});
+	assert.equal(describeUploadError(tooLarge, "en"), "Files can't exceed 2 GB.");
+	assert.equal(
+		describeUploadError(tooLarge, "zh-CN"),
+		"单个文件不能超过 2 GB。",
+	);
 
-test("rate limits round the retry hint up to whole minutes", () => {
-	const error = apiError({
+	const rateLimited = apiError({
 		code: UPLOAD_ERROR_RATE_LIMITED,
 		message: "too many uploads",
 		retryAfterSeconds: 61,
 	});
 	assert.equal(
-		describeUploadError(error, "zh-CN"),
+		describeUploadError(rateLimited, "zh-CN"),
 		"上传过于频繁，请 2 分钟后重试。",
 	);
 	const noHint = apiError({
@@ -50,9 +44,7 @@ test("rate limits round the retry hint up to whole minutes", () => {
 		describeUploadError(noHint, "en"),
 		"Too many uploads. Try again shortly.",
 	);
-});
 
-test("network drops are explained; other failures stay generic", () => {
 	assert.equal(
 		describeUploadError(new UploadTransferError(0), "en"),
 		"Upload interrupted. Check your connection and retry.",

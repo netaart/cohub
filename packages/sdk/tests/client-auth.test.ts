@@ -56,7 +56,7 @@ test("public token access shares authorization and refresh state with HTTP reque
   assert.deepEqual(headers, ["Bearer authorized-token", "Bearer refreshed-token"]);
 });
 
-test("public token access uses the configured provider and HTTP credential sanitization", async (t) => {
+test("public token access uses the configured provider, sanitizes it, and falls back to the execution token", async (t) => {
   const calls: Array<{ forceRefresh?: boolean } | undefined> = [];
   const client = new CohubClient({
     getAccessToken: (options) => {
@@ -68,26 +68,22 @@ test("public token access uses the configured provider and HTTP credential sanit
   assert.equal(await client.auth.getAccessToken(), "current-token");
   assert.equal(await client.auth.getAccessToken({ forceRefresh: true }), "refreshed-token");
   assert.deepEqual(calls, [undefined, { forceRefresh: true }]);
-});
 
-test("public token access preserves anonymous results and provider errors", async (t) => {
   const failure = new Error("Credential provider unavailable");
-  const client = new CohubClient({
+  const anonymous = new CohubClient({
     getAccessToken: async (options) => {
       if (options?.forceRefresh) throw failure;
       return null;
     },
   });
-  t.after(() => client.dispose());
-  assert.equal(await client.auth.getAccessToken(), null);
-  await assert.rejects(client.auth.getAccessToken({ forceRefresh: true }), failure);
-});
+  t.after(() => anonymous.dispose());
+  assert.equal(await anonymous.auth.getAccessToken(), null);
+  await assert.rejects(anonymous.auth.getAccessToken({ forceRefresh: true }), failure);
 
-test("public token access follows the existing execution-token fallback", async (t) => {
   process.env.COHUB_EXECUTION_TOKEN = "execution-token";
-  const client = new CohubClient();
-  t.after(() => client.dispose());
-  assert.equal(await client.auth.getAccessToken(), "execution-token");
+  const execution = new CohubClient();
+  t.after(() => execution.dispose());
+  assert.equal(await execution.auth.getAccessToken(), "execution-token");
 });
 
 test("offline authorization fails clearly when the host does not confirm offline access", async (t) => {

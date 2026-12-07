@@ -31,7 +31,7 @@ test("parses App navigation with an optional call", () => {
   });
 });
 
-test("accepts File targets with an optional editor position", () => {
+test("accepts File targets with an optional editor position and rejects oversized refs", () => {
   const message = parseAppNavigationOpenMessage({
     protocol: "cohub.app.navigation",
     version: 1,
@@ -50,6 +50,16 @@ test("accepts File targets with an optional editor position", () => {
     path: "src/main.ts",
     view: { line: 42, column: 5 },
   });
+  assert.equal(
+    parseAppNavigationOpenMessage({
+      protocol: "cohub.app.navigation",
+      version: 1,
+      type: "open",
+      requestId: "request-4",
+      target: { kind: "app", ref: APP_ID.repeat(200) },
+    }),
+    null,
+  );
 });
 
 test("validates navigation response reasons and call results", () => {
@@ -85,19 +95,6 @@ test("validates navigation response reasons and call results", () => {
       null,
     );
   }
-});
-
-test("rejects malformed or oversized navigation targets", () => {
-  assert.equal(
-    parseAppNavigationOpenMessage({
-      protocol: "cohub.app.navigation",
-      version: 1,
-      type: "open",
-      requestId: "request-4",
-      target: { kind: "app", ref: APP_ID.repeat(200) },
-    }),
-    null,
-  );
   assert.equal(
     parseAppNavigationOpenResponse({
       protocol: "cohub.app.navigation",
@@ -109,3 +106,4 @@ test("rejects malformed or oversized navigation targets", () => {
     null,
   );
 });
+

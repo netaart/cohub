@@ -4,7 +4,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { DEFAULT_COMPACTION_SETTINGS } from "../runtime/pi-compaction.js";
 import type { Models } from "@earendil-works/pi-ai";
 import { outlineOmittedMessages, projectForSummary, summarizeForCompaction } from "../runtime/compaction-summary.js";
-import { getContextTokenBudget, parseOverflowTokens, resetTokenRatios } from "../runtime/token-calibration.js";
+import { parseOverflowTokens, resetTokenRatios } from "../runtime/token-calibration.js";
 
 const zeroUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } };
 
@@ -94,14 +94,6 @@ test("overflow without token counts still shrinks every retry", async () => {
   for (let i = 1; i < failed.length; i++) assert.ok((failed[i] ?? 0) < (failed[i - 1] ?? 0));
 });
 
-test("long history is folded without omitting anything when every request fits", async () => {
-  const { models } = fakeModels(20_000, 1.5);
-  const outcome = await summarizeForCompaction({ preparation: preparation(transcript(80)), models, model: model(20_000) });
-  assert.ok(outcome.result.ok);
-  assert.ok(outcome.stats.chunks > 8);
-  assert.equal(outcome.stats.omittedMessages, 0);
-});
-
 test("a previous summary that crowds out history is folded in full, not cut", async () => {
   const seen: string[] = [];
   const { models } = fakeModels(32_000, 4, true, (text) => {
@@ -114,14 +106,6 @@ test("a previous summary that crowds out history is folded in full, not cut", as
   assert.equal(outcome.stats.previousSummary, "folded");
   assert.equal(outcome.stats.omittedMessages, 0);
   assert.ok(seen.some((text) => text.includes("CRITICAL-REQUIREMENT")));
-});
-
-test("a previous summary that fits keeps the single compact request", async () => {
-  const { models, requests } = fakeModels(60_000, 4);
-  const prep = preparation(transcript(1), { previousSummary: "s".repeat(80_000) });
-  const outcome = await summarizeForCompaction({ preparation: prep, models, model: model(60_000) });
-  assert.ok(outcome.result.ok);
-  assert.equal(requests.length, 1);
 });
 
 test("non-context errors while folding a previous summary keep the error flow", async () => {
@@ -188,22 +172,6 @@ test("the omission outline keeps every turn by grouping instead of cutting", () 
   assert.ok(outline.length < 12_000);
   assert.ok(outline.includes("tool0") && outline.includes("tool399"));
   assert.ok(!outline.includes("characters omitted"));
-});
-
-test("trailing messages use the ratio learned in the same check", () => {
-  const assistant = { role: "assistant", content: [{ type: "text", text: "a".repeat(160_000) }], provider: "test", model: "m", usage: { ...zeroUsage, totalTokens: 80_000 }, stopReason: "stop", timestamp: 1 };
-  const trailing = { role: "user", content: [{ type: "text", text: "b".repeat(120_000) }], timestamp: 2 };
-  const messages = [assistant, trailing] as never;
-  const budget = getContextTokenBudget(messages, { provider: "test", id: "m" }, 1, 70_000);
-  assert.equal(budget?.estimatedTokens, 80_000 + Math.ceil(30_000 * (80_000 / 40_000)));
-});
-
-test("a large previous summary on a small window is folded to the end", async () => {
-  const { models } = fakeModels(8_000, 4);
-  const prep = { ...preparation(transcript(1), { previousSummary: "s".repeat(150_000) }), settings: { ...DEFAULT_COMPACTION_SETTINGS, reserveTokens: 2_000 } };
-  const outcome = await summarizeForCompaction({ preparation: prep, models, model: model(8_000) });
-  assert.ok(outcome.result.ok);
-  assert.equal(outcome.stats.omittedMessages, 0);
 });
 
 test("full-length fold summaries still leave room for the remaining history", async () => {

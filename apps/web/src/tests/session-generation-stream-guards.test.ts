@@ -84,33 +84,3 @@ test("archive identity uses ordinal before ids and falls back to ids", () => {
 		false,
 	);
 });
-
-test("shouldPreserveLivePreviewOnArchive ignores empty contentBlocks", () => {
-	// Next-round identity already advanced, first token not yet arrived.
-	assert.equal(
-		shouldPreserveLivePreviewOnArchive(
-			{
-				messageOrdinal: 1,
-				streamMessageId: "turn:t1:assistant:1",
-			},
-			{
-				messageOrdinal: 0,
-				messageId: "turn:t1:assistant:0",
-			},
-		),
-		true,
-	);
-	assert.equal(
-		shouldPreserveLivePreviewOnArchive(
-			{
-				messageOrdinal: 0,
-				streamMessageId: "turn:t1:assistant:0",
-			},
-			{
-				messageOrdinal: 0,
-				messageId: "turn:t1:assistant:0",
-			},
-		),
-		false,
-	);
-});

@@ -62,17 +62,6 @@ function mountWork(embedder: string, self = "https://work.example") {
 	return { surface, posted, parent, send, announce };
 }
 
-test("a Work receives the originating command id as handler context", async () => {
-	const { surface, parent, send } = mountWork(COHUB);
-	let received: string | null = null;
-	surface.handle("open", (_input, context) => {
-		received = context.commandId;
-	});
-
-	await send("open", COHUB, parent, "command-1");
-	assert.equal(received, "command-1");
-});
-
 test("a Work can set and clear composer context for its trusted Cohub host", () => {
 	const { surface, posted } = mountWork(COHUB);
 	const chip = {
@@ -102,20 +91,22 @@ test("a Work can set and clear composer context for its trusted Cohub host", () 
 			key: chip.key,
 		},
 	});
-});
 
-test("invalid composer context is rejected before posting", () => {
-	const { surface, posted } = mountWork(COHUB);
+	const count = posted.length;
 	assert.throws(
 		() => surface.setComposerChip({ key: "selection", label: "", content: "value" }),
 		/Invalid App composer chip/,
 	);
-	assert.equal(posted.length, 0);
+	assert.equal(posted.length, count);
 });
 
 test("a Cohub host can call a method and gets a reply addressed to its origin", async () => {
 	const { surface, posted, send } = mountWork(COHUB);
-	surface.handle("ping", () => "pong");
+	let commandId: string | null = null;
+	surface.handle("ping", (_input, context) => {
+		commandId = context.commandId;
+		return "pong";
+	});
 	assert.deepEqual(
 		{ origin: posted.at(-1)?.origin, type: posted.at(-1)?.message.type },
 		{ origin: COHUB, type: "ready" },
@@ -126,18 +117,19 @@ test("a Cohub host can call a method and gets a reply addressed to its origin", 
 		origin: COHUB,
 		message: { protocol: "cohub.app.surface", version: 1, type: "response", requestId: "r1", ok: true },
 	});
+	assert.equal(commandId, "command-1");
 });
 
 // Each case must reach neither the handler nor `postMessage` — not even the
 // method list may leak. `works.cohub.live` matters most: Works are served from
 // there, so a suffix match would let one Work call into another.
-for (const [name, embedder, origin, otherWindow] of [
-	["a third-party embedder", "https://evil.example", "https://evil.example", false],
-	["a spoofed origin from the real parent", COHUB, "https://evil.example", false],
-	["another window claiming the host origin", COHUB, COHUB, true],
-	["a Cohub content origin", "https://works.cohub.live", "https://works.cohub.live", false],
-] as const) {
-	test(`${name} cannot invoke a Work's methods`, async () => {
+test("untrusted embedders, spoofed origins, other windows, and content origins cannot invoke a Work's methods", async () => {
+	for (const [name, embedder, origin, otherWindow] of [
+		["a third-party embedder", "https://evil.example", "https://evil.example", false],
+		["a spoofed origin from the real parent", COHUB, "https://evil.example", false],
+		["another window claiming the host origin", COHUB, COHUB, true],
+		["a Cohub content origin", "https://works.cohub.live", "https://works.cohub.live", false],
+	] as const) {
 		const { surface, posted, send } = mountWork(embedder, "https://sessions.cohub.run");
 		let calls = 0;
 		surface.handle("ping", () => {
@@ -146,10 +138,10 @@ for (const [name, embedder, origin, otherWindow] of [
 		posted.length = 0;
 
 		await send("ping", origin, otherWindow ? { postMessage() {} } : undefined);
-		assert.equal(calls, 0);
-		assert.equal(posted.length, 0);
-	});
-}
+		assert.equal(calls, 0, name);
+		assert.equal(posted.length, 0, name);
+	}
+});
 
 test("same-origin embedding stays trusted, since such a parent can already script us", async () => {
 	const { surface, posted, send } = mountWork("http://localhost:5173", "http://localhost:5173");
