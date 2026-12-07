@@ -20,5 +20,6 @@
     "declaration": true,
     "declarationMap": false
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts"]
 }
