@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { Command } from "commander";
-import { explicitSpace, identityKeyFrom, readHomeSpaceCache } from "../src/space.js";
+import { explicitSpace, identityKeyFrom, readHomeSpaceCache } from "../../src/space.js";
 
 const DAY_MS = 86_400_000;
 const tempDirs: string[] = [];

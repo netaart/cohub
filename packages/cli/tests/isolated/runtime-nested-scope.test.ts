@@ -1,12 +1,12 @@
-import { nativeFixtureHome } from "./fixtures/native-home.js";
+import { nativeFixtureHome } from "../fixtures/native-home.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { runtimeSpaceBindingsPath } from "../src/runtime/space-binding.js";
-import { testNativeRuntime } from "./fixtures/runtime-native.js";
-import { fakeNativeServer } from "./fixtures/native-server.js";
+import { runtimeSpaceBindingsPath } from "../../src/runtime/space-binding.js";
+import { testNativeRuntime } from "../fixtures/runtime-native.js";
+import { fakeNativeServer } from "../fixtures/native-server.js";
 
 const line = (value: unknown) => `${JSON.stringify(value)}\n`;
 const codexTurn = (key: string) => [

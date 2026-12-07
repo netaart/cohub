@@ -1,9 +1,9 @@
-import { nativeFixtureHome } from "./fixtures/native-home.js";
+import { nativeFixtureHome } from "../fixtures/native-home.js";
 import assert from "node:assert/strict";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { clearAuthSession, readAuthSession, requestDeviceCode, resolveAccessToken, verifyDeviceCode } from "../src/auth.js";
+import { clearAuthSession, readAuthSession, requestDeviceCode, resolveAccessToken, verifyDeviceCode } from "../../src/auth.js";
 
 after(() => rm(nativeFixtureHome, { recursive: true, force: true }));
 

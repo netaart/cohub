@@ -4,15 +4,15 @@ import { mkdir, mkdtemp, rm, utimes, writeFile, appendFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { RuntimeArchiveStore } from "../src/runtime/archive-store.js";
-import { claudeProjectName } from "../src/runtime/harnesses/claude.js";
-import { piSessionDirectoryName } from "../src/runtime/harnesses/pi.js";
-import { workbuddyProjectName } from "../src/runtime/harnesses/workbuddy.js";
-import { cursorChatDirectory, cursorTranscriptPath } from "../src/runtime/harnesses/cursor-transcript.js";
-import { nativeTurnId } from "../src/runtime/native/identity.js";
-import { discoverTranscripts, NativeIngest, type IngestHooks, type TranscriptState } from "../src/runtime/native/ingest.js";
-import { SizeLimitError } from "../src/runtime/native/transcript.js";
-import { fakeNativeServer as fakeServer } from "./fixtures/native-server.js";
+import { RuntimeArchiveStore } from "../../src/runtime/archive-store.js";
+import { claudeProjectName } from "../../src/runtime/harnesses/claude.js";
+import { piSessionDirectoryName } from "../../src/runtime/harnesses/pi.js";
+import { workbuddyProjectName } from "../../src/runtime/harnesses/workbuddy.js";
+import { cursorChatDirectory, cursorTranscriptPath } from "../../src/runtime/harnesses/cursor-transcript.js";
+import { nativeTurnId } from "../../src/runtime/native/identity.js";
+import { discoverTranscripts, NativeIngest, type IngestHooks, type TranscriptState } from "../../src/runtime/native/ingest.js";
+import { SizeLimitError } from "../../src/runtime/native/transcript.js";
+import { fakeNativeServer as fakeServer } from "../fixtures/native-server.js";
 
 const at = "2026-01-01T00:00:00.000Z";
 const SPACE = "00000000-0000-4000-8000-000000000001";

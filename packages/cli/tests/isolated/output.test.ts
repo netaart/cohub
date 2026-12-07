@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { formatEpochMs, formatLocalDateTime, table } from "../src/output.js";
+import { formatEpochMs, formatLocalDateTime, table } from "../../src/output.js";
 
 const originalTimezone = process.env.TZ;
 

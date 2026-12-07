@@ -7,17 +7,17 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { RuntimeExecutionEvent, RuntimeTurnInput } from "@neta-art/cohub";
-import { RuntimeArchiveStore } from "../src/runtime/archive-store.js";
-import { RuntimeDiagnostics } from "../src/runtime/diagnostics.js";
-import { NativeRuntime } from "../src/runtime/native/daemon.js";
-import { executeTurn } from "../src/runtime/native/execution.js";
-import { discoverHarnesses } from "../src/runtime/harnesses/index.js";
-import { cursorTranslator } from "../src/runtime/harnesses/cursor.js";
-import { projectDirectory, readCursorTranscript } from "../src/runtime/harnesses/cursor-transcript.js";
-import { runtimeProjectionSource } from "./fixtures/runtime-projection-source.js";
-import { archiveStorageFixture } from "./fixtures/runtime-archive-storage.js";
+import { RuntimeArchiveStore } from "../../src/runtime/archive-store.js";
+import { RuntimeDiagnostics } from "../../src/runtime/diagnostics.js";
+import { NativeRuntime } from "../../src/runtime/native/daemon.js";
+import { executeTurn } from "../../src/runtime/native/execution.js";
+import { discoverHarnesses } from "../../src/runtime/harnesses/index.js";
+import { cursorTranslator } from "../../src/runtime/harnesses/cursor.js";
+import { projectDirectory, readCursorTranscript } from "../../src/runtime/harnesses/cursor-transcript.js";
+import { runtimeProjectionSource } from "../fixtures/runtime-projection-source.js";
+import { archiveStorageFixture } from "../fixtures/runtime-archive-storage.js";
 
-const fixture = fileURLToPath(new URL("./fixtures/runtime-cursor.mjs", import.meta.url));
+const fixture = fileURLToPath(new URL("../fixtures/runtime-cursor.mjs", import.meta.url));
 const ENV = ["CURSOR_CONFIG_DIR", "CURSOR_DATA_DIR", "CURSOR_FIXTURE", "PATH", "XDG_STATE_HOME"] as const;
 
 async function withEnvironment(run: (root: string) => Promise<void>) {

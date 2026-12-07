@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, test } from "node:test";
 import { Command } from "commander";
-import { registerGenerations } from "../src/commands/generations.js";
+import { registerGenerations } from "../../src/commands/generations.js";
 
 const SPACE_ID = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
-const baselineBody = readFileSync(new URL("./fixtures/generate-baseline.body.txt", import.meta.url), "utf8");
+const baselineBody = readFileSync(new URL("../fixtures/generate-baseline.body.txt", import.meta.url), "utf8");
 
 type CapturedRequest = { url: string; body: string };
 type CapturedRun = { requests: CapturedRequest[]; stderr: string[]; exitCode?: number };

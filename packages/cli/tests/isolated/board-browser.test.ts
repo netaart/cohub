@@ -4,12 +4,12 @@ import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { test, type TestContext } from "node:test";
 import type { BoardDocument } from "@neta-art/cohub/board";
-import { findBoardBrowser } from "../src/board-browser/chrome.js";
-import { runBoardExport } from "../src/board-export.js";
-import { runBoardSimulation } from "../src/board-simulate.js";
-import { parseBoardSimulation } from "../src/board-simulation.js";
-import { parseBoardDocument } from "../src/board-kernel.js";
-import { createClient } from "../src/client.js";
+import { findBoardBrowser } from "../../src/board-browser/chrome.js";
+import { runBoardExport } from "../../src/board-export.js";
+import { runBoardSimulation } from "../../src/board-simulate.js";
+import { parseBoardSimulation } from "../../src/board-simulation.js";
+import { parseBoardDocument } from "../../src/board-kernel.js";
+import { createClient } from "../../src/client.js";
 
 process.env.COHUB_BOARD_BROWSER_DAEMON = "0";
 const browser = findBoardBrowser();

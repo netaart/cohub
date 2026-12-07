@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { Command } from "commander";
-import { registerApps } from "../src/commands/apps.js";
-import { registerSearch } from "../src/commands/search.js";
-import { attachSessionTail, registerSpaces } from "../src/commands/spaces.js";
+import { registerApps } from "../../src/commands/apps.js";
+import { registerSearch } from "../../src/commands/search.js";
+import { attachSessionTail, registerSpaces } from "../../src/commands/spaces.js";
 
 const HOME_ID = "11111111-1111-4111-8111-111111111111";
 const OWNED_ID = "22222222-2222-4222-8222-222222222222";

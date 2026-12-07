@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, test } from "node:test";
 import { resolveCohubEnvironment } from "@neta-art/cohub";
 import { Command } from "commander";
-import { registerDesktop, resolveOpenSurface, resolveOptionalSpaceId } from "../src/commands/desktop.js";
+import { registerDesktop, resolveOpenSurface, resolveOptionalSpaceId } from "../../src/commands/desktop.js";
 
 const temporaryRoots: string[] = [];
 

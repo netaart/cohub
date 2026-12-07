@@ -7,20 +7,20 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import type { ApprovalDecision, LocalHarness, RuntimeApproval, RuntimeExecutionEvent, RuntimeTurnInput } from "@neta-art/cohub";
 import { resolveRuntimeThinkingLevel } from "@cohub/protocol";
-import { RuntimeArchiveStore } from "../src/runtime/archive-store.js";
-import { RuntimeDiagnostics } from "../src/runtime/diagnostics.js";
-import { NativeRuntime } from "../src/runtime/native/daemon.js";
-import { executeTurn } from "../src/runtime/native/execution.js";
-import { discoverHarnesses, refreshHarnesses } from "../src/runtime/harnesses/index.js";
-import { claudeProjectName } from "../src/runtime/harnesses/claude.js";
-import { streamContent, streamJsonTranslator } from "../src/runtime/harnesses/stream-json.js";
-import { workbuddyProjectName } from "../src/runtime/harnesses/workbuddy.js";
-import { runtimeProjectionSource } from "./fixtures/runtime-projection-source.js";
-import { fakeNativeServer } from "./fixtures/native-server.js";
-import { nativeTurnId } from "../src/runtime/native/identity.js";
-import { archiveStorageFixture } from "./fixtures/runtime-archive-storage.js";
+import { RuntimeArchiveStore } from "../../src/runtime/archive-store.js";
+import { RuntimeDiagnostics } from "../../src/runtime/diagnostics.js";
+import { NativeRuntime } from "../../src/runtime/native/daemon.js";
+import { executeTurn } from "../../src/runtime/native/execution.js";
+import { discoverHarnesses, refreshHarnesses } from "../../src/runtime/harnesses/index.js";
+import { claudeProjectName } from "../../src/runtime/harnesses/claude.js";
+import { streamContent, streamJsonTranslator } from "../../src/runtime/harnesses/stream-json.js";
+import { workbuddyProjectName } from "../../src/runtime/harnesses/workbuddy.js";
+import { runtimeProjectionSource } from "../fixtures/runtime-projection-source.js";
+import { fakeNativeServer } from "../fixtures/native-server.js";
+import { nativeTurnId } from "../../src/runtime/native/identity.js";
+import { archiveStorageFixture } from "../fixtures/runtime-archive-storage.js";
 
-const fixture = fileURLToPath(new URL("./fixtures/runtime-stream-json.mjs", import.meta.url));
+const fixture = fileURLToPath(new URL("../fixtures/runtime-stream-json.mjs", import.meta.url));
 const ENV = ["CLAUDE_CONFIG_DIR", "CODEBUDDY_CONFIG_DIR", "PATH", "STREAM_JSON_FIXTURE_HELP", "STREAM_JSON_FIXTURE_SPAWNS"] as const;
 
 async function streamJsonTurns(harness: Extract<LocalHarness, "claude" | "workbuddy">, binary: string) {
@@ -388,7 +388,7 @@ test("discovery checks the CLI, lists models with a default and skips unusable h
 
 test("Claude Code attributes token counts to calls and charges the turn once", async () => {
   // Usage-bearing events from the Claude Code 2.1.281 edit capture in dartdavros/skaro.
-  const trace = await readFile(new URL("./fixtures/claude-call-usage.jsonl", import.meta.url), "utf8");
+  const trace = await readFile(new URL("../fixtures/claude-call-usage.jsonl", import.meta.url), "utf8");
   const usages = [];
   const translator = streamJsonTranslator((event) => {
     if (event.type === "message.commit") usages.push(event.message.usage);

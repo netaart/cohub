@@ -3,8 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ensureNativeSync } from "../src/runtime/native/attach.js";
-import { nativeConfigPath, runtimeStateRoot, writeNativeConfig, type NativeConfig } from "../src/runtime/native/config.js";
+import { ensureNativeSync } from "../../src/runtime/native/attach.js";
+import { nativeConfigPath, runtimeStateRoot, writeNativeConfig, type NativeConfig } from "../../src/runtime/native/config.js";
 
 test("existing native sync can enable shared Codex without renewing sync or importing history", async (t) => {
   const home = await mkdtemp(join(tmpdir(), "cohub-consent-"));

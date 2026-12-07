@@ -4,9 +4,9 @@ import { mkdtemp, writeFile, rm, mkdir, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { codexRolloutBytes, readNativeTranscript, readNativeTranscriptHeader, ensurePlainCodexRollout } from "../src/runtime/native/transcript.js";
-import { readClaudeTranscript } from "../src/runtime/harnesses/claude-transcript.js";
-import { readWorkbuddyTranscript } from "../src/runtime/harnesses/workbuddy-transcript.js";
+import { codexRolloutBytes, readNativeTranscript, readNativeTranscriptHeader, ensurePlainCodexRollout } from "../../src/runtime/native/transcript.js";
+import { readClaudeTranscript } from "../../src/runtime/harnesses/claude-transcript.js";
+import { readWorkbuddyTranscript } from "../../src/runtime/harnesses/workbuddy-transcript.js";
 import { nativeIngestTurnSchema } from "@neta-art/cohub";
 
 const at = "2026-09-21T00:00:00.000Z";

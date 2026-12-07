@@ -94,4 +94,4 @@ jobs:
 
       - name: Test CLI Windows behavior
         working-directory: packages/cli
-        run: node --import tsx --test tests/runtime-windows.test.ts tests/native-paths.test.ts tests/native-ingest.test.ts
+        run: node --import tsx --test tests/isolated/runtime-windows.test.ts tests/native-paths.test.ts tests/isolated/native-ingest.test.ts

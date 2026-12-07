@@ -63,4 +63,5 @@ for await (const line of lines) {
     send({ method: "thread/tokenUsage/updated", params: { threadId: thread.id, turnId: id, tokenUsage: { total: { inputTokens: 1140, outputTokens: 512, cachedInputTokens: 115, totalTokens: 1652 }, last: { inputTokens: 40, outputTokens: 7, cachedInputTokens: 5, totalTokens: 47 } } } });
     send({ method: "turn/completed", params: { threadId: thread.id, turn: { id, status: "completed" } } });
   }
+  else if (input.method && input.id !== undefined) send({ id: input.id, error: { code: -32601, message: "Method not found" } });
 }

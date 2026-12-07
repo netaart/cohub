@@ -3,8 +3,8 @@ import { spawn } from "node:child_process";
 import { constants } from "node:os";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
-import { exitCodeForChild } from "../src/launcher.js";
-import { isNewerVersion } from "../src/self-update.js";
+import { exitCodeForChild } from "../../src/launcher.js";
+import { isNewerVersion } from "../../src/self-update.js";
 
 test("self-update reinstalls only for a strictly newer release", () => {
   assert.equal(isNewerVersion("8.4.0", "8.4.0"), false);
@@ -21,8 +21,8 @@ test("updated CLI exit status is preserved", () => {
 });
 
 test("termination signals sent to the launcher reach the updated CLI", { skip: process.platform === "win32", timeout: 10_000 }, async (t) => {
-  const launcherUrl = new URL("../src/launcher.ts", import.meta.url).href;
-  const childPath = fileURLToPath(new URL("fixtures/terminable-child.mjs", import.meta.url));
+  const launcherUrl = new URL("../../src/launcher.ts", import.meta.url).href;
+  const childPath = fileURLToPath(new URL("../fixtures/terminable-child.mjs", import.meta.url));
   const source = `import { relaunchCli } from ${JSON.stringify(launcherUrl)}; process.exitCode = await relaunchCli(${JSON.stringify(childPath)}, []);`;
   const harness = spawn(process.execPath, ["--import", import.meta.resolve("tsx"), "--input-type=module", "--eval", source], {
     stdio: ["ignore", "pipe", "pipe"],

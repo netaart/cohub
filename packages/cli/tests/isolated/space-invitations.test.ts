@@ -9,7 +9,7 @@ import {
   InvalidSpaceInvitationCliOptionsError,
   parseSpaceInvitationCreateOptions,
   registerSpaceInvitations,
-} from "../src/commands/space-invitations.js";
+} from "../../src/commands/space-invitations.js";
 
 const originalWebUrl = process.env.COHUB_WEB_URL;
 

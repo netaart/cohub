@@ -3,8 +3,8 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
-import { repairIntegrations } from "../src/runtime/native/attach.js";
-import { installPiExtension, piExtensionState } from "../src/runtime/native/install.js";
+import { repairIntegrations } from "../../src/runtime/native/attach.js";
+import { installPiExtension, piExtensionState } from "../../src/runtime/native/install.js";
 
 // The re-export CLI 8.0–8.2 installed as `cohub.ts`, the path tests (run from source) install to.
 const LEGACY = '// Cohub native Turn sync\nexport { default } from "file:///gone/native-pi-extension.js";\n';

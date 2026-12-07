@@ -30,7 +30,7 @@
     "verify:sandboxd": "node --import tsx scripts/verify-sandboxd-release.ts",
     "verify:rtc": "node --import tsx scripts/verify-rtc-release.ts",
     "prepublishOnly": "pnpm verify:sandboxd && pnpm verify:rtc",
-    "test": "node ../../scripts/test/run.mjs 'tests/**/*.test.ts'",
+    "test": "node ../../scripts/test/run.mjs --test-isolation=none 'tests/*.test.ts' && node ../../scripts/test/run.mjs 'tests/isolated/*.test.ts'",
     "test:runtime": "node --import tsx --test tests/runtime-*.integration.ts",
     "test:runtime:native": "node --import tsx tests/runtime-native.smoke.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"

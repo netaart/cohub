@@ -7,9 +7,9 @@ import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { RuntimeExecutionEvent, RuntimeTurnInput } from "@neta-art/cohub";
-import { RuntimeArchiveStore } from "../src/runtime/archive-store.js";
-import { RuntimeDiagnostics } from "../src/runtime/diagnostics.js";
-import { antigravityHarness, antigravityModels } from "../src/runtime/harnesses/antigravity.js";
+import { RuntimeArchiveStore } from "../../src/runtime/archive-store.js";
+import { RuntimeDiagnostics } from "../../src/runtime/diagnostics.js";
+import { antigravityHarness, antigravityModels } from "../../src/runtime/harnesses/antigravity.js";
 import {
   acceptsAntigravityDirectory,
   acceptsAntigravityTranscript,
@@ -17,14 +17,14 @@ import {
   antigravityTranscriptPath,
   extractAntigravityUserText,
   readAntigravityTranscript,
-} from "../src/runtime/harnesses/antigravity-transcript.js";
-import { discoverHarnesses } from "../src/runtime/harnesses/index.js";
-import { NativeRuntime } from "../src/runtime/native/daemon.js";
-import { executeTurn } from "../src/runtime/native/execution.js";
-import { archiveStorageFixture } from "./fixtures/runtime-archive-storage.js";
-import { runtimeProjectionSource } from "./fixtures/runtime-projection-source.js";
+} from "../../src/runtime/harnesses/antigravity-transcript.js";
+import { discoverHarnesses } from "../../src/runtime/harnesses/index.js";
+import { NativeRuntime } from "../../src/runtime/native/daemon.js";
+import { executeTurn } from "../../src/runtime/native/execution.js";
+import { archiveStorageFixture } from "../fixtures/runtime-archive-storage.js";
+import { runtimeProjectionSource } from "../fixtures/runtime-projection-source.js";
 
-const fixture = fileURLToPath(new URL("./fixtures/runtime-antigravity.mjs", import.meta.url));
+const fixture = fileURLToPath(new URL("../fixtures/runtime-antigravity.mjs", import.meta.url));
 const ENV = ["HOME", "XDG_STATE_HOME", "ANTIGRAVITY_FIXTURE", "ANTIGRAVITY_FIXTURE_LOG", "PATH"] as const;
 
 async function withEnvironment(run: (root: string) => Promise<void>) {
