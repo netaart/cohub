@@ -44,6 +44,8 @@ export type NativeTranscript = {
   cloudSessionId?: string;
   turns: NativeTranscriptTurn[];
   prefixes: ReadonlyMap<number, string>;
+  /** Where a prompt that may still open a Turn begins; the boundary search resumes there. */
+  openFrom?: number;
   lineagePaths?: string[];
   lineageRolloutIds?: string[];
 };

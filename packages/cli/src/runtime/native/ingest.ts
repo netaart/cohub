@@ -665,7 +665,7 @@ export class NativeIngest {
     if (!through && !owned) { this.endRunning(state); this.markDirty(path); return; }
     this.states.set(path, state);
     // The file counts as read only once the server confirmed it; a failed send is retried.
-    if (await this.apply(state, transcript.turns, lane, info.mtimeMs, through)) Object.assign(state, { size: info.size, mtimeMs: info.mtimeMs, ino: info.ino, scannedBytes: info.size });
+    if (await this.apply(state, transcript.turns, lane, info.mtimeMs, through)) Object.assign(state, { size: info.size, mtimeMs: info.mtimeMs, ino: info.ino, scannedBytes: transcript.openFrom ?? info.size });
     this.markDirty(path);
   }
 

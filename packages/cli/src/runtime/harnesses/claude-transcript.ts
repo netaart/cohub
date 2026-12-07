@@ -91,9 +91,10 @@ export async function readClaudeTranscript(path: string, nativeSessionId: string
   let current: NativeTranscriptTurn | null = null;
   let promptId = "", local: "command" | "shell" | null = null, interrupted = false, completedAt = "";
   const tasks = new Map<string, Omit<NonNullable<NativeTranscriptTurn["trigger"]>, "taskId">>();
+  const unanswered = (turn: NativeTranscriptTurn) => Boolean(local || turn.trigger) && !turn.messages.length;
   const finish = () => {
     if (!current) return;
-    if ((local || current.trigger) && !current.messages.length) { current = null; return; }
+    if (unanswered(current)) { current = null; return; }
     const last = current.messages.at(-1);
     const status = interrupted || !last || last.stopReason === "tool_use" ? "interrupted" : last.stopReason === "error" ? "failed" : "completed";
     current.result = { messages: current.messages, completedAt: completedAt || current.startedAt, status };
@@ -189,6 +190,7 @@ export async function readClaudeTranscript(path: string, nativeSessionId: string
     }
     extendTurn(current, line, false);
   }
+  const openFrom = current && unanswered(current) ? current.startBytes : undefined;
   finish();
-  return { nativeSessionId, cwd, ...(cloudSessionId ? { cloudSessionId } : {}), turns, prefixes: read.prefixes };
+  return { nativeSessionId, cwd, ...(cloudSessionId ? { cloudSessionId } : {}), turns, prefixes: read.prefixes, ...(openFrom === undefined ? {} : { openFrom }) };
 }
