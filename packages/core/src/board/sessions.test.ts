@@ -1,28 +1,20 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { PGlite } from "@electric-sql/pglite";
-import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
+import { after, test } from "node:test";
 import { drizzle } from "drizzle-orm/pglite";
 import { eq } from "drizzle-orm";
 import { sessionTurns, spaceSessions } from "@cohub/db";
 import type { BoardSessionSnapshot } from "@cohub/protocol";
 import { applyBoard, type BoardDatabase, createBoard, readBoard, syncSessionBoards } from "./store.js";
+import { createTestDatabase } from "../../../../scripts/test/database.mjs";
 
-const migrations = join(dirname(fileURLToPath(import.meta.url)), "../../../../apps/api/drizzle/v2");
 const spaceId = "22222222-2222-4222-8222-222222222222";
 const otherSpaceId = "33333333-3333-4333-8333-333333333333";
 const actorId = "user";
 let sequence = 0;
 
 async function database(): Promise<BoardDatabase> {
-	const client = new PGlite({ extensions: { pg_trgm } });
-	const journal = JSON.parse(readFileSync(join(migrations, "meta/_journal.json"), "utf8")) as { entries: Array<{ tag: string }> };
-	for (const entry of journal.entries) {
-		await client.exec(readFileSync(join(migrations, `${entry.tag}.sql`), "utf8").replaceAll("--> statement-breakpoint", ""));
-	}
+	const client = await createTestDatabase();
+	after(() => client.close());
 	return drizzle(client) as unknown as BoardDatabase;
 }
 

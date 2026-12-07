@@ -37,6 +37,10 @@
               "zod": {
                 "importNames": ["z"],
                 "message": "Use `import * as z from \"zod\"` so bundlers can tree-shake Zod."
+              },
+              "@electric-sql/pglite": {
+                "importNames": ["PGlite"],
+                "message": "Create test databases with createTestDatabase() from scripts/test/database.mjs; it clones a cached migrated snapshot."
               }
             },
             "patterns": [
@@ -52,7 +56,7 @@
   },
   "overrides": [
     {
-      "includes": ["packages/billing/src/talesofai/**"],
+      "includes": ["packages/billing/src/talesofai/**", "scripts/test/database.*"],
       "linter": { "rules": { "style": { "noRestrictedImports": "off" } } }
     },
     {

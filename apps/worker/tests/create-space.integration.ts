@@ -1,17 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { after, mock, test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
-import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import type { Job } from "bullmq";
 import { drizzle } from "drizzle-orm/pglite";
+import { createTestDatabase } from "../../../scripts/test/database.mjs";
 
 process.env.LOG_LEVEL = "silent";
-const migrations = join(import.meta.dirname, "../../api/drizzle/v2");
-const client = new PGlite({ extensions: { pg_trgm } });
-const journal = JSON.parse(readFileSync(join(migrations, "meta/_journal.json"), "utf8")) as { entries: Array<{ tag: string }> };
-for (const entry of journal.entries) await client.exec(readFileSync(join(migrations, `${entry.tag}.sql`), "utf8").replaceAll("--> statement-breakpoint", ""));
+const client = await createTestDatabase();
+after(() => client.close());
 const db = drizzle(client);
 
 const calls = { restore: 0, gitClone: 0 };

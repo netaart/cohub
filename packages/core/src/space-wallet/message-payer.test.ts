@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
+import { createBlankTestDatabase } from "../../../../scripts/test/database.mjs";
 import { pinMessageBillingPayer, readMessageBillingPayers } from "./message-payer.js";
 
 test("the first pinned payer of a charge wins across replays and concurrent jobs without overwriting metadata", async () => {
-  const engine = new PGlite();
+  const engine = await createBlankTestDatabase();
   try {
     await engine.exec(`CREATE SCHEMA v2; CREATE TABLE v2.session_messages (id uuid PRIMARY KEY, meta jsonb, usage_aggregated_at timestamptz);`);
     const id = "11111111-1111-4111-8111-111111111111";

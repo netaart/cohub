@@ -2,24 +2,21 @@ import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { getTableConfig } from "drizzle-orm/pg-core";
-import { sessionTurnSegments, sessionTurns, spaceSessions, taskRuns } from "@cohub/db";
+import { labelAssignments, labels, sessionTurnSegments, sessionTurns, spaceSessions, taskRuns } from "@cohub/db";
 import { refreshSessionStats } from "./stats.ts";
 import { publishSessionSnapshot } from "./snapshot.ts";
+import { drizzle } from "drizzle-orm/pglite";
+import { createBlankTestDatabase } from "../../../../scripts/test/database.mjs";
 
-// Same opt-in isolated engine convention as the runtime integration tests.
-const home = process.env.RUNTIME_TEST_DB_HOME;
-if (!home) throw new Error("Set RUNTIME_TEST_DB_HOME to an isolated @electric-sql/pglite installation");
-const { PGlite } = await import(`${home}/node_modules/@electric-sql/pglite/dist/index.js`);
-const { drizzle } = await import(`${home}/node_modules/drizzle-orm/pglite/index.js`);
-const engine = new PGlite();
+const engine = await createBlankTestDatabase();
+after(() => engine.close());
 const db = drizzle(engine);
 await engine.exec("create schema v2");
-for (const table of [spaceSessions, sessionTurns, sessionTurnSegments, taskRuns]) {
+for (const table of [spaceSessions, sessionTurns, sessionTurnSegments, taskRuns, labels, labelAssignments]) {
   const config = getTableConfig(table);
   const columns = config.columns.map((column) => `"${column.name}" ${column.getSQLType()}${column.name === "id" ? " primary key default gen_random_uuid()" : column.name === "created_at" || column.name === "updated_at" ? " default now()" : ""}`);
   await engine.exec(`create table "${config.schema}"."${config.name}" (${columns.join(",")})`);
 }
-after(() => engine.close());
 const spaceId = crypto.randomUUID();
 async function session(meta = {}) {
   const [row] = await db.insert(spaceSessions).values({ spaceId, meta, title: "Keep title" }).returning();

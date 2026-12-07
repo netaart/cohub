@@ -1,39 +1,32 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { appDomainChallengeValue } from "@cohub/protocol";
 import { APP_DOMAIN_MOVED_GRACE_MS, checkAppDomain, type AppDomainCheckDeps } from "./check.js";
 import type { CustomHostname } from "./cloudflare.js";
+import { createBlankTestDatabase, migrationSql } from "../../../../scripts/test/database.mjs";
 
-const MIGRATION = new URL("../../../../apps/api/drizzle/v2/0075_app_domains.sql", import.meta.url);
 const HOST = "app.example.com";
 const APP_A = "11111111-1111-4111-8111-111111111111";
 const APP_B = "22222222-2222-4222-8222-222222222222";
 const SPACE = "33333333-3333-4333-8333-333333333333";
 const VERSION = "44444444-4444-4444-8444-444444444444";
 
-let seeded: Promise<File | Blob> | undefined;
-
-async function seed() {
-  const engine = new PGlite();
+async function seeded() {
+  const engine = await createBlankTestDatabase();
   await engine.exec("CREATE SCHEMA v2;");
-  await engine.exec(readFileSync(MIGRATION, "utf8").replaceAll("--> statement-breakpoint", ""));
+  await engine.exec(migrationSql("0075_app_domains"));
   await engine.exec(`
     CREATE TABLE v2.apps (id uuid PRIMARY KEY, status text, visibility text, current_version_id uuid);
     CREATE TABLE v2.app_versions (id uuid PRIMARY KEY, content_kind text);
     INSERT INTO v2.app_versions VALUES ('${VERSION}', 'web');
     INSERT INTO v2.apps VALUES ('${APP_A}', 'published', 'public', '${VERSION}'), ('${APP_B}', 'published', 'public', '${VERSION}');
   `);
-  const dump = await engine.dumpDataDir("none");
-  await engine.close();
-  return dump;
+  return engine;
 }
 
 async function setup() {
-  seeded ??= seed();
-  const engine = await PGlite.create({ loadDataDir: await seeded });
+  const engine = await seeded();
   const txt: string[] = [];
   const hostnames = new Map<string, CustomHostname>();
   const calls: string[] = [];

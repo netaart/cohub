@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
+import { createBlankTestDatabase } from "../../../../scripts/test/database.mjs";
 import { createTrialCreditGuard } from "./trial-guard.js";
 
 const SPACE = "11111111-1111-4111-8111-111111111111";
@@ -19,7 +19,7 @@ const GRANTS: Record<string, ReturnType<typeof grant>[]> = {
 };
 
 async function setup() {
-  const engine = new PGlite();
+  const engine = await createBlankTestDatabase();
   await engine.exec(`CREATE SCHEMA v2;
     CREATE TABLE v2.spaces (id uuid PRIMARY KEY, user_uuid varchar(255) NOT NULL);
     CREATE TABLE v2.session_turns (id uuid PRIMARY KEY, user_uuid varchar(255), execution_kind varchar(32) NOT NULL, meta jsonb);`);

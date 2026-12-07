@@ -1,16 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { PGlite } from "@electric-sql/pglite";
-import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
+import { after, test } from "node:test";
 import { PgDialect } from "drizzle-orm/pg-core";
 import { buildChatSearchQuery, toChatCandidates, type ChatSearchInput, type ChatSearchRow } from "../src/search/chats.js";
 import { buildLabelSearchQuery, toLabelCandidates, type LabelSearchRow } from "../src/search/labels.js";
 import type { SearchCandidate } from "../src/search/shared.js";
+import { createTestDatabase } from "../../../scripts/test/database.mjs";
 
-const migrations = join(dirname(fileURLToPath(import.meta.url)), "../drizzle/v2");
 const viewer = "viewer";
 const other = "other";
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -22,11 +17,8 @@ const chat = {
 };
 
 async function database() {
-  const client = new PGlite({ extensions: { pg_trgm } });
-  const journal = JSON.parse(readFileSync(join(migrations, "meta/_journal.json"), "utf8")) as { entries: Array<{ tag: string }> };
-  for (const entry of journal.entries) {
-    await client.exec(readFileSync(join(migrations, `${entry.tag}.sql`), "utf8").replaceAll("--> statement-breakpoint", ""));
-  }
+  const client = await createTestDatabase();
+  after(() => client.close());
   const spaces: Array<[string, string, string]> = [
     [space.mine, viewer, "Mine"], [space.member, other, "Team"], [space.public, other, "Public"], [space.private, other, "Private"],
   ];

@@ -133,8 +133,13 @@ const fromStorage = async (commit: string) => {
 const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 const save = async (description: string) => saveCheckpointForSpace({ spaceId: state.currentSpace, description });
 const manifestOf = async (commit: string) => JSON.parse(await readFile(join(bucket, "checkpoint-manifests", `${commit}.json`), "utf8"));
-// Entries modified within the racy window are rehashed next time; let them age out of it.
-const settle = () => new Promise((resolve) => setTimeout(resolve, 3_200));
+// Age entries out of the racy window without waiting.
+const realNow = Date.now.bind(Date);
+let skewMs = 0;
+mock.method(Date, "now", () => realNow() + skewMs);
+const settle = async () => {
+  skewMs += 3_200;
+};
 
 state.spaces.set(spaceId, { id: spaceId, headCheckpointId: null, slug: null, userUuid: "user" });
 state.spaces.set(forkSpaceId, { id: forkSpaceId, headCheckpointId: null, slug: null, userUuid: "user" });

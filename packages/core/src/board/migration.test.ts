@@ -1,53 +1,35 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { PGlite } from "@electric-sql/pglite";
-import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
 import { parseBoardDocument, upgradeBoardSnapshotV2 } from "@cohub/protocol";
-
-const migrations = join(dirname(fileURLToPath(import.meta.url)), "../../../../apps/api/drizzle/v2");
+import { createTestDatabase, migrationSql, type PGlite } from "../../../../scripts/test/database.mjs";
 
 const BOARD_ID = "11111111-1111-4111-8111-111111111111";
 const SPACE_ID = "22222222-2222-4222-8222-222222222222";
-const migrationSql = () => readFileSync(join(migrations, "0067_board_v3.sql"), "utf8").replaceAll("--> statement-breakpoint", "");
-const journalOf = () => JSON.parse(readFileSync(join(migrations, "meta/_journal.json"), "utf8")) as { entries: Array<{ tag: string }> };
 
-const readItems = async (client: PGlite) => (await client.query<{ id: string; data: unknown }>(`SELECT "id", jsonb_build_object('board', jsonb_build_object(), 'items', jsonb_build_object("id", "data"), 'animations', jsonb_build_object()) AS data FROM "v2"."board_items"`)).rows;
+const readItems = async (client: PGlite, board = BOARD_ID) => (await client.query<{ id: string; data: unknown }>(`SELECT "id", jsonb_build_object('board', jsonb_build_object(), 'items', jsonb_build_object("id", "data"), 'animations', jsonb_build_object()) AS data FROM "v2"."board_items" WHERE "board_id" = $1`, [board])).rows;
 
-let preBoardV3: Promise<File | Blob> | undefined;
+const fixture = () => createTestDatabase({ before: "0067_board_v3" });
 
-async function replayUpToBoardV3() {
-	const client = new PGlite({ extensions: { pg_trgm } });
-	const journal = journalOf();
-	const upTo = journal.entries.findIndex((entry) => entry.tag === "0067_board_v3");
-	for (const entry of journal.entries.slice(0, upTo)) {
-		await client.exec(readFileSync(join(migrations, `${entry.tag}.sql`), "utf8").replaceAll("--> statement-breakpoint", ""));
-	}
-	const dump = await client.dumpDataDir("none");
-	await client.close();
-	return dump;
-}
-
-async function fixture() {
-	preBoardV3 ??= replayUpToBoardV3();
-	return PGlite.create({ loadDataDir: await preBoardV3, extensions: { pg_trgm } });
-}
+const boardId = (index: number) => `${BOARD_ID.slice(0, -2)}${String(index).padStart(2, "0")}`;
 
 async function applyBoard(client: PGlite, nodes: Array<Record<string, unknown>>, clips: Array<Record<string, unknown>> = []) {
-	await client.query(`INSERT INTO "v2"."boards" ("id", "space_id", "title", "version", "metadata") VALUES ($1, $2, 'Legacy', 1, '{}'::jsonb)`, [BOARD_ID, SPACE_ID]);
+	await insertBoard(client, BOARD_ID, nodes, clips);
+	await client.exec(migrationSql("0067_board_v3"));
+}
+
+async function insertBoard(client: PGlite, id: string, nodes: Array<Record<string, unknown>>, clips: Array<Record<string, unknown>> = []) {
+	await client.query(`INSERT INTO "v2"."boards" ("id", "space_id", "title", "version", "metadata") VALUES ($1, $2, 'Legacy', 1, '{}'::jsonb)`, [id, SPACE_ID]);
 	for (const node of nodes) {
-		const entries = Object.entries(node);
+		const entries = Object.entries({ ...node, board_id: id });
 		await client.query(
 			`INSERT INTO "v2"."board_nodes" (${entries.map(([column]) => `"${column}"`).join(", ")}) VALUES (${entries.map((_, index) => `$${index + 1}`).join(", ")})`,
 			entries.map(([, value]) => value),
 		);
 	}
 	if (clips.length) {
-		await client.query(`INSERT INTO "v2"."board_compositions" ("board_id", "id", "name", "duration", "playback", "markers", "metadata") VALUES ($1, 'tour', 'Tour', 2000, '{}'::jsonb, '[]'::jsonb, '{}'::jsonb)`, [BOARD_ID]);
+		await client.query(`INSERT INTO "v2"."board_compositions" ("board_id", "id", "name", "duration", "playback", "markers", "metadata") VALUES ($1, 'tour', 'Tour', 2000, '{}'::jsonb, '[]'::jsonb, '{}'::jsonb)`, [id]);
 		for (const clip of clips) {
-			const row = { board_id: BOARD_ID, composition_id: "tour", kind_version: 1, layer: "content", fill: "none", easing: "linear", seed: "s", ...clip };
+			const row = { board_id: id, composition_id: "tour", kind_version: 1, layer: "content", fill: "none", easing: "linear", seed: "s", ...clip };
 			const entries = Object.entries(row);
 			await client.query(
 				`INSERT INTO "v2"."board_clips" (${entries.map(([column]) => `"${column}"`).join(", ")}) VALUES (${entries.map((_, index) => `$${index + 1}`).join(", ")})`,
@@ -55,7 +37,6 @@ async function applyBoard(client: PGlite, nodes: Array<Record<string, unknown>>,
 			);
 		}
 	}
-	await client.exec(migrationSql());
 }
 
 async function migrate(nodes: Array<Record<string, unknown>>, clips: Array<Record<string, unknown>> = []) {
@@ -81,20 +62,22 @@ test("a v2 media node with no source path survives as a legacy item", async () =
 });
 
 test("paths the v3 schema rejects do not become src", async () => {
-	for (const refPath of ["", null, "/absolute/hero.png", "assets/../secret.png", "assets\\hero.png", "assets//hero.png", "assets/hero.png/"]) {
-		const node = { board_id: BOARD_ID, node_id: "media", type: "image", x: 0, y: 0, width: 300, height: 200, ref_path: refPath, ref_kind: "space-file", view: { title: "hero.png" } };
-		const { client, rows } = await migrate([node]);
-		const parsed = parseBoardDocument(rows[0]?.data);
+	const rejected = ["", null, "/absolute/hero.png", "assets/../secret.png", "assets\\hero.png", "assets//hero.png", "assets/hero.png/"];
+	const client = await fixture();
+	for (const [index, refPath] of rejected.entries()) {
+		await insertBoard(client, boardId(index), [{ node_id: "media", type: "image", x: 0, y: 0, width: 300, height: 200, ref_path: refPath, ref_kind: "space-file", view: { title: "hero.png" } }]);
+	}
+	await applyBoard(client, [{ node_id: "media", type: "image", x: 0, y: 0, width: 300, height: 200, ref_path: "assets/hero.png", ref_kind: "space-file", view: { title: "hero.png", extra: true } }]);
+	for (const [index, refPath] of rejected.entries()) {
+		const parsed = parseBoardDocument((await readItems(client, boardId(index)))[0]?.data);
 		assert.ok(parsed.ok);
 		assert.equal(parsed.document.items.media?.type, "legacy.image", `ref_path ${String(refPath)}`);
-		await client.close();
 	}
-	const { client, rows } = await migrate([{ board_id: BOARD_ID, node_id: "media", type: "image", x: 0, y: 0, width: 300, height: 200, ref_path: "assets/hero.png", ref_kind: "space-file", view: { title: "hero.png", extra: true } }]);
-	const parsed = parseBoardDocument(rows[0]?.data);
+	const parsed = parseBoardDocument((await readItems(client))[0]?.data);
 	assert.ok(parsed.ok);
 	assert.equal(parsed.document.items.media?.type, "image");
 	assert.deepEqual(parsed.document.items.media?.props.src, "assets/hero.png");
-	const indexed = await client.query<{ src: string }>(`SELECT src FROM v2.board_items WHERE id = 'media'`);
+	const indexed = await client.query<{ src: string }>(`SELECT src FROM v2.board_items WHERE board_id = $1 AND id = 'media'`, [BOARD_ID]);
 	assert.equal(indexed.rows[0]?.src, "assets/hero.png");
 	const foreignKeys = await client.query(`SELECT conname FROM pg_constraint WHERE contype = 'f' AND conrelid::regclass::text LIKE 'v2.board%'`);
 	assert.equal(foreignKeys.rows.length, 0);
@@ -126,9 +109,13 @@ test("the migration and the TypeScript upgrade agree on camera tours", async () 
 			compositions: [{ id: "tour", name: "T", timeline: { duration: 8000, tracks: [], markers: [], clips: clips.map((clip) => ({ id: clip.id, kind: "camera.focus", start: clip.start, duration: clip.duration, easing: clip.easing, params: { focus: { type: "item", itemId: clip.item } } })) }, playback: {} }],
 		}),
 	);
+	const client = await fixture();
 	for (const [index, clips] of generated.entries()) {
-		const { client } = await migrate(nodes, clips.map((clip) => ({ id: clip.id, kind: "camera.focus", start: clip.start, duration: clip.duration, easing: clip.easing, target: { type: "item", itemId: clip.item }, params: { focus: { type: "item", itemId: clip.item } } })));
-		const rows = await client.query<{ data: { keyframes: Array<{ at: number; value: unknown; ease?: string }> } }>(`SELECT "data" FROM "v2"."board_tracks" WHERE "id" = 'camera-focus'`);
+		await insertBoard(client, boardId(index), nodes, clips.map((clip) => ({ id: clip.id, kind: "camera.focus", start: clip.start, duration: clip.duration, easing: clip.easing, target: { type: "item", itemId: clip.item }, params: { focus: { type: "item", itemId: clip.item } } })));
+	}
+	await client.exec(migrationSql("0067_board_v3"));
+	for (const [index, clips] of generated.entries()) {
+		const rows = await client.query<{ data: { keyframes: Array<{ at: number; value: unknown; ease?: string }> } }>(`SELECT "data" FROM "v2"."board_tracks" WHERE "board_id" = $1 AND "id" = 'camera-focus'`, [boardId(index)]);
 		const parsed = parseBoardDocument(patches[index] as never);
 		assert.ok(parsed.ok);
 		const migrated = rows.rows[0]?.data.keyframes ?? [];
@@ -138,8 +125,8 @@ test("the migration and the TypeScript upgrade agree on camera tours", async () 
 			expected.map((keyframe) => [keyframe.at, keyframe.value, (keyframe as { ease?: string }).ease ?? null]),
 			`clips ${JSON.stringify(clips)}`,
 		);
-		await client.close();
 	}
+	await client.close();
 });
 
 test("a tour starting at zero keeps its hold, and clips sharing a start agree", async () => {

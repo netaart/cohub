@@ -1,17 +1,11 @@
-// RUNTIME_TEST_DB_HOME=/tmp/... node --import tsx --test apps/api/tests/local-runtime-status.integration.mjs
-// Install @electric-sql/pglite and drizzle-orm@0.45.2 under that temporary directory.
-// Isolated in-memory PostgreSQL only; never imports the application's DB client.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { drizzle } from "drizzle-orm/pglite";
 import { reportLocalRuntimeStatus } from "../src/lib/sandbox/local-runtime-status.ts";
-
-const home = process.env.RUNTIME_TEST_DB_HOME;
-if (!home) throw new Error("RUNTIME_TEST_DB_HOME must point to an isolated PGlite installation");
-const { PGlite } = await import(`${home}/node_modules/@electric-sql/pglite/dist/index.js`);
-const { drizzle } = await import(`${home}/node_modules/drizzle-orm/pglite/index.js`);
+import { createTestDatabase } from "../../../scripts/test/database.mjs";
 
 test("status writes follow the active lease without generations or clock ordering", async () => {
-  const engine = new PGlite();
+  const engine = await createTestDatabase();
   const database = drizzle(engine);
   const spaceId = crypto.randomUUID(), runtimeId = crypto.randomUUID();
   const old = crypto.randomUUID(), current = crypto.randomUUID();
@@ -20,12 +14,6 @@ test("status writes follow the active lease without generations or clock orderin
   const report = (connectionId, status, read = readLease) => reportLocalRuntimeStatus(database, {
     spaceId, runtimeId, connectionId, status, wsEndpoint: `ws://gateway/${connectionId}`,
   }, read);
-  await engine.exec(`CREATE SCHEMA v2; CREATE TABLE v2.space_sandboxes (
-    id uuid, space_id uuid PRIMARY KEY, provider text, status text, runtime_status text,
-    pod_name text, desired_image text, reported_image_version text, reported_at timestamptz,
-    last_heartbeat_at timestamptz, last_activity_at timestamptz, stopped_at timestamptz,
-    stop_reason text, meta jsonb, created_at timestamptz, updated_at timestamptz
-  )`);
   await engine.query("INSERT INTO v2.space_sandboxes (space_id, provider, status, meta) VALUES ($1, 'local', 'stopped', '{\"keep\":\"original\"}')", [spaceId]);
   const snapshot = async () => (await engine.query("SELECT status, meta FROM v2.space_sandboxes")).rows[0];
   try {

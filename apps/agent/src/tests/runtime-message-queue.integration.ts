@@ -4,13 +4,13 @@ import { mkdir, rm, symlink, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { after, mock, test } from "node:test";
 import { promisify } from "node:util";
-import { PGlite } from "@electric-sql/pglite";
 import { and, eq, is } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import * as schema from "@cohub/db";
+import { createBlankTestDatabase } from "../../../../scripts/test/database.mjs";
 
-const engine = new PGlite();
+const engine = await createBlankTestDatabase();
 const database = drizzle(engine, { schema });
 await engine.exec("create schema v2");
 for (const table of Object.values(schema).filter((table) => is(table, PgTable))) {

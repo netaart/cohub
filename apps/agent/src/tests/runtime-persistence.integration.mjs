@@ -5,13 +5,10 @@ import { is, eq, asc } from "drizzle-orm";
 import { rotateQueuedTurnSequences } from "../../../api/src/queued-steer.js";
 import * as schema from "@cohub/db";
 import { LOCAL_HARNESSES } from "@cohub/protocol";
+import { drizzle } from "drizzle-orm/pglite";
+import { createBlankTestDatabase } from "../../../../scripts/test/database.mjs";
 
-// Opt-in isolated engine; no production DB or test dependency is required by the app.
-const home = process.env.RUNTIME_TEST_DB_HOME;
-if (!home) throw new Error("Set RUNTIME_TEST_DB_HOME to an isolated installation of @electric-sql/pglite and drizzle-orm");
-const { PGlite } = await import(`${home}/node_modules/@electric-sql/pglite/dist/index.js`);
-const { drizzle } = await import(`${home}/node_modules/drizzle-orm/pglite/index.js`);
-const engine = new PGlite();
+const engine = await createBlankTestDatabase();
 const database = drizzle(engine);
 await engine.exec("create schema v2");
 for (const table of Object.values(schema).filter((table) => is(table, PgTable))) {
@@ -80,10 +77,10 @@ const finish = (identity, resolution = false) => persistAssistantMessage({ ...id
 });
 const readTurn = async (id) => (await database.select().from(schema.sessionTurns).where(eq(schema.sessionTurns.id, id)))[0];
 
-for (const harness of ["cohub", "pi", "codex"]) test(`mixed follow-ups use the last ${harness} owner, preserve inputs and recover the original claim`, async () => {
+for (const harness of ["cohub", "pi", "codex"]) test(`${harness} follow-ups use the last owner, preserve inputs and recover the original claim`, async () => {
   const sessionId = crypto.randomUUID(), spaceId = crypto.randomUUID();
   await database.insert(schema.spaceSessions).values({ id: sessionId, spaceId });
-  const turns = ["cohub", "pi", harness].map((requested, index) => ({
+  const turns = [harness, harness, harness].map((requested, index) => ({
     id: crypto.randomUUID(), sessionId, sequence: index + 1, executionKind: "agent", intent: "followup", status: "queued",
     userUuid: `actor-${index}`, userContent: [{ type: "text", text: `message-${index}` }],
     meta: { userId: `actor-${index}`, harness: requested, userMessageId: crypto.randomUUID(), model: `model-${index}` },

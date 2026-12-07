@@ -45,6 +45,5 @@ external infrastructure costs and provider-internal retries are not inferred.
 
 ## Validation
 
-Use workspace tests and typecheck. Existing SQL/runtime integration tests accept
-`RUNTIME_TEST_DB_HOME` pointing to a disposable installation of `@electric-sql/pglite`
-and `drizzle-orm`; they do not connect to the business database.
+Use workspace tests and typecheck. SQL/runtime integration tests run against an
+in-memory PGlite and do not connect to the business database.

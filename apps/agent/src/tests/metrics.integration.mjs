@@ -3,12 +3,11 @@ import { after, mock, test } from "node:test";
 import { eq } from "drizzle-orm";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { sessionTurns } from "@cohub/db";
+import { drizzle } from "drizzle-orm/pglite";
+import { createBlankTestDatabase } from "../../../../scripts/test/database.mjs";
 
-const home = process.env.RUNTIME_TEST_DB_HOME;
-if (!home) throw new Error("Set RUNTIME_TEST_DB_HOME to an isolated installation of @electric-sql/pglite and drizzle-orm");
-const { PGlite } = await import(`${home}/node_modules/@electric-sql/pglite/dist/index.js`);
-const { drizzle } = await import(`${home}/node_modules/drizzle-orm/pglite/index.js`);
-const engine = new PGlite();
+const engine = await createBlankTestDatabase();
+after(() => engine.close());
 const db = drizzle(engine);
 await engine.exec("create schema v2");
 const config = getTableConfig(sessionTurns);
@@ -18,7 +17,6 @@ mock.module("../db.js", { exports: { db } });
 mock.module("../logger.js", { exports: { logger: { warn: (...args) => warnings.push(args) } } });
 mock.module("../session-snapshot.js", { exports: { scheduleSessionSnapshot: async () => {} } });
 const { persistRequestMetric, recordRetryWait } = await import("../metrics.ts");
-after(() => engine.close());
 
 test("attempt receipts survive failure and repeated completion does not duplicate usage", async () => {
   const id = crypto.randomUUID();

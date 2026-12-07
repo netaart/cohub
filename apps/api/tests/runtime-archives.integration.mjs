@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
-import { test, mock, after } from "node:test";
+import { after, test, mock } from "node:test";
 import { Hono } from "hono";
 import { eq } from "drizzle-orm";
 import { getTableConfig } from "drizzle-orm/pg-core";
 import { sessionTurns, spaceSessions } from "@cohub/db";
+import { drizzle } from "drizzle-orm/pglite";
+import { createBlankTestDatabase } from "../../../scripts/test/database.mjs";
 
-const home = process.env.RUNTIME_TEST_DB_HOME;
-if (!home) throw new Error("RUNTIME_TEST_DB_HOME must point to an isolated PGlite installation");
-const { PGlite } = await import(`${home}/node_modules/@electric-sql/pglite/dist/index.js`);
-const { drizzle } = await import(`${home}/node_modules/drizzle-orm/pglite/index.js`);
-const engine = new PGlite();
+const engine = await createBlankTestDatabase();
+after(() => engine.close());
 const database = drizzle(engine);
 await engine.exec("create schema v2");
 for (const table of [sessionTurns, spaceSessions]) {
@@ -33,7 +32,6 @@ mock.module("../src/session-turns.js", { exports: { getSessionTurnById: async ()
 const { default: route } = await import("../src/routes/spaces/runtime-archives.route.js");
 const { handleApiError } = await import("../src/api-error.js");
 const app = new Hono().route("/:id/runtime/archives", route).onError(handleApiError);
-after(() => engine.close());
 async function setup(parentTurnId = null) {
   const spaceId = crypto.randomUUID(), sessionId = crypto.randomUUID(), turnId = crypto.randomUUID();
   await database.insert(spaceSessions).values({ id: sessionId, spaceId });

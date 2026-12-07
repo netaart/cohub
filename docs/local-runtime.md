@@ -836,16 +836,14 @@ Never infer that a disconnected execution has stopped.
 ```bash
 pnpm --filter @cohub/protocol test
 pnpm --filter @cohub/agent test
-pnpm --filter @cohub/agent test:runtime
+pnpm --filter @cohub/api test
 pnpm --filter @neta-art/cohub-cli test
 pnpm --filter @neta-art/cohub-cli test:runtime
-RUNTIME_TEST_DB_HOME=/path/to/isolated-db pnpm --filter @cohub/api test:runtime:archives
-RUNTIME_TEST_DB_HOME=/path/to/isolated-db pnpm --filter @cohub/api test:runtime:native-sync
 ```
 
 `test:runtime` uses loopback WebSockets and fixture RPC processes, never real
-accounts or model requests. The optional `test:runtime:db` uses an isolated PostgreSQL
-engine and requires `RUNTIME_TEST_DB_HOME`; it never connects to production. Apply `0065_runtime_harness_index` before deploying
+accounts or model requests. Database tests run against an in-memory PGlite and
+never connect to production. Apply `0065_runtime_harness_index` before deploying
 services that read `harness_index`. Native object prefixes must remain private, including through any CDN origin authorization;
 verify signed PUT/GET, create-only writes and single-PUT MD5/ETag behavior against the configured storage before release.
 No production-bucket writes are performed by the automated tests.

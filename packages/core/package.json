@@ -163,7 +163,7 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
-    "test": "node ../../scripts/test/run.mjs --test-isolation=none 'src/**/*.test.ts'",
+    "test": "node ../../scripts/test/run.mjs --test-isolation=none 'src/**/*.test.ts' src/sessions/stats.integration.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

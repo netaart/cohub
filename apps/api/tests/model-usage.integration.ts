@@ -1,10 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { dirname, join } from "node:path";
-import { test } from "node:test";
-import { fileURLToPath } from "node:url";
-import { PGlite } from "@electric-sql/pglite";
-import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
+import { after, test } from "node:test";
 import { recordModelUsage, type ModelUsageRecord } from "@cohub/core/model-usage";
 import { hookAttributionId } from "@cohub/protocol/model-usage";
 import { llmMessageUsageRecords } from "@cohub/core/sessions";
@@ -14,13 +9,12 @@ import { drizzle } from "drizzle-orm/pglite";
 import { backfillHour } from "../scripts/backfill-model-usage.js";
 import { publicUsageLabel } from "../src/usage-aggregation.js";
 import { loadAppModelUsage, loadAttributionRankings } from "../src/usage-attributions.js";
+import { createTestDatabase } from "../../../scripts/test/database.mjs";
 
-const migrations = join(dirname(fileURLToPath(import.meta.url)), "../drizzle/v2");
-const client = new PGlite({ extensions: { pg_trgm } });
+const client = await createTestDatabase();
+after(() => client.close());
 const db = drizzle(client, { schema });
 const usage = schema.modelUsageStatsHourly;
-const journal = JSON.parse(readFileSync(join(migrations, "meta/_journal.json"), "utf8")) as { entries: Array<{ tag: string }> };
-for (const { tag } of journal.entries) await client.exec(readFileSync(join(migrations, `${tag}.sql`), "utf8").replaceAll("--> statement-breakpoint", ""));
 
 const space = "00000000-0000-4000-8000-000000000001";
 const app = "00000000-0000-4000-8000-0000000000aa";
