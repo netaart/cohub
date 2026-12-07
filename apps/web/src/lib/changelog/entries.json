@@ -1,5 +1,24 @@
 [
 	{
+		"version": "2.122",
+		"date": "2026-12-07",
+		"tags": ["v2.122.0"],
+		"highlights": [
+			"**Model usage attribution**: every model call — Agent turns, compaction, image-to-text, chat titles, completions, decisions, generations and speech — is now counted once in `v2.model_usage_stats_hourly` and attributed to the App, App action, schedule, hook or channel it ran on behalf of; App stats break usage down by kind, version, operation and category, activity views rank usage by source with what was charged, and the legacy token/generation tables become read-only behind a resumable hourly backfill.",
+			"**Unified slash command ranking**: the composer `/` menu now ranks every candidate through one pure function, so browse and typed results share the same order, distinct harness commands such as Codex `$review` are no longer hidden by a same-named prompt, and the menu renders only the active layout with 60 rows at a time.",
+			"**Board playhead context**: Board viewport contexts now name each selected item as `title (id, type)` (capped at 50) and carry the paused, scrubbed or settled animation id and time as a `playhead`, with SDK `playbackSettlesAt` refreshing the context when playback stops on its own.",
+			"**Pending approval visibility**: session records now carry `pendingApproval` while a local Harness waits on a person, ranked above running in session lists and pushed through `session.updated`, with Board cards and `cohub spaces sessions ls` showing the stalled state.",
+			"**Composer link mentions**: pasting a Cohub Session, Space or App link into the composer converts it to a mention in a single pass over the original text, so inserted labels are never rewritten, and Session links resolve their Space and access in one request."
+		],
+		"fixes": [
+			"Board animations under overshooting eases no longer flash black on color tracks; nested media cues now follow every forward pass including replays and overshoots, and cue scans scale to 1,600 clips in under 10 ms instead of 9 s.",
+			"Oversized root AGENTS.md/CLAUDE.md files are capped at 32 KiB in the system prompt, so one large context file no longer breaks every chat in a Space.",
+			"Space usage is charged to the payer that admitted it — with a $0.50 wallet admission floor and payers pinned per message — ending unbounded member debt.",
+			"Free signup credit pays only in Spaces its owner owns, through their App, or after the account has paid, closing credit use in other users' Spaces.",
+			"Streaming write/edit calls no longer leave partial paths as separate file entries; drafts are replaceable and resolve to their final path."
+		]
+	},
+	{
 		"version": "2.120",
 		"date": "2026-12-04",
 		"tags": ["v2.120.0"],
