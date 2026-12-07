@@ -200,24 +200,14 @@ export function extractLiveFileChanges(input: {
 		if (block.type === "tool_result") finished.add(block.tool_use_id);
 	}
 	const next = new Map<string, LiveFileChange>();
-	const draftAt = new Map<string, { at: number; turnId: string | null }>();
+	// Partial paths are dropped; calls still in the stream are re-added below.
+	const drafts = new Map<string, LiveFileChange>();
 	for (const [path, change] of input.previous) {
 		if (!change.draft) {
 			next.set(path, change);
 			continue;
 		}
-		if (!input.streaming) {
-			// The stream ended before the call settled; keep its last known path
-			// and let the index refresh decide whether it stays.
-			const { draft: _draft, ...settled } = change;
-			next.set(path, settled);
-			continue;
-		}
-		draftAt.set(change.draft.toolUseId, {
-			at: change.at,
-			turnId: change.turnId,
-		});
-		// The partial path is dropped; a draft that still streams is re-added.
+		drafts.set(change.draft.toolUseId, change);
 		if (change.draft.shadowed) next.set(path, change.draft.shadowed);
 	}
 	const visit = (block: ContentBlock, live: boolean) => {
@@ -230,7 +220,8 @@ export function extractLiveFileChanges(input: {
 		if (!path) return;
 		const previous = next.get(path);
 		const turnId = input.turnId ?? previous?.turnId ?? null;
-		const drafted = draftAt.get(block.id);
+		const drafted = drafts.get(block.id);
+		drafts.delete(block.id);
 		const earlier =
 			drafted && drafted.turnId === turnId
 				? drafted.at
@@ -254,11 +245,34 @@ export function extractLiveFileChanges(input: {
 	for (const block of input.archivedBlocks) visit(block, false);
 	for (const block of input.liveBlocks) visit(block, true);
 	if (!input.streaming) {
+		// A call cut off mid-draft keeps its last known path until the index
+		// refresh decides whether it stays.
+		for (const { draft: _draft, ...change } of drafts.values()) {
+			next.set(change.path, change);
+		}
 		for (const [path, change] of next) {
 			if (change.active) next.set(path, { ...change, active: false });
 		}
 	}
 	return next;
+}
+
+function sameLiveFileChange(
+	a: LiveFileChange | null | undefined,
+	b: LiveFileChange | null | undefined,
+): boolean {
+	if (a === b) return true;
+	return (
+		!!a &&
+		!!b &&
+		a.path === b.path &&
+		a.kind === b.kind &&
+		a.active === b.active &&
+		a.at === b.at &&
+		a.turnId === b.turnId &&
+		a.draft?.toolUseId === b.draft?.toolUseId &&
+		sameLiveFileChange(a.draft?.shadowed, b.draft?.shadowed)
+	);
 }
 
 export function sameLiveFileChanges(
@@ -267,17 +281,7 @@ export function sameLiveFileChanges(
 ) {
 	if (a.size !== b.size) return false;
 	for (const [path, change] of a) {
-		const other = b.get(path);
-		if (
-			!other ||
-			other.kind !== change.kind ||
-			other.active !== change.active ||
-			other.at !== change.at ||
-			other.turnId !== change.turnId ||
-			other.draft?.toolUseId !== change.draft?.toolUseId ||
-			other.draft?.shadowed !== change.draft?.shadowed
-		)
-			return false;
+		if (!sameLiveFileChange(change, b.get(path))) return false;
 	}
 	return true;
 }
