@@ -37,8 +37,11 @@ const MANAGED_SETTINGS: Partial<Record<NodeJS.Platform, string>> = {
 const CLOUD_PROVIDER_FLAGS = ["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_ANTHROPIC_AWS", "CLAUDE_CODE_USE_ANTHROPIC_GOOGLE_CLOUD"];
 const enabled = (value: unknown) => typeof value === "string" && !["", "0", "false", "no", "off"].includes(value.trim().toLowerCase());
 
-export function claudeEnvHost(env: Record<string, unknown>): string | null {
-  return CLOUD_PROVIDER_FLAGS.some((flag) => enabled(env[flag])) ? null : configuredHost(env.ANTHROPIC_BASE_URL);
+export function claudeEndpoint(env: Record<string, unknown>, discovered = false): { provider: string; host: string | null } {
+  const baseUrl = CLOUD_PROVIDER_FLAGS.some((flag) => enabled(env[flag])) ? "" : text(env.ANTHROPIC_BASE_URL).trim();
+  const host = configuredHost(baseUrl);
+  if (host === "api.anthropic.com") return { provider: profile.provider, host };
+  return { provider: host?.slice(0, 100) ?? (baseUrl || discovered ? "gateway" : profile.provider), host };
 }
 
 async function claudeSettingsEnv(cwd: string): Promise<{ env: Record<string, unknown>; since: number }> {
@@ -50,9 +53,14 @@ async function claudeSettingsEnv(cwd: string): Promise<{ env: Record<string, unk
   return { env: Object.assign({}, ...values.map((value) => record(record(value).env))), since };
 }
 
+async function claudeRunEnv(cwd: string): Promise<{ env: Record<string, unknown>; since: number }> {
+  const settings = await claudeSettingsEnv(cwd);
+  return { env: process.env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST ? process.env : { ...process.env, ...settings.env }, since: settings.since };
+}
+
 export async function claudeEndpoints(cwd: string): Promise<ConfiguredEndpoints> {
   const { env, since } = await claudeSettingsEnv(cwd);
-  const host = claudeEnvHost(env);
+  const { host } = claudeEndpoint(env);
   return { since, host: () => host };
 }
 
@@ -90,11 +98,11 @@ const profile: StreamJsonProfile = {
   label: "Claude Code",
   binary: "claude",
   provider: "anthropic",
-  endpoint: (named) => claudeEndpoint(named),
-  async endpoints(cwd) {
-    const settings = await claudeSettingsEnv(cwd);
-    const host = claudeEnvHost(process.env.CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST ? process.env : { ...process.env, ...settings.env });
-    return { since: settings.since, host: () => host };
+  /** A Turn naming the generic gateway is believed: a detached Runtime's catalog was discovered by its launcher. */
+  async endpoint(cwd, named) {
+    const { env, since } = await claudeRunEnv(cwd);
+    const { provider, host } = claudeEndpoint(env, gatewayDiscovered || named === "gateway");
+    return { provider, endpoints: { since, host: () => host } };
   },
   dataRoot,
   projectDirectory: claudeProjectDirectory,
@@ -132,9 +140,6 @@ function anthropicBlock(block: ContentBlock): Record<string, unknown> | null {
 let gatewayDiscovered = false;
 const fromGateway = (model: unknown) => text(record(model).description).startsWith("From gateway");
 
-/** A Turn naming the generic gateway is believed: a detached Runtime's catalog was discovered by its launcher. */
-const claudeEndpoint = (named?: string | null) => claudeProvider(process.env.ANTHROPIC_BASE_URL, gatewayDiscovered || named === "gateway");
-
 /** Only the endpoint that signed thinking accepts it; an unnamed gateway replays nothing. */
 const replayableOn = (endpoint: string) => (message: CanonicalProjectionMessage) => endpoint !== "gateway" && message.provider === endpoint;
 
@@ -169,19 +174,11 @@ async function claudeInitialize(executable: string, cwd: string, extra: string[]
   }
 }
 
-/**
- * A gateway at `ANTHROPIC_BASE_URL` serves every model, built-in aliases included, so all carry its host.
- * Discovered gateway models without a visible base URL (e.g. set in Claude settings) get a generic name.
- */
-function claudeProvider(baseUrl: string | undefined, discovered = false): string {
-  let host = "";
-  try { if (baseUrl) host = new URL(baseUrl).hostname.slice(0, 100); } catch { /* Unparsable; use the generic name. */ }
-  if (host === "api.anthropic.com") return profile.provider;
-  return host || (baseUrl || discovered ? "gateway" : profile.provider);
-}
+/** Sessions pin a model by this name, so it keeps reading only the Runtime's own base URL. */
+const catalogProvider = (discovered = false) => claudeEndpoint({ ANTHROPIC_BASE_URL: process.env.ANTHROPIC_BASE_URL }, discovered).provider;
 
-function claudeModelCatalog(entries: unknown[], baseUrl?: string): HarnessModel[] {
-  const provider = claudeProvider(baseUrl, entries.some(fromGateway));
+function claudeModelCatalog(entries: unknown[]): HarnessModel[] {
+  const provider = catalogProvider(entries.some(fromGateway));
   const seen = new Set<string>();
   return entries.flatMap((value) => {
     const model = record(value);
@@ -225,7 +222,7 @@ export const claudeHarness: LocalHarnessAdapter = {
       const entries = array(initialized.models);
       gatewayDiscovered = entries.some(fromGateway);
       commands = claudeCommands(array(initialized.commands));
-      const models = claudeModelCatalog(entries, process.env.ANTHROPIC_BASE_URL);
+      const models = claudeModelCatalog(entries);
       if (models.some((model) => model.isDefault)) return { models, commands };
       if (options?.strict) throw new Error("Claude Code initialize lists no default model");
     } catch (error) {
@@ -233,7 +230,7 @@ export const claudeHarness: LocalHarnessAdapter = {
       if (options?.strict) throw error;
     }
     // Aliases follow the signed-in account; Haiku takes no effort level.
-    const provider = claudeProvider(process.env.ANTHROPIC_BASE_URL);
+    const provider = catalogProvider();
     return { models: [
       streamJsonModel(profile, DEFAULT_MODEL, "Default", { reasoning: true, isDefault: true, provider }),
       streamJsonModel(profile, "opus", "Claude Opus", { reasoning: true, provider }),
@@ -261,7 +258,7 @@ export const claudeHarness: LocalHarnessAdapter = {
           },
         cohub: projectionMeta(input, segment.message),
       }];
-    }, replayableOn(claudeEndpoint(input.provider)))),
+    }, replayableOn(input.provider ?? profile.provider))),
     rebind: rebindSessionId,
     archive: {
       // The copy takes a fresh id: the archived one may already exist here, and is never replaced.

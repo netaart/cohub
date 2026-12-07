@@ -10,6 +10,7 @@ import { extendTurn, readChainedLines } from "./chained-transcript.js";
 import { array, missing, text } from "./process.js";
 import type { SessionHeader } from "./types.js";
 
+export const CURSOR_PROVIDER = "cursor";
 const TRANSCRIPTS = "agent-transcripts";
 const SUBAGENTS = "subagents";
 const USER_QUERY = /<user_query>\s*([\s\S]*?)\s*<\/user_query>/;
@@ -173,7 +174,7 @@ export async function readCursorTranscript(path: string, nativeSessionId: string
         if (block.type !== "tool_use") return [];
         return [{ type: "tool_use", id: `cursor_${line.sha256.slice(0, 24)}_${position}`, name: text(block.name) || "tool", input: record(block.input) }];
       });
-      if (content.length) current.messages.push({ content, provider: null, model: null, stopReason: content.some((block) => block.type === "tool_use") ? "tool_use" : "stop", errorMessage: null });
+      if (content.length) current.messages.push({ content, provider: CURSOR_PROVIDER, model: null, stopReason: content.some((block) => block.type === "tool_use") ? "tool_use" : "stop", errorMessage: null });
       extendTurn(current, line, true);
       continue;
     }

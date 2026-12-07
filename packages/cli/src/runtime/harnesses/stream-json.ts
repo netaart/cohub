@@ -9,7 +9,7 @@ import { describeError } from "../../network-error.js";
 import type { Executor } from "../native/execution.js";
 import type { TranscriptState } from "../native/ingest.js";
 import { array, closeHost, epochSecondsIso, harnessCommand, identifiable, inlineImage, missing, probe, runningTool, sessionEnvironment, text, toolTiming, turnEnvironment } from "./process.js";
-import { bestEffort, endpointHost, type ConfiguredEndpoints } from "./endpoints.js";
+import { bestEffort, endpointHost, type EndpointIdentity } from "./endpoints.js";
 import { signsNarration } from "./narration.js";
 import { claudeLimits } from "../provider-limits.js";
 import type { HarnessModel, HarnessRun, HarnessTurn } from "./types.js";
@@ -21,6 +21,7 @@ const ABORT_ESCALATION_MS = 5_000;
 const FLUSH_TIMEOUT_MS = 10_000;
 const LIFECYCLE_GRACE_MS = 5_000;
 const REPLY_RECORD_WAIT_MS = 15_000;
+const attributions = new WeakMap<HostActivity, () => void>();
 
 export async function recordedTurn(ingest: Executor["ingest"], harness: RuntimeTurnInput["harness"], nativeSessionId: string, signal: AbortSignal, waitMs = REPLY_RECORD_WAIT_MS): Promise<string | null> {
   const deadline = Date.now() + waitMs;
@@ -47,8 +48,7 @@ export type StreamJsonProfile = {
   label: string;
   binary: string;
   provider: string;
-  endpoint?(named?: string | null): string;
-  endpoints?(cwd: string): Promise<ConfiguredEndpoints>;
+  endpoint?(cwd: string, named?: string | null): Promise<EndpointIdentity>;
   /** Root holding `projects/<project>/<session>.jsonl`. */
   dataRoot(): string;
   projectDirectory(cwd: string): string;
@@ -149,7 +149,7 @@ async function holdsPrompt(path: string, turnId: string, signal: AbortSignal): P
   return false;
 }
 
-export type StreamJsonIdentity = { provider: string; endpoints?: ConfiguredEndpoints | null; model: string | null; limits?: (limits: UsageLimits | null) => void };
+export type StreamJsonIdentity = EndpointIdentity & { model: string | null; limits?: (limits: UsageLimits | null) => void };
 
 /** `partial` holds streamed blocks by index until the complete block arrives, so an interrupted reply keeps them. */
 type Message = { ordinal: number; content: ContentBlock[]; partial: Map<number, Extract<ContentBlock, { type: "text" | "thinking" }>>; model: string | null; usage?: JsonRecord };
@@ -286,9 +286,12 @@ export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => voi
  */
 export async function runStreamJson(profile: StreamJsonProfile, executor: Executor, turn: HarnessTurn): Promise<HarnessRun> {
   const { input, signal } = turn;
+  const { endpoint } = profile;
+  const resolved = endpoint ? await bestEffort(() => endpoint(executor.cwd, input.provider)) : null;
+  const provider = resolved?.provider || input.provider || profile.provider;
   const prepare = (resumable: (transcript: TranscriptState) => boolean) => executor.sessions.prepare({
     sessionId: input.sessionId, turnId: input.turnId, harness: profile.harness, cwd: executor.cwd,
-    provider: input.provider, context: input.context, signal, resumable,
+    provider, context: input.context, signal, resumable,
   });
   // Without a control plane, a terminal conversation is read-only: Cohub continues only files it wrote.
   let prepared = await prepare((transcript) => transcript.path !== turn.diverged && transcript.origin === "cohub");
@@ -310,16 +313,18 @@ export async function runStreamJson(profile: StreamJsonProfile, executor: Execut
     ...(prepared.resume === "new" ? ["--session-id", session.nativeSessionId] : ["--resume", session.nativeSessionId]),
     ...permissions, ...tuned,
   ];
-  const { endpoints: lookup } = profile;
-  const [content, endpoints] = await Promise.all([prompt(profile, input), lookup ? bestEffort(() => lookup(executor.cwd)) : null]);
+  const content = await prompt(profile, input);
   signal.throwIfAborted();
   const kept = profile.warm ? await executor.warm.take(input.sessionId, prepared.resume === "native" ? session.nativeSessionId : "", launch, tuning) : null;
   const host = kept ?? new JsonRpcProcess(...harnessCommand(executable, args, executor.cwd), executor.cwd, "stream", profile.warm ? environment : turnEnvironment(input));
   turn.spawned(host);
   const activity = HostActivity.of(host);
   activity.tuning ??= tuning;
-  const identity: StreamJsonIdentity = { provider: profile.endpoint?.(input.provider) || input.provider || profile.provider, endpoints, model,
+  const identity: StreamJsonIdentity = { provider, endpoints: resolved?.endpoints, model,
     limits: (limits) => executor.limits.report(profile.harness, limits) };
+  const watched = attributions.has(activity);
+  attributions.set(activity, executor.ingest.attribute(profile.harness, session.nativeSessionId, identity));
+  if (!watched) { const unwatch = activity.watch(() => { if (activity.closed) { unwatch(); attributions.get(activity)?.(); } }); }
   const translator = streamJsonTranslator(turn.emit, identity, () => activity.spent);
   if (profile.warm) executor.warm.bind({ harness: profile.harness, nativeSessionId: session.nativeSessionId, activity, identity,
     answer: approvals?.answer && input.accessMode !== "read_only" ? async (request, replySignal) => {

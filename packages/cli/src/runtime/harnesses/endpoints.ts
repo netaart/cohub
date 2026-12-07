@@ -10,6 +10,8 @@ export type ConfiguredEndpoints = {
   host(message: { provider?: string | null; model?: string | null }): string | null;
 };
 
+export type EndpointIdentity = { provider: string; endpoints?: ConfiguredEndpoints | null };
+
 /** An absent file counts by its directory's mtime, which moves when it is created or deleted. */
 export async function readConfigs(paths: string[], parse: (raw: string) => unknown): Promise<{ values: unknown[]; since: number }> {
   const entries = await Promise.all(paths.map(async (path) => {

@@ -12,14 +12,13 @@ import type { TranscriptState } from "../native/ingest.js";
 import { projectChainedSession, projectionToolId } from "./chained-projection.js";
 import { fitHandoff } from "./handoff-budget.js";
 import {
-  acceptsCursorDirectory, acceptsCursorTranscript, cursorChatsRoot, cursorConfigDirectory, cursorProjectsRoot, cursorSessionHeader, cursorTranscriptPath, readCursorTranscript,
+  acceptsCursorDirectory, acceptsCursorTranscript, CURSOR_PROVIDER as PROVIDER, cursorChatsRoot, cursorConfigDirectory, cursorProjectsRoot, cursorSessionHeader, cursorTranscriptPath, readCursorTranscript,
 } from "./cursor-transcript.js";
 import { array, harnessCommand, harnessExecutableCandidates, localStateDirectory, missing, probe, runningTool, text, toolTiming, turnEnvironment, writeImage } from "./process.js";
 import type { HarnessModel, HarnessRun, HarnessTurn, LocalHarnessAdapter } from "./types.js";
 import { catalogCommand, listedCommands } from "./commands.js";
 
 const BINARY = "cursor-agent";
-const PROVIDER = "cursor";
 /** Runs without `--model`, so the model chosen in Cursor applies. */
 const DEFAULT_MODEL = "default";
 /**

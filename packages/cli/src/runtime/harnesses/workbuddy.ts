@@ -60,7 +60,7 @@ const profile: StreamJsonProfile = {
   projectDirectory,
   effortLevels: ["minimal", "low", "medium", "high", "xhigh", "max"],
   promptUuid: false,
-  endpoints: workbuddyEndpoints,
+  endpoint: async (cwd, named) => ({ provider: named || profile.provider, endpoints: await workbuddyEndpoints(cwd) }),
 };
 
 /** The CLI lists selectable models (built-in and `models.json`) in its `--model` help. */

@@ -5,7 +5,7 @@ import { acceptsDirectory, acceptsTranscript, readSessionHeader, readTranscript,
 import { SizeLimitError } from "./transcript.js";
 import { nativeTurnId } from "./identity.js";
 import type { RuntimeArchiveStore } from "../archive-store.js";
-import { bestEffort, endpointHost, type ConfiguredEndpoints } from "../harnesses/endpoints.js";
+import { bestEffort, endpointHost, type EndpointIdentity } from "../harnesses/endpoints.js";
 import { harnessAdapter, transcriptFormat } from "../harnesses/index.js";
 import { containsNativePath } from "./paths.js";
 
@@ -178,6 +178,8 @@ function* chunks<T>(items: T[], count: number, size: (item: T) => number = () =>
 }
 
 type Candidate = { turn: NativeTranscriptTurn; turnId: string; parentTurnId: string | null; settled: boolean };
+type EndpointSpan = { identity: EndpointIdentity; from: number; until: number | null };
+const SPAN_RETENTION_MS = 60 * 60_000;
 
 /**
  * The daemon's data plane. A harness's transcript is both the durable record of a conversation and
@@ -193,6 +195,7 @@ export class NativeIngest {
   /** File versions that hit a size limit; they are not read again until the file changes. */
   private readonly oversized = new Map<string, string>();
   private readonly aliveAt = new Map<string, number>();
+  private readonly spans = new Map<string, EndpointSpan[]>();
   private readonly runningPaths = new Set<string>();
   /** Files a live Cohub execution is writing in a format that cannot mark its Turn. */
   private readonly executing = new Set<string>();
@@ -381,6 +384,27 @@ export class NativeIngest {
       return true;
     }
     return false;
+  }
+
+  attribute(harness: Harness, nativeSessionId: string, identity: EndpointIdentity): () => void {
+    const now = Date.now(), id = `${harness}:${nativeSessionId}`;
+    for (const [key, spans] of this.spans) {
+      const kept = spans.filter((span) => span.until === null || now - span.until < SPAN_RETENTION_MS);
+      if (kept.length) this.spans.set(key, kept); else this.spans.delete(key);
+    }
+    const spans = this.spans.get(id) ?? [];
+    for (const span of spans) span.until ??= now;
+    const span: EndpointSpan = { identity, from: now, until: null };
+    this.spans.set(id, [...spans, span]);
+    return () => { span.until ??= Date.now(); };
+  }
+
+  /** A typed prompt may come from a terminal resuming the file. */
+  private attributed(state: TranscriptState, turn: NativeTranscriptTurn): EndpointIdentity | null {
+    if (state.threadKind !== "spawned" && !turn.trigger) return null;
+    const at = Date.parse(turn.startedAt);
+    const spans = this.spans.get(`${state.harness}:${state.parent?.nativeSessionId ?? state.nativeSessionId}`) ?? [];
+    return spans.filter((span) => span.from <= at && at <= (span.until ?? Infinity)).at(-1)?.identity ?? null;
   }
 
   alive(harness: Harness, nativeSessionId: string): void {
@@ -810,7 +834,8 @@ export class NativeIngest {
     // Only live Turns started after their config last changed are attributed.
     const { endpoints } = transcriptFormat(state.harness);
     const configured = endpoints && todo.some((item) => item.settled && !this.imported(item.turn)) ? await bestEffort(() => endpoints(state.cwd)) : null;
-    const endpointsOf = (turn: NativeTranscriptTurn) => configured && !this.imported(turn) && Date.parse(turn.startedAt) >= configured.since ? configured : null;
+    const sourceOf = (turn: NativeTranscriptTurn): Partial<EndpointIdentity> | null => this.imported(turn) ? null
+      : this.attributed(state, turn) ?? (configured && Date.parse(turn.startedAt) >= configured.since ? { endpoints: configured } : null);
     const payloads = todo.map((item) => ({
       item,
       turn: {
@@ -822,7 +847,7 @@ export class NativeIngest {
         ...(callers?.has(item.turnId) ? { caller: callers.get(item.turnId) } : {}),
         ...(triggers.get(item.turnId) ? { trigger: triggers.get(item.turnId) as NativeTrigger } : {}),
         ...(!item.settled && controllable !== undefined ? { controllable } : {}),
-        result: item.settled ? this.complete(item.turn.result ?? this.cutOff(item, turns), endpointsOf(item.turn)) : null,
+        result: item.settled ? this.complete(item.turn.result ?? this.cutOff(item, turns), sourceOf(item.turn)) : null,
       },
     }));
     const sizes = new Map(payloads.map((payload) => [payload, frameBytes(payload.turn)]));
@@ -991,11 +1016,12 @@ export class NativeIngest {
     }
   }
 
-  private message(message: NativeTranscriptTurn["messages"][number], endpoints: ConfiguredEndpoints | null): NativeTurnMessage {
-    const host = endpointHost(endpoints, message);
+  private message(message: NativeTranscriptTurn["messages"][number], source: Partial<EndpointIdentity> | null): NativeTurnMessage {
+    const provider = message.provider ?? source?.provider ?? null;
+    const host = endpointHost(source?.endpoints, { provider, model: message.model });
     return {
       content: message.content,
-      provider: message.provider ?? null,
+      provider,
       ...(host ? { host } : {}),
       model: message.model ?? null,
       usage: (message.usage ?? null) as NativeTurnMessage["usage"],
@@ -1004,8 +1030,8 @@ export class NativeIngest {
     };
   }
 
-  private complete(result: NonNullable<NativeTranscriptTurn["result"]>, endpoints: ConfiguredEndpoints | null): NativeTurnComplete {
-    return { ...result, messages: result.messages.map((message) => this.message(message, endpoints)) };
+  private complete(result: NonNullable<NativeTranscriptTurn["result"]>, source: Partial<EndpointIdentity> | null): NativeTurnComplete {
+    return { ...result, messages: result.messages.map((message) => this.message(message, source)) };
   }
 
   private markDirty(path: string): void {

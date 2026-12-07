@@ -49,7 +49,7 @@ if (flag("--resume") && (!existsSync(file) || !readFileSync(file, "utf8").trim()
 const history = existsSync(file) ? readFileSync(file, "utf8") : "";
 mkdirSync(directory, { recursive: true });
 let last = history.trim() ? JSON.parse(history.trim().split("\n").at(-1)).uuid ?? null : null;
-const record = (value) => { appendFileSync(file, `${JSON.stringify({ sessionId: id, parentUuid: last, ...value })}\n`); last = value.uuid ?? last; };
+const record = (value) => { appendFileSync(file, `${JSON.stringify({ sessionId: id, parentUuid: last, timestamp: new Date().toISOString(), ...value })}\n`); last = value.uuid ?? last; };
 let waiting = false;
 let asked = null;
 let replying = Promise.resolve();

@@ -254,6 +254,7 @@ test("a Claude Code process holding background work is kept, and its own reply i
     assert.equal(server.turns.get(woken)?.parentTurnId, launch.turnId);
     assert.deepEqual(ingested?.userContent, [{ type: "text", text: 'Background command "sleep 1" completed (exit code 0)' }], "the report reads as text");
     assert.deepEqual(ingested?.result?.messages.map((message) => message.content), [[{ type: "text", text: "finished" }]]);
+    assert.deepEqual(ingested?.result?.messages.map((message) => message.provider), [launched.event.message.provider]);
     assert.equal(activity?.holding, false);
 
     const nextInput = turn("continue", woken);

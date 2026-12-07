@@ -815,17 +815,25 @@ Never infer that a disconnected execution has stopped.
 - Final local messages and terminal Turn state commit atomically. Realtime,
   postprocessing and bound external channels are best effort; durable Session data remains
   authoritative and reloadable when a notification fails.
-- Messages keep the provider the Harness reported (a gateway host, or none for transcript-synced
-  Claude Code), since replaying signed thinking depends on it. Messages also record the hostname
-  the Harness's own config routes them to: Claude Code's settings `env` (`ANTHROPIC_BASE_URL`, none
-  once a cloud provider such as Bedrock is switched on), Codex's `openai_base_url` or provider `base_url`, Pi's
+- Messages keep the provider of the endpoint that served them, since replaying signed thinking
+  depends on it. Claude Code resolves it once from the env it runs with (settings `env` over the
+  Runtime's own, unless `CLAUDE_CODE_PROVIDER_MANAGED_BY_HOST` is set): the `ANTHROPIC_BASE_URL` host,
+  `gateway` for a discovered or unparsable one, otherwise `anthropic`; the same value decides which
+  history thinking a Turn replays. Its catalog keeps naming models by the Runtime's own
+  `ANTHROPIC_BASE_URL`, since Sessions pin a model by that name. Messages also record the hostname
+  the Harness's own config routes them to: Claude Code's `ANTHROPIC_BASE_URL` (none once a cloud
+  provider such as Bedrock is switched on), Codex's `openai_base_url` or provider `base_url`, Pi's
   `models.json` provider `baseUrl` and WorkBuddy's `models.json` model `url`. Cursor and Antigravity
-  call only their own services and record none. A transcript-synced Turn records it only when that
-  config is unchanged since the Turn started, and imported history never; a value only the shell or
-  a per-run flag sets is invisible, so such Turns stay without one, except that a cloud provider
-  switched on only in the shell is still attributed to the settings' `ANTHROPIC_BASE_URL`. A lookup
-  runs alongside a Turn's preparation; one that fails or takes over a second records no host and
-  never fails the Turn. Hourly usage keeps
+  call only their own services and record their own provider and no host.
+- A transcript-synced Turn that a Cohub-run process wrote on its own, such as a wake-up after
+  background work or a subagent's thread, takes that process's provider and host when it started
+  while the process ran; a typed prompt never does, since a terminal may have resumed the file. The
+  Runtime remembers this for at least an hour after the process closes, and not across a restart; a
+  Turn synced after that records none. Any other transcript-synced Turn records a host
+  only from settings unchanged since it started, and imported history never. A terminal's own
+  environment is invisible, so its Claude Code Turns keep no provider, and a cloud provider switched
+  on only in the shell is still attributed to the settings' `ANTHROPIC_BASE_URL`. A lookup that fails
+  or takes over a second records nothing and never fails the Turn. Hourly usage keeps
   both under credential `user`, masked in public views as [model credentials](model-credentials.md#billing-and-usage)
   describes. The [model usage](model-usage.md) backfill rebuilds history recorded as `local` before
   migration `0090` from its messages, restoring the reported provider. Usage jobs that run on a worker mismatched with migration
