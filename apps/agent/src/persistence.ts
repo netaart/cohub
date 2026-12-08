@@ -11,6 +11,7 @@ import { scheduleSessionSnapshot } from "./session-snapshot.js";
 import { sanitizeContentBlocksForPostgresJson, sanitizePostgresJsonValue } from "@cohub/core/content/sanitize";
 import { enqueueSessionMessagePostprocess } from "./session-message-postprocess-queue.js";
 import { enqueueSessionTitleGeneration } from "./session-title-queue.js";
+import { EMPTY_ASSISTANT_MESSAGE_ERROR, hasAssistantOutput } from "./assistant-output.js";
 import { normalizeAssistantTurn } from "./assistant-message-normalizer.js";
 import { indexTurnReferences } from "./reference-index.js";
 import { db } from "./db.js";
@@ -228,8 +229,6 @@ export async function persistUserMessage(input: { spaceId: string; sessionId: st
   return { ok: true, message: record };
 }
 
-const EMPTY_ASSISTANT_MESSAGE_ERROR = "LLM returned an empty assistant message after streaming completed.";
-
 export async function persistAssistantMessage(input: { spaceId: string; spaceSessionId: string; userMessageId: string; event: Record<string, unknown>; userId?: string | null; turnId?: string | null; startedAt?: string | null; completedAt?: string | null; messageOrdinal?: number | null; thinkingLevel?: string | null; contextWindow?: number | null; contextWindowSource?: string | null; idempotencyKey?: string; modelRegistry?: Pick<CohubModelRegistry, "find"> }) {
   const assistantMessage = input.event.message;
   const contextMeta = typeof input.contextWindow === "number" && input.contextWindow > 0
@@ -246,7 +245,7 @@ export async function persistAssistantMessage(input: { spaceId: string; spaceSes
   const errorMessage = typeof assistant.errorMessage === "string" ? assistant.errorMessage : null;
   const hasAssistantError = stopReason === "error" || stopReason === "aborted" || Boolean(errorMessage);
   const local = normalizeRecord(assistant.meta)?.runtime === "local";
-  const isEmptySuccessfulAssistant = normalized.content.length === 0 && !hasAssistantError && !local;
+  const isEmptySuccessfulAssistant = !hasAssistantError && !local && !hasAssistantOutput(normalized.content);
   const effectiveStopReason = isEmptySuccessfulAssistant ? "error" : stopReason;
   const effectiveErrorMessage = isEmptySuccessfulAssistant ? EMPTY_ASSISTANT_MESSAGE_ERROR : errorMessage;
   const timing = completeMessageTiming({ startedAt: input.startedAt, completedAt: input.completedAt });
