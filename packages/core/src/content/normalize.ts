@@ -1,7 +1,7 @@
 import {
   IMAGE_URL_MIME_TYPE,
+  inlineImageContent,
   parseBase64DataUrl,
-  sniffBase64ImageMimeType,
   type ContentBlock,
   type ImageBlock,
 } from "@cohub/protocol/core";
@@ -31,13 +31,8 @@ const imageUrlOf = (block: Record<string, unknown>, source: Record<string, unkno
 };
 
 const base64Image = (data: string, declaredMediaType: string | null, meta: Record<string, unknown> | undefined): ImageBlock => {
-  const dataUrl = parseBase64DataUrl(data);
-  const payload = dataUrl?.data ?? data.trim();
-  const declared = dataUrl?.mediaType ?? declaredMediaType?.trim().toLowerCase();
-  const mediaType = declared && declared !== "application/octet-stream"
-    ? declared
-    : sniffBase64ImageMimeType(payload) ?? declared ?? "application/octet-stream";
-  return { type: "image", source: { type: "base64", media_type: mediaType, data: payload }, ...(meta ? { _meta: meta } : {}) };
+  const image = inlineImageContent(data, declaredMediaType);
+  return { type: "image", source: { type: "base64", media_type: image.mimeType, data: image.data }, ...(meta ? { _meta: meta } : {}) };
 };
 
 const normalizeImageBlock = (block: Record<string, unknown>): ImageBlock => {

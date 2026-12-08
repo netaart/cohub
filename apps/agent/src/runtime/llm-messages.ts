@@ -1,6 +1,6 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent } from "@earendil-works/pi-ai";
-import { IMAGE_URL_MIME_TYPE, imageUrlContent } from "@cohub/protocol/core";
+import { IMAGE_URL_MIME_TYPE, imageUrlContent, inlineImageContent } from "@cohub/protocol/core";
 import { logger } from "../logger.js";
 import { OMITTED_IMAGE_TEXT } from "./compaction-policy.js";
 import { COMPACTION_SUMMARY_PREFIX, COMPACTION_SUMMARY_SUFFIX } from "./agent-messages.js";
@@ -134,12 +134,8 @@ function toLlmImageContent(block: Record<string, unknown>): ImageContent | null 
         ? block.media_type.trim()
         : "application/octet-stream";
     if (mimeType === IMAGE_URL_MIME_TYPE) return imageUrlContent(directData);
-    if (!isSupportedLlmImageMimeType(mimeType)) return null;
-    return {
-      type: "image",
-      data: directData.replace(/^data:[^;,]+;base64,/, ""),
-      mimeType,
-    };
+    const image = inlineImageContent(directData, mimeType);
+    return isSupportedLlmImageMimeType(image.mimeType) ? image : null;
   }
 
   const source = block.source && typeof block.source === "object" && !Array.isArray(block.source)
@@ -150,15 +146,8 @@ function toLlmImageContent(block: Record<string, unknown>): ImageContent | null 
     return null;
   }
 
-  const mimeType = typeof source.media_type === "string" && source.media_type.trim()
-    ? source.media_type.trim()
-    : "application/octet-stream";
-  if (!isSupportedLlmImageMimeType(mimeType)) return null;
-  return {
-    type: "image",
-    data: source.data.replace(/^data:[^;,]+;base64,/, ""),
-    mimeType,
-  };
+  const image = inlineImageContent(source.data, typeof source.media_type === "string" ? source.media_type : null);
+  return isSupportedLlmImageMimeType(image.mimeType) ? image : null;
 }
 
 function toLlmTextContent(block: Record<string, unknown>) {
