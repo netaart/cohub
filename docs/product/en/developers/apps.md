@@ -682,7 +682,7 @@ Key rules:
 - **`returnUrl` constraints:** must be an absolute HTTPS URL pointing either to the App's exact public page path on Cohub (any query or hash) or to any path on its managed standalone domain or active custom domain. Omit `returnUrl` to return to the public page. Checkout adds `cohub_checkout` and preserves the hash; `getCheckoutState().orderId` may be `null` across origins.
 - **Immutable pricing:** product prices cannot be edited in place. Create a new versioned product key, rebind the benefit, and archive the old product.
 - **Space credits vs Cohub Balance:** Space credits meter actions inside the Space's Apps; Cohub Balance (`cohubBalanceUsd`, whole dollars, immutable) is a separate platform-managed product component.
-- **CLI setup and examples:** configure commerce with `cohub -s <space> spaces commerce setup`, `benefits create`, `products create`, and `bind` — see [Billing, Wallet & Commerce](/docs/account/billing-and-wallet) for full Space Commerce setup, or the [sample Apps index](https://github.com/netaart/cohub/blob/main/cohub-apps/README.md) and [whale-shrine](https://github.com/netaart/cohub/blob/main/cohub-apps/whale-shrine/README.md) for the canonical Action + credits loop.
+- **CLI setup and examples:** configure commerce with `cohub -s <space> spaces commerce setup`, `benefits create`, `products create`, and `bind` — see [Billing, Wallet & Commerce](/docs/account/billing-and-wallet) for full Space Commerce setup, or the [sample Apps directory](https://github.com/netaart/cohub/tree/main/cohub-apps) and [whale-shrine](https://github.com/netaart/cohub/tree/main/cohub-apps/whale-shrine) for the canonical Action + credits loop.
 
 ## Boundaries and common errors
 

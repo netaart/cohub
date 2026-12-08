@@ -8,7 +8,7 @@ compatibility_flags = ["nodejs_compat"]
 "@cohub/protocol" = "../../packages/protocol/src/index.ts"
 
 # Standalone App host routes are deployment-specific (a separate zone), so they
-# are configured outside the repository; see deploy/web/README.md.
+# are configured outside the repository.
 
 [assets]
 directory = ".svelte-kit/cloudflare/assets"

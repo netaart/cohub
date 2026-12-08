@@ -24,7 +24,7 @@ import {
 	resolvePublicLocale,
 } from "#lib/i18n/public-locale.ts";
 import { m } from "#lib/paraglide/messages.js";
-import { CLI_NPM_URL, REPO_URL, repoFileUrl } from "#lib/project.ts";
+import { CLI_NPM_URL, REPO_URL } from "#lib/project.ts";
 import { canonicalUrl as buildCanonical } from "#lib/seo.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import { pinTheme } from "#lib/theme.svelte.ts";
@@ -423,14 +423,7 @@ const cliLines = [
 									>
 								</li>
 								<li><a href={zh ? "/zh/docs/developers/cli" : "/docs/developers/cli"} class="footer-link">{m.landing_footer_cli_docs({}, { locale })}</a></li>
-								<li>
-									<a
-										href={repoFileUrl("docs/self-hosting.md")}
-										target="_blank"
-										rel="noopener noreferrer"
-										class="footer-link">{m.landing_footer_self_hosting({}, { locale })}</a
-									>
-								</li>
+								<li><a href={zh ? "/zh/docs/developers/self-hosting" : "/docs/developers/self-hosting"} class="footer-link">{m.landing_footer_self_hosting({}, { locale })}</a></li>
 							</ul>
 						</div>
 

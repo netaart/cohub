@@ -174,7 +174,7 @@ Supervisor is the single local Daemon: Pi / Codex integrations use its private I
 while native Turn events use the existing Runtime WebSocket. Configuration is backed up, existing
 Runtime bindings are reused, and competing continuations fork at complete Turns without blocking native work. Requires Pi 1.0+ or Codex with stable
 Hooks enabled. User-level integrations remain inert outside opted-in directories. See
-[boundaries and privacy](../../docs/local-runtime.md#native-clients).
+[boundaries and privacy](https://cohub.live/docs/workspace/local-runtime).
 
 ```bash
 cohub runtime up ./project --harness pi --harness codex
@@ -204,7 +204,7 @@ The Runtime uses WebSockets, native Pi RPC / Codex app-server / Claude Code, Cur
 streaming. Local executables and credentials are required. `sandbox up` has been
 removed. Reconnection and result reconciliation are automatic; no recovery command is needed.
 When a result genuinely cannot be determined, the affected Chat offers an explicit stop
-confirmation. See [Runtime details](../../docs/local-runtime.md).
+confirmation. See [Runtime details](https://cohub.live/docs/workspace/local-runtime).
 
 When `--space` is omitted, Runtime remembers a Space for the canonical local directory,
 account, and environment in `~/.config/cohub/runtime-spaces.json`. The first start creates
@@ -285,7 +285,7 @@ Archiving hides a Chat for every member and frees its runtime files after a
 short grace period. Sending a message to an archived Chat restores it.
 
 Read a reply aloud with the configured voice (see
-[speech](../../docs/speech.md)). The command waits for the audio and prints one
+[media and models](https://cohub.live/docs/create/media-and-models)). The command waits for the audio and prints one
 URL per segment; `--no-wait` returns at once:
 
 ```bash
@@ -588,7 +588,7 @@ cohub rooms rtc <room-id> --channel chat --data-input -
 cohub rooms rtc <room-id> --audio speech.pcm --output ./received
 ```
 
-RTC uses an on-demand Go/Pion helper, with external FFmpeg only when media conversion is needed. Encoded Ogg Opus and VP8 IVF inputs avoid re-encoding. Reception defaults to framed RTP archives; `--receive-format raw` decodes PCM/I420 for models. `--output -` writes binary frames to stdout and status to stderr. Recording is explicit, files are never overwritten, and the default receive quota is 1 GiB. Disconnecting keeps the hosted seat. See [Room RTC helper](../../apps/sandbox/cmd/cohub-rtc/README.md) for local builds, formats, migration details, and release prerequisites.
+RTC uses an on-demand Go/Pion helper, with external FFmpeg only when media conversion is needed. Encoded Ogg Opus and VP8 IVF inputs avoid re-encoding. Reception defaults to framed RTP archives; `--receive-format raw` decodes PCM/I420 for models. `--output -` writes binary frames to stdout and status to stderr. Recording is explicit, files are never overwritten, and the default receive quota is 1 GiB. Disconnecting keeps the hosted seat. See [Realtime Rooms & RTC](https://cohub.live/docs/collaborate/rooms) for formats and room media workflows.
 
 ## Drive the Cohub UI
 

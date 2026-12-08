@@ -50,6 +50,7 @@
     "@types/node": "catalog:",
     "@types/ws": "^8.18.2",
     "commander": "^15.1.0",
+    "marked": "18.2.1",
     "pixi.js": "^8.23.0",
     "smol-toml": "^1.9.1",
     "tsdown": "^0.23.7",

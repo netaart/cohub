@@ -1,5 +1,4 @@
 /**
- * See docs/model-usage.md.
  *   pnpm --filter @cohub/api exec tsx scripts/backfill-model-usage.ts [--write] [--from ISO] [--to ISO]
  */
 import { pathToFileURL } from "node:url";

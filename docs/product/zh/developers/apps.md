@@ -681,7 +681,7 @@ if (state.orderId) await client.app.commerce.getOrder(state.orderId);
 - **`returnUrl` 要求：** 必须是 HTTPS 绝对 URL，可指向本 App 在 Cohub 上的公开页路径（路径须完全一致，查询参数与 hash 可自定义），或指向其托管独立域名、已生效自定义域名上的任意路径。不传则返回公开页。回跳会附带 `cohub_checkout` 并保留 hash；跨域返回时 `getCheckoutState().orderId` 可能为 `null`。
 - **商品价格不可变：** 调价须新建版本化 product key，重新绑定 benefit，并归档旧商品。
 - **Space 积分与 Cohub Balance：** Space 积分用于计量该 Space 下 App 的操作；Cohub Balance（`cohubBalanceUsd`，整数美元、不可变）是独立的平台全局商品组件。
-- **CLI 配置与示例：** 通过 `cohub -s <space> spaces commerce setup`、`benefits create`、`products create`、`bind` 完成配置（详见 [计费、Space 钱包与商业化](/zh/docs/account/billing-and-wallet)）。Action 结合积分扣费的完整闭环可参考 [示例 App 索引](https://github.com/netaart/cohub/blob/main/cohub-apps/README.md) 与 [whale-shrine](https://github.com/netaart/cohub/blob/main/cohub-apps/whale-shrine/README.md)。
+- **CLI 配置与示例：** 通过 `cohub -s <space> spaces commerce setup`、`benefits create`、`products create`、`bind` 完成配置（详见 [计费、Space 钱包与商业化](/zh/docs/account/billing-and-wallet)）。Action 结合积分扣费的完整闭环可参考 [示例 App 目录](https://github.com/netaart/cohub/tree/main/cohub-apps) 与 [whale-shrine](https://github.com/netaart/cohub/tree/main/cohub-apps/whale-shrine)。
 
 ## 边界与常见错误
 
