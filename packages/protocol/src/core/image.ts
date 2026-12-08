@@ -46,15 +46,18 @@ export function sniffBase64ImageMimeType(data: string): string | null {
   }
 }
 
+export function inlineImageContent(value: string, declared?: string | null): PiImageContent {
+  const url = parseBase64DataUrl(value);
+  const data = url?.data ?? value.trim();
+  const mimeType = sniffBase64ImageMimeType(data) ?? (url?.mediaType || declared?.trim().toLowerCase() || "application/octet-stream");
+  return { type: "image", data, mimeType };
+}
+
 export function imageBlockToPi(block: ImageBlock): PiImageContent | null {
   if (block.source.type === "url") {
     const url = block.source.url.trim();
     return url ? imageUrlContent(url) : null;
   }
-  const data = stripDataUrlPrefix(block.source.data);
-  if (!data) return null;
-  const mimeType = block.source.media_type && block.source.media_type !== "application/octet-stream"
-    ? block.source.media_type
-    : sniffBase64ImageMimeType(data) ?? "application/octet-stream";
-  return { type: "image", data, mimeType };
+  const image = inlineImageContent(block.source.data, block.source.media_type);
+  return image.data ? image : null;
 }
