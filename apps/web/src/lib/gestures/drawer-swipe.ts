@@ -1,214 +1,257 @@
+import { POINTER_DRAG_CLICK_SUPPRESS_MS } from "#lib/drag/pointer-drag-core.ts";
 import {
 	FLICK_VELOCITY_PX_PER_MS,
-	type GestureAxis,
 	resolveGestureAxis,
 } from "#lib/gestures/axis-lock.ts";
+import {
+	addSample,
+	type PagerSample,
+	releaseVelocity,
+} from "#lib/gestures/pager.ts";
+import {
+	canScrollHorizontally,
+	isTextEditingTarget,
+} from "#lib/gestures/pager-yield.ts";
 import { DESKTOP_SHELL_MIN_WIDTH_PX } from "#lib/layout/breakpoints.ts";
 
 export const MOBILE_DRAWER_WIDTH_PX = 280;
 export const MOBILE_DRAWER_MAX_WIDTH_VW = 85;
 export const MOBILE_DRAWER_OPEN_THRESHOLD_RATIO = 0.26;
-export const MOBILE_DRAWER_CLOSE_THRESHOLD_RATIO = 0.74;
-export const MOBILE_DRAWER_FLICK_VELOCITY_PX_PER_MS = FLICK_VELOCITY_PX_PER_MS;
 export const EDGE_ZONE_RATIO = 1 / 3;
 
-const INTERACTIVE_SELECTORS = [
-	"input",
-	"textarea",
-	"select",
-	"button",
-	"a",
-	"label",
-	"summary",
-	"[contenteditable='true']",
-	"[data-drawer-swipe-ignore]",
-].join(", ");
+export type DrawerSide = "left" | "right";
+export type DrawerDrag = { side: DrawerSide; offsetPx: number };
 
-const OPEN_DRAWER_GESTURE_BLOCKING_SELECTORS = [
-	"input",
-	"textarea",
-	"select",
-	"[contenteditable='true']",
-	"[data-drawer-swipe-ignore]",
-].join(", ");
+const clamp = (value: number, min: number, max: number) =>
+	Math.min(Math.max(value, min), max);
 
-/**
- * Check if the touch target is inside an interactive element.
- */
-export function isTouchOnInteractive(target: EventTarget | null): boolean {
-	const element = target instanceof Element ? target : null;
-	if (!element) return false;
-	return !!element.closest(INTERACTIVE_SELECTORS);
-}
-
-/**
- * Check whether an opened drawer should avoid taking over this touch target.
- * Closing gestures may start from buttons/links, but not from text-editing or
- * explicitly ignored regions.
- */
-export function isTouchOnGestureBlockingElementWhenOpen(
-	target: EventTarget | null,
-): boolean {
-	const element = target instanceof Element ? target : null;
-	if (!element) return false;
-	return !!element.closest(OPEN_DRAWER_GESTURE_BLOCKING_SELECTORS);
-}
-
-export type DrawerGesturePhase =
-	| "idle"
-	| "tracking"
-	| "dragging-open"
-	| "dragging-close"
-	| "settling";
-
-export type DrawerGestureDirection = GestureAxis;
-
-export function clamp(value: number, min: number, max: number) {
-	return Math.min(Math.max(value, min), max);
-}
+const opening = (side: DrawerSide) => (side === "left" ? 1 : -1);
 
 export function getDrawerOpenRatio(offsetPx: number) {
 	return clamp(offsetPx / MOBILE_DRAWER_WIDTH_PX, 0, 1);
 }
 
-export function shouldStartDrawerGesture(options: {
-	isOpen: boolean;
-	target: EventTarget | null;
+export function resolveDrawerSwipeSide(options: {
+	openSide: DrawerSide | null;
+	startX: number;
 	viewportWidth: number;
-	touchStartX: number;
-	otherDrawerOpen: boolean;
-}) {
-	const { isOpen, target, viewportWidth, touchStartX, otherDrawerOpen } =
-		options;
-	if (viewportWidth >= DESKTOP_SHELL_MIN_WIDTH_PX) return false;
-	if (otherDrawerOpen) return false;
-	if (isOpen) {
-		return !isTouchOnGestureBlockingElementWhenOpen(target);
-	}
-	if (isTouchOnInteractive(target)) return false;
-
-	// When closed, only allow from the left edge zone (leftmost 2/5 of screen)
-	const edgeZoneEnd = viewportWidth * EDGE_ZONE_RATIO;
-	if (touchStartX > edgeZoneEnd) return false;
-
-	return true;
+}): DrawerSide | null {
+	const { openSide, startX, viewportWidth } = options;
+	if (viewportWidth >= DESKTOP_SHELL_MIN_WIDTH_PX) return null;
+	if (openSide) return openSide;
+	const zone = viewportWidth * EDGE_ZONE_RATIO;
+	if (startX <= zone) return "left";
+	if (startX >= viewportWidth - zone) return "right";
+	return null;
 }
 
-export const resolveDrawerGestureDirection = resolveGestureAxis;
+export function isDrawerSwipeBlocked(target: EventTarget | null) {
+	return (
+		isTextEditingTarget(target) ||
+		(target instanceof Element &&
+			Boolean(
+				target.closest("[data-drawer-swipe-ignore], [aria-modal='true']"),
+			))
+	);
+}
 
-export function getDrawerOffsetFromDrag(options: {
-	isOpen: boolean;
+function handlesOwnTouches(target: EventTarget | null) {
+	let element = target instanceof Element ? target : null;
+	for (; element; element = element.parentElement) {
+		if (getComputedStyle(element).touchAction === "none") return true;
+	}
+	return false;
+}
+
+export function getDrawerDragOffset(options: {
+	side: DrawerSide;
+	startOpen: boolean;
 	deltaX: number;
 }) {
-	const { isOpen, deltaX } = options;
-	if (isOpen) {
-		return clamp(MOBILE_DRAWER_WIDTH_PX + deltaX, 0, MOBILE_DRAWER_WIDTH_PX);
-	}
-	return clamp(deltaX, 0, MOBILE_DRAWER_WIDTH_PX);
+	const { side, startOpen, deltaX } = options;
+	const start = startOpen ? MOBILE_DRAWER_WIDTH_PX : 0;
+	return clamp(start + opening(side) * deltaX, 0, MOBILE_DRAWER_WIDTH_PX);
 }
 
-export function shouldOpenDrawer(options: {
+export function shouldSettleOpen(options: {
+	side: DrawerSide;
 	offsetPx: number;
 	velocityX: number;
 }) {
-	const { offsetPx, velocityX } = options;
-	const ratio = getDrawerOpenRatio(offsetPx);
-	return (
-		velocityX >= MOBILE_DRAWER_FLICK_VELOCITY_PX_PER_MS ||
-		ratio >= MOBILE_DRAWER_OPEN_THRESHOLD_RATIO
-	);
+	const { side, offsetPx, velocityX } = options;
+	const toward = opening(side) * velocityX;
+	if (toward >= FLICK_VELOCITY_PX_PER_MS) return true;
+	if (toward <= -FLICK_VELOCITY_PX_PER_MS) return false;
+	return getDrawerOpenRatio(offsetPx) >= MOBILE_DRAWER_OPEN_THRESHOLD_RATIO;
 }
 
-export function shouldKeepDrawerOpen(options: {
-	offsetPx: number;
-	velocityX: number;
-}) {
-	const { offsetPx, velocityX } = options;
-	const ratio = getDrawerOpenRatio(offsetPx);
-	return (
-		velocityX > -MOBILE_DRAWER_FLICK_VELOCITY_PX_PER_MS &&
-		ratio > 1 - MOBILE_DRAWER_CLOSE_THRESHOLD_RATIO
-	);
-}
+export type DrawerSwipeHost = {
+	viewportWidth(): number;
+	paused(): boolean;
+	hasDrawer(side: DrawerSide): boolean;
+	isOpen(side: DrawerSide): boolean;
+	setOpen(side: DrawerSide, open: boolean): void;
+	onDrag(drag: DrawerDrag | null): void;
+};
 
-// ─── Right drawer helpers (mirrored from left) ───
-
-/**
- * Calculate drag offset for a right-side drawer.
- * Natural right-drawer behavior:
- *   - Open  → swipe RIGHT (towards edge) to close
- *   - Closed → swipe LEFT to open
- */
-export function getRightDrawerOffsetFromDrag(options: {
-	isOpen: boolean;
-	deltaX: number;
-}) {
-	const { isOpen, deltaX } = options;
-	if (isOpen) {
-		// Drawer is open, swipe RIGHT (positive deltaX) reduces offset → closes
-		return clamp(MOBILE_DRAWER_WIDTH_PX - deltaX, 0, MOBILE_DRAWER_WIDTH_PX);
-	}
-	// Drawer is closed, swipe LEFT (negative deltaX) increases offset → opens
-	return clamp(-deltaX, 0, MOBILE_DRAWER_WIDTH_PX);
-}
-
-/**
- * Decide whether to open a right drawer based on drag offset and velocity.
- * For right drawers, negative velocityX means swiping left → open.
- */
-export function shouldOpenRightDrawer(options: {
-	offsetPx: number;
-	velocityX: number;
-}) {
-	const { offsetPx, velocityX } = options;
-	const ratio = getDrawerOpenRatio(offsetPx);
-	return (
-		velocityX <= -MOBILE_DRAWER_FLICK_VELOCITY_PX_PER_MS ||
-		ratio >= MOBILE_DRAWER_OPEN_THRESHOLD_RATIO
-	);
-}
-
-/**
- * Decide whether to keep a right drawer open after drag ends.
- * For right drawers, positive velocityX means swiping right (towards edge) → close.
- */
-export function shouldKeepRightDrawerOpen(options: {
-	offsetPx: number;
-	velocityX: number;
-}) {
-	const { offsetPx, velocityX } = options;
-	const ratio = getDrawerOpenRatio(offsetPx);
-	return (
-		velocityX < MOBILE_DRAWER_FLICK_VELOCITY_PX_PER_MS &&
-		ratio > 1 - MOBILE_DRAWER_CLOSE_THRESHOLD_RATIO
-	);
-}
-
-/**
- * Decide whether a right-drawer gesture should start.
- * When closed: only from the right edge region (rightmost 2/5 of screen).
- * When open: anywhere (to allow swipe-to-close).
- * Disabled when left sidebar is open.
- */
-export function shouldStartRightDrawerGesture(options: {
-	isOpen: boolean;
+type Drag = {
+	id: number;
+	side: DrawerSide;
+	startOpen: boolean;
 	target: EventTarget | null;
-	viewportWidth: number;
-	touchStartX: number;
-	otherDrawerOpen: boolean;
-}) {
-	const { isOpen, target, viewportWidth, touchStartX, otherDrawerOpen } =
-		options;
-	if (viewportWidth >= DESKTOP_SHELL_MIN_WIDTH_PX) return false;
-	if (otherDrawerOpen) return false;
-	if (isOpen) {
-		return !isTouchOnGestureBlockingElementWhenOpen(target);
+	x: number;
+	y: number;
+	locked: boolean;
+	passive: boolean;
+	offsetPx: number;
+	samples: PagerSample[];
+	unfollow: AbortController;
+};
+
+export function attachDrawerSwipe(root: Document, host: DrawerSwipeHost) {
+	let drag: Drag | null = null;
+	let suppressed: { target: Element; until: number } | null = null;
+
+	const find = (touches: TouchList) =>
+		Array.from(touches).find((touch) => touch.identifier === drag?.id);
+
+	// Streaming output can replace the touched node mid-swipe. Its events then
+	// stop bubbling to `root`, so the detached target relays them instead.
+	const follow = (target: EventTarget | null) => {
+		const unfollow = new AbortController();
+		if (!target || target === root) return unfollow;
+		const relay = (handler: (event: TouchEvent) => void) => (event: Event) => {
+			if (!(target as Node).isConnected) handler(event as TouchEvent);
+		};
+		const options = { passive: false, signal: unfollow.signal };
+		target.addEventListener("touchmove", relay(onMove), options);
+		target.addEventListener("touchend", relay(onEnd), options);
+		target.addEventListener("touchcancel", relay(onEnd), options);
+		return unfollow;
+	};
+
+	const finish = (timeStamp: number, release: boolean) => {
+		const current = drag;
+		drag = null;
+		if (!current) return;
+		current.unfollow.abort();
+		if (!current.locked) return;
+		if (current.target instanceof Element) {
+			const until = timeStamp + POINTER_DRAG_CLICK_SUPPRESS_MS;
+			suppressed = { target: current.target, until };
+		}
+		const { side, offsetPx, samples } = current;
+		const open = release
+			? shouldSettleOpen({
+					side,
+					offsetPx,
+					velocityX: releaseVelocity(samples, timeStamp),
+				})
+			: current.startOpen;
+		host.setOpen(side, open && host.hasDrawer(side));
+		host.onDrag(null);
+	};
+
+	function onStart(event: TouchEvent) {
+		suppressed = null;
+		if (drag) finish(event.timeStamp, false);
+		if (event.touches.length > 1) return;
+		const touch = event.changedTouches[0];
+		if (!touch || host.paused() || isDrawerSwipeBlocked(event.target)) return;
+		const openSide = host.isOpen("left")
+			? "left"
+			: host.isOpen("right")
+				? "right"
+				: null;
+		const side = resolveDrawerSwipeSide({
+			openSide,
+			startX: touch.clientX,
+			viewportWidth: host.viewportWidth(),
+		});
+		if (!side || !host.hasDrawer(side)) return;
+		const startOpen = side === openSide;
+		drag = {
+			id: touch.identifier,
+			side,
+			startOpen,
+			target: event.target,
+			x: touch.clientX,
+			y: touch.clientY,
+			locked: false,
+			passive: !event.cancelable,
+			offsetPx: startOpen ? MOBILE_DRAWER_WIDTH_PX : 0,
+			samples: [{ t: event.timeStamp, x: touch.clientX }],
+			unfollow: follow(event.target),
+		};
 	}
-	if (isTouchOnInteractive(target)) return false;
 
-	// When closed, only allow from the right edge zone (rightmost 2/5)
-	const edgeZoneStart = viewportWidth * (1 - EDGE_ZONE_RATIO);
-	if (touchStartX < edgeZoneStart) return false;
+	function onMove(event: TouchEvent) {
+		const touch = drag && find(event.touches);
+		if (!drag || !touch) return;
+		if (event.touches.length > 1 || host.paused()) {
+			finish(event.timeStamp, false);
+			return;
+		}
+		const dx = touch.clientX - drag.x;
+		const offsetPx = getDrawerDragOffset({
+			side: drag.side,
+			startOpen: drag.startOpen,
+			deltaX: dx,
+		});
+		if (!drag.locked) {
+			const axis = resolveGestureAxis({
+				absDx: Math.abs(dx),
+				absDy: Math.abs(touch.clientY - drag.y),
+			});
+			if (!axis) return;
+			if (
+				axis === "vertical" ||
+				(!event.cancelable && !drag.passive) ||
+				event.defaultPrevented ||
+				offsetPx === drag.offsetPx ||
+				canScrollHorizontally(drag.target, root.documentElement, dx) ||
+				handlesOwnTouches(drag.target)
+			) {
+				finish(event.timeStamp, false);
+				return;
+			}
+			drag.locked = true;
+		}
+		if (event.cancelable) event.preventDefault();
+		addSample(drag.samples, event.timeStamp, touch.clientX);
+		drag.offsetPx = offsetPx;
+		host.onDrag({ side: drag.side, offsetPx });
+	}
 
-	return true;
+	function onEnd(event: TouchEvent) {
+		if (drag && find(event.changedTouches))
+			finish(event.timeStamp, event.type === "touchend");
+	}
+
+	function onClick(event: MouseEvent) {
+		const current = suppressed;
+		suppressed = null;
+		const { target } = event;
+		if (!current || event.timeStamp > current.until) return;
+		if (!(target instanceof Element) || !current.target.contains(target))
+			return;
+		event.preventDefault();
+		event.stopPropagation();
+	}
+
+	const listeners = new AbortController();
+	const { signal } = listeners;
+	root.addEventListener("touchstart", onStart, { passive: true, signal });
+	root.addEventListener("touchmove", onMove, { passive: false, signal });
+	root.addEventListener("touchend", onEnd, { passive: true, signal });
+	root.addEventListener("touchcancel", onEnd, { passive: true, signal });
+	root.addEventListener("click", onClick, { capture: true, signal });
+	const cancel = () => finish(performance.now(), false);
+	return {
+		cancel,
+		detach() {
+			cancel();
+			listeners.abort();
+		},
+	};
 }

@@ -30,20 +30,7 @@ import SpaceWalletReturn from "#lib/features/billing/SpaceWalletReturn.svelte";
 import { startDesktopCommandListener } from "#lib/features/desktop-command/bus.ts";
 import GlobalMarkCapture from "#lib/features/preview-mark/ui/GlobalMarkCapture.svelte";
 import { buildDisplayWindowRoute } from "#lib/features/space/modules/window-route.ts";
-import {
-	type DrawerGestureDirection,
-	type DrawerGesturePhase,
-	getDrawerOffsetFromDrag,
-	getRightDrawerOffsetFromDrag,
-	MOBILE_DRAWER_WIDTH_PX,
-	resolveDrawerGestureDirection,
-	shouldKeepDrawerOpen,
-	shouldKeepRightDrawerOpen,
-	shouldOpenDrawer,
-	shouldOpenRightDrawer,
-	shouldStartDrawerGesture,
-	shouldStartRightDrawerGesture,
-} from "#lib/gestures/drawer-swipe.ts";
+import { attachDrawerSwipe } from "#lib/gestures/drawer-swipe.ts";
 import { markHostReady } from "#lib/host-bridge.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import {
@@ -58,7 +45,7 @@ import {
 } from "#lib/layout/pointer-resize.ts";
 import { startLiveLists } from "#lib/lists/live-lists.ts";
 import { resolveAppArea, shouldHideMobileTabBar } from "#lib/mobile-nav.ts";
-import { DURATION_DRAWER_OUT, DURATION_PANEL } from "#lib/motion.ts";
+import { DURATION_PANEL } from "#lib/motion.ts";
 import {
 	beginMobileSessionViewTransition,
 	resolveMobileSessionNavTransition,
@@ -107,17 +94,7 @@ let showAbout = $state(false);
 let showFeedback = $state(false);
 let authReady = $state(false);
 
-let gesturePhase = $state<DrawerGesturePhase>("idle");
-let gestureDirection = $state<DrawerGestureDirection>(null);
-let activeTouchId = $state<number | null>(null);
-let activeGestureType = $state<"left" | "right" | null>(null);
-let pointerStartX = $state(0);
-let pointerStartY = $state(0);
-let lastPointerX = $state(0);
-let lastPointerTime = $state(0);
-let dragOffsetPx = $state(0);
-let velocityX = $state(0);
-let isDragging = $state(false);
+let leftDragOffsetPx = $state<number | null>(null);
 let vConsole: InstanceType<typeof import("vconsole").default> | null = null;
 let vConsoleRequestId = 0;
 /**
@@ -179,224 +156,8 @@ function disableVConsole() {
 	vConsole = null;
 }
 
-const isLeftDragging = $derived(isDragging && activeGestureType === "left");
-const isDrawerVisible = $derived(
-	uiState.mobileDrawerOpen ||
-		isLeftDragging ||
-		(gesturePhase === "settling" && activeGestureType === "left"),
-);
-
-function resetGestureState() {
-	gesturePhase = "idle";
-	gestureDirection = null;
-	activeTouchId = null;
-	activeGestureType = null;
-	pointerStartX = 0;
-	pointerStartY = 0;
-	lastPointerX = 0;
-	lastPointerTime = 0;
-	dragOffsetPx = 0;
-	uiState.rightDragOffsetPx = 0;
-	uiState.rightIsDragging = false;
-	velocityX = 0;
-	isDragging = false;
-}
-
-function beginSettling(open: boolean) {
-	gesturePhase = "settling";
-	if (activeGestureType === "right") {
-		uiState.mobileRightDrawerOpen = open;
-	} else {
-		uiState.mobileDrawerOpen = open;
-	}
-	isDragging = false;
-	uiState.rightIsDragging = false;
-	activeTouchId = null;
-	gestureDirection = null;
-	velocityX = 0;
-	lastPointerTime = 0;
-	lastPointerX = 0;
-	pointerStartX = 0;
-	pointerStartY = 0;
-}
-
-function findTrackedTouch(touches: TouchList) {
-	if (activeTouchId === null) return null;
-	for (const touch of Array.from(touches)) {
-		if (touch.identifier === activeTouchId) return touch;
-	}
-	return null;
-}
-
-function handleTouchStart(e: TouchEvent) {
-	if (window.innerWidth >= DESKTOP_SHELL_MIN_WIDTH_PX || activeTouchId !== null)
-		return;
-	// A resource drag or the lightbox owns the pointer; drawers must not swipe.
-	if (pointerDrag.active || mediaLightbox.open) return;
-	const touch = e.changedTouches[0];
-	if (!touch) return;
-
-	// Try right drawer first (right edge), then left drawer
-	if (
-		shouldStartRightDrawerGesture({
-			isOpen: uiState.mobileRightDrawerOpen,
-			target: e.target,
-			viewportWidth: window.innerWidth,
-			touchStartX: touch.clientX,
-			otherDrawerOpen: uiState.mobileDrawerOpen,
-		})
-	) {
-		activeTouchId = touch.identifier;
-		activeGestureType = "right";
-		gesturePhase = "tracking";
-		gestureDirection = null;
-		pointerStartX = touch.clientX;
-		pointerStartY = touch.clientY;
-		lastPointerX = touch.clientX;
-		lastPointerTime = e.timeStamp;
-		uiState.rightDragOffsetPx = uiState.mobileRightDrawerOpen
-			? MOBILE_DRAWER_WIDTH_PX
-			: 0;
-		uiState.rightIsDragging = false;
-		velocityX = 0;
-		isDragging = false;
-		return;
-	}
-
-	if (
-		!shouldStartDrawerGesture({
-			isOpen: uiState.mobileDrawerOpen,
-			target: e.target,
-			viewportWidth: window.innerWidth,
-			touchStartX: touch.clientX,
-			otherDrawerOpen: uiState.mobileRightDrawerOpen,
-		})
-	) {
-		return;
-	}
-
-	activeTouchId = touch.identifier;
-	activeGestureType = "left";
-	gesturePhase = "tracking";
-	gestureDirection = null;
-	pointerStartX = touch.clientX;
-	pointerStartY = touch.clientY;
-	lastPointerX = touch.clientX;
-	lastPointerTime = e.timeStamp;
-	dragOffsetPx = uiState.mobileDrawerOpen ? MOBILE_DRAWER_WIDTH_PX : 0;
-	velocityX = 0;
-	isDragging = false;
-}
-
-function handleTouchMove(e: TouchEvent) {
-	const touch = findTrackedTouch(e.touches);
-	if (!touch) return;
-
-	const dx = touch.clientX - pointerStartX;
-	const dy = touch.clientY - pointerStartY;
-	const absDx = Math.abs(dx);
-	const absDy = Math.abs(dy);
-
-	if (gestureDirection === null) {
-		const resolvedDirection = resolveDrawerGestureDirection({ absDx, absDy });
-		if (resolvedDirection === null) {
-			return;
-		}
-		if (resolvedDirection === "vertical") {
-			resetGestureState();
-			return;
-		}
-		gestureDirection = resolvedDirection;
-	}
-
-	const deltaTime = Math.max(e.timeStamp - lastPointerTime, 1);
-	velocityX = (touch.clientX - lastPointerX) / deltaTime;
-	lastPointerX = touch.clientX;
-	lastPointerTime = e.timeStamp;
-
-	if (activeGestureType === "right") {
-		const nextOffsetPx = getRightDrawerOffsetFromDrag({
-			isOpen: uiState.mobileRightDrawerOpen,
-			deltaX: dx,
-		});
-
-		if (!uiState.mobileRightDrawerOpen && nextOffsetPx <= 0) return;
-		if (
-			uiState.mobileRightDrawerOpen &&
-			nextOffsetPx >= MOBILE_DRAWER_WIDTH_PX &&
-			dx <= 0
-		)
-			return;
-
-		isDragging = true;
-		uiState.rightIsDragging = true;
-		uiState.rightDragOffsetPx = nextOffsetPx;
-		gesturePhase = uiState.mobileRightDrawerOpen
-			? "dragging-close"
-			: "dragging-open";
-	} else {
-		const nextOffsetPx = getDrawerOffsetFromDrag({
-			isOpen: uiState.mobileDrawerOpen,
-			deltaX: dx,
-		});
-
-		if (!uiState.mobileDrawerOpen && nextOffsetPx <= 0) return;
-		if (
-			uiState.mobileDrawerOpen &&
-			nextOffsetPx >= MOBILE_DRAWER_WIDTH_PX &&
-			dx >= 0
-		)
-			return;
-
-		isDragging = true;
-		dragOffsetPx = nextOffsetPx;
-		gesturePhase = uiState.mobileDrawerOpen
-			? "dragging-close"
-			: "dragging-open";
-	}
-
-	if (e.cancelable) {
-		e.preventDefault();
-	}
-}
-
-function finalizeGesture() {
-	if (!isDragging) {
-		resetGestureState();
-		return;
-	}
-
-	let shouldOpen: boolean;
-	if (activeGestureType === "right") {
-		shouldOpen = uiState.mobileRightDrawerOpen
-			? shouldKeepRightDrawerOpen({
-					offsetPx: uiState.rightDragOffsetPx,
-					velocityX,
-				})
-			: shouldOpenRightDrawer({
-					offsetPx: uiState.rightDragOffsetPx,
-					velocityX,
-				});
-	} else {
-		shouldOpen = uiState.mobileDrawerOpen
-			? shouldKeepDrawerOpen({ offsetPx: dragOffsetPx, velocityX })
-			: shouldOpenDrawer({ offsetPx: dragOffsetPx, velocityX });
-	}
-
-	beginSettling(shouldOpen);
-}
-
-function handleTouchEnd(e: TouchEvent) {
-	const touch = findTrackedTouch(e.changedTouches);
-	if (!touch) return;
-	finalizeGesture();
-}
-
-function handleTouchCancel(e: TouchEvent) {
-	const touch = findTrackedTouch(e.changedTouches);
-	if (!touch) return;
-	finalizeGesture();
-}
+const isLeftDragging = $derived(leftDragOffsetPx !== null);
+const isDrawerVisible = $derived(uiState.mobileDrawerOpen || isLeftDragging);
 
 const LEFT_SIDEBAR_PAGE_MIN_WIDTH = 640;
 
@@ -476,53 +237,36 @@ $effect(() => {
 	return () => window.removeEventListener("keydown", handleKeydown);
 });
 
+let drawerSwipe: ReturnType<typeof attachDrawerSwipe> | null = null;
+
 $effect(() => {
-	function onTouchStart(e: TouchEvent) {
-		handleTouchStart(e);
-	}
-	function onTouchMove(e: TouchEvent) {
-		handleTouchMove(e);
-	}
-	function onTouchEnd(e: TouchEvent) {
-		handleTouchEnd(e);
-	}
-	function onTouchCancel(e: TouchEvent) {
-		handleTouchCancel(e);
-	}
-
-	document.addEventListener("touchstart", onTouchStart, { passive: true });
-	document.addEventListener("touchmove", onTouchMove, { passive: false });
-	document.addEventListener("touchend", onTouchEnd, { passive: true });
-	document.addEventListener("touchcancel", onTouchCancel, { passive: true });
-
+	const swipe = attachDrawerSwipe(document, {
+		viewportWidth: () => window.innerWidth,
+		paused: () => pointerDrag.active || mediaLightbox.open,
+		hasDrawer: (side) => side === "left" || uiState.mobileRightDrawerAvailable,
+		isOpen: (side) =>
+			side === "left"
+				? uiState.mobileDrawerOpen
+				: uiState.mobileRightDrawerOpen,
+		setOpen: (side, open) => {
+			if (side === "left") uiState.mobileDrawerOpen = open;
+			else uiState.mobileRightDrawerOpen = open;
+		},
+		onDrag: (drag) => {
+			leftDragOffsetPx = drag?.side === "left" ? drag.offsetPx : null;
+			uiState.rightIsDragging = drag?.side === "right";
+			if (drag?.side === "right") uiState.rightDragOffsetPx = drag.offsetPx;
+		},
+	});
+	drawerSwipe = swipe;
 	return () => {
-		document.removeEventListener("touchstart", onTouchStart);
-		document.removeEventListener("touchmove", onTouchMove);
-		document.removeEventListener("touchend", onTouchEnd);
-		document.removeEventListener("touchcancel", onTouchCancel);
+		swipe.detach();
+		drawerSwipe = null;
 	};
 });
 
-// A long-press drag can activate after a drawer gesture already started
-// tracking the same finger. The drag wins: drop the tracking so the drawer
-// stops following the pointer and only the ghost moves.
 $effect(() => {
-	if (pointerDrag.active && activeTouchId !== null) resetGestureState();
-});
-
-$effect(() => {
-	if (gesturePhase !== "settling") return;
-
-	const timer = window.setTimeout(() => {
-		if (gesturePhase === "settling") {
-			gesturePhase = "idle";
-			activeGestureType = null;
-			if (!uiState.mobileRightDrawerOpen) uiState.rightDragOffsetPx = 0;
-			if (!uiState.mobileDrawerOpen) dragOffsetPx = 0;
-		}
-	}, DURATION_DRAWER_OUT);
-
-	return () => window.clearTimeout(timer);
+	if (pointerDrag.active) drawerSwipe?.cancel();
 });
 
 $effect(() => {
@@ -534,7 +278,7 @@ $effect(() => {
 	if (
 		uiState.mobileDrawerOpen ||
 		uiState.mobileRightDrawerOpen ||
-		isDragging ||
+		isLeftDragging ||
 		uiState.rightIsDragging
 	) {
 		document.body.classList.add("drawer-open");
@@ -650,7 +394,7 @@ onMount(() => {
 
   <!-- Mobile left drawer — outside flex container to avoid stacking context issues -->
   <MobileSidebarDrawer
-    dragOffsetPx={dragOffsetPx}
+    dragOffsetPx={leftDragOffsetPx ?? 0}
     isDragging={isLeftDragging}
     {isDrawerVisible}
   />

@@ -3016,7 +3016,12 @@ $effect(() => {
 // Close mobile right drawer when the sidebar becomes unavailable (e.g.
 // entering a minimal-access space) so it doesn't linger from a previous space.
 $effect(() => {
+	uiState.mobileRightDrawerAvailable = rightSidebarAvailable;
 	if (!rightSidebarAvailable) uiState.mobileRightDrawerOpen = false;
+	return () => {
+		uiState.mobileRightDrawerAvailable = false;
+		uiState.mobileRightDrawerOpen = false;
+	};
 });
 $effect(() => {
 	if (!pageMounted) return;

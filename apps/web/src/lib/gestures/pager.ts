@@ -18,6 +18,17 @@ export function addSample(samples: PagerSample[], t: number, x: number) {
 		samples.shift();
 }
 
+export function releaseVelocity(
+	samples: readonly PagerSample[],
+	releasedAt: number,
+) {
+	const first = samples[0];
+	const last = samples.at(-1);
+	if (!first || !last || last.t <= first.t) return 0;
+	if (releasedAt - last.t >= REST_MS) return 0;
+	return (last.x - first.x) / (last.t - first.t);
+}
+
 export function releasePage(options: {
 	samples: readonly PagerSample[];
 	originX: number;
@@ -26,14 +37,8 @@ export function releasePage(options: {
 	count: number;
 }) {
 	const { samples, originX, releasedAt, position, count } = options;
-	const first = samples[0];
-	const last = samples.at(-1);
-	const moving = last && releasedAt - last.t < REST_MS;
-	const velocity =
-		first && moving && last.t > first.t
-			? (last.x - first.x) / (last.t - first.t)
-			: 0;
-	const moved = (last?.x ?? originX) - originX;
+	const velocity = releaseVelocity(samples, releasedAt);
+	const moved = (samples.at(-1)?.x ?? originX) - originX;
 	const flick =
 		Math.abs(velocity) >= FLICK_VELOCITY_PX_PER_MS &&
 		Math.abs(moved) >= FLICK_MIN_PX;
