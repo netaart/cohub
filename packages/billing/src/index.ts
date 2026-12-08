@@ -44,6 +44,7 @@ export type {
   BillingQuotaReversalInput,
   BillingQuotaStatus,
   BillingOperations,
+  BillingPayment,
   BillingPaymentStatus,
   BillingPluginStatus,
   BillingProductBillingInterval,

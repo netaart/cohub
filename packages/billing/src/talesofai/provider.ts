@@ -2922,6 +2922,22 @@ export function createTalesofaiBillingOperations(
 
     redeemCode,
 
+    async hasPaid(input) {
+      await ensureCustomer({ userId: input.userId });
+      const { facts } = await sdk.admin.customers.getPurchaseFacts({
+        external_user_id: input.userId,
+        business_key: businessKey,
+        exclude_zero_amount: true,
+      });
+      return facts.order_purchase.exists || facts.subscription_purchase.exists;
+    },
+
+    async getPaymentAmountUsd(payment) {
+      if (payment.paidAmountUsd !== null) return payment.paidAmountUsd;
+      const product = await sdk.admin.products.get({ business_key: businessKey, product_key: payment.productKey });
+      return minorAmountToUsd(product.amount);
+    },
+
     async grantReferralReward(input) {
       const benefitKey =
         input.side === "inviter"
@@ -3366,17 +3382,32 @@ export function createBusinessBillingOperations(input: {
 const PAID_ORDER_SOURCES: readonly string[] = ["checkout", "provider_payment", "iap"];
 const PAID_PERIOD_SOURCES: readonly string[] = ["provider", "iap"];
 
-/** Real-money payments only: redemptions, manual grants, fully discounted charges and IAP sandbox purchases are excluded. */
+/** Paid charges only: redemptions, manual grants and fully discounted charges are excluded. */
 function webhookPayment(event: VerifiedOutboundWebhookEvent, businessKey: string): BillingWebhookEvent["payment"] {
   if (event.business.key !== businessKey) return null;
-  const payment =
+  const charge =
     event.type === "order.paid"
-      ? PAID_ORDER_SOURCES.includes(event.data.object.fulfillment_source) && !event.data.object.iap?.sandbox && event.data.object
+      ? PAID_ORDER_SOURCES.includes(event.data.object.fulfillment_source) && {
+          productKey: event.data.object.product.key,
+          source: event.data.object.fulfillment_source,
+          paidAt: event.data.object.paid_at,
+          amount: event.data.object.paid_amount_snapshot,
+        }
       : event.type === "subscription.activated"
-        ? PAID_PERIOD_SOURCES.includes(event.data.paid_period.fulfillment_source) && !event.data.object.iap?.sandbox && event.data.paid_period
+        ? PAID_PERIOD_SOURCES.includes(event.data.paid_period.fulfillment_source) && {
+            productKey: event.data.object.product.key,
+            source: event.data.paid_period.fulfillment_source,
+            paidAt: event.data.paid_period.paid_at,
+            amount: event.data.paid_period.paid_amount_snapshot,
+          }
         : null;
-  if (!payment || payment.paid_amount_snapshot <= 0) return null;
-  return { userId: event.customer.external_user_id, paidAt: new Date(payment.paid_at) };
+  if (!charge || charge.amount <= 0) return null;
+  return {
+    userId: event.customer.external_user_id,
+    paidAt: new Date(charge.paidAt),
+    productKey: charge.productKey,
+    paidAmountUsd: charge.source === "iap" ? null : minorAmountToUsd(charge.amount),
+  };
 }
 
 export function parseWebhook(input: { rawBody: Uint8Array; headers: Headers; secret: string; businessKey: string }): BillingWebhookEvent {

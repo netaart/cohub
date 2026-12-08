@@ -36,7 +36,7 @@ export type SpaceRole = "host" | "builder" | "guest";
 export type AccessPolicyRole = "builder" | "guest" | null;
 export type AccessPolicyResourceType = "space" | "session";
 export type ReferralCodeStatus = "active" | "revoked";
-export type ReferralStatus = "pending" | "qualified" | "rewarded" | "expired" | "capped";
+export type ReferralStatus = "pending" | "qualified" | "rewarded" | "expired" | "ineligible" | "capped";
 
 /** Endpoints of a reference: the kinds of resources that can point or be pointed at. */
 export type ReferenceResourceType =

@@ -47,6 +47,9 @@ const inviteeAmount = $derived(
 const inviterAmount = $derived(
 	dashboard ? formatUsd(dashboard.reward.inviterUsd) : "",
 );
+const minAmount = $derived(
+	dashboard ? formatUsd(dashboard.reward.minFirstPaymentUsd) : "",
+);
 const stats = $derived(
 	dashboard
 		? [
@@ -76,6 +79,8 @@ function statusLabel(item: ReferralListItem) {
 			return m.referral_processing({}, { locale });
 		case "expired":
 			return m.referral_expired({}, { locale });
+		case "ineligible":
+			return m.referral_ineligible({}, { locale });
 		case "capped":
 			return m.referral_capped({}, { locale });
 		case "pending":
@@ -119,7 +124,11 @@ async function shareLink() {
 		await share({
 			title: m.referral_try_title({}, { locale }),
 			text: m.referral_share_text(
-				{ amount: inviteeAmount, days: dashboard.reward.paymentWindowDays },
+				{
+					amount: inviteeAmount,
+					minAmount,
+					days: dashboard.reward.paymentWindowDays,
+				},
 				{ locale },
 			),
 			url: referralUrl,
@@ -167,7 +176,7 @@ async function rotateLink() {
 					<div class="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[6px] bg-brand-muted text-brand"><Gift class="h-4 w-4" /></div>
 					<div>
 						<h2 class="text-[16px] font-semibold tracking-tight text-text-primary">{m.referral_give_get({ inviteeAmount, inviterAmount }, { locale })}</h2>
-						<p class="mt-1 max-w-lg text-[12px] leading-5 text-text-tertiary">{m.referral_both_credits({}, { locale })}</p>
+						<p class="mt-1 max-w-lg text-[12px] leading-5 text-text-tertiary">{m.referral_both_credits({ minAmount }, { locale })}</p>
 					</div>
 				</div>
 
@@ -206,12 +215,12 @@ async function rotateLink() {
 								<ListRowText title={name} tooltip={name}>
 									{#snippet subtitle()}{item.profile?.username ? `@${item.profile.username} · ` : ""}{m.referral_joined({ date: formatDate(item.claimedAt, locale) }, { locale })}{/snippet}
 								</ListRowText>
-								<span class="shrink-0 text-[11px] {item.status === 'rewarded' ? 'text-status-running' : item.status === 'expired' || item.status === 'capped' ? 'text-text-placeholder' : 'text-text-tertiary'}">{statusLabel(item)}</span>
+								<span class="shrink-0 text-[11px] {item.status === 'rewarded' ? 'text-status-running' : item.status === 'expired' || item.status === 'ineligible' || item.status === 'capped' ? 'text-text-placeholder' : 'text-text-tertiary'}">{statusLabel(item)}</span>
 							</div>
 						{/each}
 					</div>
 				{/if}
-				<p class="mt-4 text-[10px] leading-4 text-text-placeholder">{m.referral_footnote({ windowDays: dashboard.reward.paymentWindowDays }, { locale })}</p>
+				<p class="mt-4 text-[10px] leading-4 text-text-placeholder">{m.referral_footnote({ minAmount, windowDays: dashboard.reward.paymentWindowDays }, { locale })}</p>
 			</section>
 		{/if}
 	</section>

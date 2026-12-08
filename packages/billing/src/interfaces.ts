@@ -668,11 +668,18 @@ export interface BusinessBillingOperations {
   consume(input: BusinessCreditConsumeInput): Promise<BusinessCreditConsumeResult>;
 }
 
+export type BillingPayment = {
+  userId: string;
+  paidAt: Date;
+  productKey: string;
+  paidAmountUsd: number | null;
+};
+
 export type BillingWebhookEvent = {
   id: string;
   type: string;
-  /** Set when the event is a real-money payment by a personal-business customer. */
-  payment: { userId: string; paidAt: Date } | null;
+  /** Set when the event is a paid charge by a personal-business customer. */
+  payment: BillingPayment | null;
 };
 
 export interface BillingOperations {
@@ -697,6 +704,8 @@ export interface BillingOperations {
   getSubscriptionPaymentAction(input: BillingUserRef & { subscriptionId: string }): Promise<{ checkoutUrl: string | null; reason: string | null }>;
   cancelSubscriptionAutoRenew(input: BillingUserRef & { subscriptionId: string }): Promise<BillingSubscriptionHistoryStatus>;
   redeemCode(input: BillingRedemptionInput): Promise<BillingRedemptionResult>;
+  hasPaid(input: BillingUserRef): Promise<boolean>;
+  getPaymentAmountUsd(payment: BillingPayment): Promise<number>;
   grantReferralReward(input: BillingReferralRewardInput): Promise<BillingReferralRewardResult>;
   preflightUsage(input: BillingUsagePreflightInput): Promise<BillingUsagePreflight>;
   recordUsage(input: BillingUsageRecordInput): Promise<BillingUsageRecordResult>;

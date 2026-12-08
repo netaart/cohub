@@ -109,8 +109,9 @@ cohub search "design review" --json
 
 ### 奖励规则
 
-- **奖励金额**：好友通过你的链接注册为 Cohub 新用户，并在领取后 **30 天** 内完成首次付费，双方各得 **$5.00** Cohub 积分。
-- **新用户窗口**：好友需在注册后 **24 小时** 内领取邀请链接。老用户无法领取、不能领取自己的链接，且每个账户只能绑定一次邀请关系。
+- **奖励金额**：从未在 Cohub 付费的好友领取你的链接后，在 **30 天** 内完成首次付费且不低于 **$10.00**，双方各得 **$5.00** Cohub 积分。
+- **仅限首次付费**：网页付款按折扣后的实付金额计算；应用内购买不论商店币种，都按商品的美元标价计算；Space 钱包充值不计入。首次付费低于 $10.00 时邀请即为未达标。
+- **谁可以领取**：尚未付费的账户，新老用户均可。不能领取自己的链接，且每个账户只能绑定一次邀请关系。
 - **概览统计**：页面展示已生效数量（处理中 + 已发放）、待付费数量和累计获得积分。
 
 每条邀请记录的状态含义如下：
@@ -121,6 +122,7 @@ cohub search "design review" --json
 | `qualified` | 处理中 | 已完成首付，正在发放积分 |
 | `rewarded` | 已发放 | 积分已到账 |
 | `expired` | 已过期 | 超过 30 天未完成首次付费 |
+| `ineligible` | 未达标 | 首次付费低于 $10.00，或在领取链接前已付费 |
 | `capped` | 已达上限 | 该邀请达到奖励上限 |
 
 ### 用 CLI 查看与更换链接
@@ -164,7 +166,7 @@ cohub feedback --runtime-logs "Local runtime stopped syncing"
 | `cohub profile update` 报错 `Nothing to update` | 未传 `--username` 或 `--display-name`，至少指定其中一个选项。 |
 | 头像上传提示格式不支持 | 仅接受 JPEG、PNG、GIF 或 WebP 图片，转换格式后再上传。 |
 | 删除标签返回 `403`（`label cannot be deleted`）或 `400`（`delete child labels first`） | 系统内置标签不能删除；删除父级自建标签前，需先删除或移出其子标签。 |
-| 领取邀请链接返回 `409`（`this is your referral link` / `referrals are for new users` / `a different referral was already applied`） | 不能领取自己的链接，老用户（超出注册 24 小时窗口）或已绑定过其他邀请的账户无法再次领取。 |
+| 领取邀请链接返回 `409`（`this is your referral link` / `referrals are for users making their first payment` / `a different referral was already applied`） | 邀请仅限尚未付费的账户，每个账户只能绑定一次，且不能领取自己的链接。 |
 | 打开邀请链接返回 `404`（`referral not found`） | 邀请码无效，或邀请人已更换链接；向邀请人索取最新链接。 |
 | `cohub referrals rotate` 报错 `Confirmation required` | 非交互式环境中更换链接必须加 `--yes`（`-y`）。 |
 | `cohub me activity` 报错 `Invalid range` | 使用 `--to` 时必须同时提供 `--from`，且 `--days` 不能与 `--from`/`--to` 混用。 |

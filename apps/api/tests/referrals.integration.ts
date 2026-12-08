@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, mock, test } from "node:test";
+import type { BillingPayment } from "@cohub/billing";
 import * as schema from "@cohub/db";
 import { drizzle } from "drizzle-orm/pglite";
 import { createTestDatabase } from "../../../scripts/test/database.mjs";
@@ -9,34 +10,38 @@ process.env.LOG_LEVEL = "silent";
 const client = await createTestDatabase();
 after(() => client.close());
 
+const paidUsers = new Set<string>();
 mock.module("../src/db/index.js", { namedExports: { db: drizzle(client, { schema }) } });
-mock.module("../src/user-profiles.js", { namedExports: { ensureCurrentUserProfile: async () => null } });
+mock.module("@cohub/billing", {
+  namedExports: {
+    billingOperations: {
+      status: { configured: false, reason: "test" },
+      hasPaid: async ({ userId }: { userId: string }) => paidUsers.has(userId),
+      getPaymentAmountUsd: async (payment: BillingPayment) => payment.paidAmountUsd,
+    },
+  },
+});
 
 const { claimReferral, ensureReferralCode, getReferralDashboard, qualifyReferralPayment } = await import("../src/referrals.js");
 
 const DAY_MS = 24 * 60 * 60_000;
 const user = (uuid: string) => ({ uuid }) as Parameters<typeof claimReferral>[1];
-const addProfile = (uuid: string, createdAt = new Date()) =>
-  client.query(
-    `INSERT INTO v2.user_profiles (user_uuid, logto_user_id, display_name, source, created_at) VALUES ($1, $1, $1, '{}', $2)`,
-    [uuid, createdAt],
-  );
 const invite = async (inviter: string, count: number) => {
   const { code } = await ensureReferralCode(inviter);
-  await addProfile(inviter);
   const invitees = Array.from({ length: count }, (_, index) => `${inviter}-invitee-${index}`);
-  for (const invitee of invitees) await addProfile(invitee);
   const results = await Promise.all(invitees.map((invitee) => claimReferral(code, user(invitee))));
   return { code, invitees, results };
 };
+const pay = (userId: string, paidAmountUsd: number, paidAt = new Date()) =>
+  qualifyReferralPayment({ userId, paidAt, productKey: "addon", paidAmountUsd });
 const statusOf = async (invitee: string) =>
   (await getReferralDashboard(invitee)).received?.status;
 
-test("claims stay open for the payment window", async () => {
+test("anyone who has never paid can claim, once, for the payment window", async () => {
   const { code, invitees, results } = await invite("claims", 7);
 
-  await addProfile("old", new Date(Date.now() - 2 * DAY_MS));
-  assert.equal((await claimReferral(code, user("old")))?.status, "existing_user");
+  paidUsers.add("paid");
+  assert.equal((await claimReferral(code, user("paid")))?.status, "already_paid");
   assert.equal((await claimReferral(code, user("claims")))?.status, "self");
 
   assert.ok(results.every((result) => result?.status === "pending" && result.created));
@@ -51,35 +56,44 @@ test("claims stay open for the payment window", async () => {
   }
 });
 
-test("every first payment qualifies and redeliveries are no-ops", async () => {
+test("a first payment at the minimum qualifies and redeliveries are no-ops", async () => {
   const { invitees } = await invite("payments", 7);
   const paidAt = new Date();
 
-  await Promise.all(invitees.map((invitee) => qualifyReferralPayment({ userId: invitee, paidAt })));
-  const redeliveredAt = new Date(paidAt.getTime() + 1000);
-  await Promise.all(invitees.map((invitee) => qualifyReferralPayment({ userId: invitee, paidAt: redeliveredAt })));
+  await Promise.all(invitees.map((invitee) => pay(invitee, 10, paidAt)));
+  await Promise.all(invitees.map((invitee) => pay(invitee, 10, new Date(paidAt.getTime() + 1000))));
 
   const dashboard = await getReferralDashboard("payments");
   assert.deepEqual(dashboard.summary, { total: 7, pending: 0, qualified: 7, rewarded: 0, earnedUsd: 0 });
   assert.deepEqual(new Set(dashboard.items.map((item) => item.qualifiedAt)), new Set([paidAt.toISOString()]));
 });
 
-test("only payments made between claiming and the deadline qualify", async () => {
+test("a first payment below the minimum settles the referral as ineligible", async () => {
+  const { invitees } = await invite("minimum", 1);
+  const [small = ""] = invitees;
+
+  await pay(small, 9.99);
+  await pay(small, 20);
+  assert.equal(await statusOf(small), "ineligible");
+});
+
+test("only a first payment made between claiming and the deadline qualifies", async () => {
   const { invitees } = await invite("window", 3);
   const [early = "", late = "", delayed = ""] = invitees;
   const now = Date.now();
 
-  await qualifyReferralPayment({ userId: early, paidAt: new Date(now - DAY_MS) });
-  assert.equal(await statusOf(early), "pending");
+  await pay(early, 10, new Date(now - DAY_MS));
+  await pay(early, 10);
+  assert.equal(await statusOf(early), "ineligible");
 
   await client.query(
     `UPDATE v2.referrals SET status = 'expired', claimed_at = $2, expires_at = $3 WHERE invitee_user_id = ANY($1)`,
     [[late, delayed], new Date(now - DAY_MS), new Date(now - 60_000)],
   );
-  await qualifyReferralPayment({ userId: late, paidAt: new Date(now) });
+  await pay(late, 10, new Date(now));
   assert.equal(await statusOf(late), "expired");
 
   // A delivery retried after the deadline still counts the payment made before it.
-  await qualifyReferralPayment({ userId: delayed, paidAt: new Date(now - 2 * 60_000) });
+  await pay(delayed, 10, new Date(now - 2 * 60_000));
   assert.equal(await statusOf(delayed), "qualified");
 });

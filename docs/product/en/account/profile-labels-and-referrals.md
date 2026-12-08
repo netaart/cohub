@@ -4,7 +4,7 @@ description: Manage your profile, username, device preferences, personal and Spa
 seoDescription: Configure your Cohub profile, username, theme, personal and Space labels, Command Palette search, referral links, activity stats, and bug feedback with CLI.
 ---
 
-This page covers the account-level tools that follow you across Spaces: editing your profile and device preferences, organizing Chats, Saves, and files with labels, searching with the Command Palette or CLI, inviting new users through referrals, checking account activity and public rankings, and sending feedback with diagnostic logs.
+This page covers the account-level tools that follow you across Spaces: editing your profile and device preferences, organizing Chats, Saves, and files with labels, searching with the Command Palette or CLI, inviting friends through referrals, checking account activity and public rankings, and sending feedback with diagnostic logs.
 
 ## Profile and General settings
 
@@ -109,8 +109,9 @@ Open **Settings → Referrals** (`/settings/referrals`) to copy or share your pe
 
 ### How rewards work
 
-- **Reward**: when a referred friend joins Cohub as a new user and makes their first payment within **30 days** of claiming your link, both the inviter and the invitee receive **$5.00** in Cohub credits.
-- **New-account window**: the friend must claim the link within **24 hours** of creating their account. Existing users cannot claim a referral link, you cannot claim your own link, and an account can only apply one referral.
+- **Reward**: when a friend who has never paid for Cohub claims your link and makes their first payment of at least **$10.00** within **30 days**, both the inviter and the invitee receive **$5.00** in Cohub credits.
+- **First payment only**: web payments count at the amount paid after discounts, and in-app purchases at the product's USD price, whatever the store's currency; Space wallet top-ups don't. A first payment below $10.00 makes the referral ineligible.
+- **Who can claim**: anyone who hasn't paid yet, new or existing account. You cannot claim your own link, and an account can only apply one referral.
 - **Dashboard summary**: **Settings → Referrals** shows successful referrals (qualified plus rewarded), referrals awaiting payment (pending), and total credits earned.
 
 Each referral row moves through these statuses:
@@ -121,6 +122,7 @@ Each referral row moves through these statuses:
 | `qualified` | Processing | First payment completed; credit payout is being processed |
 | `rewarded` | Rewarded | Credits have been issued |
 | `expired` | Expired | The 30-day payment window passed without a first payment |
+| `ineligible` | Not eligible | The first payment was below $10.00 or made before claiming the link |
 | `capped` | Capped | Reward cap reached for this referral |
 
 ### Managing referrals from the CLI
@@ -164,7 +166,7 @@ cohub feedback --runtime-logs "Local runtime stopped syncing"
 | `Nothing to update` from `cohub profile update` | Neither `--username` nor `--display-name` was provided. Pass at least one flag. |
 | `Avatar must be a JPEG, PNG, GIF, or WebP image` | Unsupported file format. Convert the image to JPEG, PNG, GIF, or WebP and retry. |
 | `403 label cannot be deleted` or `400 delete child labels first` | System labels (`Pinned`, `Archived`, `Liked`, or Space system roots) cannot be deleted. For nested user labels, delete or reparent child labels before deleting the parent. |
-| Referral claim returns `409` (`this is your referral link`, `referrals are for new users`, or `a different referral was already applied`) | Referrals only apply once per new account (within 24 hours of sign-up) and cannot be self-claimed. |
+| Referral claim returns `409` (`this is your referral link`, `referrals are for users making their first payment`, or `a different referral was already applied`) | Referrals are for accounts that haven't paid yet, apply only once per account, and cannot be self-claimed. |
 | Referral link returns `404` (`referral not found`) | The code is invalid or the inviter rotated their link. Ask the inviter for their current link. |
 | `Confirmation required` from `cohub referrals rotate` | Rotating a link in a non-interactive shell requires `--yes` (`-y`). |
 | `Invalid range` from `cohub me activity` | `--to` requires `--from`, and `--days` cannot be combined with `--from` or `--to`. |

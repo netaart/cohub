@@ -2002,13 +2002,14 @@ export type SpaceOverview = {
 
 // ─── Referral types ───
 
-export type ReferralStatus = "pending" | "qualified" | "rewarded" | "expired" | "capped";
+export type ReferralStatus = "pending" | "qualified" | "rewarded" | "expired" | "ineligible" | "capped";
 
 export type ReferralReward = {
   inviterUsd: number;
   inviteeUsd: number;
   /** Days after claiming within which the invitee's first payment qualifies the referral. */
   paymentWindowDays: number;
+  minFirstPaymentUsd: number;
 };
 
 export type PublicReferral = {
