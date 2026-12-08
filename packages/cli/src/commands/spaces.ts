@@ -1884,6 +1884,8 @@ function registerSessions(spacesCmd: Command): void {
           { metric: "Tokens", value: own.usage?.totalTokens },
           { metric: "Execution time (ms)", value: own.elapsedMs },
           { metric: "Model time (ms)", value: own.modelMs == null ? null : Math.round(own.modelMs) },
+          { metric: "Tool time (ms)", value: own.toolMs == null ? null : Math.round(own.toolMs) },
+          { metric: "Model + other (ms)", value: own.unsplitMs == null || own.unsplitMs === 0 ? null : Math.round(own.unsplitMs) },
           { metric: "Model cost (USD)", value: own.modelCostUsd },
           { metric: "Content generation cost (USD)", value: own.generationCostUsd },
           { metric: "Hook runs", value: own.hookRuns || null },

@@ -395,7 +395,8 @@ export async function completeNativeTurn(spaceId: string, userId: string, sessio
     // Independent of how the messages were split across frames. Turns finalized before staging hold `digest(input)`.
     const thinking = input.thinkingLevel ? { thinkingLevel: input.thinkingLevel } : {};
     const completionDigest = digest({ ...thinking, messages: digests, status: input.status, completedAt: input.completedAt });
-    const replay = receipt.completionDigest === completionDigest || receipt.completionDigest === digest({ ...input, messages: input.messages.map(withoutHost) });
+    const { requests, ...legacy } = input;
+    const replay = receipt.completionDigest === completionDigest || receipt.completionDigest === digest({ ...legacy, messages: input.messages.map(withoutHost) });
     if (receipt.completionDigest && !replay) conflict("Turn result is immutable");
     if (terminal.has(turn.status)) {
       // Replay of the exact same completion: only the artifact snapshot may still be missing.
@@ -426,7 +427,7 @@ export async function completeNativeTurn(spaceId: string, userId: string, sessio
       summary: { text: final?.text ?? null, finishReason: input.status },
       completedAt, durationMs: Math.min(2_147_483_647, Math.max(0, completedAt.getTime() - (turn.startedAt?.getTime() ?? completedAt.getTime()))), updatedAt: new Date(),
       meta: { ...meta, ...(meta.harness === "codex" && final?.model && final.provider ? { model: final.model, provider: final.provider } : {}),
-        ...(input.thinkingLevel ? { requestedThinkingLevel: input.thinkingLevel } : {}), metrics: { ...record(meta.metrics), version: 1, tools: collectToolMetrics(messages.map((message) => message.content)) }, ...(meta.initiator === "agent" ? {} : { runtimeArchiveStatus: "pending" }), nativeSync: { ...receipt, completionDigest, ...(imported ? { originalCompletedAt: input.completedAt } : {}) } },
+        ...(input.thinkingLevel ? { requestedThinkingLevel: input.thinkingLevel } : {}), metrics: { ...record(meta.metrics), version: 1, tools: collectToolMetrics(messages.map((message) => message.content)), ...(requests?.length ? { requests: Object.fromEntries(requests.map((request) => [request.id, request])) } : {}) }, ...(meta.initiator === "agent" ? {} : { runtimeArchiveStatus: "pending" }), nativeSync: { ...receipt, completionDigest, ...(imported ? { originalCompletedAt: input.completedAt } : {}) } },
     }).where(and(eq(sessionTurns.id, turnId), runtimeResolutionOpen, inArray(sessionTurns.status, ["running", "abort_requested"]))).returning();
     if (!next) conflict("Execution was resolved");
     return { changed: true, turn: next, messages, projection: { latestMessageText: final?.text ?? turn.userText, lastMessageId: final?.id, completedAt } };

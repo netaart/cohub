@@ -100,6 +100,8 @@ function label(key: StatsLabelKey) {
 			return m.stats_model_time({}, options);
 		case "toolTime":
 			return m.stats_tool_time({}, options);
+		case "unsplitTime":
+			return m.stats_unsplit_time({}, options);
 		case "otherTime":
 			return m.stats_other_time({}, options);
 		case "calls":

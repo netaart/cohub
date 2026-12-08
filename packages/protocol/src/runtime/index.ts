@@ -7,11 +7,13 @@ import { harnessArchiveSchema, type HarnessArchive } from "./archive.js";
 import { nativeRuntimeEventSchema } from "./native.js";
 import { isLocalHarness, LOCAL_HARNESSES, localHarnessSchema, type LocalHarness } from "./harnesses.js";
 import { clampThinkingLevel, isModelThinkingLevel, modelThinkingLevelSchema, type ModelThinkingLevel } from "../model/thinking.js";
+import { turnRequestsSchema, type RequestMetric } from "../model/metrics.js";
 import { usageLimitsSchema } from "../usage-limits.js";
 export * from "./archive.js";
 export * from "./credential.js";
 export * from "./harnesses.js";
 export * from "./native.js";
+export { TURN_MAX_REQUESTS, type RequestMetric } from "../model/metrics.js";
 export {
   fingerprintProjectionTurns,
   isProjectionCompaction,
@@ -235,7 +237,7 @@ export function parseRuntimeRegistration(raw: string): RuntimeRegistration | nul
 }
 
 /** Control frames a Gateway accepts beyond the base protocol; older Gateways omit the list. */
-export const RUNTIME_CONTROL_FEATURES = ["capabilities", "approvals", "nativeMessages", "handoff", "limits", "nativeTriggers", "nativeTasks"] as const;
+export const RUNTIME_CONTROL_FEATURES = ["capabilities", "approvals", "nativeMessages", "handoff", "limits", "nativeTriggers", "nativeTasks", "nativeRequests"] as const;
 export const runtimeReadySchema = z.object({ type: z.literal("runtime.ready"), connectionId: z.string().uuid(), features: z.array(z.string()).optional() });
 
 export type RuntimeExecutionIdentity = { spaceId: string; sessionId: string; turnId: string; harness: LocalHarness };
@@ -321,7 +323,7 @@ export type RuntimeExecutionEvent =
   | { type: "text.delta"; ordinal: number; index: number; kind: "text" | "thinking"; delta: string }
   | { type: "content.replace"; ordinal: number; content: ContentBlock[] }
   | { type: "message.commit"; message: RuntimeMessage }
-  | { type: "turn.end"; message: RuntimeMessage; archive?: HarnessArchive | null; resume: "native" | "restored" | "handoff" | "new" }
+  | { type: "turn.end"; message: RuntimeMessage; archive?: HarnessArchive | null; resume: "native" | "restored" | "handoff" | "new"; requests?: RequestMetric[] }
   | { type: "context.required"; pendingTurnIds?: string[] }
   | { type: "turn.acknowledged" }
   | { type: "turn.error"; message: string; uncertain?: boolean; notStarted?: boolean };
@@ -349,7 +351,7 @@ export const runtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("text.delta"), ordinal, index: ordinal, kind: z.enum(["text", "thinking"]), delta: z.string() }),
   z.object({ type: z.literal("content.replace"), ordinal, content }),
   z.object({ type: z.literal("message.commit"), message: runtimeMessageSchema }),
-  z.object({ type: z.literal("turn.end"), message: runtimeMessageSchema, archive: harnessArchiveSchema.nullable().optional(), resume: z.enum(["native", "restored", "handoff", "new"]) }),
+  z.object({ type: z.literal("turn.end"), message: runtimeMessageSchema, archive: harnessArchiveSchema.nullable().optional(), resume: z.enum(["native", "restored", "handoff", "new"]), requests: turnRequestsSchema }),
   z.object({ type: z.literal("context.required"), pendingTurnIds: z.array(id).max(LOCAL_HARNESSES.length).optional() }),
   z.object({ type: z.literal("turn.acknowledged") }),
   z.object({ type: z.literal("turn.error"), message: z.string().max(16_384), uncertain: z.boolean().optional(), notStarted: z.boolean().optional() }),

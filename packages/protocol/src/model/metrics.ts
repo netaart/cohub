@@ -22,6 +22,8 @@ export const requestMetricSchema = z.object({
   imageToText: z.object({ calls: count, durationMs: count, usage: usageSchema.nullable(), unknownUsageCalls: count }).optional(),
 });
 export type RequestMetric = z.infer<typeof requestMetricSchema>;
+export const TURN_MAX_REQUESTS = 2_000;
+export const turnRequestsSchema = z.array(requestMetricSchema).max(TURN_MAX_REQUESTS).optional().catch(undefined);
 
 /** Merged wall-clock tool intervals kept for timelines; the closest are coalesced beyond this many on write. */
 const TOOL_TIMELINE_INTERVALS = 64;
@@ -56,6 +58,7 @@ export const executionStatsSchema = z.object({
   calls: optionalCount, failedCalls: optionalCount, unknownUsageCalls: count,
   toolCalls: optionalCount, toolErrors: optionalCount,
   elapsedMs: optionalCount, queueMs: optionalCount, modelMs: optionalCount, toolMs: optionalCount,
+  unsplitMs: optionalCount.default(null),
   retryCount: optionalCount, retryWaitMs: optionalCount,
   ttftMs: count, ttftSamples: count, outputMs: count, timedOutputTokens: count,
   compactions: count, compactionMs: optionalCount, compactionUsage: usageSchema.nullable(),
@@ -143,7 +146,7 @@ export function readFreshSessionStats(meta: unknown, now = Date.now()): SessionS
 export function emptyExecutionStats(): ExecutionStats {
   return {
     turns: 0, generations: 0, calls: null, failedCalls: null, unknownUsageCalls: 0,
-    toolCalls: null, toolErrors: null, elapsedMs: null, queueMs: null, modelMs: null, toolMs: null,
+    toolCalls: null, toolErrors: null, elapsedMs: null, queueMs: null, modelMs: null, toolMs: null, unsplitMs: null,
     retryCount: null, retryWaitMs: null, ttftMs: 0, ttftSamples: 0, outputMs: 0, timedOutputTokens: 0,
     compactions: 0, compactionMs: null, compactionUsage: null, imageToTextCalls: 0, imageToTextMs: null,
     usage: null, modelCostUsd: null, generationCostUsd: null,
@@ -192,7 +195,7 @@ export type StatsTurn = {
   completedAt?: string | Date | null; meta?: unknown; intermediateSummary?: SessionTurnIntermediateSummary | null;
 };
 /** Bump when `readTurnStats` changes; stored Turn stats rebuild lazily. */
-export const TURN_STATS_VERSION = 2;
+export const TURN_STATS_VERSION = 3;
 export type TurnStatsRecord = { version: number; stats: ExecutionStats };
 
 export const SETTLED_STATS_TURN_STATUSES = ["completed", "failed", "interrupted", "cancelled", "merged"] as const;
@@ -281,7 +284,14 @@ export function readTurnStats(turn: StatsTurn): ExecutionStats {
       result.partial = true;
     }
     if (result.usage?.totalTokens != null && knownRequestTokens > result.usage.totalTokens) result.partial = true;
-  } else if (!compact && !generation && meta.llm !== false) result.partial = true;
+    if (result.toolMs != null && metrics?.tools?.intervals) {
+      const spans = mergeSpans(requests.flatMap((request) => request.completedAt != null && request.completedAt > request.startedAt ? [[request.startedAt, request.completedAt] as const] : []));
+      result.toolMs = Math.min(result.toolMs, outsideMs(metrics.tools.intervals, spans));
+    }
+  } else if (!compact && !generation && meta.llm !== false) {
+    result.partial = true;
+    if (result.elapsedMs != null) result.unsplitMs = Math.max(0, result.elapsedMs - (result.toolMs ?? 0));
+  }
   else if (meta.llm === false) result.calls = 0;
   if (result.unknownUsageCalls > 0) result.partial = true;
   if (generation) {
@@ -311,6 +321,21 @@ export function collectImageToTextTiming(metas: readonly unknown[]) {
   return { durationMs, timedCalls };
 }
 
+function mergeSpans(spans: readonly (readonly [number, number])[]): [number, number][] {
+  const merged: [number, number][] = [];
+  for (const [start, end] of [...spans].sort((a, b) => a[0] - b[0])) {
+    const last = merged.at(-1);
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  return merged;
+}
+
+function outsideMs(spans: readonly (readonly [number, number])[], cut: readonly (readonly [number, number])[]) {
+  return spans.reduce((total, [start, end]) => total + end - start
+    - cut.reduce((overlap, [from, to]) => overlap + Math.max(0, Math.min(end, to) - Math.max(start, from)), 0), 0);
+}
+
 /** Union of measured tool intervals. Parent wrappers/parallel children do not inflate wall time. */
 export function collectToolMetrics(contents: readonly (readonly ContentBlock[])[]): ToolMetrics {
   const tools = new Map<string, { error: boolean; start: number | null; end: number | null }>();
@@ -323,13 +348,8 @@ export function collectToolMetrics(contents: readonly (readonly ContentBlock[])[
     const end = typeof timing.completedAt === "string" ? finite(Date.parse(timing.completedAt)) : null;
     tools.set(id, { error: previous?.error === true || (block.type === "tool_result" && block.is_error === true), start: start ?? previous?.start ?? null, end: end ?? previous?.end ?? null });
   }
-  const intervals = [...tools.values()].flatMap(({ start, end }) => start != null && end != null && end >= start ? [[start, end] as const] : []).sort((a, b) => a[0] - b[0]);
-  const merged: [number, number][] = [];
-  for (const [start, end] of intervals) {
-    const last = merged.at(-1);
-    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
-    else merged.push([start, end]);
-  }
+  const intervals = [...tools.values()].flatMap(({ start, end }) => start != null && end != null && end >= start ? [[start, end] as const] : []);
+  const merged = mergeSpans(intervals);
   const activeMs = merged.reduce((total, [start, end]) => total + end - start, 0);
   while (merged.length > TOOL_TIMELINE_INTERVALS) {
     let narrowest = Number.POSITIVE_INFINITY;

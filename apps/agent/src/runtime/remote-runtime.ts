@@ -9,6 +9,7 @@ import { logger } from "../logger.js";
 import { getActiveTraceIdentifiers } from "@cohub/infra/tracing";
 import { getSpaceSandbox } from "../api.js";
 import { persistAssistantMessage, persistBatchUserMessages } from "../persistence.js";
+import { persistTurnRequests } from "../metrics.js";
 import { createRuntimeStream } from "../stream/runtime-stream.js";
 import { loadRuntimeContext } from "./context-store.js";
 import { buildUserMessagesForBatch, type ClaimedTurnBatch } from "../batch.js";
@@ -152,6 +153,7 @@ export async function executeRemoteHarnessTurn(input: {
           if (readRuntimeRecovery(current?.meta)?.state === "confirmed_stopped") throw new RuntimeExecutionUncertainError("Execution was manually resolved; late result retained locally");
           await stream.flush();
           input.leaseSignal?.throwIfAborted();
+          if (event.type === "turn.end" && event.requests?.length) await persistTurnRequests(user.turnId, event.requests);
           if (event.type === "turn.end" || event.message.content.length) {
             await persistAssistantMessage({
               spaceId: input.spaceId, spaceSessionId: input.sessionId, userMessageId,

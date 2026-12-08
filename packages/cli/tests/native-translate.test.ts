@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { mock, test } from "node:test";
 import { forwardedEvent } from "../src/runtime/native/pi-extension.js";
 import { piTranslator } from "../src/runtime/native/translate.js";
 
@@ -12,7 +12,9 @@ test("Pi live translation drops tool results without a call", () => {
   assert.deepEqual(translator.last().content.map((block) => block.type), ["tool_use", "tool_result"]);
 });
 
-test("Pi events reach the Runtime without their context, translated the same", () => {
+test("Pi events reach the Runtime without their context, translated the same", (t) => {
+  mock.timers.enable({ apis: ["Date"], now: 0 });
+  t.after(() => mock.timers.reset());
   const message = { role: "assistant", content: [{ type: "text", text: "done" }, { type: "toolCall", id: "call", name: "bash", arguments: { command: "ls" } }], stopReason: "toolUse", provider: "p", model: "m" };
   const context = { contextEntries: [message], contextMessages: [message], llmMessages: [message] };
   const events = [

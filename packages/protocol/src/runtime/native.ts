@@ -1,6 +1,7 @@
 import * as z from "zod";
 import { contentBlockSchema } from "../core/content-schema.js";
 import { modelThinkingLevelSchema } from "../model/thinking.js";
+import { turnRequestsSchema } from "../model/metrics.js";
 import { localHarnessSchema } from "./harnesses.js";
 
 const id = z.uuid();
@@ -70,6 +71,7 @@ export const nativeTurnCompleteSchema = z.object({
   from: messageOrdinal.optional(),
   status: z.enum(["completed", "failed", "interrupted"]),
   completedAt: z.iso.datetime(),
+  requests: turnRequestsSchema,
 }).strict();
 export type NativeTurnComplete = z.infer<typeof nativeTurnCompleteSchema>;
 

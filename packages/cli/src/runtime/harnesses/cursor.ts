@@ -14,6 +14,7 @@ import { fitHandoff } from "./handoff-budget.js";
 import {
   acceptsCursorDirectory, acceptsCursorTranscript, CURSOR_PROVIDER as PROVIDER, cursorChatsRoot, cursorConfigDirectory, cursorProjectsRoot, cursorSessionHeader, cursorTranscriptPath, readCursorTranscript,
 } from "./cursor-transcript.js";
+import { RequestClock } from "./request-clock.js";
 import { array, harnessCommand, harnessExecutableCandidates, localStateDirectory, missing, probe, runningTool, text, toolTiming, turnEnvironment, writeImage } from "./process.js";
 import type { HarnessModel, HarnessRun, HarnessTurn, LocalHarnessAdapter } from "./types.js";
 import { catalogCommand, listedCommands } from "./commands.js";
@@ -248,9 +249,10 @@ type Step = { ordinal: number; content: ContentBlock[]; modelCallId: string };
  * Maps `--output-format stream-json --stream-partial-output` onto Cohub's streaming protocol. A reply
  * step ends once its tool calls returned. Cursor repeats a step's streamed text as one line right
  * before a tool call, question or retry (with a timestamp) and at the end (without one); such a line
- * is held until the next event says whether it was a repeat.
+ * is held until the next event says whether it was a repeat. Cursor never says when a model call
+ * ends: one runs from the prompt or the last returned tool to its last output.
  */
-export function cursorTranslator(emit: (event: RuntimeExecutionEvent) => void, identity: { model: string | null }) {
+export function cursorTranslator(emit: (event: RuntimeExecutionEvent) => void, identity: { model: string | null }, clock = new RequestClock()) {
   const steps: Step[] = [];
   const owners = new Map<string, Step>();
   let current: Step | null = null;
@@ -306,6 +308,7 @@ export function cursorTranslator(emit: (event: RuntimeExecutionEvent) => void, i
     result: () => final,
     last,
     push(event: JsonRecord): boolean {
+      if (event.type === "assistant" || (event.type === "thinking" && event.subtype === "delta") || (event.type === "tool_call" && event.subtype === "started")) clock.output();
       if (event.type === "assistant") {
         const value = array(record(event.message).content).map((block) => text(record(block).text)).join("");
         if (typeof event.timestamp_ms !== "number" || text(event.model_call_id)) whole(value);
@@ -317,7 +320,8 @@ export function cursorTranslator(emit: (event: RuntimeExecutionEvent) => void, i
       if ((event.type === "tool_call" && event.subtype === "started") || (event.type === "interaction_query" && event.subtype === "request") || event.type === "retry") {
         held = null; streamed = "";
       } else release();
-      if (event.type === "system" && event.subtype === "init") { model ??= text(event.model) || null; return false; }
+      if (event.type === "system" && event.subtype === "init") { model ??= text(event.model) || null; clock.ready(); return false; }
+      if (event.type === "retry") { clock.end({ model, status: "failed" }); clock.ready(); return false; }
       if (event.type === "thinking") {
         if (event.subtype === "delta") append("thinking", text(event.text));
         else open = null;
@@ -342,12 +346,15 @@ export function cursorTranslator(emit: (event: RuntimeExecutionEvent) => void, i
           const result = cursorResult(tool.result ?? {});
           const next = step.content[index + 1];
           step.content.splice(index + 1, next?.type === "tool_result" && next.tool_use_id === id ? 1 : 0, { type: "tool_result", tool_use_id: id, ...result, ...toolTiming(startedAt) });
+          clock.settle({ model });
+          clock.ready();
         }
         replace(step);
         return false;
       }
       if (event.type !== "result") return false;
       const failed = event.is_error === true || event.subtype !== "success";
+      clock.settle({ model, status: failed ? "failed" : "completed" });
       final = { ...last(), stopReason: failed ? "error" : "stop", errorMessage: failed ? text(event.result) || "Turn failed" : null, usage: cursorUsage(event.usage) };
       return true;
     },
@@ -392,7 +399,7 @@ async function runCursor(executor: Executor, turn: HarnessTurn): Promise<Harness
   // Without a control plane, a terminal chat is read-only: Cohub continues only chats it started.
   const prepared = await prepare((transcript) => transcript.path !== turn.diverged && transcript.origin === "cohub");
   let session = prepared.session;
-  const translator = cursorTranslator(turn.emit, { model: input.model && input.model !== DEFAULT_MODEL ? input.model : null });
+  const translator = cursorTranslator(turn.emit, { model: input.model && input.model !== DEFAULT_MODEL ? input.model : null }, turn.clock);
   let message: RuntimeMessage = { ordinal: 0, content: [] };
   let host: JsonRpcProcess | null = null;
   let directory: string | null = null;

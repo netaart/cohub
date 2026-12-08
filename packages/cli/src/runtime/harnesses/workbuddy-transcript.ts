@@ -4,9 +4,11 @@ import { iso, type NativeTranscript, type NativeTranscriptTurn } from "../native
 import { chainBranch, extendTurn, readChainedLines, startTurn } from "./chained-transcript.js";
 import { array, identifiable, text } from "./process.js";
 import { streamUsage } from "./stream-json.js";
+import { RequestClock } from "./request-clock.js";
 
 export const WORKBUDDY_REPLY_ENDED = ["stop", "aborted", "error"];
 const INTERRUPTED = "Interrupted by user";
+const recordedAt = (value: JsonRecord) => typeof value.timestamp === "number" ? value.timestamp : Date.parse(text(value.timestamp));
 
 function items(value: unknown): ContentBlock[] {
   return array(value).flatMap((entry): ContentBlock[] => {
@@ -31,7 +33,7 @@ function toolOutput(value: unknown): string | ContentBlock[] {
 
 /**
  * CodeBuddy stores Responses-style items linked by `parentId`: a user message starts a Turn, and each
- * model step (`providerData.messageId`) is one message. Interactive sessions record each end
+ * model step (`providerData.messageId`) is one message and one model request. Interactive sessions record each end
  * (`turn-metrics`, outside the chain); `-p` sessions do not.
  */
 export async function readWorkbuddyTranscript(path: string, nativeSessionId: string, signal?: AbortSignal): Promise<NativeTranscript> {
@@ -44,11 +46,19 @@ export async function readWorkbuddyTranscript(path: string, nativeSessionId: str
   const steps = new Map<string, NativeTurnMessage>();
   let cwd = "", cloudSessionId = "", completedAt = "";
   let current: NativeTranscriptTurn | null = null;
+  let clock = RequestClock.recorded();
+  let answering: NativeTurnMessage | null = null;
+  const answered = () => {
+    if (answering) clock.settle({ model: answering.model, usage: answering.usage, status: answering.stopReason === "error" ? "failed" : answering.stopReason === "aborted" ? "interrupted" : "completed" });
+    answering = null;
+  };
   const finish = () => {
     if (!current) return;
     const last = current.messages.at(-1);
     const status = !last || last.stopReason === "aborted" || last.stopReason === "tool_use" ? "interrupted" : last.stopReason === "error" ? "failed" : "completed";
-    current.result = { messages: current.messages, completedAt: completedAt || current.startedAt, status };
+    answered();
+    const requests = clock.finish(status);
+    current.result = { messages: current.messages, completedAt: completedAt || current.startedAt, status, ...(requests.length ? { requests } : {}) };
     turns.push(current);
     current = null;
   };
@@ -62,6 +72,8 @@ export async function readWorkbuddyTranscript(path: string, nativeSessionId: str
       current = startTurn(line, text(value.id), turns.at(-1)?.key ?? null, items(value.content), text(cohub.turnId));
       completedAt = current.startedAt;
       owners.clear(); steps.clear();
+      clock = RequestClock.recorded(); answering = null;
+      clock.ready(recordedAt(value));
       continue;
     }
     if (!current) continue;
@@ -74,6 +86,8 @@ export async function readWorkbuddyTranscript(path: string, nativeSessionId: str
         current?.messages.push(target);
         if (step) steps.set(step, target);
       }
+      if (answering !== target) { answered(); answering = target; }
+      clock.running(recordedAt(value));
       return target;
     };
     if (value.type === "message" && value.role === "assistant") {
@@ -97,6 +111,8 @@ export async function readWorkbuddyTranscript(path: string, nativeSessionId: str
       if (usage) target.usage = usage;
       owners.set(value.callId, target);
     } else if (value.type === "function_call_result") {
+      answered();
+      clock.ready(recordedAt(value));
       const id = text(value.callId);
       owners.get(id)?.content.push({ type: "tool_result", tool_use_id: id, content: toolOutput(value.output) });
     }

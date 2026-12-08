@@ -2994,6 +2994,7 @@
 	"stats_loading": "Loading statistics…",
 	"stats_unavailable": "Could not refresh statistics.",
 	"stats_other_time": "Other",
+	"stats_unsplit_time": "Model + other",
 	"stats_cached": "Cached",
 	"stats_time": "Time",
 	"stats_token_usage": "Tokens",

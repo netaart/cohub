@@ -22,6 +22,7 @@ export type StatsLabelKey =
 	| "queue"
 	| "modelTime"
 	| "toolTime"
+	| "unsplitTime"
 	| "otherTime"
 	| "calls"
 	| "tools"
@@ -46,7 +47,7 @@ export type StatsItem = { key: StatsLabelKey; value: string };
 
 export type StatsSegment = StatsItem & {
 	share: number;
-	tone: "brand" | "strong" | "muted" | "faint" | "info";
+	tone: "brand" | "brandSoft" | "strong" | "muted" | "faint" | "info";
 };
 
 export type StatsBreakdown = { segments: StatsSegment[]; facts: StatsItem[] };
@@ -72,6 +73,7 @@ export type StatsContext = { tokens: number; window: number | null };
 
 export function statsToneClass(tone: StatsSegment["tone"]) {
 	if (tone === "brand") return "bg-brand";
+	if (tone === "brandSoft") return "bg-brand/40";
 	if (tone === "strong") return "bg-text-tertiary";
 	if (tone === "muted") return "bg-text-placeholder/60";
 	if (tone === "info") return "bg-info/55";
@@ -83,6 +85,7 @@ export const statsTimeTone = {
 	queue: "faint",
 	modelTime: "brand",
 	toolTime: "strong",
+	unsplitTime: "brandSoft",
 	otherTime: "muted",
 } as const satisfies Record<string, StatsSegment["tone"]>;
 
@@ -201,9 +204,11 @@ export function buildStatsViewModel(
 	else item(totals, "generationCost", generationCost);
 
 	const toolMs = stats.toolCalls ? stats.toolMs : null;
-	// Execution time the model and tool intervals do not explain (local harnesses report no model time).
 	const otherMs = finite(stats.elapsedMs)
-		? stats.elapsedMs - (stats.modelMs ?? 0) - (toolMs ?? 0)
+		? stats.elapsedMs -
+			(stats.modelMs ?? 0) -
+			(toolMs ?? 0) -
+			(stats.unsplitMs ?? 0)
 		: null;
 	const timeFacts: StatsItem[] = [];
 	if (stats.calls) item(timeFacts, "calls", number(stats.calls));
@@ -228,6 +233,11 @@ export function buildStatsViewModel(
 			{ key: "queue", value: stats.queueMs, tone: statsTimeTone.queue },
 			{ key: "modelTime", value: stats.modelMs, tone: statsTimeTone.modelTime },
 			{ key: "toolTime", value: toolMs, tone: statsTimeTone.toolTime },
+			{
+				key: "unsplitTime",
+				value: stats.unsplitMs,
+				tone: statsTimeTone.unsplitTime,
+			},
 			{
 				key: "otherTime",
 				value:
@@ -315,7 +325,7 @@ export function buildStatsViewModel(
 }
 
 export type StatsTimelinePart = {
-	key: "hookTime" | "queue" | "modelTime" | "toolTime" | "otherTime";
+	key: "hookTime" | "queue" | "modelTime" | "toolTime" | "unsplitTime" | "otherTime";
 	left: number;
 	width: number;
 	failed?: boolean;
@@ -470,13 +480,16 @@ export function buildSessionTimeline(
 				queue + (stats.modelMs ?? 0),
 				durationMs - tool,
 			);
+			const toolEnd = modelEnd + tool;
+			const unsplitEnd = Math.min(durationMs, toolEnd + (stats.unsplitMs ?? 0));
 			const { parts, breakdown } = measure(
 				durationMs,
 				[
 					{ key: "hookTime", start: 0, end: hooks },
 					{ key: "queue", start: hooks, end: queue },
 					{ key: "modelTime", start: queue, end: modelEnd },
-					{ key: "toolTime", start: modelEnd, end: modelEnd + tool },
+					{ key: "toolTime", start: modelEnd, end: toolEnd },
+					{ key: "unsplitTime", start: toolEnd, end: unsplitEnd },
 				],
 				locale,
 			);

@@ -8,7 +8,8 @@ import { createZstdDecompress } from "node:zlib";
 import { pipeline } from "node:stream/promises";
 import { isModelThinkingLevel, type ContentBlock, type NativeTurnComplete, type NativeTurnMessage } from "@neta-art/cohub";
 import { identifiable } from "../harnesses/process.js";
-import { piContent } from "./translate.js";
+import { RequestClock } from "../harnesses/request-clock.js";
+import { codexResponses, piContent } from "./translate.js";
 import { codexContext, codexTokenTotals, codexUsage } from "../codex-usage.js";
 import { record, type JsonRecord } from "../json-rpc.js";
 
@@ -316,10 +317,15 @@ function parsePiTranscript(lines: Line[], options: { settled?: boolean; leafId?:
   const calls = new Map<string, NativeTurnMessage>(); // tool call id → owning message
   let pendingMarker: string | null = null;
   let completedAt = iso(header.timestamp);
+  let clock = RequestClock.recorded();
   const finish = (settled: boolean) => {
     if (!current) return;
     const last = messages.at(-1);
-    if (settled) current.result = { messages, completedAt, status: !last || ["aborted", "pending", "toolUse"].includes(last.stopReason ?? "") ? "interrupted" : last?.errorMessage || last?.stopReason === "error" ? "failed" : "completed" };
+    if (settled) {
+      const status = !last || ["aborted", "pending", "toolUse"].includes(last.stopReason ?? "") ? "interrupted" : last?.errorMessage || last?.stopReason === "error" ? "failed" : "completed";
+      const requests = clock.finish(status, Date.parse(completedAt));
+      current.result = { messages, completedAt, status, ...(requests.length ? { requests } : {}) };
+    }
     turns.push(current);
   };
   for (const line of branch) {
@@ -347,14 +353,19 @@ function parsePiTranscript(lines: Line[], options: { settled?: boolean; leafId?:
       if (cloudTurnId && !text(record(header.cohub).sessionId) && !text(record(header.affinity).sessionId)) cloudSessionId = text(record(message.meta).sourceSessionId) || cloudSessionId;
       current = { key: text(entry.id), parentKey: turns.at(-1)?.key ?? null, ...(cloudTurnId ? { cloudTurnId } : {}), userContent: typeof message.content === "string" ? [{ type: "text", text: message.content }] : piContent(message.content), messages: [], startedAt: completedAt, startBytes: line.startBytes, endBytes: line.endBytes, contentEndBytes: line.endBytes, boundaries: {}, sha256: line.sha256, result: null };
       messages = current.messages; calls.clear();
+      clock = RequestClock.recorded();
+      clock.ready(Date.parse(timestamp));
     } else if (current && message.role === "assistant") {
       const assistant: NativeTurnMessage = { content: piContent(message.content), provider: text(message.provider) || null, model: text(message.model) || null,
         usage: record(message.usage), stopReason: text(message.stopReason) || null, errorMessage: text(message.errorMessage) || null };
       messages.push(assistant);
+      clock.end({ provider: assistant.provider, model: assistant.model, usage: assistant.usage,
+        status: assistant.stopReason === "error" ? "failed" : assistant.stopReason === "aborted" ? "interrupted" : "completed" }, Date.parse(timestamp));
       for (const block of assistant.content) if (block.type === "tool_use") calls.set(block.id, assistant);
     } else if (current && message.role === "toolResult") {
       const id = text(message.toolCallId);
       calls.get(id)?.content.push({ type: "tool_result", tool_use_id: id, content: typeof message.content === "string" ? message.content : piContent(message.content), is_error: Boolean(message.isError) });
+      clock.ready(Date.parse(timestamp));
     }
     if (current) { current.endBytes = line.endBytes; current.contentEndBytes = line.endBytes; current.sha256 = line.sha256; current.boundaries[line.endBytes] = line.sha256; }
     completedAt = timestamp;
@@ -427,6 +438,9 @@ function parseCodexLines(lines: Line[], segment: CodexLineageSegment): { turns: 
   let thinkingLevel: NativeTurnComplete["thinkingLevel"];
   let context: ReturnType<typeof codexContext> = {};
   const usageByTurn = new Map<string, NativeTurnMessage["usage"]>();
+  let clock = RequestClock.recorded();
+  let responses = codexResponses(clock, () => ({ provider, model }));
+  const at = (entry: JsonRecord, use: (time: number) => void) => { const time = Date.parse(text(entry.timestamp)); if (Number.isFinite(time)) use(time); };
   const assistant = () => {
     let last = messages.at(-1);
     if (!last) { last = { content: [], model, provider }; messages.push(last); }
@@ -446,11 +460,17 @@ function parseCodexLines(lines: Line[], segment: CodexLineageSegment): { turns: 
       if (!current.key) throw new Error("Codex Turn identity is missing");
       messages = current.messages; userFromResponse = false; calls.clear();
       context = {}; thinkingLevel = undefined;
+      clock = RequestClock.recorded();
+      responses = codexResponses(clock, () => ({ provider, model }));
+      clock.ready(Date.parse(current.startedAt));
     }
     if (current && entry.type === "event_msg" && payload.type === "token_count") {
       const info = record(payload.info);
-      const snapshot = codexContext(record(info.last_token_usage).total_tokens, info.model_context_window);
+      const last = record(info.last_token_usage);
+      const snapshot = codexContext(last.total_tokens, info.model_context_window);
       if (snapshot.contextTokens !== undefined) context = snapshot;
+      const usage = codexUsage(codexTokenTotals({ inputTokens: last.input_tokens, outputTokens: last.output_tokens, cachedInputTokens: last.cached_input_tokens, cacheWriteInputTokens: last.cache_write_input_tokens, totalTokens: last.total_tokens }));
+      at(entry, (time) => responses.counted(usage, time));
     }
     if (entry.type === "token_usage_record") {
       const usage = record(payload.turn_token_usage);
@@ -475,13 +495,16 @@ function parseCodexLines(lines: Line[], segment: CodexLineageSegment): { turns: 
         if (!userFromResponse) current.userContent = [];
         current.userContent.push(...codexContent(payload.content)); userFromResponse = true;
       } else if (payload.type === "message" && payload.role === "assistant") {
+        at(entry, (time) => responses.wrote(time));
         const content = codexContent(payload.content);
         if (!messages.length || messages.at(-1)?.content.length) messages.push({ content, model, provider });
         else assistant().content.push(...content);
       } else if (payload.type === "reasoning") {
+        at(entry, (time) => responses.wrote(time));
         const thinking = list(payload.summary).map((item) => text(record(item).text)).join("\n");
         if (thinking) assistant().content.push({ type: "thinking", thinking });
       } else if (["function_call", "custom_tool_call"].includes(text(payload.type))) {
+        at(entry, (time) => responses.wrote(time));
         let input: Record<string, unknown>;
         try { input = payload.type === "custom_tool_call" ? { input: payload.input } : record(JSON.parse(text(payload.arguments))); }
         catch { input = { raw: payload.arguments }; }
@@ -492,6 +515,7 @@ function parseCodexLines(lines: Line[], segment: CodexLineageSegment): { turns: 
           if (payload.name === "spawn_agent") spawnCalls.add(payload.call_id);
         }
       } else if (["function_call_output", "custom_tool_call_output"].includes(text(payload.type))) {
+        at(entry, (time) => responses.returned(time));
         const id = text(payload.call_id);
         calls.get(id)?.content.push({ type: "tool_result", tool_use_id: id, content: typeof payload.output === "string" ? payload.output : JSON.stringify(payload.output ?? null) });
         if (spawnCalls.has(id)) { try { spawned(record(JSON.parse(text(payload.output))).agent_id, id); } catch { /* v2 names the thread in an event */ } }
@@ -531,7 +555,9 @@ function parseCodexLines(lines: Line[], segment: CodexLineageSegment): { turns: 
       final.stopReason = status === "interrupted" ? "aborted" : status === "failed" ? "error" : "stop";
       if (errorMessage) final.errorMessage = errorMessage;
       if (context.contextTokens !== undefined) final.usage = context;
-      current.result = { messages, completedAt: iso(entry.timestamp), status, ...(thinkingLevel ? { thinkingLevel } : {}) };
+      responses.ended(status);
+      const requests = clock.finish(status, Date.parse(iso(entry.timestamp)));
+      current.result = { messages, completedAt: iso(entry.timestamp), status, ...(thinkingLevel ? { thinkingLevel } : {}), ...(requests.length ? { requests } : {}) };
       turns.push(current); current = null; messages = [];
     }
   }

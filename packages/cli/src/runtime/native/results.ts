@@ -170,7 +170,7 @@ export class ExecutionResults {
     });
     return [
       ...messages.slice(0, -1).map((entry, index) => ({ type: "message.commit", message: message(entry, index) }) as const),
-      { type: "turn.end", message: message(messages.at(-1) as (typeof messages)[number], messages.length - 1), resume: "native", archive: null },
+      { type: "turn.end", message: message(messages.at(-1) as (typeof messages)[number], messages.length - 1), resume: "native", archive: null, ...(result.requests?.length ? { requests: result.requests } : {}) },
     ];
   }
 }

@@ -8,6 +8,7 @@ import { chainBranch, chainedSessionHeader, extendTurn, readChainedLines, startT
 import type { SessionHeader } from "./types.js";
 import { array, text, toolTiming } from "./process.js";
 import { streamContent, streamUsage } from "./stream-json.js";
+import { RequestClock } from "./request-clock.js";
 
 const COMMAND = /^<command-name>\s*([^<]*)<\/command-name>/;
 const COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
@@ -31,6 +32,7 @@ const notified = (content: ContentBlock[]) => {
   const text = [summary, field(first, "event") || field(first, "result")].filter(Boolean).join("\n\n") || first;
   return { taskId: TASK_ID.exec(first)?.[1] ?? "", toolCallId: TOOL_USE_ID.exec(first)?.[1] ?? null, content: [{ type: "text" as const, text }] };
 };
+const recordedAt = (value: Record<string, unknown>) => Date.parse(text(value.timestamp));
 const nonEmpty = (block: ContentBlock) => !(block.type === "text" && !block.text) && !(block.type === "thinking" && !block.thinking);
 
 /** A local `/command` or `!shell` is shown as typed; one that never reached the model is no Turn. */
@@ -90,6 +92,12 @@ export async function readClaudeTranscript(path: string, nativeSessionId: string
   let cwd = "", cloudSessionId = "";
   let current: NativeTranscriptTurn | null = null;
   let promptId = "", local: "command" | "shell" | null = null, interrupted = false, completedAt = "";
+  let clock = RequestClock.recorded();
+  let answering: NativeTurnMessage | null = null;
+  const answered = () => {
+    if (answering) clock.settle({ model: answering.model, usage: answering.usage, status: answering.stopReason === "error" ? "failed" : "completed" });
+    answering = null;
+  };
   const tasks = new Map<string, Omit<NonNullable<NativeTranscriptTurn["trigger"]>, "taskId">>();
   const unanswered = (turn: NativeTranscriptTurn) => Boolean(local || turn.trigger) && !turn.messages.length;
   const finish = () => {
@@ -97,7 +105,9 @@ export async function readClaudeTranscript(path: string, nativeSessionId: string
     if (unanswered(current)) { current = null; return; }
     const last = current.messages.at(-1);
     const status = interrupted || !last || last.stopReason === "tool_use" ? "interrupted" : last.stopReason === "error" ? "failed" : "completed";
-    current.result = { messages: current.messages, completedAt: completedAt || current.startedAt, status };
+    answered();
+    const requests = local ? [] : clock.finish(status);
+    current.result = { messages: current.messages, completedAt: completedAt || current.startedAt, status, ...(requests.length ? { requests } : {}) };
     turns.push(current);
     current = null;
   };
@@ -121,6 +131,8 @@ export async function readClaudeTranscript(path: string, nativeSessionId: string
         }
         promptId = text(value.promptId); local = opened.local; interrupted = false; completedAt = current.startedAt;
         owners.clear(); messageIds.clear(); calls.clear();
+        clock = RequestClock.recorded(); answering = null;
+        clock.ready(recordedAt(value));
         continue;
       }
       if (!current) continue;
@@ -137,6 +149,7 @@ export async function readClaudeTranscript(path: string, nativeSessionId: string
       const agent = outcome.status === "async_launched" && Boolean(agentId);
       const background = agent ? agentId : text(outcome.backgroundTaskId) || text(outcome.taskId);
       if (background && results.length === 1) tasks.set(background, { toolCallId: text(results[0]?.tool_use_id) || null, launchedIn: current.key, thread: agent && !sidechain ? claudeSubagentPath(path, agentId) : null });
+      if (results.length) { answered(); clock.ready(recordedAt(value)); }
       for (const block of results) {
         const id = text(block.tool_use_id);
         const owner = owners.get(id);
@@ -161,6 +174,8 @@ export async function readClaudeTranscript(path: string, nativeSessionId: string
         current.messages.push(target);
         messageIds.set(target, id);
       }
+      if (answering !== target) { answered(); answering = target; }
+      clock.running(recordedAt(value));
       const content = streamContent(native.content).filter(nonEmpty);
       for (const block of content) {
         const index = block.type === "tool_use" ? target.content.findIndex((existing) => existing.type === "tool_use" && existing.id === block.id) : -1;

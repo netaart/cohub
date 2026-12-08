@@ -85,6 +85,7 @@ export type IngestTransport = {
   known(turnIds: string[], options?: { signal?: AbortSignal }): Promise<Array<{ turnId: string; sessionId: string; settled: boolean }>>;
   progress(event: Extract<NativeRuntimeEvent, { type: "progress" }>, options?: { signal?: AbortSignal }): Promise<{ accepted?: boolean; resync?: boolean } | unknown>;
   triggers?: boolean;
+  requests?: boolean;
   /** Absent when the server cannot stage messages; a Turn then travels in one frame. */
   messages?(event: Extract<NativeRuntimeEvent, { type: "messages" }>, options?: { signal?: AbortSignal }): Promise<NativeTurnMessagesResult>;
   status(sessionId: string, turnId: string, controllable?: boolean, options?: { signal?: AbortSignal }): Promise<{ abortRequested: boolean; status?: string }>;
@@ -847,7 +848,7 @@ export class NativeIngest {
         ...(callers?.has(item.turnId) ? { caller: callers.get(item.turnId) } : {}),
         ...(triggers.get(item.turnId) ? { trigger: triggers.get(item.turnId) as NativeTrigger } : {}),
         ...(!item.settled && controllable !== undefined ? { controllable } : {}),
-        result: item.settled ? this.complete(item.turn.result ?? this.cutOff(item, turns), sourceOf(item.turn)) : null,
+        result: item.settled ? this.complete(item.turn.result ?? this.cutOff(item, turns), sourceOf(item.turn), transport.requests === true) : null,
       },
     }));
     const sizes = new Map(payloads.map((payload) => [payload, frameBytes(payload.turn)]));
@@ -1030,8 +1031,13 @@ export class NativeIngest {
     };
   }
 
-  private complete(result: NonNullable<NativeTranscriptTurn["result"]>, source: Partial<EndpointIdentity> | null): NativeTurnComplete {
-    return { ...result, messages: result.messages.map((message) => this.message(message, source)) };
+  private complete(result: NonNullable<NativeTranscriptTurn["result"]>, source: Partial<EndpointIdentity> | null, requests: boolean): NativeTurnComplete {
+    const { requests: receipts, ...rest } = result;
+    return {
+      ...rest,
+      messages: result.messages.map((message) => this.message(message, source)),
+      ...(requests && receipts?.length ? { requests: receipts.map((request) => ({ ...request, provider: request.provider || source?.provider || "" })) } : {}),
+    };
   }
 
   private markDirty(path: string): void {

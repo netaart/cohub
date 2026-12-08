@@ -2874,6 +2874,7 @@
 	"stats_loading": "正在加载统计…",
 	"stats_unavailable": "统计刷新失败。",
 	"stats_other_time": "其他",
+	"stats_unsplit_time": "模型 + 其他",
 	"stats_cached": "缓存命中",
 	"stats_time": "用时",
 	"stats_token_usage": "Token",

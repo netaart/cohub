@@ -27,6 +27,8 @@ import { CLI_VERSION } from "../version.js";
 import { executeTurn, type Executor, type HarnessResult } from "./native/execution.js";
 import { ContextRequiredError, NOT_STARTED } from "./native/results.js";
 import { SizeLimitError } from "./native/transcript.js";
+import { record } from "./json-rpc.js";
+import { array } from "./harnesses/process.js";
 import { ProcessCleanupUncertainError } from "./process-group.js";
 import {
   serializeDiagnosticError,
@@ -68,7 +70,7 @@ export type RuntimeConnectionOptions = {
   runtimeId?: string;
   diagnostics?: RuntimeDiagnostics;
   leaseConflictTimeoutMs?: number;
-  onNativeChannel?: (send: (event: NativeRuntimeEvent) => Promise<unknown>, features: { approvals: boolean; nativeMessages: boolean; nativeTriggers: boolean; nativeTasks: boolean }) => void;
+  onNativeChannel?: (send: (event: NativeRuntimeEvent) => Promise<unknown>, features: { approvals: boolean; nativeMessages: boolean; nativeTriggers: boolean; nativeTasks: boolean; nativeRequests: boolean }) => void;
   /** The web asked to stop a Turn; one running in a native client is stopped there. */
   onNativeStop?: (stop: RuntimeNativeStop) => void;
   onNativeTaskStop?: (stop: RuntimeNativeTaskStop) => void;
@@ -209,6 +211,15 @@ type Catalog = { current: RuntimeCapabilities; publish: (() => void) | null };
 type PendingExecution = { sessionId: string; turnId: string; harness: LocalHarness };
 type Announce = { current: ((execution: PendingExecution) => void) | null };
 
+function withoutReceipts(frame: unknown): unknown {
+  const value = record(frame), event = record(value.event);
+  if (event.type === "turn.end") return { ...value, event: { ...event, requests: undefined } };
+  if (event.type !== "ingest") return frame;
+  const input = record(event.input);
+  const turns = array(input.turns).map((turn) => { const entry = record(turn); return entry.result ? { ...entry, result: { ...record(entry.result), requests: undefined } } : turn; });
+  return { ...value, event: { ...event, input: { ...input, turns } } };
+}
+
 function frameIdentity(frame: unknown) {
   const value = frame as { type?: unknown; requestId?: unknown; event?: { type?: unknown; sessionId?: unknown; turnId?: unknown; input?: { harness?: unknown; nativeSessionId?: unknown; turns?: Array<{ turnId?: unknown }>; sessionId?: unknown; turnId?: unknown } } };
   const event = value?.event;
@@ -301,8 +312,12 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
       }, { connectionId });
       throw new Error("Runtime connection unavailable");
     }
-    const data = JSON.stringify(frame);
-    const bytes = Buffer.byteLength(data);
+    let data = JSON.stringify(frame);
+    let bytes = Buffer.byteLength(data);
+    if (bytes > RUNTIME_MAX_FRAME_BYTES) {
+      data = JSON.stringify(withoutReceipts(frame));
+      bytes = Buffer.byteLength(data);
+    }
     if (bytes > RUNTIME_MAX_FRAME_BYTES) {
       const identity = frameIdentity(frame);
       const execution = identity.requestId ? active.get(identity.requestId) : undefined;
@@ -551,7 +566,7 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         }, { connectionId });
         nativeChannelReady = true;
         capabilitiesFrame = frame.features?.includes("capabilities") === true;
-        options.onNativeChannel?.(sendNative, { approvals: frame.features?.includes("approvals") === true, nativeMessages: frame.features?.includes("nativeMessages") === true, nativeTriggers: frame.features?.includes("nativeTriggers") === true, nativeTasks: frame.features?.includes("nativeTasks") === true });
+        options.onNativeChannel?.(sendNative, { approvals: frame.features?.includes("approvals") === true, nativeMessages: frame.features?.includes("nativeMessages") === true, nativeTriggers: frame.features?.includes("nativeTriggers") === true, nativeTasks: frame.features?.includes("nativeTasks") === true, nativeRequests: frame.features?.includes("nativeRequests") === true });
         options.onReady();
         options.announce.current = announceHere;
         options.catalog.publish = publishCatalog;

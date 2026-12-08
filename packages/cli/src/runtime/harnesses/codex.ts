@@ -121,7 +121,7 @@ async function runCodex(executor: Executor, turn: HarnessTurn): Promise<HarnessR
       executor.ingest.adopt(session, input.sessionId);
     }
     const provider = text(opened.modelProvider) || "codex";
-    const translator = codexTranslator(turn.emit, { provider, host: codexProviderHost((await config)?.config, provider), model: text(opened.model) || input.model || null });
+    const translator = codexTranslator(turn.emit, { provider, host: codexProviderHost((await config)?.config, provider), model: text(opened.model) || input.model || null }, turn.clock);
     const content = await codexPrompt(input);
     signal.throwIfAborted();
     await turn.started(session);
@@ -171,6 +171,7 @@ async function runCodex(executor: Executor, turn: HarnessTurn): Promise<HarnessR
         if (host) escalation = setTimeout(() => void host?.close().catch(() => undefined), ABORT_ESCALATION_MS);
       };
       signal.addEventListener("abort", abort, { once: true });
+      turn.clock.ready();
       codex.request("turn/start", {
         threadId, clientUserMessageId: input.turnId, input: content,
         // A loaded thread ignores open-time overrides and keeps these for later Turns.

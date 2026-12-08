@@ -3,6 +3,7 @@ import type { RuntimeArchiveStore } from "../archive-store.js";
 import { serializeDiagnosticError, type RuntimeDiagnosticContext, type RuntimeDiagnostics } from "../diagnostics.js";
 import { harnessAdapter } from "../harnesses/index.js";
 import { closeHost, watchHost } from "../harnesses/process.js";
+import { RequestClock } from "../harnesses/request-clock.js";
 import type { HarnessExecutables, HarnessResult, HarnessRun, HarnessTurn } from "../harnesses/types.js";
 import type { WarmHosts } from "../harnesses/warm-hosts.js";
 import type { HarnessLimits } from "../limits.js";
@@ -54,19 +55,24 @@ export async function executeTurn(executor: Executor, input: RuntimeTurnInput, e
       executor.diagnostics?.log("warn", "runtime.receipt_process_group_failed", { error: serializeDiagnosticError(error) }, { ...context, component: "harness" });
     });
   };
-  const turn: HarnessTurn = { input, emit, signal, diverged, started, spawned, context };
+  const clock = new RequestClock({ provider: input.provider, model: input.model });
+  let stoppedAt: number | undefined;
+  const stop = () => { stoppedAt = Date.now(); };
+  signal.addEventListener("abort", stop, { once: true });
+  const turn: HarnessTurn = { input, emit, signal, diverged, started, spawned, clock, context };
   let run: HarnessRun;
   try { run = await harnessAdapter(input.harness).run(executor, turn); }
   catch (error) { executor.ingest.end(input.turnId); throw error; }
-  finally { for (const off of unwatch) off(); await joined; }
+  finally { for (const off of unwatch) off(); signal.removeEventListener("abort", stop); await joined; }
   let uncertainCleanup: HarnessResult["uncertainCleanup"];
   if (run.host) uncertainCleanup = await closeHost(run.host, run.message.errorMessage);
   const message = signal.aborted ? { ...run.message, stopReason: "aborted" } : run.message;
+  const requests = clock.finish(message.stopReason === "aborted" ? "interrupted" : message.stopReason === "error" ? "failed" : "completed", stoppedAt);
   const archive = !harnessAdapter(input.harness).session.archive ? null : await executor.archives.stage({ sessionId: input.sessionId, harness: input.harness, nativeSessionId: run.session.nativeSessionId, path: run.session.path }, input.turnId).catch((error: unknown) => {
     // A missing archive only costs cross-machine native resume; the file itself is intact.
     executor.diagnostics?.log("warn", "archive.capture_failed", { error: serializeDiagnosticError(error) }, { ...context, component: "archive" });
     return null;
   });
   executor.ingest.advance(run.session.path, input.turnId);
-  return { session: run.session, event: { type: "turn.end", message, resume: run.resume, archive }, ...(uncertainCleanup ? { uncertainCleanup } : {}) };
+  return { session: run.session, event: { type: "turn.end", message, resume: run.resume, archive, ...(requests.length ? { requests } : {}) }, ...(uncertainCleanup ? { uncertainCleanup } : {}) };
 }
