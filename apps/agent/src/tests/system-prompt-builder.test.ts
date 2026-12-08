@@ -33,6 +33,7 @@ const prompt = await buildCohubSystemPrompt({
   selectedTools: [],
 });
 
+assert.doesNotMatch(prompt, /Current date:/);
 assert.ok(prompt.includes("# User Context"), "should include user context section");
 assert.ok(!prompt.includes("/configs/user/AGENTS.md"), "should not expose sandbox user rule path");
 assert.ok(prompt.includes("Always prefer concise answers."), "should include user rules content");

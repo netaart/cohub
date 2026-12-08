@@ -168,7 +168,7 @@ function toLlmTextContent(block: Record<string, unknown>) {
   };
 }
 
-function toLlmUserMessage(message: AgentMessage): AgentMessage | null {
+function toLlmUserMessage(message: AgentMessage, promptDateUtc: unknown): AgentMessage | null {
   const record = message as unknown as Record<string, unknown>;
   if (!Array.isArray(record.content)) return message;
 
@@ -183,6 +183,9 @@ function toLlmUserMessage(message: AgentMessage): AgentMessage | null {
     .filter((block): block is ImageContent | { type: "text"; text: string } => Boolean(block));
 
   if (content.length === 0) return null;
+  if (typeof promptDateUtc === "string" && /^\d{4}-\d{2}-\d{2}$/.test(promptDateUtc)) {
+    content.unshift({ type: "text", text: `Current date (UTC): ${promptDateUtc}` });
+  }
   return {
     ...record,
     content,
@@ -233,7 +236,7 @@ export function toLlmMessages(messages: AgentMessage[]) {
     }
 
     if (role === "user") {
-      const userMessage = toLlmUserMessage(message);
+      const userMessage = toLlmUserMessage(message, meta.promptDateUtc);
       if (userMessage) result.push(userMessage);
       continue;
     }

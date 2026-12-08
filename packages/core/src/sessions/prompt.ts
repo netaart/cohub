@@ -656,6 +656,7 @@ export const submitSessionPrompt = async (
     model: modelProvider.model,
     provider: modelProvider.provider,
     harness: input.harness ?? "cohub",
+    ...(!localHarness && !isDirectShellCommand ? { promptDateUtc: new Date().toISOString().slice(0, 10) } : {}),
     requestedThinkingLevel,
     ...(requestedContextWindow ? { requestedContextWindow } : {}),
     ...(input.compactFirst && !isDirectShellCommand ? { compactFirst: true } : {}),

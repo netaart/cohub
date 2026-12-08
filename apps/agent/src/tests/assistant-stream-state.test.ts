@@ -191,6 +191,11 @@ import {
 }
 
 {
+  const final = [{ type: "thinking", thinking: "", thinkingSignature: "signed" }, { type: "text", text: "yes" }];
+  assert.deepEqual(mergeFinalAssistantContentWithStreamOrder(final, [{ type: "text", text: "yes" }]), final);
+}
+
+{
   const finalContent = mergeFinalAssistantContentWithStreamOrder(
     [
       { type: "thinking", thinking: "plan" },

@@ -350,9 +350,6 @@ export async function buildCohubSystemPrompt(options: BuildCohubSystemPromptOpti
     }
   }
 
-  const now = new Date();
-  const date = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
-  sections.push(`Current date: ${date}`);
   sections.push(`Current working directory: ${SANDBOX_WORKSPACE_PATH}`);
   if (localWorkspace) sections.push(formatLocalWorkspace(localWorkspace));
 

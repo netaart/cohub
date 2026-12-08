@@ -52,14 +52,6 @@ type NormalizedToolResultContent = {
   errorMessage?: string;
 };
 
-const textFromBlocks = (blocks: ContentBlock[]) => {
-  const text = blocks
-    .flatMap((block) => block.type === "text" ? [block.text] : [])
-    .join("\n")
-    .trim();
-  return text || null;
-};
-
 const normalizeToolResultBlocks = (blocks: unknown[], context: string): NormalizedToolResultContent => {
   const issues: Array<{ message: string; block: unknown }> = [];
   const content = normalizeContentBlocksSafe(blocks, {
@@ -70,7 +62,8 @@ const normalizeToolResultBlocks = (blocks: unknown[], context: string): Normaliz
   });
   if (issues.length === 0) {
     const hosted = content.filter((block) => block.type !== "image" || block.source.type === "url");
-    return { content: hosted.some((block) => block.type === "image") ? hosted : textFromBlocks(content) ?? content, isError: false };
+    const kept = hosted.length ? hosted : content;
+    return { content: kept.length === 1 && kept[0]?.type === "text" ? kept[0].text : kept, isError: false };
   }
   const message = `Tool result content error: ${issues.map((issue) => issue.message).join("; ")}`;
   return { content: message, isError: true, errorMessage: message };

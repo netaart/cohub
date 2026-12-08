@@ -1,5 +1,7 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Span } from "@opentelemetry/api";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { hasReplayThinking, isThinkingRejection } from "./rejected-thinking.js";
 import { logger } from "../logger.js";
 import { isContextOverflowFailure, isRetryableProviderError } from "./provider-errors.js";
 
@@ -31,7 +33,13 @@ type AssistantRetryOutcome = {
   forceCompaction?: boolean;
 };
 
-export function getAssistantRetryOutcome(message: AssistantMessage | undefined, retryAttempt: number): AssistantRetryOutcome {
+export function getAssistantRetryOutcome(message: AssistantMessage | undefined, retryAttempt: number, history: readonly AgentMessage[]): AssistantRetryOutcome {
+  if (message && isThinkingRejection(message)) {
+    if (!message.content.length && retryAttempt < AGENT_RETRY_MAX_RETRIES && hasReplayThinking(history, message)) {
+      return { shouldRetry: true, retryAttempt: retryAttempt + 1, retryDelayMs: 0, retryReason: "rejected_thinking" };
+    }
+    return { shouldRetry: false, retryAttempt, retryReason: "not_retryable" };
+  }
   if (!isRetryableAssistantFailure(message)) {
     return { shouldRetry: false, retryAttempt, retryReason: "not_retryable" };
   }
@@ -75,8 +83,4 @@ export function logAssistantRetry(sessionId: string, turnId: string | undefined,
   } else {
     logger.debug(`[Agent] assistant retry not scheduled ${contextInfo} attempt=${outcome.retryAttempt} reason=${reason}`);
   }
-}
-
-export function shouldResetAssistantRetryState(message: AssistantMessage | undefined): boolean {
-  return !isRetryableAssistantFailure(message);
 }

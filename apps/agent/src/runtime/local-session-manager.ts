@@ -6,6 +6,7 @@ import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { JsonValue } from "@earendil-works/pi-ai";
 import type { Entry as PiEntry } from "./pi-compaction.js";
 import { createLogger } from "@cohub/infra/logging";
+import { THINKING_RECOVERY_ENTRY, isThinkingRecoverySource, withoutRejectedThinking } from "./rejected-thinking.js";
 
 
 const logger = createLogger({ serviceName: "cohub-agent" });
@@ -491,7 +492,7 @@ export class SessionManager {
     const { thinkingLevel, model } = resolveSessionSettings(branch);
     const { compaction, kept } = resolveCompactedBranch(branch);
 
-    const messages: AgentMessage[] = [];
+    let messages: AgentMessage[] = [];
     if (compaction) {
       messages.push({
         role: "compactionSummary",
@@ -501,6 +502,10 @@ export class SessionManager {
       } as AgentMessage);
     }
     for (const entry of kept) {
+      if (entry.type === "custom" && entry.customType === THINKING_RECOVERY_ENTRY && isThinkingRecoverySource(entry.data)) {
+        messages = withoutRejectedThinking(messages, entry.data);
+        continue;
+      }
       const message = entryToContextMessage(entry);
       if (message) messages.push(message);
     }

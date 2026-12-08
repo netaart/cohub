@@ -9,7 +9,7 @@ import { syncCloudContext } from "../runtime/cloud-context.js";
 
 const history: RuntimeContext = { revision: "r", throughTurnId: "t", messages: [
   { id: "u", turnId: "t", role: "user", content: [{ type: "text", text: "request" }] },
-  { id: "a", turnId: "t", role: "assistant", provider: "p", model: "m", stopReason: "error", errorMessage: "failed", usage: { input: 7, output: 3 }, meta: { nativeApi: "anthropic-messages", createdAt: "2026-09-16T00:00:00Z" }, content: [
+  { id: "a", turnId: "t", role: "assistant", provider: "p", model: "m", stopReason: "error", errorMessage: "failed", usage: { input: 7, output: 3 }, meta: { nativeApi: "anthropic-messages", providerThinkingLevel: "xhigh", createdAt: "2026-09-16T00:00:00Z" }, content: [
     { type: "thinking", thinking: "reasoning", signature: "opaque" },
     { type: "tool_use", id: "tc", name: "read", input: { path: "a" } },
     { type: "tool_result", tool_use_id: "tc", content: "result", is_error: true },
@@ -31,6 +31,7 @@ test("Cloud DB projection survives file reload with native reasoning, tools and 
     const assistant = expected[1];
     assert(assistant);
     assert.equal(assistant.api, "anthropic-messages"); assert.equal(assistant.errorMessage, "failed");
+    assert.equal(assistant.providerThinkingLevel, "xhigh");
     assert.equal((assistant.usage as { input: number }).input, 7);
     await reopened.close();
   } finally { await rm(root, { recursive: true, force: true }); }
