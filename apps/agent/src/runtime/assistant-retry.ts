@@ -1,23 +1,21 @@
 import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { Span } from "@opentelemetry/api";
+import { EMPTY_ASSISTANT_MESSAGE_ERROR, hasAssistantOutput } from "../assistant-output.js";
 import { logger } from "../logger.js";
 import { isContextOverflowFailure, isRetryableProviderError } from "./provider-errors.js";
 
 export const AGENT_RETRY_MAX_RETRIES = 2;
 export const AGENT_RETRY_BASE_DELAY_MS = 1000;
 
-function hasAssistantContent(message: AssistantMessage): boolean {
-  const content = Array.isArray(message.content) ? message.content : [];
-  return content.length > 0;
-}
-
 function isEmptySuccessfulAssistantMessage(message: AssistantMessage | undefined): boolean {
-  if (!message) return false;
-  if (message.stopReason === "error" || message.stopReason === "aborted") return false;
-  return !hasAssistantContent(message);
+  if (!message || message.stopReason === "error" || message.stopReason === "aborted") return false;
+  return !hasAssistantOutput(message.content);
 }
 
 export function isRetryableAssistantFailure(message: AssistantMessage | undefined): boolean {
+  if (message?.stopReason === "error" && message.errorMessage === EMPTY_ASSISTANT_MESSAGE_ERROR) {
+    return !hasAssistantOutput(message.content);
+  }
   return isRetryableProviderError(message)
     || isEmptySuccessfulAssistantMessage(message)
     || isContextOverflowFailure(message);
