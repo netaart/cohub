@@ -240,6 +240,9 @@ importers:
       lint-staged:
         specifier: ^17.6.1
         version: 17.6.1
+      marked:
+        specifier: 18.2.1
+        version: 18.2.1
       tsx:
         specifier: 'catalog:'
         version: 4.23.15

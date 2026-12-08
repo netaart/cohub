@@ -18,8 +18,8 @@
     "build:api": "pnpm --filter @cohub/api... build",
     "build:gateway": "pnpm --filter @cohub/gateway... build",
     "build:worker": "pnpm --filter @cohub/worker... build",
-    "lint": "pnpm -r lint",
-    "lint:fix": "pnpm -r lint:fix",
+    "lint": "biome lint .",
+    "lint:fix": "biome lint --write .",
     "test": "node scripts/test/workspaces.mjs",
     "test:timings": "node scripts/test/timings.mjs",
     "typecheck": "pnpm -r typecheck",
@@ -46,6 +46,7 @@
     "@napi-rs/canvas": "1.1.1",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.1",
+    "marked": "18.2.1",
     "tsx": "catalog:",
     "typescript": "catalog:",
     "zod": "^4.6.7"

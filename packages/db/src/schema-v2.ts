@@ -1057,7 +1057,6 @@ export const generationUsageStatsHourly = v2.table(
   }),
 );
 
-/** See docs/model-usage.md. */
 export const modelUsageStatsHourly = v2.table(
   "model_usage_stats_hourly",
   {

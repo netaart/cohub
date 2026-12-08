@@ -35,7 +35,7 @@ jobs:
       - uses: ./.github/actions/setup-workspace
 
       - name: Test repository scripts
-        run: node --test scripts/search/promote-latest.test.mjs scripts/test/shards.test.mjs
+        run: node --test scripts/search/promote-latest.test.mjs scripts/test/shards.test.mjs scripts/lint/session-trailer.test.mjs scripts/lint/repo-invariants.test.mjs
 
       # Board v3 ships handwritten DDL beside the Drizzle snapshots, so the two
       # can drift silently. This runs the generator and fails on any diff.
