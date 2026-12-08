@@ -81,6 +81,14 @@ async function streamJsonTurns(harness: Extract<LocalHarness, "claude" | "workbu
     assert.deepEqual(second.event.message.content, [{ type: "text", text: "history retained plan tools:Read,Glob,Grep no-mcp" }]);
     await native.executor.archives.flush(new AbortController().signal);
 
+    const configDir = harness === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEBUDDY_CONFIG_DIR";
+    process.env[configDir] = join(root, "switched");
+    await native.executor.results.record(second.session, secondInput, null, [second.event]);
+    await native.executor.results.acknowledge(sessionId, secondInput.turnId);
+    const moved = await executeTurn(native.executor, turn(secondInput.turnId, { archive: second.event.archive }), () => {}, new AbortController().signal, null);
+    assert.equal(moved.event.resume, "restored");
+    process.env[configDir] = join(root, "config");
+
     // A cold Runtime restores the archive beside the original file, which stays untouched.
     const original = await readFile(second.session.path);
     assert(second.event.archive);

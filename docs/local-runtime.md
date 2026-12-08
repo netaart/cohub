@@ -718,8 +718,10 @@ it does not collect new queued inputs or replay models/tools.
 
 - The first head response includes a ready archive reference when available, avoiding an extra cold-resume round trip.
 - A missing or outdated projection requests history over the same WS connection.
-- Same-Harness native files are validated and reused. A matching archive can
-  restore a missing native file. Pi and Codex handoffs write durable messages into a native session file
+- Same-Harness native files are validated and reused while the Harness itself can resume them: Claude Code
+  and WorkBuddy only from a non-empty file under their current config root's `projects`, Cursor while it still stores the chat.
+  Otherwise, such as after a `CLAUDE_CONFIG_DIR` switch, a matching archive restores the file under the
+  current root, or history is projected again. Pi and Codex handoffs write durable messages into a native session file
   (for Codex a legacy-history rollout that `thread/resume` loads), and both compact long history themselves.
 - Codex paginated threads depend on a private SQLite index. Archive import creates
   a separate legacy-history projection and uses native `thread/fork(path)`;
