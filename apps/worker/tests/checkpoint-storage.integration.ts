@@ -192,6 +192,9 @@ test("saves are incremental packs whose manifests rebuild every checkpoint byte 
 
   const latest = join(root, "cache", spaceId, "latest");
   assert.equal(await readFile(join(latest, "src/b.txt"), "utf8"), "beta\n");
+  for (const path of ["src/a.txt", "src/b.txt"]) {
+    assert.ok(Math.abs((await stat(join(latest, path))).mtimeMs - (await stat(join(workspace, path))).mtimeMs) < 0.001, `latest keeps the mtime of ${path}`);
+  }
   assert.equal(await stat(join(latest, "run.sh")).then(() => true, () => false), false);
 
   // A fork reads only object storage: a fresh cache repository and no access to the source repo.
