@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readdirSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -11,7 +11,6 @@ const SHIPPED_SKILLS_DIR = resolve(
 );
 
 test("every shipped repository skill directory parses cleanly with distinct name and concise description", async () => {
-  if (!existsSync(SHIPPED_SKILLS_DIR)) return;
   const expectedDirs = readdirSync(SHIPPED_SKILLS_DIR, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
     .map((entry) => entry.name)

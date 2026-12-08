@@ -8,12 +8,14 @@ import readChangesets from "@changesets/read";
 import { marked } from "marked";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const TRACKED_FILES = execFileSync("git", ["-C", REPO_ROOT, "ls-files"], {
-  encoding: "utf8",
-})
+const TRACKED_FILES = execFileSync(
+  "git",
+  ["-C", REPO_ROOT, "ls-files", "--cached", "--others", "--exclude-standard"],
+  { encoding: "utf8" },
+)
   .trim()
   .split("\n")
-  .filter(Boolean);
+  .filter((rel) => Boolean(rel) && existsSync(join(REPO_ROOT, rel)));
 const TRACKED_SET = new Set(TRACKED_FILES);
 
 test("tracked files never include local deploy secrets, values.yaml, or inline URL credentials", () => {

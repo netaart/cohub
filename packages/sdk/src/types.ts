@@ -11,8 +11,9 @@ export type {
   ListBillingQuotasResponse,
   ModelOffer,
   ModelQuotaOffer,
+  SkillScope,
 } from "@cohub/protocol";
-import type { ModelOffer, WorkspaceUsage } from "@cohub/protocol";
+import type { ModelOffer, SkillScope, WorkspaceUsage } from "@cohub/protocol";
 import type { UsageAttributionRanking, UsageAttributionSubject } from "@cohub/protocol/model-usage";
 export type {
   AppModelUsageStats,
@@ -1172,7 +1173,7 @@ export type SkillCatalogSource = {
 export type SkillCatalogEntry = {
   name: string;
   description: string;
-  scope: "platform" | "mod" | "user" | "project";
+  scope: SkillScope;
   source?: SkillCatalogSource;
 };
 

@@ -14,3 +14,13 @@ export function contextFileOverflowBytes(content: string): number | null {
   const bytes = new TextEncoder().encode(content.trim()).length;
   return bytes > CONTEXT_FILE_MAX_BYTES ? bytes : null;
 }
+
+/** Ordered catalog scopes from lowest to highest precedence. */
+export const SKILL_SCOPES = ["platform", "mod", "user", "project"] as const;
+
+export type SkillScope = (typeof SKILL_SCOPES)[number];
+
+/** Runtime type guard narrowing unknown inputs to a valid SkillScope without type casts. */
+export function isSkillScope(value: unknown): value is SkillScope {
+  return typeof value === "string" && (SKILL_SCOPES as readonly string[]).includes(value);
+}

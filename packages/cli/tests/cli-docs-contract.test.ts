@@ -201,13 +201,10 @@ function validateMarkdownCliCommands(
 
 test("shipped skills and CLI README match live Commander subcommands, options, and relative links", async () => {
   const program = await buildLiveCliProgram();
-  const skillsDir = join(REPO_ROOT, "skills");
-  const skillFiles = existsSync(skillsDir) ? walkMarkdownFiles(skillsDir) : [];
-  const cliReadme = join(REPO_ROOT, "packages/cli/README.md");
-  const targetFiles = existsSync(cliReadme) ? [...skillFiles, cliReadme] : skillFiles;
+  const skillFiles = walkMarkdownFiles(join(REPO_ROOT, "skills"));
   const failures = validateMarkdownCliCommands(
     program,
-    targetFiles,
+    [...skillFiles, join(REPO_ROOT, "packages/cli/README.md")],
     { rejectHiddenCommands: false },
   );
 

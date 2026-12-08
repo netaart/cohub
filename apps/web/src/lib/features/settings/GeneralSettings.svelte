@@ -72,6 +72,12 @@ let avatarUploadStage = $state<"idle" | "preparing" | "uploading" | "saving">(
 );
 let avatarUploadProgress = $state(0);
 let uuidCopiedTimer: ReturnType<typeof setTimeout> | null = null;
+let mounted = true;
+
+$effect(() => () => {
+	mounted = false;
+	if (uuidCopiedTimer) clearTimeout(uuidCopiedTimer);
+});
 
 const profileTitle = $derived(
 	displayName || username || m.common_user({}, { locale }),
@@ -227,6 +233,7 @@ async function copyUuid() {
 	if (!userUuid) return;
 	try {
 		await navigator.clipboard.writeText(userUuid);
+		if (!mounted) return;
 		uuidCopied = true;
 		if (uuidCopiedTimer) clearTimeout(uuidCopiedTimer);
 		uuidCopiedTimer = setTimeout(() => {

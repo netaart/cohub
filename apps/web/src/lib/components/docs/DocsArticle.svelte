@@ -13,16 +13,24 @@ const ui = $derived(getDocsUi(doc.locale));
 
 let copied = $state(false);
 let copyTimer: ReturnType<typeof setTimeout> | undefined;
+let mounted = true;
+
+$effect(() => () => {
+	mounted = false;
+	clearTimeout(copyTimer);
+});
 
 async function copyMarkdown() {
 	try {
 		await navigator.clipboard.writeText(doc.body);
+		if (!mounted) return;
 		copied = true;
 		clearTimeout(copyTimer);
 		copyTimer = setTimeout(() => {
 			copied = false;
 		}, 2000);
 	} catch {
+		if (!mounted) return;
 		// Fallback for non-secure contexts
 		const ta = document.createElement("textarea");
 		ta.value = doc.body;

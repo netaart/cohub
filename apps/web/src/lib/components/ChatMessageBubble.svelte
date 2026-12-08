@@ -631,6 +631,12 @@ function getTokenDisplayClass(percent: number | null) {
 // Copy
 let copied = $state(false);
 let copyTimer: ReturnType<typeof setTimeout> | null = null;
+let mounted = true;
+
+$effect(() => () => {
+	mounted = false;
+	if (copyTimer) clearTimeout(copyTimer);
+});
 
 function handleCopy() {
 	const text =
@@ -644,6 +650,7 @@ function handleCopy() {
 			.trim() || message.text;
 
 	navigator.clipboard.writeText(text).then(() => {
+		if (!mounted) return;
 		copied = true;
 		if (copyTimer) clearTimeout(copyTimer);
 		copyTimer = setTimeout(() => {

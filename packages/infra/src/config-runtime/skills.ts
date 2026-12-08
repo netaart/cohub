@@ -1,5 +1,6 @@
 import { readdir, readFile, stat } from "node:fs/promises";
 import { basename, join, relative } from "node:path";
+import { isSkillScope, SKILL_SCOPES, type SkillScope } from "@cohub/protocol";
 import { isLocalHarness } from "@cohub/protocol/runtime";
 import { createLogger } from "../logging/index.js";
 
@@ -17,7 +18,7 @@ export const SKILL_NAME_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 
 const SAFE_REDIS_KEY_SEGMENT_REGEX = /^[0-9a-zA-Z_-]+$/;
 
-export type SkillScope = "platform" | "mod" | "user" | "project";
+export { isSkillScope, SKILL_SCOPES, type SkillScope };
 
 /** Canonical sandbox workspace root; native Harnesses run with it as cwd. */
 export const SANDBOX_WORKSPACE_ROOT = "/workspace";
@@ -35,7 +36,7 @@ export function reachableSkillScopes(target: SkillExecutionTarget): SkillScope[]
   switch (target) {
     case "cloud_sandbox":
     case "local_sandbox":
-      return ["platform", "mod", "user", "project"];
+      return [...SKILL_SCOPES];
     case "native_harness":
     case "unverified_sandbox":
       return ["project"];
@@ -157,7 +158,7 @@ export function isSkillCatalogSource(value: unknown): value is SkillCatalogSourc
 
 export function isSkill(value: unknown): value is Skill {
   if (!isRecord(value)) return false;
-  if (value.scope !== "platform" && value.scope !== "mod" && value.scope !== "user" && value.scope !== "project") return false;
+  if (!isSkillScope(value.scope)) return false;
   return typeof value.name === "string"
     && typeof value.description === "string"
     && typeof value.content === "string"

@@ -29,6 +29,12 @@ let copyError = $state("");
 let rotating = $state(false);
 let rotateError = $state("");
 let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+let mounted = true;
+
+$effect(() => () => {
+	mounted = false;
+	if (copiedTimer) clearTimeout(copiedTimer);
+});
 
 const referralUrl = $derived(
 	dashboard && typeof window !== "undefined"
@@ -99,12 +105,14 @@ async function copyLink() {
 	copyError = "";
 	try {
 		await navigator.clipboard.writeText(referralUrl);
+		if (!mounted) return;
 		copied = true;
 		if (copiedTimer) clearTimeout(copiedTimer);
 		copiedTimer = setTimeout(() => {
 			copied = false;
 		}, 2000);
 	} catch {
+		if (!mounted) return;
 		copyError = m.referral_copy_error({}, { locale });
 	}
 }

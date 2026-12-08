@@ -50,15 +50,13 @@ cohub auth login
 npx skills add netaart/cohub
 ```
 
-**Self-host** — 见 [docs/self-hosting.md](docs/self-hosting.md)。
+**Self-host** — 见 [docs/product/zh/developers/self-hosting.md](docs/product/zh/developers/self-hosting.md)。
 
 ## Docs
 
 产品文档：[cohub.live/zh/docs](https://cohub.live/zh/docs) · [English](https://cohub.live/docs)
 
 内容源：`docs/product/zh/` · `docs/product/en/`
-
-工程文档：[self-hosting](docs/self-hosting.md) · [agent-sandbox-runtime](docs/agent-sandbox-runtime.md) · [generations](docs/generations.md) · [space-hooks](docs/space-hooks.md) · [native-host-bridge](docs/native-host-bridge.md) · [displays](docs/displays.md)
 
 Changelog：[CHANGELOG.md](CHANGELOG.md)
 

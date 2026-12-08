@@ -168,6 +168,54 @@ test("Svelte UI components enforce Paraglide i18n, semantic color tokens, and mo
 
 		walkTemplate(ast.fragment);
 
+		if (ast.instance) {
+			const scriptText = source.slice(ast.instance.start, ast.instance.end);
+			const openTagEnd = scriptText.indexOf(">");
+			const closeTagStart = scriptText.lastIndexOf("</script>");
+			if (openTagEnd !== -1 && closeTagStart > openTagEnd) {
+				const tsBody = scriptText.slice(openTagEnd + 1, closeTagStart);
+				const sf = ts.createSourceFile(
+					rel,
+					tsBody,
+					ts.ScriptTarget.Latest,
+					true,
+					ts.ScriptKind.TS,
+				);
+				let callsSetTimeout = false;
+				let callsClearTimeout = false;
+				let registersLifecycleTeardown = false;
+				const visitScript = (node: ts.Node) => {
+					if (ts.isCallExpression(node)) {
+						const callee = node.expression.getText(sf);
+						if (callee === "setTimeout" || callee === "window.setTimeout") {
+							callsSetTimeout = true;
+						}
+						if (callee === "clearTimeout" || callee === "window.clearTimeout") {
+							callsClearTimeout = true;
+						}
+						if (
+							callee === "onDestroy" ||
+							callee === "$effect" ||
+							callee === "onMount"
+						) {
+							registersLifecycleTeardown = true;
+						}
+					}
+					ts.forEachChild(node, visitScript);
+				};
+				visitScript(sf);
+				if (
+					callsSetTimeout &&
+					callsClearTimeout &&
+					!registersLifecycleTeardown
+				) {
+					failures.push(
+						`${rel}: managed setTimeout/clearTimeout handle lacks component teardown ($effect or onDestroy)`,
+					);
+				}
+			}
+		}
+
 		if (ast.css?.content?.styles) {
 			const cssRoot = postcss.parse(ast.css.content.styles, { from: rel });
 			cssRoot.walkDecls((decl) => {
