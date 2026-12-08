@@ -7,7 +7,9 @@ import {
 import { isSpaceFsSymlink } from "@cohub/protocol/fs";
 import type { BoardAwarenessPlayback, BoardAwarenessUpdate } from "@cohub/protocol/realtime";
 import { ensureRealtimeConnected } from "../../realtime.js";
-import type { Fetch, HttpTransport } from "../../transport.js";
+import { HttpError, type Fetch, type HttpTransport } from "../../transport.js";
+import { deliveredSpaceFile, preparingTimeoutError, type SpaceFile } from "../../apis/space-file.js";
+import { symlinkReadError } from "../../apis/space-file-reads.js";
 import type {
   BoardApplyInput,
   BoardApplyResult,
@@ -371,26 +373,32 @@ export class BoardClient implements BoardRemote {
 }
 
 type BoardFiles = {
+  get(path: string): Promise<SpaceFile | null>;
   read(path: string, customFetch?: Fetch): Promise<SpaceFsFileResponse | SpaceFsPreparingFile | SpaceFsSymlink>;
   resolve(path: string, options?: ResolveFileOptions): Promise<ResolvedFile | null>;
   onUrlChange(listener: (path: string) => void): () => void;
 };
 
-async function fileText(file: SpaceFsFileResponse, customFetch: Fetch = fetch): Promise<string> {
-  if (!file.content && file.delivery === "url" && file.url) {
-    const response = await customFetch(file.url);
-    if (!response.ok) throw new Error(`${file.path} could not be read (${response.status})`);
-    return response.text();
-  }
-  if (file.encoding !== "base64") return file.content;
-  return new TextDecoder().decode(Uint8Array.from(atob(file.content), (char) => char.charCodeAt(0)));
+type FileGetter = { get(path: string): Promise<SpaceFile | null> };
+
+export function filesThrough(files: Pick<BoardFiles, "read">, customFetch: Fetch): FileGetter {
+  return {
+    async get(path) {
+      const file = await files.read(path, customFetch);
+      if (isSpaceFsSymlink(file)) throw symlinkReadError(file);
+      if (!("content" in file)) throw preparingTimeoutError(file);
+      return deliveredSpaceFile(file, customFetch);
+    },
+  };
 }
 
-export async function readBoardId(files: Pick<BoardFiles, "read">, path: string, customFetch?: Fetch): Promise<string> {
-  const file = await files.read(path, customFetch);
-  if (isSpaceFsSymlink(file)) throw new Error(`${path} is a symbolic link to ${file.target}.`);
-  if (!("content" in file)) throw new Error(`${path} is being prepared; try again shortly.`);
-  return parseBoardManifest(await fileText(file, customFetch)).boardId;
+export async function readBoardId(files: FileGetter, path: string): Promise<string> {
+  const file = await files.get(path);
+  if (!file) {
+    const message = `${path} was not found.`;
+    throw new HttpError(message, 404, { code: "path_not_found", message });
+  }
+  return parseBoardManifest(await file.text()).boardId;
 }
 
 export class BoardsApi {
@@ -421,12 +429,14 @@ export class SpaceBoardsApi extends BoardsApi {
     };
   }
 
+  /** @param customFetch Deprecated: configure `fetch` on the client instead. */
   async open(target: string, customFetch?: Fetch) {
     return this.byId(isBoardPath(target) ? await this.resolveId(target, customFetch) : target);
   }
 
+  /** @param customFetch Deprecated: configure `fetch` on the client instead. */
   resolveId(path: string, customFetch?: Fetch): Promise<string> {
-    return readBoardId(this.files, path, customFetch);
+    return readBoardId(customFetch ? filesThrough(this.files, customFetch) : this.files, path);
   }
 
   /** Create a `.board` file and its Board, optionally with an initial document. */

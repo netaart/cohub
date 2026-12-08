@@ -217,6 +217,11 @@ export class HttpTransport {
     this.requestSource = options.requestSource;
   }
 
+  fetchExternal(url: string, init?: RequestInit): Promise<Response> {
+    const fetcher = this.fetcher;
+    return fetcher(url, { ...init, credentials: "omit" });
+  }
+
   async credential(): Promise<string | null> {
     return sanitizeAccessToken(this.getAccessToken ? await this.getAccessToken() : null);
   }

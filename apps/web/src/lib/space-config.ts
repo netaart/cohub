@@ -3,7 +3,7 @@ import {
 	SPEECH_CONFIG_PATH,
 	withNewChatBackground,
 } from "@cohub/protocol";
-import { HttpError, isSpaceFsSymlink, symlinkReadError } from "@neta-art/cohub";
+import { HttpError } from "@neta-art/cohub";
 import { sdk } from "#lib/sdk.ts";
 import {
 	type NewChatBackgroundConfig,
@@ -13,7 +13,6 @@ import {
 	type WorkspaceDefaultLayout,
 	type WorkspaceLayoutPresentation,
 } from "#lib/space-config-parse.ts";
-import { resolveTextFileResponse } from "#lib/space-file-text.ts";
 import { spacePreviewSessionCache } from "#lib/space-preview-session-cache.ts";
 import { setSpeechVoice } from "#lib/turn-speech.svelte.ts";
 
@@ -205,25 +204,17 @@ async function readEditableSpaceConfig(spaceId: string): Promise<{
 	current: NewChatBackgroundConfig | null;
 	expected?: { mtimeMs: number; size: number };
 }> {
-	try {
-		const raw = await sdk.space(spaceId).files.read(SPACE_CONFIG_PATH);
-		if (isSpaceFsSymlink(raw)) throw symlinkReadError(raw);
-		if (!("content" in raw))
-			throw new Error(`${SPACE_CONFIG_PATH} is being prepared.`);
-		const { content } = await resolveTextFileResponse(raw);
-		const document: unknown = JSON.parse(content);
-		if (!document || typeof document !== "object" || Array.isArray(document))
-			throw new Error(`${SPACE_CONFIG_PATH} must be a JSON object.`);
-		return {
-			document: document as Record<string, unknown>,
-			current: parseSpaceConfig(content)?.ui?.newChat?.background ?? null,
-			expected: { mtimeMs: raw.mtimeMs, size: raw.size },
-		};
-	} catch (error) {
-		if (error instanceof HttpError && error.status === 404)
-			return { document: {}, current: null };
-		throw error;
-	}
+	const file = await sdk.space(spaceId).files.get(SPACE_CONFIG_PATH);
+	if (!file) return { document: {}, current: null };
+	const content = await file.text();
+	const document: unknown = JSON.parse(content);
+	if (!document || typeof document !== "object" || Array.isArray(document))
+		throw new Error(`${SPACE_CONFIG_PATH} must be a JSON object.`);
+	return {
+		document: document as Record<string, unknown>,
+		current: parseSpaceConfig(content)?.ui?.newChat?.background ?? null,
+		expected: { mtimeMs: file.mtimeMs, size: file.size },
+	};
 }
 
 export async function setNewChatBoardBackground(

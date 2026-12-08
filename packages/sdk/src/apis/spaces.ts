@@ -16,7 +16,7 @@ import type {
 } from "@cohub/protocol";
 import { getRealtimeSpaceRoom } from "@cohub/protocol/realtime/types";
 import { requireSessionContext } from "./session-context.js";
-import { readBoardId, SpaceBoardsApi } from "../board/client/index.js";
+import { filesThrough, readBoardId, SpaceBoardsApi } from "../board/client/index.js";
 import { isBoardPath } from "../board/model/index.js";
 import { ensureRealtimeConnected } from "../realtime.js";
 import { SpaceWalletApi } from "./space-wallet.js";
@@ -118,8 +118,11 @@ import type {
   ChannelConfig,
   ChannelHealth,
   PublicSlugRedirect,
+  SpaceFsEntry,
 } from "../types.js";
 import type { ResolvedFile, ResolveFileOptions } from "../media.js";
+import { isHttpErrorCode } from "../http-error.js";
+import { abortReason, deliveredSpaceFile, pause, preparingRetryMs, spaceFile, untilPrepared, type GetSpaceFileOptions, type SpaceFile } from "./space-file.js";
 import { SpaceInvitationsApi } from "./invitations.js";
 import { fileReadPath, symlinkReadError, type SpaceFileRead } from "./space-file-reads.js";
 import { inlineFileDataUrl, type ResolveSpaceFileOptions, type SpaceFileServices } from "./space-file-urls.js";
@@ -345,32 +348,11 @@ export type WaitForSpaceFsCopyOptions = {
   onProgress?: (progress: SpaceFsCopyStats) => void;
 };
 
-function spaceFileAbortReason(signal: AbortSignal) {
-  return signal.reason ?? new DOMException("The operation was aborted", "AbortError");
-}
-
-function waitForSpaceFileRetry(ms: number, signal?: AbortSignal) {
-  if (signal?.aborted) return Promise.reject(spaceFileAbortReason(signal));
-  return new Promise<void>((resolve, reject) => {
-    const timeout = setTimeout(finish, ms);
-    const onAbort = () => {
-      if (signal) finish(spaceFileAbortReason(signal));
-    };
-    function finish(error?: unknown) {
-      clearTimeout(timeout);
-      signal?.removeEventListener("abort", onAbort);
-      if (error !== undefined) reject(error);
-      else resolve();
-    }
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
-}
-
 function createSpaceFileDeadlineSignal(signal: AbortSignal | undefined, timeoutMs: number) {
   const controller = new AbortController();
   let timedOut = false;
   const onAbort = () => {
-    if (signal) controller.abort(spaceFileAbortReason(signal));
+    if (signal) controller.abort(abortReason(signal));
   };
   if (signal?.aborted) onAbort();
   else signal?.addEventListener("abort", onAbort, { once: true });
@@ -387,6 +369,11 @@ function createSpaceFileDeadlineSignal(signal: AbortSignal | undefined, timeoutM
       signal?.removeEventListener("abort", onAbort);
     },
   };
+}
+
+function nullWhenMissing(error: unknown): null {
+  if (isHttpErrorCode(error, "path_not_found")) return null;
+  throw error;
 }
 
 export class SpacePublicFilesApi {
@@ -461,6 +448,44 @@ export class SpaceFilesApi {
     return this.services.local.run(this.spaceId, mode, local, remote);
   }
 
+  /** The file at `path`, or null when nothing is there. Waits while it is prepared for delivery. */
+  async get(path: string, options: GetSpaceFileOptions = {}): Promise<SpaceFile | null> {
+    const { reads } = this.services;
+    const { signal } = options;
+    try {
+      const file = await untilPrepared(
+        await reads.read(this.spaceId, path, { signal }),
+        (waitMs) => reads.wait(this.spaceId, path, waitMs, { signal }),
+        options,
+      );
+      if (isSpaceFsSymlink(file)) throw symlinkReadError(file);
+      return deliveredSpaceFile(file, (url) => this.transport.fetchExternal(url, { signal }));
+    } catch (error) {
+      if (isHttpErrorCode(error, "path_not_found")) return null;
+      if (isHttpErrorCode(error, "file_too_large")) return this.streamed(path, signal);
+      throw error;
+    }
+  }
+
+  /** The entry at `path` without reading it, or null when nothing is there. */
+  stat(path: string, options: { signal?: AbortSignal } = {}): Promise<SpaceFsEntry | null> {
+    const params = new URLSearchParams({ path });
+    return this.serve("read", (workspace) => workspace.fs.stat(path), () => this.transport.request<SpaceFsEntry>(
+      `/api/spaces/${this.spaceId}/fs/stat?${params.toString()}`,
+      { signal: options.signal },
+    )).catch(nullWhenMissing);
+  }
+
+  private async streamed(path: string, signal?: AbortSignal): Promise<SpaceFile | null> {
+    const entry = await this.stat(path, { signal });
+    if (!entry) return null;
+    return spaceFile(entry, async () => {
+      const { response } = await this.open(path, { signal });
+      return new Uint8Array(await response.arrayBuffer());
+    });
+  }
+
+  /** @deprecated Use `get()`, `stat()` or `resolve()`. */
   read(path: string, customFetch?: Fetch, signal?: AbortSignal): Promise<SpaceFileRead> {
     if (customFetch)
       return this.transport.requestRevalidated(fileReadPath(this.spaceId, path), { fetch: customFetch, signal });
@@ -506,8 +531,7 @@ export class SpaceFilesApi {
         if (isSpaceFsSymlink(file)) throw symlinkReadError(file);
         const remainingMs = deadlineAt - Date.now();
         if (remainingMs <= 0) return null;
-        const retryAfterMs = Math.max(250, Math.min(file.retryAfterMs, 2_000));
-        await waitForSpaceFileRetry(Math.min(retryAfterMs, remainingMs), deadline.signal);
+        await pause(Math.min(preparingRetryMs(file.retryAfterMs), remainingMs), deadline.signal);
       }
     } catch (error) {
       if (deadline.timedOut()) return null;
@@ -534,6 +558,7 @@ export class SpaceFilesApi {
     );
   }
 
+  /** @deprecated Use `get()`. */
   readMany(paths: string[], customFetch?: Fetch) {
     const remote = () => this.transport.request<SpaceFsReadFilesResponse>(
       `/api/spaces/${this.spaceId}/fs/files`,
@@ -599,7 +624,7 @@ export class SpaceFilesApi {
       const remainingMs = deadlineAt - Date.now();
       if (remainingMs <= 0) throw new HttpError("File is being prepared. Please retry shortly.", 202, body);
       const retryAfterMs = typeof body?.retryAfterMs === "number" ? body.retryAfterMs : 2_000;
-      await waitForSpaceFileRetry(Math.min(Math.max(250, Math.min(retryAfterMs, 2_000)), remainingMs), options.signal);
+      await pause(Math.min(preparingRetryMs(retryAfterMs), remainingMs), options.signal);
     }
   }
 
@@ -624,7 +649,7 @@ export class SpaceFilesApi {
       while (file && !("content" in file) && !isSpaceFsSymlink(file)) {
         const remainingMs = deadlineAt - Date.now();
         if (remainingMs <= 0) throw new HttpError("File is being prepared. Please retry shortly.", 202, file);
-        await waitForSpaceFileRetry(Math.min(Math.max(250, Math.min(file.retryAfterMs, 2_000)), remainingMs), deadline.signal);
+        await pause(Math.min(preparingRetryMs(file.retryAfterMs), remainingMs), deadline.signal);
         file = await read();
       }
     } catch (error) {
@@ -1978,12 +2003,23 @@ export class SpaceCheckpointFilesApi {
     return listDirectory(this.transport, `/api/spaces/${this.spaceId}/checkpoints/${this.checkpointId}/fs/tree`, path, options);
   }
 
-  read(path: string, customFetch?: Fetch) {
+  /** @deprecated Use `get()` or `resolve()`. */
+  read(path: string, customFetch?: Fetch, signal?: AbortSignal) {
     const params = new URLSearchParams({ path });
     return this.transport.request<SpaceFsFileResponse>(
       `/api/spaces/${this.spaceId}/checkpoints/${this.checkpointId}/fs/file?${params.toString()}`,
-      { fetch: customFetch },
+      { fetch: customFetch, signal },
     );
+  }
+
+  async get(path: string, options: { signal?: AbortSignal } = {}): Promise<SpaceFile | null> {
+    const { signal } = options;
+    try {
+      const file = await this.read(path, undefined, signal);
+      return deliveredSpaceFile(file, (url) => this.transport.fetchExternal(url, { signal }));
+    } catch (error) {
+      return nullWhenMissing(error);
+    }
   }
 
   async saveSource(path: string, customFetch?: Fetch): Promise<SpaceFileSaveSource> {
@@ -2112,7 +2148,9 @@ export class SpaceCheckpointApi {
 
   /** The Board as this checkpoint captured it, by id or by `.board` path. */
   async board(target: string, customFetch?: Fetch) {
-    const boardId = isBoardPath(target) ? await readBoardId(this.files, target, customFetch) : target;
+    const boardId = isBoardPath(target)
+      ? await readBoardId(customFetch ? filesThrough(this.files, customFetch) : this.files, target)
+      : target;
     return this.transport.request<BoardCheckpointReadResult>(
       `/api/spaces/${this.spaceId}/checkpoints/${this.id}/boards/${encodeURIComponent(boardId)}`,
       { fetch: customFetch },

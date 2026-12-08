@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { AppRecord, SpaceFsFileResponse } from "@neta-art/cohub";
+import type { AppRecord } from "@neta-art/cohub";
 import type { Snippet } from "svelte";
 import AudioPlayer from "#lib/components/AudioPlayer.svelte";
 import ImageViewer from "#lib/components/ImageViewer.svelte";
@@ -13,6 +13,7 @@ import { screenVariantSize } from "#lib/media/media-info.ts";
 import { fileModelSource } from "#lib/model3d/file-source.ts";
 import { m } from "#lib/paraglide/messages.js";
 import MediaVideo from "#lib/resource-kit/MediaVideo.svelte";
+import type { FileView } from "#lib/space-file-text.ts";
 import type { ResolveWorkspaceAsset } from "#lib/workspace-assets.ts";
 import type {
 	WorkspaceFileLinkTarget,
@@ -49,7 +50,7 @@ const loadModelPreview = createLazyModuleLoader(() =>
  */
 let {
 	file,
-	source = file.content,
+	source = file.text ?? "",
 	render = "preview",
 	readonly = true,
 	isMobile = false,
@@ -70,7 +71,7 @@ let {
 	markTarget = $bindable(null),
 	fallback,
 }: {
-	file: SpaceFsFileResponse;
+	file: FileView;
 	/** Display source for the text-like kinds (defaults to the raw content). */
 	source?: string;
 	/** Rich form (markdown / html / csv) or raw source; ignored by media. */
@@ -99,8 +100,10 @@ let {
 const locale = $derived(getLocale());
 const model = $derived(filePreviewModel(file));
 const rich = $derived(render === "preview");
-const hasPdfSource = $derived(
-	file.delivery === "url" ? Boolean(file.url) : Boolean(file.content),
+const pdfBase64 = $derived(
+	file.url?.startsWith("data:")
+		? file.url.slice(file.url.indexOf(",") + 1)
+		: null,
 );
 
 // Bumping an attempt re-subscribes the matching #await after a failed import.
@@ -253,14 +256,14 @@ const modelSource = $derived(fileModelSource(file, resolveWorkspaceAsset));
 				/>
 			</div>
 		</div>
-	{:else if model.kind === "pdf" && hasPdfSource}
+	{:else if model.kind === "pdf" && file.url}
 		<div class="min-h-0 flex-1">
 			{#await pdfPromise then module}
 				{@const PdfPreview = module.default}
 				<PdfPreview
 					name={file.name}
-					url={file.delivery === "url" ? (file.url ?? null) : null}
-					base64={file.delivery === "url" ? null : file.content}
+					url={pdfBase64 === null ? file.url : null}
+					base64={pdfBase64}
 					version={`${file.path}:${file.size}:${file.mtimeMs}`}
 					{isMobile}
 				/>

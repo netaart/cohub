@@ -8,12 +8,6 @@ import {
 	type SpaceInstalledApps,
 	SpaceInstalledAppsSchema,
 } from "@cohub/protocol";
-import {
-	HttpError,
-	isSpaceFsSymlink,
-	type SpaceFsFileResponse,
-	symlinkReadError,
-} from "@neta-art/cohub";
 import { sdk } from "#lib/sdk.ts";
 
 const MAX_CATALOG_BYTES = 5 * 1024 * 1024;
@@ -55,14 +49,6 @@ function setInstalledCache(spaceId: string, value: InstalledAppsFile) {
 	}
 }
 
-function decodeFile(file: SpaceFsFileResponse) {
-	if (file.encoding !== "base64") return file.content;
-	const bytes = Uint8Array.from(atob(file.content), (character) =>
-		character.charCodeAt(0),
-	);
-	return new TextDecoder().decode(bytes);
-}
-
 export function readInstalledApps(
 	spaceId: string,
 	options: { refresh?: boolean } = {},
@@ -74,24 +60,10 @@ export function readInstalledApps(
 		if (cached) return Promise.resolve(cached);
 	}
 	const request = (async () => {
-		try {
-			const file = await sdk
-				.space(spaceId)
-				.files.read(SPACE_INSTALLED_APPS_PATH);
-			if (isSpaceFsSymlink(file)) throw symlinkReadError(file);
-			if (!("content" in file)) {
-				throw new Error("The installed Apps file is still being prepared.");
-			}
-			const document = SpaceInstalledAppsSchema.parse(
-				JSON.parse(decodeFile(file)),
-			);
-			return { document, revision: { mtimeMs: file.mtimeMs, size: file.size } };
-		} catch (error) {
-			if (error instanceof HttpError && error.status === 404) {
-				return { document: emptySpaceInstalledApps(), revision: null };
-			}
-			throw error;
-		}
+		const file = await sdk.space(spaceId).files.get(SPACE_INSTALLED_APPS_PATH);
+		if (!file) return { document: emptySpaceInstalledApps(), revision: null };
+		const document = SpaceInstalledAppsSchema.parse(await file.json());
+		return { document, revision: { mtimeMs: file.mtimeMs, size: file.size } };
 	})();
 	installedRequests.set(spaceId, request);
 	void request

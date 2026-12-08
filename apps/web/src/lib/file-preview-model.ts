@@ -1,6 +1,5 @@
 import { modelFormatForPath, normalizeMime } from "@cohub/protocol/fs";
-import type { SpaceFsFileResponse } from "@neta-art/cohub";
-import { isCsvPath, isTextFileResponse } from "#lib/space-file-text.ts";
+import { type FileView, isCsvPath } from "#lib/space-file-text.ts";
 
 export type FilePreviewKind =
 	| "markdown"
@@ -46,7 +45,7 @@ export function isCsvMime(mimeType: string | null | undefined) {
 }
 
 export function filePreviewModel(
-	file: SpaceFsFileResponse | null | undefined,
+	file: FileView | null | undefined,
 ): FilePreviewModel {
 	if (!file) {
 		return {
@@ -63,19 +62,15 @@ export function filePreviewModel(
 			isText: false,
 			hasRenderedPreview: false,
 			language: "plaintext",
-			mediaUrl: file.delivery === "url" ? (file.url ?? null) : null,
+			mediaUrl: file.url,
 		};
 	}
 	const mimeType = normalizeMime(file.mimeType);
-	const isText = isTextFileResponse(file);
+	const isText = file.text !== null;
 	const language = isText
 		? (file.name.split(".").pop()?.toLowerCase() ?? "plaintext")
 		: "plaintext";
-	const mediaUrl = isText
-		? null
-		: file.delivery === "url"
-			? (file.url ?? null)
-			: `data:${file.mimeType ?? "application/octet-stream"};base64,${file.content}`;
+	const mediaUrl = isText ? null : file.url;
 	const kind: FilePreviewKind =
 		isText && isMarkdownPath(file.path)
 			? "markdown"

@@ -165,7 +165,8 @@ export {
   UPLOAD_MAX_FILE_BYTES,
 } from "@cohub/protocol";
 export { isSpaceFsSymlink, isTextMime, mimeTypeForPath } from "@cohub/protocol/fs";
-export { symlinkReadError } from "./apis/space-file-reads.js";
+export { symlinkOf, symlinkReadError } from "./apis/space-file-reads.js";
+export type { GetSpaceFileOptions, SpaceFile } from "./apis/space-file.js";
 export type { SpaceRef } from "./space-ref.js";
 export { AppCommerceApi } from "./apis/app-commerce.js";
 export { AppRealtimeApi, AppRoom } from "./apis/app-realtime.js";
@@ -409,7 +410,7 @@ export {
   spaceFileSaveSource,
 } from "./apis/spaces.js";
 export { clearFileUrlCache } from "./apis/space-file-url-store.js";
-export { BoardClient, BoardsApi, claimBoardCaches } from "./board/client/index.js";
+export { BoardClient, BoardsApi, claimBoardCaches, readBoardId } from "./board/client/index.js";
 export type {
   BoardAwarenessUpdatedEvent,
   BoardChangedEvent,

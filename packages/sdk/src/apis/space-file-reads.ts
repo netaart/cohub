@@ -7,7 +7,14 @@ export type SpaceFileRead = SpaceFsFileResponse | SpaceFsPreparingFile | SpaceFs
 /** For readers that need file bytes: a symlink fails the way it did before reads could describe one. */
 export function symlinkReadError(file: SpaceFsSymlink) {
 	const message = `${file.path} is a symbolic link to ${file.target}.`;
-	return new HttpError(message, 400, { code: "symlink_not_supported", message });
+	return new HttpError(message, 400, { code: "symlink_not_supported", message, symlink: file });
+}
+
+/** The symlink a `get()` refused to read, or null. */
+export function symlinkOf(error: unknown): SpaceFsSymlink | null {
+	if (!(error instanceof HttpError) || error.code !== "symlink_not_supported") return null;
+	const { symlink } = (error.body ?? {}) as { symlink?: SpaceFsSymlink };
+	return symlink ?? null;
 }
 
 const BATCH_SIZE = 32;
@@ -183,6 +190,15 @@ export function createSpaceFileReads(transport: HttpTransport, local: LocalWorks
 					return abortable(readOne(spaceId, path), options.signal);
 				}
 			});
+		},
+		wait(spaceId: string, path: string, waitMs: number, options: { signal?: AbortSignal; token?: string | null } = {}) {
+			const url = `${fileReadPath(spaceId, path)}&waitMs=${Math.round(waitMs)}`;
+			return withTimeout((timeout) =>
+				transport.request<SpaceFileRead>(url, {
+					signal: options.signal ? AbortSignal.any([timeout, options.signal]) : timeout,
+					...(options.token === undefined ? {} : { accessToken: options.token }),
+				}),
+			);
 		},
 		invalidate(spaceId: string, paths: Iterable<string>) {
 			const stale = new Set([...paths].map((path) => `${spaceId}\u0000${path}`));

@@ -837,7 +837,7 @@ function toInlineFileResponse(target: string, relativePath: string, stats: Stats
   };
 }
 
-type ReadSpaceFileOptions = { visibility?: SpaceFsVisibility; describeSymlink?: boolean };
+type ReadSpaceFileOptions = { visibility?: SpaceFsVisibility; describeSymlink?: boolean; waitMs?: number };
 
 /** Symlinks are rejected unless `describeSymlink` asks for their link text instead. */
 export function readSpaceFile(
@@ -856,6 +856,7 @@ export async function readSpaceFile(
   options?: ReadSpaceFileOptions,
 ): Promise<SpaceFsFileResponse | SpaceFsPreparingFile | SpaceFsSymlink> {
   const visibility = options?.visibility ?? "full";
+  const waitMs = options?.waitMs ?? FS_CDN_READ_WAIT_TIMEOUT_MS;
   return observeSpaceFs("file", { spaceId, path, visibility }, async (observation) => {
     const { root, target, relativePath, stats } = await readSpaceFileMetadata(spaceId, path, {
       enforcePreviewLimit: false,
@@ -912,10 +913,10 @@ export async function readSpaceFile(
         observation,
         "cdn_manifest",
         "Read or wait for the CDN manifest; slow when object upload, manifest creation, Redis, or object storage is pending.",
-        () => ensureFsCdnManifest(cdnMeta, "read_miss", FS_CDN_READ_WAIT_TIMEOUT_MS),
+        () => ensureFsCdnManifest(cdnMeta, "read_miss", waitMs),
         (result) => ({
           manifestReady: result !== null,
-          waitTimeoutMs: FS_CDN_READ_WAIT_TIMEOUT_MS,
+          waitTimeoutMs: waitMs,
         }),
       );
       if (manifest) {
@@ -1252,6 +1253,34 @@ export async function streamSpaceFile(
     observation.result = { fileSizeBytes: response.size, mimeType: response.mimeType };
     return response;
   });
+}
+
+export async function statSpaceEntry(
+  spaceId: string,
+  path: string,
+  options?: { visibility?: SpaceFsVisibility },
+): Promise<SpaceFsEntry | null> {
+  const { root, target, relativePath } = await resolveTarget(spaceId, path);
+  let stats: Stats;
+  try {
+    assertInsideRoot(await realpath(dirname(target)), root);
+    stats = await lstat(target);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT" || code === "ENOTDIR") return null;
+    throw error;
+  }
+  const filter = await createVisibilityFilter(root, options?.visibility ?? "full");
+  if (filter?.isIgnored(relativePath, { isDirectory: stats.isDirectory() })) return null;
+  const type = entryType(stats);
+  return {
+    name: basename(relativePath),
+    path: relativePath,
+    type,
+    size: stats.size,
+    mimeType: type === "file" ? mimeTypeForPath(relativePath) : null,
+    mtimeMs: stats.mtimeMs,
+  };
 }
 
 export async function statSpaceFileVersion(spaceId: string, path: string): Promise<SpaceFsUploadTargetVersion> {

@@ -58,6 +58,11 @@ export function readSpaceFile(spaceId: string, path: string, options?: { visibil
   return guard(sandboxFs(spaceId).read(path));
 }
 
+export function statSpaceEntry(spaceId: string, path: string, options?: { visibility?: SpaceFsVisibility }) {
+  assertFullVisibility(options?.visibility);
+  return guard(sandboxFs(spaceId).stat(path));
+}
+
 export function readSpaceFiles(spaceId: string, paths: string[], options?: { visibility?: SpaceFsVisibility }) {
   assertFullVisibility(options?.visibility);
   return guard(sandboxFs(spaceId).readMany(paths));

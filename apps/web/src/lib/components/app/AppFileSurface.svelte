@@ -1,6 +1,6 @@
 <script lang="ts">
 import { isTextMime } from "@cohub/protocol/fs";
-import type { SpaceFsFileResponse, WorkContent } from "@neta-art/cohub";
+import type { WorkContent } from "@neta-art/cohub";
 import { Download } from "lucide-svelte";
 import CenteredLoading from "#lib/components/CenteredLoading.svelte";
 import FileContentPreview from "#lib/components/FileContentPreview.svelte";
@@ -10,7 +10,7 @@ import { m } from "#lib/paraglide/messages.js";
 
 const locale = $derived(getLocale());
 
-import { tryResolveTextFileResponse } from "#lib/space-file-text.ts";
+import type { FileView } from "#lib/space-file-text.ts";
 import type { ResolveWorkspaceAsset } from "#lib/workspace-assets.ts";
 import type { WorkspaceFileLinkTarget } from "#lib/workspace-file-links.ts";
 
@@ -28,35 +28,26 @@ const {
 	onOpenUrl?: (href: string, event: MouseEvent) => void | Promise<void>;
 } = $props();
 
-function responseFromContent(value: typeof content): SpaceFsFileResponse {
-	const text = isTextMime(value.mimeType);
-	return {
-		path: value.path,
-		name: value.name,
-		size: value.sizeBytes,
-		mimeType: value.mimeType,
-		mtimeMs: 0,
-		kind: text ? "text" : "binary",
-		encoding: text ? "utf-8" : "base64",
-		content: "",
-		delivery: "url",
-		url: value.url,
-	};
-}
-
-/** Hydration result, keyed by path so a switch never shows the previous file. */
-let hydrated = $state<{
-	path: string;
-	file: SpaceFsFileResponse;
+let loaded = $state<{
+	url: string;
+	text: string | null;
 	error: string | null;
 } | null>(null);
 
-const base = $derived(responseFromContent(content));
-const resolved = $derived(hydrated?.path === base.path ? hydrated : null);
-const file = $derived(resolved?.file ?? base);
-const error = $derived(resolved?.error ?? null);
+const isText = $derived(isTextMime(content.mimeType));
+const current = $derived(loaded?.url === content.url ? loaded : null);
+const file = $derived<FileView>({
+	path: content.path,
+	name: content.name,
+	size: content.sizeBytes,
+	mimeType: content.mimeType,
+	mtimeMs: 0,
+	text: isText ? (current?.text ?? "") : null,
+	url: isText ? null : content.url,
+});
+const error = $derived(current?.error ?? null);
 // Only text needs a follow-up fetch; media renders straight from the CDN URL.
-const loading = $derived(isTextMime(base.mimeType) && !resolved);
+const loading = $derived(isText && !current);
 
 function download() {
 	const { url, name, mimeType } = content;
@@ -69,12 +60,29 @@ function download() {
 }
 
 $effect(() => {
-	const next = base;
+	if (!isText) return;
+	const { url } = content;
 	let cancelled = false;
-	void tryResolveTextFileResponse(next).then((result) => {
-		if (cancelled) return;
-		hydrated = { path: next.path, file: result.file, error: result.error };
-	});
+	fetch(url)
+		.then(async (response) => {
+			if (!response.ok)
+				throw new Error(`Failed to load file content (${response.status})`);
+			return response.text();
+		})
+		.then(
+			(text) => ({ url, text, error: null }),
+			(cause: unknown) => ({
+				url,
+				text: null,
+				error:
+					cause instanceof Error
+						? cause.message
+						: "Failed to load file content",
+			}),
+		)
+		.then((result) => {
+			if (!cancelled) loaded = result;
+		});
 	return () => {
 		cancelled = true;
 	};
@@ -106,7 +114,6 @@ $effect(() => {
 		{:else}
 			<FileContentPreview
 				{file}
-				source={file.content}
 				onDownload={download}
 				{isMobile}
 				{resolveWorkspaceAsset}

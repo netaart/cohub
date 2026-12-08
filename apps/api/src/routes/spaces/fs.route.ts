@@ -27,6 +27,7 @@ import {
   readSpaceFiles,
   resolveSpaceFileDownload,
   SpaceFsError,
+  statSpaceEntry,
   statSpaceFileVersion,
   spaceFsJsonError,
   streamSpaceFile,
@@ -229,11 +230,33 @@ router.get("/file", async (c) => {
   if (!visibility) return authzDenied(c);
 
   const path = c.req.query("path") ?? "";
+  const waitMs = Number(c.req.query("waitMs"));
   try {
-    const result = await readSpaceFile(spaceId, path, { visibility, describeSymlink: true });
+    const result = await readSpaceFile(spaceId, path, {
+      visibility,
+      describeSymlink: true,
+      ...(Number.isFinite(waitMs) ? { waitMs: Math.min(Math.max(waitMs, 0), FS_CDN_DOWNLOAD_WAIT_TIMEOUT_MS) } : {}),
+    });
     if (isSpaceFsSymlink(result)) return c.json(result);
     if (!("content" in result)) return c.json(result, 202);
     return result.delivery === "url" ? c.json(result) : jsonWithEtag(c, result);
+  } catch (error) {
+    const { status, body } = spaceFsJsonError(error);
+    return c.json(body, status as never);
+  }
+});
+
+router.get("/stat", async (c) => {
+  const user = getOptionalAuth(c);
+  const spaceId = c.req.param("id");
+  if (!spaceId || !requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
+  const visibility = await resolveFileViewVisibility(user, spaceId);
+  if (!visibility) return authzDenied(c);
+
+  try {
+    const entry = await statSpaceEntry(spaceId, c.req.query("path") ?? "", { visibility });
+    if (!entry) return c.json({ code: "path_not_found", message: "File or directory not found." }, 404);
+    return c.json(entry);
   } catch (error) {
     const { status, body } = spaceFsJsonError(error);
     return c.json(body, status as never);

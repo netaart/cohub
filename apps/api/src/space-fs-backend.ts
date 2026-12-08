@@ -141,19 +141,25 @@ export async function listSpaceDirectory(spaceId: string, path?: string, options
 export function readSpaceFile(
   spaceId: string,
   path: string,
-  options: Visibility & { describeSymlink: true },
+  options: Visibility & { describeSymlink: true; waitMs?: number },
 ): Promise<Awaited<ReturnType<typeof direct.readSpaceFile>> | SpaceFsSymlink>;
 export function readSpaceFile(
   spaceId: string,
   path: string,
   options?: Visibility,
 ): ReturnType<typeof direct.readSpaceFile>;
-export async function readSpaceFile(spaceId: string, path: string, options?: Visibility & { describeSymlink?: boolean }) {
+export async function readSpaceFile(spaceId: string, path: string, options?: Visibility & { describeSymlink?: boolean; waitMs?: number }) {
   if (await isLocalSpace(spaceId)) return remote.readSpaceFile(spaceId, path, options);
-  const visibility = options?.visibility;
+  const { visibility, waitMs } = options ?? {};
   return options?.describeSymlink
-    ? direct.readSpaceFile(spaceId, path, { visibility, describeSymlink: true })
-    : direct.readSpaceFile(spaceId, path, { visibility });
+    ? direct.readSpaceFile(spaceId, path, { visibility, waitMs, describeSymlink: true })
+    : direct.readSpaceFile(spaceId, path, { visibility, waitMs });
+}
+
+export async function statSpaceEntry(spaceId: string, path: string, options?: Visibility) {
+  return (await isLocalSpace(spaceId))
+    ? remote.statSpaceEntry(spaceId, path, options)
+    : direct.statSpaceEntry(spaceId, path, options);
 }
 
 export async function statSpaceFileVersion(spaceId: string, path: string) {

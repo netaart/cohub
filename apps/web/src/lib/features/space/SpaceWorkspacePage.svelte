@@ -1120,7 +1120,7 @@ const boardPreview = createBoardWindowController({
 		activeFsSource.kind === "checkpoint" ? activeFsSource.checkpointId : null,
 	checkpointBoardMissing: () =>
 		m.board_checkpoint_missing({}, { locale: getLocale() }),
-	readFile: fileWorkspace.readActiveFsFile,
+	getFile: fileWorkspace.getActiveFsFile,
 	onOpenPanel: () => {
 		if (uiState.filesColumnHidden) uiState.setFilesColumnHidden(false);
 	},
