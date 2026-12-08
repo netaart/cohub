@@ -120,6 +120,7 @@ Supported events:
 - `app.version.published`
 - `task.updated` — fires on task run state transitions (`pending`→`running`→`completed`/`failed`); payload carries the task record and `changed` fields. `space_hook` tasks and the `run_command` children they spawn are filtered out to prevent re-entrant loops.
 - `webhook` — an inbound HTTP trigger addressed by file name, see below.
+- `session.prompt.submit` — runs **before** a prompt becomes a Turn and may change or block it, see [Prompt hooks](#prompt-hooks).
 
 ## Webhook triggers
 
@@ -291,6 +292,114 @@ task_runs.payload.data.event
 ```
 
 `COHUB_HOOK_TASK_RUN_ID` is the DB `task_runs.id` (UUID) so `GET /api/tasks/:id` can resolve it.
+
+## Prompt hooks
+
+`session.prompt.submit` is the one synchronous event. It runs while a prompt is
+submitted, before credentials, billing and the Turn, and can rewrite the prompt,
+switch its model or block it. Only `run` is supported.
+
+```yaml
+schema: cohub.space-hook.v1
+
+on:
+  event: session.prompt.submit
+  sources: [web_app, cli]      # optional, like session.turn.finalized
+  sessionIds: [01JQxxxxxxxx]   # optional
+  ignoreSessionIds: []         # optional
+
+run: node .cohub/hooks/rewrite.mjs
+timeoutSecs: 10                # default 10, max 60
+onError: continue              # continue | block
+```
+
+The script reads JSON on stdin:
+
+```json
+{
+  "event": "session.prompt.submit",
+  "context": { "spaceId": "…", "sessionId": "…", "userId": "…", "source": "web_app", "harness": "cohub", "credential": "platform" },
+  "request": { "content": [{ "type": "text", "text": "…" }], "model": "…", "provider": "cohub", "thinkingLevel": null }
+}
+```
+
+| The script | Effect |
+| --- | --- |
+| exits 0, prints nothing | the prompt continues unchanged |
+| exits 0, prints `{ "request": { … } }` | the given fields replace the request; the next hook sees the result |
+| exits 2 | the prompt is blocked; stderr is the reason shown to the sender |
+| fails, times out, or prints invalid output | `onError` decides: `continue` ignores the hook, `block` blocks |
+
+Exit 2 is also what bash reports for a syntax error and `grep` for a failure, and
+hook scripts run under `set -e`, so such a failure blocks the prompt with its stderr
+as the reason. Guard commands that can return 2, e.g. `grep … || exit 1`. `sources`
+is the sender's self-reported client and only narrows when a hook runs; a policy
+that must hold for every prompt should not filter on it.
+
+`request` may set `content` (text and image blocks), `model`, `provider` and
+`thinkingLevel`; omitted fields stay as they were. `context` is read-only. Inline
+images arrive as `cohub-media:<n>` tokens; keep a token to keep that image.
+Matching hooks run one at a time in file order.
+
+After the chain the server validates the result as if the user had sent it: an
+unavailable model, a model a Local Harness Runtime does not offer, or moving a
+prompt from the sender's own provider key to platform credits rejects the prompt
+with a clear error. Direct `!` shell commands skip prompt hooks.
+
+### Where they run
+
+- **Space hooks** (`.cohub/hooks/`) run in the Space sandbox as the Space owner,
+  through an agent `prompt_hook` job the API or worker waits on. They receive the
+  usual hook env and an execution token, but prompts sent with that token are
+  rejected so a hook cannot trigger itself. Prompts from Space collaborators go
+  through the owner's hooks.
+- **Platform hooks** (`.cohub/platform-hooks/` in the Platform Space, published to
+  `<PLATFORM_CONFIG_ROOT>/platform/.cohub/platform-hooks/`) run as a subprocess of
+  the API or worker with cwd `<PLATFORM_CONFIG_ROOT>/platform`, so whoever can
+  save the Platform Space runs code inside those services. They run after Space
+  hooks for every Space, so they see the final request. They inherit only
+  `PATH`, locale and timezone, plus the service variables named in `passEnv`:
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: session.prompt.submit
+passEnv: [MODERATION_API_KEY]
+onError: block
+run: node .cohub/platform-hooks/moderate.mjs
+```
+
+A Space without matching prompt hooks pays one cached definition read. Platform
+hook files are re-read at most every 10 seconds; a file that stops parsing keeps
+its last valid version. At most 16 platform hook processes run per service, and
+waiting for a slot counts toward the hook's timeout. A failed platform hook shows
+the Space only the kind of failure (`exit 1`, `timed out`, `invalid output`);
+its output goes to the service log.
+
+### Records and display
+
+- The Turn stores what was sent. `session_turns.meta.hooks` keeps a summary:
+  each run's path, status (`passed`, `changed`, `blocked`, `failed`), changed
+  fields, duration and short error; `original` (what the user wrote, when content
+  changed); `requested` (the user's model and thinking level, when they changed);
+  and `taskRunId`. The next Turn continues the user's own model choice.
+- Each prompt that ran hooks writes one finished `space_hook` task run with every
+  hook's exit code, stdout and stderr (16 KB each). Platform hooks record their
+  outcome only, never their output.
+- Web shows what the user wrote, with a button to switch to what was sent. The
+  model label shows the model used and names the original on hover. Turn
+  statistics list each hook with its result and time and link to the task run;
+  hook time is its own segment before queueing. Session statistics count hook
+  runs, failures and blocked prompts.
+- A blocked prompt creates no Turn. The API answers `422` with
+  `{ code: "prompt_blocked", hook, reason, taskRunId }`; Web keeps the draft, and
+  channels reply with the reason.
+- CLI prints one `hooks` line after sending when a hook changed, blocked or failed;
+  `turns get` shows the original prompt (`--sent` for what was sent).
+
+Deploy the agent before the API and worker: older agents reject the new
+`prompt_hook` job, and prompts in Spaces with prompt hooks would fall back to
+`onError`.
 
 ## MVP limits
 

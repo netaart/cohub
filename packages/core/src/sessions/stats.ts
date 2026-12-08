@@ -3,6 +3,7 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { sessionTurnSegments, sessionTurns, spaceSessions, taskRuns } from "@cohub/db";
 import { emptyExecutionStats, isSettledStatsTurn, mergeExecutionStats, metricsRecord, readSessionStats, readStatsUsage, readTurnStats, sumStatsUsage, TURN_STATS_VERSION, type ExecutionStats, type SessionStats, type TurnStatsRecord } from "@cohub/protocol/model";
 import type { Usage } from "@cohub/protocol/core";
+import { SPACE_HOOK_TASK_TYPE } from "@cohub/protocol";
 
 type Database = PostgresJsDatabase<Record<string, unknown>>;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -60,6 +61,18 @@ export async function refreshSessionStats(db: Database, sessionId: string, fromS
       const key = task.sessionId === sessionId ? "own" : "inherited";
       stats[key] = mergeExecutionStats(stats[key], contribution);
     }
+    const blockedPrompts = await tx.select({ result: taskRuns.result }).from(taskRuns).where(and(
+      eq(taskRuns.sessionId, sessionId), eq(taskRuns.taskType, SPACE_HOOK_TASK_TYPE),
+      sql`${taskRuns.result}->'blocked' is not null and jsonb_typeof(${taskRuns.result}->'blocked') = 'object'`,
+    ));
+    for (const { result } of blockedPrompts) {
+      const record = metricsRecord(result);
+      const hooks = Array.isArray(record.hooks) ? record.hooks.map(metricsRecord) : [];
+      stats.own.hookBlocks += 1;
+      stats.own.hookRuns += hooks.length;
+      stats.own.hookFailures += hooks.filter((hook) => hook.status === "failed").length;
+      if (typeof record.durationMs === "number") stats.own.hookMs = (stats.own.hookMs ?? 0) + record.durationMs;
+    }
     const meta = metricsRecord(session.meta);
     const title = metricsRecord(meta.title);
     const ownTitle = !meta.fork || (typeof title.generatedAt === "string" && session.createdAt && Date.parse(title.generatedAt) >= session.createdAt.getTime());
@@ -85,7 +98,7 @@ async function deriveTurnStats(tx: Transaction, turnIds: string[]) {
       finalUsage: sql<Usage | null>`case when ${sessionTurns.executionKind} = 'direct_generation' then null else ${sessionTurns.finalUsage} end`,
       durationMs: sessionTurns.durationMs, createdAt: sessionTurns.createdAt, completedAt: sessionTurns.completedAt,
       intermediateSummary: sessionTurns.intermediateSummary,
-      meta: sql<Record<string, unknown>>`jsonb_build_object('llm', ${sessionTurns.meta}->'llm', 'metrics', ${sessionTurns.meta}->'metrics', 'generation', jsonb_build_object('officialCostUsd', ${sessionTurns.meta}->'generation'->'officialCostUsd'), 'generationTaskId', ${sessionTurns.meta}->'generationTaskId', 'imageToText', ${sessionTurns.meta}->'imageToText')`,
+      meta: sql<Record<string, unknown>>`jsonb_build_object('llm', ${sessionTurns.meta}->'llm', 'metrics', ${sessionTurns.meta}->'metrics', 'generation', jsonb_build_object('officialCostUsd', ${sessionTurns.meta}->'generation'->'officialCostUsd'), 'generationTaskId', ${sessionTurns.meta}->'generationTaskId', 'imageToText', ${sessionTurns.meta}->'imageToText', 'hooks', jsonb_build_object('durationMs', ${sessionTurns.meta}->'hooks'->'durationMs', 'runs', ${sessionTurns.meta}->'hooks'->'runs'))`,
     }).from(sessionTurns).where(inArray(sessionTurns.id, turnIds.slice(offset, offset + WRITE_CHUNK))).orderBy(asc(sessionTurns.id));
     if (rows.length === 0) continue;
     const records = rows.map((row) => {

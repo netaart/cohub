@@ -10,15 +10,18 @@ export type StatsIdentity = {
 </script>
 
 <script lang="ts">
+import type { TurnHooksMeta } from "@cohub/protocol";
 import type { ExecutionStats, RequestMetric } from "@cohub/protocol/model";
 import HarnessIcon from "#lib/components/composer/HarnessIcon.svelte";
 import StatsTimeline from "#lib/components/StatsTimeline.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import {
+	buildStatsHooks,
 	buildStatsViewModel,
 	type StatsBreakdown,
 	type StatsContext,
+	type StatsHookRow,
 	type StatsLabelKey,
 	type StatsScope,
 	type StatsTimelineModel,
@@ -32,6 +35,8 @@ let {
 	timeline = null,
 	identity = null,
 	context = null,
+	hooks = null,
+	hooksHref = null,
 	modelName = (_provider: string, model: string) => model,
 }: {
 	stats: ExecutionStats;
@@ -40,6 +45,8 @@ let {
 	timeline?: StatsTimelineModel | null;
 	identity?: StatsIdentity | null;
 	context?: StatsContext | null;
+	hooks?: TurnHooksMeta | null;
+	hooksHref?: string | null;
 	modelName?: (provider: string, model: string) => string;
 } = $props();
 
@@ -60,6 +67,17 @@ const timelineCount = $derived.by(() => {
 		: `${m.stats_turns({}, { locale })} ${count}`;
 });
 const modelCostColumn = $derived(view.models.some((row) => row.cost));
+const hookRows = $derived(scope === "turn" ? buildStatsHooks(hooks, locale) : []);
+
+function hookResult(result: StatsHookRow["results"][number]) {
+	const options = { locale };
+	if (result === "content") return m.stats_hook_content({}, options);
+	if (result === "model") return m.stats_hook_model({}, options);
+	if (result === "thinkingLevel") return m.stats_hook_thinking({}, options);
+	if (result === "blocked") return m.stats_hook_blocked({}, options);
+	if (result === "failed") return m.stats_hook_failed({}, options);
+	return m.stats_hook_passed({}, options);
+}
 
 function label(key: StatsLabelKey) {
 	const options = { locale };
@@ -74,6 +92,8 @@ function label(key: StatsLabelKey) {
 			return m.stats_model_cost({}, options);
 		case "generationCost":
 			return m.stats_generation_cost({}, options);
+		case "hookTime":
+			return m.stats_hook_time({}, options);
 		case "queue":
 			return m.stats_queue({}, options);
 		case "modelTime":
@@ -112,6 +132,12 @@ function label(key: StatsLabelKey) {
 			return m.stats_failed_calls({}, options);
 		case "toolErrors":
 			return m.stats_tool_errors({}, options);
+		case "hooks":
+			return m.stats_hooks({}, options);
+		case "hookFailures":
+			return m.stats_hook_failures({}, options);
+		case "hookBlocks":
+			return m.stats_hook_blocks({}, options);
 	}
 }
 
@@ -195,6 +221,30 @@ function label(key: StatsLabelKey) {
 				{/each}
 			</tbody>
 		</table>
+	{/if}
+
+	{#if hookRows.length}
+		<table class="w-full table-fixed text-[11px]">
+			<thead class="text-[10px] text-text-placeholder">
+				<tr>
+					<th class="pb-1 text-left font-normal">{m.stats_hooks({}, { locale })}</th>
+					<th class="w-24 pb-1 text-right font-normal">{m.stats_hook_result({}, { locale })}</th>
+					<th class="w-14 pb-1 text-right font-normal">{m.stats_time({}, { locale })}</th>
+				</tr>
+			</thead>
+			<tbody class="tabular-nums">
+				{#each hookRows as row (row.key)}
+					<tr title={row.error ? `${row.path}\n${row.error}` : row.path}>
+						<td class="truncate py-0.5 text-text-secondary">{row.name}</td>
+						<td class={`truncate py-0.5 text-right ${row.failed ? "text-warning-soft/85" : "text-text-tertiary"}`}>{row.results.map(hookResult).join(" · ")}</td>
+						<td class="py-0.5 text-right text-text-primary">{row.duration}</td>
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+		{#if hooksHref}
+			<a href={hooksHref} class="-mt-2 block text-right text-[10px] text-text-placeholder transition-colors hover:text-text-secondary">{m.stats_hook_logs({}, { locale })} ↗</a>
+		{/if}
 	{/if}
 
 	{#if timeline}<StatsTimeline {timeline} count={timelineCount} {label} {modelName} />{/if}

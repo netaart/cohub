@@ -1,3 +1,4 @@
+import type { PromptHookField, TurnHooksMeta } from "@cohub/protocol";
 import {
 	type ExecutionStats,
 	type RequestMetric,
@@ -17,6 +18,7 @@ export type StatsLabelKey =
 	| "tokens"
 	| "modelCost"
 	| "generationCost"
+	| "hookTime"
 	| "queue"
 	| "modelTime"
 	| "toolTime"
@@ -35,13 +37,16 @@ export type StatsLabelKey =
 	| "compaction"
 	| "imageToText"
 	| "failedCalls"
-	| "toolErrors";
+	| "toolErrors"
+	| "hooks"
+	| "hookFailures"
+	| "hookBlocks";
 
 export type StatsItem = { key: StatsLabelKey; value: string };
 
 export type StatsSegment = StatsItem & {
 	share: number;
-	tone: "brand" | "strong" | "muted" | "faint";
+	tone: "brand" | "strong" | "muted" | "faint" | "info";
 };
 
 export type StatsBreakdown = { segments: StatsSegment[]; facts: StatsItem[] };
@@ -69,10 +74,12 @@ export function statsToneClass(tone: StatsSegment["tone"]) {
 	if (tone === "brand") return "bg-brand";
 	if (tone === "strong") return "bg-text-tertiary";
 	if (tone === "muted") return "bg-text-placeholder/60";
+	if (tone === "info") return "bg-info/55";
 	return "bg-text-placeholder/30";
 }
 
 export const statsTimeTone = {
+	hookTime: "info",
 	queue: "faint",
 	modelTime: "brand",
 	toolTime: "strong",
@@ -217,6 +224,7 @@ export function buildStatsViewModel(
 		);
 	const time = breakdown(
 		[
+			{ key: "hookTime", value: stats.hookMs, tone: statsTimeTone.hookTime },
 			{ key: "queue", value: stats.queueMs, tone: statsTimeTone.queue },
 			{ key: "modelTime", value: stats.modelMs, tone: statsTimeTone.modelTime },
 			{ key: "toolTime", value: toolMs, tone: statsTimeTone.toolTime },
@@ -286,6 +294,16 @@ export function buildStatsViewModel(
 			"imageToText",
 			`${number(stats.imageToTextCalls)}${stats.imageToTextMs != null ? ` · ${duration(stats.imageToTextMs)}` : ""}`,
 		);
+	if (scope === "session" && stats.hookRuns)
+		item(
+			extra,
+			"hooks",
+			`${number(stats.hookRuns)}${stats.hookMs != null ? ` · ${duration(stats.hookMs)}` : ""}`,
+		);
+	if (scope === "session" && stats.hookFailures)
+		item(extra, "hookFailures", number(stats.hookFailures));
+	if (scope === "session" && stats.hookBlocks)
+		item(extra, "hookBlocks", number(stats.hookBlocks));
 
 	return {
 		totals,
@@ -297,7 +315,7 @@ export function buildStatsViewModel(
 }
 
 export type StatsTimelinePart = {
-	key: "queue" | "modelTime" | "toolTime" | "otherTime";
+	key: "hookTime" | "queue" | "modelTime" | "toolTime" | "otherTime";
 	left: number;
 	width: number;
 	failed?: boolean;
@@ -444,7 +462,8 @@ export function buildSessionTimeline(
 		.flatMap((turn) => {
 			const stats = readTurnStats(turn);
 			if (!stats.turns || !finite(stats.elapsedMs)) return [];
-			const queue = stats.queueMs ?? 0;
+			const hooks = stats.hookMs ?? 0;
+			const queue = hooks + (stats.queueMs ?? 0);
 			const durationMs = Math.max(1, queue + stats.elapsedMs);
 			const tool = Math.min(stats.toolMs ?? 0, durationMs - queue);
 			const modelEnd = Math.min(
@@ -454,7 +473,8 @@ export function buildSessionTimeline(
 			const { parts, breakdown } = measure(
 				durationMs,
 				[
-					{ key: "queue", start: 0, end: queue },
+					{ key: "hookTime", start: 0, end: hooks },
+					{ key: "queue", start: hooks, end: queue },
 					{ key: "modelTime", start: queue, end: modelEnd },
 					{ key: "toolTime", start: modelEnd, end: modelEnd + tool },
 				],
@@ -472,4 +492,29 @@ export function buildSessionTimeline(
 			];
 		});
 	return timeline(rows.slice(-SESSION_TIMELINE_TURNS), locale);
+}
+
+export type StatsHookRow = {
+	key: string;
+	name: string;
+	path: string;
+	results: Array<PromptHookField | "passed" | "blocked" | "failed">;
+	error: string;
+	duration: string;
+	failed: boolean;
+};
+
+export function buildStatsHooks(
+	hooks: TurnHooksMeta | null,
+	locale: Locale,
+): StatsHookRow[] {
+	return (hooks?.runs ?? []).map((run, index) => ({
+		key: `${index}:${run.path}`,
+		name: run.path.split("/").at(-1) ?? run.path,
+		path: run.path,
+		results: run.status === "changed" ? (run.changed ?? []) : [run.status],
+		error: run.error ?? "",
+		duration: formatDurationMs(run.durationMs, locale),
+		failed: run.status === "failed",
+	}));
 }

@@ -47,7 +47,7 @@ let {
 } = $props();
 const locale = $derived(getLocale());
 const legend = $derived(
-	(["queue", "modelTime", "toolTime", "otherTime"] as const).filter((key) =>
+	(["hookTime", "queue", "modelTime", "toolTime", "otherTime"] as const).filter((key) =>
 		timeline.rows.some((row) => row.parts.some((part) => part.key === key)),
 	),
 );

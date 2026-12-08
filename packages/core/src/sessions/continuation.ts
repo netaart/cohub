@@ -29,6 +29,7 @@ const columns = {
   thinkingLevel: metaText("requestedThinkingLevel"),
   serviceTier: metaText("requestedServiceTier"),
   approvalMode: metaText("approvalMode"),
+  hookRequested: sql<{ model?: string | null; provider?: string | null; thinkingLevel?: string | null } | null>`${sessionTurns.meta}->'hooks'->'requested'`,
 };
 
 const onHarness = (harness: HarnessKind) => sql`coalesce(${metaText("harness")}, 'cohub') = ${harness}`;
@@ -74,9 +75,19 @@ async function findNewestTurns(db: Database, ranges: TurnRange[], limit: number,
   return rows;
 }
 
-function toRequest(harness: HarnessKind, row: TurnRow | undefined): TurnRequest {
+function toRequest(harness: HarnessKind, found: TurnRow | undefined): TurnRequest {
   const request: TurnRequest = { harness, model: null, provider: null, thinkingLevel: null, serviceTier: null, approvalMode: null };
-  if (!row) return request;
+  if (!found) return request;
+  // A prompt hook's model or thinking switch applies to its own Turn; the next Turn continues the user's choice.
+  const hooked = found.hookRequested;
+  const row = hooked ? {
+    ...found,
+    provider: hooked.provider ?? null,
+    model: hooked.model ?? null,
+    requestedProvider: hooked.provider ?? null,
+    requestedModel: hooked.model ?? null,
+    thinkingLevel: hooked.thinkingLevel ?? null,
+  } : found;
   if (!isLocalHarness(harness)) {
     return row.provider && row.model ? { ...request, provider: row.provider, model: row.model } : request;
   }

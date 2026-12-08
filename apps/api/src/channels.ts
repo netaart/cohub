@@ -1,6 +1,6 @@
 import { createLogger } from "@cohub/infra/logging";
 import { BillingAccessBlockedError } from "@cohub/billing";
-import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError } from "@cohub/core/sessions";
+import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, PromptBlockedError } from "@cohub/core/sessions";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import type { ContentBlock } from "@cohub/protocol/core";
@@ -773,7 +773,7 @@ function channelPromptNotice(error: unknown) {
     const billing = serializeChannelBillingBlocked(error);
     return { outcome: "billing_blocked", text: formatChannelBillingBlockedMessage(billing), meta: { billing } };
   }
-  if (error instanceof HarnessUnavailableError || error instanceof ModelUnavailableError || error instanceof InvalidPromptError) {
+  if (error instanceof HarnessUnavailableError || error instanceof ModelUnavailableError || error instanceof InvalidPromptError || error instanceof PromptBlockedError) {
     return { outcome: "prompt_rejected", text: error.message, meta: {} };
   }
   return null;

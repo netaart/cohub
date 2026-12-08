@@ -68,15 +68,22 @@ export function createSessionComposerController() {
 	let aborting = $state(false);
 	let error = $state("");
 	let errorCode = $state<string | null>(null);
+	let errorHref = $state<string | null>(null);
 
 	function clearError() {
 		error = "";
 		errorCode = null;
+		errorHref = null;
 	}
 
-	function setError(message: string, code: string | null = null) {
+	function setError(
+		message: string,
+		code: string | null = null,
+		href: string | null = null,
+	) {
 		error = message;
 		errorCode = code;
+		errorHref = href;
 	}
 
 	function setAttachments(next: ComposerAttachment[]) {
@@ -302,6 +309,9 @@ export function createSessionComposerController() {
 		},
 		get error() {
 			return error;
+		},
+		get errorHref() {
+			return errorHref;
 		},
 		get errorCode() {
 			return errorCode;

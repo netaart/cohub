@@ -32,6 +32,7 @@ seoDescription: 在 .cohub/hooks/ 中配置 YAML 或 JSON Space Hooks，匹配�
 | `app.version.published` | 发布了 Space App 版本 | 无 |
 | `task.updated` | 任务运行状态变更（排除 Hook 派生的子任务） | 无 |
 | `webhook` | 外部或 CLI 向 `/api/spaces/:id/webhooks/<name>` 发送 `POST`（不会被广播事件触发） | `secret`（可选共享密钥，最长 256 个字符） |
+| `session.prompt.submit` | 消息成为回合之前；Hook 可以修改或拦截它（见下文） | `sessionIds`、`ignoreSessionIds`、`sources` |
 
 `on.labels` 仅适用于 `session.turn.finalized`，`on.secret` 仅适用于 `webhook`。
 
@@ -110,6 +111,27 @@ Cohub 会向每次 `run` 与 `uses` 执行注入系统 `COHUB_HOOK_*` 环境变�
 - **入站 Webhook（`webhook`）：** `COHUB_HOOK_WEBHOOK_NAME`、`COHUB_HOOK_WEBHOOK_BODY`（原始 JSON 字符串；空请求体为 `null`）。
 
 完整事件载荷同样保存在 `space_hook` 任务运行记录的 `payload.data.event` 中，可通过 `cohub tasks get <taskRunId> --json` 或 `GET /api/tasks/:id` 获取。
+
+## Prompt Hook：发送前检查并修改消息
+
+`session.prompt.submit` Hook 在消息发送过程中运行，发送会等待它的结果。只支持 `run`；`timeoutSecs` 默认 10 秒，最长 60 秒。
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: session.prompt.submit
+run: node .cohub/hooks/rewrite.mjs
+onError: continue   # 或 block
+```
+
+脚本从 stdin 读取 JSON `{ event, context, request }`，其中 `request` 包含 `content`、`model`、`provider` 和 `thinkingLevel`。
+
+- 不输出内容并以 0 退出：消息原样发送。
+- 输出 `{ "request": { … } }`：替换其中给出的字段，下一个 Hook 拿到的是替换后的结果。
+- 以 2 退出：拦截消息，stderr 是发送者看到的原因，不会生成回合。
+- 出错或超时时按 `onError` 处理：`continue` 忽略这个 Hook，`block` 拦截消息。
+
+Hook 以 Space 所有者身份在 Space 沙盒中运行，因此协作者发送的消息也会经过它。Cohub 仍会像发送者亲自选择一样校验最终的模型和计费。在 Chat 中，发送者默认看到自己写的内容，可以用按钮切换到实际发送的内容；回合统计会列出每个 Hook 的结果和耗时，并链接到它的日志。
 
 ## 入站 Webhooks
 

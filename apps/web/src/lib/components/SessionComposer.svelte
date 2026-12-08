@@ -146,6 +146,7 @@ type Props = {
 	isRunning?: boolean;
 	aborting?: boolean;
 	streamError?: string;
+	streamErrorHref?: string | null;
 	showBillingAction?: boolean;
 	billingIntent?: BillingConversionIntent | null;
 	placeholder?: string;
@@ -189,6 +190,7 @@ let {
 	isRunning = false,
 	aborting = false,
 	streamError = "",
+	streamErrorHref = null,
 	showBillingAction = false,
 	billingIntent = null,
 	placeholder = "",
@@ -1372,8 +1374,11 @@ $effect(() => {
 					<span class="min-w-0 break-words">{streamError}</span>
 				</button>
 			{:else}
-				<div class="mb-3 rounded-2xl border border-error-soft/25 bg-error-bg px-3 py-2 text-[11px] text-error-soft">
-					{streamError}
+				<div class="mb-3 flex items-baseline justify-between gap-3 rounded-2xl border border-error-soft/25 bg-error-bg px-3 py-2 text-[11px] text-error-soft">
+					<span class="min-w-0 break-words">{streamError}</span>
+					{#if streamErrorHref}
+						<a href={streamErrorHref} class="shrink-0 text-error-soft/75 underline-offset-2 transition-colors hover:text-error-soft hover:underline">{m.stats_hook_logs({}, { locale })} ↗</a>
+					{/if}
 				</div>
 			{/if}
 		{/if}

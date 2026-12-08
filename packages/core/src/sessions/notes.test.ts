@@ -13,6 +13,7 @@ const db = drizzle(client) as unknown as PostgresJsDatabase<Record<string, unkno
 
 const USER = "user-1";
 const services = createSessionServices({
+  promptHooks: null,
 	db,
 	redis: {} as never,
 	promptTemplateService: { expand: async () => null },

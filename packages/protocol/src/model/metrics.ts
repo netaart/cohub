@@ -2,6 +2,7 @@ import * as z from "zod";
 import type { ContentBlock } from "../core/content.js";
 import type { Usage } from "../core/usage.js";
 import type { SessionTurnIntermediateSummary } from "./turn.js";
+import { readTurnHooksMeta } from "../prompt-hooks.js";
 
 const count = z.number().finite().nonnegative();
 const usageSchema = z.object({
@@ -62,6 +63,8 @@ export const executionStatsSchema = z.object({
   usage: usageSchema.nullable(),
   modelCostUsd: optionalCount,
   generationCostUsd: optionalCount,
+  hookRuns: count.default(0), hookMs: optionalCount.default(null), hookFailures: count.default(0),
+  hookBlocks: count.default(0),
   /** Shared statistics never expose actual charges. */
   chargedCostUsd: z.null().default(null),
   partial: z.boolean(),
@@ -143,7 +146,9 @@ export function emptyExecutionStats(): ExecutionStats {
     toolCalls: null, toolErrors: null, elapsedMs: null, queueMs: null, modelMs: null, toolMs: null,
     retryCount: null, retryWaitMs: null, ttftMs: 0, ttftSamples: 0, outputMs: 0, timedOutputTokens: 0,
     compactions: 0, compactionMs: null, compactionUsage: null, imageToTextCalls: 0, imageToTextMs: null,
-    usage: null, modelCostUsd: null, generationCostUsd: null, chargedCostUsd: null, partial: false,
+    usage: null, modelCostUsd: null, generationCostUsd: null,
+    hookRuns: 0, hookMs: null, hookFailures: 0, hookBlocks: 0,
+    chargedCostUsd: null, partial: false,
   };
 }
 
@@ -187,7 +192,7 @@ export type StatsTurn = {
   completedAt?: string | Date | null; meta?: unknown; intermediateSummary?: SessionTurnIntermediateSummary | null;
 };
 /** Bump when `readTurnStats` changes; stored Turn stats rebuild lazily. */
-export const TURN_STATS_VERSION = 1;
+export const TURN_STATS_VERSION = 2;
 export type TurnStatsRecord = { version: number; stats: ExecutionStats };
 
 export const SETTLED_STATS_TURN_STATUSES = ["completed", "failed", "interrupted", "cancelled", "merged"] as const;
@@ -211,6 +216,12 @@ export function readTurnStats(turn: StatsTurn): ExecutionStats {
       const completedAt = new Date(turn.completedAt).getTime();
       if (Number.isFinite(completedAt)) result.elapsedMs = Math.max(0, completedAt - metrics.executionStartedAt);
     }
+  }
+  const hooks = readTurnHooksMeta(meta);
+  if (hooks) {
+    result.hookRuns = hooks.runs.length;
+    result.hookMs = hooks.durationMs;
+    result.hookFailures = hooks.runs.filter((run) => run.status === "failed").length;
   }
   const compaction = turn.intermediateSummary?.compaction;
   result.compactions = compact ? (turn.status === "completed" ? 1 : 0) : compaction?.count ?? 0;

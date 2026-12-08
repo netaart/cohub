@@ -101,6 +101,7 @@ import {
 	isQueuedMessageTurn,
 } from "#lib/session-turn-render.ts";
 import type { NewChatComposerApplyPayload } from "#lib/space-config.ts";
+import { buildSpaceTaskRoute } from "#lib/space-routes.ts";
 import { materializeSpaceEntries } from "#lib/space-upload.ts";
 import {
 	approvalChoiceKey,
@@ -389,6 +390,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	const aborting = $derived(composer.aborting);
 	const composerError = $derived(composer.error);
 	const composerErrorCode = $derived(composer.errorCode);
+	const composerNoticeHref = $derived(composer.errorHref);
 	const nextComposerDraftKey = $derived.by(() => {
 		if (sending && activeComposerDraftKey) return activeComposerDraftKey;
 		if (isNewSessionRoute)
@@ -1475,8 +1477,33 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		composer.clearError();
 	}
 
-	function setComposerError(message: string, code: string | null = null) {
-		composer.setError(message, code);
+	function setComposerError(
+		message: string,
+		code: string | null = null,
+		href: string | null = null,
+	) {
+		composer.setError(message, code, href);
+	}
+
+	function readPromptBlocked(error: unknown, spaceId: string | null) {
+		if (
+			!(error instanceof HttpError) ||
+			getHttpErrorCode(error) !== "prompt_blocked"
+		)
+			return null;
+		const body = error.body as Record<string, unknown>;
+		const hook = typeof body.hook === "string" ? body.hook : "";
+		const reason = typeof body.reason === "string" ? body.reason : "";
+		const taskRunId =
+			typeof body.taskRunId === "string" ? body.taskRunId : null;
+		return {
+			message: m.chat_prompt_blocked(
+				{ hook: hook.split("/").at(-1) || hook, reason },
+				{ locale: getLocale() },
+			),
+			href:
+				spaceId && taskRunId ? buildSpaceTaskRoute(spaceId, taskRunId) : null,
+		};
 	}
 
 	function clearComposerDraftSaveTimer() {
@@ -3911,19 +3938,31 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 					: rawSendError;
 			const sendErrorCode = getHttpErrorCode(error);
 			const locale = getLocale();
+			const blocked = readPromptBlocked(error, opSpaceId);
 			const displayError =
-				hadFileUpload || hadImageUpload
+				blocked?.message ??
+				(hadFileUpload || hadImageUpload
 					? uploadCompleted
 						? m.attach_send_failed_uploaded({}, { locale })
 						: (describeUploadError(error, locale) ??
 							m.attach_upload_failed({}, { locale }))
-					: sendError;
-			setComposerError(displayError, sendErrorCode);
+					: sendError);
+			setComposerError(displayError, sendErrorCode, blocked?.href ?? null);
 			if (sessionId && !isNote)
-				failGeneration(sessionId, sendError, { errorCode: sendErrorCode });
+				failGeneration(sessionId, blocked?.message ?? sendError, {
+					errorCode: sendErrorCode,
+				});
 			const current = sessionId ? sessionStateById[sessionId] : null;
 			const failedSessionId = sessionId;
-			if (current && optimisticTurn && failedSessionId) {
+			if (blocked && current && failedSessionId) {
+				workspace.sessionStateById = {
+					...sessionStateById,
+					[failedSessionId]: {
+						...current,
+						turns: current.turns.filter((turn) => turn.id !== optimisticTurnId),
+					},
+				};
+			} else if (current && optimisticTurn && failedSessionId) {
 				const failedAt = new Date().toISOString();
 				const failedTurn = {
 					id: optimisticTurnId,
@@ -5133,6 +5172,9 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		},
 		get composerShowsBillingAction() {
 			return composerShowsBillingAction;
+		},
+		get composerNoticeHref() {
+			return composerNotice ? composerNoticeHref : null;
 		},
 		get composerBillingIntent() {
 			return composerBillingIntent;

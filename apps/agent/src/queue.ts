@@ -11,6 +11,7 @@ import {
   AGENT_RUN_COMMAND_JOB_NAME,
   AGENT_SANDBOX_FS_MUTATION_JOB_NAME,
   AGENT_SANDBOX_FS_INSTALL_JOB_NAME,
+  AGENT_PROMPT_HOOK_JOB_NAME,
   buildAgentSandboxBashJobId,
   buildAgentRunCommandJobId,
   buildAgentSandboxFsMutationJobId,
@@ -24,6 +25,8 @@ import {
   type AgentSandboxFsInstallEntryResult,
   type AgentSandboxFsInstallJobData,
   type AgentSandboxFsInstallJobResult,
+  type AgentPromptHookJobData,
+  type AgentPromptHookJobResult,
 } from "@cohub/infra/agent-queue";
 import { env } from "./env.js";
 
@@ -36,8 +39,11 @@ export {
   AGENT_RUN_COMMAND_JOB_NAME,
   AGENT_SANDBOX_FS_MUTATION_JOB_NAME,
   AGENT_SANDBOX_FS_INSTALL_JOB_NAME,
+  AGENT_PROMPT_HOOK_JOB_NAME,
 };
 export type {
+  AgentPromptHookJobData,
+  AgentPromptHookJobResult,
   AgentSandboxBashUploadJobData,
   AgentRunCommandJobData,
   AgentRunCommandJobResult,
@@ -69,7 +75,7 @@ export type AgentSessionForkJobData = {
   trace?: Record<string, unknown>;
 };
 
-export type AgentJobData = AgentRuntimeRecoveryJobData | AgentSessionArchiveJobData | AgentTurnJobData | AgentSessionForkJobData | AgentSandboxBashUploadJobData | AgentRunCommandJobData | AgentSandboxFsMutationJobData | AgentSandboxFsInstallJobData;
+export type AgentJobData = AgentRuntimeRecoveryJobData | AgentSessionArchiveJobData | AgentTurnJobData | AgentSessionForkJobData | AgentSandboxBashUploadJobData | AgentRunCommandJobData | AgentSandboxFsMutationJobData | AgentSandboxFsInstallJobData | AgentPromptHookJobData;
 
 export const agentTurnQueue = createAgentTurnsQueue<AgentJobData, unknown>(env.BULLMQ_REDIS_URL, "cohub-agent");
 export const buildSandboxBashJobId = buildAgentSandboxBashJobId;

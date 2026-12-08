@@ -3,7 +3,7 @@ import type { GenerationPolicy } from "@cohub/protocol/generation";
 import type { SpaceFsUploadTargetVersion } from "@cohub/protocol/fs";
 import type { LocalHarness } from "@cohub/protocol/runtime";
 import { createHash } from "node:crypto";
-import type { Queue, JobsOptions, QueueOptions } from "bullmq";
+import type { Queue, QueueEvents, JobsOptions, QueueOptions } from "bullmq";
 import { COHUB_AGENT_TURNS_QUEUE, createBullmqConnectionOptions, createBullmqQueue, defaultJobRetention } from "../bullmq/index.js";
 
 export const AGENT_SANDBOX_BASH_JOB_NAME = "sandbox_bash" as const;
@@ -12,6 +12,59 @@ export const AGENT_RUN_COMMAND_JOB_NAME = "run_command" as const;
 export const AGENT_SANDBOX_FS_MUTATION_JOB_NAME = "sandbox_fs_mutation" as const;
 export const AGENT_SANDBOX_FS_INSTALL_JOB_NAME = "sandbox_fs_install" as const;
 export const AGENT_RUNTIME_RECOVERY_JOB_NAME = "runtime_recovery" as const;
+export const AGENT_PROMPT_HOOK_JOB_NAME = "prompt_hook" as const;
+
+export type AgentPromptHookJobData = {
+  spaceId: string;
+  sessionId: string;
+  ownerUserId: string;
+  taskRunId: string;
+  hookPath: string;
+  run: string;
+  env: Record<string, string>;
+  input: string;
+  timeoutSecs: number;
+};
+export type AgentPromptHookJobResult = { exitCode: number | null; stdout: string; stderr: string; error?: string };
+
+export function createAgentPromptHookRunner(input: { redisUrl: string; telemetryServiceName: string }) {
+  let handles: Promise<{ queue: Queue; events: QueueEvents }> | null = null;
+  const open = async () => {
+    const { QueueEvents } = await import("bullmq");
+    const events = new QueueEvents(COHUB_AGENT_TURNS_QUEUE, { connection: createBullmqConnectionOptions(input.redisUrl) });
+    await events.waitUntilReady();
+    const queue = createBullmqQueue<AgentPromptHookJobData>(COHUB_AGENT_TURNS_QUEUE, { redisUrl: input.redisUrl, telemetryServiceName: input.telemetryServiceName });
+    return { queue, events };
+  };
+  return async (data: AgentPromptHookJobData) => {
+    handles ??= open().catch((error: unknown) => {
+      handles = null;
+      throw error;
+    });
+    const { queue, events } = await handles;
+    return runAgentPromptHookJob(queue, events, data);
+  };
+}
+
+const PROMPT_HOOK_DISPATCH_BUDGET_SECS = 30;
+
+export async function runAgentPromptHookJob(queue: Queue, events: QueueEvents, data: AgentPromptHookJobData): Promise<AgentPromptHookJobResult> {
+  const pathKey = createHash("sha1").update(data.hookPath).digest("hex").slice(0, 12);
+  const job = await queue.add(AGENT_PROMPT_HOOK_JOB_NAME, data, {
+    jobId: `prompt-hook-${data.taskRunId}-${pathKey}`,
+    attempts: 1,
+    removeOnComplete: { age: 60 },
+    removeOnFail: { age: 60 },
+  });
+  const waitSecs = data.timeoutSecs + PROMPT_HOOK_DISPATCH_BUDGET_SECS;
+  try {
+    return await job.waitUntilFinished(events, waitSecs * 1000) as AgentPromptHookJobResult;
+  } catch (error) {
+    await job.remove().catch(() => undefined);
+    const message = error instanceof Error ? error.message : String(error);
+    return { exitCode: null, stdout: "", stderr: "", error: /timed out/i.test(message) ? `sandbox did not finish the hook within ${waitSecs}s` : message };
+  }
+}
 export type AgentRuntimeRecoveryJobData = {
   spaceId: string;
   sessionId: string;

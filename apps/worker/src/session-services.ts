@@ -12,6 +12,7 @@ import type { SkillService } from "./skills.js";
 import { dispatchLabelAssignmentsUpdated } from "./label-events.js";
 import { enqueueReferences } from "./reference-index-queue.js";
 import { dispatchTurnCreated, dispatchTurnUpdated, scheduleSessionSnapshot } from "./realtime-events.js";
+import { promptHooks } from "./prompt-hooks.js";
 import { spaceWalletBilling } from "./space-wallet-billing.js";
 import { onTurnSettled, onTurnWritten } from "./turn-settled.js";
 
@@ -51,6 +52,7 @@ export function getSessionDomainServices(input: {
     promptTemplateService: input.promptTemplateService,
     skillService: input.skillService,
     billingUsageGate,
+    promptHooks,
     resolvePromptModelCredential,
     validateLocalHarness: createLocalHarnessValidator(async (spaceId) => {
       const raw = await redisCommandClient.get(runtimeRegistrationKey(spaceId));

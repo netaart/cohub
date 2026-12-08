@@ -299,6 +299,7 @@ export const submitInternalSessionPrompt = async (input: {
       throw new InternalPromptError(body.message ?? "prompt blocked", body.code, body.billing);
     }
     const message = isRecord(body) && typeof body.message === "string" ? body.message : null;
+    if (isRecord(body) && body.code === "prompt_blocked") throw new InternalPromptError(message ?? "prompt blocked", body.code, null);
     throw new Error(message ?? `Internal prompt submit failed ${response.status}`);
   }
   const data = await parseJson<{ ok?: boolean; turnId?: string; userMessageId?: string }>(response);

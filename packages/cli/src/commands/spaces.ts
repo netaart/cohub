@@ -1,6 +1,6 @@
 import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, relative, resolve, sep } from "node:path";
-import { APPROVAL_MODES, harnessLabel, harnessSchema, NATIVE_STOP_CONFIRMATION_REQUIRED, isApprovalMode, isModelThinkingLevel, MODEL_THINKING_LEVELS, readSentTurns, readSessionTurnOrigin, readTurnSpeech, resolveCohubEnvironment, resolveHarness, type HarnessKind } from "@neta-art/cohub";
+import { APPROVAL_MODES, harnessLabel, harnessSchema, NATIVE_STOP_CONFIRMATION_REQUIRED, isApprovalMode, isModelThinkingLevel, MODEL_THINKING_LEVELS, readSentTurns, readSessionTurnOrigin, readTurnHooksMeta, readTurnSpeech, resolveCohubEnvironment, resolveHarness, type HarnessKind } from "@neta-art/cohub";
 import type {
   CohubHttpClient,
   ContentBlock,
@@ -515,6 +515,7 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
       labelRefs: opts.label?.length ? opts.label : undefined,
       ...(opts.reply ? { reply: "prompt" as const } : {}),
     });
+    if (result.mode === "immediate" && !jsonRequested(opts)) writeHookSummary(result.turn);
     if (shouldWait && result.mode === "immediate") {
       const json = jsonRequested(opts);
       const waited = await runTurnWait({
@@ -546,6 +547,16 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
   }
 }
 
+function writeHookSummary(turn: SessionTurnRecord): void {
+  const runs = readTurnHooksMeta(turn.meta)?.runs.filter((run) => run.status !== "passed") ?? [];
+  if (!runs.length) return;
+  const items = runs.map((run) => {
+    const name = run.path.split("/").at(-1) ?? run.path;
+    return run.status === "changed" ? `${name} (${(run.changed ?? []).join(", ")})` : `${name} ${run.status}`;
+  });
+  process.stderr.write(`  hooks  ${items.join(" · ")}\n`);
+}
+
 function turnRuntimeLabel(turn: SessionTurnRecord): string {
   const model = typeof turn.meta?.model === "string" ? turn.meta.model : turn.model;
   const harness = harnessLabel(resolveHarness(turn.meta));
@@ -553,6 +564,8 @@ function turnRuntimeLabel(turn: SessionTurnRecord): string {
 }
 
 function continuationHint(e: unknown, opts: PromptOptions): string | undefined {
+  const body = (e as { body?: { code?: unknown; taskRunId?: unknown } }).body;
+  if (body?.code === "prompt_blocked") return typeof body.taskRunId === "string" ? `logs: cohub tasks get ${body.taskRunId}` : undefined;
   if (opts.harness || !opts.session) return undefined;
   const code = (e as { code?: unknown }).code;
   if (code === "harness_unavailable") return "Start Cohub Local with `cohub runtime up`, or add --harness cohub to continue in the cloud";
@@ -1873,6 +1886,10 @@ function registerSessions(spacesCmd: Command): void {
           { metric: "Model time (ms)", value: own.modelMs == null ? null : Math.round(own.modelMs) },
           { metric: "Model cost (USD)", value: own.modelCostUsd },
           { metric: "Content generation cost (USD)", value: own.generationCostUsd },
+          { metric: "Hook runs", value: own.hookRuns || null },
+          { metric: "Hook time (ms)", value: own.hookMs == null ? null : Math.round(own.hookMs) },
+          { metric: "Hook failures", value: own.hookFailures || null },
+          { metric: "Blocked prompts", value: own.hookBlocks || null },
           { metric: "Inherited turns", value: stats.inherited.turns },
         ].filter((row) => row.value != null);
         table(rows, [{ key: "metric", label: "Metric" }, { key: "value", label: "Value" }]);
@@ -2020,8 +2037,9 @@ function registerTurns(sessionsCmd: Command): void {
   turnsCmd
     .command("get <sessionId> <turnId>")
     .description("Show turn details")
+    .option("--sent", "Show the prompt as sent, after prompt hooks changed it")
     .option("--json", "Output as JSON")
-    .action(async (sessionId: string, turnId: string, opts: { json?: boolean }) => {
+    .action(async (sessionId: string, turnId: string, opts: { json?: boolean; sent?: boolean }) => {
       const spaceId = await resolveSpace(sessionsCmd);
       const client = createClient();
       try {
@@ -2044,7 +2062,16 @@ function registerTurns(sessionsCmd: Command): void {
           console.log(`\nSent (${sent.length}):`);
           for (const ref of sent) console.log(`  ${ref.spaceId ? `space=${ref.spaceId} ` : ""}session=${ref.sessionId} turn=${ref.turnId}${ref.toolCallId ? ` toolCall=${ref.toolCallId}` : ""}`);
         }
-        if (result.turn.userText) console.log(`\nUser:\n${result.turn.userText}`);
+        const hooks = readTurnHooksMeta(result.turn.meta);
+        if (hooks) {
+          console.log(`\nHooks (${hooks.runs.length}, ${hooks.durationMs}ms):`);
+          for (const run of hooks.runs) console.log(`  ${run.path}  ${run.status}${run.changed?.length ? ` (${run.changed.join(", ")})` : ""}  ${run.durationMs}ms${run.error ? `  ${run.error}` : ""}`);
+          if (hooks.taskRunId) console.log(`  logs: cohub tasks get ${hooks.taskRunId}`);
+        }
+        const userText = hooks?.original && !opts.sent
+          ? hooks.original.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n\n")
+          : result.turn.userText;
+        if (userText) console.log(`\nUser${hooks?.original ? (opts.sent ? " (sent)" : " (as written; --sent for what was sent)") : ""}:\n${userText}`);
         if (result.turn.assistantText) console.log(`\nAssistant:\n${result.turn.assistantText}`);
       } catch (e: unknown) {
         handleHttp(e);
