@@ -47,6 +47,20 @@ test("Pi SDK charges platform prices when a user catalog supplies zero prices", 
   assert.equal(registry.getApiKey("cohub"), "platform-key");
 });
 
+test("Anthropic charges only the reported 1h subset at twice the base input price", () => {
+  const registry = new CompletionModelRegistry([{ providers: { cohub: {
+    api: "anthropic-messages", baseUrl: "https://platform.example.test", models: [{ id: "claude", cost: prices }],
+  } } }]);
+  const selected = registry.getDefault();
+  assert.ok(selected);
+  for (const [longWrite, expected] of [[0, 3.75], [400_000, 4.65], [1_000_000, 6]] as const) {
+    const tokens = { ...usage(), input: 0, output: 0, cacheRead: 500_000, cacheWrite: 1_000_000, cacheWrite1h: longWrite, totalTokens: 1_500_000 };
+    const cost = calculateCost(selected, tokens);
+    assert.equal(cost.cacheWrite, expected);
+    assert.ok(Math.abs(cost.total - (expected + 0.15)) < 1e-12);
+  }
+});
+
 test("Pi SDK uses configured prices for a user-owned connection", () => {
   const user: ModelsConfig = { providers: { custom: {
     api: "openai-responses", baseUrl: "https://user.example.test/v1", apiKey: "user-key",

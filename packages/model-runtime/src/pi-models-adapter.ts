@@ -23,6 +23,7 @@ import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.l
 import { piMessagesApi } from "@earendil-works/pi-ai/api/pi-messages.lazy";
 import { usageLimitResetAt } from "./byok/index.js";
 import { withImageInputs, type ImageInputOptions } from "./image-content.js";
+import { withAnthropicCacheRetention, type RetentionModel } from "./cache-retention.js";
 import { withoutMessageThreads } from "./message-threads.js";
 import { withRequestProfiles } from "./request-profile/index.js";
 
@@ -72,7 +73,7 @@ function withByokReports(streams: ProviderStreams, provider: string, byok: ByokA
 }
 
 const PI_API_STREAMS = {
-  "anthropic-messages": withoutMessageThreads(anthropicMessagesApi()),
+  "anthropic-messages": withAnthropicCacheRetention(withoutMessageThreads(anthropicMessagesApi())),
   "azure-openai-responses": azureOpenAIResponsesApi(),
   "bedrock-converse-stream": bedrockConverseStreamApi(),
   "google-generative-ai": googleGenerativeAIApi(),
@@ -96,7 +97,7 @@ type ModelsCacheEntry = {
 /** Cache Models per registry instance; rebuild only when catalog shape changes. */
 const modelsCache = new WeakMap<PiModelAuthSource, ModelsCacheEntry>();
 
-function modelFingerprint(model: Model<Api>): string {
+function modelFingerprint(model: RetentionModel): string {
   return [
     model.provider,
     model.id,
@@ -105,6 +106,7 @@ function modelFingerprint(model: Model<Api>): string {
     model.reasoning ? "1" : "0",
     String(model.contextWindow ?? 0),
     String(model.maxTokens ?? 0),
+    JSON.stringify(model.cacheRetention ?? null),
     JSON.stringify(model.compat ?? null),
     JSON.stringify(model.headers ?? null),
   ].join("\0");

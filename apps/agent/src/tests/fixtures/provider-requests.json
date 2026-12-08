@@ -10,6 +10,7 @@
       "user-agent": "claude-cli/2.1.280",
       "x-api-key": "sk-test",
       "x-app": "cli",
+      "x-claude-code-session-id": "session-1",
       "x-stainless-lang": "js",
       "x-stainless-runtime": "node",
       "x-trace": "1"

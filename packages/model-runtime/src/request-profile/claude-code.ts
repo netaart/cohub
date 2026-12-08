@@ -50,6 +50,9 @@ export const claudeCodeOverrides: RequestProfile = (model: Model<Api>, options) 
   const identityHeaders = Object.fromEntries(
     Object.entries(CLAUDE_CODE_HEADERS).filter(([name]) => !hasHeader(configured, name)),
   );
+  if (options.sessionId && !hasHeader(configured, "X-Claude-Code-Session-Id")) {
+    identityHeaders["X-Claude-Code-Session-Id"] = options.sessionId;
+  }
   const beta = !hasHeader(configured, "anthropic-beta");
   const onPayload = options.onPayload;
   return {
