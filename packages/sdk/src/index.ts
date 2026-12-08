@@ -294,6 +294,9 @@ export {
   parseGenerationPolicyFromEnv,
 } from "@cohub/protocol/generation";
 export type {
+  DeletedVoice,
+  DesignedVoice,
+  DesignVoiceRequest,
   GenerationCategory,
   GenerationCategoryGroup,
   GenerationModelPolicy,
@@ -301,6 +304,7 @@ export type {
   GenerationParameterConstraint,
   GenerationPolicy,
   GenerationUsageBilling,
+  PublishedVoice,
 } from "@cohub/protocol/generation";
 export type { RawHttpResponse } from "./transport.js";
 export {

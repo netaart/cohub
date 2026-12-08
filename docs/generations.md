@@ -276,3 +276,56 @@ cohub generate "write a hopeful chorus about sunrise after a storm" \
 Role-qualified media values add `meta.role` to that content block. Repeat `--image reference_image=...` for multiple reference images. Seedance role-qualified media should use public URL inputs. Do not mix first/last frame roles with reference roles (`reference_image`, `reference_video`, `reference_audio`) in one request. Seedance 2 reference audio is additive to image or video; audio-only is rejected.
 
 Platform `.cohub/generations` YAML is what the API/worker validate against (`includeBuiltinModels: false`). Copy the Seedance examples above onto the live PVC if you want reference audio accepted in production.
+
+## Inworld voice management
+
+In a full-access Chat, `cohub voices design` creates one original Inworld draft
+and returns its `voiceId` and synthesis `model`. Publish the draft before using
+its ID with `cohub generate`. Discard unused drafts: Inworld doesn't expose
+unpublished drafts for lookup, listing, or deletion, and they don't count
+toward published voice capacity.
+
+```bash
+DRAFT=$(cohub voices design --language en-US \
+  --prompt "An original warm alto narrator with crisp diction and an unhurried pace." \
+  --preview-text "The morning train crossed the valley just as the sky turned gold." \
+  --json)
+VOICE_ID=$(jq -er .voiceId <<< "$DRAFT")
+MODEL=$(jq -er .model <<< "$DRAFT")
+cohub voices publish "$VOICE_ID"
+cohub generate "This is a test of the new voice." -m "$MODEL" \
+  --param "voice=$VOICE_ID" --output speech.mp3
+cohub voices delete "$VOICE_ID"
+```
+
+**Shared workspace:** The management routes require a Cohub account or a
+full-access Chat execution credential. They do not check voice ownership or
+Space membership. Publish and delete accept a single plain ID in the configured
+upstream workspace, including voices created before this feature or by someone
+else; the upstream decides which IDs exist and can be changed. Only delete a
+published voice you intend to remove for everyone who uses it. If the relay
+finds no deletable published voice, delete succeeds as a no-op (`alreadyAbsent`)
+without claiming any draft was deleted. There is no list, clone, or bulk action.
+Publishing tags the voice `cohub-dev` or `cohub-prod` for audit only; tags never
+restrict management.
+
+The SDK methods are `client.generations.designVoice(request)`,
+`publishVoice(voiceId)`, and `deleteVoice(voiceId)` (on
+`POST /api/generations/voices/{design,publish,delete}`). The CLI's design command
+checks the Chat's existing generation model policy against the one model this
+feature uses (`inworld-tts-2-flash`). The API chooses the model; callers do not
+supply one for management.
+
+### API service configuration
+
+Voice management is off by default. Configure only the trusted API service:
+
+| Variable | Value |
+| --- | --- |
+| `INWORLD_VOICE_RELAY_BASE_URL` | Explicit HTTPS origin of a New API relay that serves `/v1/audio/voices`; no generation-gateway fallback. |
+| `INWORLD_VOICE_RELAY_TOKEN` | Relay credential allowed to manage `inworld-tts-2-flash`. Never pass it to a Chat. |
+
+Both settings are required. New API's existing per-call price and quota and the
+upstream creation limits govern design. Any design fee is charged to the relay
+account, not to Cohub users or Space wallets. Synthesis still uses existing
+Cohub generation billing.
