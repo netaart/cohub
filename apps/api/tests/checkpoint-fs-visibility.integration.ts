@@ -113,7 +113,6 @@ test("reads of a checkpoint committed before a .gitignore rule are filtered by t
   assert.equal((await readCheckpointFile({ spaceId, checkpointId: "c3", path: late, visibility: owner })).content, "LATE");
   assert.ok((await listCheckpointDirectory({ spaceId, checkpointId: "c3", path: ".cohub", visibility: owner })).entries.some((entry) => entry.name === "late.txt"));
   assert.equal((await getCheckpointDiffFile({ spaceId, checkpointId: "c3", path: late, visibility: owner })).status, "A");
-  assert.ok([...cache.keys()].some((key) => key.startsWith("checkpoint-fs:blob:v1:c3:")), "owner read populated the C3 blob cache");
 
   await assert.rejects(readCheckpointFile({ spaceId, checkpointId: "c3", path: late, visibility: guest }), notFound);
   const guestTree = await listCheckpointDirectory({ spaceId, checkpointId: "c3", path: ".cohub", visibility: guest });

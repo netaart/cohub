@@ -454,6 +454,9 @@ importers:
       ioredis:
         specifier: ^6.0.0
         version: 6.0.0(supports-color@10.2.2)
+      lru-cache:
+        specifier: ^11.5.3
+        version: 11.5.3
       postgres:
         specifier: ^4.1.1
         version: 4.1.1

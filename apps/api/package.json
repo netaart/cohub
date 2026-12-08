@@ -10,7 +10,7 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc -p tsconfig.build.json",
     "lint": "biome lint .",
-    "test": "node ../../scripts/test/run.mjs --test-isolation=none 'src/**/*.test.ts' 'tests/**/*.test.ts' && node ../../scripts/test/run.mjs --experimental-test-module-mocks --disable-warning=ExperimentalWarning tests/sandbox-auth.integration.ts tests/storefront.integration.ts tests/app-offline-access.integration.ts tests/decisions.integration.ts tests/decision-models.integration.ts tests/space-fs-remote.integration.ts tests/space-fs-stale-stat.integration.ts tests/space-fs-symlink.integration.ts tests/fs-pagination.integration.ts tests/checkpoint-meta-visibility.integration.ts tests/checkpoint-fs-visibility.integration.ts tests/referrals.integration.ts tests/billing-webhooks.integration.ts tests/space-invitations.integration.ts tests/slug-history.integration.ts tests/space-turns.integration.ts tests/runtime-approvals.integration.ts tests/model-usage.integration.ts tests/session-continuation.integration.ts tests/notifications.integration.ts tests/byok.integration.ts tests/native-turns.integration.mjs tests/runtime-archives.integration.mjs tests/local-runtime-status.integration.mjs",
+    "test": "node ../../scripts/test/run.mjs --test-isolation=none 'src/**/*.test.ts' 'tests/**/*.test.ts' && node ../../scripts/test/run.mjs --experimental-test-module-mocks --disable-warning=ExperimentalWarning tests/sandbox-auth.integration.ts tests/storefront.integration.ts tests/app-offline-access.integration.ts tests/decisions.integration.ts tests/decision-models.integration.ts tests/space-fs-remote.integration.ts tests/space-fs-stale-stat.integration.ts tests/space-fs-symlink.integration.ts tests/fs-pagination.integration.ts tests/checkpoint-meta-visibility.integration.ts tests/checkpoint-fs-visibility.integration.ts tests/checkpoint-fs.integration.ts tests/referrals.integration.ts tests/billing-webhooks.integration.ts tests/space-invitations.integration.ts tests/slug-history.integration.ts tests/space-turns.integration.ts tests/runtime-approvals.integration.ts tests/model-usage.integration.ts tests/session-continuation.integration.ts tests/notifications.integration.ts tests/byok.integration.ts tests/native-turns.integration.mjs tests/runtime-archives.integration.mjs tests/local-runtime-status.integration.mjs",
     "lint:fix": "biome lint --write .",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node --import ./dist/register-otel-esm-hook.js dist/index.js",
@@ -54,6 +54,7 @@
     "hono": "4.13.19",
     "ignore": "^7.0.16",
     "ioredis": "6.0.0",
+    "lru-cache": "^11.5.3",
     "postgres": "^4.1.1",
     "yaml": "^2.9.1",
     "zod": "^4.6.7"
