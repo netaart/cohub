@@ -35,8 +35,8 @@ router.post("/:code/claim", async (c) => {
   const result = await claimReferral(code, user);
   if (!result) return c.json({ message: "referral not found" }, 404);
   if (result.status === "self") return c.json({ message: "this is your referral link", status: "self" }, 409);
-  if (result.status === "existing_user") {
-    return c.json({ message: "referrals are for new users", status: "existing_user" }, 409);
+  if (result.status === "already_paid") {
+    return c.json({ message: "referrals are for users making their first payment", status: "already_paid" }, 409);
   }
   if (result.status === "already_claimed") {
     return c.json({ message: "a different referral was already applied", status: "already_claimed" }, 409);

@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { copyFile, lstat, mkdir, readFile, readdir, readlink, rename, rm, rmdir, symlink, unlink, writeFile } from "node:fs/promises";
+import { copyFile, lstat, mkdir, readFile, readdir, readlink, rename, rm, rmdir, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { runGitWithOutput } from "./git.js";
 import { mapLimit } from "./limit.js";
@@ -43,7 +43,9 @@ export async function copyEntryToLatest(file: Pick<ScannedFile, "path" | "absPat
       await symlink(await readlink(file.absPath), target);
       return;
     }
+    const source = await lstat(file.absPath);
     await copyFile(file.absPath, target, constants.COPYFILE_FICLONE);
+    await utimes(target, source.atimeMs / 1000, source.mtimeMs / 1000);
   } catch (error) {
     // Deleted since the scan; the next save records the deletion.
     if (!isErrno(error, "ENOENT")) throw error;

@@ -10,7 +10,7 @@ import { answerClaudeApproval, claudeApprovalMode, claudeApprovalModes, claudePe
 import { CLAUDE_REPLY_ENDED, claudeSessionHeader, claudeSubagent, readClaudeTranscript } from "./claude-transcript.js";
 import { array, harnessCommand, text } from "./process.js";
 import { catalogCommand, listedCommands, unsupportedCommands } from "./commands.js";
-import { DEFAULT_MODEL, READ_ONLY_ARGS, runStreamJson, streamJsonHelp, streamJsonModel, type StreamJsonProfile } from "./stream-json.js";
+import { DEFAULT_MODEL, READ_ONLY_ARGS, resumesFromProjects, runStreamJson, streamJsonHelp, streamJsonModel, type StreamJsonProfile } from "./stream-json.js";
 import { configFilesIn, configuredHost, readConfigs, type ConfiguredEndpoints } from "./endpoints.js";
 import type { HarnessModel, LocalHarnessAdapter } from "./types.js";
 
@@ -243,6 +243,7 @@ export const claudeHarness: LocalHarnessAdapter = {
   session: {
     path: (nativeSessionId, cwd) => join(claudeProjectDirectory(cwd), `${nativeSessionId}.jsonl`),
     startsWithoutFile: true,
+    resumes: (session) => resumesFromProjects(profile, session),
     project: (input) => withAssistantIds(projectChainedSession(input, "claude", { id: "uuid", parent: "parentUuid" }, (segment) => {
       const content = segment.blocks.map(anthropicBlock).filter((block) => block !== null);
       return [{

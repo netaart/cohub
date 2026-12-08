@@ -182,20 +182,23 @@ async function hashFile(absPath: string, maxBytes: number): Promise<string | nul
   });
 }
 
-async function readTextCapped(absPath: string, maxBytes: number): Promise<{ content: string | null; size: number; binary: boolean; tooLarge: boolean }> {
+type TextSide = { content: string | null; size: number; binary: boolean; tooLarge: boolean; symlink?: boolean };
+const MISSING_SIDE: TextSide = { content: null, size: 0, binary: false, tooLarge: false };
+
+async function readTextCapped(absPath: string, maxBytes: number): Promise<TextSide> {
   try {
     const st = await lstat(absPath);
     if (st.isSymbolicLink()) {
       const link = await readlink(absPath);
-      return { content: link, size: Buffer.byteLength(link), binary: false, tooLarge: false };
+      return { content: link, size: Buffer.byteLength(link), binary: false, tooLarge: false, symlink: true };
     }
-    if (!st.isFile()) return { content: null, size: 0, binary: false, tooLarge: false };
+    if (!st.isFile()) return MISSING_SIDE;
     if (st.size > maxBytes) return { content: null, size: st.size, binary: false, tooLarge: true };
     const buf = await readFile(absPath);
     if (buf.includes(0)) return { content: null, size: buf.length, binary: true, tooLarge: false };
     return { content: buf.toString("utf8"), size: buf.length, binary: false, tooLarge: false };
   } catch {
-    return { content: null, size: 0, binary: false, tooLarge: false };
+    return MISSING_SIDE;
   }
 }
 
@@ -289,7 +292,7 @@ async function entriesEqual(
   }
   if (a.size !== b.size) return false;
   // NFS-friendly: size + mtime is enough for a preview.
-  if (a.mtimeMs === b.mtimeMs) return true;
+  if (Math.abs(a.mtimeMs - b.mtimeMs) < 0.001) return true;
   // Optional tiny-file hash — hard-capped so compare phase cannot hammer NAS.
   if (
     a.size > 0 &&
@@ -466,12 +469,12 @@ export async function getSpacePendingDiffFile(spaceId: string, path: string): Pr
     throw new CheckpointFsError(404, "path_not_found", "File not found in workspace or last save.");
   }
 
-  const status = workspaceExists && !latestExists ? "A" : !workspaceExists && latestExists ? "D" : "M";
-
   const [oldSide, newSide] = await Promise.all([
-    latestExists ? readTextCapped(latestPath, PENDING_PATCH_MAX_BYTES) : Promise.resolve({ content: null, size: 0, binary: false, tooLarge: false }),
-    workspaceExists ? readTextCapped(workspacePath, PENDING_PATCH_MAX_BYTES) : Promise.resolve({ content: null, size: 0, binary: false, tooLarge: false }),
+    latestExists ? readTextCapped(latestPath, PENDING_PATCH_MAX_BYTES) : Promise.resolve(MISSING_SIDE),
+    workspaceExists ? readTextCapped(workspacePath, PENDING_PATCH_MAX_BYTES) : Promise.resolve(MISSING_SIDE),
   ]);
+  const unchanged = oldSide.content !== null && oldSide.content === newSide.content && oldSide.symlink === newSide.symlink;
+  const status = unchanged ? null : workspaceExists && !latestExists ? "A" : !workspaceExists && latestExists ? "D" : "M";
 
   // Asset pointer detection on either side.
   if ((oldSide.content && isAssetPointerContent(oldSide.content)) || (newSide.content && isAssetPointerContent(newSide.content))) {
@@ -534,9 +537,9 @@ export async function getSpacePendingDiffFile(spaceId: string, path: string): Pr
     };
   }
 
-  const oldText = oldSide.content ?? "";
-  const newText = newSide.content ?? "";
-  const { lines, additions, deletions } = simpleLineDiff(oldText, newText);
+  const { lines, additions, deletions } = unchanged
+    ? { lines: [], additions: 0, deletions: 0 }
+    : simpleLineDiff(oldSide.content ?? "", newSide.content ?? "");
 
   return {
     baseCheckpointId: space.headCheckpointId ?? null,

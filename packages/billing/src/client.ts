@@ -365,6 +365,14 @@ export function createDisabledBillingOperations(
       });
     },
 
+    async hasPaid(): Promise<boolean> {
+      return false;
+    },
+
+    async getPaymentAmountUsd(): Promise<number> {
+      throw new BillingConfigurationError(status.reason);
+    },
+
     async grantReferralReward(): Promise<BillingReferralRewardResult> {
       throw new BillingConfigurationError(status.reason);
     },

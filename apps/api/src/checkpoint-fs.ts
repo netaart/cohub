@@ -1,12 +1,12 @@
 import { FsPaginationError, pageDirectory } from "./fs-pagination.js";
 import type { SpaceFsListOptions } from "@cohub/protocol/fs";
 import { spawn } from "node:child_process";
-import { createHash } from "node:crypto";
 import { access } from "node:fs/promises";
 import { basename, isAbsolute, relative, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
 import { context, trace, SpanStatusCode, type Span } from "@opentelemetry/api";
 import { and, eq } from "drizzle-orm";
+import { LRUCache } from "lru-cache";
 import { checkpoints, spaces } from "@cohub/db";
 import { createLogger } from "@cohub/infra/logging";
 import { getTracer } from "@cohub/infra/tracing/propagator";
@@ -18,27 +18,19 @@ import { getSpaceRoot } from "./space-fs.js";
 import { createPresignedGetObjectUrl } from "./object-presign.js";
 import { CheckpointObjectsUnavailableError } from "@cohub/core/checkpoint/storage";
 import { ensureCheckpointObjects } from "./checkpoint-storage.js";
-import { redisCommandClient } from "./redis.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 const tracer = getTracer("cohub-api");
 
 const GIT_TIMEOUT_MS = 3000;
+const GIT_ENTRY_MAX_BYTES = 64 * 1024;
 const GIT_TREE_MAX_BYTES = 2 * 1024 * 1024;
 const GIT_BLOB_MAX_BYTES = 20 * 1024 * 1024;
-// Align with save-side externalization: fulltext git blobs are ≤4MB.
-const BLOB_CACHE_MAX_BYTES = 4 * 1024 * 1024;
-// Tree / asset pointer payloads are tiny; short fixed TTL is enough.
-const META_CACHE_TTL_SECONDS = 2 * 60 * 60;
-
-/** Size-tiered blob TTL. Returns null when the blob should not be cached. */
-function blobCacheTtlSeconds(bytes: number): number | null {
-  if (bytes > BLOB_CACHE_MAX_BYTES) return null;
-  if (bytes <= 16 * 1024) return 2 * 60 * 60; // ≤16KB → 2h
-  if (bytes <= 256 * 1024) return 60 * 60; // ≤256KB → 1h
-  if (bytes <= 1024 * 1024) return 30 * 60; // ≤1MB → 30m
-  return 15 * 60; // ≤4MB → 15m
-}
+const ASSET_MANIFEST_PATH = ".cohub/system/checkpoint-assets.v1.json";
+const OBJECT_CACHE_MAX_BYTES = 128 * 1024 * 1024;
+const OBJECT_CACHE_ENTRY_MAX_BYTES = 8 * 1024 * 1024;
+const BLOB_CACHE_MAX_BYTES = 1024 * 1024;
+const OBJECT_OVERHEAD_BYTES = 128;
 
 export class CheckpointFsError extends Error {
   constructor(
@@ -57,6 +49,14 @@ type GitOutput = {
   stderr: string;
 };
 
+type GitEntry = {
+  mode: string;
+  type: string;
+  oid: string;
+  size: number;
+  path: string;
+};
+
 type AssetPointer = {
   sha256: string;
   size: number;
@@ -64,10 +64,31 @@ type AssetPointer = {
   objectKey: string;
 };
 
-const sha256Hex = (value: string) => createHash("sha256").update(value).digest("hex");
+type AssetManifest = { assets: Map<string, AssetPointer>; bytes: number };
 
-const cacheKey = (kind: "asset" | "blob" | "tree", checkpointId: string, path: string) =>
-  `checkpoint-fs:${kind}:${kind === "tree" ? "v2" : "v1"}:${checkpointId}:${sha256Hex(path)}`;
+type CachedObject = Buffer | GitEntry | GitEntry[] | AssetManifest;
+
+type CacheLoad = { load: () => Promise<CachedObject>; bytes: (value: CachedObject) => number };
+
+const objectCache = new LRUCache<string, CachedObject, CacheLoad>({
+  maxSize: OBJECT_CACHE_MAX_BYTES,
+  maxEntrySize: OBJECT_CACHE_ENTRY_MAX_BYTES,
+  // Keep in-flight loads alive when evicted.
+  ignoreFetchAbort: true,
+  fetchMethod: async (key, _stale, { context: { load, bytes }, options }) => {
+    const value = await load();
+    options.size = key.length + bytes(value);
+    return value;
+  },
+});
+
+const unpooled = (buffer: Buffer) => buffer.length < Buffer.poolSize >>> 1 ? Buffer.from(new Uint8Array(buffer).buffer) : buffer;
+
+async function cached<T extends CachedObject>(key: string, load: () => Promise<T>, bytes: (value: T) => number) {
+  const status: LRUCache.Status<string, CachedObject, CacheLoad> = {};
+  const value = await objectCache.fetch(key, { context: { load, bytes: bytes as CacheLoad["bytes"] }, status });
+  return { value: value as T, cacheHit: status.fetch === "hit" || status.fetch === "inflight" };
+}
 
 type CheckpointFsOperation = "tree" | "file";
 
@@ -76,18 +97,12 @@ type ObservationMeta = Record<string, string | number | boolean | null | undefin
 type CheckpointFsStage = ObservationMeta & {
   name: string;
   durationMs: number;
-  reason?: string;
   outcome: "ok" | "error";
 };
 
 type CheckpointFsObservation = {
   operation: CheckpointFsOperation;
-  requestedSpaceId: string;
-  requestedCheckpointId: string;
-  requestedPath: string | undefined;
-  spanStageOverrides?: Partial<Record<string, boolean>>;
   stages: CheckpointFsStage[];
-  span: Span;
   normalizedPath?: string;
   resolvedCheckpointId?: string;
   commitHash?: string;
@@ -142,104 +157,49 @@ const safeErrorMessage = (error: unknown) => {
   return String(telemetry.errorCode ?? telemetry.errorName ?? "checkpoint_fs_error");
 };
 
+const recordSpanError = (span: Span, error: unknown) => {
+  if (isExpectedError(error)) return;
+  span.recordException({ name: error instanceof Error ? error.name : typeof error, message: safeErrorMessage(error) });
+  span.setStatus({ code: SpanStatusCode.ERROR, message: safeErrorMessage(error) });
+};
+
 const shouldLogObservation = (durationMs: number, error: unknown) =>
   logger.isInfoEnabled() && (FS_OBSERVABILITY_DETAILED || durationMs >= FS_OBSERVABILITY_LOG_MIN_MS || (error != null && !isExpectedError(error)));
 
-const CHECKPOINT_FS_SPAN_STAGES = new Set([
-  "checkpoint_id_resolve",
-  "checkpoint_row_lookup",
-  "git_object_type",
-  "tree_cache_read",
-  "git_ls_tree",
-  "asset_manifest_read",
-  "tree_cache_write",
-  "asset_cache_read",
-  "asset_cache_write",
-  "asset_presign",
-  "file_blob_cache_read",
-  "file_blob_git_show",
-  "file_blob_cache_write",
-  "encode_response",
-]);
-
-const shouldCreateStageSpan = (name: string) =>
-  CHECKPOINT_FS_SPAN_STAGES.has(name) || name.endsWith("_git_show") || name.endsWith("_cache_read") || name.endsWith("_cache_write");
-
-const stageSpanAttributes = (stage: CheckpointFsStage): ObservationMeta => {
-  const attributes: ObservationMeta = {
-    "checkpoint_fs.stage.name": stage.name,
-    "checkpoint_fs.stage.duration_ms": stage.durationMs,
-    "checkpoint_fs.stage.outcome": stage.outcome,
-  };
-  if (stage.reason) attributes["checkpoint_fs.stage.reason"] = stage.reason;
-  for (const [key, value] of Object.entries(stage)) {
-    if (["name", "durationMs", "reason", "outcome"].includes(key)) continue;
-    attributes[`checkpoint_fs.stage.${key}`] = value;
-  }
-  return attributes;
-};
-
 async function observeStage<T>(
-  observation: CheckpointFsObservation,
+  observation: CheckpointFsObservation | undefined,
   name: string,
-  reason: string,
   fn: () => Promise<T> | T,
   metaForResult?: (result: T) => ObservationMeta,
 ): Promise<T> {
-  const createSpan = observation.spanStageOverrides?.[name] ?? shouldCreateStageSpan(name);
-  const stageSpan = createSpan ? tracer.startSpan(`api.checkpoint_fs.${observation.operation}.${name}`) : null;
+  if (!observation) return await fn();
+  const span = tracer.startSpan(`api.checkpoint_fs.${observation.operation}.${name}`);
   const startedAt = performance.now();
-  const run = async () => {
+  const finish = (outcome: CheckpointFsStage["outcome"], meta: ObservationMeta) => {
+    const durationMs = roundMs(performance.now() - startedAt);
+    observation.stages.push({ name, outcome, durationMs, ...meta });
+    setSpanAttributes(span, {
+      "checkpoint_fs.stage.name": name,
+      "checkpoint_fs.stage.outcome": outcome,
+      "checkpoint_fs.stage.duration_ms": durationMs,
+      ...Object.fromEntries(Object.entries(meta).map(([key, value]) => [`checkpoint_fs.stage.${key}`, value])),
+    });
+  };
+  return await context.with(trace.setSpan(context.active(), span), async () => {
     try {
       const result = await fn();
-      const durationMs = roundMs(performance.now() - startedAt);
-      const stage: CheckpointFsStage = {
-        name,
-        ...(FS_OBSERVABILITY_DETAILED ? { reason } : {}),
-        outcome: "ok",
-        durationMs,
-        ...(metaForResult?.(result) ?? {}),
-      };
-      observation.stages.push(stage);
-      if (stageSpan) {
-        setSpanAttributes(stageSpan, stageSpanAttributes(stage));
-        stageSpan.setStatus({ code: SpanStatusCode.OK });
-      }
+      finish("ok", metaForResult?.(result) ?? {});
+      span.setStatus({ code: SpanStatusCode.OK });
       return result;
     } catch (error) {
-      const durationMs = roundMs(performance.now() - startedAt);
-      const stage: CheckpointFsStage = {
-        name,
-        ...(FS_OBSERVABILITY_DETAILED ? { reason } : {}),
-        outcome: "error",
-        durationMs,
-        ...errorTelemetry(error),
-      };
-      observation.stages.push(stage);
-      if (stageSpan) {
-        setSpanAttributes(stageSpan, stageSpanAttributes(stage));
-        if (!isExpectedError(error)) {
-          stageSpan.recordException({ name: error instanceof Error ? error.name : typeof error, message: safeErrorMessage(error) });
-          stageSpan.setStatus({ code: SpanStatusCode.ERROR, message: safeErrorMessage(error) });
-        }
-      }
+      finish("error", errorTelemetry(error));
+      recordSpanError(span, error);
       throw error;
     } finally {
-      stageSpan?.end();
+      span.end();
     }
-  };
-
-  return stageSpan ? await context.with(trace.setSpan(context.active(), stageSpan), run) : await run();
+  });
 }
-
-const summarizeStages = (stages: CheckpointFsStage[]) =>
-  stages.map((stage) => ({
-    name: stage.name,
-    durationMs: stage.durationMs,
-    ...(stage.reason ? { reason: stage.reason } : {}),
-    outcome: stage.outcome,
-    ...Object.fromEntries(Object.entries(stage).filter(([key]) => !["name", "durationMs", "reason", "outcome"].includes(key))),
-  }));
 
 async function observeCheckpointFs<T>(
   operation: CheckpointFsOperation,
@@ -255,17 +215,7 @@ async function observeCheckpointFs<T>(
       ...Object.fromEntries(Object.entries(pathTelemetry(input.path)).map(([key, value]) => [`checkpoint_fs.request.${key}`, value ?? ""])),
     },
   });
-  const observation: CheckpointFsObservation = {
-    operation,
-    requestedSpaceId: input.spaceId,
-    requestedCheckpointId: input.checkpointId,
-    requestedPath: input.path,
-    spanStageOverrides: {
-      checkpoint_id_resolve: input.checkpointId === "latest",
-    },
-    stages: [],
-    span,
-  };
+  const observation: CheckpointFsObservation = { operation, stages: [] };
   const startedAt = performance.now();
   let operationError: unknown;
 
@@ -276,10 +226,7 @@ async function observeCheckpointFs<T>(
       return result;
     } catch (error) {
       operationError = error;
-      if (!isExpectedError(error)) {
-        span.recordException({ name: error instanceof Error ? error.name : typeof error, message: safeErrorMessage(error) });
-        span.setStatus({ code: SpanStatusCode.ERROR, message: safeErrorMessage(error) });
-      }
+      recordSpanError(span, error);
       throw error;
     } finally {
       const durationMs = roundMs(performance.now() - startedAt);
@@ -304,8 +251,7 @@ async function observeCheckpointFs<T>(
           ...(operationError ? { error: errorTelemetry(operationError) } : {}),
           requestedPath: pathTelemetry(input.path),
           normalizedPath: pathTelemetry(observation.normalizedPath),
-          stageCount: observation.stages.length,
-          stages: summarizeStages(observation.stages),
+          stages: observation.stages,
           result,
         });
       }
@@ -409,177 +355,126 @@ export const runGit = async (repoDir: string, args: string[], maxBytes: number):
   });
 };
 
-const gitObjectSpec = (commitHash: string, path: string) => path ? `${commitHash}:${path}` : commitHash;
-
-async function assertGitObjectType(repoDir: string, checkpoint: CheckpointRecord, path: string, expected: "tree" | "blob", observation?: CheckpointFsObservation) {
-  if (!path && expected === "tree") return;
-  const readType = () =>
-    runGit(repoDir, ["cat-file", "-t", gitObjectSpec(checkpoint.commitHash, path)], 1024).catch((error) => {
-      if (error instanceof CheckpointFsError && error.code === "path_not_found") {
-        throw new CheckpointFsError(404, "path_not_found", "File or directory not found.");
-      }
-      throw error;
-    });
-  const result = observation
-    ? await observeStage(
-      observation,
-      "git_object_type",
-      "git cat-file validates whether the path is a blob or tree before the expensive read.",
-      readType,
-      (output) => ({ expectedType: expected, stdoutBytes: output.stdout.length }),
-    )
-    : await readType();
-  const type = result.stdout.toString("utf8").trim();
-  if (expected === "tree" && type !== "tree") throw new CheckpointFsError(400, "not_a_directory", "The selected path is not a directory.");
-  if (expected === "blob" && type !== "blob") throw new CheckpointFsError(400, "not_a_file", "The selected path is not a file.");
-}
-
 export async function getCheckpointForSpace(spaceId: string, checkpointId: string, observation?: CheckpointFsObservation) {
   const resolvedCheckpointId = await resolveCheckpointId(spaceId, checkpointId, observation);
-  observation?.span.setAttribute("checkpoint_fs.resolved_checkpoint_id", resolvedCheckpointId);
-  if (observation) observation.resolvedCheckpointId = resolvedCheckpointId;
-  const query = () => db
-    .select()
-    .from(checkpoints)
-    .where(and(eq(checkpoints.id, resolvedCheckpointId), eq(checkpoints.spaceId, spaceId)))
-    .limit(1);
-  const [checkpoint] = observation
-    ? await observeStage(
-      observation,
-      "checkpoint_row_lookup",
-      "Database lookup confirms the resolved checkpoint belongs to the requested space.",
-      query,
-      (rows) => ({ rowCount: rows.length, found: rows.length > 0 }),
-    )
-    : await query();
+  const [checkpoint] = await observeStage(
+    observation,
+    "checkpoint_row_lookup",
+    () => db.select().from(checkpoints).where(and(eq(checkpoints.id, resolvedCheckpointId), eq(checkpoints.spaceId, spaceId))).limit(1),
+    (rows) => ({ found: rows.length > 0 }),
+  );
   if (!checkpoint) throw new CheckpointFsError(404, "checkpoint_not_found", "Checkpoint not found.");
   if (observation) {
+    observation.resolvedCheckpointId = resolvedCheckpointId;
     observation.commitHash = checkpoint.commitHash;
-    observation.span.setAttribute("checkpoint_fs.commit_hash", checkpoint.commitHash.slice(0, 12));
   }
   return checkpoint;
 }
 
 async function resolveCheckpointId(spaceId: string, checkpointId: string, observation?: CheckpointFsObservation) {
-  if (checkpointId !== "latest") {
-    if (observation) {
-      return await observeStage(
-        observation,
-        "checkpoint_id_resolve",
-        "The request supplied a concrete checkpoint id, so no latest-head lookup is needed.",
-        () => checkpointId,
-        () => ({ requestedLatest: false }),
-      );
-    }
-    return checkpointId;
-  }
-  const lookup = () => db.select({ headCheckpointId: spaces.headCheckpointId }).from(spaces).where(eq(spaces.id, spaceId)).limit(1);
-  const [space] = observation
-    ? await observeStage(
-      observation,
-      "checkpoint_id_resolve",
-      "The request used latest, so the space head checkpoint is loaded from the database.",
-      lookup,
-      (rows) => ({ requestedLatest: true, rowCount: rows.length, hasHeadCheckpoint: Boolean(rows[0]?.headCheckpointId) }),
-    )
-    : await lookup();
+  if (checkpointId !== "latest") return checkpointId;
+  const [space] = await observeStage(
+    observation,
+    "checkpoint_id_resolve",
+    () => db.select({ headCheckpointId: spaces.headCheckpointId }).from(spaces).where(eq(spaces.id, spaceId)).limit(1),
+    (rows) => ({ hasHeadCheckpoint: Boolean(rows[0]?.headCheckpointId) }),
+  );
   if (!space?.headCheckpointId) throw new CheckpointFsError(404, "checkpoint_not_found", "Checkpoint not found.");
   return space.headCheckpointId;
 }
 
-function parseLsTree(output: Buffer, dirPath: string, checkpoint: CheckpointRecord): SpaceFsEntry[] {
-  const rawEntries = output.toString("utf8").split("\0").filter(Boolean);
-  const entries = rawEntries.map((raw): SpaceFsEntry | null => {
+function parseLsTree(output: Buffer): GitEntry[] {
+  return output.toString("utf8").split("\0").flatMap((raw) => {
     const tabIndex = raw.indexOf("\t");
-    if (tabIndex < 0) return null;
-    const meta = raw.slice(0, tabIndex).trim().split(/\s+/);
-    const name = raw.slice(tabIndex + 1);
-    const mode = meta[0] ?? "";
-    const objectType = meta[1] ?? "";
-    const sizeRaw = meta[3] ?? "0";
-    const type: SpaceFsEntry["type"] = objectType === "tree" ? "dir" : mode === "120000" ? "symlink" : "file";
-    const path = dirPath ? `${dirPath}/${name}` : name;
-    const size = type === "dir" ? 0 : Number.parseInt(sizeRaw, 10) || 0;
-    return {
-      name,
-      path,
-      type,
-      size,
-      mimeType: type === "file" ? mimeTypeForPath(name) : null,
-      mtimeMs: checkpoint.createdAt?.getTime() ?? 0,
-    };
-  }).filter((entry): entry is SpaceFsEntry => Boolean(entry));
-
-  entries.sort((a, b) => {
-    const typeRank = (item: SpaceFsEntry) => item.type === "dir" ? 0 : item.type === "symlink" ? 1 : 2;
-    return typeRank(a) - typeRank(b) || a.name.localeCompare(b.name);
+    if (tabIndex < 0) return [];
+    const [mode = "", type = "", oid = "", size = ""] = raw.slice(0, tabIndex).trim().split(/\s+/);
+    if (type === "blob" && !/^\d+$/.test(size)) throw new CheckpointFsError(503, "checkpoint_repo_unavailable", "Checkpoint objects are unavailable.");
+    return [{ mode, type, oid, size: Number.parseInt(size, 10) || 0, path: raw.slice(tabIndex + 1) }];
   });
-  return entries;
 }
 
-const encodeCachedBlob = (content: Buffer) => JSON.stringify({ contentBase64: content.toString("base64") });
-const decodeCachedBlob = (raw: string | null) => {
-  if (!raw) return null;
-  const parsed = JSON.parse(raw) as { contentBase64?: string };
-  return typeof parsed.contentBase64 === "string" ? Buffer.from(parsed.contentBase64, "base64") : null;
-};
+const entryKind = (entry: GitEntry): SpaceFsEntry["type"] => entry.type === "tree" ? "dir" : entry.mode === "120000" ? "symlink" : "file";
+const KIND_RANK = { dir: 0, symlink: 1, file: 2 };
+const entriesBytes = (entries: GitEntry[]) => entries.reduce((total, entry) => total + entry.path.length + OBJECT_OVERHEAD_BYTES, 0);
 
-async function getCachedBlob(repoDir: string, checkpoint: CheckpointRecord, path: string, observation?: CheckpointFsObservation, purpose = "blob") {
-  const key = cacheKey("blob", checkpoint.id, path);
-  const readCache = async () => {
-    let redisError = false;
-    const blob = await redisCommandClient.get(key).then(decodeCachedBlob).catch(() => {
-      redisError = true;
-      return null;
-    });
-    return { blob, redisError };
-  };
-  const cachedResult = observation
-    ? await observeStage(
-      observation,
-      `${purpose}_cache_read`,
-      "Redis blob cache avoids spawning git show for previously read file content.",
-      readCache,
-      (result) => ({ cacheKind: "blob", cacheHit: Boolean(result.blob), cachedBytes: result.blob?.length ?? 0, redisError: result.redisError }),
-    )
-    : await readCache();
-  if (cachedResult.blob) return cachedResult.blob;
-  const result = observation
-    ? await observeStage(
-      observation,
-      `${purpose}_git_show`,
-      "Git show reads blob bytes from the checkpoint repository after a cache miss.",
-      () => runGit(repoDir, ["show", gitObjectSpec(checkpoint.commitHash, path)], GIT_BLOB_MAX_BYTES),
-      (output) => ({ stdoutBytes: output.stdout.length, maxBytes: GIT_BLOB_MAX_BYTES }),
-    )
-    : await runGit(repoDir, ["show", gitObjectSpec(checkpoint.commitHash, path)], GIT_BLOB_MAX_BYTES);
-  const ttlSeconds = blobCacheTtlSeconds(result.stdout.length);
-  if (observation) {
-    await observeStage(
-      observation,
-      `${purpose}_cache_write`,
-      "Redis blob cache is refreshed so later reads can avoid git show.",
-      async () => {
-        if (ttlSeconds == null) return false;
-        let written = true;
-        await redisCommandClient.set(key, encodeCachedBlob(result.stdout), "EX", ttlSeconds).catch(() => {
-          written = false;
-        });
-        return written;
-      },
-      (written) => ({
-        cacheKind: "blob",
-        cacheWritten: written,
-        cacheSkipped: ttlSeconds == null,
-        ttlSeconds,
-        blobBytes: result.stdout.length,
-        maxCacheBytes: BLOB_CACHE_MAX_BYTES,
-      }),
-    );
-  } else if (ttlSeconds != null) {
-    await redisCommandClient.set(key, encodeCachedBlob(result.stdout), "EX", ttlSeconds).catch(() => undefined);
+async function lsTreePath(repoDir: string, commitHash: string, path: string) {
+  const output = await runGit(repoDir, ["--literal-pathspecs", "ls-tree", "-z", "-l", commitHash, "--", path], GIT_ENTRY_MAX_BYTES);
+  return parseLsTree(output.stdout).find((record) => record.path === path) ?? null;
+}
+
+async function readEntry(repoDir: string, checkpoint: CheckpointRecord, path: string, observation?: CheckpointFsObservation) {
+  const { value } = await observeStage(
+    observation,
+    "entry_resolve",
+    () => cached(`entry:${checkpoint.commitHash}:${path}`, async () => {
+      const entry = await lsTreePath(repoDir, checkpoint.commitHash, path);
+      if (!entry) throw new CheckpointFsError(404, "path_not_found", "File or directory not found.");
+      return entry;
+    }, () => OBJECT_OVERHEAD_BYTES),
+    ({ value: entry, cacheHit }) => ({ cacheHit, objectType: entry.type }),
+  );
+  return value;
+}
+
+async function readTree(repoDir: string, treeOid: string, observation?: CheckpointFsObservation) {
+  const { value } = await observeStage(
+    observation,
+    "tree_read",
+    () => cached(`tree:${treeOid}`, async () => {
+      const entries = parseLsTree((await runGit(repoDir, ["ls-tree", "-z", "-l", treeOid], GIT_TREE_MAX_BYTES)).stdout);
+      return entries.sort((a, b) => KIND_RANK[entryKind(a)] - KIND_RANK[entryKind(b)] || a.path.localeCompare(b.path));
+    }, entriesBytes),
+    ({ value: entries, cacheHit }) => ({ cacheHit, entryCount: entries.length }),
+  );
+  return value;
+}
+
+async function readBlob(repoDir: string, entry: GitEntry, observation?: CheckpointFsObservation) {
+  if (entry.size > GIT_BLOB_MAX_BYTES) throw new CheckpointFsError(413, "checkpoint_blob_too_large", "Checkpoint file is too large.");
+  const load = async () => unpooled((await runGit(repoDir, ["cat-file", "blob", entry.oid], GIT_BLOB_MAX_BYTES)).stdout);
+  const { value } = await observeStage(
+    observation,
+    "blob_read",
+    async () => entry.size <= BLOB_CACHE_MAX_BYTES ? await cached(`blob:${entry.oid}`, load, (blob) => blob.length) : { value: await load(), cacheHit: false },
+    ({ value: blob, cacheHit }) => ({ cacheHit, bytes: blob.length }),
+  );
+  return value;
+}
+
+// Only a missing entry means no assets; a git failure must not be cached as one.
+async function loadAssetManifest(repoDir: string, checkpoint: CheckpointRecord): Promise<AssetManifest> {
+  let raw: Buffer | null;
+  try {
+    const entry = await lsTreePath(repoDir, checkpoint.commitHash, ASSET_MANIFEST_PATH);
+    raw = entry ? (await runGit(repoDir, ["cat-file", "blob", entry.oid], GIT_BLOB_MAX_BYTES)).stdout : null;
+  } catch (error) {
+    logger.warn("[checkpoint-fs] failed to read asset manifest", { checkpointId: checkpoint.id, error: errorTelemetry(error) });
+    throw new CheckpointFsError(503, "checkpoint_repo_unavailable", "Checkpoint storage is temporarily unavailable.");
   }
-  return result.stdout;
+  if (!raw) return { assets: new Map(), bytes: 0 };
+  try {
+    const parsed = JSON.parse(raw.toString("utf8")) as { assets?: Array<{ path: string; sha256: string; size: number; mimeType?: string | null; objectKey: string }> };
+    const assets = new Map((parsed.assets ?? []).map((asset) => [asset.path, {
+      sha256: asset.sha256,
+      size: asset.size,
+      mimeType: asset.mimeType ?? null,
+      objectKey: asset.objectKey,
+    }]));
+    return { assets, bytes: raw.length + assets.size * OBJECT_OVERHEAD_BYTES };
+  } catch (error) {
+    logger.warn("[checkpoint-fs] failed to parse asset manifest", { checkpointId: checkpoint.id, error });
+    throw new CheckpointFsError(500, "checkpoint_asset_manifest_invalid", "Checkpoint asset manifest is invalid.");
+  }
+}
+
+export async function readAssetManifestMap(repoDir: string, checkpoint: CheckpointRecord, observation?: CheckpointFsObservation) {
+  const { value } = await observeStage(
+    observation,
+    "asset_manifest_read",
+    () => cached(`manifest:${checkpoint.commitHash}`, () => loadAssetManifest(repoDir, checkpoint), (manifest) => manifest.bytes),
+    ({ value: manifest, cacheHit }) => ({ cacheHit, assetCount: manifest.assets.size }),
+  );
+  return value.assets;
 }
 
 const checkpointAssetStorage = () => ({
@@ -599,258 +494,86 @@ function presignCheckpointAsset(objectKey: string, name: string) {
   };
 }
 
-export async function readAssetManifestMap(repoDir: string, checkpoint: CheckpointRecord, observation?: CheckpointFsObservation) {
-  const manifestPath = ".cohub/system/checkpoint-assets.v1.json";
-  const readManifest = async () => {
-    try {
-      return await getCachedBlob(repoDir, checkpoint, manifestPath, undefined, "asset_manifest");
-    } catch (error) {
-      if (error instanceof CheckpointFsError && error.code === "path_not_found") return null;
-      logger.debug("[checkpoint-fs] asset manifest is unavailable", { checkpointId: checkpoint.id, error: errorTelemetry(error) });
-      return null;
-    }
-  };
-  const blob = observation
-    ? await observeStage(
-      observation,
-      "asset_manifest_read",
-      "Asset manifest lookup checks whether checkpoint files have external object-storage pointers.",
-      readManifest,
-      (value) => ({ manifestFound: Boolean(value), manifestBytes: value?.length ?? 0 }),
-    )
-    : await readManifest();
-  if (!blob) return new Map<string, AssetPointer>();
-  try {
-    const parse = () => {
-      const parsed = JSON.parse(blob.toString("utf8")) as { assets?: Array<{ path: string; sha256: string; size: number; mimeType?: string | null; objectKey: string }> };
-      return new Map((parsed.assets ?? []).map((asset) => [asset.path, {
-        sha256: asset.sha256,
-        size: asset.size,
-        mimeType: asset.mimeType ?? null,
-        objectKey: asset.objectKey,
-      }]));
-    };
-    return observation
-      ? await observeStage(
-        observation,
-        "asset_manifest_parse",
-        "Manifest JSON parsing determines which files can be served from checkpoint asset storage.",
-        parse,
-        (assets) => ({ assetCount: assets.size, manifestBytes: blob.length }),
-      )
-      : parse();
-  } catch (error) {
-    logger.warn("[checkpoint-fs] failed to parse asset manifest", { checkpointId: checkpoint.id, error });
-    throw new CheckpointFsError(500, "checkpoint_asset_manifest_invalid", "Checkpoint asset manifest is invalid.");
-  }
-}
-
-async function getAssetForPath(repoDir: string, checkpoint: CheckpointRecord, path: string, observation?: CheckpointFsObservation) {
-  const key = cacheKey("asset", checkpoint.id, path);
-  const readCache = async () => {
-    let redisError = false;
-    const value = await redisCommandClient.get(key).catch(() => {
-      redisError = true;
-      return null;
-    });
-    return { value, redisError };
-  };
-  const cached = observation
-    ? await observeStage(
-      observation,
-      "asset_cache_read",
-      "Redis asset pointer cache avoids reading and parsing the checkpoint asset manifest for a single file.",
-      readCache,
-      (result) => ({ cacheKind: "asset", cacheHit: result.value !== null, cachedBytes: result.value?.length ?? 0, redisError: result.redisError }),
-    )
-    : await readCache();
-  if (cached.value) {
-    try {
-      return JSON.parse(cached.value) as AssetPointer | null;
-    } catch (error) {
-      logger.warn("[checkpoint-fs] ignored invalid asset cache", { key, error });
-      await redisCommandClient.del(key).catch(() => undefined);
-    }
-  }
-  const asset = (await readAssetManifestMap(repoDir, checkpoint, observation)).get(path) ?? null;
-  if (observation) {
-    await observeStage(
-      observation,
-      "asset_cache_write",
-      "Redis stores the asset pointer lookup result, including misses, for later reads.",
-      async () => {
-        let written = true;
-        await redisCommandClient.set(key, JSON.stringify(asset), "EX", META_CACHE_TTL_SECONDS).catch(() => {
-          written = false;
-        });
-        return written;
-      },
-      (written) => ({ cacheKind: "asset", cacheWritten: written, assetFound: Boolean(asset), ttlSeconds: META_CACHE_TTL_SECONDS }),
-    );
-  } else {
-    await redisCommandClient.set(key, JSON.stringify(asset), "EX", META_CACHE_TTL_SECONDS).catch(() => undefined);
-  }
-  return asset;
-}
-
-async function getCachedTree(key: string) {
-  const cached = await redisCommandClient.get(key).catch(() => null);
-  if (!cached) return null;
-  try {
-    return JSON.parse(cached) as SpaceFsTreeResponse;
-  } catch (error) {
-    logger.warn("[checkpoint-fs] ignored invalid tree cache", { key, error });
-    await redisCommandClient.del(key).catch(() => undefined);
-    return null;
-  }
-}
-
 // Uses the workspace .gitignore read per request, so a rule added later also hides older checkpoints.
 export async function createCheckpointVisibilityFilter(spaceId: string, visibility: SpaceFsVisibility): Promise<SpaceGitignoreFilter | null> {
   return visibility === "filtered" ? await createSpaceGitignoreFilter(getSpaceRoot(spaceId)) : null;
 }
 
+async function openCheckpoint(input: { spaceId: string; checkpointId: string }, observation: CheckpointFsObservation) {
+  const checkpoint = await getCheckpointForSpace(input.spaceId, input.checkpointId, observation);
+  const repoDir = await observeStage(observation, "repo_dir_resolve", () => resolveCheckpointRepo(checkpoint.spaceId, [checkpoint.commitHash]));
+  return { checkpoint, repoDir };
+}
+
 export async function listCheckpointDirectory(input: { spaceId: string; checkpointId: string; path?: string; pagination?: SpaceFsListOptions; visibility: SpaceFsVisibility }) {
   return await observeCheckpointFs("tree", input, async (observation) => {
-    const path = await observeStage(
-      observation,
-      "normalize_path",
-      "Path validation rejects absolute paths, traversal, empty segments, and oversized input before storage access.",
-      () => normalizeCheckpointPath(input.path, { allowEmpty: true }),
-      (normalized) => pathTelemetry(normalized),
-    );
+    const path = normalizeCheckpointPath(input.path, { allowEmpty: true });
     observation.normalizedPath = path;
     const filter = await createCheckpointVisibilityFilter(input.spaceId, input.visibility);
     if (filter?.isIgnored(path, { isDirectory: true })) throw new CheckpointFsError(404, "path_not_found", "File or directory not found.");
 
-    const checkpoint = await getCheckpointForSpace(input.spaceId, input.checkpointId, observation);
-    const repoDir = await observeStage(
-      observation,
-      "repo_dir_resolve",
-      "Checkpoint cache repository is resolved under the storage root and its packs are fetched from object storage on first use.",
-      () => resolveCheckpointRepo(checkpoint.spaceId, [checkpoint.commitHash]),
-      () => ({ repoConfigured: Boolean(config.spaceSystemRoot) }),
-    );
-    const finish = (tree: SpaceFsTreeResponse) => {
-      const shown = filter ? { ...tree, entries: tree.entries.filter((entry) => !filter.isIgnored(entry.path, { isDirectory: entry.type === "dir" })) } : tree;
-      return input.pagination
-        ? pageDirectory(shown, JSON.stringify([input.spaceId, path]), input.pagination, { version: checkpoint.id })
-        : shown;
-    };
-    const key = cacheKey("tree", checkpoint.id, path);
-    const cached = await observeStage(
-      observation,
-      "tree_cache_read",
-      "Redis tree cache avoids git ls-tree, manifest reads, and entry merge work for stable checkpoint directories.",
-      () => getCachedTree(key),
-      (value) => ({ cacheKind: "tree", cacheHit: Boolean(value), entryCount: value?.entries.length ?? 0 }),
-    );
-    if (cached) {
-      observation.result = { delivery: "cache", entryCount: cached.entries.length, cacheHit: true };
-      return finish(cached);
-    }
+    const { checkpoint, repoDir } = await openCheckpoint(input, observation);
+    const [treeOid, assets] = await Promise.all([
+      path
+        ? readEntry(repoDir, checkpoint, path, observation).then((entry) => {
+          if (entry.type !== "tree") throw new CheckpointFsError(400, "not_a_directory", "The selected path is not a directory.");
+          return entry.oid;
+        })
+        : checkpoint.commitHash,
+      readAssetManifestMap(repoDir, checkpoint, observation),
+    ]);
+    const mtimeMs = checkpoint.createdAt?.getTime() ?? 0;
+    const entries = (await readTree(repoDir, treeOid, observation)).map((record): SpaceFsEntry => {
+      const type = entryKind(record);
+      const entryPath = path ? `${path}/${record.path}` : record.path;
+      const asset = type === "file" ? assets.get(entryPath) : undefined;
+      return {
+        name: record.path,
+        path: entryPath,
+        type,
+        size: asset?.size ?? (type === "dir" ? 0 : record.size),
+        mimeType: type === "file" ? asset?.mimeType ?? mimeTypeForPath(record.path) : null,
+        mtimeMs,
+      };
+    });
+    observation.result = { entryCount: entries.length };
 
-    await assertGitObjectType(repoDir, checkpoint, path, "tree", observation);
-    const result = await observeStage(
-      observation,
-      "git_ls_tree",
-      "Git ls-tree enumerates directory entries after a tree cache miss.",
-      () => runGit(repoDir, ["ls-tree", "-z", "-l", gitObjectSpec(checkpoint.commitHash, path)], GIT_TREE_MAX_BYTES),
-      (output) => ({ stdoutBytes: output.stdout.length, maxBytes: GIT_TREE_MAX_BYTES }),
-    );
-    const entries = await observeStage(
-      observation,
-      "parse_tree",
-      "NUL-delimited git output is decoded, sorted, and enriched with basic MIME metadata.",
-      () => parseLsTree(result.stdout, path, checkpoint),
-      (value) => ({ entryCount: value.length }),
-    );
-    const assets = await readAssetManifestMap(repoDir, checkpoint, observation);
-    let assetMatches = 0;
-    const merged = await observeStage(
-      observation,
-      "merge_asset_metadata",
-      "Asset manifest pointers replace git blob size and MIME metadata for files stored outside git.",
-      () => entries.map((entry) => {
-        const asset = entry.type === "file" ? assets.get(entry.path) : null;
-        if (!asset) return entry;
-        assetMatches += 1;
-        return { ...entry, size: asset.size, mimeType: asset.mimeType ?? mimeTypeForPath(entry.name) };
-      }),
-      (value) => ({ entryCount: value.length, assetCount: assets.size, assetMatches }),
-    );
-    const response = { path, entries: merged };
-    await observeStage(
-      observation,
-      "tree_cache_write",
-      "Redis tree cache stores the merged directory response for stable checkpoint browsing.",
-      async () => {
-        let written = true;
-        await redisCommandClient.set(key, JSON.stringify(response), "EX", META_CACHE_TTL_SECONDS).catch(() => {
-          written = false;
-        });
-        return written;
-      },
-      (written) => ({ cacheKind: "tree", cacheWritten: written, ttlSeconds: META_CACHE_TTL_SECONDS, entryCount: response.entries.length }),
-    );
-    observation.result = { delivery: "inline", entryCount: response.entries.length, cacheHit: false };
-    return finish(response);
+    const shown = filter ? entries.filter((entry) => !filter.isIgnored(entry.path, { isDirectory: entry.type === "dir" })) : entries;
+    const tree: SpaceFsTreeResponse = { path, entries: shown };
+    return input.pagination
+      ? pageDirectory(tree, JSON.stringify([input.spaceId, path]), input.pagination, { version: checkpoint.id })
+      : tree;
   });
 }
 
 export async function readCheckpointFile(input: { spaceId: string; checkpointId: string; path?: string; visibility: SpaceFsVisibility }): Promise<SpaceFsFileResponse> {
   return await observeCheckpointFs("file", input, async (observation) => {
-    const path = await observeStage(
-      observation,
-      "normalize_path",
-      "Path validation rejects empty file paths, absolute paths, traversal, empty segments, and oversized input before storage access.",
-      () => normalizeCheckpointPath(input.path, { allowEmpty: false }),
-      (normalized) => pathTelemetry(normalized),
-    );
+    const path = normalizeCheckpointPath(input.path, { allowEmpty: false });
     observation.normalizedPath = path;
     const filter = await createCheckpointVisibilityFilter(input.spaceId, input.visibility);
     if (filter?.isIgnored(path)) throw new CheckpointFsError(404, "path_not_found", "File or directory not found.");
 
-    const checkpoint = await getCheckpointForSpace(input.spaceId, input.checkpointId, observation);
-    const repoDir = await observeStage(
-      observation,
-      "repo_dir_resolve",
-      "Checkpoint cache repository is resolved under the storage root and its packs are fetched from object storage on first use.",
-      () => resolveCheckpointRepo(checkpoint.spaceId, [checkpoint.commitHash]),
-      () => ({ repoConfigured: Boolean(config.spaceSystemRoot) }),
-    );
-    await assertGitObjectType(repoDir, checkpoint, path, "blob", observation);
-    const mimeType = await observeStage(
-      observation,
-      "mime_resolve",
-      "MIME type decides whether non-asset blob content can be returned as UTF-8 text or base64 binary.",
-      () => mimeTypeForPath(path),
-      (value) => ({ mimeType: value ?? "unknown", textLike: isTextMime(value) }),
-    );
-    const asset = await observeStage(
-      observation,
-      "asset_lookup",
-      "Asset pointer lookup checks whether this file should be served by signed object-storage URL instead of inline git bytes.",
-      () => getAssetForPath(repoDir, checkpoint, path, observation),
-      (value) => ({ assetFound: Boolean(value), assetBytes: value?.size ?? 0, assetMimeType: value?.mimeType ?? null }),
-    );
+    const { checkpoint, repoDir } = await openCheckpoint(input, observation);
+    const [entry, assets] = await Promise.all([
+      readEntry(repoDir, checkpoint, path, observation),
+      readAssetManifestMap(repoDir, checkpoint, observation),
+    ]);
+    if (entry.type !== "blob") throw new CheckpointFsError(400, "not_a_file", "The selected path is not a file.");
+    const name = basename(path);
+    const mtimeMs = checkpoint.createdAt?.getTime() ?? 0;
+
+    const asset = assets.get(path);
     if (asset) {
-      const signed = await observeStage(
-        observation,
-        "asset_presign",
-        "Object-storage presign creates a temporary download URL for large or binary checkpoint assets.",
-        () => presignCheckpointAsset(asset.objectKey, basename(path)),
-        () => ({ delivery: "url", assetBytes: asset.size }),
-      );
-      const assetMime = asset.mimeType ?? mimeType;
-      const kind: SpaceFsFileResponse["kind"] = isTextMime(assetMime) ? "text" : "binary";
-      observation.result = { delivery: "url", size: asset.size, kind, mimeType: assetMime, cacheHit: null };
+      const signed = await observeStage(observation, "asset_presign", () => presignCheckpointAsset(asset.objectKey, name));
+      const mimeType = asset.mimeType ?? mimeTypeForPath(path);
+      const kind: SpaceFsFileResponse["kind"] = isTextMime(mimeType) ? "text" : "binary";
+      observation.result = { delivery: "url", size: asset.size, kind, mimeType };
       return {
         path,
-        name: basename(path),
+        name,
         size: asset.size,
-        mimeType: assetMime,
-        mtimeMs: checkpoint.createdAt?.getTime() ?? 0,
+        mimeType,
+        mtimeMs,
         kind,
         encoding: kind === "text" ? "utf-8" as const : "base64" as const,
         content: "",
@@ -859,29 +582,28 @@ export async function readCheckpointFile(input: { spaceId: string; checkpointId:
         downloadUrl: signed.downloadUrl,
       };
     }
-    const blob = await getCachedBlob(repoDir, checkpoint, path, observation, "file_blob");
-    const response = await observeStage(
+
+    const blob = await readBlob(repoDir, entry, observation);
+    const mimeType = mimeTypeForPath(path);
+    const kind: SpaceFsFileResponse["kind"] = isTextMime(mimeType) ? "text" : "binary";
+    const content = await observeStage(
       observation,
       "encode_response",
-      "Inline response encoding converts git blob bytes to UTF-8 text or base64 depending on MIME classification.",
-      () => {
-        const kind: SpaceFsFileResponse["kind"] = isTextMime(mimeType) ? "text" : "binary";
-        return {
-          path,
-          name: basename(path),
-          size: blob.length,
-          mimeType,
-          mtimeMs: checkpoint.createdAt?.getTime() ?? 0,
-          kind,
-          encoding: kind === "text" ? "utf-8" as const : "base64" as const,
-          content: kind === "text" ? blob.toString("utf8") : blob.toString("base64"),
-          delivery: "inline" as const,
-        };
-      },
-      (value) => ({ delivery: value.delivery, size: value.size, kind: value.kind, encoding: value.encoding }),
+      () => kind === "text" ? blob.toString("utf8") : blob.toString("base64"),
+      (value) => ({ encodedBytes: value.length }),
     );
-    observation.result = { delivery: response.delivery, size: response.size, kind: response.kind, mimeType, cacheHit: false };
-    return response;
+    observation.result = { delivery: "inline", size: blob.length, kind, mimeType };
+    return {
+      path,
+      name,
+      size: blob.length,
+      mimeType,
+      mtimeMs,
+      kind,
+      encoding: kind === "text" ? "utf-8" as const : "base64" as const,
+      content,
+      delivery: "inline" as const,
+    };
   });
 }
 

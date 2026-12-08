@@ -45,6 +45,7 @@ export type NativeSessionFormat = {
   path(nativeSessionId: string, cwd: string): string;
   /** An empty session is created by the harness itself instead of a projected file. */
   startsWithoutFile: boolean;
+  resumes?(session: NativeSession): Promise<boolean>;
   project(input: ProjectionInput): NativeProjection;
   /** Rewrite the session identity of a full projection. */
   rebind(records: ProjectionRecord[], nativeSessionId: string): ProjectionRecord[];

@@ -1,6 +1,5 @@
 import { readFileSync } from "node:fs";
 import {
-  HttpError,
   type CohubHttpClient,
   type DesktopCommandRecord,
   type DesktopCall,
@@ -140,14 +139,9 @@ async function resolveOpenTarget(
 
   const spaceId = await resolveOptionalSpaceId(command);
   const path = spaceId && (await resolveSpacePath(spaceId, value).catch(() => null));
-  if (spaceId && path) {
-    try {
-      await client.space(spaceId).files.read(path);
-      return { kind: "file", path };
-    } catch (cause: unknown) {
-      if (!(cause instanceof HttpError) || cause.status !== 404) throw cause;
-    }
-  }
+  const entry = spaceId && path ? await client.space(spaceId).files.stat(path) : null;
+  if (entry?.type === "dir") throw new Error(`${value} is a directory, not a file.`);
+  if (entry) return { kind: "file", path: entry.path };
   return resolveAppTarget(client, value);
 }
 

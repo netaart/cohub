@@ -390,8 +390,7 @@ async function runCursor(executor: Executor, turn: HarnessTurn): Promise<Harness
     provider: input.provider, context: input.context, signal, resumable,
   });
   // Without a control plane, a terminal chat is read-only: Cohub continues only chats it started.
-  let prepared = await prepare((transcript) => transcript.path !== turn.diverged && transcript.origin === "cohub");
-  if (prepared.resume === "native" && !await chatStored(prepared.session.nativeSessionId)) prepared = await prepare(() => false);
+  const prepared = await prepare((transcript) => transcript.path !== turn.diverged && transcript.origin === "cohub");
   let session = prepared.session;
   const translator = cursorTranslator(turn.emit, { model: input.model && input.model !== DEFAULT_MODEL ? input.model : null });
   let message: RuntimeMessage = { ordinal: 0, content: [] };
@@ -552,6 +551,7 @@ export const cursorHarness: LocalHarnessAdapter = {
   session: {
     path: cursorTranscriptPath,
     startsWithoutFile: true,
+    resumes: ({ nativeSessionId }) => chatStored(nativeSessionId),
     // Records are Cursor's ConversationHistory messages, turned into the history file when the Turn starts.
     project: (input) => {
       const names = new Map<string, string>();

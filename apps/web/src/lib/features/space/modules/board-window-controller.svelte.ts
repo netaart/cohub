@@ -3,18 +3,13 @@ import type {
 	BoardPlaybackCommand,
 	BoardPlaybackSnapshot,
 } from "@cohub/protocol";
-import type {
-	SpaceFsFileResponse,
-	SpaceFsPreparingFile,
-	SpaceFsSymlink,
-} from "@neta-art/cohub";
-import { HttpError } from "@neta-art/cohub";
+import type { SpaceFile } from "@neta-art/cohub";
+import { HttpError, readBoardId } from "@neta-art/cohub";
 import type { BoardDocument } from "@neta-art/cohub/board";
 import type {
 	BoardReplica,
 	BoardReplicaState,
 } from "@neta-art/cohub/board/replica";
-import { readBoardManifestId } from "#lib/board/board-manifest-text.ts";
 import { boardPathMatchesTarget } from "#lib/board/board-sync-policy.ts";
 import { loadCheckpointBoard } from "#lib/board/checkpoint-board.ts";
 import { loadedCacheUserKey } from "#lib/cache/keys.ts";
@@ -23,11 +18,6 @@ import {
 	writeBoardManifestCache,
 } from "#lib/cache/repositories/board-repo.ts";
 import { sdk } from "#lib/sdk.ts";
-
-type BoardFileResponse =
-	| SpaceFsFileResponse
-	| SpaceFsPreparingFile
-	| SpaceFsSymlink;
 
 export type InlineBoardPanelState = {
 	path: string;
@@ -47,7 +37,7 @@ type BoardPreviewControllerOptions = {
 	getReadonly?: () => boolean;
 	getCheckpointId?: () => string | null;
 	checkpointBoardMissing?: () => string;
-	readFile: (path: string) => Promise<BoardFileResponse>;
+	getFile: (path: string) => Promise<SpaceFile | null>;
 	onOpenPanel?: () => void;
 	onClosePanel?: () => void;
 	onBoardClosed?: (path: string) => void;
@@ -128,8 +118,8 @@ export function createBoardWindowController(
 		);
 	}
 
-	async function readManifest(path: string): Promise<string> {
-		return readBoardManifestId(await options.readFile(path));
+	function readManifest(path: string): Promise<string> {
+		return readBoardId({ get: options.getFile }, path);
 	}
 
 	function attachBoard(path: string, boardId: string) {

@@ -1,13 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { access, readdir } from "node:fs/promises";
-import { join } from "node:path";
+import { access, readdir, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { isModelThinkingLevel, thinkingLevelMapFor, type ContentBlock, type RuntimeExecutionEvent, type RuntimeMessage, type RuntimeTurnInput, type UsageLimits } from "@neta-art/cohub";
 import { JsonRpcProcess, record, type JsonRecord } from "../json-rpc.js";
 import { HostActivity } from "./host-activity.js";
 import { describeError } from "../../network-error.js";
 import type { Executor } from "../native/execution.js";
 import type { TranscriptState } from "../native/ingest.js";
+import type { NativeSession } from "../native/sessions.js";
 import { array, closeHost, epochSecondsIso, harnessCommand, identifiable, inlineImage, missing, probe, runningTool, sessionEnvironment, text, toolTiming, turnEnvironment } from "./process.js";
 import { bestEffort, endpointHost, type EndpointIdentity } from "./endpoints.js";
 import { signsNarration } from "./narration.js";
@@ -87,6 +88,12 @@ export function streamJsonModel(profile: StreamJsonProfile, id: string, name: st
     // An explicit `reasoning: false` lets Cohub fit any requested level to `off`, so no `--effort` is sent.
     ...(options.reasoning ? { reasoning: true, thinkingLevelMap: thinkingLevelMapFor((level) => effortLevels.includes(level) ? level : null) } : { reasoning: false }),
   };
+}
+
+export async function resumesFromProjects(profile: StreamJsonProfile, session: NativeSession): Promise<boolean> {
+  if (dirname(dirname(session.path)) !== join(profile.dataRoot(), "projects")) return false;
+  const info = await stat(session.path).catch(() => null);
+  return Boolean(info?.isFile() && info.size > 0);
 }
 
 /** A session's file is found by id; the project directory naming is only the fast path. */

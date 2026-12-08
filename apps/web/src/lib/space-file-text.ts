@@ -1,21 +1,22 @@
-import { BOARD_MIME_TYPE, isBoardPath, isTextMime } from "@cohub/protocol";
-import type { SpaceFsFileResponse } from "@neta-art/cohub";
+import { isBoardPath, isTextMime } from "@cohub/protocol";
+import { bytesToBase64, modelFormatForPath } from "@cohub/protocol/fs";
+import type { MediaFacts, SpaceFile } from "@neta-art/cohub";
 
-/**
- * Whether a file response should be treated as editable/previewable text.
- * Prefers explicit `kind: "text"`, and falls back to MIME for CDN URL responses
- * that historically arrived as binary placeholders.
- */
-export function isTextFileResponse(
-	file: Pick<SpaceFsFileResponse, "kind" | "mimeType"> | null | undefined,
-) {
-	if (!file) return false;
-	return file.kind === "text" || isTextMime(file.mimeType);
-}
+export type FileView = {
+	path: string;
+	name: string;
+	size: number;
+	mimeType: string | null;
+	mtimeMs: number;
+	media?: MediaFacts;
+	text: string | null;
+	url: string | null;
+};
+
+export const MAX_INLINE_VIEW_BYTES = 10 * 1024 * 1024;
 
 function basenameOf(path: string) {
-	const parts = path.split("/");
-	return parts[parts.length - 1] ?? path;
+	return path.slice(path.lastIndexOf("/") + 1);
 }
 
 /** Dotfiles (.npmrc, .gitignore, …) are text config by convention. */
@@ -31,106 +32,57 @@ export function isCsvPath(path: string) {
 
 function looksLikeUtf8Text(bytes: Uint8Array) {
 	if (bytes.length === 0) return true;
-	// Reject obvious binary (NUL) and high control-char density.
 	let control = 0;
-	for (let i = 0; i < bytes.length; i += 1) {
-		const b = bytes[i] ?? 0;
-		if (b === 0) return false;
-		if (b < 0x09 || (b > 0x0d && b < 0x20)) control += 1;
+	for (const byte of bytes) {
+		if (byte === 0) return false;
+		if (byte < 0x09 || (byte > 0x0d && byte < 0x20)) control += 1;
 	}
 	return control / bytes.length < 0.1;
 }
 
-/**
- * Recover text for misclassified inline binary responses (e.g. local sandbox
- * sniffing `.npmrc` as application/octet-stream).
- */
-export function coerceInlineTextFile(
-	file: SpaceFsFileResponse,
-): SpaceFsFileResponse {
-	if (isTextFileResponse(file)) {
-		return file.kind === "text"
-			? file
-			: { ...file, kind: "text", encoding: "utf-8" };
-	}
-	if (file.delivery === "url") return file;
-	if (file.encoding !== "base64" || !file.content) return file;
-	const recoverable =
-		isDotfilePath(file.path) ||
-		isDotfilePath(file.name) ||
-		isBoardPath(file.path) ||
-		isBoardPath(file.name) ||
-		isCsvPath(file.path) ||
-		isCsvPath(file.name);
-	if (!recoverable) return file;
-
-	try {
-		const binary = atob(file.content);
-		const bytes = new Uint8Array(binary.length);
-		for (let i = 0; i < binary.length; i += 1) {
-			bytes[i] = binary.charCodeAt(i);
-		}
-		if (!looksLikeUtf8Text(bytes)) return file;
-		const content = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
-		const defaultMime =
-			isBoardPath(file.path) || isBoardPath(file.name)
-				? BOARD_MIME_TYPE
-				: "text/plain";
-		return {
-			...file,
-			kind: "text",
-			encoding: "utf-8",
-			mimeType: file.mimeType ?? defaultMime,
-			content,
-		};
-	} catch {
-		return file;
-	}
+export async function fileText(file: SpaceFile): Promise<string | null> {
+	if (file.size > MAX_INLINE_VIEW_BYTES) return null;
+	if (isTextMime(file.mimeType)) return file.text();
+	if (
+		!isDotfilePath(file.path) &&
+		!isBoardPath(file.path) &&
+		!isCsvPath(file.path)
+	)
+		return null;
+	const bytes = await file.bytes();
+	return looksLikeUtf8Text(bytes) ? new TextDecoder().decode(bytes) : null;
 }
 
-/**
- * Hydrate text content for URL-delivered files so the editor can preview/edit.
- * Binary media stays as-is (img/video can use the URL directly).
- */
-export async function resolveTextFileResponse(
-	file: SpaceFsFileResponse,
-): Promise<SpaceFsFileResponse> {
-	const coerced = coerceInlineTextFile(file);
-	if (!isTextFileResponse(coerced)) return coerced;
-	if (coerced.content) {
-		return coerced.kind === "text"
-			? coerced
-			: { ...coerced, kind: "text", encoding: "utf-8" };
-	}
-	if (coerced.delivery !== "url" || !coerced.url) return coerced;
+export const isTooLargeToView = (view: FileView) =>
+	view.text === null &&
+	view.size > MAX_INLINE_VIEW_BYTES &&
+	isTextMime(view.mimeType);
 
-	const response = await fetch(coerced.url);
-	if (!response.ok) {
-		throw new Error(`Failed to load file content (${response.status})`);
-	}
-	const content = await response.text();
+async function previewUrl(
+	file: SpaceFile,
+	resolveUrl: (path: string) => Promise<string | null>,
+) {
+	if (file.url) return file.url;
+	if (file.size > MAX_INLINE_VIEW_BYTES) return resolveUrl(file.path);
+	const type = file.mimeType ?? "application/octet-stream";
+	return `data:${type};base64,${bytesToBase64(await file.bytes())}`;
+}
+
+export async function viewFile(
+	file: SpaceFile,
+	resolveUrl: (path: string) => Promise<string | null>,
+): Promise<FileView> {
+	const text = modelFormatForPath(file.path, file.mimeType)
+		? null
+		: await fileText(file);
 	return {
-		...coerced,
-		kind: "text",
-		encoding: "utf-8",
-		content,
+		path: file.path,
+		name: file.name,
+		size: file.size,
+		mimeType: file.mimeType,
+		mtimeMs: file.mtimeMs,
+		...(file.media ? { media: file.media } : {}),
+		text,
+		url: text === null ? await previewUrl(file, resolveUrl) : null,
 	};
-}
-
-/**
- * Best-effort hydrate: never throws. Returns `{ file, error }` so callers can
- * soft-fail into a usable panel surface.
- */
-export async function tryResolveTextFileResponse(
-	file: SpaceFsFileResponse,
-): Promise<{ file: SpaceFsFileResponse; error: string | null }> {
-	try {
-		return { file: await resolveTextFileResponse(file), error: null };
-	} catch (error) {
-		return {
-			file,
-			error:
-				error instanceof Error ? error.message : "Failed to load file content",
-		};
-	}
 }

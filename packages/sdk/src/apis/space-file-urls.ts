@@ -5,13 +5,16 @@ import { type Fetch, HttpError, type HttpTransport } from "../transport.js";
 import type { SpaceFsFileResponse } from "../types.js";
 import type { WebsocketClient } from "../websocket.js";
 import type { LocalWorkspaces } from "../local-workspace.js";
-import { createLimiter, createSpaceFileReads, isUnauthorized, symlinkReadError, type SpaceFileRead, type SpaceFileReads } from "./space-file-reads.js";
+import { createLimiter, createSpaceFileReads, isUnauthorized, symlinkReadError, type SpaceFileReads } from "./space-file-reads.js";
 import { fileUrlStore, type StoredFileUrl } from "./space-file-url-store.js";
+import { untilPrepared } from "./space-file.js";
+import { isHttpErrorCode } from "../http-error.js";
 
 export type ResolveSpaceFileOptions = ResolveFileOptions & {
 	/** Maximum time to wait while CDN delivery is being prepared. */
 	timeoutMs?: number;
 	signal?: AbortSignal;
+	/** @deprecated Configure `fetch` on the client. */
 	fetch?: Fetch;
 };
 
@@ -39,8 +42,6 @@ function resolvedOf(file: SpaceFsFileResponse): Resolved {
 }
 
 const isGone = (error: unknown) => error instanceof HttpError && (error.status === 404 || error.status === 410);
-
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function remember<K, V>(map: Map<K, V>, key: K, value: V) {
 	map.delete(key);
@@ -103,15 +104,14 @@ export function createSpaceFileUrls(options: {
 		if ("content" in first) return resolvedOf(first);
 		if (isSpaceFsSymlink(first)) throw symlinkReadError(first);
 		return preparing(async () => {
-			const deadline = now() + PREPARING_TIMEOUT_MS;
-			let file: SpaceFileRead = first;
-			while (!("content" in file)) {
-				if (isSpaceFsSymlink(file)) throw symlinkReadError(file);
-				const wait = Math.min(Math.max(250, Math.min(file.retryAfterMs, 2_000)), deadline - now());
-				if (wait <= 0) return null;
-				await sleep(wait);
-				file = await reads.read(spaceId, path, { token });
+			let file: Awaited<ReturnType<typeof untilPrepared>>;
+			try {
+				file = await untilPrepared(first, (waitMs) => reads.wait(spaceId, path, waitMs, { token }), { timeoutMs: PREPARING_TIMEOUT_MS });
+			} catch (error) {
+				if (isHttpErrorCode(error, "file_preparing")) return null;
+				throw error;
 			}
+			if (isSpaceFsSymlink(file)) throw symlinkReadError(file);
 			return resolvedOf(file);
 		}, background);
 	}

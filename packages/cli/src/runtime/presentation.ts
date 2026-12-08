@@ -31,6 +31,7 @@ const messages: Record<string, string> = {
   "archive.capture_pending": "Archive capture pending",
   "archive.capture_unavailable": "Archive unavailable; original receipt retained",
   "archive.restore_failed": "Native restore unavailable; using saved history",
+  "native.session_unreachable": "Native session unavailable; continuing from saved history",
   "sandboxd.process_exit": "File bridge stopped; restarting",
   "sandboxd.download": "Preparing file bridge",
   "sandboxd.connected": "File bridge connected",

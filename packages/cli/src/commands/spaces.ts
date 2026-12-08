@@ -31,7 +31,7 @@ import {
 } from "../turn-wait.js";
 import { registerDecisionCommand } from "./decision.js";
 import { registerSpaceCommerce } from "./space-commerce.js";
-import { formatBytes, registerSpaceFileTransfer } from "./space-files.js";
+import { exitOnClosedStdout, fileJson, formatBytes, registerSpaceFileTransfer, writeFileBody } from "./space-files.js";
 import { registerSpaceWallet } from "./space-wallet.js";
 import { registerSpaceActivity } from "./space-activity.js";
 import { registerSpaceDisplays } from "./space-displays.js";
@@ -2583,13 +2583,12 @@ function registerCheckpoints(spacesCmd: Command): void {
       const spaceId = await resolveSpace(spacesCmd);
       const client = createClient();
       try {
-        const file = await client.space(spaceId).checkpoints(checkpointId).files.read(await resolveSpacePath(spaceId, path));
-        if (jsonRequested(opts)) return outJson(file);
-        if (file.delivery === "url" && file.url) {
-          console.log(file.url);
-          return;
-        }
-        console.log(file.content);
+        const target = await resolveSpacePath(spaceId, path);
+        const file = await client.space(spaceId).checkpoints(checkpointId).files.get(target);
+        if (jsonRequested(opts)) return outJson(await fileJson(file, target));
+        if (!file) return error(`'${target}' was not saved in ${checkpointId}`);
+        exitOnClosedStdout();
+        await writeFileBody(new Response(await file.bytes()), target, `cohub spaces checkpoints show ${checkpointId} ${target}`);
       } catch (e: unknown) {
         handleHttp(e);
       }

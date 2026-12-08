@@ -334,6 +334,21 @@ export function createSandboxSpaceFs(options: SandboxSpaceFsOptions) {
 
     read: (path: string) => run(() => readFile(path)),
 
+    stat: (path: string) => run(async (): Promise<SpaceFsEntry | null> => {
+      const safePath = assertSafeRelativePath(path);
+      const result = await call("fs.stat", { path: safePath });
+      if (!result.exists) return null;
+      const type = result.isDirectory ? "dir" : "file";
+      return {
+        name: safePath.slice(safePath.lastIndexOf("/") + 1),
+        path: safePath,
+        type,
+        size: result.size ?? 0,
+        mimeType: type === "file" ? mimeTypeForPath(safePath) : null,
+        mtimeMs: result.mtimeMs ?? 0,
+      };
+    }),
+
     readMany: (paths: string[]) => run(async (): Promise<SpaceFsReadFilesResponse> => {
       if (paths.length === 0) throw new SpaceFsError(400, "paths_required", "paths are required.");
       if (paths.length > MAX_BATCH_READ_FILES) {

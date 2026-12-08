@@ -1,11 +1,4 @@
 import {
-	isSpaceFsSymlink,
-	type SpaceFsFileResponse,
-	type SpaceFsPreparingFile,
-	type SpaceFsSymlink,
-	symlinkReadError,
-} from "@neta-art/cohub";
-import {
 	normalizeWorkspaceFileLink,
 	parsePublicFileHref,
 } from "#lib/workspace-file-links.ts";
@@ -39,11 +32,6 @@ export class WorkspaceAssetAccessError extends Error {
 export const denyWorkspaceAsset: ResolveWorkspaceAsset = () =>
 	Promise.reject(new WorkspaceAssetAccessError());
 
-type ReadWorkspaceAssetFile = (
-	path: string,
-	signal: AbortSignal,
-) => Promise<SpaceFsFileResponse | SpaceFsPreparingFile | SpaceFsSymlink>;
-
 export function createWorkspaceAssetLoader(
 	resolve: ResolveWorkspaceAsset,
 	signal: AbortSignal,
@@ -71,61 +59,6 @@ export function createWorkspaceAssetLoader(
 	return load;
 }
 
-const WORKSPACE_ASSET_TIMEOUT_MS = 15_000;
-const WORKSPACE_ASSET_MIN_RETRY_MS = 250;
-const WORKSPACE_ASSET_MAX_RETRY_MS = 2_000;
-
-function abortError() {
-	return new DOMException("Aborted", "AbortError");
-}
-
-function waitForRetry(delayMs: number, signal: AbortSignal) {
-	return new Promise<void>((resolve, reject) => {
-		if (signal.aborted) {
-			reject(abortError());
-			return;
-		}
-		const onAbort = () => {
-			clearTimeout(timer);
-			reject(abortError());
-		};
-		const timer = setTimeout(() => {
-			signal.removeEventListener("abort", onAbort);
-			resolve();
-		}, delayMs);
-		signal.addEventListener("abort", onAbort, { once: true });
-	});
-}
-
-export async function resolveWorkspaceFileAsset(
-	read: ReadWorkspaceAssetFile,
-	path: string,
-	options: { signal: AbortSignal; timeoutMs?: number },
-) {
-	const { signal } = options;
-	const timeoutMs = Math.max(
-		0,
-		options.timeoutMs ?? WORKSPACE_ASSET_TIMEOUT_MS,
-	);
-	const deadlineAt = Date.now() + timeoutMs;
-
-	while (true) {
-		if (signal.aborted) throw abortError();
-		const file = await read(path, signal);
-		if (signal.aborted) throw abortError();
-		if (isSpaceFsSymlink(file)) throw symlinkReadError(file);
-		if ("content" in file) return fileResponseAsset(file);
-
-		const remainingMs = deadlineAt - Date.now();
-		if (remainingMs <= 0) throw new Error("Asset is still preparing");
-		const retryAfterMs = Math.max(
-			WORKSPACE_ASSET_MIN_RETRY_MS,
-			Math.min(file.retryAfterMs, WORKSPACE_ASSET_MAX_RETRY_MS),
-		);
-		await waitForRetry(Math.min(retryAfterMs, remainingMs), signal);
-	}
-}
-
 function resolveWorkspaceAssetPath(reference: string, basePath: string | null) {
 	return normalizeWorkspaceFileLink(reference, { basePath });
 }
@@ -137,24 +70,6 @@ const WORKSPACE_ASSET_SELECTORS = [
 	["source[src]", "src"],
 	["video[poster]", "poster"],
 ] as const;
-
-export function fileResponseAsset(file: SpaceFsFileResponse): WorkspaceAsset {
-	const mimeType = file.mimeType ?? null;
-	if (file.delivery === "url" && file.url) {
-		return { src: file.url, mimeType };
-	}
-	if (file.kind === "text") {
-		const type = mimeType ?? "text/plain";
-		return {
-			src: `data:${type};charset=utf-8,${encodeURIComponent(file.content)}`,
-			mimeType,
-		};
-	}
-	return {
-		src: `data:${mimeType ?? "application/octet-stream"};base64,${file.content}`,
-		mimeType,
-	};
-}
 
 const ASSET_TAG = /<(?:img|audio|video|source)\b/i;
 

@@ -119,11 +119,30 @@ immediate agent message to the existing Cohub chat.
 
 ## Space files
 
-`space.files.read(path)` and `space.files.resolve(path)` share requests: reads
-made in the same task become one batched read, and concurrent reads of a file
-share one request. In browsers with realtime, resolved URLs are remembered per
-user across reloads, confirmed in the background and dropped when the file
-changes; call `clearFileUrlCache()` on sign-out.
+```ts
+const config = await space.files.get("cohub.json"); // SpaceFile | null
+const data = (await config?.json<Config>()) ?? DEFAULT_CONFIG;
+
+const entry = await space.files.stat("assets"); // SpaceFsEntry | null, without reading
+const { url } = (await space.files.resolve("cover.png")) ?? {}; // for <img>, <video>
+const { response } = await space.files.open("export.zip"); // stream a large file
+```
+
+`get(path)` returns `null` only when nothing is at `path`. It waits while a file
+is prepared for delivery (`timeoutMs`, default 15 s) and throws `file_preparing`
+if it is still not ready, so a slow file is never mistaken for a missing one. A
+symlink throws `symlink_not_supported`; `symlinkOf(error)` returns the link for
+viewers that show it. A local Runtime follows symlinks instead. Content is read on the first `text()`,
+`json()` or `bytes()`: inline content is decoded, CDN-delivered bytes are fetched
+without credentials. Check `size` before reading a file you would rather stream.
+`mtimeMs` and `size` are the `expected` version for a guarded `write`.
+
+Reads made in the same task become one batched request, and concurrent reads of
+a file share one request. `bytes()` of a text file is its UTF-8 encoding; stream
+`open()` for the exact bytes. In browsers with
+realtime, resolved URLs are remembered per user across reloads, confirmed in the
+background and dropped when the file changes; call `clearFileUrlCache()` on
+sign-out.
 
 ## Boards
 

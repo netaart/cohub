@@ -86,6 +86,7 @@ function writeStorage(key: string, value: string) {
 class UIState {
 	mobileDrawerOpen = $state(false);
 	mobileRightDrawerOpen = $state(false);
+	mobileRightDrawerAvailable = $state(false);
 	/**
 	 * Right drawer is temporarily slid away so the surface behind it can receive
 	 * a drop. Transient (never persisted): a touch drag out of the files drawer

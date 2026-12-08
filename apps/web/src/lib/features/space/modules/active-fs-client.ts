@@ -1,20 +1,13 @@
-import type {
-	SpaceFsEntry,
-	SpaceFsFileResponse,
-	SpaceFsPreparingFile,
-	SpaceFsSymlink,
-} from "@neta-art/cohub";
+import type { SpaceFile, SpaceFsEntry } from "@neta-art/cohub";
 import { saveFile } from "#lib/downloads.svelte.ts";
 import { sdk } from "#lib/sdk.ts";
 import { spaceFileSource } from "#lib/space-file-save.ts";
+import { type FileView, viewFile } from "#lib/space-file-text.ts";
 import {
 	type DirectoryListing,
 	readDirectoryPages,
 } from "#lib/space-fs-list.ts";
-import {
-	type ResolveWorkspaceAsset,
-	resolveWorkspaceFileAsset,
-} from "#lib/workspace-assets.ts";
+import type { ResolveWorkspaceAsset } from "#lib/workspace-assets.ts";
 
 export type ActiveFsSource =
 	| { kind: "live" }
@@ -28,11 +21,9 @@ export type ActiveFsClient = {
 		path: string,
 		onFirstPage?: (entries: SpaceFsEntry[]) => void,
 	) => Promise<DirectoryListing>;
-	read: (
-		path: string,
-		signal?: AbortSignal,
-	) => Promise<SpaceFsFileResponse | SpaceFsPreparingFile | SpaceFsSymlink>;
-	save: (path: string, knownFile?: SpaceFsFileResponse | null) => Promise<void>;
+	get: (path: string) => Promise<SpaceFile | null>;
+	view: (path: string) => Promise<FileView | null>;
+	save: (path: string, mimeType?: string | null) => Promise<void>;
 	resolveAsset: ResolveWorkspaceAsset;
 };
 
@@ -52,44 +43,37 @@ export function createActiveFsClient(input: {
 }): ActiveFsClient {
 	const { spaceId, source } = input;
 	const isCheckpoint = source.kind === "checkpoint";
-	const list: ActiveFsClient["list"] = (path, onFirstPage) => {
-		const files =
-			source.kind === "checkpoint"
-				? sdk.space(spaceId).checkpoints(source.checkpointId).files
-				: sdk.space(spaceId).files;
-		return readDirectoryPages(
-			(cursor) => files.list(path, { pagination: true, cursor }),
+	const files = () =>
+		source.kind === "checkpoint"
+			? sdk.space(spaceId).checkpoints(source.checkpointId).files
+			: sdk.space(spaceId).files;
+	const list: ActiveFsClient["list"] = (path, onFirstPage) =>
+		readDirectoryPages(
+			(cursor) => files().list(path, { pagination: true, cursor }),
 			onFirstPage,
 		);
+	const get: ActiveFsClient["get"] = (path) => files().get(path);
+	const resolveUrl = async (path: string) =>
+		(await files().resolve(path))?.url ?? null;
+	const view: ActiveFsClient["view"] = async (path) => {
+		const file = await get(path);
+		return file && viewFile(file, resolveUrl);
 	};
-	const read: ActiveFsClient["read"] = (path, signal) => {
-		if (source.kind === "checkpoint") {
-			return sdk
-				.space(spaceId)
-				.checkpoints(source.checkpointId)
-				.files.read(path);
-		}
-		return sdk.space(spaceId).files.read(path, undefined, signal);
-	};
-	const save: ActiveFsClient["save"] = (path, knownFile) => {
-		const files =
-			source.kind === "checkpoint"
-				? sdk.space(spaceId).checkpoints(source.checkpointId).files
-				: sdk.space(spaceId).files;
-		// Checkpoint URLs are signed and may have expired since the file was opened.
-		const known = source.kind === "live" ? knownFile : null;
+	const save: ActiveFsClient["save"] = (path, mimeType) => {
+		const target = files();
 		return saveFile({
 			key: `${spaceId}:${sourceKey(source)}:${path}`,
 			name: filenameFromPath(path),
-			mimeType: knownFile?.mimeType,
-			source: () => spaceFileSource(files, path, known),
+			mimeType,
+			source: () => spaceFileSource(target, path),
 		});
 	};
 	const resolveAsset: ResolveWorkspaceAsset = async (path, { signal }) => {
-		if (source.kind === "checkpoint")
-			return resolveWorkspaceFileAsset(read, path, { signal });
-		const file = await sdk.space(spaceId).files.resolve(path, { signal });
-		if (!file) throw new Error("Asset is still preparing");
+		const file =
+			source.kind === "checkpoint"
+				? await files().resolve(path)
+				: await sdk.space(spaceId).files.resolve(path, { signal });
+		if (!file) throw new Error("Asset is not available");
 		return { src: file.url, mimeType: null };
 	};
 	return {
@@ -97,7 +81,8 @@ export function createActiveFsClient(input: {
 		sourceKey: sourceKey(source),
 		readonly: isCheckpoint,
 		list,
-		read,
+		get,
+		view,
 		save,
 		resolveAsset,
 	};
