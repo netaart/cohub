@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import readChangesets from "@changesets/read";
 import { marked } from "marked";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -42,7 +43,7 @@ test("tracked files never include local deploy secrets, values.yaml, or inline U
   assert.deepEqual(failures, []);
 });
 
-test("changesets reference valid workspace packages", () => {
+test("changesets reference valid workspace packages", async () => {
   const workspacePackageNames = new Set();
   for (const rel of TRACKED_FILES.filter((f) => f.endsWith("package.json"))) {
     const pkg = JSON.parse(readFileSync(join(REPO_ROOT, rel), "utf8"));
@@ -52,28 +53,15 @@ test("changesets reference valid workspace packages", () => {
   }
 
   const failures = [];
-  const changesets = TRACKED_FILES.filter(
-    (f) => f.startsWith(".changeset/") && f.endsWith(".md") && f !== ".changeset/README.md",
-  );
-
-  for (const rel of changesets) {
-    const raw = readFileSync(join(REPO_ROOT, rel), "utf8");
-    const match = raw.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/);
-    if (!match) {
-      failures.push(`${rel}: missing changeset frontmatter`);
-      continue;
-    }
-    const [, header = "", body = ""] = match;
-    for (const line of header.split(/\r?\n/)) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      const pkgMatch = trimmed.match(/^["']?([^"':]+)["']?\s*:\s*(major|minor|patch)$/);
-      if (!pkgMatch?.[1] || !workspacePackageNames.has(pkgMatch[1])) {
-        failures.push(`${rel}: unknown workspace package in header "${trimmed}"`);
+  const changesets = await readChangesets(REPO_ROOT);
+  for (const cs of changesets) {
+    for (const rel of cs.releases) {
+      if (!workspacePackageNames.has(rel.name)) {
+        failures.push(`.changeset/${cs.id}.md: unknown workspace package "${rel.name}"`);
       }
     }
-    if (!body.trim()) {
-      failures.push(`${rel}: changeset summary body must not be empty`);
+    if (!cs.summary.trim()) {
+      failures.push(`.changeset/${cs.id}.md: changeset summary body must not be empty`);
     }
   }
 
