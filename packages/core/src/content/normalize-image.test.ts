@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { imageBlockToPi } from "@cohub/protocol/core";
 import { normalizeContentBlockStrict } from "./normalize.js";
 
-const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jWZkAAAAASUVORK5CYII=";
+const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVQI12OoAwAAgAB/zkuMpAAAAABJRU5ErkJggg==";
 
 test("PNG bytes take precedence over a stale WebP label on ingest and replay", () => {
   const image = { type: "image", source: { type: "base64", data: png, media_type: "image/webp" } } as const;
