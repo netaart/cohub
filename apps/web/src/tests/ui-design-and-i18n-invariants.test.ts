@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -10,12 +10,16 @@ import ts from "typescript";
 
 const WEB_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const REPO_ROOT = resolve(WEB_ROOT, "../..");
-const TRACKED_FILES = execFileSync("git", ["-C", REPO_ROOT, "ls-files"], {
-	encoding: "utf8",
-})
+const TRACKED_FILES = execFileSync(
+	"git",
+	["-C", REPO_ROOT, "ls-files", "--cached", "--others", "--exclude-standard"],
+	{
+		encoding: "utf8",
+	},
+)
 	.trim()
 	.split("\n")
-	.filter(Boolean);
+	.filter((rel) => Boolean(rel) && existsSync(join(REPO_ROOT, rel)));
 
 const CJK_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
 const BANNED_RAW_PALETTE_TOKEN_RE =
