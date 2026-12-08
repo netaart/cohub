@@ -23,7 +23,8 @@ import {
 } from "./tool-call-loop-guard.js";
 import { type StreamRuntime, type ToolLike, createStreamFn } from "./assistant-stream.js";
 import { toLlmMessages } from "./llm-messages.js";
-import { AGENT_RETRY_BASE_DELAY_MS, AGENT_RETRY_MAX_RETRIES, getAssistantRetryOutcome, isRetryableAssistantFailure, logAssistantRetry, recordAssistantRetrySpanAttributes, shouldResetAssistantRetryState } from "./assistant-retry.js";
+import { AGENT_RETRY_BASE_DELAY_MS, getAssistantRetryOutcome, isRetryableAssistantFailure, logAssistantRetry, recordAssistantRetrySpanAttributes } from "./assistant-retry.js";
+import { THINKING_RECOVERY_ENTRY, withoutRejectedThinking } from "./rejected-thinking.js";
 
 export type CohubAgentSessionEvent = AgentEvent;
 
@@ -158,7 +159,9 @@ export async function createCohubAgentSession(options: CreateCohubAgentSessionOp
   runtimeSystemPrompt = await buildSystemPromptForTools(runtimeTools);
   systemPromptStateKey = systemPromptStateKeyFor(runtimeUserId, runtimeSpaceOwnerUserId, runtimeTools);
 
-  const agent = new PiAgent({
+  const retryOutcomeFor = (message: AssistantMessage): ReturnType<typeof getAssistantRetryOutcome> =>
+    getAssistantRetryOutcome(message, retryAttempt, agent.state.messages);
+  const agent: Agent = new PiAgent({
     initialState: {
       model,
       thinkingLevel: initialThinkingLevel,
@@ -168,7 +171,7 @@ export async function createCohubAgentSession(options: CreateCohubAgentSessionOp
     steeringMode: "all",
     sessionId: sessionAffinity.sessionId,
     convertToLlm: toLlmMessages,
-    streamFn: createStreamFn(getRuntime, (message) => getAssistantRetryOutcome(message, retryAttempt).shouldRetry),
+    streamFn: createStreamFn(getRuntime, (message) => retryOutcomeFor(message).shouldRetry),
     getApiKey: (provider: string) => runtimeModelRegistry.getApiKey(provider),
     prepareRequest() {
       const turnId = getCurrentToolExecutionContext()?.turnId;
@@ -304,7 +307,7 @@ export async function createCohubAgentSession(options: CreateCohubAgentSessionOp
             source: "tool_call_loop_guard",
           }));
         }
-        const retryOutcome = getAssistantRetryOutcome(assistantMessage, retryAttempt);
+        const retryOutcome = retryOutcomeFor(assistantMessage);
         const sessionId = getCurrentToolExecutionContext()?.sessionId ?? "unknown";
         const turnId = getCurrentToolExecutionContext()?.turnId ?? undefined;
         logAssistantRetry(sessionId, turnId, retryOutcome);
@@ -313,7 +316,7 @@ export async function createCohubAgentSession(options: CreateCohubAgentSessionOp
           const entryId = options.sessionManager.appendMessage(event.message as never);
           (event.message as unknown as Record<string, unknown>).sessionEntryId = entryId;
         }
-        if (shouldResetAssistantRetryState(assistantMessage)) {
+        if (assistantMessage.stopReason !== "error" && !isRetryableAssistantFailure(assistantMessage)) {
           clearRetryState();
         }
       } else if (message.role === "user" || message.role === "toolResult") {
@@ -329,7 +332,7 @@ export async function createCohubAgentSession(options: CreateCohubAgentSessionOp
     if (event.type === "agent_end" && lastAssistantMessage) {
       const assistantMessage = lastAssistantMessage;
       lastAssistantMessage = undefined;
-      const retryOutcome = getAssistantRetryOutcome(assistantMessage, retryAttempt);
+      const retryOutcome = retryOutcomeFor(assistantMessage);
       if (retryOutcome.shouldRetry) {
         retryAttempt = retryOutcome.retryAttempt;
         retryDelayMs = retryOutcome.retryDelayMs ?? AGENT_RETRY_BASE_DELAY_MS;
@@ -341,6 +344,11 @@ export async function createCohubAgentSession(options: CreateCohubAgentSessionOp
         const messages = agent.state.messages;
         if (messages.length > 0 && messages[messages.length - 1]?.role === "assistant") {
           agent.state.messages = messages.slice(0, -1);
+        }
+        if (retryOutcome.retryReason === "rejected_thinking") {
+          const { api, provider, model } = assistantMessage;
+          options.sessionManager.appendCustomEntry(THINKING_RECOVERY_ENTRY, { api, provider, model });
+          agent.state.messages = withoutRejectedThinking(agent.state.messages, assistantMessage);
         }
         return;
       }
@@ -363,8 +371,7 @@ export async function createCohubAgentSession(options: CreateCohubAgentSessionOp
     },
     shouldDeferErrorPersistence(message) {
       const assistantMessage = message as unknown as AssistantMessage;
-      return isRetryableAssistantFailure(assistantMessage)
-        && retryAttempt < AGENT_RETRY_MAX_RETRIES;
+      return retryOutcomeFor(assistantMessage).shouldRetry;
     },
     consumePendingForcedCompaction() {
       if (!forcedCompactionPending) return false;

@@ -105,6 +105,7 @@ export function contextToPiMessages(messages: RuntimeContextMessage[], options: 
     if (content.length) result.push({
       role: "assistant", content,
       api: typeof message.meta?.nativeApi === "string" ? message.meta.nativeApi : options.resolveApi?.({ provider: message.provider ?? null, model: message.model ?? null }) ?? "history",
+      ...(typeof message.meta?.providerThinkingLevel === "string" ? { providerThinkingLevel: message.meta.providerThinkingLevel } : {}),
       provider: message.provider ?? options.fallbackProvider ?? "history",
       model: message.model ?? "history", usage: { ...createEmptyUsage(), ...message.usage },
       stopReason: message.stopReason === "tool_use" ? "toolUse" : message.stopReason ?? (calls.size ? "toolUse" : "stop"),

@@ -53,6 +53,15 @@ assert.equal(case2.content.filter((block) => block.type === "tool_use").length, 
 assert.equal(case2.content.filter((block) => block.type === "tool_result").length, 1, "should dedupe tool_result");
 assert.equal(case2.toolCallRenderStates[0]?.summary, "pwd");
 
+for (const text of [["  indented\n"], ["first\n", "  second"]]) {
+  const content = text.map((value) => ({ type: "text", text: value }));
+  const turn = normalizeAssistantTurn({ content: [{ type: "toolCall", id: "tc", name: "read", arguments: {} }] }, [
+    { toolCallId: "tc", toolName: "read", content },
+  ]);
+  const result = turn.content.find((block) => block.type === "tool_result");
+  assert.deepEqual(result?.content, text.length === 1 ? text[0] : content);
+}
+
 const case3 = normalizeAssistantTurn(
   {
     content: [{ type: "text", text: "Working..." }],

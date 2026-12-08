@@ -77,6 +77,7 @@ async function loadTurnPage(database: ContextDatabase, sessionId: string, turns:
     id: sessionTurns.id, sequence: sessionTurns.sequence, intent: sessionTurns.intent, userContent: sessionTurns.userContent,
     assistantContent: sessionTurns.assistantContent, provider: sessionTurns.provider, model: sessionTurns.model, createdAt: sessionTurns.createdAt,
     userMessageId: sql<unknown>`${sessionTurns.meta}->'userMessageId'`.mapWith(sessionTurns.meta),
+    promptDateUtc: sql<string | null>`${sessionTurns.meta}->>'promptDateUtc'`,
     compaction: sql<unknown>`${sessionTurns.meta}->'compaction'`.mapWith(sessionTurns.meta),
   }).from(sessionTurns).where(and(eq(sessionTurns.sessionId, sessionId), inArray(sessionTurns.id, missing))).orderBy(asc(sessionTurns.sequence)) : [];
   return { turns, rows, fallback };
@@ -88,7 +89,7 @@ function appendTurnPage(messages: RuntimeContextMessage[], { turns, rows, fallba
   const turnSequence = (turnId: string) => sequenceOf.get(turnId) ?? 0;
   let fallbackIndex = 0;
   const appendFallback = (turn: typeof fallback[number]) => {
-    if (turn.userContent.length) messages.push({ id: typeof turn.userMessageId === "string" ? turn.userMessageId : `${turn.id}:user`, turnId: turn.id, role: "user", content: turn.userContent });
+    if (turn.userContent.length) messages.push({ id: typeof turn.userMessageId === "string" ? turn.userMessageId : `${turn.id}:user`, turnId: turn.id, role: "user", content: turn.userContent, ...(turn.promptDateUtc ? { meta: { promptDateUtc: turn.promptDateUtc } } : {}) });
     if (turn.assistantContent?.length) messages.push({ id: `${turn.id}:assistant`, turnId: turn.id, role: turn.intent === "compact" ? "system" : "assistant", content: turn.assistantContent, provider: turn.provider, model: turn.model, meta: { compaction: turn.compaction ?? undefined, createdAt: turn.createdAt?.toISOString() } });
   };
   for (const message of rows) {
@@ -101,6 +102,8 @@ function appendTurnPage(messages: RuntimeContextMessage[], { turns, rows, fallba
       provider: message.provider, model: message.model, usage: message.usage, stopReason: message.stopReason, errorMessage: message.errorMessage,
       meta: { agentSessionEntryId: meta.agentSessionEntryId ?? null, messageKind: shellResult ? "shell_command_result" : meta.messageKind,
         compaction: meta.compaction, nativeApi: meta.nativeApi, generationTaskId: meta.generationTaskId, generationStatus: meta.generationStatus,
+        ...(typeof meta.providerThinkingLevel === "string" ? { providerThinkingLevel: meta.providerThinkingLevel } : {}),
+        ...(meta.promptDateUtc ? { promptDateUtc: meta.promptDateUtc } : {}),
         command: meta.command, llmContextText: meta.llmContextText, createdAt: message.createdAt?.toISOString(),
       },
     });

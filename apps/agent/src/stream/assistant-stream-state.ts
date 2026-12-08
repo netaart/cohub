@@ -398,6 +398,16 @@ export function mergeFinalAssistantContentWithStreamOrder(
     return normalizedFinal.map(stripStreamMeta);
   }
 
+  if (normalizedFinal.some((block) => block.type === "thinking" && (block.signature || ("thinkingSignature" in block && block.thinkingSignature) || block.redacted))) {
+    // The provider signed this order. Only attach tool execution metadata from the stream.
+    const byId = new Map(streamContent.map((block) => [streamBlockIdentity(block), block]));
+    return normalizedFinal.map((block) => {
+      const id = finalBlockIdentity(block);
+      const streamed = id && byId.get(id);
+      return streamed ? mergeFinalBlockWithStreamMeta(block, streamed) : stripStreamMeta(block);
+    });
+  }
+
   const usedFinal = new Set<ContentBlock>();
   const ordered: ContentBlock[] = [];
   for (const streamBlock of streamContent) {
