@@ -1,4 +1,5 @@
 <script lang="ts">
+import { readTurnHooksMeta } from "@cohub/protocol";
 import type { ContentBlock } from "@cohub/protocol/core";
 import {
 	canForkTurn,
@@ -18,6 +19,7 @@ import {
 } from "@neta-art/cohub";
 import {
 	ArrowDownLeft,
+	ArrowLeftRight,
 	Check,
 	Copy,
 	GitFork,
@@ -49,6 +51,7 @@ import {
 	getUsageCostTotal,
 } from "#lib/format-usage.ts";
 import { getGenerationCostPresentation } from "#lib/generation-cost.ts";
+import { useHookLogsHref } from "#lib/hook-logs.ts";
 import { formatDateTime } from "#lib/i18n/format.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { provideMarkdownWorkspaceAsset } from "#lib/markdown-asset-context.ts";
@@ -233,6 +236,14 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 const turnMeta = $derived(asRecord(message.meta?.turn?.meta));
+const hookLogsHref = useHookLogsHref();
+const hookOriginal = $derived(
+	isUserMessage ? (readTurnHooksMeta(turnMeta)?.original ?? null) : null,
+);
+let showSent = $state(false);
+const displayContent = $derived(
+	hookOriginal && !showSent ? hookOriginal : message.content,
+);
 const turnContext = $derived(asRecord(turnMeta?.context));
 const turnClientMessageId = $derived.by(() => {
 	const value = turnMeta?.clientMessageId;
@@ -354,10 +365,29 @@ const modelName = $derived(
 
 const modelDisplayName = $derived(message.meta?.model ? modelName : "");
 
-const modelHoverText = $derived(
-	message.meta?.provider && message.meta?.model
-		? `${message.meta.provider}/${modelName}`
-		: "",
+const turnHooks = $derived.by(() => readTurnHooksMeta(statsTurnMeta));
+const hookModelSource = $derived.by(() => {
+	const requested = turnHooks?.requested;
+	return requested?.model && requested.model !== message.meta?.model
+		? getModelDisplayName(modelsCatalog, requested)
+		: "";
+});
+const modelHoverText = $derived.by(() => {
+	const model =
+		message.meta?.provider && message.meta?.model
+			? `${message.meta.provider}/${modelName}`
+			: "";
+	return hookModelSource
+		? [
+				model,
+				m.chat_hook_model_switched({ model: hookModelSource }, { locale }),
+			]
+				.filter(Boolean)
+				.join("\n")
+		: model;
+});
+const hookFailed = $derived(
+	turnHooks?.runs.some((run) => run.status === "failed") ?? false,
 );
 
 const requestedThinkingLevel = $derived(getRequestedThinkingLevel(turnMeta));
@@ -640,7 +670,7 @@ $effect(() => () => {
 
 function handleCopy() {
 	const text =
-		(reply?.body ?? message.content)
+		(reply?.body ?? displayContent)
 			?.flatMap((block) => {
 				if (block.type === "text") return [block.text];
 				if (block.type === "shell_command") return [block.rawText];
@@ -695,7 +725,7 @@ function handleCopy() {
         {/if}
       {/if}
       <MessageContentFlow
-        content={reply ? reply.body : message.content?.length ? message.content : [{ type: 'text', text: message.text }]}
+        content={reply ? reply.body : displayContent?.length ? displayContent : [{ type: 'text', text: message.text }]}
         {isUserMessage}
         {thinkingExpanded}
         {isStreaming}
@@ -740,6 +770,18 @@ function handleCopy() {
             <Copy class="w-3.5 h-3.5" />
           {/if}
         </button>
+
+        {#if hookOriginal}
+          <button
+            type="button"
+            class={`shrink-0 inline-flex items-center p-1 rounded cursor-pointer transition-opacity ${showSent ? 'text-brand opacity-90 hover:opacity-100' : 'opacity-60 hover:opacity-100'}`}
+            onclick={(e) => { e.stopPropagation(); showSent = !showSent; }}
+            aria-pressed={showSent}
+            title={showSent ? m.chat_hook_show_original({}, { locale }) : m.chat_hook_show_sent({}, { locale })}
+          >
+            <ArrowLeftRight class="w-3.5 h-3.5" />
+          </button>
+        {/if}
 
         {#if message.meta?.messageKind === 'assistant_final' && message.meta.turn && !isStreaming}
           <TurnSpeechButton turn={message.meta.turn} />
@@ -832,8 +874,9 @@ function handleCopy() {
                 {#if hasUsage && tokenDisplay}<span class={getTokenDisplayClass(inputContextPercent)}>{tokenDisplay}</span>{/if}
                 {#if hasDuration}<span class="shrink-0 whitespace-nowrap tabular-nums text-text-placeholder/65">{durationDisplay}</span>{/if}
                 {#if !tokenDisplay && !hasDuration}<span class="text-text-placeholder/65">{m.stats_turn({}, { locale })}</span>{/if}
+                {#if hookFailed}<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-warning-soft/85" aria-hidden="true"></span>{/if}
               {/snippet}
-              <StatsContent stats={footerStats} scope="turn" requests={footerRequests} timeline={footerTimeline} identity={statsIdentity} context={statsContext} modelName={statsModelName} />
+              <StatsContent stats={footerStats} scope="turn" requests={footerRequests} timeline={footerTimeline} identity={statsIdentity} context={statsContext} hooks={turnHooks} hooksHref={hookLogsHref(turnHooks?.taskRunId)} modelName={statsModelName} />
             </StatsPopover>
           {:else}
             {#if hasUsage && tokenDisplay}<span class={getTokenDisplayClass(inputContextPercent)} title={tokenDetailText}>{tokenDisplay}</span>{/if}

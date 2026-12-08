@@ -148,6 +148,8 @@ export type { LikeResourceType } from "@cohub/protocol";
 export { SKILL_SCOPES, isSkillScope } from "@cohub/protocol";
 export type { SkillScope } from "@cohub/protocol";
 export { readTurnSpeech, SPEECH_CONFIG_PATH } from "@cohub/protocol";
+export { readTurnHooksMeta, PROMPT_HOOK_EVENT, PLATFORM_HOOKS_DIR } from "@cohub/protocol";
+export type { PromptHookContext, PromptHookField, PromptHookInput, PromptHookRequest, PromptHookRun, TurnHooksMeta } from "@cohub/protocol";
 export type { SpeakTurnResponse, SpeechConfig, SpeechVoice, TurnSpeech, TurnSpeechSegment } from "@cohub/protocol";
 export { parseSpaceRef } from "./space-ref.js";
 export { estimateColdResend } from "./prompt-cache.js";

@@ -1,0 +1,141 @@
+import { randomUUID } from "node:crypto";
+import {
+  PROMPT_HOOK_EVENT,
+  type PromptHookContext,
+  type PromptHookRequest,
+  type PromptHookRun,
+  type SpaceHookEventEnvelope,
+} from "@cohub/protocol";
+import { buildSpaceHookEnv, mergeSpaceHookExecutionEnv } from "./context.js";
+import { buildPlatformHookEnv } from "./platform.js";
+import {
+  promptHookMatches,
+  runPromptHookChain,
+  type PromptHookAudit,
+  type PromptHookExecution,
+  type PromptHookRef,
+} from "./prompt.js";
+import type { SpaceHookDefinition } from "./types.js";
+
+export type PromptHooksOutcome = {
+  request: PromptHookRequest;
+  runs: PromptHookRun[];
+  durationMs: number;
+  taskRunId: string;
+  blocked: { path: string; reason: string } | null;
+};
+
+export type PromptHooksRunner = {
+  run(input: { context: PromptHookContext; request: PromptHookRequest }): Promise<PromptHooksOutcome | null>;
+};
+
+export type PromptHookTaskRecord = {
+  taskRunId: string;
+  event: SpaceHookEventEnvelope;
+  userId: string;
+  runs: PromptHookAudit[];
+  durationMs: number;
+  blocked: { path: string; reason: string } | null;
+};
+
+export type PromptHooksServiceDependencies = {
+  loadSpaceHooks(spaceId: string): Promise<SpaceHookDefinition[]>;
+  loadPlatformHooks(): Promise<SpaceHookDefinition[]>;
+  resolveSpaceOwner(spaceId: string): Promise<string | null>;
+  runSpaceHook(input: {
+    spaceId: string;
+    sessionId: string;
+    ownerUserId: string;
+    taskRunId: string;
+    definition: SpaceHookDefinition;
+    env: Record<string, string>;
+    input: string;
+  }): Promise<PromptHookExecution>;
+  runPlatformHook(input: { definition: SpaceHookDefinition; env: Record<string, string>; input: string }): Promise<PromptHookExecution>;
+  recordTaskRun(record: PromptHookTaskRecord): Promise<void>;
+  logger?: Pick<Console, "warn">;
+};
+
+export function createPromptHooksService(deps: PromptHooksServiceDependencies): PromptHooksRunner {
+  const logger = deps.logger ?? console;
+  return {
+    async run({ context, request }) {
+      const filter = { sessionId: context.sessionId, source: context.source };
+      const [spaceDefinitions, platformDefinitions] = await Promise.all([
+        deps.loadSpaceHooks(context.spaceId).catch((error: unknown) => {
+          logger.warn(`[PromptHooks] failed to load Space hooks spaceId=${context.spaceId}: ${error instanceof Error ? error.message : String(error)}`);
+          return [];
+        }),
+        deps.loadPlatformHooks(),
+      ]);
+      let spaceHooks = spaceDefinitions.filter((definition) => promptHookMatches(definition, filter));
+      const platformHooks = platformDefinitions.filter((definition) => promptHookMatches(definition, filter));
+      if (!spaceHooks.length && !platformHooks.length) return null;
+
+      const ownerUserId = spaceHooks.length
+        ? await deps.resolveSpaceOwner(context.spaceId).catch((error: unknown) => {
+            logger.warn(`[PromptHooks] failed to resolve Space owner spaceId=${context.spaceId}: ${error instanceof Error ? error.message : String(error)}`);
+            return null;
+          })
+        : null;
+      if (!ownerUserId) spaceHooks = [];
+      if (!spaceHooks.length && !platformHooks.length) return null;
+
+      const taskRunId = randomUUID();
+      const event: SpaceHookEventEnvelope = {
+        id: taskRunId,
+        type: PROMPT_HOOK_EVENT,
+        timestamp: Date.now(),
+        spaceId: context.spaceId,
+        sessionId: context.sessionId,
+        payload: { source: context.source },
+      };
+      const hookEnv = (definition: SpaceHookDefinition) => buildSpaceHookEnv({
+        event,
+        hookPath: definition.path,
+        taskRunId,
+        eventActorUserId: context.userId,
+        executionUserId: ownerUserId ?? context.userId,
+      });
+      const hooks: PromptHookRef[] = [
+        ...spaceHooks.map((definition) => ({ scope: "space" as const, definition })),
+        ...platformHooks.map((definition) => ({ scope: "platform" as const, definition })),
+      ];
+      const chain = await runPromptHookChain({
+        hooks,
+        context,
+        request,
+        execute: ({ scope, definition }, input) => scope === "space"
+          ? deps.runSpaceHook({
+              spaceId: context.spaceId,
+              sessionId: context.sessionId,
+              ownerUserId: ownerUserId as string,
+              taskRunId,
+              definition,
+              env: mergeSpaceHookExecutionEnv({ userEnv: definition.env, hookEnv: hookEnv(definition) }),
+              input,
+            })
+          : deps.runPlatformHook({ definition, env: buildPlatformHookEnv(definition, hookEnv(definition)), input }),
+      });
+
+      for (const run of chain.audit) {
+        if (run.scope === "platform" && run.status === "failed") {
+          logger.warn(`[PromptHooks] platform hook failed ${run.path}: ${run.error ?? ""} exit=${run.exitCode ?? "none"} stderr=${run.stderr.slice(-2000)}`);
+        }
+      }
+      const runs = chain.runs.filter((run) => run.scope === "space" || run.status !== "passed");
+      if (!runs.length) return null;
+      void deps.recordTaskRun({
+        taskRunId,
+        event,
+        userId: ownerUserId ?? context.userId,
+        runs: chain.audit.map((run) => run.scope === "platform" ? { ...run, stdout: "", stderr: "" } : run),
+        durationMs: chain.durationMs,
+        blocked: chain.blocked,
+      }).catch((error: unknown) => {
+        logger.warn(`[PromptHooks] failed to record task run ${taskRunId}: ${error instanceof Error ? error.message : String(error)}`);
+      });
+      return { request: chain.request, runs, durationMs: chain.durationMs, taskRunId, blocked: chain.blocked };
+    },
+  };
+}

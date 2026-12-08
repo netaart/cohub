@@ -149,6 +149,7 @@ export function createSessionServices(input: {
   promptTemplateService: PromptTemplateService;
   skillService?: SkillService;
   billingUsageGate?: BillingUsageGate;
+  promptHooks: SessionPromptDependencies["promptHooks"] | null;
   validateLocalHarness?: (input: SubmitSessionPromptInput) => Promise<void>;
   resolvePromptModelCredential?: SessionPromptDependencies["resolvePromptModelCredential"];
   sandboxRecovery?: {
@@ -481,6 +482,7 @@ export function createSessionServices(input: {
       resolvePromptModelCredential: input.resolvePromptModelCredential,
       readSessionContinuation: (sessionId, harness) => readSessionContinuation(input.db, sessionId, harness),
       billingUsageGate: input.billingUsageGate,
+      promptHooks: input.promptHooks ?? undefined,
     }, promptInput, hooks, options);
   }
 

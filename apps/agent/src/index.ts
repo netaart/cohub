@@ -9,7 +9,7 @@ import {
   createQueueTelemetry,
 } from "@cohub/infra/bullmq";
 import { env } from "./env.js";
-import { AGENT_SANDBOX_BASH_JOB_NAME, AGENT_SANDBOX_BASH_ATOMIC_JOB_NAME, AGENT_RUN_COMMAND_JOB_NAME, AGENT_SESSION_FORK_JOB_NAME, AGENT_TURN_JOB_NAME, AGENT_TURN_QUEUE_NAME, AGENT_SANDBOX_FS_MUTATION_JOB_NAME, AGENT_SANDBOX_FS_INSTALL_JOB_NAME, type AgentJobData, type AgentTurnJobData, type AgentSessionForkJobData, type AgentSandboxBashUploadJobData, type AgentRunCommandJobData, type AgentSandboxFsMutationJobData, type AgentSandboxFsInstallJobData } from "./queue.js";
+import { AGENT_SANDBOX_BASH_JOB_NAME, AGENT_SANDBOX_BASH_ATOMIC_JOB_NAME, AGENT_RUN_COMMAND_JOB_NAME, AGENT_SESSION_FORK_JOB_NAME, AGENT_TURN_JOB_NAME, AGENT_TURN_QUEUE_NAME, AGENT_SANDBOX_FS_MUTATION_JOB_NAME, AGENT_SANDBOX_FS_INSTALL_JOB_NAME, AGENT_PROMPT_HOOK_JOB_NAME, type AgentJobData, type AgentPromptHookJobData, type AgentTurnJobData, type AgentSessionForkJobData, type AgentSandboxBashUploadJobData, type AgentRunCommandJobData, type AgentSandboxFsMutationJobData, type AgentSandboxFsInstallJobData } from "./queue.js";
 import { processAgentTurnJob, disposeAllSessionHandles } from "./processor.js";
 import { AGENT_RUNTIME_RECOVERY_JOB_NAME, AGENT_SESSION_ARCHIVE_JOB_NAME, type AgentRuntimeRecoveryJobData, type AgentSessionArchiveJobData } from "@cohub/infra/agent-queue";
 import { recoverRuntime } from "./runtime/recovery.js";
@@ -18,6 +18,7 @@ import { evictArchivedSessionRuntime } from "./session-archive.js";
 import { processSandboxBashJob } from "./sandbox-bash.js";
 import { processSandboxFsInstallJob } from "./sandbox-fs-install.js";
 import { processSandboxFsMutationJob, redactSandboxFsMutationJobPayload } from "./sandbox-fs-mutation.js";
+import { processPromptHookJob } from "./prompt-hook.js";
 import { processRunCommandJob } from "./run-command.js";
 import { subscribeAbortEvents, closeAbortSubscriber } from "./abort.js";
 import { requestActiveTurnStop } from "./active-turns.js";
@@ -55,6 +56,9 @@ const processor: Processor<AgentJobData> = async (job) => {
   }
   if (job.name === AGENT_RUN_COMMAND_JOB_NAME) {
     return processRunCommandJob(job as Job<AgentRunCommandJobData>);
+  }
+  if (job.name === AGENT_PROMPT_HOOK_JOB_NAME) {
+    return processPromptHookJob(job as Job<AgentPromptHookJobData>);
   }
   throw new Error(`Unknown agent job: ${job.name}`);
 };

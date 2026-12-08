@@ -38,6 +38,7 @@ import {
 	readCohubPathFromDataTransfer,
 } from "#lib/drag/chat-draft-drop.ts";
 import { setSessionArchived } from "#lib/features/sessions/session-archive.ts";
+import { provideHookLogs } from "#lib/hook-logs.ts";
 import { takeHostShare } from "#lib/host-share.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { provideMarkdownWorkspaceAsset } from "#lib/markdown-asset-context.ts";
@@ -112,6 +113,7 @@ provideBackgroundCommands(
 );
 provideDisplayReplay(() => host.spaceId);
 provideTurnSpeech(() => host.spaceId);
+provideHookLogs(() => host.spaceId);
 
 const access = $derived(host.access);
 const activeSessionState = $derived(host.activeSessionState);
@@ -629,6 +631,7 @@ async function handleDraftDrop(event: DragEvent) {
 					aborting={host.aborting}
 					streamError={host.composerNotice}
 					showBillingAction={host.composerShowsBillingAction}
+					streamErrorHref={host.composerNoticeHref}
 					billingIntent={host.composerBillingIntent}
 					attachments={host.attachments}
 					mode={host.composerMode}

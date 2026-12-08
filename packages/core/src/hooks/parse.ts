@@ -1,5 +1,9 @@
 import { parse as parseYaml } from "yaml";
 import {
+  PLATFORM_HOOKS_DIR,
+  PROMPT_HOOK_DEFAULT_TIMEOUT_SECS,
+  PROMPT_HOOK_EVENT,
+  PROMPT_HOOK_MAX_TIMEOUT_SECS,
   SPACE_HOOK_SCHEMA,
   SPACE_HOOK_WEBHOOK_EVENT,
   SPACE_HOOKS_DIR,
@@ -51,10 +55,12 @@ function normalizeKinds(value: unknown): SpaceHookDefinition["kinds"] | undefine
   return kinds.length > 0 ? Array.from(new Set(kinds)) : undefined;
 }
 
-function normalizeTimeoutSecs(value: unknown): number | undefined {
+function normalizeTimeoutSecs(value: unknown, max = MAX_TIMEOUT_SECS): number | undefined {
   if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return undefined;
-  return Math.min(Math.floor(value), MAX_TIMEOUT_SECS);
+  return Math.min(Math.max(1, Math.floor(value)), max);
 }
+
+const ENV_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 function parseDocument(raw: string, path: string): unknown {
   const trimmed = raw.trim();
@@ -82,18 +88,27 @@ export function normalizeSpaceHookPath(path: string): string {
   return path.replace(/\\/g, "/").replace(/^\.\/+/, "").replace(/^\/+/, "");
 }
 
-export function isSpaceHookPath(path: string): boolean {
+export function isSpaceHookPath(path: string, dir = SPACE_HOOKS_DIR): boolean {
   const normalized = normalizeSpaceHookPath(path);
-  if (!normalized.startsWith(`${SPACE_HOOKS_DIR}/`)) return false;
-  const relative = normalized.slice(SPACE_HOOKS_DIR.length + 1);
+  if (!normalized.startsWith(`${dir}/`)) return false;
+  const relative = normalized.slice(dir.length + 1);
   if (!relative || relative.includes("/")) return false;
   return isSpaceHookFileName(relative);
 }
 
-export function parseSpaceHookDefinition(raw: string, path: string): SpaceHookDefinition {
+export function parsePlatformHookDefinition(raw: string, path: string): SpaceHookDefinition {
+  const definition = parseSpaceHookDefinition(raw, path, { dir: PLATFORM_HOOKS_DIR });
+  if (definition.event !== PROMPT_HOOK_EVENT) {
+    throw new Error(`platform hooks only support ${PROMPT_HOOK_EVENT} in ${definition.path}`);
+  }
+  return definition;
+}
+
+export function parseSpaceHookDefinition(raw: string, path: string, options: { dir?: string } = {}): SpaceHookDefinition {
+  const dir = options.dir ?? SPACE_HOOKS_DIR;
   const normalizedPath = normalizeSpaceHookPath(path);
-  if (!isSpaceHookPath(normalizedPath)) {
-    throw new Error(`hook path must be a top-level file under ${SPACE_HOOKS_DIR}: ${path}`);
+  if (!isSpaceHookPath(normalizedPath, dir)) {
+    throw new Error(`hook path must be a top-level file under ${dir}: ${path}`);
   }
 
   const document = parseDocument(raw, normalizedPath);
@@ -114,8 +129,10 @@ export function parseSpaceHookDefinition(raw: string, path: string): SpaceHookDe
     throw new Error(`exactly one of run, prompt or uses is required in ${normalizedPath}`);
   }
 
-  const timeoutSecs = normalizeTimeoutSecs(document.timeoutSecs ?? document.timeout)
-    ?? DEFAULT_TIMEOUT_SECS;
+  const promptHook = eventValue === PROMPT_HOOK_EVENT;
+  const timeoutSecs = promptHook
+    ? normalizeTimeoutSecs(document.timeoutSecs ?? document.timeout, PROMPT_HOOK_MAX_TIMEOUT_SECS) ?? PROMPT_HOOK_DEFAULT_TIMEOUT_SECS
+    : normalizeTimeoutSecs(document.timeoutSecs ?? document.timeout) ?? DEFAULT_TIMEOUT_SECS;
   const topLevelEnv = parseHookUserEnv(document.env, normalizedPath);
 
   const triggerFilters = {
@@ -137,6 +154,10 @@ export function parseSpaceHookDefinition(raw: string, path: string): SpaceHookDe
   if (triggerFilters.secret && eventValue !== SPACE_HOOK_WEBHOOK_EVENT) {
     throw new Error(`on.secret is only supported for webhook in ${normalizedPath}`);
   }
+  const promptOptions = parsePromptHookOptions(document, normalizedPath, { promptHook, platform: dir === PLATFORM_HOOKS_DIR });
+  if (promptHook && action !== "run") {
+    throw new Error(`${PROMPT_HOOK_EVENT} hooks support only run in ${normalizedPath}`);
+  }
 
   const base = {
     schema: SPACE_HOOK_SCHEMA,
@@ -144,6 +165,7 @@ export function parseSpaceHookDefinition(raw: string, path: string): SpaceHookDe
     event: eventValue as SpaceHookableEvent,
     ...triggerFilters,
     timeoutSecs,
+    ...promptOptions,
   } satisfies Partial<SpaceHookDefinition>;
 
   if (action === "run") {
@@ -172,6 +194,25 @@ export function parseSpaceHookDefinition(raw: string, path: string): SpaceHookDe
     normalizedPath,
   );
   return { ...base, action, prompt, ...(env ? { env } : {}) };
+}
+
+function parsePromptHookOptions(
+  document: Record<string, unknown>,
+  path: string,
+  scope: { promptHook: boolean; platform: boolean },
+): Pick<SpaceHookDefinition, "onError" | "passEnv"> {
+  const onError = document.onError;
+  if (onError !== undefined && !scope.promptHook) throw new Error(`onError is only supported for ${PROMPT_HOOK_EVENT} in ${path}`);
+  if (onError !== undefined && onError !== "continue" && onError !== "block") throw new Error(`onError must be continue or block in ${path}`);
+  const passEnv = document.passEnv;
+  if (passEnv !== undefined && !scope.platform) throw new Error(`passEnv is only supported for platform hooks in ${path}`);
+  if (passEnv !== undefined && (!Array.isArray(passEnv) || !passEnv.every((name) => typeof name === "string" && ENV_NAME_RE.test(name)))) {
+    throw new Error(`passEnv must be a list of environment variable names in ${path}`);
+  }
+  return {
+    ...(scope.promptHook ? { onError: onError === "block" ? "block" : "continue" } : {}),
+    ...(Array.isArray(passEnv) && passEnv.length ? { passEnv: passEnv as string[] } : {}),
+  };
 }
 
 function parseWebhookSecret(value: unknown, path: string): string | undefined {

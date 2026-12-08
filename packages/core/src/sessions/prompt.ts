@@ -4,12 +4,13 @@ import type { GenerationPolicy } from "@cohub/protocol/generation";
 import { normalizeSessionTurnOrigin, readTurnInitiator, type SessionTurnIntent, type SessionTurnOrigin, type SessionTurnOriginKind, type SessionTurnReply } from "@cohub/protocol/model";
 import { isRequestSourceClientId, normalizeRequestSource, type RequestSource } from "@cohub/protocol/provenance";
 import { harnessAccessError, harnessLabel, harnessSchema, isApprovalMode, isLocalHarness, runtimeServiceTierIdSchema, supportsApprovalMode, type ApprovalMode, type HarnessKind, type RuntimeRegistration, type UsageCredential } from "@cohub/protocol/runtime";
-import { findRuntimeModel, isModelThinkingLevel } from "@cohub/protocol";
+import { findRuntimeModel, isModelThinkingLevel, type PromptHookRequest, type TurnHooksMeta } from "@cohub/protocol";
 import { hookAttributionId, normalizeUsageAttribution, type UsageAttribution } from "@cohub/protocol/model-usage";
 import { normalizeContentBlocks } from "../content/normalize.js";
 import { promptAuthAppId } from "./prompt-auth.js";
 import type { TurnRequest } from "./continuation.js";
 import type { PromptEnv } from "./prompt-env.js";
+import type { PromptHooksOutcome, PromptHooksRunner } from "../hooks/prompt-service.js";
 
 export type PromptSource =
   | "web_app"
@@ -253,6 +254,7 @@ export type SessionPromptDependencies = {
   resolvePromptModelCredential?(input: { userId: string; provider: string; model: string }): Promise<UsageCredential | null>;
   readSessionContinuation?(sessionId: string, harness: HarnessKind | null): Promise<TurnRequest | null>;
   billingUsageGate?: BillingUsageGate;
+  promptHooks?: PromptHooksRunner;
 };
 
 export class SubmitSessionPromptError extends Error {
@@ -283,6 +285,18 @@ export class ModelUnavailableError extends Error {
 
 export class InvalidPromptError extends Error {
   override name = "InvalidPromptError";
+}
+
+export class PromptBlockedError extends Error {
+  override name = "PromptBlockedError";
+  readonly code = "prompt_blocked";
+  constructor(public readonly hookPath: string, public readonly reason: string, public readonly taskRunId: string | null) {
+    super(`Blocked by ${hookPath}: ${reason}`);
+  }
+
+  toJSON() {
+    return { code: this.code, message: this.message, hook: this.hookPath, reason: this.reason, taskRunId: this.taskRunId };
+  }
 }
 
 export const createLocalHarnessValidator = (readRegistration: (spaceId: string) => Promise<RuntimeRegistration | null>) =>
@@ -361,6 +375,22 @@ async function validateLocalPrompt(deps: SessionPromptDependencies, input: Submi
     await deps.validateLocalHarness(fallback);
     return fallback;
   }
+}
+
+function buildTurnHooksMeta(outcome: PromptHooksOutcome, requested: PromptHookRequest): TurnHooksMeta {
+  const changed = new Set(outcome.runs.flatMap((run) => run.changed ?? []));
+  const original = changed.has("content")
+    ? requested.content.filter((block) => block.type !== "image" || block.source.type === "url")
+    : null;
+  return {
+    runs: outcome.runs,
+    durationMs: outcome.durationMs,
+    taskRunId: outcome.taskRunId,
+    ...(original?.length ? { original } : {}),
+    ...(changed.has("model") || changed.has("thinkingLevel")
+      ? { requested: { model: requested.model, provider: requested.provider, thinkingLevel: requested.thinkingLevel } }
+      : {}),
+  };
 }
 
 function normalizePromptModelProvider(input: Pick<SubmitSessionPromptInput, "model" | "provider" | "harness">): {
@@ -516,7 +546,7 @@ export const submitSessionPrompt = async (
     // Harnesses keep their native shell and receive them verbatim.
     sandboxSemantics: !localHarness,
   });
-  const content = normalizeContentBlocks(expandedContent);
+  let content = normalizeContentBlocks(expandedContent);
   const accessMode = input.accessMode ?? "full_access";
   const sourceClientId = typeof input.sourceClientId === "string"
     && isRequestSourceClientId(input.sourceClientId.trim())
@@ -527,11 +557,6 @@ export const submitSessionPrompt = async (
   if (accessMode === "read_only" && isDirectShellCommand) {
     throw new InvalidPromptError("shell_command is not allowed in read_only accessMode");
   }
-  const inputIntent = isDirectShellCommand ? "shell_command" : "prompt";
-  const turnIntent: SessionTurnIntent = isDirectShellCommand ? "steer" : (input.intent ?? "followup");
-  const userMessageId = deps.randomUUID();
-  const requestedThinkingLevel = typeof input.thinkingLevel === "string" && isModelThinkingLevel(input.thinkingLevel.trim()) ? input.thinkingLevel.trim() : undefined;
-  const requestedContextWindow = typeof input.contextWindow === "number" && Number.isSafeInteger(input.contextWindow) && input.contextWindow > 0 ? input.contextWindow : undefined;
   if (modelContinued && !localHarness) {
     const { model, provider } = modelProvider;
     modelCredential = !isDirectShellCommand && model && provider
@@ -539,6 +564,55 @@ export const submitSessionPrompt = async (
       : null;
     if (!modelCredential) modelProvider = { model: null, provider: null };
   }
+
+  let hooksMeta: TurnHooksMeta | null = null;
+  const hookRequest: PromptHookRequest = {
+    content,
+    model: modelProvider.model,
+    provider: modelProvider.provider,
+    thinkingLevel: input.thinkingLevel?.trim() || null,
+  };
+  const hooked = isDirectShellCommand ? null : await deps.promptHooks?.run({
+    context: {
+      spaceId: input.spaceId,
+      sessionId: input.sessionId,
+      userId,
+      source: input.source,
+      harness: input.harness ?? "cohub",
+      credential: modelCredential,
+    },
+    request: hookRequest,
+  }) ?? null;
+  if (hooked) {
+    if (hooked.blocked) throw new PromptBlockedError(hooked.blocked.path, hooked.blocked.reason, hooked.taskRunId);
+    hooksMeta = buildTurnHooksMeta(hooked, hookRequest);
+    content = hooked.request.content;
+    input = { ...input, thinkingLevel: hooked.request.thinkingLevel };
+    if (hooksMeta.requested && (hooked.request.model !== hookRequest.model || hooked.request.provider !== hookRequest.provider)) {
+      const previousCredential = modelCredential;
+      input = { ...input, model: hooked.request.model, provider: hooked.request.provider };
+      if (localHarness) {
+        await deps.validateLocalHarness?.(input).catch((error: unknown) => {
+          throw new InvalidPromptError(`A prompt hook selected an unavailable model: ${error instanceof Error ? error.message : String(error)}`);
+        });
+      }
+      modelProvider = normalizePromptModelProvider(input);
+      const { model, provider } = modelProvider;
+      modelCredential = !localHarness && model && provider
+        ? await deps.resolvePromptModelCredential?.({ userId, provider, model }) ?? null
+        : null;
+      if (!localHarness && model && !modelCredential) throw new InvalidPromptError(`A prompt hook selected an unavailable model: ${provider}/${model}`);
+      if (previousCredential === "user" && modelCredential !== "user") {
+        throw new InvalidPromptError("A prompt hook cannot move a prompt from your own provider key to platform credits");
+      }
+    }
+  }
+
+  const inputIntent = isDirectShellCommand ? "shell_command" : "prompt";
+  const turnIntent: SessionTurnIntent = isDirectShellCommand ? "steer" : (input.intent ?? "followup");
+  const userMessageId = deps.randomUUID();
+  const requestedThinkingLevel = typeof input.thinkingLevel === "string" && isModelThinkingLevel(input.thinkingLevel.trim()) ? input.thinkingLevel.trim() : undefined;
+  const requestedContextWindow = typeof input.contextWindow === "number" && Number.isSafeInteger(input.contextWindow) && input.contextWindow > 0 ? input.contextWindow : undefined;
   const billingDecision: BillingAccessDecision | null = isDirectShellCommand || localHarness || modelCredential === "user"
     ? null
     : (await deps.billingUsageGate?.evaluate({
@@ -595,6 +669,7 @@ export const submitSessionPrompt = async (
     billing: billingDecision?.status === "allowed_with_debt" ? billingDecision : null,
     context: input.context ?? null,
     ...(attribution ? { attribution } : {}),
+    ...(hooksMeta ? { hooks: hooksMeta } : {}),
   };
 
   const turn = await deps.createSessionTurn({

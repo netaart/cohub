@@ -4,7 +4,7 @@ import { releaseCancelledGeneration } from "../../generation-billing.js";
 import { getCurrentRequestId } from "@cohub/infra/tracing";
 import { Hono, type Context } from "hono";
 import type { ContentBlock } from "@cohub/protocol/core";
-import { isModelThinkingLevel, MODEL_THINKING_LEVELS, harnessSchema, isLocalHarness, isSessionTurnReplyMode, type ApprovalMode, type HarnessKind } from "@cohub/protocol";
+import { isModelThinkingLevel, MODEL_THINKING_LEVELS, PROMPT_HOOK_EXECUTION_SOURCE, harnessSchema, isLocalHarness, isSessionTurnReplyMode, type ApprovalMode, type HarnessKind } from "@cohub/protocol";
 import { normalizeGenerationPolicy, type GenerationContentBlock } from "@cohub/protocol/generation";
 import * as cronParser from "cron-parser";
 import { rotateQueuedTurnSequences } from "../../queued-steer.js";
@@ -12,7 +12,7 @@ import { db } from "../../db/index.js";
 import { spaceSessions, sessionTurns } from "@cohub/db";
 import { eq, and, inArray, desc, sql } from "drizzle-orm";
 import { hostPromptImages } from "../../session-images.js";
-import { useAuth, getAppSessionAppId, getAppSessionPrincipal, requireValidId, authzDenied } from "../../lib/middleware.js";
+import { useAuth, getAppSessionAppId, getAppSessionPrincipal, getExecutionPrincipal, requireValidId, authzDenied } from "../../lib/middleware.js";
 import { createGenerationSessionExecution, GenerationSessionExecutionError } from "../../generation-session-execution.js";
 import {
   createInitialSpaceSession,
@@ -29,7 +29,7 @@ import type { AuthUser } from "../../lib/middleware.js";
 import { submitSessionPrompt } from "../../session-prompts.js";
 import { recordSessionNote } from "../../session-notes.js";
 import { onTurnSettled } from "../../turn-settled.js";
-import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, parsePromptEnv, PromptEnvValidationError, resolveSessionTurnOrigin, steerStopsTurnAtOnce } from "@cohub/core/sessions";
+import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, parsePromptEnv, PromptBlockedError, PromptEnvValidationError, resolveSessionTurnOrigin, steerStopsTurnAtOnce } from "@cohub/core/sessions";
 import { delegatedPromptAuthFromAppSession, promptAuthContextFromAppSession } from "../../prompt-auth-context.js";
 import { buildSessionTurnResponse } from "../../session-turn-response.js";
 import { getSessionTurnById, hydrateTurnAuthorProfiles } from "../../session-turns.js";
@@ -416,6 +416,9 @@ const validateRepeatSchedule = (input: { cronExpression: string; timezone: strin
 router.post("/:id/prompt", async (c) => {
   const user = useAuth(c);
   if (user instanceof Response) return user;
+  if (getExecutionPrincipal(c)?.source === PROMPT_HOOK_EXECUTION_SOURCE) {
+    return c.json({ code: "prompt_hook_loop", message: "Prompt hooks cannot send prompts" }, 403);
+  }
   const spaceId = c.req.param("id");
   if (!requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
 
@@ -648,6 +651,7 @@ router.post("/:id/prompt", async (c) => {
         return res;
       }
       if (error instanceof HarnessUnavailableError) return c.json({ code: error.code, message: error.message, ...(createdSessionId ? { sessionId: createdSessionId } : {}) }, 503);
+      if (error instanceof PromptBlockedError) return c.json({ ...error.toJSON(), ...(createdSessionId ? { sessionId: createdSessionId } : {}) }, 422);
       if (error instanceof ModelUnavailableError) {
         return c.json(
           { code: error.code, message: error.message, ...(createdSessionId ? { sessionId: createdSessionId } : {}) },

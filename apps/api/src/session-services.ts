@@ -19,6 +19,7 @@ import { createLogger } from "@cohub/infra/logging";
 import { resolvePromptModelCredential } from "./llm/models.js";
 import { enqueueReferences } from "./reference-index-queue.js";
 import { getRuntimeRegistration } from "./runtime.js";
+import { promptHooks } from "./prompt-hooks.js";
 import { spaceWalletBilling } from "./space-wallet-billing.js";
 import { onTurnSettled, onTurnWritten } from "./turn-settled.js";
 
@@ -73,6 +74,7 @@ export function getSessionDomainServices(input?: {
     promptTemplateService: input?.promptTemplateService ?? defaultPromptTemplateService,
     skillService: input?.skillService ?? defaultSkillService,
     billingUsageGate,
+    promptHooks,
     validateLocalHarness: createLocalHarnessValidator(getRuntimeRegistration),
     resolvePromptModelCredential,
     sandboxRecovery: {

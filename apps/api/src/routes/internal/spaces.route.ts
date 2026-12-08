@@ -23,7 +23,7 @@ import { dispatchTurnFinalized, dispatchTurnUpdated } from "../../session-output
 import { submitSessionPrompt, type PromptAccessMode, type SubmitSessionPromptContext } from "../../session-prompts.js";
 import { hostPromptImages } from "../../session-images.js";
 import { normalizeContentBlocks } from "@cohub/core/content/normalize";
-import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, parsePromptEnv, PromptEnvValidationError } from "@cohub/core/sessions";
+import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, parsePromptEnv, PromptBlockedError, PromptEnvValidationError } from "@cohub/core/sessions";
 import { isSignedAppSessionToken, verifyAppSessionToken } from "../../app-sessions.js";
 import { isAppBrowserTokenLive } from "../../lib/app-browser-epoch.js";
 import { mergePromptContextAuth, promptAuthContextFromAppSession } from "../../prompt-auth-context.js";
@@ -513,6 +513,7 @@ router.post("/:spaceId/sessions/:sessionId/prompt", async (c) => {
     if (error instanceof SandboxNotReadyError) return c.json({ message: "sandbox is not ready" }, 503);
     if (error instanceof BillingAccessBlockedError) return c.json(serializeBillingBlocked(error), 402);
     if (error instanceof InvalidPromptError) return c.json({ message: error.message }, 400);
+    if (error instanceof PromptBlockedError) return c.json(error.toJSON(), 422);
     throw error as Error;
   }
 });

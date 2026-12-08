@@ -21,6 +21,7 @@ export const SPACE_HOOKABLE_EVENTS = [
   "app.version.published",
   "task.updated",
   "webhook",
+  "session.prompt.submit",
 ] as const;
 
 export type SpaceHookableEvent = (typeof SPACE_HOOKABLE_EVENTS)[number];

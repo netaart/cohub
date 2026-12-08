@@ -32,6 +32,7 @@ Each hook is a top-level `.yml`, `.yaml`, or `.json` file directly inside `.cohu
 | `app.version.published` | A Space App version is published | None |
 | `task.updated` | A Task run changes state (excluding hook-generated child tasks) | None |
 | `webhook` | External or CLI `POST` to `/api/spaces/:id/webhooks/<name>` (never triggered by broadcast events) | `secret` (optional shared secret, max 256 characters) |
+| `session.prompt.submit` | Before a prompt becomes a Turn; the hook can change or block it (see below) | `sessionIds`, `ignoreSessionIds`, `sources` |
 
 `on.labels` is valid only for `session.turn.finalized`, and `on.secret` is valid only for `webhook`.
 
@@ -110,6 +111,27 @@ Cohub exports system `COHUB_HOOK_*` variables into every `run` and `uses` execut
 - **Webhooks (`webhook`):** `COHUB_HOOK_WEBHOOK_NAME`, `COHUB_HOOK_WEBHOOK_BODY` (raw JSON string, or `null` when empty).
 
 The complete event payload is also saved on the `space_hook` Task run (`payload.data.event`) and can be fetched with `cohub tasks get <taskRunId> --json` or `GET /api/tasks/:id`.
+
+## Prompt hooks: check and change a prompt before it is sent
+
+A `session.prompt.submit` hook runs while a prompt is being sent and waits for the result. Only `run` is supported; `timeoutSecs` defaults to 10 (max 60).
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: session.prompt.submit
+run: node .cohub/hooks/rewrite.mjs
+onError: continue   # or block
+```
+
+The script reads `{ event, context, request }` as JSON on stdin, where `request` holds `content`, `model`, `provider` and `thinkingLevel`.
+
+- Print nothing and exit 0 to send the prompt unchanged.
+- Print `{ "request": { … } }` to replace those fields; the next hook sees the result.
+- Exit 2 to block the prompt; stderr is the reason the sender sees, and no Turn is created.
+- A failure or timeout follows `onError`: `continue` ignores the hook, `block` blocks the prompt.
+
+The hook runs in the Space sandbox as the Space owner, so prompts from collaborators pass through it too. Cohub still checks the final model and billing as if the sender had chosen them. In a Chat the sender sees what they wrote, with a button to show what was sent; the Turn's statistics list each hook with its result and time and link to its logs.
 
 ## Inbound webhooks
 

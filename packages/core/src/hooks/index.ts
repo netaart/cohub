@@ -5,3 +5,7 @@ export * from "./match.js";
 export * from "./cache.js";
 export * from "./context.js";
 export * from "./webhook.js";
+export * from "./prompt.js";
+export * from "./prompt-service.js";
+export * from "./platform.js";
+export * from "./prompt-runtime.js";
