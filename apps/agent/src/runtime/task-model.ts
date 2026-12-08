@@ -2,7 +2,7 @@ import type { ModelTaskConfig } from "@cohub/infra/config-runtime/model-tasks";
 import type { Api, Model, Models } from "@earendil-works/pi-ai";
 import { createModelsFromRegistry } from "./pi-models-adapter.js";
 
-export type TaskRuntimeModel = Model<Api> & Pick<ModelTaskConfig["model"], "requestProfile" | "imageUrlInput" | "credential">;
+export type TaskRuntimeModel = Model<Api> & Pick<ModelTaskConfig["model"], "requestProfile" | "imageUrlInput" | "credential" | "cacheRetention">;
 
 function finiteOrZero(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
@@ -31,6 +31,7 @@ export function toTaskRuntimeModel(
     maxTokens: model.maxTokens ?? defaults.maxTokens,
     headers: model.headers,
     compat: model.compat as Model<Api>["compat"],
+    cacheRetention: model.cacheRetention,
     requestProfile: model.requestProfile,
     imageUrlInput: model.imageUrlInput,
     credential: model.credential,

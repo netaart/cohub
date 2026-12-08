@@ -11,6 +11,7 @@ import { createByokAuthSource, type ByokVault } from "@cohub/model-runtime/byok"
 import type { ByokAuthSource } from "@cohub/model-runtime/pi-models-adapter";
 
 export type RuntimeLlmModel = Model<Api> & {
+  cacheRetention?: ModelDef["cacheRetention"];
   defaultThinkingLevel?: ModelDef["defaultThinkingLevel"];
   requestProfile?: ModelDef["requestProfile"];
   imageUrlInput?: boolean;
@@ -60,6 +61,7 @@ export class CompletionModelRegistry {
           defaultThinkingLevel: modelDef.defaultThinkingLevel,
           thinkingLevelMap: modelDef.thinkingLevelMap,
           input: modelDef.input ?? ["text"],
+          cacheRetention: modelDef.cacheRetention,
           cost: normalizeModelCost(modelDef.cost),
           contextWindow: modelDef.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
           maxTokens: modelDef.maxTokens ?? 16384,

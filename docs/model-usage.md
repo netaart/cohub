@@ -25,6 +25,16 @@ counts, token counts, `media_count`, official cost (`cost_*_usd`), and what was 
 tracking, so sums report whether they are complete. Billing `usage_type` is not stored: it
 follows from the category and operation and keeps its existing values, which pricing rules match.
 
+## Anthropic prompt caching
+
+In a `models.json` model entry with `api: "anthropic-messages"`, `cacheRetention` accepts `"none"`, `"short"` (5 minutes), `"long"` (1 hour), or `{ "longFromTokens": 100000 }`. Use `200000` for a 200k threshold. Omit the field to keep Pi's default (`PI_CACHE_RETENTION=long` selects long; otherwise short). An explicit request option, including `none` during compaction, takes precedence. Platform model policies belong to the platform catalog.
+
+The threshold is inclusive and applies only to requests with a session ID. Pi estimates the normalized request (including prompt and tools), using applicable historical usage plus new messages when available. A one-off completion stays short under a threshold policy. Configure `compat.supportsLongCacheRetention: false` for providers without 1h support. No additional token-count API request is made.
+
+Pi places the breakpoints on the system prompt, the last eligible tool, and the end of the eligible conversation. Text-only user messages keep their block representation when the conversation advances. A changed tool list, system text (including a new calendar date), compacted history or removed historical image can invalidate the following prefix. Changing TTL also changes the cache parameters; the transition can require a new write. A stable request cannot guarantee that a proxy selects the same upstream account.
+
+Official cost uses the upstream token split. For `W` total written tokens, `L` reported `cache_creation.ephemeral_1h_input_tokens`, input price `I` and configured short-write price `S` (USD per million), write cost is `((W - L) × S + L × 2 × I) / 1,000,000`. Cache reads are priced separately. Pi treats an absent 1h count as zero: a proxy must forward the TTL split for the estimate to match its bill. Apply the formula per model and effective tariff, then sum. Under standard Anthropic pricing the premium on **remaining** writes is 60% of their 5m cost; net savings are avoided rewrites minus that premium and any transition cost.
+
 ## Attribution
 
 | Kind | Id | Set by |
