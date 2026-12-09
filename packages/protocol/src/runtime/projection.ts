@@ -1,5 +1,6 @@
 import type { ContentBlock } from "../core/content.js";
 import type { Usage } from "../core/usage.js";
+import { isSystemPromptMessage, readSystemPrompt, systemPromptContextText } from "../model/chat.js";
 import { compactionRetainedAnchor, piThinkingBlock } from "./context.js";
 import type { LocalHarness } from "./harnesses.js";
 
@@ -123,6 +124,12 @@ export function projectNativeMessageMeta(message: CanonicalProjectionMessage) {
   return { ...safe, messageId: message.id, turnId: message.turnId };
 }
 
+export function projectionContextMessage(message: CanonicalProjectionMessage): CanonicalProjectionMessage {
+  if (!isSystemPromptMessage(message)) return message;
+  const prompt = readSystemPrompt(message.content, message.meta);
+  return { ...message, role: "user", content: prompt ? [{ type: "text", text: systemPromptContextText(prompt) }] : [] };
+}
+
 function projectPiBlock(block: ContentBlock): Record<string, unknown> | null {
   if (block.type === "text") return { type: "text", text: block.text };
   if (block.type === "thinking") return piThinkingBlock(block);
@@ -224,7 +231,7 @@ function piProjection(input: ProjectionInput): NativeProjection {
         parentId = id;
         continue;
       }
-      const projected = projectPiMessage(message, warnings, toolNames);
+      const projected = projectPiMessage(projectionContextMessage(message), warnings, toolNames);
       projected.forEach((nativeMessage, ordinal) => {
         const id = entryId(message.id, ordinal);
         const record = { type: "message", id, parentId, timestamp: timestampOf(message, fallbackTimestamp), message: nativeMessage };
@@ -294,7 +301,7 @@ function codexProjection(input: ProjectionInput): NativeProjection {
   for (const turn of sourceTurns) {
     const start = turn.startedAt ?? turn.createdAt;
     records.push({ key: `turn:${turn.id}:started`, sourceTurnId: turn.sourceTurnId, sourceMessageId: null, record: { timestamp: start, type: "event_msg", payload: { type: "turn_started", turn_id: turn.id, started_at: Math.floor(Date.parse(start) / 1000), model_context_window: null, collaboration_mode_kind: "default" } } });
-    for (const message of turn.messages) if (!isProjectionPendingGeneration(message)) records.push(...codexMessageRecords(input, message, warnings));
+    for (const message of turn.messages) if (!isProjectionPendingGeneration(message)) records.push(...codexMessageRecords(input, projectionContextMessage(message), warnings));
     records.push({ key: `turn:${turn.id}:terminal`, sourceTurnId: turn.sourceTurnId, sourceMessageId: null, record: { timestamp: turn.completedAt ?? turn.createdAt, type: "event_msg", payload: codexTerminalPayload(turn) } });
   }
   return { target: "codex", records, cursor: { sourceSequence: input.turns.at(-1)?.sequence ?? null, sourceTurnId: input.turns.at(-1)?.sourceTurnId ?? null, sourceFingerprint: sourceFingerprint(input.turns) }, warnings };

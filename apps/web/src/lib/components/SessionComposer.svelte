@@ -15,6 +15,7 @@ import {
 	Mic,
 	Minimize2,
 	Plus,
+	ScrollText,
 	X,
 } from "lucide-svelte";
 import { flushSync, onMount } from "svelte";
@@ -60,6 +61,11 @@ import {
 	type ComposerMode,
 	parseComposerModeCommand,
 } from "#lib/composer-mode.ts";
+import {
+	type ComposerSystemPromptView,
+	isSystemPromptFileName,
+	SYSTEM_PROMPT_ACCEPT,
+} from "#lib/composer-system-prompt.ts";
 import type { PromptQuickAction } from "#lib/features/space/modules/prompt-template-controller.svelte.ts";
 import {
 	canOpenHostPermissionSettings,
@@ -179,6 +185,10 @@ type Props = {
 	onremoveattachment?: (id: string) => void;
 	onremoveviewport?: (id: string) => void;
 	onModelSelect?: () => void;
+	systemPrompt?: ComposerSystemPromptView | null;
+	onpicksystemprompt?: (file: File) => void;
+	ondiscardsystemprompt?: () => void;
+	onuseassystemprompt?: (attachmentId: string) => void;
 };
 
 let {
@@ -217,6 +227,10 @@ let {
 	onremoveattachment,
 	onremoveviewport,
 	onModelSelect,
+	systemPrompt = null,
+	onpicksystemprompt,
+	ondiscardsystemprompt,
+	onuseassystemprompt,
 }: Props = $props();
 
 const locale = $derived(getLocale());
@@ -226,15 +240,18 @@ const composerPlaceholder = $derived(
 const modeLabel = (item: ComposerMode) =>
 	item === "agent"
 		? m.composer_agent({}, { locale })
-		: item === "create"
-			? m.composer_create({}, { locale })
-			: m.composer_note({}, { locale });
+		: item === "chat"
+			? m.composer_chat({}, { locale })
+			: item === "create"
+				? m.composer_create({}, { locale })
+				: m.composer_note({}, { locale });
 
 let rootEl = $state<HTMLDivElement | null>(null);
 let surfaceEl = $state<HTMLElement | null>(null);
 let textareaEl = $state<HTMLTextAreaElement | null>(null);
 let mentionMirrorEl = $state<HTMLDivElement | null>(null);
 let fileInputEl = $state<HTMLInputElement | null>(null);
+let systemPromptInputEl = $state<HTMLInputElement | null>(null);
 let showPromptSuggestions = $state(false);
 let selectedPromptIndex = $state(0);
 let showSpaceMentions = $state(false);
@@ -1394,6 +1411,64 @@ $effect(() => {
 				</div>
 			{/if}
 
+			{#if mode === "chat" && onpicksystemprompt}
+				<div class="mb-1.5 flex min-w-0 px-3">
+					<input
+						bind:this={systemPromptInputEl}
+						type="file"
+						accept={SYSTEM_PROMPT_ACCEPT}
+						class="hidden"
+						onchange={(event) => {
+							const input = event.currentTarget as HTMLInputElement;
+							const file = input.files?.[0];
+							if (file) onpicksystemprompt?.(file);
+							input.value = "";
+						}}
+					/>
+					{#if systemPrompt}
+						<div class={`flex h-7 min-w-0 max-w-full items-center rounded-full border pr-0.5 text-[11px] leading-none text-text-tertiary ${systemPrompt.draft ? 'border-brand/35' : 'border-border-subtle'}`}>
+							<button
+								type="button"
+								class="flex h-full min-w-0 items-center gap-1.5 rounded-full pl-2.5 pr-1 transition-colors hover:text-text-secondary"
+								disabled={disabled || sending}
+								title={systemPrompt.name ?? m.system_prompt({}, { locale })}
+								onclick={() => systemPromptInputEl?.click()}
+							>
+								<ScrollText class="h-3.5 w-3.5 shrink-0" />
+								<span class="shrink-0 text-text-secondary">{m.system_prompt({}, { locale })}</span>
+								{#if systemPrompt.name}
+									<span class="shrink-0" aria-hidden="true">·</span>
+									<span class="min-w-0 truncate">{systemPrompt.name}</span>
+								{/if}
+							</button>
+{#if systemPrompt.draft}
+							<button
+								type="button"
+								class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-bg-hover hover:text-text-primary"
+								disabled={disabled || sending}
+								title={m.system_prompt_discard({}, { locale })}
+								aria-label={m.system_prompt_discard({}, { locale })}
+								onclick={() => ondiscardsystemprompt?.()}
+							>
+								<X class="h-3 w-3" />
+							</button>
+							{/if}
+						</div>
+					{:else}
+						<button
+							type="button"
+							class="flex h-7 items-center gap-1.5 rounded-full px-2 text-[11px] leading-none text-text-placeholder transition-colors hover:bg-bg-hover hover:text-text-secondary"
+							disabled={disabled || sending}
+							aria-label={m.system_prompt_add({}, { locale })}
+							onclick={() => systemPromptInputEl?.click()}
+						>
+							<Plus class="h-3.5 w-3.5" />
+							<span>{m.system_prompt({}, { locale })}</span>
+						</button>
+					{/if}
+				</div>
+			{/if}
+
 			{#if attachments.length > 0}
 				<div
 					class={`mb-2 flex flex-wrap gap-2 overflow-y-auto px-3 pb-1 ${isComposerExpanded ? 'max-h-36' : 'max-h-24'}`}
@@ -1427,6 +1502,17 @@ $effect(() => {
 							{/if}
 							{#if (attachment.kind === 'file' || attachment.kind === 'image') && (attachment.status === 'uploading' || attachment.status === 'finalizing')}
 								<UploadProgress class="absolute inset-x-0 bottom-0 z-10" value={attachment.status === 'uploading' ? attachment.progress ?? 0 : null} label={m.attach_upload_named({ name: attachment.name }, { locale })} />
+							{/if}
+							{#if mode === "chat" && onuseassystemprompt && (attachment.kind === 'text' || (attachment.kind === 'file' && isSystemPromptFileName(attachment.name)))}
+								<button
+									type="button"
+									class="absolute right-8.5 top-1.5 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-bg-elevated/90 text-text-tertiary opacity-0 shadow-sm ring-1 ring-border-subtle transition-[color,opacity] hover:text-text-primary group-hover:opacity-100 touch:opacity-100"
+									onclick={() => onuseassystemprompt?.(attachment.id)}
+									title={m.system_prompt_use({}, { locale })}
+									aria-label={m.system_prompt_use({}, { locale })}
+								>
+									<ScrollText class="h-3.5 w-3.5" />
+								</button>
 							{/if}
 							<button
 								type="button"
@@ -1699,7 +1785,7 @@ $effect(() => {
 								</div>
 							{/if}
 
-							{#if runtime && cloud && mode === "agent"}
+							{#if runtime && cloud && (mode === "agent" || mode === "chat")}
 								<ComposerRuntimePicker
 									bind:open={modelOpen}
 									{runtime}

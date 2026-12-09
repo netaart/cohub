@@ -4,7 +4,7 @@ import { releaseCancelledGeneration } from "../../generation-billing.js";
 import { getCurrentRequestId } from "@cohub/infra/tracing";
 import { Hono, type Context } from "hono";
 import type { ContentBlock } from "@cohub/protocol/core";
-import { isModelThinkingLevel, MODEL_THINKING_LEVELS, PROMPT_HOOK_EXECUTION_SOURCE, harnessSchema, isLocalHarness, isSessionTurnReplyMode, type ApprovalMode, type HarnessKind } from "@cohub/protocol";
+import { isModelThinkingLevel, MODEL_THINKING_LEVELS, PROMPT_HOOK_EXECUTION_SOURCE, harnessSchema, isLocalHarness, isSessionTurnReplyMode, type ApprovalMode, type HarnessKind, type SystemPrompt } from "@cohub/protocol";
 import { normalizeGenerationPolicy, type GenerationContentBlock } from "@cohub/protocol/generation";
 import * as cronParser from "cron-parser";
 import { rotateQueuedTurnSequences } from "../../queued-steer.js";
@@ -24,7 +24,7 @@ import { createCronJob, enqueueTask } from "../../tasks.js";
 import { notifyCronJobListChanged } from "../../user-lists.js";
 import { normalizeContentBlocks } from "@cohub/core/content/normalize";
 import { sanitizePostgresJsonValue } from "@cohub/core/content/sanitize";
-import { hasPermission } from "../../permissions.js";
+import { hasPermission, resolveFileViewVisibility } from "../../permissions.js";
 import type { AuthUser } from "../../lib/middleware.js";
 import { submitSessionPrompt } from "../../session-prompts.js";
 import { recordSessionNote } from "../../session-notes.js";
@@ -41,6 +41,8 @@ import { getRequestSource, resolveSessionSourceFromRequest } from "../../lib/req
 import { resolvePromptModelCredential } from "../../llm/models.js";
 import { applySessionLabels, resolveLabelRefIds } from "./session-labels.js";
 import { getRequestAttribution } from "../../lib/request-attribution.js";
+import { RequestError, requestErrorFrom } from "../../lib/request-error.js";
+import { loadSpaceSystemPrompt } from "../../llm/system-prompt.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 const router = new Hono();
@@ -319,7 +321,10 @@ async function cancelQueuedTurn(input: {
 }
 
 type SpacePromptInput = {
-  mode?: "agent" | "create" | "note";
+  mode?: "agent" | "create" | "note" | "chat";
+  systemPrompt?: unknown;
+  temperature?: number | null;
+  maxTokens?: number | null;
   reply?: unknown;
   generation?: {
     model?: string | null;
@@ -349,6 +354,23 @@ type SpacePromptInput = {
   labelRefs?: unknown;
   env?: unknown;
 };
+async function resolveSystemPromptInput(user: AuthUser, spaceId: string, value: unknown): Promise<SystemPrompt | undefined> {
+  if (value === undefined) return undefined;
+  const input = value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  let prompt: SystemPrompt | null = null;
+  if (typeof input.path === "string" && input.path.trim()) {
+    const visibility = await resolveFileViewVisibility(user, spaceId);
+    if (!visibility) throw new RequestError(403, "system_prompt_forbidden", "You cannot read files in this Space; pass the System prompt as text instead.");
+    const { path, text } = await loadSpaceSystemPrompt(spaceId, input.path, visibility);
+    prompt = { text, filename: path };
+  } else if (typeof input.text === "string") {
+    prompt = { text: input.text, filename: typeof input.filename === "string" ? input.filename.trim() || null : null };
+  }
+  if (!prompt) throw new RequestError(400, "system_prompt_invalid", "systemPrompt must be { path } or { text, filename? }");
+  if (!prompt.text.trim()) throw new RequestError(400, "system_prompt_empty", "The System prompt is empty");
+  return prompt;
+}
+
 const hasExplicitTimezone = (value: string) => /(?:Z|[+-]\d{2}:\d{2})$/i.test(value.trim());
 
 function validatePromptContentBlocks(content: unknown): content is ContentBlock[] {
@@ -427,7 +449,7 @@ router.post("/:id/prompt", async (c) => {
   if (body?.compactFirst != null && typeof body.compactFirst !== "boolean") return c.json({ message: "compactFirst must be a boolean" }, 400);
   const compactFirst = body?.compactFirst === true;
   if (compactFirst && (
-    (body.mode && body.mode !== "agent")
+    (body.mode && body.mode !== "agent" && body.mode !== "chat")
     || isLocalHarness(body.harness)
     || (body.schedule?.mode ?? "immediate") !== "immediate"
     || !body.sessionId
@@ -480,7 +502,14 @@ router.post("/:id/prompt", async (c) => {
   if (body.mode === "note") return recordNotePrompt(c, user, spaceId, { ...body, content: body.content });
   if (body.reply != null && !isSessionTurnReplyMode(body.reply)) return c.json({ message: "reply must be one of: note, prompt" }, 400);
   const reply = body.reply == null ? null : { mode: body.reply };
-  const accessMode = normalizePromptAccessMode(body.accessMode);
+  const chat = body.mode === "chat";
+  if (!chat && (body.systemPrompt !== undefined || body.temperature != null || body.maxTokens != null)) {
+    return c.json({ message: "systemPrompt, temperature and maxTokens require mode chat" }, 400);
+  }
+  if (chat && body.harness != null && body.harness !== "cohub") return c.json({ message: "chat mode runs on the cohub harness" }, 400);
+  if (body.temperature != null && !Number.isFinite(body.temperature)) return c.json({ message: "temperature must be a finite number" }, 400);
+  if (body.maxTokens != null && !(Number.isSafeInteger(body.maxTokens) && body.maxTokens > 0)) return c.json({ message: "maxTokens must be a positive integer" }, 400);
+  const accessMode = chat ? "read_only" : normalizePromptAccessMode(body.accessMode);
   if (!accessMode) return c.json({ message: "accessMode must be one of: read_only, full_access" }, 400);
   const promptIntent = normalizeSpacePromptIntent(body.intent);
   if (!promptIntent) return c.json({ message: "intent must be one of: followup, steer" }, 400);
@@ -530,7 +559,7 @@ router.post("/:id/prompt", async (c) => {
     return c.json({ message: "generationPolicy is invalid" }, 400);
   }
 
-  const harness = body.harness ?? (sessionId ? null : "cohub");
+  const harness = chat ? "cohub" : body.harness ?? (sessionId ? null : "cohub");
   const requestedModel = body.model?.trim() || null;
   const cloudModel = harness === "cohub" ? requestedModel : null;
   const requestedProvider = body.provider?.trim() || (cloudModel ? "cohub" : null);
@@ -552,6 +581,20 @@ router.post("/:id/prompt", async (c) => {
     throw error;
   }
 
+  let systemPrompt: SystemPrompt | undefined;
+  try {
+    systemPrompt = chat ? await resolveSystemPromptInput(user, spaceId, body.systemPrompt) : undefined;
+  } catch (error) {
+    if (error instanceof RequestError) return requestErrorFrom(c, error);
+    throw error;
+  }
+  const chatInput = chat ? {
+    mode: "chat" as const,
+    ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+    ...(body.temperature != null ? { temperature: body.temperature } : {}),
+    ...(body.maxTokens != null ? { maxTokens: body.maxTokens } : {}),
+  } : {};
+
   let content: ContentBlock[];
   try {
     content = await hostPromptImages(normalizeContentBlocks(body.content), { userUuid: user.uuid, spaceId, sessionId });
@@ -571,7 +614,8 @@ router.post("/:id/prompt", async (c) => {
     ...provenance,
     content,
     clientMessageId,
-    ...(generationPolicy ? { generationPolicy } : {}),
+    ...(generationPolicy && !chat ? { generationPolicy } : {}),
+    ...chatInput,
     ...(promptIntent !== "followup" ? { intent: promptIntent } : {}),
     ...(accessMode !== "full_access" ? { accessMode } : {}),
     ...(promptEnv ? { env: promptEnv } : {}),
@@ -606,7 +650,7 @@ router.post("/:id/prompt", async (c) => {
 
     try {
       await applySessionLabels({ spaceId, sessionId, labelIds: promptLabelIds, userId: user.uuid });
-      const { turnId } = await submitSessionPrompt({
+      const { turnId, systemPromptTurnId } = await submitSessionPrompt({
         spaceId,
         sessionId,
         userId: user.uuid,
@@ -625,7 +669,8 @@ router.post("/:id/prompt", async (c) => {
         compactFirst,
         approvalMode: body.approvalMode ?? null,
         serviceTier: body.serviceTier ?? null,
-        generationPolicy,
+        generationPolicy: chat ? null : generationPolicy,
+        ...chatInput,
         intent: promptIntent,
         accessMode,
         env: promptEnv,
@@ -636,7 +681,7 @@ router.post("/:id/prompt", async (c) => {
         : {});
       const response = await buildSpacePromptTurnResponse(await getSpaceSessionById(sessionId), turnId);
       if (!response) return c.json({ message: "turn not found" }, 500);
-      return c.json(response);
+      return c.json(chat ? { ...response, systemPromptTurnId: systemPromptTurnId ?? null } : response);
     } catch (error) {
       // If we created the session for this request, surface its id so clients can retry
       // without spawning another empty session.

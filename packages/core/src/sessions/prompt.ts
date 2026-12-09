@@ -4,7 +4,7 @@ import type { GenerationPolicy } from "@cohub/protocol/generation";
 import { normalizeSessionTurnOrigin, readTurnInitiator, type SessionTurnIntent, type SessionTurnOrigin, type SessionTurnOriginKind, type SessionTurnReply } from "@cohub/protocol/model";
 import { isRequestSourceClientId, normalizeRequestSource, type RequestSource } from "@cohub/protocol/provenance";
 import { harnessAccessError, harnessLabel, harnessSchema, isApprovalMode, isLocalHarness, runtimeServiceTierIdSchema, supportsApprovalMode, type ApprovalMode, type HarnessKind, type RuntimeRegistration, type UsageCredential } from "@cohub/protocol/runtime";
-import { findRuntimeModel, isModelThinkingLevel, type PromptHookRequest, type TurnHooksMeta } from "@cohub/protocol";
+import { findRuntimeModel, isModelThinkingLevel, MAX_SYSTEM_PROMPT_CHARS, type PromptHookRequest, type PromptMode, type SystemPrompt, type TurnHooksMeta } from "@cohub/protocol";
 import { hookAttributionId, normalizeUsageAttribution, type UsageAttribution } from "@cohub/protocol/model-usage";
 import { normalizeContentBlocks } from "../content/normalize.js";
 import { promptAuthAppId } from "./prompt-auth.js";
@@ -165,6 +165,10 @@ export type SubmitSessionPromptInput = {
   serviceTier?: string | null;
   generationPolicy?: GenerationPolicy | null;
   accessMode?: PromptAccessMode | null;
+  mode?: PromptMode | null;
+  systemPrompt?: SystemPrompt;
+  temperature?: number | null;
+  maxTokens?: number | null;
   env?: PromptEnv | null;
   intent?: SessionTurnIntent | null;
   context?: SubmitSessionPromptContext | null;
@@ -174,6 +178,7 @@ export type SubmitSessionPromptInput = {
 export type SubmitSessionPromptResult = {
   turnId: string;
   userMessageId: string;
+  systemPromptTurnId?: string | null;
 };
 
 export type SubmitSessionPromptHooks = {
@@ -236,7 +241,8 @@ export type SessionPromptDependencies = {
     userContent: ContentBlock[];
     intent: SessionTurnIntent;
     meta: Record<string, unknown>;
-  }): Promise<{ id: string; spaceId: string }>;
+    chat?: { systemPrompt?: SystemPrompt };
+  }): Promise<{ id: string; spaceId: string; systemPromptTurnId?: string | null }>;
   enqueueSpacePrompt(input: {
     spaceId: string;
     sessionId: string;
@@ -252,7 +258,7 @@ export type SessionPromptDependencies = {
   }): Promise<unknown>;
   validateLocalHarness?(input: SubmitSessionPromptInput): Promise<void>;
   resolvePromptModelCredential?(input: { userId: string; provider: string; model: string }): Promise<UsageCredential | null>;
-  readSessionContinuation?(sessionId: string, harness: HarnessKind | null): Promise<TurnRequest | null>;
+  readSessionContinuation?(sessionId: string, harness: HarnessKind | null, mode: PromptMode): Promise<TurnRequest | null>;
   billingUsageGate?: BillingUsageGate;
   promptHooks?: PromptHooksRunner;
 };
@@ -316,6 +322,22 @@ export const createLocalHarnessValidator = (readRegistration: (spaceId: string) 
     }
   };
 
+function validateChatPrompt(input: SubmitSessionPromptInput) {
+  if (input.mode !== "chat") {
+    if (input.systemPrompt !== undefined || input.temperature != null || input.maxTokens != null) {
+      throw new InvalidPromptError("systemPrompt, temperature and maxTokens require chat mode");
+    }
+    return;
+  }
+  if (input.harness != null && input.harness !== "cohub") throw new InvalidPromptError("Chat mode runs on the cohub harness");
+  if (input.temperature != null && !Number.isFinite(input.temperature)) throw new InvalidPromptError("temperature must be a finite number");
+  if (input.maxTokens != null && !(Number.isSafeInteger(input.maxTokens) && input.maxTokens > 0)) throw new InvalidPromptError("maxTokens must be a positive integer");
+  if (input.systemPrompt && !input.systemPrompt.text.trim()) throw new InvalidPromptError("systemPrompt is empty");
+  if (input.systemPrompt && input.systemPrompt.text.length > MAX_SYSTEM_PROMPT_CHARS) {
+    throw new InvalidPromptError(`System prompt exceeds ${MAX_SYSTEM_PROMPT_CHARS} characters (${input.systemPrompt.text.length})`);
+  }
+}
+
 function normalizeDirectShellCommandContent(content: ContentBlock[]): ContentBlock[] {
   if (content.length !== 1) return content;
   const first = content[0];
@@ -345,7 +367,7 @@ async function continueSessionPrompt(deps: SessionPromptDependencies, input: Sub
   const modelOmitted = !input.model?.trim();
   const harness = input.harness ?? (hasDelegatedAuth(input.context) ? "cohub" : null);
   const needed = !harness || modelOmitted || (isLocalHarness(harness) && !input.approvalMode);
-  const request = needed ? await deps.readSessionContinuation?.(input.sessionId, harness) ?? null : null;
+  const request = needed ? await deps.readSessionContinuation?.(input.sessionId, harness, input.mode === "chat" ? "chat" : "agent") ?? null : null;
   const continued = { ...input, harness: harness ?? request?.harness ?? "cohub" };
   if (!request) return continued;
   if (!isLocalHarness(continued.harness)) {
@@ -494,8 +516,10 @@ export const submitSessionPrompt = async (
   if (!clientMessageId) throw new Error("clientMessageId is required");
   if (!Array.isArray(requested.content) || requested.content.length === 0) throw new Error("content is required");
   if (requested.harness != null && !harnessSchema.safeParse(requested.harness).success) throw new InvalidPromptError("Invalid Harness");
+  validateChatPrompt(requested);
+  const chat = requested.mode === "chat";
 
-  let input: SubmitSessionPromptInput = await continueSessionPrompt(deps, requested);
+  let input: SubmitSessionPromptInput = await continueSessionPrompt(deps, chat ? { ...requested, harness: "cohub", accessMode: "read_only" } : requested);
   const localHarness = isLocalHarness(input.harness);
   if (input.approvalMode != null && !isApprovalMode(input.approvalMode)) throw new InvalidPromptError("approvalMode must be one of: inherit, auto, full_access, read_only");
   if (input.serviceTier != null && !runtimeServiceTierIdSchema.safeParse(input.serviceTier).success) throw new InvalidPromptError("serviceTier must be a non-empty string of at most 100 characters");
@@ -524,7 +548,7 @@ export const submitSessionPrompt = async (
     if (!modelCredential) throw new ModelUnavailableError(modelProvider.provider, modelProvider.model);
   }
 
-  if (deps.sandboxRecovery) {
+  if (deps.sandboxRecovery && !chat) {
     void Promise.resolve(deps.sandboxRecovery.maybeRecoverForPrompt({
       spaceId: input.spaceId,
       sessionId: input.sessionId,
@@ -544,7 +568,7 @@ export const submitSessionPrompt = async (
     harness: input.harness ?? null,
     // Direct `!` shell commands run through the Cohub sandbox only; Local
     // Harnesses keep their native shell and receive them verbatim.
-    sandboxSemantics: !localHarness,
+    sandboxSemantics: !localHarness && !chat,
   });
   let content = normalizeContentBlocks(expandedContent);
   const accessMode = input.accessMode ?? "full_access";
@@ -663,8 +687,13 @@ export const submitSessionPrompt = async (
     ...(input.serviceTier ? { requestedServiceTier: input.serviceTier } : {}),
     promptTemplate,
     skillUsage,
-    generationPolicy: input.generationPolicy ?? null,
+    generationPolicy: chat ? null : input.generationPolicy ?? null,
     accessMode,
+    ...(chat ? {
+      mode: "chat",
+      ...(input.temperature != null ? { temperature: input.temperature } : {}),
+      ...(input.maxTokens != null ? { maxTokens: input.maxTokens } : {}),
+    } : {}),
     env: input.env ?? null,
     billing: billingDecision?.status === "allowed_with_debt" ? billingDecision : null,
     context: input.context ?? null,
@@ -678,6 +707,7 @@ export const submitSessionPrompt = async (
     userContent: content,
     intent: turnIntent,
     meta: baseMeta,
+    ...(chat ? { chat: input.systemPrompt ? { systemPrompt: input.systemPrompt } : {} } : {}),
   }).catch((error: unknown) => {
     throw new SubmitSessionPromptError("failed to create session turn", error);
   });
@@ -709,5 +739,5 @@ export const submitSessionPrompt = async (
     throw error;
   }
 
-  return { turnId, userMessageId };
+  return { turnId, userMessageId, ...(chat ? { systemPromptTurnId: turn.systemPromptTurnId ?? null } : {}) };
 };

@@ -83,6 +83,23 @@ function getFinalMessageDurationMs(turn: SessionTurnRecord) {
 	return typeof raw === "number" && raw > 0 ? raw : null;
 }
 
+export function turnToSystemPromptMessage(
+	turn: SessionTurnRecord,
+): ChatMessage {
+	return {
+		id: `${getTurnRenderKey(turn)}:system_prompt`,
+		sourceId: turn.id,
+		role: "system",
+		content: turn.userContent,
+		text: "",
+		sequence: turn.sequence * 10,
+		createdAt: turn.startedAt ?? turn.createdAt,
+		meta: { messageKind: "system_prompt", turnId: turn.id, turn },
+	};
+}
+
+const systemPromptMessages = new WeakMap<SessionTurnRecord, ChatMessage>();
+
 export function turnToUserMessage(turn: SessionTurnRecord): ChatMessage {
 	const meta = turn.meta ?? {};
 	const renderKey = getTurnRenderKey(turn);
@@ -493,6 +510,19 @@ function renderTurnTimelineItems(
 				id: `${turnRenderKey}:compact`,
 				kind: "compact",
 				turn,
+			});
+			continue;
+		}
+		if (turn.executionKind === "system_prompt") {
+			let message = systemPromptMessages.get(turn);
+			if (!message) {
+				message = turnToSystemPromptMessage(turn);
+				systemPromptMessages.set(turn, message);
+			}
+			items.push({
+				id: `${turnRenderKey}:system_prompt`,
+				kind: "message",
+				message,
 			});
 			continue;
 		}

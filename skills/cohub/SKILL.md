@@ -96,6 +96,7 @@ cohub spaces prompt --label Bug --label Area/Frontend "message"
 cohub spaces prompt --image ./shot.png "message"
 cohub spaces prompt --env KEY=value "message"
 cohub spaces prompt --note --session <sessionId> "message"  # record only; AI does not reply but sees it later
+cohub spaces prompt --chat --system-prompt prompts/role.md "message"  # model only, no tools; the system prompt stays for later --chat turns
 ```
 
 Schedule:

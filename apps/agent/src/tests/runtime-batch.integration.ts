@@ -21,7 +21,7 @@ mock.module("../api.js", { exports: { getSpaceSandbox: async () => ({ sandbox: {
 mock.module("../logger.js", { exports: { logger: { info() {}, warn() {}, debug() {}, error() {} } } });
 mock.module("../runtime/context-store.js", { exports: { loadRuntimeContext: async (input: { beforeSequence?: number; throughTurnId?: string }) => {
   contexts.push(input); return { revision: input.throughTurnId ? "completed" : "previous", throughTurnId: input.throughTurnId ?? null, messages: [] };
-} } });
+}, loadSystemPrompt: async () => null } });
 mock.module("../persistence.js", { exports: {
   persistBatchUserMessages: async ({ batch }: { batch: ClaimedTurnBatch }) => {
     const { buildUserMessagesForBatch } = await import("../batch.js"); users.push(...buildUserMessagesForBatch(batch));

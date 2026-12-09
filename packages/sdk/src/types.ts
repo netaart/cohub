@@ -12,7 +12,7 @@ export type {
   ModelOffer,
   ModelQuotaOffer,
 } from "@cohub/protocol";
-import type { ModelOffer, WorkspaceUsage } from "@cohub/protocol";
+import type { ModelOffer, SystemPromptInput, WorkspaceUsage } from "@cohub/protocol";
 import type { UsageAttributionRanking, UsageAttributionSubject } from "@cohub/protocol/model-usage";
 export type {
   AppModelUsageStats,
@@ -1330,8 +1330,19 @@ export type UserSessionsResponse = {
 export type PromptAccessMode = "read_only" | "full_access";
 
 export type CreateSpacePromptInput = {
-  /** `note` records `content` without a reply and cannot be scheduled. */
-  mode?: "agent" | "create" | "note";
+  /**
+   * `note` records `content` without a reply and cannot be scheduled. `chat` runs the model on
+   * the cohub harness without tools, under the Session's System prompt instead of the agent prompt.
+   */
+  mode?: "agent" | "chat" | "create" | "note";
+  /**
+   * Chat only: set the Session's System prompt before this message. `{ path }` reads a Space text
+   * file once, `{ text, filename? }` takes it as given; omit to keep the current one.
+   */
+  systemPrompt?: SystemPromptInput;
+  /** Chat only, this Turn only. */
+  temperature?: number | null;
+  maxTokens?: number | null;
   /**
    * Deliver this Turn's final result back to the calling Turn's Chat: `note` records it,
    * `prompt` also runs that Chat's Agent. Needs an immediate prompt sent from a Cohub Turn.
@@ -1377,7 +1388,12 @@ export type CreateSpacePromptInput = {
 };
 
 export type CreateSpacePromptResponse =
-  | (SessionTurnResponse & { mode: "immediate"; execution?: { kind: "direct_generation"; taskRunId: string } })
+  | (SessionTurnResponse & {
+      mode: "immediate";
+      execution?: { kind: "direct_generation"; taskRunId: string };
+      /** Chat only: the System prompt Turn written just before `turn`, or `null` when it was unchanged. */
+      systemPromptTurnId?: string | null;
+    })
   | {
       mode: "delay" | "at";
       taskRunId: string;
@@ -1393,6 +1409,8 @@ export type CreateSpacePromptResponse =
     };
 
 export type {
+  SystemPrompt,
+  SystemPromptInput,
   CompletionAssistantMessage,
   CompletionImageInput,
   CompletionMessage,

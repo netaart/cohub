@@ -153,7 +153,7 @@ cohub -s <spaceId> spaces sessions turns wait <sessionId> <turnId> --json
 
 `--wait` (and `--stream`, which implies it) listens on the realtime connection with HTTP reconciliation until the Turn settles, following `merged` turns automatically. `--timeout` and Ctrl-C only stop waiting; the cloud Turn keeps running, and `spaces sessions turns wait` re-attaches. Add `--abort-on-timeout` to stop the Turn at the timeout; Ctrl-C never stops it. Without `--timeout` it waits until the Turn settles.
 
-Other useful flags on `cohub prompt`: `-m/--model`, `-p/--provider`, `--harness` (`cohub`, `pi`, `codex`, `claude`, `workbuddy`, `cursor`, `antigravity`), `--thinking-level`, `--context-window`, `--compact-first`, `--read-only`, `--steer`, `--image`, `--note` (record without a reply), `--reply` (send the result back to the calling Chat), `--env key=value` and `--label`.
+Other useful flags on `cohub prompt`: `-m/--model`, `-p/--provider`, `--harness` (`cohub`, `pi`, `codex`, `claude`, `workbuddy`, `cursor`, `antigravity`), `--thinking-level`, `--context-window`, `--compact-first`, `--read-only`, `--steer`, `--image`, `--note` (record without a reply), `--chat` (talk to the model without tools; with `--system-prompt <path>`, `--temperature` and `--max-tokens`), `--reply` (send the result back to the calling Chat), `--env key=value` and `--label`.
 
 Schedule one run or a repeat:
 

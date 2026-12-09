@@ -4,7 +4,7 @@ export {
   APPROVAL_MODES, approvalModeSchema, isApprovalMode, supportsApprovalMode, resolveRuntimeServiceTier, STANDARD_SERVICE_TIER,
   contextToPiMessages, selectRuntimeContextMessages, isLocalHarness, resolveHarness, harnessLabel, assertHarnessAccess, USAGE_CREDENTIALS, baseUrlHost,
   LOCAL_HARNESSES, LOCAL_HARNESS_SPECS, harnessSchema, localHarnessSchema,
-  fingerprintProjectionTurns, isProjectionCompaction, isProjectionPendingGeneration, projectNativeMessageMeta, projectNativeSession, serializeProjection, serializeProjectionRecords, trimProjectionTurnsToCompaction,
+  fingerprintProjectionTurns, isProjectionCompaction, isProjectionPendingGeneration, projectNativeMessageMeta, projectNativeSession, serializeProjection, serializeProjectionRecords, trimProjectionTurnsToCompaction, projectionContextMessage,
   RUNTIME_ARCHIVE_SEGMENT_BYTES, RUNTIME_EXECUTION_RESOLVED_CODE, NATIVE_STOP_CONFIRMATION_REQUIRED, harnessArchiveIndexSchema, validateArchiveBoundary,
   runtimeCatalogRefreshSchema, nativeTurnCompleteSchema, TURN_MAX_REQUESTS, nativeTurnProgressSchema, nativeIngestTurnSchema, nativeRuntimeEventSchema, runtimeNativeStopSchema, runtimeNativeTaskStopSchema, runtimeApprovalDecisionSchema, runtimeApprovalSchema, approvalDecisionSchema, APPROVAL_DECISIONS, NATIVE_INGEST_MAX_TURNS, NATIVE_TASK_OUTPUT_MAX, NATIVE_TASK_COMMAND_MAX, NATIVE_TASK_CWD_MAX, SETTLED_TURN_STATUSES, NATIVE_SYNC_SOURCE, isNativeClientTurn,
 } from "@cohub/protocol";

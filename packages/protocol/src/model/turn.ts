@@ -17,7 +17,11 @@ export type SessionTurnStatus =
   | "merged"
   | "cancelled";
 export type SessionTurnIntent = "steer" | "followup" | "compact";
-export type SessionTurnExecutionKind = "agent" | "direct_generation" | "note";
+export type SessionTurnExecutionKind = "agent" | "direct_generation" | "note" | "system_prompt";
+
+export const RECORD_ONLY_TURN_KINDS = ["note", "system_prompt"] as const satisfies readonly SessionTurnExecutionKind[];
+export const isRecordOnlyTurn = (turn: { executionKind?: string | null }) =>
+  (RECORD_ONLY_TURN_KINDS as readonly string[]).includes(turn.executionKind ?? "agent");
 
 export const isAgentTurn = (turn: { executionKind?: SessionTurnExecutionKind }) =>
   (turn.executionKind ?? "agent") === "agent";
@@ -188,6 +192,8 @@ export type SessionTurnIndexItem = {
   /** Present on current turn index payloads; older caches may omit them. */
   intent?: SessionTurnIntent;
   harness?: HarnessKind;
+  mode?: "chat";
+  systemPrompt?: { filename: string | null };
   userUuid?: string | null;
   authorProfile?: SessionTurnAuthorProfile | null;
   startedAt: string | null;

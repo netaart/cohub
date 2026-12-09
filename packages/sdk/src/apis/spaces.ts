@@ -2319,6 +2319,12 @@ export class SpaceClient {
     if (input.contextWindow != null && !(Number.isSafeInteger(input.contextWindow) && input.contextWindow > 0)) {
       return Promise.reject(new Error("contextWindow must be a positive integer"));
     }
+    if (input.temperature != null && !Number.isFinite(input.temperature)) {
+      return Promise.reject(new Error("temperature must be a finite number"));
+    }
+    if (input.maxTokens != null && !(Number.isSafeInteger(input.maxTokens) && input.maxTokens > 0)) {
+      return Promise.reject(new Error("maxTokens must be a positive integer"));
+    }
     return this.transport.request<CreateSpacePromptResponse>(
       `/api/spaces/${this.id}/prompt`,
       {

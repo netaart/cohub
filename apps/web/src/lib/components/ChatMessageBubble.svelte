@@ -7,6 +7,7 @@ import {
 	readReplyBlockRole,
 	readReplyStatus,
 	readSessionTurnOrigin,
+	readSystemPrompt,
 	readTurnInitiator,
 	readTurnMetrics,
 	readTurnStats,
@@ -278,6 +279,16 @@ const initiatorLabel = $derived.by(() => {
 	return initiator === "human" ? "" : sessionInitiatorName(initiator, locale);
 });
 
+const systemPrompt = $derived.by(() => {
+	if (message.meta?.messageKind !== "system_prompt") return null;
+	const meta = asRecord(message.meta.turn?.meta) ?? {};
+	const prompt = readSystemPrompt(message.content, meta);
+	const filename =
+		prompt?.filename ??
+		(typeof meta.filename === "string" && meta.filename ? meta.filename : null);
+	return { text: prompt?.text ?? "", filename };
+});
+
 const messageContainerClass = $derived(
 	isUserMessage
 		? "ml-auto grid w-fit max-w-[var(--chat-user-message-max-width)]"
@@ -286,8 +297,8 @@ const messageContainerClass = $derived(
 
 const messageBubbleClass = $derived.by(() => {
 	const base = "px-[var(--chat-msg-inset)] py-2 text-[14px] leading-[1.7]";
-	if (reply)
-		return `${base} rounded-xl border border-border-subtle/70 bg-bg-hover/30 text-text-primary`;
+	if (reply || systemPrompt)
+		return `${base} rounded-xl border border-border-subtle/70 bg-bg-hover/30 ${systemPrompt ? "text-text-secondary" : "text-text-primary"}`;
 	if (message.role === "user") {
 		const user = `${base} justify-self-end`;
 		if (isCancelledBeforeDispatch)
@@ -693,6 +704,31 @@ function handleCopy() {
     {onOpenFile}
     {onOpenUrl}
   />
+{:else if systemPrompt}
+  <div class={`min-w-0 ${messageContainerClass}`}>
+    <div class={messageBubbleClass}>
+      <div class="flex min-w-0 items-center gap-1.5 text-[12px] leading-5 text-text-tertiary">
+        <span class="shrink-0 font-medium text-text-secondary">{m.system_prompt({}, { locale })}</span>
+        {#if systemPrompt.filename}
+          <span class="shrink-0" aria-hidden="true">·</span>
+          <span class="min-w-0 truncate" title={systemPrompt.filename}>{systemPrompt.filename}</span>
+        {/if}
+      </div>
+      {#if systemPrompt.text}
+        <div class="mt-1">
+          <MessageContentFlow
+            content={[{ type: 'text', text: systemPrompt.text }]}
+            thinkingExpanded={false}
+            showToolCalls={false}
+            onMarkdownSegmentRendered={handleMarkdownSegmentRendered}
+            onMarkdownSegmentStart={handleMarkdownSegmentStart}
+            {onOpenFile}
+            {onOpenUrl}
+          />
+        </div>
+      {/if}
+    </div>
+  </div>
 {:else}
   <div class={`min-w-0 ${messageContainerClass}`}>
     <div class={messageBubbleClass}>

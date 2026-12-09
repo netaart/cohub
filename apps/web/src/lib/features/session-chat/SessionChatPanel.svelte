@@ -404,7 +404,8 @@ async function handleDraftDrop(event: DragEvent) {
 
 	const path = readCohubPathFromDataTransfer(event.dataTransfer);
 	if (!path) return;
-	insertComposerSnippet(` \`${path}\` `);
+	if (host.composerMode === "chat") host.handleSystemPromptPath(path);
+	else insertComposerSnippet(` \`${path}\` `);
 }
 </script>
 
@@ -482,7 +483,7 @@ async function handleDraftDrop(event: DragEvent) {
 						<span>{m.chat_drop_files({}, { locale })}</span>
 					{:else}
 						<FileCode2 class="h-4 w-4 text-brand" />
-						<span>{m.chat_drop_path({}, { locale })}</span>
+						<span>{host.composerMode === "chat" ? m.system_prompt_use({}, { locale }) : m.chat_drop_path({}, { locale })}</span>
 					{/if}
 				</div>
 			</div>
@@ -639,7 +640,7 @@ async function handleDraftDrop(event: DragEvent) {
 					viewportContexts={host.viewportContexts}
 					currentModel={host.composerMode === "create" ? host.activeGenerationModel : host.activeSessionModel}
 					runtime={host.composerRuntime}
-					thinkingLevelLabel={host.composerMode === "agent" ? host.activeSessionThinkingLevelLabel : null}
+					thinkingLevelLabel={host.composerMode === "agent" || host.composerMode === "chat" ? host.activeSessionThinkingLevelLabel : null}
 					generationPolicyLabel={host.composerMode === "agent" ? host.generationPolicyLabel : null}
 					pricingMeta={host.composerPricingMeta}
 					quickActions={host.composerMode === "note" ? [] : host.quickPromptActions}
@@ -660,6 +661,10 @@ async function handleDraftDrop(event: DragEvent) {
 					onpickattachment={host.handlePickAttachments}
 					onremoveattachment={host.handleRemoveAttachment}
 					onremoveviewport={host.handleRemoveViewportContext}
+					systemPrompt={host.composerSystemPrompt}
+					onpicksystemprompt={host.handlePickSystemPrompt}
+					ondiscardsystemprompt={host.discardSystemPromptDraft}
+					onuseassystemprompt={host.useAttachmentAsSystemPrompt}
 					onsubmit={host.handleSend}
 					onabort={host.handleAbort}
 					bind:modelOpen={showModelSelector}

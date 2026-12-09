@@ -226,6 +226,8 @@ export type SessionTurnIndexRow = {
   status: SessionTurnStatus;
   intent: SessionTurnIntent;
   harness: string | null;
+  mode?: string | null;
+  systemPromptFilename?: string | null;
   userUuid: string | null;
   startedAt: Date | string | null;
   completedAt: Date | string | null;
@@ -241,6 +243,11 @@ export type SessionTurnIndexRow = {
   errorMessage: string | null;
 };
 
+export const turnIndexModeColumns = {
+  mode: sql<string | null>`${sessionTurns.meta}->>'mode'`,
+  systemPromptFilename: sql<string | null>`case when ${sessionTurns.executionKind} = 'system_prompt' then ${sessionTurns.meta}->>'filename' end`,
+};
+
 export const toTurnIndexItem = (row: SessionTurnIndexRow): SessionTurnIndexItem => ({
   id: row.id,
   sessionId: row.sessionId,
@@ -249,6 +256,8 @@ export const toTurnIndexItem = (row: SessionTurnIndexRow): SessionTurnIndexItem 
   status: row.status,
   intent: row.intent,
   harness: resolveHarness({ harness: row.harness }),
+  ...(row.mode === "chat" ? { mode: "chat" as const } : {}),
+  ...(row.executionKind === "system_prompt" ? { systemPrompt: { filename: row.systemPromptFilename || null } } : {}),
   userUuid: row.userUuid ?? null,
   startedAt: row.startedAt ? toIso(row.startedAt) : null,
   completedAt: row.completedAt ? toIso(row.completedAt) : null,
@@ -394,6 +403,7 @@ export const listSessionTurnIndex = async (sessionId: string, options?: { cursor
       status: sessionTurns.status,
       intent: sessionTurns.intent,
       harness: sql<string | null>`${sessionTurns.meta}->>'harness'`,
+      ...turnIndexModeColumns,
       userUuid: sessionTurns.userUuid,
       startedAt: sessionTurns.startedAt,
       completedAt: sessionTurns.completedAt,

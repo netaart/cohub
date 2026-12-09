@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, gte, inArray, isNull, ne, or, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import {
@@ -10,7 +10,7 @@ import {
   sessionTurns,
   spaceSessions,
 } from "@cohub/db";
-import { SESSION_ARCHIVED_LABEL_SYSTEM_KEY } from "@cohub/protocol/model";
+import { RECORD_ONLY_TURN_KINDS, SESSION_ARCHIVED_LABEL_SYSTEM_KEY } from "@cohub/protocol/model";
 import {
   getRealtimeSpaceRoom,
   type RealtimeRoom,
@@ -80,7 +80,7 @@ export async function readSessionActiveTurns(
       and(
         eq(sessionTurns.sessionId, spaceSessions.id),
         inArray(sessionTurns.status, SETTLED_TURN_STATUSES),
-        ne(sessionTurns.executionKind, "note"),
+        notInArray(sessionTurns.executionKind, [...RECORD_ONLY_TURN_KINDS]),
       ),
     )
     .orderBy(desc(sessionTurns.sequence))

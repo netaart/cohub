@@ -1,6 +1,7 @@
 // Subpath entry only: re-exporting these from the root barrel breaks the OpenTelemetry ESM hook.
 export * from "./session.js";
-export { canForkTurn, continuesSessionRequest, isAgentTurn, SETTLED_TURN_STATUSES } from "./turn.js";
+export * from "./chat.js";
+export { canForkTurn, continuesSessionRequest, isAgentTurn, isRecordOnlyTurn, RECORD_ONLY_TURN_KINDS, SETTLED_TURN_STATUSES } from "./turn.js";
 export { normalizeSessionTurnOrigin, readSessionTurnOrigin, turnEventRequestSource } from "../turn-origin.js";
 export type { SessionTurnOrigin, SessionTurnOriginKind } from "../turn-origin.js";
 export { normalizeSentTurnRef, readSentTurns } from "../sent-turns.js";

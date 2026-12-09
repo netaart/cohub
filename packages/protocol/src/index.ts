@@ -25,6 +25,7 @@ export * from "./usage-limits.js";
 export * from "./model/session.js";
 export * from "./model/turn.js";
 export * from "./model/completion.js";
+export * from "./model/chat.js";
 export * from "./model/thinking.js";
 export * from "./model/decision.js";
 export * from "./model/status.js";

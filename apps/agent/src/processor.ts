@@ -31,9 +31,9 @@ import { agentTurnQueue, enqueueAgentTurnJob, type AgentTurnJobData } from "./qu
 import { getAbortEvent } from "./abort.js";
 import { setActiveAbortController, clearActiveAbortController, getActiveAbortEvent, setActiveAbortEvent } from "./active-turns.js";
 import { logger } from "./logger.js";
-import { isApprovalMode, isLocalHarness, resolveHarness } from "@cohub/protocol";
+import { isApprovalMode, isChatTurn, isLocalHarness, readChatSampling, readSystemPromptTurnId, resolveHarness } from "@cohub/protocol";
 import { executeRemoteHarnessTurn, markRuntimeRecovery, RuntimeExecutionUncertainError } from "./runtime/remote-runtime.js";
-import { loadRuntimeContext } from "./runtime/context-store.js";
+import { loadRuntimeContext, loadSystemPrompt } from "./runtime/context-store.js";
 import { createTurnExecutionToken, getQueueWaitMs, logSpaceBootstrapWarning, resolveActorUserId, resolvePromptEnv, resolveRequestedModel, resolveRequestedThinkingLevel, resolveSourceClientId } from "./turn-job-meta.js";
 import { BUSY_RETRY_MAX_DELAY_MS, clearRetryState, requeueTurnJob } from "./turn-retry.js";
 import { type TurnUserMessage, clearActiveTurnContext, contentToAgentMessage, normalizeTurnUserMeta, setActiveTurnContext } from "./turn-context.js";
@@ -218,6 +218,14 @@ async function configureHandleAccessMode(handle: SessionHandle, accessMode: Prom
   handle.currentAccessMode = accessMode;
 }
 
+async function loadPinnedSystemPrompt(meta: unknown) {
+  const turnId = readSystemPromptTurnId(meta);
+  if (!turnId) return "";
+  const prompt = await loadSystemPrompt(turnId);
+  if (!prompt) logger.warn(`[Agent] pinned system prompt not found systemPromptTurnId=${turnId}`);
+  return prompt?.text ?? "";
+}
+
 function formatTurnFailureMessage(error: unknown) {
   if (error instanceof Error) return error.message || error.name;
   return String(error);
@@ -395,14 +403,18 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
         beforeTurnSequence: batch.turns[0]?.sequence ?? batch.ownerTurn.sequence,
       });
       const activeHandle = handle;
+      const chat = isChatTurn(ownerMeta);
       try {
         await configureHandleAccessMode(activeHandle, accessMode);
+        activeHandle.session.configureProfile(chat
+          ? { mode: "chat", systemPrompt: await loadPinnedSystemPrompt(ownerMeta), sampling: readChatSampling(ownerMeta) }
+          : { mode: "agent" });
       } catch (error) {
         logger.error(`[Agent] failed to configure tools sessionId=${data.sessionId} turnId=${batch.ownerTurn.id} accessMode=${accessMode}:`, error);
         throw error;
       }
 
-      if (accessMode === "full_access") warmupSandboxConnection(data.spaceId);
+      if (accessMode === "full_access" && !chat) warmupSandboxConnection(data.spaceId);
 
       const executionModel = {
         provider: activeHandle.session.agent.state.model.provider,

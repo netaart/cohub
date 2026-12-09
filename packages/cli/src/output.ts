@@ -89,6 +89,17 @@ export function excerptColumn(key: string, label: string, maxLength = 60): Colum
   return { key, label, format: (value) => truncateText(value, maxLength) };
 }
 
+export function turnUserColumn(key: "userPreview" | "userText", maxLength = 60): Column {
+  return { key, label: "User", format: (value, row) => truncateText(row.executionKind === "system_prompt" ? systemPromptCell(row) : value, maxLength) };
+}
+
+function systemPromptCell(row: Row): string {
+  const index = row.systemPrompt && typeof row.systemPrompt === "object" ? row.systemPrompt as Record<string, unknown> : null;
+  const meta = row.meta && typeof row.meta === "object" ? row.meta as Record<string, unknown> : {};
+  const filename = index ? index.filename : meta.filename;
+  return typeof filename === "string" && filename ? `[system prompt: ${filename}]` : "[system prompt]";
+}
+
 function cellText(column: Column, row: Row): string {
   const raw = row[column.key];
   if (column.format) return column.format(raw, row);

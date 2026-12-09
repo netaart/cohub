@@ -22,6 +22,7 @@ export {
   projectNativeSession,
   serializeProjection,
   trimProjectionTurnsToCompaction,
+  projectionContextMessage,
   serializeProjectionRecords,
   type CanonicalProjectionMessage,
   type CanonicalProjectionTurn,

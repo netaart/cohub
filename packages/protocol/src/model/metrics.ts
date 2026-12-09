@@ -1,7 +1,7 @@
 import * as z from "zod";
 import type { ContentBlock } from "../core/content.js";
 import type { Usage } from "../core/usage.js";
-import type { SessionTurnIntermediateSummary } from "./turn.js";
+import { isRecordOnlyTurn, type SessionTurnIntermediateSummary } from "./turn.js";
 import { readTurnHooksMeta } from "../prompt-hooks.js";
 
 const count = z.number().finite().nonnegative();
@@ -203,7 +203,7 @@ export const isSettledStatsTurn = (turn: Pick<StatsTurn, "status">) => (SETTLED_
 
 export function readTurnStats(turn: StatsTurn): ExecutionStats {
   const result = emptyExecutionStats();
-  if (!isSettledStatsTurn(turn) || turn.status === "merged" || turn.status === "cancelled" || turn.executionKind === "note") return result;
+  if (!isSettledStatsTurn(turn) || turn.status === "merged" || turn.status === "cancelled" || isRecordOnlyTurn(turn)) return result;
   const meta = metricsRecord(turn.meta);
   const metrics = readTurnMetrics(meta);
   const compact = turn.intent === "compact";

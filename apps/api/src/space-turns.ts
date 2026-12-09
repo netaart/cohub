@@ -21,6 +21,7 @@ import { db } from "./db/index.js";
 import {
   hydrateTurnIndexAuthorProfiles,
   toTurnIndexItem,
+  turnIndexModeColumns,
   type SessionTurnIndexRow,
 } from "./session-turns.js";
 
@@ -148,6 +149,7 @@ export async function listSpaceTurns(input: {
       status: sessionTurns.status,
       intent: sessionTurns.intent,
       harness: sql<string | null>`${sessionTurns.meta}->>'harness'`,
+      ...turnIndexModeColumns,
       userUuid: sessionTurns.userUuid,
       initiator: sql<string | null>`${sessionTurns.meta}->>'initiator'`,
       startedAt: sessionTurns.startedAt,

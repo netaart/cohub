@@ -1,6 +1,7 @@
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent } from "@earendil-works/pi-ai";
-import { IMAGE_URL_MIME_TYPE, imageUrlContent } from "@cohub/protocol/core";
+import { IMAGE_URL_MIME_TYPE, imageUrlContent, type ContentBlock } from "@cohub/protocol/core";
+import { readSystemPrompt, SYSTEM_PROMPT_MESSAGE_KIND, systemPromptContextText } from "@cohub/protocol";
 import { logger } from "../logger.js";
 import { OMITTED_IMAGE_TEXT } from "./compaction-policy.js";
 import { COMPACTION_SUMMARY_PREFIX, COMPACTION_SUMMARY_SUFFIX } from "./agent-messages.js";
@@ -168,6 +169,14 @@ function toLlmTextContent(block: Record<string, unknown>) {
   };
 }
 
+export type LlmProjectionMode = "agent" | "chat";
+
+function toLlmSystemPromptMessage(record: Record<string, unknown>, meta: Record<string, unknown>, mode: LlmProjectionMode) {
+  if (mode === "chat" || !Array.isArray(record.content)) return null;
+  const prompt = readSystemPrompt(record.content as ContentBlock[], meta);
+  return prompt ? { ...record, content: [{ type: "text", text: systemPromptContextText(prompt) }] } : null;
+}
+
 function toLlmUserMessage(message: AgentMessage): AgentMessage | null {
   const record = message as unknown as Record<string, unknown>;
   if (!Array.isArray(record.content)) return message;
@@ -210,7 +219,22 @@ function toLlmToolResultMessage(message: AgentMessage): AgentMessage {
   } as unknown as AgentMessage;
 }
 
-export function toLlmMessages(messages: AgentMessage[]) {
+function toChatAssistantMessage(message: AgentMessage, previous: unknown): { message: Record<string, unknown>; merge: boolean } | null {
+  const record = message as unknown as Record<string, unknown>;
+  const text = Array.isArray(record.content)
+    ? record.content.filter((block) => Boolean(block && typeof block === "object" && (block as Record<string, unknown>).type === "text" && String((block as Record<string, unknown>).text ?? "").trim()))
+    : [];
+  if (text.length === 0) return null;
+  const stopReason = record.stopReason === "toolUse" ? "stop" : record.stopReason;
+  const prior = previous && typeof previous === "object" ? previous as Record<string, unknown> : null;
+  const settled = (value: Record<string, unknown>) => value.stopReason !== "error" && value.stopReason !== "aborted";
+  if (prior?.role === "assistant" && Array.isArray(prior.content) && settled(prior) && settled(record)) {
+    return { message: { ...record, content: [...prior.content, ...text], stopReason }, merge: true };
+  }
+  return { message: { ...record, content: text, stopReason }, merge: false };
+}
+
+export function toLlmMessages(messages: AgentMessage[], mode: LlmProjectionMode = "agent") {
   const result: unknown[] = [];
   for (const message of messages) {
     const record = message as unknown as Record<string, unknown>;
@@ -232,9 +256,22 @@ export function toLlmMessages(messages: AgentMessage[]) {
       continue;
     }
 
+    if (role === "user" && meta.messageKind === SYSTEM_PROMPT_MESSAGE_KIND) {
+      const systemPrompt = toLlmSystemPromptMessage(record, meta, mode);
+      if (systemPrompt) result.push(systemPrompt);
+      continue;
+    }
+
     if (role === "user") {
       const userMessage = toLlmUserMessage(message);
       if (userMessage) result.push(userMessage);
+      continue;
+    }
+
+    if (role === "assistant" && mode === "chat") {
+      const projected = toChatAssistantMessage(message, result.at(-1));
+      if (projected?.merge) result[result.length - 1] = projected.message;
+      else if (projected) result.push(projected.message);
       continue;
     }
 
@@ -244,7 +281,7 @@ export function toLlmMessages(messages: AgentMessage[]) {
     }
 
     if (role === "toolResult") {
-      result.push(toLlmToolResultMessage(message));
+      if (mode !== "chat") result.push(toLlmToolResultMessage(message));
       continue;
     }
 

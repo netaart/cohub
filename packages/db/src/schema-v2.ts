@@ -905,6 +905,7 @@ export const sessionTurns = v2.table(
       table.userUuid,
       sql`(${table.meta}->>'clientMessageId')`,
     ).where(sql`${table.executionKind} = 'direct_generation' and ${table.meta}->>'clientMessageId' is not null`),
+    systemPromptIdx: index("v2_idx_session_turns_system_prompt").on(table.sessionId, table.sequence).where(sql`${table.executionKind} = 'system_prompt'`),
     directGenerationBarrierIdx: index("v2_idx_session_turns_direct_generation_barrier").on(table.sessionId, table.sequence, table.status).where(sql`${table.executionKind} = 'direct_generation'`),
     // Predicates must match createRequestedTurnMetaReader's filter, or the planner falls back to scanning every Turn.
     requestedThinkingLevelIdx: index("v2_idx_session_turns_requested_thinking_level").on(table.sessionId, table.sequence).where(sql`(${table.meta}->>'requestedThinkingLevel') is not null`),

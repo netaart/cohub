@@ -23,9 +23,14 @@ import {
 } from "./tool-call-loop-guard.js";
 import { type StreamRuntime, type ToolLike, createStreamFn } from "./assistant-stream.js";
 import { toLlmMessages } from "./llm-messages.js";
+import type { ChatSampling } from "@cohub/protocol/model";
 import { AGENT_RETRY_BASE_DELAY_MS, AGENT_RETRY_MAX_RETRIES, getAssistantRetryOutcome, isRetryableAssistantFailure, logAssistantRetry, recordAssistantRetrySpanAttributes, shouldResetAssistantRetryState } from "./assistant-retry.js";
 
 export type CohubAgentSessionEvent = AgentEvent;
+
+export type TurnProfile =
+  | { mode: "agent" }
+  | { mode: "chat"; systemPrompt: string; sampling: ChatSampling };
 
 export type CohubAgentSession = {
   agent: Agent;
@@ -42,6 +47,7 @@ export type CohubAgentSession = {
   setModel(model: Model<Api>): Promise<void>;
   configureRuntimeIdentity(input: { userId?: string | null; spaceOwnerUserId?: string | null; modelRegistry: CohubModelRegistry; imageToTextConfig?: ImageToTextConfig | null; requestedModel?: { provider: string; id: string }; requestedThinkingLevel?: string | null; requestedContextWindow?: number | null }): Promise<void>;
   configureTools(tools: ToolLike[]): Promise<void>;
+  configureProfile(profile: TurnProfile): void;
   reload(): Promise<void>;
   abort(): Promise<void>;
   dispose(): void;
@@ -109,6 +115,8 @@ export async function createCohubAgentSession(options: CreateCohubAgentSessionOp
   let runtimeImageToTextConfig = options.imageToTextConfig ?? null;
   let runtimeTools = options.tools;
   let runtimeSystemPrompt = "";
+  let runtimeProfile: TurnProfile = { mode: "agent" };
+  const effectiveTools = () => runtimeProfile.mode === "chat" ? [] : runtimeTools;
   // undefined: not loaded yet; null: no prompt has set one.
   let selectedContextWindow: number | null | undefined;
   let systemPromptStateKey: string | null = null;
@@ -119,8 +127,9 @@ export async function createCohubAgentSession(options: CreateCohubAgentSessionOp
     sessionManager: options.sessionManager,
     userId: runtimeUserId,
     threadId: sessionAffinity.threadId,
-    systemPrompt: runtimeSystemPrompt,
-    tools: runtimeTools,
+    ...(runtimeProfile.mode === "chat"
+      ? { systemPrompt: runtimeProfile.systemPrompt, tools: [], sampling: runtimeProfile.sampling }
+      : { systemPrompt: runtimeSystemPrompt, tools: runtimeTools }),
   });
   const model = options.model ?? (sessionContext.model ? runtimeModelRegistry.find(sessionContext.model.provider, sessionContext.model.modelId) : undefined) ?? runtimeModelRegistry.getDefault();
   if (!model) {
@@ -162,12 +171,12 @@ export async function createCohubAgentSession(options: CreateCohubAgentSessionOp
     initialState: {
       model,
       thinkingLevel: initialThinkingLevel,
-      tools: runtimeTools as never,
+      tools: effectiveTools() as never,
       messages: sessionContext.messages,
     },
     steeringMode: "all",
     sessionId: sessionAffinity.sessionId,
-    convertToLlm: toLlmMessages,
+    convertToLlm: (messages) => toLlmMessages(messages, runtimeProfile.mode),
     streamFn: createStreamFn(getRuntime, (message) => getAssistantRetryOutcome(message, retryAttempt).shouldRetry),
     getApiKey: (provider: string) => runtimeModelRegistry.getApiKey(provider),
     prepareRequest() {
@@ -187,14 +196,14 @@ export async function createCohubAgentSession(options: CreateCohubAgentSessionOp
     const nextKey = systemPromptStateKeyFor(runtimeUserId, runtimeSpaceOwnerUserId, tools);
     if (!options?.force && systemPromptStateKey === nextKey) {
       runtimeTools = tools;
-      agent.state.tools = tools as never;
+      agent.state.tools = effectiveTools() as never;
       return;
     }
     const nextSystemPrompt = await buildSystemPromptForTools(tools);
     runtimeTools = tools;
     runtimeSystemPrompt = nextSystemPrompt;
     systemPromptStateKey = nextKey;
-    agent.state.tools = tools as never;
+    agent.state.tools = effectiveTools() as never;
   };
 
   let lastAssistantMessage: AssistantMessage | undefined;
@@ -445,10 +454,14 @@ export async function createCohubAgentSession(options: CreateCohubAgentSessionOp
         agent.state.thinkingLevel = nextThinkingLevel;
         options.sessionManager.appendThinkingLevelChange(nextThinkingLevel);
       }
-      agent.state.tools = runtimeTools as never;
+      agent.state.tools = effectiveTools() as never;
     },
     async configureTools(tools) {
       await configureToolsState(tools);
+    },
+    configureProfile(profile) {
+      runtimeProfile = profile;
+      agent.state.tools = effectiveTools() as never;
     },
     async reload() {
       await configureToolsState(options.tools, { force: true });

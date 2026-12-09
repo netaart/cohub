@@ -7,6 +7,7 @@ import {
 } from "@cohub/protocol";
 import {
 	continuesSessionRequest,
+	isChatTurn,
 	type SessionTurnRecord,
 } from "@cohub/protocol/model";
 import type { SessionRecord, TaskRunRecord } from "@neta-art/cohub";
@@ -28,7 +29,10 @@ export {
 type HarnessTurn = {
 	meta?: Record<string, unknown> | null;
 	harness?: HarnessKind;
+	mode?: "chat";
 };
+export const isChatTurnSource = (turn: HarnessTurn) =>
+	turn.mode === "chat" || isChatTurn(turn.meta);
 export const resolveTurnHarness = (turn?: HarnessTurn) =>
 	resolveHarness({ harness: turn?.meta?.harness ?? turn?.harness });
 const isCloudTurn = (turn: HarnessTurn) => resolveTurnHarness(turn) === "cohub";
@@ -101,7 +105,7 @@ export function mergeComposerTurnSources(
 
 export type SessionComposerSelection =
 	| {
-			mode: "agent";
+			mode: "agent" | "chat";
 			model: { provider: string; id: string; name?: string } | null;
 	  }
 	| { mode: "create"; modelId: string | null }
@@ -122,13 +126,16 @@ export function resolveComposerSelectionFromTurn(
 		return { mode: "create", modelId: turn.model ?? null };
 	}
 	if (turn.executionKind === "note") return { mode: "note" };
-	if (!turn.model || !isCloudTurn(turn)) return { mode: "agent", model: null };
+	if (turn.executionKind === "system_prompt")
+		return { mode: "chat", model: null };
+	const mode = isChatTurnSource(turn) ? "chat" : "agent";
+	if (!turn.model || !isCloudTurn(turn)) return { mode, model: null };
 	const provider = turn.provider ?? "cohub";
 	const catalogItem = catalog?.find(
 		(item) => item.provider === provider && item.id === turn.model,
 	);
 	return {
-		mode: "agent",
+		mode,
 		model: {
 			provider,
 			id: turn.model,

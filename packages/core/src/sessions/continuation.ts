@@ -1,5 +1,6 @@
 import { sessionTurnSegments, sessionTurns } from "@cohub/db";
 import { isApprovalMode, isLocalHarness, resolveHarness, type ApprovalMode, type HarnessKind } from "@cohub/protocol/runtime";
+import type { PromptMode } from "@cohub/protocol/model";
 import { and, desc, eq, gte, lte, ne, sql, type SQL } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 
@@ -24,6 +25,7 @@ const columns = {
   provider: sessionTurns.provider,
   model: sessionTurns.model,
   harness: metaText("harness"),
+  mode: metaText("mode"),
   requestedModel: metaText("model"),
   requestedProvider: metaText("provider"),
   thinkingLevel: metaText("requestedThinkingLevel"),
@@ -34,8 +36,9 @@ const columns = {
 
 const onHarness = (harness: HarnessKind) => sql`coalesce(${metaText("harness")}, 'cohub') = ${harness}`;
 const hasCloudModel = sql`${sessionTurns.model} is not null`;
+const isChat = sql`coalesce(${metaText("mode")}, '') = 'chat'`;
 
-export async function readSessionContinuation(db: Database, sessionId: string, harness: HarnessKind | null): Promise<TurnRequest | null> {
+export async function readSessionContinuation(db: Database, sessionId: string, harness: HarnessKind | null, mode: PromptMode = "agent"): Promise<TurnRequest | null> {
   const segments = await db.select({
     sourceSessionId: sessionTurnSegments.sourceSessionId,
     fromSequence: sessionTurnSegments.fromSequence,
@@ -44,12 +47,21 @@ export async function readSessionContinuation(db: Database, sessionId: string, h
   const ranges = segments.length ? segments : [{ sourceSessionId: sessionId, fromSequence: 1, toSequence: null }];
 
   const recent = await findNewestTurns(db, ranges, RECENT_TURNS);
-  const target = harness ?? (recent[0] ? resolveHarness(recent[0]) : null);
+  const harnessSource = recent.find((row) => row.mode !== "chat")
+    ?? (recent.length < RECENT_TURNS ? undefined : (await findNewestTurns(db, ranges, 1, sql`not ${isChat}`))[0])
+    ?? recent[0];
+  const target = harness ?? (harnessSource ? resolveHarness(harnessSource) : null);
   if (!target) return null;
   const local = isLocalHarness(target);
   const onTarget = (row: TurnRow) => resolveHarness(row) === target;
-  const source = recent.find((row) => onTarget(row) && (local || row.model))
-    ?? (recent.length < RECENT_TURNS ? undefined : (await findNewestTurns(db, ranges, 1, local ? onHarness(target) : and(onHarness("cohub"), hasCloudModel)))[0]);
+  const usable = (row: TurnRow) => onTarget(row) && Boolean(local || row.model);
+  const sameMode = (row: TurnRow) => (row.mode === "chat") === (mode === "chat");
+  const full = recent.length >= RECENT_TURNS;
+  const onSource = local ? onHarness(target) : and(onHarness("cohub"), hasCloudModel);
+  const source = recent.find((row) => usable(row) && sameMode(row))
+    ?? (full ? (await findNewestTurns(db, ranges, 1, and(onSource, mode === "chat" ? isChat : sql`not ${isChat}`)))[0] : undefined)
+    ?? recent.find(usable)
+    ?? (full ? (await findNewestTurns(db, ranges, 1, onSource))[0] : undefined);
   const request = toRequest(target, source);
   if (local && !request.approvalMode) {
     const chosen = recent.find((row) => onTarget(row) && isApprovalMode(row.approvalMode))?.approvalMode;

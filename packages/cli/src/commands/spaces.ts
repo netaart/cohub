@@ -17,7 +17,7 @@ import type { Command } from "commander";
 import { uploadAvatarAsset, uploadChatImageAsset, uploadLikeStickerAsset } from "../avatar.js";
 import { createClient, createRealtimeClient } from "../client.js";
 import { collectOption, readPromptContent } from "../command-input.js";
-import { table, json as outJson, jsonRequested, ok, error, reportError, handleHttp, formatEpochMs, truncateText, excerptColumn, spinner } from "../output.js";
+import { table, json as outJson, jsonRequested, ok, error, reportError, handleHttp, formatEpochMs, truncateText, excerptColumn, spinner, turnUserColumn } from "../output.js";
 import { SESSION_INITIATOR_COLUMN, SESSION_STATUS_COLUMN, sessionArchiveFilter } from "../session-status.js";
 import { explicitSpace, failSpaceTarget, resolveSpace, resolveSpacePath, resolveSpaceRef, resolveSpaceTarget } from "../space.js";
 import { uploadLocalFiles, type LocalUploadEntry } from "../space-files/upload.js";
@@ -84,6 +84,10 @@ type PromptOptions = {
   env?: string[];
   image?: string[];
   note?: boolean;
+  chat?: boolean;
+  systemPrompt?: string;
+  temperature?: string;
+  maxTokens?: string;
   reply?: boolean;
   wait?: boolean;
   stream?: boolean;
@@ -446,6 +450,20 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
   if (opts.reply && (opts.note || scheduleFlags.length)) {
     return error("Conflicting options", "--reply cannot be combined with --note or scheduling");
   }
+  if (!opts.chat) {
+    const chatOnly = Object.entries({ "--system-prompt": opts.systemPrompt, "--temperature": opts.temperature, "--max-tokens": opts.maxTokens })
+      .flatMap(([flag, value]) => value ? [flag] : []);
+    if (chatOnly.length) return error("Missing --chat", `${chatOnly.join(", ")} ${chatOnly.length === 1 ? "needs" : "need"} --chat`);
+  } else {
+    const agentOnly = Object.entries({
+      "--note": opts.note, "--reply": opts.reply, "--approval-mode": opts.approvalMode, "--service-tier": opts.serviceTier,
+      "--read-only": opts.readOnly, "--env": opts.env?.length, "--harness": opts.harness && opts.harness !== "cohub",
+    }).flatMap(([flag, value]) => value ? [flag] : []);
+    if (agentOnly.length) return error("Conflicting options", `--chat cannot be combined with ${agentOnly.join(", ")}`);
+  }
+  const temperature = opts.temperature !== undefined ? Number(opts.temperature) : undefined;
+  if (temperature !== undefined && !Number.isFinite(temperature)) return error("Invalid temperature", "--temperature must be a number");
+  const maxTokens = opts.maxTokens !== undefined ? parseInteger(opts.maxTokens, "max-tokens", { min: 1 }) : undefined;
 
   const requestedThinkingLevel = opts.thinkingLevel?.trim() || undefined;
   const thinkingLevel = isModelThinkingLevel(requestedThinkingLevel) ? requestedThinkingLevel : undefined;
@@ -495,8 +513,15 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
       ...(content ? [{ type: "text" as const, text: content }] : []),
       ...imageBlocks,
     ];
+    const systemPrompt = opts.systemPrompt ? { path: await resolveSpacePath(spaceId, opts.systemPrompt) } : undefined;
     const result = await client.space(spaceId).prompt({
       ...(opts.note ? { mode: "note" as const } : {}),
+      ...(opts.chat ? {
+        mode: "chat" as const,
+        ...(systemPrompt ? { systemPrompt } : {}),
+        ...(temperature !== undefined ? { temperature } : {}),
+        ...(maxTokens !== undefined ? { maxTokens } : {}),
+      } : {}),
       sessionId,
       title: sessionId === opts.session ? opts.title : undefined,
       content: promptContent,
@@ -508,7 +533,7 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
       ...(opts.compactFirst ? { compactFirst: true } : {}),
       ...(isApprovalMode(opts.approvalMode) ? { approvalMode: opts.approvalMode } : {}),
       ...(opts.serviceTier ? { serviceTier: opts.serviceTier } : {}),
-      accessMode: opts.readOnly ? "read_only" : "full_access",
+      ...(opts.chat ? {} : { accessMode: opts.readOnly ? "read_only" as const : "full_access" as const }),
       intent: opts.steer ? "steer" : undefined,
       env: parseEnvOptions(opts.env),
       schedule,
@@ -673,6 +698,10 @@ function withPromptOptions(command: Command): Command {
     .option("--env <key=value>", "Set an environment variable for this turn", collectOption, [])
     .option("--image <path>", "Attach an image", collectOption, [])
     .option("--note", "Record the message without an AI reply")
+    .option("--chat", "Chat with the model on Cohub without tools, under the session's system prompt")
+    .option("--system-prompt <path>", "With --chat: set the session's system prompt from a Space text file (.md, .markdown, .txt, .prompt)")
+    .option("--temperature <n>", "With --chat: sampling temperature for this turn")
+    .option("--max-tokens <n>", "With --chat: maximum output tokens for this turn")
     .option("--reply", "Send the final reply back to the calling Chat and run its Agent")
     .option("--wait", "Wait for the turn to finish and print the final reply")
     .option("--stream", "Stream assistant text while waiting (implies --wait)")
@@ -2026,7 +2055,7 @@ function registerTurns(sessionsCmd: Command): void {
           { key: "sequence", label: "Seq" },
           { key: "id", label: "ID" },
           { key: "status", label: "Status" },
-          excerptColumn("userText", "User"),
+          turnUserColumn("userText"),
           excerptColumn("assistantText", "Assistant"),
           { key: "updatedAt", label: "Updated" },
         ]);
@@ -2069,6 +2098,11 @@ function registerTurns(sessionsCmd: Command): void {
           console.log(`\nHooks (${hooks.runs.length}, ${hooks.durationMs}ms):`);
           for (const run of hooks.runs) console.log(`  ${run.path}  ${run.status}${run.changed?.length ? ` (${run.changed.join(", ")})` : ""}  ${run.durationMs}ms${run.error ? `  ${run.error}` : ""}`);
           if (hooks.taskRunId) console.log(`  logs: cohub tasks get ${hooks.taskRunId}`);
+        }
+        if (result.turn.executionKind === "system_prompt") {
+          const text = result.turn.userContent.flatMap((block) => block.type === "text" ? [block.text] : []).join("");
+          const filename = (result.turn.meta as { filename?: unknown } | null)?.filename;
+          console.log(`\nSystem prompt${typeof filename === "string" && filename ? ` (${filename})` : ""}:\n${text}`);
         }
         const userText = hooks?.original && !opts.sent
           ? hooks.original.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n\n")
@@ -2231,7 +2265,7 @@ function registerTurns(sessionsCmd: Command): void {
           { key: "sequence", label: "Seq" },
           { key: "id", label: "ID" },
           { key: "status", label: "Status" },
-          excerptColumn("userPreview", "User"),
+          turnUserColumn("userPreview"),
           excerptColumn("assistantPreview", "Assistant"),
         ]);
         if (result.hasMore) console.log(`\n  More turns available — next cursor: ${result.nextCursor}`);
@@ -2265,7 +2299,7 @@ function registerTurns(sessionsCmd: Command): void {
           { key: "sequence", label: "Seq" },
           { key: "id", label: "ID" },
           { key: "status", label: "Status" },
-          excerptColumn("userText", "User"),
+          turnUserColumn("userText"),
           excerptColumn("assistantText", "Assistant"),
         ]);
         console.log(`\n  Window — older: ${result.hasMoreOlder ? "yes" : "no"}, newer: ${result.hasMoreNewer ? "yes" : "no"}`);

@@ -1,4 +1,3 @@
-import { extname } from "node:path";
 import { Hono } from "hono";
 import * as z from "zod";
 import {
@@ -23,16 +22,11 @@ import {
   RequestError,
   requestErrorFrom,
   requestErrorResponse,
-  type RequestErrorStatus,
   zodIssueDetails,
 } from "../../lib/request-error.js";
 import { hasPermission } from "../../permissions.js";
 import { getSpaceById } from "../../space-sessions.js";
-import {
-  readSpaceFile,
-  SpaceFsError,
-  spaceFsJsonError,
-} from "../../space-fs-backend.js";
+import { loadSpaceSystemPrompt } from "../../llm/system-prompt.js";
 import { archiveCompletionBestEffort, createModelCallId } from "../../model-call-archive.js";
 import { resolveCompletionModel } from "../../llm/models.js";
 import { loadImageToTextConfig } from "../../llm/image-to-text-config.js";
@@ -56,10 +50,6 @@ const logger = createLogger({ serviceName: "cohub-api" });
 const router = new Hono();
 
 const billingUsageGate = spaceWalletBilling.gate;
-
-const MAX_SYSTEM_PROMPT_CHARS = 500_000;
-const ALLOWED_SYSTEM_PROMPT_EXTENSIONS = [".md", ".markdown", ".txt", ".prompt"] as const;
-const ALLOWED_SYSTEM_PROMPT_EXTENSION_SET = new Set<string>(ALLOWED_SYSTEM_PROMPT_EXTENSIONS);
 
 const contentBlockSchema = z.object({
   type: z.string().min(1),
@@ -131,83 +121,7 @@ function normalizeMessages(raw: z.infer<typeof createCompletionSchema>["messages
 
 async function loadSystemPrompt(spaceId: string, systemPromptPath: string | null | undefined): Promise<{ path: string | null; text: string }> {
   const path = systemPromptPath?.trim() || null;
-  if (!path) return { path: null, text: "" };
-
-  const extension = extname(path).toLowerCase();
-  if (extension && !ALLOWED_SYSTEM_PROMPT_EXTENSION_SET.has(extension)) {
-    throw new RequestError(
-      400,
-      "system_prompt_invalid",
-      `System prompt must be ${ALLOWED_SYSTEM_PROMPT_EXTENSIONS.join("/")} (got ${extension}).`,
-      {
-        path,
-        extension,
-        allowedExtensions: [...ALLOWED_SYSTEM_PROMPT_EXTENSIONS],
-      },
-    );
-  }
-
-  try {
-    const file = await readSpaceFile(spaceId, path, { visibility: "full" });
-    if (!("content" in file) || typeof file.content !== "string") {
-      throw new RequestError(
-        503,
-        "system_prompt_preparing",
-        `System prompt not ready: ${path}`,
-        { path },
-      );
-    }
-    if (file.delivery === "url" || file.kind === "binary") {
-      throw new RequestError(
-        400,
-        "system_prompt_unsupported",
-        `System prompt is binary or too large for inline load: ${path}`,
-        {
-          path,
-          kind: file.kind,
-          delivery: file.delivery,
-        },
-      );
-    }
-    if (file.content.length > MAX_SYSTEM_PROMPT_CHARS) {
-      throw new RequestError(
-        413,
-        "system_prompt_too_large",
-        `System prompt exceeds ${MAX_SYSTEM_PROMPT_CHARS} characters (${file.content.length}).`,
-        {
-          path,
-          charCount: file.content.length,
-          maxChars: MAX_SYSTEM_PROMPT_CHARS,
-        },
-      );
-    }
-    return { path, text: file.content };
-  } catch (error) {
-    if (error instanceof RequestError) throw error;
-    if (error instanceof SpaceFsError) {
-      if (error.code === "path_not_found" || error.status === 404) {
-        throw new RequestError(
-          404,
-          "system_prompt_not_found",
-          `System prompt not found: ${path}`,
-          { path, causeCode: error.code },
-        );
-      }
-      throw new RequestError(
-        error.status as RequestErrorStatus,
-        error.code.startsWith("system_prompt_") ? error.code : `system_prompt_${error.code}`,
-        `System prompt load failed (${path}): ${error.message}`,
-        { path, causeCode: error.code },
-      );
-    }
-    const { status, body: errBody } = spaceFsJsonError(error);
-    throw new RequestError(
-      status as RequestErrorStatus,
-      errBody.code.startsWith("system_prompt_") ? errBody.code : `system_prompt_${errBody.code}`,
-      `System prompt load failed (${path}): ${errBody.message}`,
-      { path, causeCode: errBody.code },
-    );
-  }
+  return path ? loadSpaceSystemPrompt(spaceId, path) : { path: null, text: "" };
 }
 
 async function recordCompletionBilling(input: {

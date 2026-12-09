@@ -1,7 +1,7 @@
 import type { AgentTool, StreamFn } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream, type Api, type AssistantMessageEvent, type AssistantMessageEventStream, type Context, type Model, type SimpleStreamOptions, type TranscriptContext, toToolDeclaration, type AssistantMessage } from "@earendil-works/pi-ai";
 import { context } from "@opentelemetry/api";
-import { sumStatsUsage } from "@cohub/protocol/model";
+import { sumStatsUsage, type ChatSampling } from "@cohub/protocol/model";
 import type { Usage } from "@cohub/protocol/core";
 import { createRequestMetric, persistRequestMetric } from "../metrics.js";
 import { logger } from "../logger.js";
@@ -118,6 +118,7 @@ export type StreamRuntime = {
   threadId: string;
   systemPrompt: string;
   tools: ToolLike[];
+  sampling?: ChatSampling;
 };
 
 /**
@@ -131,7 +132,7 @@ export type StreamRuntime = {
  */
 function toRequestContext(ctx: TranscriptContext, runtime: StreamRuntime): Context {
   return {
-    systemPrompt: runtime.systemPrompt,
+    systemPrompt: runtime.systemPrompt || undefined,
     tools: runtime.tools.map(toToolDeclaration),
     messages: ctx.messages.filter((message) => message.role !== "system"),
   };
@@ -213,6 +214,7 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
         const models = createModelsFromRegistry(runtime.modelRegistry, model);
         const requestOptions = {
           ...options,
+          ...runtime.sampling,
           threadId: runtime.threadId,
           imageInputCache: toolCtx?.imageInputCache,
           headers: model.provider === "cohub"

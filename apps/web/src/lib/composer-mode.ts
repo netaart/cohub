@@ -1,7 +1,8 @@
-export type ComposerMode = "agent" | "create" | "note";
+export type ComposerMode = "agent" | "chat" | "create" | "note";
 
 export const COMPOSER_MODES: readonly ComposerMode[] = [
 	"agent",
+	"chat",
 	"create",
 	"note",
 ];

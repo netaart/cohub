@@ -1,4 +1,4 @@
-import { leadingCommand, resolveHarness, RUNTIME_MAX_BATCH_INPUT_BYTES, RUNTIME_MAX_BATCH_MESSAGES } from "@cohub/protocol";
+import { isChatTurn, leadingCommand, readChatSampling, readSystemPromptTurnId, resolveHarness, RUNTIME_MAX_BATCH_INPUT_BYTES, RUNTIME_MAX_BATCH_MESSAGES } from "@cohub/protocol";
 
 /**
  * Bound one claim so a single Runtime execution stays inside the transfer budget.
@@ -24,7 +24,8 @@ export function limitBatchSize<T>(
 export function limitBatchToExecutionSettings<T extends { meta: unknown }>(turns: T[]): T[] {
   const settingsOf = (turn: T) => {
     const meta = turn.meta && typeof turn.meta === "object" ? turn.meta as { approvalMode?: unknown } : {};
-    return `${resolveHarness(meta)}:${String(meta.approvalMode)}`;
+    const mode = isChatTurn(meta) ? `chat:${readSystemPromptTurnId(meta)}:${JSON.stringify(readChatSampling(meta))}` : "agent";
+    return `${resolveHarness(meta)}:${String(meta.approvalMode)}:${mode}`;
   };
   const first = turns[0];
   if (!first) return turns;

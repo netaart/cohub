@@ -7,7 +7,7 @@ import type { Job } from "bullmq";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { resolveRuntimeModelsConfig } from "@cohub/infra/config-runtime/models";
-import type { AgentTurnAbortEvent } from "@cohub/protocol";
+import type { AgentTurnAbortEvent, RuntimeContextMessage } from "@cohub/protocol";
 import type { ClaimedTurnBatch } from "../batch.js";
 
 const root = await mkdtemp(join(tmpdir(), "cohub-agent-identity-"));
@@ -31,6 +31,9 @@ const calls: Call[] = [];
 const claims: ClaimedTurnBatch[] = [];
 const abortEvents = new Map<string, AgentTurnAbortEvent>();
 let beforePrompt: ((turnId: string) => void) | null = null;
+const contextMessages = new Map<string, RuntimeContextMessage[]>();
+const systemPromptLoads: string[] = [];
+let storedSystemPrompt: { text: string; filename?: string | null } | null = null;
 
 function textOf(content: unknown) {
   return Array.isArray(content) ? content.map((block) => (block as { text?: string }).text ?? "").join("") : "";
@@ -91,9 +94,10 @@ mock.module("../runtime/env-cache.js", { exports: { loadSpaceEnvSnapshot: async 
 mock.module("../runtime/cross-space-query-access.js", { exports: { resolveSpaceFileVisibility: async () => "full", assertSpaceFileViewAccess: async () => {} } });
 mock.module("../runtime/remote-runtime.js", { exports: { executeRemoteHarnessTurn: unavailable, markRuntimeRecovery: unavailable, RuntimeExecutionUncertainError: class extends Error {} } });
 mock.module("../runtime/context-store.js", { exports: {
-  loadRuntimeContext: async () => ({ complete: true, revision: "r1", throughTurnId: null, messages: [], resolvedTurnIds: [], settledTurnIds: [] }),
+  loadRuntimeContext: async (input: { sessionId: string }) => ({ complete: true, revision: "r1", throughTurnId: null, messages: contextMessages.get(input.sessionId) ?? [], resolvedTurnIds: [], settledTurnIds: [] }),
   loadRequestedThinkingLevel: async () => null,
   loadRequestedContextWindow: async () => null,
+  loadSystemPrompt: async (turnId: string) => { systemPromptLoads.push(turnId); return storedSystemPrompt; },
 } });
 
 let duringTool: ((signal?: AbortSignal) => Promise<void>) | null = null;
@@ -128,16 +132,17 @@ const toolReply = (id: string) => sse([
   { type: "message_stop" },
 ]);
 
-type UpstreamRequest = { lastUserText: string; signal?: AbortSignal | null };
+type UpstreamBody = { messages: Array<{ role: string; content: unknown }>; system?: unknown; tools?: unknown[]; temperature?: number; max_tokens?: number };
+type UpstreamRequest = { lastUserText: string; body: UpstreamBody; signal?: AbortSignal | null };
 let replies: Array<(request: UpstreamRequest) => string | Promise<string>> = [];
 const upstream: UpstreamRequest[] = [];
 const previousFetch = globalThis.fetch;
 globalThis.fetch = async (input, init) => {
   const url = input instanceof Request ? input.url : String(input);
   if (!url.startsWith(BASE_URL)) return previousFetch(input, init);
-  const body = JSON.parse(String(init?.body)) as { messages: Array<{ role: string; content: unknown }> };
+  const body = JSON.parse(String(init?.body)) as UpstreamBody;
   const lastUser = body.messages.filter((message) => message.role === "user").at(-1);
-  const request = { lastUserText: typeof lastUser?.content === "string" ? lastUser.content : textOf(lastUser?.content), signal: init?.signal };
+  const request = { lastUserText: typeof lastUser?.content === "string" ? lastUser.content : textOf(lastUser?.content), body, signal: init?.signal };
   upstream.push(request);
   const reply = replies.shift() ?? (() => textReply("ok"));
   return new Response(await reply(request), { status: 200, headers: { "content-type": "text/event-stream" } });
@@ -374,4 +379,32 @@ test("stopping the running Turn reaches its execution", async () => {
   clearActiveAbortEvent(owner.id);
   assert.deepEqual(kinds("abort", "interrupt", "fail"), [{ kind: "abort", turnId: owner.id }]);
   assert.equal(kinds("release").length, 1);
+});
+
+test("a chat Turn runs without tools under the System prompt, and the next agent Turn reads it as context", async () => {
+  const sessionId = crypto.randomUUID();
+  storedSystemPrompt = { text: "Answer like a pirate.", filename: "pirate.md" };
+  contextMessages.set(sessionId, [{ id: "sp", turnId: "sp-turn", role: "system", content: [{ type: "text", text: storedSystemPrompt.text }], meta: { messageKind: "system_prompt", filename: "pirate.md" } }]);
+  const chat = makeTurn(sessionId, "hello");
+  chat.meta = { ...(chat.meta as Record<string, unknown>), mode: "chat", systemPromptTurnId: "sp-turn", temperature: 0.3, maxTokens: 256 };
+  assert.equal(await run(sessionId, [chat]), null);
+  const [chatRequest] = upstream;
+  assert.ok(chatRequest);
+  assert.deepEqual(systemPromptLoads, ["sp-turn"]);
+  assert.equal(chatRequest.body.tools?.length ?? 0, 0);
+  assert.match(JSON.stringify(chatRequest.body.system), /Answer like a pirate\./);
+  assert.equal(chatRequest.body.temperature, 0.3);
+  assert.equal(chatRequest.body.max_tokens, 256);
+  assert.doesNotMatch(JSON.stringify(chatRequest.body.messages), /pirate/);
+
+  const agent = makeTurn(sessionId, "now use tools");
+  assert.equal(await run(sessionId, [agent]), null);
+  storedSystemPrompt = null;
+  const [agentRequest] = upstream;
+  assert.ok(agentRequest);
+  assert.equal(systemPromptLoads.length, 1);
+  assert.ok((agentRequest.body.tools?.length ?? 0) > 0);
+  assert.doesNotMatch(JSON.stringify(agentRequest.body.system ?? ""), /pirate/);
+  assert.match(JSON.stringify(agentRequest.body.messages), /<system_prompt file=\\"pirate.md\\">\\nAnswer like a pirate\./);
+  assert.notEqual(agentRequest.body.temperature, 0.3);
 });
