@@ -246,9 +246,22 @@ if (result.status !== "granted" || result.target.kind !== "space") return;
 const space = client.space(result.target.spaceId);
 ```
 
+To save to the viewer's own Home, ask once for it by kind:
+
+```ts
+const result = await client.auth.authorize({
+  target: { kind: "viewer-home" },
+  scopes: ["file.view", "file.edit"],
+  reason: "Save your work to your Home.",
+});
+if (result.status !== "granted" || result.target.kind !== "space") return;
+const home = client.space(result.target.spaceId);
+```
+
 Key authorization behaviors:
 
-- **Targets:** `{ kind: "account" }` (account-level scopes only), `{ kind: "space", spaceId }`, or `{ kind: "pick-space" }`.
+- **Targets:** `{ kind: "account" }` (account-level scopes only), `{ kind: "space", spaceId }`, `{ kind: "pick-space" }`, or `{ kind: "viewer-home" }`.
+- **The viewer's Home:** `{ kind: "viewer-home" }` targets the viewer's own Home Space in one consent, with no picker and no `user.space.list`. The host finds the Home, creating it first if the viewer has none, and the App learns its `spaceId` only from a granted result; like any target, a live grant renews silently. It never falls back to another Space: when the Home cannot be made, the result is `{ status: "denied", code: "home_unavailable" }`; a transient failure rejects and can be retried.
 - **Return shape:** includes `status`, `requestedTarget`, actual `target`, `resolution`, and `grant`. `status: "cancelled"` is a normal user dismissal, not an error.
 - **Silent shell consent:** targeting `ctx.shell.space.id` is silent when that Space published or installed the App for read-only scopes (`space.view`, `file.view`, `file.view.filtered`, `session.view`, `taskrun.view`, `checkpoint.view`) and `file.edit`. Other Apps ask once, then renew read-only grants silently. Revoked grants always ask again.
 - **Fallback and re-prompting:** unavailable Spaces may fall back to a viewer-controlled Space unless you pass `fallback: "none"`. Pass `alwaysAsk: true` to force the dialog (for example, to switch Spaces).

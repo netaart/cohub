@@ -322,6 +322,7 @@ type SpaceConsentRequest = {
 	alwaysAsk: boolean;
 	spaceLevel: boolean;
 	viewerUuid: string;
+	home?: AppAuthorizeSpaceOption;
 };
 /** Bound a single authorize call so a stalled network can't wedge the flow. */
 const AUTHORIZE_TIMEOUT_MS = 30_000;
@@ -673,7 +674,7 @@ export function createAppBridgeCore(
 		complete = false,
 	) {
 		const request = authorizationRequests.get(requestId);
-		if (request && payload.type === "cohub.app.error" && ["space_inaccessible", "scope_not_held", "app_not_accessible", "consent_required"].includes(String(payload.code))) {
+		if (request && payload.type === "cohub.app.error" && ["space_inaccessible", "scope_not_held", "app_not_accessible", "consent_required", "home_unavailable"].includes(String(payload.code))) {
 			payload = { ...payload, type: "cohub.app.authorize.result", token: null, result: { status: "denied", code: payload.code } };
 		}
 		if (request && payload.type === "cohub.app.authorize.result" && !payload.result) {
@@ -693,7 +694,7 @@ export function createAppBridgeCore(
 			if (payload.type !== "cohub.app.error") payload = { ...payload, result };
 		}
 		if (complete && (payload.type === "cohub.app.authorize.result" || payload.type === "cohub.app.join-space.result" ||
-			(payload.type === "cohub.app.error" && ["invalid_request", "space_inaccessible", "scope_not_held", "app_not_accessible", "consent_required"].includes(String(payload.code))))) {
+			(payload.type === "cohub.app.error" && ["invalid_request", "space_inaccessible", "scope_not_held", "app_not_accessible", "consent_required", "home_unavailable"].includes(String(payload.code))))) {
 			clearAuthorizationIntent(requestId);
 		}
 		const namespace = legacyRequestIds.has(requestId) ? "work" : "app";
@@ -1156,20 +1157,36 @@ export function createAppBridgeCore(
 		}
 	}
 
-	/** The viewer's own Home, created on first use when they have no Space. */
-	async function ensureHomeSpace(): Promise<AppAuthorizeSpaceOption | null> {
-		try {
-			const response = await viewerFetch("/api/me/spaces/home", {
-				method: "POST",
-				headers: { "Content-Type": "application/json", [COHUB_SOURCE_HEADER.via]: "app" },
-				body: JSON.stringify({ appId: app.id }),
+	let viewerHome: { viewerUuid: string; space: Promise<AppAuthorizeSpaceOption> } | null = null;
+
+	function resolveViewerHome(viewerUuid: string): Promise<AppAuthorizeSpaceOption> {
+		if (viewerHome?.viewerUuid !== viewerUuid) {
+			const space = fetchViewerHome();
+			viewerHome = { viewerUuid, space };
+			space.catch(() => {
+				if (viewerHome?.space === space) viewerHome = null;
 			});
-			if (!response?.ok) return null;
-			const space = (await response.json()) as RawSpacePayload | null;
-			return space ? toSpaceOption(space) : null;
-		} catch {
-			return null;
 		}
+		return viewerHome.space;
+	}
+
+	async function fetchViewerHome(): Promise<AppAuthorizeSpaceOption> {
+		const response = await viewerFetch("/api/me/spaces/home", {
+			method: "POST",
+			headers: { "Content-Type": "application/json", [COHUB_SOURCE_HEADER.via]: "app" },
+			body: JSON.stringify({ appId: app.id }),
+		});
+		const body = (await response?.json().catch(() => null)) as (RawSpacePayload & { message?: unknown }) | null;
+		const space = response?.ok && body ? toSpaceOption(body) : null;
+		if (!space) {
+			const definitive = response?.status === 403 || response?.status === 409;
+			throw new AppAuthorizationError(
+				typeof body?.message === "string" ? body.message : "Couldn't open your Home Space. Please try again.",
+				response?.status ?? 0,
+				definitive ? "home_unavailable" : "request_failed",
+			);
+		}
+		return space;
 	}
 
 	const pickedSpaceStorageKey = `cohub:app-picked-space:${app.id}`;
@@ -1362,7 +1379,7 @@ export function createAppBridgeCore(
 				replyForRequest(data.requestId, { type: "cohub.app.error", code: "invalid_request", message: "Offline access covers Space permissions only." }, true);
 				return;
 			}
-			authorizationRequests.set(data.requestId, input);
+			authorizationRequests.set(data.requestId, input.target.kind === "viewer-home" ? { ...input, fallback: "none" } : input);
 			data = { requestId: data.requestId, ...input, type: "cohub.app.authorize", scopes: input.scopes as Permission[], spaceId: input.target.kind === "space" ? input.target.spaceId : undefined, selectSpace: input.target.kind === "pick-space" };
 		}
 		if (!data.requestId) return;
@@ -1530,10 +1547,21 @@ export function createAppBridgeCore(
 			}
 			if (data.type === "cohub.app.authorize" || data.type === "cohub.work.authorize") {
 				const scopes = sanitizeRequestedScopes(data.scopes);
+				let home: AppAuthorizeSpaceOption | undefined;
+				if (authorizationRequests.get(data.requestId)?.target.kind === "viewer-home") {
+					const viewer = await getViewerUuid();
+					if (!viewer) {
+						rememberAuthorization(data as Record<string, unknown>);
+						await startSignIn();
+						return;
+					}
+					home = await resolveViewerHome(viewer);
+				}
 				const spaceId =
-					typeof data.spaceId === "string" && data.spaceId
+					home?.id ??
+					(typeof data.spaceId === "string" && data.spaceId
 						? data.spaceId
-						: undefined;
+						: undefined);
 				// Picker mode only applies when the app does not already know the
 				// target space.
 				const selectSpace = data.selectSpace === true && !spaceId;
@@ -1742,17 +1770,18 @@ export function createAppBridgeCore(
 					scopes.some((scope) => !isUserLevelPermission(scope));
 
 				// Fast path: renew without loading the Space list when the target is
-				// already known client-side — account-level grants, or the Space the app
-				// was invoked in. A returning viewer thus skips the list round trip and
-				// is not blocked by a transient list failure.
+				// already known client-side — account-level grants, the viewer's Home, or
+				// the Space the app was invoked in. A returning viewer thus skips the list
+				// round trip and is not blocked by a transient list failure.
 				const contextSpaceId = resolveContextSpaceId();
+				const knownSpaceId = home?.id ?? contextSpaceId;
 				const preListTargets = !spaceLevel
 					? listGrantedAppSpacesForScopes(viewerUuid, app.id, scopes, app.spaceId)
-					: (spaceId === undefined || spaceId === contextSpaceId) &&
+					: (home || spaceId === undefined || spaceId === contextSpaceId) &&
 						  !selectSpace &&
-						  contextSpaceId &&
-						  hasGrantedAppScopes(viewerUuid, app.id, scopes, contextSpaceId)
-						? [contextSpaceId]
+						  knownSpaceId &&
+						  hasGrantedAppScopes(viewerUuid, app.id, scopes, knownSpaceId)
+						? [knownSpaceId]
 						: [];
 				if (
 					!alwaysAsk &&
@@ -1771,6 +1800,7 @@ export function createAppBridgeCore(
 					alwaysAsk,
 					spaceLevel,
 					viewerUuid,
+					home,
 				});
 			}
 		} catch (error) {
@@ -1806,14 +1836,16 @@ export function createAppBridgeCore(
 	 * opens the dialog. Runs again from `confirmAuth` when the list failed to load.
 	 */
 	async function presentSpaceConsent(reserved: AppAuthorizeRequest, request: SpaceConsentRequest) {
-		const { requestId, spaceId, selectSpace, scopes, alwaysAsk, spaceLevel, viewerUuid } = request;
+		const { requestId, spaceId, selectSpace, scopes, alwaysAsk, spaceLevel, viewerUuid, home } = request;
 		const lastPicked = readLastPickedSpace();
-		let spaces = spaceLevel
-			? await listViewerSpaces(spaceId, [...contextSpaceIds(), lastPicked])
-			: undefined;
+		let spaces = home
+			? [home]
+			: spaceLevel
+				? await listViewerSpaces(spaceId, [...contextSpaceIds(), lastPicked])
+				: undefined;
 		if (state.pendingAuth !== reserved) return;
 		if (spaces && spaces.length === 0) {
-			const fallback = await ensureHomeSpace();
+			const fallback = await resolveViewerHome(viewerUuid).catch(() => null);
 			if (state.pendingAuth !== reserved) return;
 			if (fallback) spaces = [fallback];
 		}
@@ -2171,6 +2203,7 @@ export function createAppBridgeCore(
 			// failures keep their message because the viewer can act on them (e.g. a
 			// Space that already exists).
 			if (error instanceof AppAuthorizationError) {
+				viewerHome = null;
 				emitDiagnostic({
 					code: error.code ?? "authorize_failed",
 					message: error.message,

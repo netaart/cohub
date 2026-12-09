@@ -4,6 +4,7 @@ export const appAuthorizationTargetSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("account") }),
   z.object({ kind: z.literal("space"), spaceId: z.string().min(1) }),
   z.object({ kind: z.literal("pick-space") }),
+  z.object({ kind: z.literal("viewer-home") }),
 ]);
 
 /**

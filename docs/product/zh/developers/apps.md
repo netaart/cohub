@@ -245,9 +245,22 @@ if (result.status !== "granted" || result.target.kind !== "space") return;
 const space = client.space(result.target.spaceId);
 ```
 
+要保存到访客自己的 Home，按类型请求一次即可：
+
+```ts
+const result = await client.auth.authorize({
+  target: { kind: "viewer-home" },
+  scopes: ["file.view", "file.edit"],
+  reason: "把作品保存到你的 Home。",
+});
+if (result.status !== "granted" || result.target.kind !== "space") return;
+const home = client.space(result.target.spaceId);
+```
+
 关键行为：
 
-- **目标类型：** `{ kind: "account" }`（仅接受账号级 scope）、`{ kind: "space", spaceId }` 或 `{ kind: "pick-space" }`。
+- **目标类型：** `{ kind: "account" }`（仅接受账号级 scope）、`{ kind: "space", spaceId }`、`{ kind: "pick-space" }` 或 `{ kind: "viewer-home" }`。
+- **访客的 Home：** `{ kind: "viewer-home" }` 一次确认即授权到访客自己的 Home Space，不弹选择器，也不需要 `user.space.list`。宿主负责查找 Home（访客没有时先创建），App 只能从授权成功的结果里拿到它的 `spaceId`；和其他目标一样，有效授权会静默续期。不会回退到其他 Space：Home 无法创建时返回 `{ status: "denied", code: "home_unavailable" }`；临时失败会直接报错，可以重试。
 - **返回结果：** 包含 `status`、`requestedTarget`、实际 `target`、`resolution` 与 `grant`。`status: "cancelled"` 表示访客取消，不属于异常。
 - **静默 Shell 授权：** 当目标正好是 `ctx.shell.space.id`，且该 Space 发布或安装了此 App 时，只读 scope（`space.view`、`file.view`、`file.view.filtered`、`session.view`、`taskrun.view`、`checkpoint.view`）与 `file.edit` 会静默通过。其他 App 询问一次后可静默续期只读权限；一旦被撤销则再次弹窗。
 - **回退与重新询问：** 目标 Space 不可用时可能回退到访客可控制的 Space，传 `fallback: "none"` 可禁用回退；传 `alwaysAsk: true` 可强制弹窗（如切换 Space）。
