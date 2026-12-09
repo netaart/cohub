@@ -1,5 +1,6 @@
 import process from "node:process";
 import { currentUsagePercent, extractBillingPayload, type UsageLimits } from "@neta-art/cohub";
+import { type AuthClearRecord, formatAuthClearReason } from "./auth.js";
 import { fetchFailureReason, isFetchFailure } from "./network-error.js";
 
 // -- Table rendering ---------------------------------------------------------
@@ -248,7 +249,11 @@ export function handleHttp(e: unknown, hint?: string): never {
   }
 
   if (e instanceof Error && e.name === "AuthRequiredError") {
-    return error("not authenticated", "run `cohub auth login`");
+    const lastClear = (e as { lastClear?: AuthClearRecord }).lastClear;
+    const detail = lastClear
+      ? `${formatAuthClearReason(lastClear)} · run \`cohub auth login\``
+      : "run `cohub auth login`";
+    return error("not authenticated", detail);
   }
 
   if (status === 402) {
