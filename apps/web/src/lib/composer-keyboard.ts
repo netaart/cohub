@@ -23,3 +23,43 @@ export function isMobileComposerInput(): boolean {
 	const deviceType = getCurrentDeviceType();
 	return deviceType === "mobile" || deviceType === "tablet";
 }
+
+export type MenuNavAction = "next" | "previous" | "first" | "last" | "accept";
+
+type MenuNavKeyboardEvent = Pick<
+	KeyboardEvent,
+	| "altKey"
+	| "ctrlKey"
+	| "isComposing"
+	| "key"
+	| "keyCode"
+	| "metaKey"
+	| "shiftKey"
+>;
+
+export function getMenuNavAction(
+	event: MenuNavKeyboardEvent,
+): MenuNavAction | null {
+	if (isComposingKeyboardEvent(event)) return null;
+	const key = event.key.toLowerCase();
+	const emacs = event.ctrlKey && !event.metaKey && !event.altKey;
+	if (event.key === "ArrowDown" || (emacs && key === "n")) return "next";
+	if (event.key === "ArrowUp" || (emacs && key === "p")) return "previous";
+	if (event.key === "Home") return "first";
+	if (event.key === "End") return "last";
+	if ((event.key === "Tab" || event.key === "Enter") && !event.shiftKey) {
+		return "accept";
+	}
+	return null;
+}
+
+export function moveMenuIndex(
+	action: Exclude<MenuNavAction, "accept">,
+	index: number,
+	count: number,
+): number {
+	if (action === "first") return 0;
+	if (action === "last") return count - 1;
+	if (action === "next") return Math.min(index + 1, count - 1);
+	return Math.max(index - 1, 0);
+}

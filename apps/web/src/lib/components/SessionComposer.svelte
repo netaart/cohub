@@ -9,7 +9,6 @@ import type {
 	VoiceInputClient,
 } from "@neta-art/cohub";
 import {
-	Check,
 	ChevronDown,
 	Maximize2,
 	Mic,
@@ -20,6 +19,7 @@ import {
 } from "lucide-svelte";
 import { flushSync, onMount } from "svelte";
 import ComposerModelTrigger from "#lib/components/composer/ComposerModelTrigger.svelte";
+import ComposerModeMenu from "#lib/components/composer/ComposerModeMenu.svelte";
 import ComposerRuntimePicker from "#lib/components/composer/ComposerRuntimePicker.svelte";
 import ComposerSubmitButton from "#lib/components/composer/ComposerSubmitButton.svelte";
 import ComposerSurface from "#lib/components/composer/ComposerSurface.svelte";
@@ -54,11 +54,14 @@ import {
 } from "#lib/composer-expansion.ts";
 import {
 	getComposerKeyAction,
+	getMenuNavAction,
 	isMobileComposerInput,
+	moveMenuIndex,
 } from "#lib/composer-keyboard.ts";
 import {
 	COMPOSER_MODES,
 	type ComposerMode,
+	matchComposerModeCommand,
 	parseComposerModeCommand,
 } from "#lib/composer-mode.ts";
 import {
@@ -237,14 +240,13 @@ const locale = $derived(getLocale());
 const composerPlaceholder = $derived(
 	placeholder || m.composer_placeholder({}, { locale }),
 );
-const modeLabel = (item: ComposerMode) =>
-	item === "agent"
-		? m.composer_agent({}, { locale })
-		: item === "chat"
-			? m.composer_chat({}, { locale })
-			: item === "create"
-				? m.composer_create({}, { locale })
-				: m.composer_note({}, { locale });
+const modeLabels = $derived<Record<ComposerMode, string>>({
+	agent: m.composer_agent({}, { locale }),
+	chat: m.composer_chat({}, { locale }),
+	create: m.composer_create({}, { locale }),
+	note: m.composer_note({}, { locale }),
+});
+const modeLabel = (item: ComposerMode) => modeLabels[item];
 
 let rootEl = $state<HTMLDivElement | null>(null);
 let surfaceEl = $state<HTMLElement | null>(null);
@@ -288,6 +290,8 @@ const mentionMenuPlacement = $derived<ComposerMenuPlacement>(
 	isComposerExpanded ? "inside-top" : "above",
 );
 let showModeMenu = $state(false);
+let selectedModeSuggestionIndex = $state(0);
+let dismissedModeSuggestionDraft = $state<string | null>(null);
 let voiceClient: VoiceInputClient | null = null;
 let voicePrefix = "";
 let voiceSuffix = "";
@@ -399,6 +403,17 @@ const slashCommandResults = $derived(
 	slashCommandToken
 		? rankSlashCommands(slashCommandIndex, slashCommandToken.query)
 		: [],
+);
+
+const modeSuggestions = $derived(
+	onmodechange ? (matchComposerModeCommand(value, modeLabels) ?? []) : [],
+);
+const showModeSuggestions = $derived(
+	modeSuggestions.length > 0 &&
+		isTextareaFocused &&
+		!disabled &&
+		!sending &&
+		dismissedModeSuggestionDraft !== value,
 );
 
 const slashCommandQuery = $derived(slashCommandToken?.query ?? "");
@@ -646,25 +661,33 @@ function toggleComposerExpansion() {
 
 function submitDraft() {
 	if (submitDisabled || !hasDraft) return;
-	closeVoiceInput();
-	const commandMode = onmodechange ? parseComposerModeCommand(value) : null;
-	if (commandMode && commandMode !== mode) {
-		value = "";
-		showModeMenu = false;
-		onmodechange?.(commandMode);
-		requestAnimationFrame(() => {
-			textareaEl?.focus();
-			setTextareaSelection(0);
-			resizeTextarea();
-			refreshMentionState();
-		});
+	const commandMode = onmodechange
+		? parseComposerModeCommand(value, modeLabels)
+		: null;
+	if (commandMode) {
+		applyComposerModeCommand(commandMode);
 		return;
 	}
+	closeVoiceInput();
 	onsubmit();
 	// Keep typing on desktop; dismiss the keyboard on mobile.
 	if (isMobileComposerInput()) textareaEl?.blur();
 	else textareaEl?.focus({ preventScroll: true });
 	collapseComposer();
+}
+
+function applyComposerModeCommand(next: ComposerMode) {
+	closeVoiceInput();
+	value = "";
+	showModeMenu = false;
+	selectedModeSuggestionIndex = 0;
+	if (next !== mode) onmodechange?.(next);
+	requestAnimationFrame(() => {
+		textareaEl?.focus();
+		setTextareaSelection(0);
+		resizeTextarea();
+		refreshMentionState();
+	});
 }
 
 function applyVoiceText(partialText = "") {
@@ -833,6 +856,7 @@ function dismissSpaceMentions() {
 }
 
 function handleComposerInput() {
+	dismissedModeSuggestionDraft = null;
 	scheduleResizeTextarea();
 	// Input path: wait a frame so Safari caret is settled before detect.
 	scheduleCaretSyncAndRefresh();
@@ -1340,6 +1364,11 @@ $effect(() => {
 });
 
 $effect(() => {
+	modeSuggestions;
+	selectedModeSuggestionIndex = 0;
+});
+
+$effect(() => {
 	const shouldShow =
 		slashCommandActive &&
 		!showSpaceMentions &&
@@ -1578,6 +1607,8 @@ $effect(() => {
 							onblur={handleComposerBlur}
 							onfocus={handleComposerFocus}
 						onkeydown={(event) => {
+							if (isComposingKeyboardEvent(event)) return;
+
 							if (event.key === 'Escape' && showSpaceMentions) {
 								event.preventDefault();
 								dismissSpaceMentions();
@@ -1585,40 +1616,37 @@ $effect(() => {
 							}
 
 							if (showSpaceMentions) {
-								const key = event.key.toLowerCase();
-								const isEmacsNext = event.ctrlKey && !event.metaKey && !event.altKey && key === 'n';
-								const isEmacsPrevious = event.ctrlKey && !event.metaKey && !event.altKey && key === 'p';
-								if (mentionItems.length > 0 && (event.key === 'ArrowDown' || isEmacsNext)) {
+								const action = getMenuNavAction(event);
+								if (action === 'accept' && (mentionItems.length > 0 || !spaceMentionLocalReady)) {
 									event.preventDefault();
-									selectSpaceMentionIndex(Math.min(selectedSpaceMentionIndex + 1, mentionItems.length - 1));
+									const selected = mentionItems[selectedSpaceMentionIndex];
+									if (selected) applySpaceMention(selected);
 									return;
 								}
-								if (mentionItems.length > 0 && (event.key === 'ArrowUp' || isEmacsPrevious)) {
+								if (action && action !== 'accept' && mentionItems.length > 0) {
 									event.preventDefault();
-									selectSpaceMentionIndex(Math.max(selectedSpaceMentionIndex - 1, 0));
+									selectSpaceMentionIndex(moveMenuIndex(action, selectedSpaceMentionIndex, mentionItems.length));
 									return;
 								}
-								if (mentionItems.length > 0 && event.key === 'Home') {
+							}
+
+							if (showModeSuggestions) {
+								if (event.key === 'Escape') {
 									event.preventDefault();
-									selectSpaceMentionIndex(0);
+									dismissedModeSuggestionDraft = value;
 									return;
 								}
-								if (mentionItems.length > 0 && event.key === 'End') {
+								const action = getMenuNavAction(event);
+								if (action === 'accept') {
 									event.preventDefault();
-									selectSpaceMentionIndex(mentionItems.length - 1);
+									const selected = modeSuggestions[selectedModeSuggestionIndex];
+									if (selected) applyComposerModeCommand(selected);
 									return;
 								}
-								if (
-									(mentionItems.length > 0 || !spaceMentionLocalReady) &&
-									(event.key === 'Tab' ||
-										(event.key === 'Enter' && !isComposingKeyboardEvent(event)))
-								) {
-									if (!(event.key === 'Enter' && event.shiftKey)) {
-										event.preventDefault();
-										const selected = mentionItems[selectedSpaceMentionIndex];
-										if (selected) applySpaceMention(selected);
-										return;
-									}
+								if (action) {
+									event.preventDefault();
+									selectedModeSuggestionIndex = moveMenuIndex(action, selectedModeSuggestionIndex, modeSuggestions.length);
+									return;
 								}
 							}
 
@@ -1628,45 +1656,17 @@ $effect(() => {
 								return;
 							}
 
-							if (showPromptSuggestions && (slashCommandResults.length > 0 || slashCommandLoading)) {
-								const key = event.key.toLowerCase();
-								const isEmacsNext = event.ctrlKey && !event.metaKey && !event.altKey && key === 'n';
-								const isEmacsPrevious = event.ctrlKey && !event.metaKey && !event.altKey && key === 'p';
-
-								if (slashCommandResults.length > 0 && (event.key === 'ArrowDown' || isEmacsNext)) {
+							if (showPromptSuggestions && slashCommandResults.length > 0) {
+								const action = getMenuNavAction(event);
+								if (action === 'accept') {
 									event.preventDefault();
-									selectedPromptIndex = Math.min(selectedPromptIndex + 1, slashCommandResults.length - 1);
+									const selected = slashCommandResults[selectedPromptIndex];
+									if (selected) applyPromptTemplate(selected);
 									return;
 								}
-								if (slashCommandResults.length > 0 && (event.key === 'ArrowUp' || isEmacsPrevious)) {
+								if (action) {
 									event.preventDefault();
-									selectedPromptIndex = Math.max(selectedPromptIndex - 1, 0);
-									return;
-								}
-								if (slashCommandResults.length > 0 && event.key === 'Home') {
-									event.preventDefault();
-									selectedPromptIndex = 0;
-									return;
-								}
-								if (slashCommandResults.length > 0 && event.key === 'End') {
-									event.preventDefault();
-									selectedPromptIndex = slashCommandResults.length - 1;
-									return;
-								}
-								if (
-									slashCommandResults.length > 0 &&
-									(event.key === 'Tab' ||
-										(event.key === 'Enter' && !isComposingKeyboardEvent(event)))
-								) {
-									if (!(event.key === 'Enter' && event.shiftKey)) {
-										event.preventDefault();
-										const selected = slashCommandResults[selectedPromptIndex];
-										if (selected) applyPromptTemplate(selected);
-										return;
-									}
-								}
-								if (event.key === 'Escape') {
-									showPromptSuggestions = false;
+									selectedPromptIndex = moveMenuIndex(action, selectedPromptIndex, slashCommandResults.length);
 									return;
 								}
 							}
@@ -1705,6 +1705,22 @@ $effect(() => {
 						}}
 						onselect={applyPromptTemplate}
 					/>
+
+					{#if showModeSuggestions}
+						<ComposerModeMenu
+							class={`absolute left-2 ${isComposerExpanded ? 'top-9' : 'bottom-[calc(100%+0.5rem)]'}`}
+							variant="suggest"
+							items={modeSuggestions}
+							current={mode}
+							label={modeLabel}
+							ariaLabel={m.composer_mode({}, { locale })}
+							selectedIndex={selectedModeSuggestionIndex}
+							onhighlight={(index) => {
+								selectedModeSuggestionIndex = index;
+							}}
+							onselect={applyComposerModeCommand}
+						/>
+					{/if}
 
 					<SpaceMentionMenu
 						open={showSpaceMentions}
@@ -1756,31 +1772,20 @@ $effect(() => {
 									</button>
 									{#if showModeMenu}
 										<button type="button" class="fixed inset-0 z-30 cursor-default" aria-hidden="true" tabindex="-1" onclick={() => { showModeMenu = false; }}></button>
-										<div
-											class="menu-surface absolute bottom-full left-0 z-40 mb-1.5 w-36 overflow-hidden p-1"
-											role="menu"
-											tabindex="-1"
-											aria-label={m.composer_mode({}, { locale })}
-											onkeydown={(event) => {
-												if (event.key === "Escape") showModeMenu = false;
+										<ComposerModeMenu
+											class="absolute bottom-full left-0 mb-1.5"
+											items={COMPOSER_MODES}
+											current={mode}
+											label={modeLabel}
+											ariaLabel={m.composer_mode({}, { locale })}
+											onselect={(item) => {
+												onmodechange?.(item);
+												showModeMenu = false;
 											}}
-										>
-											{#each COMPOSER_MODES as item}
-												<button
-													type="button"
-													class={`flex min-h-10 w-full items-center gap-2 rounded px-2 text-left text-[12px] transition-colors hover:bg-bg-hover ${mode === item ? "text-text-primary" : "text-text-secondary"}`}
-													role="menuitemradio"
-													aria-checked={mode === item}
-													onclick={() => {
-														onmodechange?.(item);
-														showModeMenu = false;
-													}}
-												>
-													<span class="flex-1">{modeLabel(item)}</span>
-													{#if mode === item}<Check class="h-3.5 w-3.5 text-brand" />{/if}
-												</button>
-											{/each}
-										</div>
+											onescape={() => {
+												showModeMenu = false;
+											}}
+										/>
 									{/if}
 								</div>
 							{/if}
