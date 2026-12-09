@@ -1,5 +1,33 @@
 # @neta-art/cohub-cli
 
+## 10.45.0
+
+### Minor Changes
+
+- d072b54: Local harness Turns now record their model requests: each call's start, end, time to first token, model and, where the harness reports it per call, token usage. Session statistics show model time for Turns that Cohub runs in Claude Code, WorkBuddy, Codex, Pi, Cursor and Antigravity, and for Claude Code, WorkBuddy, Codex and Pi Turns synced from their session files, instead of counting it all as other time. A request starts when the harness begins waiting on the model, so prompt processing counts as model time. Turns without request timing, such as earlier Turns, show their time as "Model + other". Local Pi Turns also record tool time. `cohub spaces sessions stats` lists tool time and that combined time. The SDK exports `RequestMetric` and `TURN_MAX_REQUESTS`, and `turn.end` events and native Turn completions carry `requests`.
+- 0fc7d18: Space hooks can now run before a prompt is sent: a `session.prompt.submit` hook reads the prompt as JSON on stdin and may rewrite its content, switch its model or thinking level, or block it with exit code 2. The SDK exports `readTurnHooksMeta` and the prompt hook types; a blocked prompt returns `422` with code `prompt_blocked`. The CLI prints one `hooks` line after sending when a hook changed, blocked or failed the prompt, `cohub spaces sessions turns get` shows the prompt as written (`--sent` for what was sent), and session stats include hook runs, time, failures and blocked prompts.
+- 6c8037f: Chats can switch any message to chat mode: the Turn runs the model on Cohub without tools, under the Chat's own system prompt instead of the Agent's, and the next message can switch back. `prompt` takes `mode: "chat"` with `systemPrompt` (`{ path }` of a Space text file, read once when the prompt is accepted, or `{ text, filename? }`), `temperature` and `maxTokens`, and answers with `systemPromptTurnId`. A system prompt is its own Turn (`executionKind: "system_prompt"`) written just before the message and stays in effect until the next one; Turn index items report it as `systemPrompt`. The SDK exports `SystemPrompt`, `SystemPromptInput` and `projectionContextMessage`. `cohub prompt` adds `--chat`, `--system-prompt <path>`, `--temperature` and `--max-tokens`, and turn tables label system prompt Turns.
+- a2a538a: `space.files.get(path)` reads a file in one call: it returns a `SpaceFile` with `text()`, `json()` and `bytes()`, or `null` when nothing is at `path`. It waits while the file is prepared for delivery (`timeoutMs`, default 15 s), fetches CDN-delivered bytes without credentials, and decodes base64 for you; a symlink in a cloud Space throws `symlink_not_supported` (a local Runtime follows it) and a file still not ready throws `file_preparing`, never `null`. Concurrent calls share batched requests. `checkpoints(id).files.get(path)` reads saved files the same way.
+  
+  `space.files.stat(path)` describes an entry without reading it (`SpaceFsEntry | null`), served by the new `GET /api/spaces/:id/fs/stat`. `GET /fs/file` accepts `waitMs` (up to 20 s) to hold a read while the file is prepared; the SDK sends it when it retries.
+  
+  `readBoardId(files, path)` and `symlinkOf(error)` are exported: a symlink error carries the link, so viewers can show where it points. `files.read()`, `checkpoints(id).files.read()`, `files.readMany()` and per-call `fetch` arguments on file reads are deprecated; `read()` keeps working for existing apps.
+  `cohub spaces files cat --json` and `cohub spaces checkpoints show --json` print `{ path, name, size, mimeType, mtimeMs, url, content }`: `content` is a text file's content up to 10 MB, also when it is served from the CDN, and `null` otherwise; `cat` writes the bytes of any file. `checkpoints show` writes the file's exact bytes like `cat`, and refuses binary content on a terminal.
+  
+  Hosts: no action.
+
+### Patch Changes
+
+- ba99cf4: A Turn no longer fails with "No conversation found" when its native session file moved out of the harness's reach, such as after a `CLAUDE_CONFIG_DIR` switch; it is restored from the archive or saved history instead.
+- a95beaf: Claude Code Turns that a Cohub-run process starts on its own, such as replies after background work and subagent threads, now record the provider and endpoint host of that process, instead of syncing without a provider. Claude Code's provider now also follows the `ANTHROPIC_BASE_URL` in its settings `env`, as its host already did, and Cursor's synced Turns record `cursor` as their provider.
+- Updated dependencies [ceac536]
+- Updated dependencies [d072b54]
+- Updated dependencies [0fc7d18]
+- Updated dependencies [49ed784]
+- Updated dependencies [6c8037f]
+- Updated dependencies [a2a538a]
+  - @neta-art/cohub@13.39.0
+
 ## 10.44.0
 
 ### Minor Changes
