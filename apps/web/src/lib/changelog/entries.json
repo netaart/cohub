@@ -1,5 +1,22 @@
 [
 	{
+		"version": "2.124",
+		"date": "2026-12-09",
+		"tags": ["v2.124.0"],
+		"highlights": [
+			"**Prompt hooks**: A new synchronous `session.prompt.submit` hook event lets Space hooks and platform-level hooks inspect, rewrite (content, model, thinking level), or block a prompt before it becomes a Turn. Blocked prompts return `422 prompt_blocked`, and Web, CLI, channels, turn statistics and task runs all record what was sent versus what the user wrote.",
+			"**Chat mode with per-Chat system prompts**: Any message can now run as `:chat` — the model is called on Cohub without tools, under the Chat's own system prompt instead of the Agent's, with optional `temperature` and `maxTokens`. System prompts are stored as their own `system_prompt` Turns, stay in effect until replaced, and are exposed in the prompt API, `cohub prompt --chat/--system-prompt/--temperature/--max-tokens`, and the Web composer.",
+			"**One-call Space file reads** (`files.get` / `files.stat`): The SDK now collapses symlink, preparing, CDN, base64 and 404 handling into `files.get(path)` with `text()`, `json()` and `bytes()`, plus `files.stat()` backed by the new `GET /fs/stat`. Web editors, board cards, file Apps and CLI `cat --json` all share one `FileView`, replacing divergent per-call retry loops.",
+			"**Checkpoint files served from a bounded in-process cache**: Checkpoint reads no longer store blobs in shared Redis, a leak that could fill it with gigabytes of images and OOM gateway/API writes. An immutable-content LRU (128 MB per process) keyed by git object id now serves files, with single `ls-tree` lookups, shared concurrent misses and parsed directory listings.",
+			"**Model request timing for local harness Turns**: Claude Code, WorkBuddy, Codex, Pi, Cursor and Antigravity now report per-request start, first token, model and usage, so session statistics show real model time, output speed and per-model breakdowns instead of lumping execution into \"Other.\""
+		],
+		"fixes": [
+			"Checkpoint pending diffs no longer report every unchanged file as modified right after a save; copies preserve source mtimes and identical text or links yield no status.",
+			"Local harness Turns recover from \"No conversation found\" when a native session file moved out of reach (for example after a `CLAUDE_CONFIG_DIR` switch), falling back to the archive or projected history.",
+			"Mobile drawer edge swipes are reliable while a chat streams: buttons and links can start swipes, detached nodes relay touch events, and velocity uses the pager's sample window."
+		]
+	},
+	{
 		"version": "2.122",
 		"date": "2026-12-07",
 		"tags": ["v2.122.0"],
