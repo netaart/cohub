@@ -93,7 +93,7 @@ function handleKeydown(event: KeyboardEvent) {
 
 <svelte:window onkeydown={handleKeydown} />
 
-<Dialog {open} {onClose} title={m.create_model_title({}, { locale })} maxWidth="440px">
+<Dialog {open} {onClose} title={m.generation_model_title({}, { locale })} maxWidth="440px">
 	<div class="space-y-2 border-b border-border-subtle/70 p-3">
 		<label class="flex h-9 items-center gap-2 rounded-md bg-bg-input px-3 ring-1 ring-border-subtle focus-within:ring-brand/45">
 			<Search class="h-3.5 w-3.5 shrink-0 text-text-placeholder" />
@@ -101,7 +101,7 @@ function handleKeydown(event: KeyboardEvent) {
 				type="text"
 				bind:value={query}
 				placeholder={m.model_selector_search_placeholder({}, { locale })}
-				aria-label={m.create_model_search_aria({}, { locale })}
+				aria-label={m.generation_model_search_aria({}, { locale })}
 				class="min-w-0 flex-1 bg-transparent text-[13px] text-text-primary outline-none placeholder:text-text-placeholder"
 			/>
 		</label>
@@ -113,7 +113,7 @@ function handleKeydown(event: KeyboardEvent) {
 			{#if loading || (!loaded && !error)}
 				<div class="flex items-center justify-center gap-2 px-4 py-8 text-[13px] text-text-tertiary" role="status">
 					<LoaderCircle class="h-3.5 w-3.5 animate-spin" />
-					<span>{m.create_model_loading({}, { locale })}</span>
+					<span>{m.generation_model_loading({}, { locale })}</span>
 				</div>
 			{:else if error}
 				<div class="flex flex-col items-center gap-3 px-4 py-8 text-center">
@@ -131,7 +131,7 @@ function handleKeydown(event: KeyboardEvent) {
 				<div class="flex flex-col items-center gap-2 px-4 py-8 text-center text-[13px] text-text-tertiary">
 					{query
 						? m.model_selector_no_matching({}, { locale })
-						: m.create_model_no_models({}, { locale })}
+						: m.generation_model_no_models({}, { locale })}
 					{#if view.outsideMatches > 0}
 						<button type="button" class="text-[12px] text-brand hover:underline" onclick={() => (filter = "all")}>
 							{m.generation_category_outside_matches({ count: view.outsideMatches }, { locale })}

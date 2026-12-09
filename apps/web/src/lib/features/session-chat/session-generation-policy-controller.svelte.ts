@@ -35,7 +35,7 @@ export function createSessionGenerationPolicyController(options: {
 	let modelsCatalogUserKey = $state<string | null>(null);
 	let modelsCatalogLoading = $state(false);
 	let modelsCatalogLoaded = $state(false);
-	let modelsCatalogError = $state<string | null>(null);
+	let modelsCatalogFailed = $state(false);
 	let modelsCatalogRequest = 0;
 	let mode = $state<"auto" | "limited">("auto");
 	let selectedModels = $state<Set<string>>(new Set());
@@ -218,7 +218,7 @@ export function createSessionGenerationPolicyController(options: {
 	async function loadModelsCatalog() {
 		const request = ++modelsCatalogRequest;
 		modelsCatalogLoading = true;
-		modelsCatalogError = null;
+		modelsCatalogFailed = false;
 		const userKey = await getCacheUserKeyAsync();
 		if (request !== modelsCatalogRequest) return;
 
@@ -245,7 +245,7 @@ export function createSessionGenerationPolicyController(options: {
 			if (request !== modelsCatalogRequest || getCacheUserKey() !== userKey)
 				return;
 			modelsCatalogLoaded = true;
-			modelsCatalogError = "Create models could not be loaded.";
+			modelsCatalogFailed = true;
 			console.error("Failed to load generation models catalog:", error);
 		} finally {
 			if (request === modelsCatalogRequest) modelsCatalogLoading = false;
@@ -439,8 +439,8 @@ export function createSessionGenerationPolicyController(options: {
 		get modelsCatalogLoaded() {
 			return hasCurrentModelsIdentity() && modelsCatalogLoaded;
 		},
-		get modelsCatalogError() {
-			return hasCurrentModelsIdentity() ? modelsCatalogError : null;
+		get modelsCatalogFailed() {
+			return hasCurrentModelsIdentity() && modelsCatalogFailed;
 		},
 		get mode() {
 			return mode;

@@ -22,8 +22,8 @@ import {
 import AccessStateView from "#lib/components/AccessStateView.svelte";
 import CenteredLoading from "#lib/components/CenteredLoading.svelte";
 import ChatTimeline from "#lib/components/ChatTimeline.svelte";
-import CreateModelSelectorDialog from "#lib/components/CreateModelSelectorDialog.svelte";
 import type { CloudModels } from "#lib/components/composer/runtime-picker.ts";
+import GenerationModelSelectorDialog from "#lib/components/GenerationModelSelectorDialog.svelte";
 import NewChatBackground from "#lib/components/NewChatBackground.svelte";
 import PricingNotice, {
 	type AnnouncedModel,
@@ -144,7 +144,7 @@ let composerInput = $state("");
 let shouldAutoFollow = $state(true);
 let showTurnBottomSheet = $state(false);
 let showModelSelector = $state(false);
-let showCreateModelSelector = $state(false);
+let showGenerationModelSelector = $state(false);
 let draftDropKind = $state<ChatDraftDropKind | null>(null);
 let draftDropCounter = 0;
 const modelsCatalog = $derived(modelsCatalogStore.items);
@@ -194,7 +194,7 @@ const announcedModels = $derived<AnnouncedModel[]>(
 				...(generationModelsCatalog ?? []).map((model) => ({
 					title: model.title?.trim() || model.model,
 					offer: model.offer,
-					select: () => host.handleCreateModelSelect(model.model),
+					select: () => host.handleGenerationModelSelect(model.model),
 				})),
 				...(host.modelsCatalog ?? []).map((item) => ({
 					title:
@@ -638,7 +638,7 @@ async function handleDraftDrop(event: DragEvent) {
 					mode={host.composerMode}
 					onmodechange={host.setComposerMode}
 					viewportContexts={host.viewportContexts}
-					currentModel={host.composerMode === "create" ? host.activeGenerationModel : host.activeSessionModel}
+					currentModel={host.composerMode === "generate" ? host.activeGenerationModel : host.activeSessionModel}
 					runtime={host.composerRuntime}
 					thinkingLevelLabel={host.composerMode === "agent" || host.composerMode === "chat" ? host.activeSessionThinkingLevelLabel : null}
 					generationPolicyLabel={host.composerMode === "agent" ? host.generationPolicyLabel : null}
@@ -647,8 +647,8 @@ async function handleDraftDrop(event: DragEvent) {
 					onquickaction={(action) => {
 						host.handleQuickPromptAction(action);
 					}}
-					placeholder={host.composerMode === "create"
-					? m.chat_describe_create({}, { locale })
+					placeholder={host.composerMode === "generate"
+					? m.chat_describe_generate({}, { locale })
 					: host.composerMode === "note"
 						? m.chat_write_note({}, { locale })
 						: m.chat_send_message({}, { locale })}
@@ -669,9 +669,9 @@ async function handleDraftDrop(event: DragEvent) {
 					onabort={host.handleAbort}
 					bind:modelOpen={showModelSelector}
 					cloud={cloudCatalog}
-					onModelSelect={host.composerMode === "create" ? () => {
+					onModelSelect={host.composerMode === "generate" ? () => {
 						void host.loadGenerationModelsCatalog();
-						showCreateModelSelector = true;
+						showGenerationModelSelector = true;
 					} : undefined}
 				/>
 			</div>
@@ -776,17 +776,17 @@ async function handleDraftDrop(event: DragEvent) {
 				void host.jumpToTurnAndUpdateUrl(sequence);
 			}}
 		/>
-		<CreateModelSelectorDialog
-			open={showCreateModelSelector}
+		<GenerationModelSelectorDialog
+			open={showGenerationModelSelector}
 			models={generationModelsCatalog ?? []}
-			currentModelId={host.createModelId}
+			currentModelId={host.generationModelId}
 			loading={host.generationModelsLoading}
 			loaded={host.generationModelsLoaded}
 			error={host.generationModelsError}
 			onClose={() => {
-				showCreateModelSelector = false;
+				showGenerationModelSelector = false;
 			}}
-			onSelect={host.handleCreateModelSelect}
+			onSelect={host.handleGenerationModelSelect}
 			onRetry={() => {
 				void host.loadGenerationModelsCatalog();
 			}}

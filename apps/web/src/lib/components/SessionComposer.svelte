@@ -243,7 +243,7 @@ const composerPlaceholder = $derived(
 const modeLabels = $derived<Record<ComposerMode, string>>({
 	agent: m.composer_agent({}, { locale }),
 	chat: m.composer_chat({}, { locale }),
-	create: m.composer_create({}, { locale }),
+	generate: m.composer_generate({}, { locale }),
 	note: m.composer_note({}, { locale }),
 });
 const modeLabel = (item: ComposerMode) => modeLabels[item];
@@ -1148,7 +1148,7 @@ function pasteLargeText(text: string) {
 	const canAttach =
 		onpickattachment &&
 		attachments.length < MAX_COMPOSER_ATTACHMENTS &&
-		(mode !== "create" || file.size <= MAX_COMPOSER_TEXT_ATTACHMENT_BYTES);
+		(mode !== "generate" || file.size <= MAX_COMPOSER_TEXT_ATTACHMENT_BYTES);
 	if (canAttach) onpickattachment(entriesFromFiles([file]));
 	else insertSnippet(text);
 }

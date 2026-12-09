@@ -4,14 +4,14 @@ import {
 	getCacheUserKeyAsync,
 } from "#lib/cache/keys.ts";
 
-const STORAGE_PREFIX = "cohub:composer-create-model:v1";
+const STORAGE_PREFIX = "cohub:composer-generation-model:v1";
 
-type CreateModelPreferenceRecord = {
+type GenerationModelPreferenceRecord = {
 	id: string;
 	updatedAt: number;
 };
 
-export type CreateModelPreference = {
+export type GenerationModelPreference = {
 	userKey: string;
 	modelId: string | null;
 };
@@ -30,14 +30,14 @@ function getStorage(userKey: string): Storage | null {
 	}
 }
 
-export async function readCreateModelPreference(): Promise<CreateModelPreference> {
+export async function readGenerationModelPreference(): Promise<GenerationModelPreference> {
 	const userKey = await getCacheUserKeyAsync();
 	const storage = getStorage(userKey);
 	if (!storage) return { userKey, modelId: null };
 	try {
 		const parsed = JSON.parse(
 			storage.getItem(storageKey(userKey)) ?? "null",
-		) as Partial<CreateModelPreferenceRecord> | null;
+		) as Partial<GenerationModelPreferenceRecord> | null;
 		return {
 			userKey,
 			modelId:
@@ -50,7 +50,7 @@ export async function readCreateModelPreference(): Promise<CreateModelPreference
 	}
 }
 
-export async function saveCreateModelPreference(
+export async function saveGenerationModelPreference(
 	id: string,
 	expectedUserKey?: string,
 ) {
@@ -66,7 +66,7 @@ export async function saveCreateModelPreference(
 			JSON.stringify({
 				id: normalized,
 				updatedAt: Date.now(),
-			} satisfies CreateModelPreferenceRecord),
+			} satisfies GenerationModelPreferenceRecord),
 		);
 	} catch {
 		// Runtime state remains authoritative when storage is unavailable.

@@ -108,13 +108,13 @@ export type SessionComposerSelection =
 			mode: "agent" | "chat";
 			model: { provider: string; id: string; name?: string } | null;
 	  }
-	| { mode: "create"; modelId: string | null }
+	| { mode: "generate"; modelId: string | null }
 	| { mode: "note" };
 
 export function shouldClearComposerDraftAfterSend(
 	mode: SessionComposerSelection["mode"],
 ) {
-	return mode !== "create";
+	return mode !== "generate";
 }
 
 export function resolveComposerSelectionFromTurn(
@@ -123,7 +123,7 @@ export function resolveComposerSelectionFromTurn(
 	catalog: ModelCatalogItem[] | null | undefined,
 ): SessionComposerSelection {
 	if (turn.executionKind === "direct_generation") {
-		return { mode: "create", modelId: turn.model ?? null };
+		return { mode: "generate", modelId: turn.model ?? null };
 	}
 	if (turn.executionKind === "note") return { mode: "note" };
 	if (turn.executionKind === "system_prompt")

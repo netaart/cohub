@@ -131,13 +131,13 @@ import {
 	rememberComposerRuntime,
 } from "#lib/stores/composer-runtime-preference.ts";
 import {
-	readCreateModelPreference,
-	saveCreateModelPreference,
-} from "#lib/stores/create-model-preference.ts";
-import {
 	readDraftSessionModel,
 	saveDraftSessionModel,
 } from "#lib/stores/draft-session-model.ts";
+import {
+	readGenerationModelPreference,
+	saveGenerationModelPreference,
+} from "#lib/stores/generation-model-preference.ts";
 import { modelsCatalogStore } from "#lib/stores/models-catalog.svelte.ts";
 import {
 	readSessionComposerDraftText,
@@ -542,8 +542,8 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	const turnHarness = $derived<HarnessKind>(
 		composerMode === "chat" ? "cohub" : composerHarness,
 	);
-	let createModelId = $state<string | null>(null);
-	let createModelPreferenceRequest = 0;
+	let generationModelId = $state<string | null>(null);
+	let generationModelPreferenceRequest = 0;
 	const activeSessionLastGenerationModelId = $derived.by(() => {
 		const turns = mergeComposerTurnSources(
 			activeSessionState?.turns ?? [],
@@ -558,17 +558,17 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			.sort((a, b) => a.sequence - b.sequence);
 		return turns.at(-1)?.model ?? null;
 	});
-	const activeCreateModelId = $derived(
-		composerSelection.mode === "create" && composerSelection.modelId
+	const activeGenerationModelId = $derived(
+		composerSelection.mode === "generate" && composerSelection.modelId
 			? composerSelection.modelId
-			: (activeSessionLastGenerationModelId ?? createModelId),
+			: (activeSessionLastGenerationModelId ?? generationModelId),
 	);
-	const activeCreateModelDeclaration = $derived.by(() => {
+	const activeGenerationModelDeclaration = $derived.by(() => {
 		const catalog = generationModelsCatalog ?? [];
-		return resolvePreferredGenerationModel(catalog, activeCreateModelId);
+		return resolvePreferredGenerationModel(catalog, activeGenerationModelId);
 	});
 	const activeGenerationModel = $derived.by(() => {
-		const model = activeCreateModelDeclaration;
+		const model = activeGenerationModelDeclaration;
 		return model
 			? {
 					provider: "generation",
@@ -581,8 +581,8 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	const composerPricingMeta = $derived.by(() => {
 		const now = minuteClock.now;
 		const items: Array<{ text: string; brand?: boolean }> = [];
-		const create =
-			composerMode === "create" ? activeCreateModelDeclaration : null;
+		const generation =
+			composerMode === "generate" ? activeGenerationModelDeclaration : null;
 		const llm =
 			composerRunsLlm && turnHarness === "cohub" && activeSessionModel
 				? modelsCatalog?.find(
@@ -591,20 +591,20 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 							item.id === activeSessionModel.id,
 					)
 				: null;
-		const offer = liveOffer(create ? create.offer : llm?.offer, now);
+		const offer = liveOffer(generation ? generation.offer : llm?.offer, now);
 		if (offer)
 			items.push({
 				text: multiplierLabel(offer.multiplier, getLocale()),
 				brand: true,
 			});
-		const balance = billingQuotasStore.balance(create?.quota?.tokenType);
-		if (create?.quota && balance !== null)
+		const balance = billingQuotasStore.balance(generation?.quota?.tokenType);
+		if (generation?.quota && balance !== null)
 			items.push({
 				text: m.pricing_quota_left(
 					{
 						amount: formatQuotaAmount(
 							balance,
-							create.quota.parameter,
+							generation.quota.parameter,
 							getLocale(),
 						),
 					},
@@ -650,30 +650,30 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			? `${authStore.isAuthenticated}:${authStore.userUuid ?? authStore.claims?.sub ?? "guest"}`
 			: null;
 		untrack(() => {
-			const request = ++createModelPreferenceRequest;
-			createModelId = null;
+			const request = ++generationModelPreferenceRequest;
+			generationModelId = null;
 			if (!authIdentity) return;
-			void readCreateModelPreference()
+			void readGenerationModelPreference()
 				.then((preference) => {
 					if (
-						request !== createModelPreferenceRequest ||
+						request !== generationModelPreferenceRequest ||
 						preference.userKey !== getCacheUserKey()
 					)
 						return;
-					createModelId = preference.modelId;
+					generationModelId = preference.modelId;
 				})
 				.catch(() => undefined);
 		});
 	});
 	$effect(() => {
-		const shouldLoad = authStore.loaded && composerMode === "create";
+		const shouldLoad = authStore.loaded && composerMode === "generate";
 		const authIdentity = authStore.userUuid ?? authStore.claims?.sub ?? "guest";
 		untrack(() => {
 			if (shouldLoad && authIdentity) void loadGenerationModelsCatalog();
 		});
 	});
 	$effect(() => {
-		if (composerMode === "create" && activeCreateModelDeclaration?.quota)
+		if (composerMode === "generate" && activeGenerationModelDeclaration?.quota)
 			untrack(() => billingQuotasStore.refresh());
 	});
 	$effect(() => {
@@ -3240,7 +3240,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	async function handleDirectGenerationSend() {
 		const prompt = input.trim();
 		if ((!prompt && attachments.length === 0) || sending || !spaceId) return;
-		const selected = activeCreateModelDeclaration;
+		const selected = activeGenerationModelDeclaration;
 		if (!selected) {
 			composer.setError("No generation model is available.");
 			return;
@@ -3310,13 +3310,13 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			if (result.mode !== "immediate")
 				throw new Error("Expected immediate generation response");
 			noteViewerActivity();
-			if (shouldClearComposerDraftAfterSend("create")) {
+			if (shouldClearComposerDraftAfterSend("generate")) {
 				composer.clearDraft();
 				clearActiveComposerDraft();
 			}
 			const acceptedSessionId = result.session?.id ?? sessionIdAtStart;
 			composerSelection = {
-				mode: "create",
+				mode: "generate",
 				modelId: result.turn.model ?? selected.model,
 			};
 			if (acceptedSessionId) {
@@ -3419,8 +3419,8 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	function setComposerMode(mode: ComposerMode) {
 		if (sending || composerMode === mode) return;
 		composerSelection =
-			mode === "create"
-				? { mode, modelId: activeCreateModelId }
+			mode === "generate"
+				? { mode, modelId: activeGenerationModelId }
 				: mode === "note"
 					? { mode }
 					: { mode, model: restoredSessionModel };
@@ -3429,14 +3429,14 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		if (mode === "agent" || mode === "chat") void loadModelsCatalog();
 	}
 
-	function handleCreateModelSelect(modelId: string) {
+	function handleGenerationModelSelect(modelId: string) {
 		const selected = generationModelsCatalog?.find(
 			(model) => model.model === modelId,
 		);
 		if (!selected) return;
-		composerSelection = { mode: "create", modelId: selected.model };
-		createModelId = selected.model;
-		void saveCreateModelPreference(selected.model, getCacheUserKey());
+		composerSelection = { mode: "generate", modelId: selected.model };
+		generationModelId = selected.model;
+		void saveGenerationModelPreference(selected.model, getCacheUserKey());
 		focusComposerSoon();
 	}
 
@@ -3458,10 +3458,10 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	}
 
 	async function handleSend(): Promise<boolean> {
-		if (composerMode === "create") {
+		if (composerMode === "generate") {
 			await handleDirectGenerationSend();
 			// Admission may have drawn quota; refresh the hint from the server.
-			if (activeCreateModelDeclaration?.quota)
+			if (activeGenerationModelDeclaration?.quota)
 				billingQuotasStore.refresh({ force: true });
 			return false;
 		}
@@ -5272,8 +5272,8 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		get activeGenerationModel() {
 			return activeGenerationModel;
 		},
-		get createModelId() {
-			return activeCreateModelDeclaration?.model ?? null;
+		get generationModelId() {
+			return activeGenerationModelDeclaration?.model ?? null;
 		},
 		/** Model recorded on the session from server turns (no draft/override). */
 		get activeSessionTurnModel() {
@@ -5315,7 +5315,9 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			return generationPolicy.modelsCatalogLoaded;
 		},
 		get generationModelsError() {
-			return generationPolicy.modelsCatalogError;
+			return generationPolicy.modelsCatalogFailed
+				? m.generation_model_load_failed({}, { locale: getLocale() })
+				: null;
 		},
 		get generationPolicyMode() {
 			return generationPolicyMode;
@@ -5537,7 +5539,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		loadModelsCatalog,
 		loadGenerationModelsCatalog,
 		loadPromptTemplates,
-		handleCreateModelSelect,
+		handleGenerationModelSelect,
 		setGenerationPolicyMode,
 		setGenerationModelSelected,
 		setGenerationEnumValueSelected,
