@@ -3,10 +3,8 @@ import {
   type AuthSession,
   authRequiredError,
   authSource,
-  formatAuthClearReason,
   loginWithDeviceFlow,
   readAuthSession,
-  readLastAuthClear,
   refreshAccessToken,
   requestDeviceCode,
   requireAccessToken,
@@ -92,7 +90,7 @@ export function registerAuth(program: Command): void {
         if (authSource() === "execution-token") {
           return error("Cannot refresh COHUB_EXECUTION_TOKEN", "Run `cohub auth login` for long-lived Logto auth.");
         }
-        if (!(await refreshAccessToken())) throw authRequiredError();
+        await refreshAccessToken();
         ok("Token refreshed");
       } catch (e: unknown) {
         handleHttp(e);
@@ -113,21 +111,16 @@ export function registerAuth(program: Command): void {
     });
 }
 
-function storedLogtoSummary(session = readAuthSession()) {
-  return session ? { source: "logto" as const, refreshable: Boolean(session.refreshToken) } : undefined;
-}
+const storedLoginShadowed = (session = readAuthSession()) =>
+  Boolean(session && process.env.COHUB_EXECUTION_TOKEN?.trim());
 
-function printStoredSessionNote(storedSession: { refreshable: boolean } | undefined): void {
-  if (!storedSession) return;
-  console.log(`  Stored login: logto (${storedSession.refreshable ? "refreshable" : "ephemeral"}; unset COHUB_EXECUTION_TOKEN to use)`);
+function printShadowNote(shadowed: boolean): void {
+  if (shadowed) console.log("  Note: COHUB_EXECUTION_TOKEN takes precedence over the stored login until it is unset.");
 }
 
 async function showSignedIn(asJson?: boolean, loggedInSession?: AuthSession): Promise<void> {
   const source = loggedInSession ? "logto" : authSource();
-  if (!source) {
-    const cleared = readLastAuthClear();
-    return error("Not authenticated", cleared ? `${formatAuthClearReason(cleared)}. Run \`cohub auth login\`.` : "Run `cohub auth login`.");
-  }
+  if (!source) return handleHttp(authRequiredError());
 
   const client = createClient(loggedInSession ? { ignoreExecutionToken: true } : undefined);
   const sp = asJson ? null : spinner();
@@ -137,23 +130,18 @@ async function showSignedIn(asJson?: boolean, loggedInSession?: AuthSession): Pr
     const user = await client.user.getMe();
     sp?.stop("Done");
     const session = loggedInSession ?? readAuthSession();
-    const shadowedByExecutionToken = Boolean(loggedInSession && process.env.COHUB_EXECUTION_TOKEN?.trim());
-    const storedSession = source === "execution-token" ? storedLogtoSummary(session) : undefined;
+    const shadowed = storedLoginShadowed(session);
     const payload = {
       source,
       refreshable: source === "logto" && Boolean(session?.refreshToken),
-      ...(shadowedByExecutionToken ? { shadowedByExecutionToken: true } : {}),
-      ...(storedSession ? { storedSession } : {}),
+      ...(shadowed ? { storedLoginShadowed: true } : {}),
       user,
     };
     if (asJson) return outJson(payload);
     const u = flattenMeForTable(user as Record<string, unknown>);
     console.log(`  Auth source: ${source}`);
     console.log(`  Token: ${payload.refreshable ? "refreshable" : "ephemeral"}`);
-    if (shadowedByExecutionToken) {
-      console.log("  Note: COHUB_EXECUTION_TOKEN is set and takes precedence over the stored login until unset.");
-    }
-    printStoredSessionNote(storedSession);
+    printShadowNote(shadowed);
     console.log();
     table([u], [
       { key: "uuid", label: "UUID" },
@@ -167,7 +155,8 @@ async function showSignedIn(asJson?: boolean, loggedInSession?: AuthSession): Pr
       return showExecutionTokenFallback(asJson);
     }
     sp?.stop("Failed");
-    handleHttp(e);
+    const loginRejected = loggedInSession && (e as { status?: number }).status === 401;
+    handleHttp(e, loginRejected ? "run `cohub auth login` to sign in again" : undefined);
   }
 }
 
@@ -203,11 +192,11 @@ function showExecutionTokenFallback(asJson?: boolean): void {
     source: typeof payload?.source === "string" ? payload.source : null,
     expiresAt: typeof payload?.exp === "number" ? new Date(payload.exp * 1000).toISOString() : null,
   };
-  const storedSession = storedLogtoSummary();
+  const shadowed = storedLoginShadowed();
   const result = {
     source: "execution-token" as const,
     refreshable: false,
-    ...(storedSession ? { storedSession } : {}),
+    ...(shadowed ? { storedLoginShadowed: true } : {}),
     user: execution.actorUserId ? { uuid: execution.actorUserId } : null,
     execution,
   };
@@ -218,7 +207,7 @@ function showExecutionTokenFallback(asJson?: boolean): void {
 
   console.log("  Auth source: execution-token");
   console.log("  Token: ephemeral");
-  printStoredSessionNote(storedSession);
+  printShadowNote(shadowed);
   console.log();
   table([execution], [
     { key: "actorUserId", label: "Actor" },

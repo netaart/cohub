@@ -1,6 +1,6 @@
 import process from "node:process";
 import { currentUsagePercent, extractBillingPayload, type UsageLimits } from "@neta-art/cohub";
-import { type AuthClearRecord, formatAuthClearReason } from "./auth.js";
+import { AuthRequiredError, authSource, formatAuthClearReason } from "./auth.js";
 import { fetchFailureReason, isFetchFailure } from "./network-error.js";
 
 // -- Table rendering ---------------------------------------------------------
@@ -248,12 +248,9 @@ export function handleHttp(e: unknown, hint?: string): never {
     process.exit(1);
   }
 
-  if (e instanceof Error && e.name === "AuthRequiredError") {
-    const lastClear = (e as { lastClear?: AuthClearRecord }).lastClear;
-    const detail = lastClear
-      ? `${formatAuthClearReason(lastClear)} · run \`cohub auth login\``
-      : "run `cohub auth login`";
-    return error("not authenticated", detail);
+  if (e instanceof AuthRequiredError) {
+    const reason = e.lastClear ? `${formatAuthClearReason(e.lastClear)} · ` : "";
+    return error("not authenticated", `${reason}run \`cohub auth login\``);
   }
 
   if (status === 402) {
@@ -279,12 +276,19 @@ export function handleHttp(e: unknown, hint?: string): never {
   if (diagnosticDetail) detailParts.push(diagnosticDetail);
   if (presentation?.detail) detailParts.push(presentation.detail);
   if (hint) detailParts.push(hint);
+  else if (status === 401) detailParts.push(unauthorizedHint());
   if (process.env.COHUB_DEBUG_ERRORS) {
     if (status) detailParts.push(`HTTP ${status}`);
     detailParts.push(...debugErrorMetaFromBody(body));
   }
 
   error(message, detailParts.length > 0 ? detailParts.join(" · ") : fetchDetail ?? undefined);
+}
+
+function unauthorizedHint(): string {
+  return authSource() === "execution-token"
+    ? "COHUB_EXECUTION_TOKEN was rejected; it may have expired"
+    : "run `cohub auth login` to sign in again";
 }
 
 // -- Spinner -----------------------------------------------------------------
