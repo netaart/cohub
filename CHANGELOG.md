@@ -4,6 +4,17 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.126 — 2026-12-10
+
+- **Lower referral threshold**: The first-payment minimum for referral rewards drops from $10 to $8, so more invitees qualify and both sides still receive $5 in Cohub credits within the 30-day window.
+- **Explained CLI auth failures**: `cohub auth` now names the real cause of a failed sign-in — an expired `COHUB_EXECUTION_TOKEN`, a Logto refresh rejection, or an ordinary API 401 — instead of a bare "not authenticated", and points to the matching next step.
+- **Session-safe token refresh**: Only an explicit `invalid_grant` or `invalid_token` from Logto clears the stored login; transient 401s and concurrent logins preserve it, refresh errors rethrow their actual reason, and automatic clears are recorded in a non-sensitive `auth-error*.json` with a timestamp.
+
+### Bug Fixes
+
+- `cohub auth login` and `whoami` now report the newly stored session even when `COHUB_EXECUTION_TOKEN` shadows it, exposing a `storedLoginShadowed` flag; login also falls back to the configured scope when Logto returns an empty one.
+- Token refresh no longer sends an empty `scope` parameter, avoiding scope-related refresh failures.
+
 ## v2.125 — 2026-12-09
 
 - **Generate mode**: The composer's "Create" mode is now "Generate" end to end — `:generate` commands, placeholders, the "Generation model" selector, `generationModelId` state, and the persisted `cohub:composer-generation-model` preference all follow the direct-generation Turns it drives.

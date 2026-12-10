@@ -1,5 +1,19 @@
 [
 	{
+		"version": "2.126",
+		"date": "2026-12-10",
+		"tags": ["v2.126.0"],
+		"highlights": [
+			"**Lower referral threshold**: The first-payment minimum for referral rewards drops from $10 to $8, so more invitees qualify and both sides still receive $5 in Cohub credits within the 30-day window.",
+			"**Explained CLI auth failures**: `cohub auth` now names the real cause of a failed sign-in — an expired `COHUB_EXECUTION_TOKEN`, a Logto refresh rejection, or an ordinary API 401 — instead of a bare \"not authenticated\", and points to the matching next step.",
+			"**Session-safe token refresh**: Only an explicit `invalid_grant` or `invalid_token` from Logto clears the stored login; transient 401s and concurrent logins preserve it, refresh errors rethrow their actual reason, and automatic clears are recorded in a non-sensitive `auth-error*.json` with a timestamp."
+		],
+		"fixes": [
+			"`cohub auth login` and `whoami` now report the newly stored session even when `COHUB_EXECUTION_TOKEN` shadows it, exposing a `storedLoginShadowed` flag; login also falls back to the configured scope when Logto returns an empty one.",
+			"Token refresh no longer sends an empty `scope` parameter, avoiding scope-related refresh failures."
+		]
+	},
+	{
 		"version": "2.125",
 		"date": "2026-12-09",
 		"tags": ["v2.125.0"],
