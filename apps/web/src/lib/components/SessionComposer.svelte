@@ -43,12 +43,12 @@ import {
 	MAX_COMPOSER_TEXT_ATTACHMENT_BYTES,
 } from "#lib/composer-attachments.ts";
 import {
-	COMPACT_COMPOSER_MIN_HEIGHT,
 	COMPOSER_BOUNDS_SELECTOR,
 	COMPOSER_CHROME_SELECTOR,
 	type ComposerMenuPlacement,
 	getBottomAnchoredScrollTop,
 	getCompactComposerMaxHeight,
+	getCompactComposerMinHeight,
 	getExpandedComposerHeight,
 	runComposerResizeTransition,
 } from "#lib/composer-expansion.ts";
@@ -76,6 +76,7 @@ import {
 } from "#lib/host-permissions.svelte.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { isComposingKeyboardEvent } from "#lib/keyboard.ts";
+import { useShortViewport } from "#lib/layout/compact-shell.svelte.ts";
 import { getCohubAppLinkKey, parseCohubAppUrls } from "#lib/mentions/app.ts";
 import { resolveCohubAppLinkMentionLabels } from "#lib/mentions/app-link-resolve.ts";
 import {
@@ -575,8 +576,10 @@ function measureExpandedHeight(el: HTMLTextAreaElement): number {
 }
 
 function fitCompactTextarea(el: HTMLTextAreaElement) {
+	const viewportHeight = getViewportHeight();
+	const min = getCompactComposerMinHeight(viewportHeight);
 	const max = getCompactComposerMaxHeight(
-		getViewportHeight(),
+		viewportHeight,
 		isMobileComposerInput(),
 	);
 	// Only a draft that fits the box may have shrunk and needs the 1px measurement.
@@ -591,10 +594,7 @@ function fitCompactTextarea(el: HTMLTextAreaElement) {
 		textareaHeight = 1;
 		contentHeight = el.scrollHeight;
 	}
-	setTextareaHeight(
-		el,
-		Math.min(Math.max(contentHeight, COMPACT_COMPOSER_MIN_HEIGHT), max),
-	);
+	setTextareaHeight(el, Math.min(Math.max(contentHeight, min), max));
 	hasTextareaOverflow = contentHeight > textareaHeight + 1;
 	if (!restore) return;
 	if (restore.selection) {
@@ -1399,12 +1399,16 @@ $effect(() => {
 	if (index === -1) selectedSpaceMentionId = null;
 	selectedSpaceMentionIndex = Math.max(index, 0);
 });
+const shortViewport = $derived(useShortViewport());
+const hideQuickActionsForShortViewport = $derived(
+	shortViewport && isTextareaFocused,
+);
 </script>
 
-<div bind:this={rootEl} class="chat-gutter-x pb-[calc(0.75rem+var(--safe-area-bottom))] pt-2 sm:pb-4">
+<div bind:this={rootEl} class="session-composer-root chat-gutter-x pb-[calc(0.75rem+var(--safe-area-bottom))] pt-2 sm:pb-4">
 	<div class="relative mx-auto max-w-[var(--chat-content-max-width)]">
-		{#if quickActions.length > 0}
-			<div class="mb-2">
+		{#if quickActions.length > 0 && !hideQuickActionsForShortViewport}
+			<div class="session-composer-quick-actions mb-2">
 				<SessionChatQuickActions
 					actions={quickActions}
 					disabled={disabled || sending}
@@ -1557,7 +1561,7 @@ $effect(() => {
 			{/if}
 
 			<div class="flex items-end gap-2">
-				<div class="relative min-w-0 flex-1 rounded-[22px] bg-transparent px-3 py-1.5 ring-1 ring-transparent transition-colors focus-within:bg-transparent focus-within:ring-transparent">
+				<div class="session-composer-input-wrap relative min-w-0 flex-1 rounded-[22px] bg-transparent px-3 py-1.5 ring-1 ring-transparent transition-colors focus-within:bg-transparent focus-within:ring-transparent">
 					<input
 						bind:this={fileInputEl}
 						type="file"
@@ -1736,7 +1740,7 @@ $effect(() => {
 						onselect={applySpaceMention}
 					/>
 
-					<div class="mt-1.5 flex items-center justify-between gap-2">
+					<div class="session-composer-toolbar mt-1.5 flex items-center justify-between gap-2">
 						<div class="flex min-w-0 items-center gap-1">
 							{#if onpickattachment}
 								<button
@@ -1918,6 +1922,35 @@ $effect(() => {
 		min-height: 44px;
 		overflow-wrap: anywhere;
 		word-break: break-word;
+	}
+
+	:global(html[data-short-viewport]) .session-composer-root {
+		padding-top: 0.25rem;
+		padding-bottom: max(0.375rem, var(--safe-area-bottom));
+	}
+
+	:global(html[data-short-viewport]) .session-composer-quick-actions {
+		margin-bottom: 0.25rem;
+	}
+
+	:global(html[data-short-viewport]) .session-composer-input-wrap {
+		padding-top: 0.125rem;
+		padding-bottom: 0.125rem;
+	}
+
+	:global(html[data-short-viewport]) .composer-input-shell,
+	:global(html[data-short-viewport]) .composer-input-shell textarea,
+	:global(html[data-short-viewport]) .composer-mention-mirror {
+		min-height: 28px;
+	}
+
+	:global(html[data-short-viewport]) .session-composer-toolbar {
+		margin-top: 0.125rem;
+	}
+
+	:global(html[data-ultra-short-viewport]) .session-composer-root {
+		padding-top: 0.125rem;
+		padding-bottom: max(0.25rem, var(--safe-area-bottom));
 	}
 
 	.composer-space-mention {

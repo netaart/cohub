@@ -40,6 +40,10 @@ import {
 } from "#lib/keyboard.ts";
 import { DESKTOP_SHELL_MIN_WIDTH_PX } from "#lib/layout/breakpoints.ts";
 import {
+	useMediumShell,
+	useNarrowShell,
+} from "#lib/layout/compact-shell.svelte.ts";
+import {
 	pauseLayoutTweensOnWindowResize,
 	type ResizeStart,
 } from "#lib/layout/pointer-resize.ts";
@@ -77,7 +81,11 @@ onNavigate((navigation) => {
 });
 
 const currentPath = $derived(page.url.pathname);
-const showMobileTabBar = $derived(!shouldHideMobileTabBar(currentPath));
+const isNarrowShell = $derived(useNarrowShell());
+const isMediumShell = $derived(useMediumShell());
+const showMobileTabBar = $derived(
+	isNarrowShell && !shouldHideMobileTabBar(currentPath),
+);
 const sidebarArea = $derived(resolveAppArea(currentPath));
 // Per-space layout prefs (sidebar width/collapsed) and the page-wide Space
 // theme. Workspace space only — never sessions-inbox draft targets (those use
@@ -102,17 +110,20 @@ let vConsoleRequestId = 0;
  * with the width tween instead of hard-swapping to the icon rail first.
  * Expand swaps content immediately so the reveal has real chrome to show.
  */
+const effectiveLeftSidebarCollapsed = $derived(
+	isMediumShell || uiState.leftSidebarCollapsed,
+);
 const leftSidebarExpandedMount = createDeferredMount(
-	() => !uiState.leftSidebarCollapsed,
+	() => !effectiveLeftSidebarCollapsed,
 	() => DURATION_PANEL,
 );
 const leftSidebarContentCollapsed = $derived(!leftSidebarExpandedMount.mounted);
 /** True while shell is collapsing and still showing expanded content under clip. */
 const leftSidebarCollapsing = $derived(
-	uiState.leftSidebarCollapsed && !leftSidebarContentCollapsed,
+	effectiveLeftSidebarCollapsed && !leftSidebarContentCollapsed,
 );
 const leftSidebarShellWidth = $derived(
-	uiState.leftSidebarCollapsed ? LEFT_SIDEBAR_RAIL : uiState.leftSidebarWidth,
+	effectiveLeftSidebarCollapsed ? LEFT_SIDEBAR_RAIL : uiState.leftSidebarWidth,
 );
 const leftSidebarInnerWidth = $derived(
 	leftSidebarContentCollapsed ? LEFT_SIDEBAR_RAIL : uiState.leftSidebarWidth,
@@ -203,7 +214,11 @@ $effect(() => {
 		if (e.ctrlKey && e.altKey && !e.metaKey && !e.shiftKey) {
 			if (e.key === "ArrowLeft") {
 				e.preventDefault();
-				uiState.toggleLeftSidebarCollapsed();
+				if (isMediumShell) {
+					uiState.mobileDrawerOpen = !uiState.mobileDrawerOpen;
+				} else {
+					uiState.toggleLeftSidebarCollapsed();
+				}
 				return;
 			}
 			if (e.key === "ArrowRight") {
@@ -358,12 +373,15 @@ onMount(() => {
   </main>
 {:else}
   <CustomThemeLayers spaceId={currentLayoutSpaceId} />
-  <div class="app-shell safe-area-top h-full min-h-0 overflow-hidden flex flex-col lg:flex-row text-text-primary font-sans text-[13px] leading-[1.6] {showMobileTabBar ? 'max-lg:[--safe-area-bottom:0px]' : ''}">
-    <!-- Desktop sidebar — hidden on mobile -->
+  <div
+    class="app-shell safe-area-top h-full min-h-0 overflow-hidden flex flex-col min-[680px]:flex-row text-text-primary font-sans text-[13px] leading-[1.6] {showMobileTabBar ? 'max-[679px]:[--safe-area-bottom:0px]' : ''}"
+    style:--shell-rail-width={`${isNarrowShell ? 0 : leftSidebarShellWidth}px`}
+  >
+    <!-- Desktop & medium foldable sidebar — icon rail at 680–959px, full sidebar at >= 960px -->
     <!-- z-30 keeps collapsed rail flyouts above main workspace stacking contexts.
          Width-only panel-shell: the icon rail stays interactive (no --collapsed). -->
     <div
-      class="panel-shell hidden lg:flex relative z-30 {leftSidebarContentCollapsed ? 'panel-shell--overflow-visible' : ''} {leftSidebarCollapsing ? 'panel-shell--inert' : ''}"
+      class="panel-shell hidden min-[680px]:flex relative z-30 {leftSidebarContentCollapsed ? 'panel-shell--overflow-visible' : ''} {leftSidebarCollapsing ? 'panel-shell--inert' : ''}"
       style={`width: ${leftSidebarShellWidth}px`}
       inert={leftSidebarCollapsing ? true : undefined}
     >
@@ -374,7 +392,7 @@ onMount(() => {
         <Sidebar area={sidebarArea} collapsed={leftSidebarContentCollapsed} />
       </div>
     </div>
-    {#if !uiState.leftSidebarCollapsed}
+    {#if !effectiveLeftSidebarCollapsed}
       <ResizeHandle label={m.nav_resize_sidebar({}, { locale })} resize={resizeLeftSidebar} />
     {/if}
 

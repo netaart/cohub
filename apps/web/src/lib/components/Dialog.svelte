@@ -2,7 +2,7 @@
 import { X } from "lucide-svelte";
 import { dismissOnBack } from "#lib/back-layers.svelte.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
-import { useCompactShell } from "#lib/layout/compact-shell.svelte.ts";
+import { useNarrowShell } from "#lib/layout/compact-shell.svelte.ts";
 import { overlay } from "#lib/motion.ts";
 import { m } from "#lib/paraglide/messages.js";
 
@@ -46,13 +46,18 @@ dismissOnBack(
 	() => open,
 	() => onClose(),
 );
-const sheet = $derived(mobile && useCompactShell());
+const sheet = $derived(mobile && useNarrowShell());
+const clampedMaxHeight = $derived(
+	maxHeight === "none"
+		? "calc(100dvh - 1.5rem)"
+		: `min(${maxHeight}, calc(100dvh - 1.5rem))`,
+);
 </script>
 
 {#if open}
   <div
     use:portal
-    class="fixed inset-0 z-[var(--z-dialog)] flex justify-center {sheet ? 'items-end' : 'items-center p-4'}"
+    class="modal-portal fixed inset-0 z-[var(--z-dialog)] flex justify-center {sheet ? 'items-end' : 'items-center p-4'}"
     role="dialog"
     aria-modal="true"
   >
@@ -65,10 +70,10 @@ const sheet = $derived(mobile && useCompactShell());
     <div
       class="dialog-surface relative w-full"
       class:is-sheet={sheet}
-      style="max-width: {sheet ? '480px' : maxWidth}"
+      style:--dialog-max-width={sheet ? "480px" : maxWidth}
       transition:overlay={{ kind: sheet ? "sheet" : "pop" }}
     >
-      <div class="flex flex-col" class:h-full={!sheet} style:height style:max-height={maxHeight}>
+      <div class="flex flex-col" class:h-full={!sheet} style:height style:max-height={clampedMaxHeight}>
         {#if title}
           <div class="h-9 flex items-center justify-between px-3 border-b border-border-subtle text-[10px] font-medium uppercase tracking-wider text-text-tertiary select-none shrink-0">
             <span>{title}</span>

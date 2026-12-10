@@ -79,6 +79,12 @@ $effect(() => () => cancel?.());
 		z-index: var(--z-workspace-chrome);
 	}
 
+	@media (min-width: 680px) {
+		.resize-gutter--workspace {
+			display: block;
+		}
+	}
+
 	@media (min-width: 960px) {
 		.resize-gutter {
 			display: block;

@@ -18,10 +18,29 @@ export function getComposerKeyAction(
 	return "submit";
 }
 
+let fineHoverMedia: MediaQueryList | null = null;
+let coarseNoHoverMedia: MediaQueryList | null = null;
+
+function hasFineHoverPointer(): boolean {
+	if (typeof window === "undefined") return false;
+	fineHoverMedia ??= window.matchMedia("(pointer: fine) and (hover: hover)");
+	return fineHoverMedia.matches;
+}
+
+function hasCoarseTouchOnlyPointer(): boolean {
+	if (typeof window === "undefined") return false;
+	coarseNoHoverMedia ??= window.matchMedia(
+		"(pointer: coarse) and (hover: none)",
+	);
+	return coarseNoHoverMedia.matches;
+}
+
 export function isMobileComposerInput(): boolean {
-	// Tablets use the mobile composer layout; touch-enabled desktops remain desktop.
 	const deviceType = getCurrentDeviceType();
-	return deviceType === "mobile" || deviceType === "tablet";
+	if (deviceType === "mobile" || deviceType === "tablet") {
+		return !hasFineHoverPointer();
+	}
+	return hasCoarseTouchOnlyPointer();
 }
 
 export type MenuNavAction = "next" | "previous" | "first" | "last" | "accept";

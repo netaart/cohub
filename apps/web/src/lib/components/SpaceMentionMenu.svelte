@@ -128,7 +128,7 @@ $effect(() => {
 				</div>
 			</div>
 
-			<div bind:this={desktopListEl} class="max-h-[320px] min-h-0 overflow-y-auto py-1.5" data-drawer-swipe-ignore>
+			<div bind:this={desktopListEl} class="max-h-[min(45dvh,320px)] min-h-0 overflow-y-auto py-1.5" data-drawer-swipe-ignore>
 				{#if loading && items.length === 0}
 					<div class="flex items-center gap-2 px-3 py-3 text-[12px] text-text-tertiary"><Loader2 class="h-3.5 w-3.5 animate-spin text-brand" /><span>{m.mention_searching_spaces({}, { locale })}</span></div>
 				{:else if items.length === 0}
@@ -180,7 +180,7 @@ $effect(() => {
 					{#if loading}<Loader2 class="h-3.5 w-3.5 shrink-0 animate-spin text-brand" />{/if}
 				</div>
 			</div>
-			<div bind:this={mobileListEl} class="max-h-[min(45vh,360px)] min-h-0 overflow-y-auto py-1" data-drawer-swipe-ignore>
+			<div bind:this={mobileListEl} class="max-h-[min(42dvh,360px)] min-h-0 overflow-y-auto py-1" data-drawer-swipe-ignore>
 				{#if items.length === 0}
 					<div class="px-4 py-6 text-center"><div class="text-[12px] font-medium text-text-primary">{m.mention_none({}, { locale })}</div><div class="mt-1 text-[11px] text-text-tertiary">{m.mention_hint_typing({}, { locale })}</div></div>
 				{:else}

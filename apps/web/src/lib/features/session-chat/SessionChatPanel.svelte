@@ -41,6 +41,7 @@ import { setSessionArchived } from "#lib/features/sessions/session-archive.ts";
 import { provideHookLogs } from "#lib/hook-logs.ts";
 import { takeHostShare } from "#lib/host-share.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
+import { useShortViewport } from "#lib/layout/compact-shell.svelte.ts";
 import { provideMarkdownWorkspaceAsset } from "#lib/markdown-asset-context.ts";
 import { mediaAsk } from "#lib/media/media-ask.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -218,6 +219,7 @@ $effect(() => {
 const hasCustomPage = $derived(
 	shouldShowNewChatProfile || shouldShowNewChatBackground,
 );
+const shortViewport = $derived(useShortViewport());
 
 $effect(() => {
 	const el = listEl;
@@ -616,7 +618,9 @@ async function handleDraftDrop(event: DragEvent) {
 					</div>
 				{/if}
 				{#if !archivedSession}
-					<PricingNotice models={announcedModels} />
+					{#if !shortViewport}
+						<PricingNotice models={announcedModels} />
+					{/if}
 					<SessionCacheNotice
 						coldResend={host.coldResend}
 						compactFirst={host.compactFirst}
@@ -803,5 +807,24 @@ async function handleDraftDrop(event: DragEvent) {
 			color-mix(in srgb, var(--bg-content) 82%, transparent) 65%,
 			var(--bg-content) 100%
 		);
+	}
+
+	@media (vertical-viewport-segments: 2) {
+		.chat-chrome {
+			display: flex;
+			flex-direction: column;
+			justify-content: flex-end;
+			--hinge-height: max(
+				0px,
+				calc(
+					env(viewport-segment-top 0 1, 0px) -
+						env(viewport-segment-bottom 0 0, 0px)
+				)
+			);
+			min-height: calc(
+				env(viewport-segment-height 0 1, 0px) + var(--hinge-height)
+			);
+			padding-top: var(--hinge-height);
+		}
 	}
 </style>

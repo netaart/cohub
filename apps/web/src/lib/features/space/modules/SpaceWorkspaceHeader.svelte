@@ -335,7 +335,7 @@ function handleSessionRenameKeydown(event: KeyboardEvent) {
 			<div class="flex min-w-0 items-center gap-1.5 overflow-hidden">
 				<button
 					type="button"
-					class="header-action lg:hidden"
+					class="header-action min-[680px]:hidden"
 					onclick={() => (uiState.mobileDrawerOpen = !uiState.mobileDrawerOpen)}
 					aria-label={m.space_header_toggle_nav({}, { locale })}
 				>

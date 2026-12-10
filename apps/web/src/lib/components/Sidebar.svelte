@@ -103,7 +103,10 @@ import {
 	type ResourceLabelMutationResult,
 	removeResourceFromLabel,
 } from "#lib/labels/resource-label-actions.ts";
-import { useCompactShell } from "#lib/layout/compact-shell.svelte.ts";
+import {
+	useMediumShell,
+	useNarrowShell,
+} from "#lib/layout/compact-shell.svelte.ts";
 import { requestListScrollTop } from "#lib/layout/list-scroll-top.ts";
 import { libraryEntityAt } from "#lib/library-routes.ts";
 import { sameData } from "#lib/lists/live-list-core.ts";
@@ -382,7 +385,8 @@ const workspaceRoute = $derived(
 	}),
 );
 const routeSpaceId = $derived(workspaceRoute.spaceId);
-const shown = $derived(isMobile || !useCompactShell());
+const isMediumShell = $derived(useMediumShell());
+const shown = $derived(isMobile || !useNarrowShell());
 const spacesHome = $derived(area === "spaces" && !routeSpaceId && !isMobile);
 const libraryEntity = $derived(libraryEntityAt(currentPath) ?? "spaces");
 const fallbackSpaceId = $derived.by(() => {
@@ -1500,8 +1504,13 @@ function ensureChatsSectionVisible() {
 	chatsCollapsed = false;
 }
 
+function expandSidebar() {
+	if (isMediumShell) uiState.mobileDrawerOpen = true;
+	else uiState.setLeftSidebarCollapsed(false);
+}
+
 function ensureSidebarVisibleForLabelFocus() {
-	if (collapsed) uiState.setLeftSidebarCollapsed(false);
+	if (collapsed) expandSidebar();
 }
 
 function scrollSidebarLabelIntoView(labelId: string, attempt = 0) {
@@ -3174,7 +3183,7 @@ $effect(() => {
 
 {#if shown}
 {#if collapsed && !isMobile}
-  <aside class="list-compact h-screen w-[52px] shrink-0 overflow-visible bg-[var(--sidebar-bg)]">
+  <aside class="list-compact h-full min-h-0 w-[52px] shrink-0 overflow-visible bg-[var(--sidebar-bg)]">
     <div class="flex h-full flex-col items-center overflow-visible border-r border-border-subtle/70 px-2 pt-1 pb-2">
       <a
         href={appHomeHref()}
@@ -3188,7 +3197,7 @@ $effect(() => {
       <button
         type="button"
         class="mt-1 flex h-8 w-8 items-center justify-center rounded-[6px] text-text-tertiary transition-colors duration-100 hover:bg-bg-hover hover:text-text-secondary"
-        onclick={() => uiState.setLeftSidebarCollapsed(false)}
+        onclick={expandSidebar}
         aria-label={m.sidebar_expand({}, { locale })}
         title={m.sidebar_expand_shortcut({}, { locale })}
       >
@@ -3294,7 +3303,7 @@ $effect(() => {
         {#if currentSpace}
           <div class="mt-2 h-px w-6 bg-border-subtle/70"></div>
           <nav class="mt-2 flex w-full flex-1 flex-col items-center gap-1 overflow-visible">
-            <SidebarFlyout label={m.sidebar_labels({}, { locale })} active={Boolean(activeLabelResource)} onTriggerClick={() => uiState.setLeftSidebarCollapsed(false)}>
+            <SidebarFlyout label={m.sidebar_labels({}, { locale })} active={Boolean(activeLabelResource)} onTriggerClick={expandSidebar}>
               {#snippet trigger()}
                 <Tags class="h-4 w-4" />
               {/snippet}
@@ -3313,19 +3322,19 @@ $effect(() => {
               {/if}
               {@render labelsSection(false)}
             </SidebarFlyout>
-            <SidebarFlyout label={m.sidebar_chats({}, { locale })} active={Boolean(activeSession)} onTriggerClick={() => uiState.setLeftSidebarCollapsed(false)}>
+            <SidebarFlyout label={m.sidebar_chats({}, { locale })} active={Boolean(activeSession)} onTriggerClick={expandSidebar}>
               {#snippet trigger()}
                 <EntityIcon name="chat" class="h-4 w-4" />
               {/snippet}
               {@render chatsSection(false)}
             </SidebarFlyout>
-            <SidebarFlyout label={m.sidebar_saves({}, { locale })} active={Boolean(activeCheckpointId)} onTriggerClick={() => uiState.setLeftSidebarCollapsed(false)}>
+            <SidebarFlyout label={m.sidebar_saves({}, { locale })} active={Boolean(activeCheckpointId)} onTriggerClick={expandSidebar}>
               {#snippet trigger()}
                 <History class="h-4 w-4" />
               {/snippet}
               {@render checkpointsFlyoutList()}
             </SidebarFlyout>
-            <SidebarFlyout label={m.sidebar_tasks({}, { locale })} active={Boolean(activeTaskId)} onTriggerClick={() => uiState.setLeftSidebarCollapsed(false)}>
+            <SidebarFlyout label={m.sidebar_tasks({}, { locale })} active={Boolean(activeTaskId)} onTriggerClick={expandSidebar}>
               {#snippet trigger()}
                 <Activity class="h-4 w-4" />
               {/snippet}

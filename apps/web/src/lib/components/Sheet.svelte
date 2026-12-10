@@ -1,5 +1,5 @@
 <script lang="ts">
-import { useCompactShell } from "#lib/layout/compact-shell.svelte.ts";
+import { useNarrowShell } from "#lib/layout/compact-shell.svelte.ts";
 import { overlay } from "#lib/motion.ts";
 
 function portal(node: HTMLElement) {
@@ -26,7 +26,7 @@ const {
 	children: import("svelte").Snippet;
 } = $props();
 
-const sheet = $derived(mobile && useCompactShell());
+const sheet = $derived(mobile && useNarrowShell());
 
 function onKeydown(event: KeyboardEvent) {
 	if (event.key === "Escape" && !event.defaultPrevented) {
@@ -39,7 +39,7 @@ function onKeydown(event: KeyboardEvent) {
 {#if open}
 	<div
 		use:portal
-		class="fixed inset-0 z-[var(--z-dialog)] flex justify-center {sheet ? 'items-end' : 'items-center p-4'}"
+		class="modal-portal fixed inset-0 z-[var(--z-dialog)] flex justify-center {sheet ? 'items-end' : 'items-center p-4'}"
 		role="dialog"
 		aria-modal="true"
 		tabindex="-1"
@@ -56,7 +56,8 @@ function onKeydown(event: KeyboardEvent) {
 			class:is-sheet={sheet}
 			class:flex={!sheet}
 			class:flex-col={!sheet}
-			style={sheet ? "max-width: 480px" : `max-width: ${maxWidth}; max-height: 88vh`}
+			style:--dialog-max-width={sheet ? "480px" : maxWidth}
+			style:max-height={sheet ? "calc(100dvh - 1rem)" : "min(88dvh, calc(100dvh - 1.5rem))"}
 			transition:overlay={{ kind: sheet ? "sheet" : "pop" }}
 		>
 			{#if sheet}

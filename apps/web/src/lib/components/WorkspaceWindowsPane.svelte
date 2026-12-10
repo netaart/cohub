@@ -40,7 +40,7 @@ const {
 		display: none;
 	}
 
-	@media (min-width: 960px) {
+	@media (min-width: 680px) {
 		.workspace-preview-pane {
 			position: relative;
 			z-index: auto;

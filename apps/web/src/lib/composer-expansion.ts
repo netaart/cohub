@@ -1,18 +1,43 @@
+import {
+	isShortViewportHeight,
+	isUltraShortViewportHeight,
+} from "#lib/layout/breakpoints.ts";
 import { prefersReducedMotion } from "#lib/navigation-transition.ts";
 
 export const COMPOSER_BOUNDS_SELECTOR = "[data-composer-bounds]";
 export const COMPOSER_CHROME_SELECTOR = "[data-composer-chrome]";
 
 export const COMPACT_COMPOSER_MIN_HEIGHT = 44;
+export const SHORT_VIEWPORT_COMPOSER_MIN_HEIGHT = 28;
 const COMPACT_COMPOSER_MAX_HEIGHT = 220;
+const SHORT_VIEWPORT_COMPOSER_MAX_HEIGHT = 108;
+const ULTRA_SHORT_VIEWPORT_COMPOSER_MAX_HEIGHT = 72;
 
 const EXPANDED_COMPOSER_MIN_HEIGHT = { desktop: 168, mobile: 144 };
 const EXPANDED_COMPOSER_TOP_GAP = { desktop: 96, mobile: 12 };
+
+export function getCompactComposerMinHeight(viewportHeight: number): number {
+	return isShortViewportHeight(viewportHeight)
+		? SHORT_VIEWPORT_COMPOSER_MIN_HEIGHT
+		: COMPACT_COMPOSER_MIN_HEIGHT;
+}
 
 export function getCompactComposerMaxHeight(
 	viewportHeight: number,
 	mobile: boolean,
 ): number {
+	if (isUltraShortViewportHeight(viewportHeight)) {
+		return Math.max(
+			SHORT_VIEWPORT_COMPOSER_MIN_HEIGHT,
+			Math.min(viewportHeight * 0.24, ULTRA_SHORT_VIEWPORT_COMPOSER_MAX_HEIGHT),
+		);
+	}
+	if (isShortViewportHeight(viewportHeight)) {
+		return Math.max(
+			SHORT_VIEWPORT_COMPOSER_MIN_HEIGHT,
+			Math.min(viewportHeight * 0.28, SHORT_VIEWPORT_COMPOSER_MAX_HEIGHT),
+		);
+	}
 	return Math.max(
 		COMPACT_COMPOSER_MIN_HEIGHT,
 		Math.min(

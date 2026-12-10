@@ -37,7 +37,7 @@ const status = $derived.by(() => {
 	{#if brand}
 		<button
 			type="button"
-			class="group mr-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 lg:hidden"
+			class="group mr-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-[8px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 min-[680px]:hidden"
 			aria-label={m.sessions_open_nav({}, { locale })}
 			onclick={() => {
 				uiState.mobileDrawerOpen = !uiState.mobileDrawerOpen;

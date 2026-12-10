@@ -113,7 +113,10 @@ import {
 	parseResourceLabelRealtimePayload,
 	syncResourceLabelsToCache,
 } from "#lib/labels/resource-label-cache-sync.ts";
-import { useCompactShell } from "#lib/layout/compact-shell.svelte.ts";
+import {
+	useCanSplitWorkspace,
+	useCompactShell,
+} from "#lib/layout/compact-shell.svelte.ts";
 import type { ResizeSession, ResizeStart } from "#lib/layout/pointer-resize.ts";
 import { DURATION_PANEL } from "#lib/motion.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -321,6 +324,8 @@ const routeTurnSequence = $derived.by(() => {
 		: null;
 });
 const isMobile = $derived(useCompactShell());
+const canSplitWorkspace = $derived(useCanSplitWorkspace());
+const isNarrow = $derived(!canSplitWorkspace);
 const isRouteDetailView = $derived(
 	routeView === "checkpoint-new" ||
 		routeView === "checkpoint" ||
@@ -1297,6 +1302,7 @@ $effect(() => {
 let workspaceBodyEl = $state<HTMLDivElement | null>(null);
 const previewLayout = createWorkspaceLayoutController({
 	getIsCompact: () => isMobile,
+	getCanSplit: () => canSplitWorkspace,
 	getWorkspaceBodyEl: () => workspaceBodyEl,
 	getFilesAvailable: () => rightSidebarAvailable,
 	getHasPreview: () => Boolean(activeWindowKind),
@@ -1309,6 +1315,7 @@ const mainPanelClip = createDeferredMount(
 	() => DURATION_PANEL,
 );
 const filesColumnHidden = $derived(previewLayout.filesColumnHidden);
+const filesShellHidden = $derived(!isMobile && filesColumnHidden);
 /**
  * Header icon / show-hide semantics: treat empty rail (tree collapsed, no
  * preview) the same as a folded column so the first click always paints.
@@ -1325,22 +1332,22 @@ const filesChromeEffectivelyHidden = $derived(
  * Initial mount follows hidden state so cold start never mounts-then-tears-down.
  */
 const filesColumnMount = createDeferredMount(
-	() => !filesColumnHidden || isMobile,
+	() => !filesShellHidden,
 	() => DURATION_PANEL,
 );
 const filesColumnMounted = $derived(filesColumnMount.mounted);
 const workspaceSplit = $derived(
-	!isMobile && Boolean(activeWindowKind) && !filesColumnHidden,
+	canSplitWorkspace && Boolean(activeWindowKind) && !filesShellHidden,
 );
 const filesTreeWidth = $derived(
-	filesColumnHidden || effectiveRightSidebarCollapsed
+	isMobile || filesColumnHidden || effectiveRightSidebarCollapsed
 		? 0
 		: uiState.rightSidebarWidth,
 );
 const mainDividerResize = $derived.by((): ResizeStart | null => {
-	if (isMobile || mainPanelHidden || filesColumnHidden) return null;
+	if (!canSplitWorkspace || mainPanelHidden || filesShellHidden) return null;
 	if (activeWindowKind) return previewLayout.mainResize;
-	return effectiveRightSidebarCollapsed ? null : resizeFilesTree;
+	return isMobile || effectiveRightSidebarCollapsed ? null : resizeFilesTree;
 });
 
 let pageMounted = $state(false);
@@ -1388,7 +1395,7 @@ function revealMainPanel() {
 }
 
 $effect(() => {
-	previewLayout.handleCompactChange(isMobile);
+	previewLayout.handleCompactChange(isMobile, canSplitWorkspace);
 });
 
 // Apply the space's configured default layout as a fallback — only on a fresh
@@ -1407,10 +1414,10 @@ $effect(() => {
 		const openLayout = uiState.applySpaceDefaultLayoutIfFresh(
 			currentSpaceId,
 			layout,
-			{ hasRoutePreview, isMobile },
+			{ hasRoutePreview, isMobile: isNarrow },
 		);
 		if (!openLayout || !layout.window || hasRoutePreview) return;
-		if (isMobile && routeView === "session" && !isNewSessionRoute) return;
+		if (isNarrow && routeView === "session" && !isNewSessionRoute) return;
 		syncPreviewQuery(layout.window, true);
 	});
 });
@@ -3140,7 +3147,7 @@ $effect(() => {
 			sessionKey !== appliedPreviewSessionKey;
 		appliedPreviewSessionKey = sessionKey;
 		if (
-			isMobile &&
+			isNarrow &&
 			sessionChanged &&
 			!preview &&
 			windowManager.suspendForRoute()
@@ -3182,6 +3189,7 @@ const spaceFileDomainProps = $derived.by<
 	canEditFiles,
 	activeFsSidebarSubtitle,
 	isMobile,
+	isPreviewMobile: isNarrow,
 	isRightDrawerVisible,
 	previewFocusMode,
 	previewMainHidden: mainPanelHidden,
@@ -3307,7 +3315,9 @@ const spaceFileDomainProps = $derived.by<
 	onTogglePreviewFocusMode: previewLayout.toggleFocus,
 	onTogglePreviewMain: previewLayout.toggleMain,
 	treeResize: resizeFilesTree,
-	treeVisible: !effectiveRightSidebarCollapsed,
+	treeVisible: isMobile
+		? uiState.mobileRightDrawerOpen
+		: !effectiveRightSidebarCollapsed,
 	onToggleTree: rightSidebarAvailable ? previewLayout.toggleTree : undefined,
 	onEditResourceLabels: editResourceLabels,
 	onInsertFilePathReference: insertFilePathReference,
@@ -3600,13 +3610,13 @@ const headerActions = {
   {#if mainDividerResize}
     <ResizeHandle label={m.window_resize_panel({}, { locale })} resize={mainDividerResize} layer="workspace" />
   {/if}
-  {#if filesColumnMounted || isMobile}
+  {#if filesColumnMounted || isNarrow}
   <div
     class="files-column-shell min-h-0"
-    class:files-column-shell--mobile={isMobile}
-    class:files-column-shell--hidden={!isMobile && filesColumnHidden}
-    aria-hidden={!isMobile && filesColumnHidden}
-    inert={!isMobile && filesColumnHidden ? true : undefined}
+    class:files-column-shell--mobile={isNarrow}
+    class:files-column-shell--hidden={filesShellHidden}
+    aria-hidden={filesShellHidden}
+    inert={filesShellHidden ? true : undefined}
   >
     <div class="files-column-shell-inner min-h-0 flex">
       <SpaceFileDomain
@@ -3722,7 +3732,7 @@ const headerActions = {
       opacity var(--motion-panel-fade-duration) var(--ease-out);
   }
 
-  @media (min-width: 960px) {
+  @media (min-width: 680px) {
     .workspace-body--split .workspace-main {
       flex: 0 0
         clamp(
@@ -3743,6 +3753,26 @@ const headerActions = {
         flex var(--motion-panel-duration) var(--ease-out),
         opacity var(--motion-panel-fade-collapse-duration)
           var(--motion-panel-collapse-ease);
+    }
+  }
+
+  @media (horizontal-viewport-segments: 2) {
+    .workspace-body--split .workspace-main:not(.workspace-main--hidden) {
+      flex: 0 0
+        max(
+          260px,
+          calc(env(viewport-segment-width 0 0, 50%) - var(--shell-rail-width, 0px))
+        );
+    }
+
+    .workspace-body--split .workspace-main:not(.workspace-main--hidden) ~ .files-column-shell {
+      margin-left: max(
+        0px,
+        calc(
+          env(viewport-segment-left 1 0, 0px) -
+            env(viewport-segment-right 0 0, 0px)
+        )
+      );
     }
   }
 

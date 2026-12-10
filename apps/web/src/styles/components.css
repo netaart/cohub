@@ -191,6 +191,26 @@
 		}
 	}
 
+	.modal-portal .dialog-surface {
+		max-width: var(--dialog-max-width);
+	}
+
+	@media (horizontal-viewport-segments: 2) {
+		.modal-portal {
+			justify-content: flex-start;
+			padding-left: calc(env(viewport-segment-left 1 0, 0px) + 1rem);
+			padding-right: 1rem;
+		}
+
+		.modal-portal .dialog-surface {
+			margin-inline: auto;
+			max-width: min(
+				var(--dialog-max-width),
+				calc(env(viewport-segment-width 1 0, 100vw) - 2rem)
+			);
+		}
+	}
+
 	.entity-icon {
 		position: relative;
 		display: inline-block;

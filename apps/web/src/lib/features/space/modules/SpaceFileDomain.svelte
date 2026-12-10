@@ -73,6 +73,7 @@ export type SpaceFileDomainProps = {
 	canEditFiles: boolean;
 	activeFsSidebarSubtitle: string;
 	isMobile: boolean;
+	isPreviewMobile?: boolean;
 	isRightDrawerVisible: boolean;
 	previewFocusMode: boolean;
 	previewMainHidden: boolean;
@@ -242,6 +243,7 @@ let {
 	canEditFiles,
 	activeFsSidebarSubtitle,
 	isMobile,
+	isPreviewMobile = isMobile,
 	isRightDrawerVisible,
 	previewFocusMode,
 	previewMainHidden,
@@ -522,7 +524,7 @@ function previewContentOut(node: Element) {
 		{inlineFileCopied}
 		inlineFileSpaceId={spaceId}
 		{inlineFileApp}
-		{isMobile}
+		isMobile={isPreviewMobile}
 		bind:inlineFileZoom
 		bind:inlineFilePanX
 		bind:inlineFilePanY
@@ -567,7 +569,7 @@ function previewContentOut(node: Element) {
 		{chrome}
 		onActivateWindow={activateWindow}
 		onCloseWindow={closeWindow}
-		{isMobile}
+		isMobile={isPreviewMobile}
 		collaborators={boardCollaborators}
 		onOpenActivity={onOpenBoardActivity}
 		onCommit={onCommitInlineBoard}
@@ -600,7 +602,7 @@ function previewContentOut(node: Element) {
 		url={inlinePortEndpoint?.url ?? inlinePortPreview.url}
 		status={inlinePortEndpoint?.status ?? "unknown"}
 		observedAt={inlinePortEndpoint?.observedAt}
-		{isMobile}
+		isMobile={isPreviewMobile}
 		onPublish={() => onOpenAppPublish("port", inlinePortPreview!.port)}
 		/>
 	</div>
@@ -623,7 +625,7 @@ function previewContentOut(node: Element) {
 			{chrome}
 			onActivateWindow={activateWindow}
 			onCloseWindow={closeWindow}
-			{isMobile}
+			isMobile={isPreviewMobile}
 			canControl={canControlDisplays}
 			people={onlineUsers}
 		/>
@@ -647,7 +649,7 @@ function previewContentOut(node: Element) {
 			{chrome}
 			onActivateWindow={activateWindow}
 			onCloseWindow={closeWindow}
-			{isMobile}
+			isMobile={isPreviewMobile}
 			onRetry={onRetryInlineApp}
 			onRegisterSurface={onRegisterAppSurface}
 			onComposerChip={onAppComposerChip}
