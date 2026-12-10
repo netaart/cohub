@@ -24,16 +24,21 @@ import {
 	type BoardGenerationMediaType,
 	type BoardGenerationReference,
 	buildBoardGenerationContent,
-	defaultGenerationReferenceRole,
 	generationAspectRatio,
+	generationInputRoles,
 	generationInputSpec,
 	modelAcceptsGenerationReferences,
+	normalizeBoardGenerationReferenceRoles,
 	normalizeGenerationReferenceUrl,
+	parseBoardGenerationDraftParameters,
+	parseBoardGenerationJsonParameter,
 	parseBoardGenerationReferences,
 	pendingGenerationTaskSnapshot,
 	pendingTaskPosition,
+	resolveBoardGenerationOperation,
+	selectCompatibleBoardOperation,
 	supportsBoardGenerationComposer,
-	validateBoardGeneration,
+	validateBoardGenerationInput,
 	validateBoardGenerationParameters,
 } from "#lib/board/board-generation.ts";
 import type { BoardEditor } from "#lib/board/editor.svelte.ts";
@@ -129,11 +134,28 @@ function writeStorage(key: string, value: string | null) {
 const supportedModels = $derived(
 	models.filter((model) => supportsBoardGenerationComposer(model, references)),
 );
+const rawModel = $derived(
+	supportedModels.find((item) => item.model === selectedModelId),
+);
+const savedParameters = $derived(parametersByModel[selectedModelId] ?? {});
+const parametersWithAutoOperation = $derived.by(() => {
+	if (!rawModel) return savedParameters;
+	const autoOp = selectCompatibleBoardOperation(
+		rawModel,
+		references,
+		savedParameters,
+	);
+	return autoOp === undefined
+		? savedParameters
+		: { ...savedParameters, operation: autoOp };
+});
 const selectedModel = $derived(
-	supportedModels.find((model) => model.model === selectedModelId) ?? null,
+	rawModel
+		? resolveBoardGenerationOperation(rawModel, parametersWithAutoOperation)
+		: null,
 );
 const parameters = $derived.by(() => {
-	const saved = parametersByModel[selectedModelId] ?? {};
+	const saved = parametersWithAutoOperation;
 	if (!selectedModel || selectedModel.allowUnknownParameters) return saved;
 	const declared = selectedModel.parameters ?? {};
 	return Object.fromEntries(
@@ -148,8 +170,13 @@ const modelView = $derived(
 	}),
 );
 const validationError = $derived(
-	validateBoardGeneration({ model: selectedModel, prompt, references }) ??
-		validateBoardGenerationParameters(selectedModel, parameters),
+	validateBoardGenerationParameters(selectedModel, parameters) ??
+		validateBoardGenerationInput({
+			model: selectedModel,
+			prompt,
+			references,
+			parameters,
+		}),
 );
 const parameterEntries = $derived(
 	Object.entries(selectedModel?.parameters ?? {}),
@@ -214,25 +241,23 @@ async function resolveItemReference(
 	return { id: item.id, type, url, label: itemLabel(item) };
 }
 
-function roleFor(
-	type: BoardGenerationMediaType,
-	current?: string,
-	model: PublicGenerationDeclaration | null = selectedModel,
-) {
-	if (!model) return current;
-	const spec = generationInputSpec(model, type);
-	if (current && spec?.roles?.includes(current)) return current;
-	return defaultGenerationReferenceRole(model, type);
-}
-
-function normalizeReferenceRoles(
+function setReferences(
 	next: BoardGenerationReference[],
-	model: PublicGenerationDeclaration | null = selectedModel,
+	model: PublicGenerationDeclaration | undefined = rawModel,
 ) {
-	return next.map((reference) => ({
-		...reference,
-		role: roleFor(reference.type, reference.role, model),
-	}));
+	if (!model) {
+		references = next;
+		return;
+	}
+	const saved = parametersByModel[model.model] ?? {};
+	const operation = selectCompatibleBoardOperation(model, next, saved);
+	const resolvedParameters =
+		operation === undefined ? saved : { ...saved, operation };
+	const resolvedModel = resolveBoardGenerationOperation(
+		model,
+		resolvedParameters,
+	);
+	references = normalizeBoardGenerationReferenceRoles(resolvedModel, next);
 }
 
 async function addSelectedReferences() {
@@ -252,7 +277,7 @@ async function addSelectedReferences() {
 			.map((result) => result.value);
 		const known = new Set(references.map((reference) => reference.url));
 		const added = resolved.filter((reference) => !known.has(reference.url));
-		references = normalizeReferenceRoles([...references, ...added]);
+		setReferences([...references, ...added]);
 		const failed = results.filter((result) => result.status === "rejected");
 		if (failed.length > 0 || added.length < candidates.length) {
 			error =
@@ -266,7 +291,7 @@ async function addSelectedReferences() {
 }
 
 function removeReference(id: string) {
-	references = references.filter((reference) => reference.id !== id);
+	setReferences(references.filter((reference) => reference.id !== id));
 }
 
 function updateReferenceRole(id: string, role: string) {
@@ -284,7 +309,7 @@ function toggleModelPicker() {
 
 function chooseModel(model: PublicGenerationDeclaration) {
 	selectedModelId = model.model;
-	references = normalizeReferenceRoles(references, model);
+	setReferences(references, model);
 	writeStorage(modelStorageKey, model.model);
 	modelOpen = false;
 	modelQuery = "";
@@ -292,6 +317,7 @@ function chooseModel(model: PublicGenerationDeclaration) {
 }
 
 function updateParameter(name: string, value: unknown) {
+	if (value === undefined) return clearParameter(name);
 	parametersByModel = {
 		...parametersByModel,
 		[selectedModelId]: {
@@ -322,31 +348,9 @@ function restoreDraft() {
 		references = parseBoardGenerationReferences(parsed.references).filter(
 			(reference) => editor.itemById(reference.id) !== null,
 		);
-		if (
-			parsed.parametersByModel &&
-			typeof parsed.parametersByModel === "object" &&
-			!Array.isArray(parsed.parametersByModel)
-		) {
-			const next: Record<string, Record<string, unknown>> = {};
-			for (const [modelId, params] of Object.entries(
-				parsed.parametersByModel,
-			)) {
-				if (params && typeof params === "object" && !Array.isArray(params)) {
-					const filtered: Record<string, unknown> = {};
-					for (const [key, value] of Object.entries(params)) {
-						if (
-							typeof value === "string" ||
-							typeof value === "number" ||
-							typeof value === "boolean"
-						) {
-							filtered[key] = value;
-						}
-					}
-					if (Object.keys(filtered).length > 0) next[modelId] = filtered;
-				}
-			}
-			parametersByModel = next;
-		}
+		parametersByModel = parseBoardGenerationDraftParameters(
+			parsed.parametersByModel,
+		);
 	} catch {
 		writeStorage(draftKey, null);
 	}
@@ -392,6 +396,9 @@ async function submit() {
 	const submittingUserKey = getCacheUserKey();
 	const snapshotModel = selectedModel;
 	const snapshotModelId = snapshotModel.model;
+	const snapshotSavedParameters = {
+		...(parametersByModel[snapshotModelId] ?? {}),
+	};
 	const snapshotPrompt = prompt;
 	const snapshotReferences = references;
 	const snapshotParameters = { ...parameters };
@@ -481,7 +488,7 @@ async function submit() {
 		const current = parametersByModel[snapshotModelId] ?? {};
 		if (
 			Object.keys(current).length > 0 &&
-			JSON.stringify(current) === JSON.stringify(snapshotParameters)
+			JSON.stringify(current) === JSON.stringify(snapshotSavedParameters)
 		) {
 			parametersByModel = {
 				...parametersByModel,
@@ -560,7 +567,7 @@ onMount(() => {
 		getGenerationModelPickerItems(supportedModels)[0] ??
 		null;
 	selectedModelId = initialModel?.model ?? "";
-	references = normalizeReferenceRoles(references, initialModel);
+	setReferences(references, initialModel ?? undefined);
 	void addSelectedReferences();
 	mounted = true;
 	void loadGenerationModels({ refresh: true })
@@ -577,7 +584,7 @@ onMount(() => {
 				);
 				selectedModelId = current?.model ?? "";
 			}
-			references = normalizeReferenceRoles(references, current ?? null);
+			setReferences(references, current ?? undefined);
 		})
 		.catch(() => {
 			if (!disposed && models.length === 0)
@@ -630,18 +637,19 @@ onDestroy(() => {
 				{#each references as reference (reference.id)}
 					{@const ReferenceIcon = mediaIcon(reference.type)}
 					{@const spec = selectedModel ? generationInputSpec(selectedModel, reference.type) : null}
+					{@const roles = generationInputRoles(spec)}
 					<div class="reference-pill" title={reference.url}>
 						<ReferenceIcon class="h-3.5 w-3.5 shrink-0" />
 						<span class="max-w-28 truncate">{reference.label}</span>
-						{#if spec?.roles?.length}
+						{#if roles.length > 0}
 							<select
 								class="role-select"
 								aria-label={`Role for ${reference.label}`}
 								value={reference.role ?? ""}
 								onchange={(event) => updateReferenceRole(reference.id, event.currentTarget.value)}
 							>
-								{#if !spec.roleRequired}<option value="">{m.board_auto({}, { locale })}</option>{/if}
-								{#each spec.roles as role (role)}<option value={role}>{role.replaceAll("_", " ")}</option>{/each}
+								{#if !spec?.roleRequired}<option value="">{m.board_auto({}, { locale })}</option>{/if}
+								{#each roles as role (role)}<option value={role}>{role.replaceAll("_", " ")}</option>{/each}
 							</select>
 						{/if}
 						<button type="button" class="mini-btn" title={m.board_remove_reference({}, { locale })} aria-label={m.board_remove_reference({}, { locale })} onclick={() => removeReference(reference.id)}>
@@ -743,6 +751,13 @@ onDestroy(() => {
 											</select>
 										{:else if spec.type === "number" || spec.type === "integer"}
 											<input type="number" min={spec.min} max={spec.max} step={spec.type === "integer" ? 1 : "any"} value={String(parameters[name] ?? spec.default ?? "")} placeholder={spec.default === undefined ? m.board_auto({}, { locale }) : String(spec.default)} oninput={(event) => event.currentTarget.value ? updateParameter(name, Number(event.currentTarget.value)) : clearParameter(name)} />
+										{:else if spec.type === "array" || spec.type === "object"}
+											{@const raw = parameters[name] ?? spec.default}
+											<input
+												value={typeof raw === "string" ? raw : JSON.stringify(raw) ?? ""}
+												placeholder={JSON.stringify(spec.default) ?? m.board_auto({}, { locale })}
+												oninput={(event) => updateParameter(name, parseBoardGenerationJsonParameter(spec.type, event.currentTarget.value))}
+											/>
 										{:else}
 											<input value={String(parameters[name] ?? spec.default ?? "")} placeholder={spec.default === undefined ? m.board_auto({}, { locale }) : String(spec.default)} oninput={(event) => event.currentTarget.value ? updateParameter(name, event.currentTarget.value) : clearParameter(name)} />
 										{/if}
