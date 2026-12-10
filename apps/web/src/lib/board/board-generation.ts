@@ -168,50 +168,164 @@ export function parseBoardGenerationReferences(
 	});
 }
 
+type CountSpec = { required?: boolean; min?: number; max?: number };
+type BoardContentSpec = GenerationContentSpec & {
+	roleCounts?: Record<string, CountSpec>;
+	roleSpecs?: Record<string, CountSpec>;
+};
+
 export function generationInputSpec(
 	model: PublicGenerationDeclaration,
 	type: "text" | BoardGenerationMediaType,
-) {
+): BoardContentSpec | null {
 	return model.content.input.find((spec) => spec.type === type) ?? null;
 }
 
-export function supportsBoardGenerationComposer(
+export function generationInputRoles(
+	spec: BoardContentSpec | null | undefined,
+): readonly string[] {
+	if (!spec) return [];
+	if (Array.isArray(spec.roles)) return spec.roles;
+	if (spec.roleSpecs) return Object.keys(spec.roleSpecs);
+	if (spec.roleCounts) return Object.keys(spec.roleCounts);
+	return [];
+}
+
+function boardInputSupportError(
 	model: PublicGenerationDeclaration,
-	_references: readonly BoardGenerationReference[] = [],
-): boolean {
+	references: readonly BoardGenerationReference[] = [],
+): string | null {
 	if (
 		Object.values(model.meta?.fields ?? {}).some(
 			(spec) => spec.optional !== true,
 		)
 	) {
-		return false;
+		return "This model requires additional metadata.";
 	}
-	return true;
-}
-
-export function modelAcceptsGenerationReferences(
-	model: PublicGenerationDeclaration,
-	references: readonly BoardGenerationReference[],
-): boolean {
+	if (
+		model.content.input.some(
+			(spec) => spec.type === "3d" && (spec.required || (spec.min ?? 0) > 0),
+		)
+	) {
+		return "This model requires a 3D input.";
+	}
+	const { maxMedia }: typeof model.content & { maxMedia?: number } =
+		model.content;
+	if (maxMedia !== undefined && references.length > maxMedia) {
+		return `Use at most ${maxMedia} media references.`;
+	}
 	for (const type of ["image", "video", "audio"] as const) {
 		const count = references.filter(
 			(reference) => reference.type === type,
 		).length;
 		if (count === 0) continue;
 		const spec = generationInputSpec(model, type);
-		if (!spec || (typeof spec.max === "number" && count > spec.max))
-			return false;
-		if (spec.sources && !spec.sources.includes("url")) return false;
+		if (
+			!spec ||
+			(typeof spec.max === "number" && count > spec.max) ||
+			(spec.sources && !spec.sources.includes("url"))
+		) {
+			return "The selected model does not support these references.";
+		}
 	}
-	return true;
+	return null;
+}
+
+export function supportsBoardGenerationComposer(
+	model: PublicGenerationDeclaration,
+	references: readonly BoardGenerationReference[] = [],
+): boolean {
+	if (model.operations) {
+		return Object.keys(model.operations).some((operation) =>
+			supportsBoardGenerationComposer(
+				resolveBoardGenerationOperation(model, { operation }),
+				references,
+			),
+		);
+	}
+	return Object.values(model.meta?.fields ?? {}).every(
+		(spec) => spec.optional === true,
+	);
+}
+
+export function modelAcceptsGenerationReferences(
+	model: PublicGenerationDeclaration,
+	references: readonly BoardGenerationReference[],
+): boolean {
+	const defaultView = resolveBoardGenerationOperation(model, {});
+	if (boardInputSupportError(defaultView, references) === null) return true;
+	return Object.keys(model.operations ?? {}).some((operation) =>
+		modelAcceptsGenerationReferences(
+			resolveBoardGenerationOperation(model, { operation }),
+			references,
+		),
+	);
+}
+
+export function selectCompatibleBoardOperation(
+	model: PublicGenerationDeclaration,
+	references: readonly BoardGenerationReference[],
+	parameters: Readonly<Record<string, unknown>> = {},
+): string | undefined {
+	if (
+		parameters.operation !== undefined ||
+		!model.operations ||
+		!references.length
+	) {
+		return undefined;
+	}
+	const accepts = (operation: string) =>
+		boardInputSupportError(
+			resolveBoardGenerationOperation(model, { operation }),
+			references,
+		) === null;
+	const defaultOperation = model.parameters?.operation?.default;
+	if (
+		typeof defaultOperation === "string" &&
+		Object.hasOwn(model.operations, defaultOperation) &&
+		accepts(defaultOperation)
+	) {
+		return defaultOperation;
+	}
+	return Object.keys(model.operations).find(accepts);
 }
 
 export function defaultGenerationReferenceRole(
 	model: PublicGenerationDeclaration,
 	type: BoardGenerationMediaType,
+	references: readonly BoardGenerationReference[] = [],
 ): string | undefined {
 	const spec = generationInputSpec(model, type);
-	return spec?.roleRequired ? spec.roles?.[0] : undefined;
+	if (!spec) return undefined;
+	for (const limits of [spec.roleSpecs, spec.roleCounts]) {
+		for (const [role, bounds] of Object.entries(limits ?? {})) {
+			const min = Math.max(bounds.required ? 1 : 0, bounds.min ?? 0);
+			if (
+				min > 0 &&
+				references.filter((ref) => ref.type === type && ref.role === role)
+					.length < min
+			) {
+				return role;
+			}
+		}
+	}
+	return spec.roleRequired ? generationInputRoles(spec)[0] : undefined;
+}
+
+export function normalizeBoardGenerationReferenceRoles(
+	model: PublicGenerationDeclaration,
+	references: readonly BoardGenerationReference[],
+) {
+	const normalized = [...references];
+	for (const [index, ref] of normalized.entries()) {
+		const roles = generationInputRoles(generationInputSpec(model, ref.type));
+		if (ref.role && roles.includes(ref.role)) continue;
+		normalized[index] = {
+			...ref,
+			role: defaultGenerationReferenceRole(model, ref.type, normalized),
+		};
+	}
+	return normalized;
 }
 
 export function resolveBoardGenerationOperation(
@@ -239,8 +353,6 @@ export function resolveBoardGenerationOperation(
 		parameters: { ...model.parameters, ...operation.parameters },
 	};
 }
-
-type CountSpec = { required?: boolean; min?: number; max?: number };
 
 function validateInputCount(label: string, count: number, spec: CountSpec) {
 	if (spec.required && count === 0) return `Add ${label} input.`;
@@ -282,18 +394,19 @@ function validateTextInput(
 }
 
 function validateReferenceRoles(
-	spec: GenerationContentSpec & {
-		roleCounts?: Record<string, CountSpec>;
-		roleSpecs?: Record<string, CountSpec>;
-	},
+	spec: BoardContentSpec,
 	references: readonly BoardGenerationReference[],
 ) {
-	const roles = spec.roles ?? (spec.roleSpecs && Object.keys(spec.roleSpecs));
+	const roles = generationInputRoles(spec);
 	for (const { role } of references) {
 		if (spec.roleRequired && !role) {
 			return `Choose a role for each ${spec.type} reference.`;
 		}
-		if (role !== undefined && roles && !roles.includes(role)) {
+		if (
+			role !== undefined &&
+			(spec.roles || spec.roleSpecs || spec.roleCounts) &&
+			!roles.includes(role)
+		) {
 			return `Choose a valid role for each ${spec.type} reference.`;
 		}
 	}
@@ -319,18 +432,8 @@ export function validateBoardGenerationInput(input: {
 		input.parameters ?? {},
 	);
 	const { references } = input;
-	if (!supportsBoardGenerationComposer(model, references)) {
-		return "This model requires additional metadata.";
-	}
-	if (!modelAcceptsGenerationReferences(model, references)) {
-		return "The selected model does not support these references.";
-	}
-
-	const { maxMedia }: typeof model.content & { maxMedia?: number } =
-		model.content;
-	if (maxMedia !== undefined && references.length > maxMedia) {
-		return `Use at most ${maxMedia} media references.`;
-	}
+	const supportError = boardInputSupportError(model, references);
+	if (supportError) return supportError;
 	const text = input.prompt.trim();
 	if (text && !generationInputSpec(model, "text")) {
 		return "The selected model does not support text input.";
@@ -381,19 +484,18 @@ function validateStringParameter(
 	if (spec.maxLength !== undefined && value.length > spec.maxLength) {
 		return `${name} must be at most ${spec.maxLength} characters.`;
 	}
-	if (
-		spec.pattern !== undefined &&
-		!new RegExp(spec.pattern, "u").test(value)
-	) {
-		return `${name} does not match the required pattern.`;
+	if (spec.pattern !== undefined) {
+		let pattern: RegExp;
+		try {
+			pattern = new RegExp(spec.pattern, "u");
+		} catch {
+			return `${name} has an invalid pattern.`;
+		}
+		if (!pattern.test(value)) {
+			return `${name} does not match the required pattern.`;
+		}
 	}
 	if (!spec.dimensions || spec.dimensions.allow?.includes(value)) return null;
-	if (
-		!/^\d/.test(value) &&
-		(value === spec.default || spec.examples?.includes(value))
-	) {
-		return null;
-	}
 
 	const { min, max, multipleOf, separator = "x" } = spec.dimensions;
 	const parts = value.split(separator);
@@ -500,6 +602,32 @@ function validateParameterValue(
 				if (error) return error;
 			}
 			return null;
+	}
+}
+
+export function parseBoardGenerationDraftParameters(value: unknown) {
+	const models: Record<string, Record<string, unknown>> = {};
+	for (const [model, raw] of Object.entries(record(value) ?? {})) {
+		const entries = Object.entries(record(raw) ?? {}).filter(
+			([, parameter]) => parameter !== null,
+		);
+		if (entries.length) models[model] = Object.fromEntries(entries);
+	}
+	return models;
+}
+
+export function parseBoardGenerationJsonParameter(
+	type: "array" | "object",
+	text: string,
+): unknown {
+	if (!text.trim()) return undefined;
+	try {
+		const parsed: unknown = JSON.parse(text);
+		return (type === "array" ? Array.isArray(parsed) : record(parsed))
+			? parsed
+			: text;
+	} catch {
+		return text;
 	}
 }
 

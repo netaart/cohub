@@ -101,10 +101,14 @@ export async function loadGenerationModels(options?: {
 	const promise = sdk.models
 		.listMultimodal()
 		.then((response) => {
-			if (getCacheUserKey() !== userKey) return response.models;
+			const models = response.models.filter(
+				(item): item is PublicGenerationDeclaration =>
+					isValidCachedGenerationModel(item),
+			);
+			if (getCacheUserKey() !== userKey) return models;
 			const updatedAt = Date.now();
 			memoryUserKey = userKey;
-			memory = response.models;
+			memory = models;
 			memoryUpdatedAt = updatedAt;
 			const storage = getStorage(userKey);
 			if (storage) {
@@ -112,13 +116,13 @@ export async function loadGenerationModels(options?: {
 					storage.setItem(
 						storageKey(userKey),
 						JSON.stringify({
-							models: response.models,
+							models,
 							updatedAt,
 						} satisfies PersistedGenerationModels),
 					);
 				} catch {}
 			}
-			return response.models;
+			return models;
 		})
 		.finally(() => {
 			if (activeLoad?.promise === promise) activeLoad = null;

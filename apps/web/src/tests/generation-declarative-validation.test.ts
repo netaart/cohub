@@ -2,6 +2,16 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
 	type BoardGenerationReference,
+	defaultGenerationReferenceRole,
+	generationInputRoles,
+	generationInputSpec,
+	modelAcceptsGenerationReferences,
+	normalizeBoardGenerationReferenceRoles,
+	parseBoardGenerationDraftParameters,
+	parseBoardGenerationJsonParameter,
+	resolveBoardGenerationOperation,
+	selectCompatibleBoardOperation,
+	supportsBoardGenerationComposer,
 	validateBoardGenerationInput,
 	validateBoardGenerationParameters,
 } from "../lib/board/board-generation.ts";
@@ -126,18 +136,34 @@ test("invalid cached constraints are rejected at the declaration boundary", () =
 	}
 });
 
+test("an invalid parameter pattern is rejected by the cache and reported by Board", () => {
+	const field = { type: "string", pattern: "[" } as const;
+	const model = { ...cached(meshy), parameters: { field } };
+	assert.equal(isValidCachedGenerationModel(model), false);
+	assert.equal(
+		validateBoardGenerationParameters(model, { field: "value" }),
+		"field has an invalid pattern.",
+	);
+});
+
 test("dimensions accept declared literals and check numeric sizes", () => {
 	const sizeSpec = {
 		type: "string",
-		default: "auto",
-		examples: ["original", "1x2"],
-		dimensions: { allow: ["1K"], min: 64, max: 2048, multipleOf: 8 },
+		default: "default-size",
+		examples: ["original"],
+		dimensions: { min: 512, max: 4096, multipleOf: 16, allow: ["auto"] },
 	};
 	const model = cached({ ...meshy, parameters: { size: sizeSpec } });
-	for (const size of ["auto", "original", "1K", "512x1024"]) {
+	for (const size of ["auto", "512x1024", "4096x4096"]) {
 		assert.equal(validateBoardGenerationParameters(model, { size }), null);
 	}
-	for (const size of ["wide", "1x2", "512x65", "3000x1024"]) {
+	for (const size of [
+		"default-size",
+		"original",
+		"1x2",
+		"512x513",
+		"4112x1024",
+	]) {
 		assert.notEqual(validateBoardGenerationParameters(model, { size }), null);
 	}
 });
@@ -272,6 +298,202 @@ test("role limits count each media type separately and maxMedia counts all refer
 	assert.equal(
 		validate(image, video, video, reference("audio")),
 		"Use at most 3 media references.",
+	);
+});
+
+test("preselected media preserve explicit operations and replace incompatible defaults", () => {
+	const operation = { type: "string", default: "text-to-3d" };
+	const model = cached({
+		...meshy,
+		content: { input: [] },
+		parameters: { operation },
+		operations: {
+			"text-to-3d": { content: { input: [{ type: "text" }] } },
+			"text-to-motion": { content: { input: [{ type: "text" }] } },
+			"text-to-3d-refine": {
+				content: { input: [{ type: "3d", required: true }, { type: "image" }] },
+			},
+			"image-to-3d": { content: { input: [{ type: "image", max: 2 }] } },
+			"multi-image-to-3d": { content: { input: [{ type: "image", max: 8 }] } },
+		},
+	});
+	const images = [reference("image")];
+	assert.equal(supportsBoardGenerationComposer(model, images), true);
+	assert.equal(modelAcceptsGenerationReferences(model, images), true);
+	const deriveParameters = (
+		references: readonly BoardGenerationReference[],
+		saved: Readonly<Record<string, unknown>> = {},
+	) => {
+		const autoOp = selectCompatibleBoardOperation(model, references, saved);
+		return autoOp === undefined ? saved : { ...saved, operation: autoOp };
+	};
+	assert.deepEqual(deriveParameters(images), { operation: "image-to-3d" });
+	assert.deepEqual(deriveParameters([...images, ...images, ...images]), {
+		operation: "multi-image-to-3d",
+	});
+	assert.deepEqual(deriveParameters(images, { operation: "image-to-3d" }), {
+		operation: "image-to-3d",
+	});
+	assert.equal(
+		validateBoardGenerationInput({
+			model,
+			prompt: "walk",
+			references: images,
+			parameters: { operation: "text-to-motion" },
+		}),
+		"The selected model does not support these references.",
+	);
+	const imageDefault = cached({
+		...model,
+		parameters: { operation: { ...operation, default: "multi-image-to-3d" } },
+	});
+	assert.equal(
+		selectCompatibleBoardOperation(imageDefault, images),
+		"multi-image-to-3d",
+	);
+	assert.equal(
+		selectCompatibleBoardOperation(model, [...images, ...images, ...images]),
+		"multi-image-to-3d",
+	);
+	assert.equal(selectCompatibleBoardOperation(model, []), undefined);
+	const audio = [reference("audio")];
+	assert.equal(selectCompatibleBoardOperation(model, audio), undefined);
+	assert.equal(modelAcceptsGenerationReferences(model, audio), false);
+	const text = resolveBoardGenerationOperation(model, {
+		operation: "text-to-3d",
+	});
+	assert.equal(modelAcceptsGenerationReferences(text, images), false);
+});
+
+test("roleCounts alone assigns missing frame roles and preserves assigned roles", () => {
+	const model = cached({
+		...meshy,
+		content: {
+			input: [
+				{
+					type: "image",
+					roleCounts: { first_frame: { min: 1 }, last_frame: { min: 1 } },
+				},
+			],
+		},
+	});
+	assert.deepEqual(generationInputRoles(generationInputSpec(model, "image")), [
+		"first_frame",
+		"last_frame",
+	]);
+	for (const [secondRole, expected] of [
+		[undefined, ["first_frame", "last_frame"]],
+		["first_frame", ["last_frame", "first_frame"]],
+	] as const) {
+		const references = normalizeBoardGenerationReferenceRoles(model, [
+			reference("image"),
+			reference("image", secondRole),
+		]);
+		assert.deepEqual(
+			references.map((ref) => ref.role),
+			expected,
+		);
+		assert.equal(
+			validateBoardGenerationInput({ model, references, prompt: "" }),
+			null,
+		);
+	}
+	assert.equal(
+		validateBoardGenerationInput({
+			model,
+			references: [reference("image", "other")],
+			prompt: "",
+		}),
+		"Choose a valid role for each image reference.",
+	);
+});
+
+test("media role choices, defaults and validation use the same declaration", () => {
+	const model = cached({
+		...meshy,
+		content: {
+			input: [
+				{
+					type: "image",
+					roleSpecs: { detail: {}, frame: { required: true } },
+					roleCounts: { alternate: { max: 1 } },
+				},
+				{
+					type: "video",
+					roles: ["source"],
+					roleSpecs: { source: {} },
+					roleCounts: { source: { min: 1 }, guide: { max: 1 } },
+				},
+				{ type: "audio", roleRequired: true, roles: ["voice"] },
+			],
+		},
+	});
+	assert.deepEqual(generationInputRoles(generationInputSpec(model, "image")), [
+		"detail",
+		"frame",
+	]);
+	assert.deepEqual(generationInputRoles(generationInputSpec(model, "video")), [
+		"source",
+	]);
+	assert.deepEqual(generationInputRoles(null), []);
+	const references = (["image", "video", "audio"] as const).map((type) =>
+		reference(type, defaultGenerationReferenceRole(model, type)),
+	);
+	assert.deepEqual(
+		references.map((ref) => ref.role),
+		["frame", "source", "voice"],
+	);
+	assert.equal(
+		validateBoardGenerationInput({ model, references, prompt: "" }),
+		null,
+	);
+	assert.equal(
+		validateBoardGenerationInput({
+			model,
+			references: [reference("image", "frame"), reference("video", "guide")],
+			prompt: "",
+		}),
+		"Choose a valid role for each video reference.",
+	);
+});
+
+test("JSON parameters retain unfinished input and submit arrays and objects as values", () => {
+	for (const [type, value, invalid, error] of [
+		["array", ["obj", "glb"], ["[", "{}", "false"], "field must be an array."],
+		[
+			"object",
+			{ sections: ["verse"] },
+			["{", "[]", "null"],
+			"field must be a JSON object.",
+		],
+	] as const) {
+		const model = cached({
+			...meshy,
+			parameters: { field: type === "array" ? formats : { type } },
+		});
+		const field = parseBoardGenerationJsonParameter(
+			type,
+			JSON.stringify(value),
+		);
+		assert.deepEqual(field, value);
+		assert.equal(validateBoardGenerationParameters(model, { field }), null);
+		assert.equal(parseBoardGenerationJsonParameter(type, "  "), undefined);
+		for (const text of invalid) {
+			const field = parseBoardGenerationJsonParameter(type, text);
+			assert.equal(field, text);
+			assert.equal(validateBoardGenerationParameters(model, { field }), error);
+		}
+	}
+});
+
+test("drafts restore structured parameters and unfinished JSON text", () => {
+	const saved = {
+		meshy: { target_formats: ["glb", "obj"], seed: 0, auto_size: false },
+		song2: { harmony: { follow: ["verse"] }, unfinished: "{" },
+	};
+	assert.deepEqual(
+		parseBoardGenerationDraftParameters(JSON.parse(JSON.stringify(saved))),
+		saved,
 	);
 });
 
