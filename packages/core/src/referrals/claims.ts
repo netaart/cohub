@@ -6,7 +6,7 @@ const DAY_MS = 24 * 60 * 60_000;
 
 export const REFERRAL_CLAIM = {
   paymentWindowDays: 30,
-  minFirstPaymentUsd: 10,
+  minFirstPaymentUsd: 8,
 } as const;
 
 export const referralClaimExpiresAt = (claimedAt: Date) =>

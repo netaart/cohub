@@ -72,7 +72,7 @@ test("a first payment below the minimum settles the referral as ineligible", asy
   const { invitees } = await invite("minimum", 1);
   const [small = ""] = invitees;
 
-  await pay(small, 9.99);
+  await pay(small, 7.99);
   await pay(small, 20);
   assert.equal(await statusOf(small), "ineligible");
 });

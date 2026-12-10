@@ -109,8 +109,8 @@ Open **Settings → Referrals** (`/settings/referrals`) to copy or share your pe
 
 ### How rewards work
 
-- **Reward**: when a friend who has never paid for Cohub claims your link and makes their first payment of at least **$10.00** within **30 days**, both the inviter and the invitee receive **$5.00** in Cohub credits.
-- **First payment only**: web payments count at the amount paid after discounts, and in-app purchases at the product's USD price, whatever the store's currency; Space wallet top-ups don't. A first payment below $10.00 makes the referral ineligible.
+- **Reward**: when a friend who has never paid for Cohub claims your link and makes their first payment of at least **$8.00** within **30 days**, both the inviter and the invitee receive **$5.00** in Cohub credits.
+- **First payment only**: web payments count at the amount paid after discounts, and in-app purchases at the product's USD price, whatever the store's currency; Space wallet top-ups don't. A first payment below $8.00 makes the referral ineligible.
 - **Who can claim**: anyone who hasn't paid yet, new or existing account. You cannot claim your own link, and an account can only apply one referral.
 - **Dashboard summary**: **Settings → Referrals** shows successful referrals (qualified plus rewarded), referrals awaiting payment (pending), and total credits earned.
 
@@ -122,7 +122,7 @@ Each referral row moves through these statuses:
 | `qualified` | Processing | First payment completed; credit payout is being processed |
 | `rewarded` | Rewarded | Credits have been issued |
 | `expired` | Expired | The 30-day payment window passed without a first payment |
-| `ineligible` | Not eligible | The first payment was below $10.00 or made before claiming the link |
+| `ineligible` | Not eligible | The first payment was below $8.00 or made before claiming the link |
 | `capped` | Capped | Reward cap reached for this referral |
 
 ### Managing referrals from the CLI
