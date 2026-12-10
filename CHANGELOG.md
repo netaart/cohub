@@ -4,6 +4,17 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.125 — 2026-12-09
+
+- **Generate mode**: The composer's "Create" mode is now "Generate" end to end — `:generate` commands, placeholders, the "Generation model" selector, `generationModelId` state, and the persisted `cohub:composer-generation-model` preference all follow the direct-generation Turns it drives.
+- **Inline mode command menu**: Typing `:` in the composer now opens a live suggestion list that filters modes by name or localized label in any case, navigates with arrows, Home/End and Emacs `Ctrl+N`/`Ctrl+P`, accepts with Enter/Tab, and dismisses with Escape.
+- **Shared keyboard navigation for composer menus**: Menu navigation is extracted into reusable `getMenuNavAction`/`moveMenuIndex` helpers and a new `ComposerModeMenu` component, so mentions, prompt templates and mode suggestions share one keyboard model and ignore IME composition events.
+- **Localized generation model errors**: Generation model catalog failures now surface a proper localized "Generation models could not be loaded." state instead of a hard-coded English string.
+
+### Bug Fixes
+
+- Composer mode commands accept localized, case-insensitive labels while timestamps like `10:30` no longer parse as a mode switch.
+
 ## v2.124 — 2026-12-09
 
 - **Prompt hooks**: A new synchronous `session.prompt.submit` hook event lets Space hooks and platform-level hooks inspect, rewrite (content, model, thinking level), or block a prompt before it becomes a Turn. Blocked prompts return `422 prompt_blocked`, and Web, CLI, channels, turn statistics and task runs all record what was sent versus what the user wrote.

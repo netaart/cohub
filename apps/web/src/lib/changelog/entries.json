@@ -1,5 +1,19 @@
 [
 	{
+		"version": "2.125",
+		"date": "2026-12-09",
+		"tags": ["v2.125.0"],
+		"highlights": [
+			"**Generate mode**: The composer's \"Create\" mode is now \"Generate\" end to end — `:generate` commands, placeholders, the \"Generation model\" selector, `generationModelId` state, and the persisted `cohub:composer-generation-model` preference all follow the direct-generation Turns it drives.",
+			"**Inline mode command menu**: Typing `:` in the composer now opens a live suggestion list that filters modes by name or localized label in any case, navigates with arrows, Home/End and Emacs `Ctrl+N`/`Ctrl+P`, accepts with Enter/Tab, and dismisses with Escape.",
+			"**Shared keyboard navigation for composer menus**: Menu navigation is extracted into reusable `getMenuNavAction`/`moveMenuIndex` helpers and a new `ComposerModeMenu` component, so mentions, prompt templates and mode suggestions share one keyboard model and ignore IME composition events.",
+			"**Localized generation model errors**: Generation model catalog failures now surface a proper localized \"Generation models could not be loaded.\" state instead of a hard-coded English string."
+		],
+		"fixes": [
+			"Composer mode commands accept localized, case-insensitive labels while timestamps like `10:30` no longer parse as a mode switch."
+		]
+	},
+	{
 		"version": "2.124",
 		"date": "2026-12-09",
 		"tags": ["v2.124.0"],
