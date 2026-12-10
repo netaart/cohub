@@ -1,0 +1,194 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import type { Connection, ConnectionAuthorization, ConnectionsResponse } from "@neta-art/cohub";
+import type { Command } from "commander";
+import { createClient } from "../client.js";
+import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok, table } from "../output.js";
+
+const POLL_MS = 2_000;
+
+type Client = ReturnType<typeof createClient>;
+
+function findConnection(result: ConnectionsResponse, ref: string): Connection {
+  const byId = result.connections.find((item) => item.id === ref);
+  if (byId) return byId;
+  const matches = result.connections.filter((item) => item.connector === ref);
+  if (matches.length === 1) return matches[0] as Connection;
+  const yours = result.connections.map((item) => `${item.id} (${item.connector} · ${item.label})`).join(", ") || "none";
+  if (matches.length > 1) error(`You have ${matches.length} ${ref} connections; pass an id`, `Yours: ${yours}`);
+  error(`Connection "${ref}" not found`, `Yours: ${yours}. Connect one: cohub connections connect <connector>`);
+}
+
+const statusLabel = (connection: Connection) => connection.status === "active" ? "active" : "connect again";
+
+function parseInput(value: string | undefined): Record<string, unknown> {
+  if (!value) return {};
+  try {
+    const parsed: unknown = JSON.parse(value);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed as Record<string, unknown>;
+  } catch {
+  }
+  error("--input must be a JSON object", `Example: --input '{"guildId":"1234567890123456789"}'`);
+}
+
+const FAILURES: Record<string, string> = {
+  access_denied: "Authorization was declined in the browser",
+  cancelled: "Authorization was cancelled in the browser",
+  expired: "The authorization expired",
+  connection_already_linked: "This account is connected to another Cohub account; disconnect it there first",
+  connection_authorization_forbidden: "The browser finished it while signed in to another Cohub account",
+};
+
+async function waitForAuthorization(client: Client, authorization: ConnectionAuthorization): Promise<Connection> {
+  const retry = `Run cohub connections connect ${authorization.connector} again`;
+  for (;;) {
+    await sleep(POLL_MS);
+    const status = await client.connections.getAuthorization(authorization.id).catch((e: unknown) => {
+      if ((e as { status?: number }).status === 404) error(FAILURES.expired as string, retry);
+      throw e;
+    });
+    if (status.state === "completed" && status.connection) return status.connection;
+    if (status.state === "failed") error(FAILURES[status.error ?? ""] ?? `Authorization failed: ${status.error}`, retry);
+  }
+}
+
+export function registerConnections(program: Command): void {
+  const cmd = program
+    .command("connections")
+    .description("Third-party accounts agents can act with, such as Discord")
+    .addHelpText("after", `
+Connect an account in your browser, then run its actions here or let an agent
+run them for you. Its sign-in stays on Cohub's servers.
+  cohub connections connect discord
+  cohub connections actions discord
+  cohub connections run discord get_guild_member --input '{"guildId":"<server id>"}'
+`);
+
+  cmd
+    .command("ls", { isDefault: true })
+    .alias("list")
+    .description("List your connections")
+    .option("--json", "Output as JSON")
+    .action(async (opts: { json?: boolean }) => {
+      try {
+        const result = await createClient().connections.list();
+        if (jsonRequested(opts)) return outJson(result);
+        if (result.connections.length === 0) {
+          const available = result.connectors.filter((item) => item.available).map((item) => item.id);
+          console.log(`\n  No connections. Connect one: cohub connections connect ${available[0] ?? "<connector>"}\n`);
+          return;
+        }
+        table(result.connections.map((item) => ({
+          id: item.id,
+          connector: item.connector,
+          account: item.label,
+          scopes: item.scopes.join(" "),
+          status: statusLabel(item),
+          used: item.lastUsedAt ? formatLocalDateTime(item.lastUsedAt) : "",
+        })), [
+          { key: "id", label: "ID" },
+          { key: "connector", label: "Connector" },
+          { key: "account", label: "Account" },
+          { key: "scopes", label: "Scopes" },
+          { key: "status", label: "Status" },
+          { key: "used", label: "Last used" },
+        ]);
+        console.log("\n  `cohub connections actions` lists what you can run with them.\n");
+      } catch (e: unknown) {
+        handleHttp(e);
+      }
+    });
+
+  cmd
+    .command("connect <connector>")
+    .description("Connect an account in your browser, or connect it again to grant more scopes")
+    .option("--scope <scope...>", "Scopes to request (default: the connector's default scopes)")
+    .option("--no-wait", "Print the link and exit; the browser finishes connecting")
+    .option("--json", "Output as JSON")
+    .addHelpText("after", `
+Open the printed link, approve, and the page you land on finishes connecting
+while signed in to this account. \`cohub connections actions\` shows the scopes each action needs.
+
+Examples:
+  cohub connections connect discord
+  cohub connections connect discord --scope identify guilds.members.read
+  cohub connections connect discord --no-wait
+`)
+    .action(async (connector: string, opts: { scope?: string[]; wait: boolean; json?: boolean }) => {
+      const client = createClient();
+      try {
+        const { connectors } = await client.connections.list();
+        const target = connectors.find((item) => item.id === connector);
+        if (!target) error(`Unknown connector "${connector}"`, `Available: ${connectors.map((item) => item.id).join(", ")}`);
+        const authorization = await client.connections.authorize({ connector: target.id, scopes: opts.scope });
+        if (!opts.wait) return jsonRequested(opts) ? outJson(authorization) : console.log(authorization.url);
+        process.stderr.write(`\n  Open this link and approve ${target.name}:\n  ${authorization.url}\n\n  Waiting for the browser to finish…\n`);
+        const connection = await waitForAuthorization(client, authorization);
+        if (jsonRequested(opts)) return outJson(connection);
+        ok(`Connected ${target.name} as ${connection.label} · ${connection.id}`);
+      } catch (e: unknown) {
+        handleHttp(e);
+      }
+    });
+
+  cmd
+    .command("actions [connector]")
+    .description("List each connector's actions, the scopes they need and their input")
+    .option("--json", "Output as JSON")
+    .action(async (connector: string | undefined, opts: { json?: boolean }) => {
+      try {
+        const { connectors } = await createClient().connections.list();
+        const shown = connector ? connectors.filter((item) => item.id === connector) : connectors;
+        if (connector && shown.length === 0) error(`Unknown connector "${connector}"`, `Available: ${connectors.map((item) => item.id).join(", ")}`);
+        if (jsonRequested(opts)) return outJson(shown);
+        for (const item of shown) {
+          console.log(`\n  ${item.name} (${item.id})${item.available ? "" : " · not available on this server"}`);
+          for (const action of item.actions) {
+            const properties = Object.keys((action.input as { properties?: Record<string, unknown> }).properties ?? {});
+            console.log(`    ${action.name}${properties.length ? ` {${properties.join(", ")}}` : ""} · ${action.effect} · needs ${action.scopes.join(", ")}`);
+            console.log(`      ${action.description}`);
+          }
+        }
+        console.log(`\n  Run one: cohub connections run <connection> <action> --input '<json>'\n`);
+      } catch (e: unknown) {
+        handleHttp(e);
+      }
+    });
+
+  cmd
+    .command("run <connection> <action>")
+    .description("Run a connector action and print its JSON result")
+    .option("--input <json>", "Action input as a JSON object")
+    .addHelpText("after", `
+<connection> is a connection id, or a connector name when you have one connection of it.
+
+Examples:
+  cohub connections run discord get_me
+  cohub connections run discord get_guild_member --input '{"guildId":"1234567890123456789"}'
+`)
+    .action(async (ref: string, action: string, opts: { input?: string }) => {
+      const client = createClient();
+      try {
+        const input = parseInput(opts.input);
+        const connection = findConnection(await client.connections.list(), ref);
+        const { result } = await client.connections.run(connection.id, action, input);
+        outJson(result);
+      } catch (e: unknown) {
+        handleHttp(e);
+      }
+    });
+
+  cmd
+    .command("rm <connection>")
+    .alias("remove")
+    .description("Disconnect an account and revoke its sign-in (id, or connector name)")
+    .action(async (ref: string) => {
+      const client = createClient();
+      try {
+        const connection = findConnection(await client.connections.list(), ref);
+        await client.connections.remove(connection.id);
+        ok(`Disconnected ${connection.connector} · ${connection.label}`);
+      } catch (e: unknown) {
+        handleHttp(e);
+      }
+    });
+}

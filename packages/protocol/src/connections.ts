@@ -1,0 +1,89 @@
+export const CONNECTOR_IDS = ["discord"] as const;
+export type ConnectorId = (typeof CONNECTOR_IDS)[number];
+
+export const isConnectorId = (value: unknown): value is ConnectorId =>
+  typeof value === "string" && (CONNECTOR_IDS as readonly string[]).includes(value);
+
+export type ConnectionStatus = "active" | "needs_reauth";
+
+export type ConnectorActionEffect = "read" | "write";
+
+export type ConnectorAction = {
+  name: string;
+  description: string;
+  effect: ConnectorActionEffect;
+  scopes: string[];
+  input: Record<string, unknown>;
+};
+
+export type Connector = {
+  id: ConnectorId;
+  name: string;
+  available: boolean;
+  scopes: {
+    default: string[];
+    supported: string[];
+  };
+  actions: ConnectorAction[];
+};
+
+export type Connection = {
+  id: string;
+  connector: ConnectorId;
+  accountId: string;
+  label: string;
+  avatarUrl: string | null;
+  scopes: string[];
+  status: ConnectionStatus;
+  error: string | null;
+  lastUsedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type ConnectionsResponse = {
+  connections: Connection[];
+  connectors: Connector[];
+};
+
+export type ConnectionAuthorizationInput = {
+  connector: ConnectorId;
+  scopes?: string[];
+  returnTo?: string;
+};
+
+export type ConnectionAuthorization = {
+  id: string;
+  connector: ConnectorId;
+  url: string;
+  expiresAt: string;
+};
+
+export type ConnectionAuthorizationStatus = {
+  id: string;
+  connector: ConnectorId;
+  state: "pending" | "consented" | "completed" | "failed";
+  connection: Connection | null;
+  error: string | null;
+};
+
+export const CONNECTION_AUTHORIZATION_PARAM = "cohub_connection";
+export const CONNECTION_ERROR_PARAM = "cohub_connection_error";
+
+export type ConnectionActionResponse<T = unknown> = { result: T };
+
+export const CONNECTION_ERROR_CODES = {
+  connectorUnavailable: "connector_unavailable",
+  notFound: "connection_not_found",
+  alreadyLinked: "connection_already_linked",
+  authorizationInvalid: "connection_authorization_invalid",
+  authorizationForbidden: "connection_authorization_forbidden",
+  reauthRequired: "connection_reauth_required",
+  scopeMissing: "connection_scope_missing",
+  actionNotFound: "connection_action_not_found",
+  inputInvalid: "connection_input_invalid",
+  rateLimited: "connection_rate_limited",
+  providerError: "connection_provider_error",
+  accessDenied: "connection_access_denied",
+} as const;
+export type ConnectionErrorCode = (typeof CONNECTION_ERROR_CODES)[keyof typeof CONNECTION_ERROR_CODES];

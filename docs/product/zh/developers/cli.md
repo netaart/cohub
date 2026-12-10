@@ -120,6 +120,7 @@ COHUB_SPACE_ID=<spaceId> cohub spaces get
 | `cohub generate` | 生成图片、视频、音频、音乐与 3D |
 | `cohub models` | 列出 LLM 与多模态模型及价格 |
 | `cohub byok` | 接入并共享自己的模型订阅 |
+| `cohub connections` | 连接 Discord 等第三方账号并运行其动作 |
 | `cohub apps` | 发布与管理 App、版本、域名、授权与 App Actions |
 | `cohub boards` | 读取、写入、播放、演示和导出 Board |
 | `cohub rooms` | 进入 App 的实时房间、收发事件、RTC 媒体 |
@@ -190,6 +191,8 @@ cohub -s <spaceId> generate "Restyle this image" -m <model> --image input.png
 `cohub models ls` 展示每个 LLM 的百万 token 价格，并隐藏标记为 `hidden` 的模型；`--model-type multimodal` 按 `image`、`video`、`audio`、`3d` 分类列出生成模型，`--json` 返回原始 `pricing`；`--model-type decision` 列出 `cohub decision` 可用的模型并标注默认模型。
 
 `cohub byok` 用设备码接入你自己的订阅并支持共享；`cohub byok list`、`show <name>`、`share`、`unshare`、`leave`、`rm` 负责日常管理。凭证与共享规则见 [BYOK](/zh/docs/account/byok)。
+
+`cohub connections` 在浏览器中连接第三方账号（`connect discord`），列出连接和各连接器的动作（`ls`、`actions`），运行动作并输出 JSON 结果（`run <connection> <action> --input '<json>'`），以及断开连接（`rm`）。Agent 也用这些命令代你使用已连接的账号。
 
 ## 文件
 

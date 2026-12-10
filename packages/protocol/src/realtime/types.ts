@@ -19,6 +19,7 @@ import type { AppRtcPublication } from "../rtc/index.js";
 import type { Actor, ActorKind, ActorModel } from "../provenance.js";
 import type { InboxItem, InboxReadTarget, InboxSummary, Notice } from "../notifications.js";
 import type { ByokProviders } from "../byok.js";
+import type { Connection } from "../connections.js";
 import type {
   BoardAwarenessClientPayload,
   BoardAwarenessUpdate,
@@ -34,7 +35,7 @@ export const REALTIME_OUTBOUND_CHANNEL = "pubsub:realtime:outbound";
 export const AGENT_REALTIME_PATCH_CHANNEL = "pubsub:realtime:agent_patches";
 export const REALTIME_ROOM_KEY_PREFIX = "cohub:realtime-room:v1";
 
-export const REALTIME_DOMAINS = ["system", "session", "space", "label", "room", "ui", "desktop", "notification", "byok"] as const;
+export const REALTIME_DOMAINS = ["system", "session", "space", "label", "room", "ui", "desktop", "notification", "byok", "connections"] as const;
 export type RealtimeDomain = (typeof REALTIME_DOMAINS)[number];
 
 export const isRealtimeDomain = (value: unknown): value is RealtimeDomain =>
@@ -1055,6 +1056,18 @@ export type ByokProvidersChangedEvent = {
   payload: ByokProviders;
 };
 
+export type ConnectionsChangedEvent = {
+  id: string;
+  timestamp: number;
+  domain: "connections";
+  type: "connections.changed";
+  requestId?: string | null;
+  spaceId?: null;
+  sessionId?: null;
+  rooms?: RealtimeRoom[];
+  payload: { connections: Connection[] };
+};
+
 export type RealtimeServerEvent =
   | SystemReadyEvent
   | SystemAuthOkEvent
@@ -1094,6 +1107,7 @@ export type RealtimeServerEvent =
   | InboxChangedEvent
   | NotificationSentEvent
   | ByokProvidersChangedEvent
+  | ConnectionsChangedEvent
   | RealtimeRoomEvent
   | RealtimeRoomJoinedEvent
   | RealtimeRoomHistoryResultEvent

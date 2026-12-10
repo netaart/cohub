@@ -69,6 +69,22 @@ export type {
   ByokUser,
 } from "@cohub/protocol";
 export type { ByokProvidersChangedEvent } from "@cohub/protocol/realtime";
+export { CONNECTION_AUTHORIZATION_PARAM, CONNECTION_ERROR_CODES, CONNECTION_ERROR_PARAM, CONNECTOR_IDS, isConnectorId } from "@cohub/protocol";
+export type {
+  Connection,
+  ConnectionActionResponse,
+  ConnectionAuthorization,
+  ConnectionAuthorizationInput,
+  ConnectionAuthorizationStatus,
+  ConnectionErrorCode,
+  ConnectionsResponse,
+  ConnectionStatus,
+  Connector,
+  ConnectorAction,
+  ConnectorActionEffect,
+  ConnectorId,
+} from "@cohub/protocol";
+export type { ConnectionsChangedEvent } from "@cohub/protocol/realtime";
 export type {
   ViewportAppContext, ViewportBoardContext, ViewportBoardPlayhead, ViewportContext, ViewportFileContext, ViewportMediaContext, ViewportMediaMark, ViewportPortContext, ViewportSelectedNode, ViewportVisibleRect,
 } from "@cohub/protocol";

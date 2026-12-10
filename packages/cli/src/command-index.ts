@@ -15,6 +15,7 @@ export const COMMANDS: ReadonlyArray<{ names: readonly string[]; load: () => Pro
   { names: ["generate"], load: async () => (await import("./commands/generations.js")).registerGenerations },
   { names: ["models"], load: async () => (await import("./commands/models.js")).registerModels },
   { names: ["byok"], load: async () => (await import("./commands/byok.js")).registerByok },
+  { names: ["connections"], load: async () => (await import("./commands/connections.js")).registerConnections },
   { names: ["prompts"], load: async () => (await import("./commands/prompts.js")).registerPrompts },
   { names: ["public"], load: async () => (await import("./commands/public.js")).registerPublic },
   { names: ["skills"], load: async () => (await import("./commands/skills.js")).registerSkills },

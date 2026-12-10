@@ -1,4 +1,5 @@
 <script lang="ts">
+import LibraryConnections from "#lib/features/library/LibraryConnections.svelte";
 import LibraryInbox from "#lib/features/library/LibraryInbox.svelte";
 import LibraryPage from "#lib/features/library/LibraryPage.svelte";
 import { page } from "$app/state";
@@ -6,6 +7,8 @@ import { page } from "$app/state";
 
 {#if page.params.entity === "inbox"}
 	<LibraryInbox />
+{:else if page.params.entity === "connections"}
+	<LibraryConnections />
 {:else}
 	<LibraryPage />
 {/if}

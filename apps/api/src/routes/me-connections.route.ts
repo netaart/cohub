@@ -1,0 +1,119 @@
+import { Hono, type Context } from "hono";
+import { ConnectionError } from "@cohub/core/connections";
+import { CONNECTION_ERROR_CODES as CODES, isConnectorId, type ConnectionAuthorizationInput, type ConnectionsResponse } from "@cohub/protocol";
+import type { ChannelProvider } from "@cohub/protocol/gateway";
+import {
+  CONNECTION_CALLBACK_PATH,
+  completeConnectionAuthorization,
+  connections,
+  getConnectionAuthorization,
+  publishConnectionsChanged,
+  receiveConnectionCallback,
+  startConnectionAuthorization,
+} from "../connections.js";
+import type { RequestPrincipal } from "../lib/middleware.js";
+
+const router = new Hono();
+
+const CHANNEL_SOURCES: ReadonlySet<string> = new Set(["discord", "feishu", "wechat", "qq", "telegram", "slack"] satisfies Exclude<ChannelProvider, "web">[]);
+
+function actor(c: Context, options: { agent: boolean }): string | Response {
+  const principal = c.get("principal") as RequestPrincipal | null | undefined;
+  if (principal?.type === "user") return principal.user.uuid;
+  const execution = principal?.type === "execution" ? principal.execution : null;
+  if (
+    options.agent && execution?.actorUserId && !execution.appId && !execution.viewerUserId && execution.scopes.length === 0
+    && !CHANNEL_SOURCES.has(execution.source)
+  ) {
+    return execution.actorUserId;
+  }
+  if (!principal) return c.json({ message: "unauthorized" }, 401);
+  return c.json({ message: "This credential cannot use the user's connections", code: CODES.accessDenied }, 403);
+}
+
+async function respond<T>(c: Context, run: () => Promise<T>, status: 200 | 201 = 200) {
+  try {
+    return c.json(await run() as object, status);
+  } catch (error) {
+    if (!(error instanceof ConnectionError)) throw error;
+    if (error.retryAfterSec) c.header("Retry-After", String(error.retryAfterSec));
+    return c.json({ message: error.message, code: error.code }, error.status);
+  }
+}
+
+async function listResponse(userId: string): Promise<ConnectionsResponse> {
+  return { connections: await connections.list(userId), connectors: connections.catalog() };
+}
+
+function parseAuthorizationInput(value: unknown): ConnectionAuthorizationInput | string {
+  const body = value as Partial<ConnectionAuthorizationInput> | null;
+  if (!isConnectorId(body?.connector)) return "connector is required";
+  if (body.scopes !== undefined && (!Array.isArray(body.scopes) || !body.scopes.every((scope) => typeof scope === "string"))) return "scopes must be an array of strings";
+  if (body.returnTo !== undefined && typeof body.returnTo !== "string") return "returnTo must be a URL string";
+  return { connector: body.connector, scopes: body.scopes, returnTo: body.returnTo };
+}
+
+router.get("/connections", async (c) => {
+  const userId = actor(c, { agent: true });
+  if (userId instanceof Response) return userId;
+  return respond(c, () => listResponse(userId));
+});
+
+router.post("/connections/authorizations", async (c) => {
+  const userId = actor(c, { agent: true });
+  if (userId instanceof Response) return userId;
+  const input = parseAuthorizationInput(await c.req.json().catch(() => null));
+  if (typeof input === "string") return c.json({ message: input, code: CODES.inputInvalid }, 400);
+  return respond(c, () => startConnectionAuthorization(userId, input), 201);
+});
+
+router.get("/connections/authorizations/:id", async (c) => {
+  const userId = actor(c, { agent: true });
+  if (userId instanceof Response) return userId;
+  return respond(c, () => getConnectionAuthorization(userId, c.req.param("id")));
+});
+
+router.post("/connections/authorizations/:id/complete", async (c) => {
+  const userId = actor(c, { agent: false });
+  if (userId instanceof Response) return userId;
+  return respond(c, () => completeConnectionAuthorization(userId, c.req.param("id")));
+});
+
+router.delete("/connections/:id", async (c) => {
+  const userId = actor(c, { agent: false });
+  if (userId instanceof Response) return userId;
+  return respond(c, async () => {
+    await connections.remove(userId, c.req.param("id"));
+    await publishConnectionsChanged(userId);
+    return listResponse(userId);
+  });
+});
+
+router.post("/connections/:id/actions/:action", async (c) => {
+  const userId = actor(c, { agent: true });
+  if (userId instanceof Response) return userId;
+  const text = await c.req.text();
+  let body: { input?: unknown } | null = null;
+  try {
+    body = text.trim() ? JSON.parse(text) : null;
+  } catch {
+    return c.json({ message: "Request body must be JSON: { \"input\": { ... } }", code: CODES.inputInvalid }, 400);
+  }
+  return respond(c, async () => ({
+    result: await connections.run({ userId, id: c.req.param("id"), action: c.req.param("action"), input: body?.input ?? {} }),
+  }));
+});
+
+export const connectionsCallbackRouter = new Hono();
+
+connectionsCallbackRouter.get(CONNECTION_CALLBACK_PATH.replace("/api/connections", ""), async (c) => {
+  c.header("Cache-Control", "no-store");
+  c.header("Referrer-Policy", "no-referrer");
+  return c.redirect(await receiveConnectionCallback({
+    state: c.req.query("state"),
+    code: c.req.query("code"),
+    error: c.req.query("error"),
+  }), 302);
+});
+
+export default router;

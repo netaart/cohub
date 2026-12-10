@@ -310,6 +310,19 @@ cohub rooms join <invite> --presence '{"name":"Guide"}'
 cohub rooms events <room> --after <seq> --wait 10m
 ```
 
+## Connections
+
+Third-party accounts the user connected, such as Discord. Use them when the user asks about those accounts. Actions run as the user who sent the prompt; their tokens never reach the sandbox. Turns started by channel messages cannot use them.
+
+```bash
+cohub connections ls --json
+cohub connections actions discord
+cohub connections run discord get_guild_member --input '{"guildId":"<server id>"}'
+cohub connections connect discord --no-wait   # prints a link for the user to open; never open it yourself
+```
+
+`connection_scope_missing` or `connection_reauth_required` means the user must connect again: send them the link from `connect`.
+
 ## Search
 
 Use Cohub search for product-level discovery. Use file tools for workspace file search.

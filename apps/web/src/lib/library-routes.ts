@@ -11,11 +11,27 @@ export const LIBRARY_ENTITIES = [
 	"apps",
 	"scheduled",
 	"inbox",
+	"connections",
 ] as const;
 export type LibraryEntity = (typeof LIBRARY_ENTITIES)[number];
-export type LibraryItemEntity = Exclude<LibraryEntity, "spaces" | "inbox">;
+const LIBRARY_PAGES = ["spaces", "inbox", "connections"] as const;
+export type LibraryItemEntity = Exclude<
+	LibraryEntity,
+	(typeof LIBRARY_PAGES)[number]
+>;
 
-const RESERVED_SPACE_SEGMENTS = new Set(["new", "apps", "scheduled", "inbox"]);
+const isLibraryPage = (
+	entity: LibraryEntity,
+): entity is (typeof LIBRARY_PAGES)[number] =>
+	(LIBRARY_PAGES as readonly string[]).includes(entity);
+
+const RESERVED_SPACE_SEGMENTS = new Set([
+	"new",
+	"apps",
+	"scheduled",
+	"inbox",
+	"connections",
+]);
 
 export function isSpaceIdSegment(segment: string | null | undefined) {
 	return Boolean(segment) && !RESERVED_SPACE_SEGMENTS.has(segment as string);
@@ -31,7 +47,9 @@ export function libraryHref(entity: LibraryEntity) {
 }
 
 export function libraryEntityAt(pathname: string): LibraryEntity | null {
-	const match = /^\/spaces(?:\/(apps|scheduled|inbox))?\/?$/.exec(pathname);
+	const match = /^\/spaces(?:\/(apps|scheduled|inbox|connections))?\/?$/.exec(
+		pathname,
+	);
 	if (!match) return null;
 	return (match[1] as LibraryEntity | undefined) ?? "spaces";
 }
@@ -53,7 +71,7 @@ export function libraryItemHref(
 
 export function librarySelectionAt(url: ReadonlyURL): LibrarySelection | null {
 	const entity = libraryEntityAt(url.pathname);
-	if (!entity || entity === "spaces" || entity === "inbox") return null;
+	if (!entity || isLibraryPage(entity)) return null;
 	const spaceId = url.searchParams.get("space");
 	const target = readResourceAppTarget(url.searchParams);
 	if (!spaceId || !isUuid(spaceId) || target?.kind !== ITEM_RESOURCE[entity])
@@ -63,7 +81,7 @@ export function librarySelectionAt(url: ReadonlyURL): LibrarySelection | null {
 
 export function librarySpaceAt(url: ReadonlyURL) {
 	const entity = libraryEntityAt(url.pathname);
-	if (!entity || entity === "spaces" || entity === "inbox") return null;
+	if (!entity || isLibraryPage(entity)) return null;
 	const spaceId = url.searchParams.get("space");
 	return spaceId && isUuid(spaceId) ? spaceId : null;
 }

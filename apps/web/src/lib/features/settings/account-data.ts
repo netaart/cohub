@@ -50,3 +50,7 @@ export const rules = new AccountResource("home-rules", () =>
 export const byok = new AccountResource("byok-providers", () =>
 	sdk.byok.list(),
 );
+
+export const connections = new AccountResource("connections", () =>
+	sdk.connections.list(),
+);

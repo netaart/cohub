@@ -1,5 +1,6 @@
 import type { AppDevice } from "@cohub/protocol/app-devices";
 import { ByokApi } from "./apis/byok.js";
+import { ConnectionsApi } from "./apis/connections.js";
 import { ChannelsApi } from "./apis/channels.js";
 import { BillingApi } from "./apis/billing.js";
 import { CronJobsApi } from "./apis/cron-jobs.js";
@@ -74,6 +75,7 @@ export class CohubClient {
   readonly inbox: InboxApi;
   readonly notifications: NotificationsApi;
   readonly byok: ByokApi;
+  readonly connections: ConnectionsApi;
   readonly tasks: TasksApi;
   readonly boards: BoardsApi;
   readonly cronJobs: CronJobsApi;
@@ -192,6 +194,7 @@ export class CohubClient {
     this.inbox = new InboxApi(this.transport);
     this.notifications = new NotificationsApi(this.transport);
     this.byok = new ByokApi(this.transport);
+    this.connections = new ConnectionsApi(this.transport);
     this.tasks = new TasksApi(this.transport, this.websocketClient);
     this.boards = new BoardsApi(this.transport, this.websocketClient);
     this.cronJobs = new CronJobsApi(this.transport);

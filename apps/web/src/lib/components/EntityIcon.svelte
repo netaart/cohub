@@ -11,6 +11,7 @@ import {
 	Layers,
 	MessageSquare,
 	PanelsTopLeft,
+	Plug,
 	Search,
 	Settings,
 } from "lucide-svelte";
@@ -31,6 +32,7 @@ const ENTITY_ICONS = {
 	apps: { line: PanelsTopLeft, pixel: { src: works, cells: 16 } },
 	audio: { line: AudioLines, pixel: { src: audio, cells: 20 } },
 	chat: { line: MessageSquare, pixel: { src: chat, cells: 16 } },
+	connections: { line: Plug },
 	files: { line: Files, pixel: { src: files, cells: 16 } },
 	image: { line: ImageIcon, pixel: { src: images, cells: 20 } },
 	inbox: { line: Bell },

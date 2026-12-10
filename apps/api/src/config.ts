@@ -16,6 +16,10 @@ export type AppConfig = {
   talesofaiBillingWebhookSecret?: string;
   env: "dev" | "prod";
   appEncryptionKey: string;
+  apiOrigin: string;
+  connectionReturnOrigins: string[];
+  discordClientId?: string;
+  discordClientSecret?: string;
   /** Optional checkpoint to bootstrap first-time Home spaces from; blank when unset. */
   homeBootstrapCheckpointId?: string;
   sandboxImage: string;
@@ -199,6 +203,15 @@ export const config: AppConfig = {
   talesofaiBillingWebhookSecret: process.env.TALESOFAI_BILLING_WEBHOOK_SECRET,
   env,
   appEncryptionKey: process.env.APP_ENCRYPTION_KEY ?? "",
+  apiOrigin: (process.env.PUBLIC_API_ORIGIN?.trim() || (env === "prod" ? "https://api.cohub.live" : "https://api-dev.cohub.live")).replace(/\/+$/, ""),
+  connectionReturnOrigins: [
+    ...new Set([
+      process.env.WEB_ORIGIN?.trim() || (env === "prod" ? "https://cohub.live" : "https://dev.cohub.live"),
+      ...(process.env.CONNECTION_RETURN_ORIGINS ?? "").split(","),
+    ].map((origin) => origin.trim().replace(/\/+$/, "")).filter(Boolean)),
+  ],
+  discordClientId: process.env.DISCORD_CLIENT_ID?.trim() || undefined,
+  discordClientSecret: process.env.DISCORD_CLIENT_SECRET?.trim() || undefined,
   homeBootstrapCheckpointId: process.env.HOME_BOOTSTRAP_CHECKPOINT_ID?.trim() || undefined,
   sandboxImage:
     process.env.SANDBOX_IMAGE ?? getDefaultSandboxImage(env),

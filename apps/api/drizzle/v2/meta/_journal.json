@@ -673,6 +673,13 @@
       "when": 1796789918109,
       "tag": "0095_session_turns_system_prompt",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1796918188207,
+      "tag": "0096_user_connections",
+      "breakpoints": true
     }
   ]
 }

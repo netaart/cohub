@@ -1,0 +1,49 @@
+import type {
+  Connection,
+  ConnectionActionResponse,
+  ConnectionAuthorization,
+  ConnectionAuthorizationInput,
+  ConnectionAuthorizationStatus,
+  ConnectionsResponse,
+} from "@cohub/protocol";
+import type { HttpTransport } from "../transport.js";
+
+const json = (body: unknown) => ({
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(body),
+});
+
+export class ConnectionsApi {
+  constructor(private readonly transport: HttpTransport) {}
+
+  list() {
+    return this.transport.request<ConnectionsResponse>("/api/me/connections");
+  }
+
+  authorize(input: ConnectionAuthorizationInput) {
+    return this.transport.request<ConnectionAuthorization>("/api/me/connections/authorizations", json(input));
+  }
+
+  getAuthorization(id: string) {
+    return this.transport.request<ConnectionAuthorizationStatus>(`/api/me/connections/authorizations/${encodeURIComponent(id)}`);
+  }
+
+  complete(completionId: string) {
+    return this.transport.request<Connection>(
+      `/api/me/connections/authorizations/${encodeURIComponent(completionId)}/complete`,
+      { method: "POST" },
+    );
+  }
+
+  remove(id: string) {
+    return this.transport.request<ConnectionsResponse>(`/api/me/connections/${encodeURIComponent(id)}`, { method: "DELETE" });
+  }
+
+  run<T = unknown>(id: string, action: string, input: Record<string, unknown> = {}) {
+    return this.transport.request<ConnectionActionResponse<T>>(
+      `/api/me/connections/${encodeURIComponent(id)}/actions/${encodeURIComponent(action)}`,
+      json({ input }),
+    );
+  }
+}

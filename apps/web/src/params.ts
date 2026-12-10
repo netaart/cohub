@@ -4,7 +4,10 @@ import { isReservedPublicIdentifier } from "../../../packages/protocol/src/publi
 
 export const params = defineParams({
 	library: (param) =>
-		param === "apps" || param === "scheduled" || param === "inbox"
+		param === "apps" ||
+		param === "scheduled" ||
+		param === "inbox" ||
+		param === "connections"
 			? param
 			: undefined,
 	// `:username/:spaceSlug/...`; platform path segments are never Space addresses.

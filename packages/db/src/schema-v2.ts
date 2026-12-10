@@ -20,7 +20,7 @@ import {
 } from "drizzle-orm/pg-core";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { TaskPayload } from "@cohub/protocol/task";
-import type { ByokProviderKind, ByokProviderStatus, NotificationChannelSettings, NotificationKind, PushTransport, UsageLimits } from "@cohub/protocol";
+import type { ByokProviderKind, ByokProviderStatus, ConnectionStatus, ConnectorId, NotificationChannelSettings, NotificationKind, PushTransport, UsageLimits } from "@cohub/protocol";
 import type {
   SessionTurnExecutionKind,
   SessionTurnIntent,
@@ -1686,5 +1686,33 @@ export const byokProviderGrants = v2.table(
   (table) => ({
     pk: primaryKey({ name: "v2_pk_byok_provider_grants", columns: [table.providerId, table.granteeId] }),
     granteeIdx: index("v2_idx_byok_provider_grants_grantee").on(table.granteeId),
+  }),
+);
+
+export const userConnections = v2.table(
+  "user_connections",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: varchar("user_id", { length: 255 }).notNull(),
+    connector: varchar("connector", { length: 32 }).$type<ConnectorId>().notNull(),
+    accountId: varchar("account_id", { length: 255 }).notNull(),
+    label: text("label").notNull(),
+    avatarUrl: text("avatar_url"),
+    scopes: jsonb("scopes").$type<string[]>().notNull(),
+    secret: text("secret").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
+    status: varchar("status", { length: 16 }).$type<ConnectionStatus>().notNull().default("active"),
+    error: text("error"),
+    refreshClaim: varchar("refresh_claim", { length: 64 }),
+    refreshClaimedAt: timestamp("refresh_claimed_at", { withTimezone: true }),
+    exclusiveKey: varchar("exclusive_key", { length: 300 }),
+    lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    userAccountUniqueIdx: uniqueIndex("v2_uq_user_connections_user_account").on(table.userId, table.connector, table.accountId),
+    exclusiveKeyUniqueIdx: uniqueIndex("v2_uq_user_connections_exclusive_key").on(table.exclusiveKey),
+    statusCheck: check("v2_chk_user_connections_status", sql`${table.status} in ('active', 'needs_reauth')`),
   }),
 );
