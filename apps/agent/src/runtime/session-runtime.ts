@@ -24,13 +24,14 @@ import {
 import { type StreamRuntime, type ToolLike, createStreamFn } from "./assistant-stream.js";
 import { toLlmMessages } from "./llm-messages.js";
 import type { ChatSampling } from "@cohub/protocol/model";
+import type { ChatTurnRequest } from "./assistant-stream.js";
 import { AGENT_RETRY_BASE_DELAY_MS, AGENT_RETRY_MAX_RETRIES, getAssistantRetryOutcome, isRetryableAssistantFailure, logAssistantRetry, recordAssistantRetrySpanAttributes, shouldResetAssistantRetryState } from "./assistant-retry.js";
 
 export type CohubAgentSessionEvent = AgentEvent;
 
 export type TurnProfile =
   | { mode: "agent" }
-  | { mode: "chat"; systemPrompt: string; sampling: ChatSampling };
+  | { mode: "chat"; systemPrompt: string; sampling: ChatSampling; turn: ChatTurnRequest };
 
 export type CohubAgentSession = {
   agent: Agent;
@@ -128,7 +129,7 @@ export async function createCohubAgentSession(options: CreateCohubAgentSessionOp
     userId: runtimeUserId,
     threadId: sessionAffinity.threadId,
     ...(runtimeProfile.mode === "chat"
-      ? { systemPrompt: runtimeProfile.systemPrompt, tools: [], sampling: runtimeProfile.sampling }
+      ? { systemPrompt: runtimeProfile.systemPrompt, tools: [], sampling: runtimeProfile.sampling, chatTurn: runtimeProfile.turn }
       : { systemPrompt: runtimeSystemPrompt, tools: runtimeTools }),
   });
   const model = options.model ?? (sessionContext.model ? runtimeModelRegistry.find(sessionContext.model.provider, sessionContext.model.modelId) : undefined) ?? runtimeModelRegistry.getDefault();

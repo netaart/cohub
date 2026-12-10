@@ -4,7 +4,7 @@ import type { GenerationPolicy } from "@cohub/protocol/generation";
 import { normalizeSessionTurnOrigin, readTurnInitiator, type SessionTurnIntent, type SessionTurnOrigin, type SessionTurnOriginKind, type SessionTurnReply } from "@cohub/protocol/model";
 import { isRequestSourceClientId, normalizeRequestSource, type RequestSource } from "@cohub/protocol/provenance";
 import { harnessAccessError, harnessLabel, harnessSchema, isApprovalMode, isLocalHarness, runtimeServiceTierIdSchema, supportsApprovalMode, type ApprovalMode, type HarnessKind, type RuntimeRegistration, type UsageCredential } from "@cohub/protocol/runtime";
-import { findRuntimeModel, isModelThinkingLevel, MAX_SYSTEM_PROMPT_CHARS, type PromptHookRequest, type PromptMode, type SystemPrompt, type TurnHooksMeta } from "@cohub/protocol";
+import { findRuntimeModel, isModelThinkingLevel, MAX_SYSTEM_PROMPT_CHARS, isPromptCacheControl, parseChatSystemMessage, type ChatSystemMessage, type PromptCacheControl, type PromptHookRequest, type PromptMode, type SystemPrompt, type TurnHooksMeta } from "@cohub/protocol";
 import { hookAttributionId, normalizeUsageAttribution, type UsageAttribution } from "@cohub/protocol/model-usage";
 import { normalizeContentBlocks } from "../content/normalize.js";
 import { promptAuthAppId } from "./prompt-auth.js";
@@ -167,8 +167,10 @@ export type SubmitSessionPromptInput = {
   accessMode?: PromptAccessMode | null;
   mode?: PromptMode | null;
   systemPrompt?: SystemPrompt;
+  systemMessage?: ChatSystemMessage | null;
   temperature?: number | null;
   maxTokens?: number | null;
+  cacheControl?: PromptCacheControl | null;
   env?: PromptEnv | null;
   intent?: SessionTurnIntent | null;
   context?: SubmitSessionPromptContext | null;
@@ -324,8 +326,8 @@ export const createLocalHarnessValidator = (readRegistration: (spaceId: string) 
 
 function validateChatPrompt(input: SubmitSessionPromptInput) {
   if (input.mode !== "chat") {
-    if (input.systemPrompt !== undefined || input.temperature != null || input.maxTokens != null) {
-      throw new InvalidPromptError("systemPrompt, temperature and maxTokens require chat mode");
+    if (input.systemPrompt !== undefined || input.systemMessage != null || input.temperature != null || input.maxTokens != null || input.cacheControl != null) {
+      throw new InvalidPromptError("systemPrompt, systemMessage, temperature, maxTokens and cacheControl require chat mode");
     }
     return;
   }
@@ -335,6 +337,11 @@ function validateChatPrompt(input: SubmitSessionPromptInput) {
   if (input.systemPrompt && !input.systemPrompt.text.trim()) throw new InvalidPromptError("systemPrompt is empty");
   if (input.systemPrompt && input.systemPrompt.text.length > MAX_SYSTEM_PROMPT_CHARS) {
     throw new InvalidPromptError(`System prompt exceeds ${MAX_SYSTEM_PROMPT_CHARS} characters (${input.systemPrompt.text.length})`);
+  }
+  const systemMessage = parseChatSystemMessage(input.systemMessage);
+  if (typeof systemMessage === "string") throw new InvalidPromptError(systemMessage);
+  if (input.cacheControl != null && !isPromptCacheControl(input.cacheControl)) {
+    throw new InvalidPromptError("cacheControl must be { type: \"ephemeral\", ttl?: \"5m\" | \"1h\" }");
   }
 }
 
@@ -693,6 +700,8 @@ export const submitSessionPrompt = async (
       mode: "chat",
       ...(input.temperature != null ? { temperature: input.temperature } : {}),
       ...(input.maxTokens != null ? { maxTokens: input.maxTokens } : {}),
+      ...(input.systemMessage ? { systemMessage: input.systemMessage } : {}),
+      ...(input.cacheControl ? { cacheControl: input.cacheControl } : {}),
     } : {}),
     env: input.env ?? null,
     billing: billingDecision?.status === "allowed_with_debt" ? billingDecision : null,

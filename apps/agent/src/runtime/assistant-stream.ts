@@ -2,6 +2,8 @@ import type { AgentTool, StreamFn } from "@earendil-works/pi-agent-core";
 import { createAssistantMessageEventStream, type Api, type AssistantMessageEvent, type AssistantMessageEventStream, type Context, type Model, type SimpleStreamOptions, type TranscriptContext, toToolDeclaration, type AssistantMessage } from "@earendil-works/pi-ai";
 import { context } from "@opentelemetry/api";
 import { sumStatsUsage, type ChatSampling } from "@cohub/protocol/model";
+import type { PromptCacheControl } from "@cohub/protocol";
+import { cacheRetentionFor, promptCachePayloadHook } from "@cohub/model-runtime/prompt-cache";
 import type { Usage } from "@cohub/protocol/core";
 import { createRequestMetric, persistRequestMetric } from "../metrics.js";
 import { logger } from "../logger.js";
@@ -119,7 +121,25 @@ export type StreamRuntime = {
   systemPrompt: string;
   tools: ToolLike[];
   sampling?: ChatSampling;
+  chatTurn?: ChatTurnRequest;
 };
+
+export type ChatTurnRequest = {
+  systemMessage: string | null;
+  cacheControl?: PromptCacheControl;
+};
+
+function appendTurnSystemMessage(messages: Context["messages"], text: string | null): number {
+  if (!text) return 0;
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index];
+    if (message?.role !== "user") continue;
+    const content = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
+    messages[index] = { ...message, content: [...content, { type: "text", text }] };
+    return 1;
+  }
+  return 0;
+}
 
 /**
  * Pi (0.86+) carries the system prompt and tool declarations as transcript
@@ -212,9 +232,15 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
           });
         }
         const models = createModelsFromRegistry(runtime.modelRegistry, model);
+        const chatTurn = runtime.chatTurn;
+        const turnBlocks = chatTurn ? appendTurnSystemMessage(requestContext.messages, chatTurn.systemMessage) : 0;
         const requestOptions = {
           ...options,
           ...runtime.sampling,
+          ...(chatTurn ? {
+            onPayload: promptCachePayloadHook({ turnBlocks }, undefined, options?.onPayload),
+            ...(chatTurn.cacheControl ? { cacheRetention: cacheRetentionFor(chatTurn.cacheControl) } : {}),
+          } : {}),
           threadId: runtime.threadId,
           imageInputCache: toolCtx?.imageInputCache,
           headers: model.provider === "cohub"

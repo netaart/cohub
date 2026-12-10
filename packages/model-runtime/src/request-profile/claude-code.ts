@@ -7,12 +7,15 @@ import {
   type ProviderHeaders,
 } from "@earendil-works/pi-ai";
 import { mergeHeaders } from "@cohub/infra/config-runtime/models";
+import { toUuid } from "../prompt-cache.js";
 import type { RequestProfile, ResponseProfile } from "./index.js";
 
 /** Kept in step with pi's Anthropic OAuth identity; upstreams gate newer Claude models on it. */
 export const CLAUDE_CODE_VERSION = "2.1.280";
 export const CLAUDE_CODE_SYSTEM_IDENTITY = "You are Claude Code, Anthropic's official CLI for Claude.";
 export const CLAUDE_CODE_BETA = "claude-code-20250219";
+
+export const CLAUDE_CODE_SESSION_HEADER = "X-Claude-Code-Session-Id";
 
 const CLAUDE_CODE_HEADERS: Record<string, string> = {
   "User-Agent": `claude-cli/${CLAUDE_CODE_VERSION}`,
@@ -47,8 +50,12 @@ export function withClaudeCodePayload(payload: unknown, options: { beta: boolean
 export const claudeCodeOverrides: RequestProfile = (model: Model<Api>, options) => {
   if (model.api !== "anthropic-messages") return {};
   const configured = [model.headers, options.headers];
+  const identity: Record<string, string> = {
+    ...CLAUDE_CODE_HEADERS,
+    ...(options.sessionId ? { [CLAUDE_CODE_SESSION_HEADER]: toUuid(options.sessionId) } : {}),
+  };
   const identityHeaders = Object.fromEntries(
-    Object.entries(CLAUDE_CODE_HEADERS).filter(([name]) => !hasHeader(configured, name)),
+    Object.entries(identity).filter(([name]) => !hasHeader(configured, name)),
   );
   const beta = !hasHeader(configured, "anthropic-beta");
   const onPayload = options.onPayload;

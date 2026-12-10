@@ -8,6 +8,7 @@ import {
   normalizePositiveUsd,
   serializeBillingBlocked,
 } from "@cohub/billing";
+import { PROMPT_CACHE_TTLS } from "@cohub/protocol";
 import type {
   CompletionMessage,
   CreateSpaceCompletionInput,
@@ -45,6 +46,8 @@ import { usageCredentialMeta } from "@cohub/protocol/runtime";
 import { getRequestAttribution } from "../../lib/request-attribution.js";
 import { chargedBy } from "@cohub/core/model-usage";
 import { recordRequestModelUsage } from "../../model-usage.js";
+import { MAX_PROMPT_CACHE_BREAKPOINTS } from "@cohub/model-runtime/prompt-cache";
+import { requestCacheControl } from "../../llm/completion-cache.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 const router = new Hono();
@@ -55,9 +58,16 @@ const contentBlockSchema = z.object({
   type: z.string().min(1),
 }).passthrough();
 
+const cacheControlSchema = z.object({
+  type: z.literal("ephemeral"),
+  ttl: z.enum(PROMPT_CACHE_TTLS).optional(),
+});
+
 const completionMessageSchema = z.object({
   role: z.enum(["user", "assistant", "system"]),
   content: z.union([z.string().min(1), z.array(contentBlockSchema).min(1)]),
+  clearAt: z.enum(["never", "next_user_message"]).nullish(),
+  cacheControl: cacheControlSchema.nullish(),
 });
 
 const createCompletionSchema = z.object({
@@ -70,7 +80,42 @@ const createCompletionSchema = z.object({
   temperature: z.number().finite().nullish(),
   maxTokens: z.number().finite().positive().nullish(),
   thinkingLevel: z.enum(["off", "minimal", "low", "medium", "high", "xhigh", "max"]).nullish(),
+  promptCacheKey: z.string().trim().min(1).max(256).nullish(),
+  cacheControl: cacheControlSchema.nullish(),
   stream: z.boolean().nullish(),
+}).superRefine((body, ctx) => {
+  const ttls = new Set([body.cacheControl, ...body.messages.map((message) => message.cacheControl)].flatMap((control) => control?.ttl ?? []));
+  if (ttls.size > 1) {
+    ctx.addIssue({ code: "custom", path: ["cacheControl", "ttl"], message: `a request uses one cache ttl (got ${[...ttls].join(", ")})` });
+  }
+  const lastUser = body.messages.map((message) => message.role).lastIndexOf("user");
+  const clearableTurn = body.messages.some((message, index) => index > lastUser && message.clearAt === "next_user_message");
+  let breakpoints = 0;
+  let seenUser = false;
+  body.messages.forEach((message, index) => {
+    const path = ["messages", index];
+    if (message.role === "user") seenUser = true;
+    if (message.clearAt && message.role !== "system") {
+      ctx.addIssue({ code: "custom", path: [...path, "clearAt"], message: "clearAt applies to system messages only" });
+    }
+    if (message.clearAt === "next_user_message" && !seenUser) {
+      ctx.addIssue({ code: "custom", path: [...path, "clearAt"], message: "a system message with clearAt \"next_user_message\" must follow a user message" });
+    }
+    if (message.clearAt === "next_user_message" && Array.isArray(message.content) && message.content.some((block) => block.type !== "text")) {
+      ctx.addIssue({ code: "custom", path: [...path, "content"], message: "a system message with clearAt \"next_user_message\" takes text only" });
+    }
+    if (!message.cacheControl) return;
+    breakpoints += 1;
+    if (clearableTurn && index > lastUser) {
+      ctx.addIssue({ code: "custom", path: [...path, "cacheControl"], message: "cacheControl cannot be set after the last user message when that turn has a system message with clearAt \"next_user_message\"" });
+    }
+    if (message.role === "system") {
+      ctx.addIssue({ code: "custom", path: [...path, "cacheControl"], message: "cacheControl applies to user and assistant messages; the system prompt is always cached" });
+    }
+  });
+  if (breakpoints > MAX_PROMPT_CACHE_BREAKPOINTS) {
+    ctx.addIssue({ code: "custom", path: ["messages"], message: `at most ${MAX_PROMPT_CACHE_BREAKPOINTS} messages can set cacheControl (got ${breakpoints})` });
+  }
 });
 
 function summarizeMessagesShape(raw: unknown): {
@@ -111,6 +156,8 @@ function summarizeMessagesShape(raw: unknown): {
 function normalizeMessages(raw: z.infer<typeof createCompletionSchema>["messages"]): CompletionMessage[] {
   return raw.map((message) => ({
     role: message.role,
+    ...(message.clearAt === "next_user_message" ? { clearAt: "next_user_message" as const } : {}),
+    ...(message.cacheControl ? { cacheControl: message.cacheControl } : {}),
     content: typeof message.content === "string"
       ? [{ type: "text" as const, text: message.content }]
       : normalizeContentBlocksSafe(message.content, {
@@ -328,6 +375,8 @@ router.post("/", async (c) => {
     temperature: body.temperature,
     maxTokens: body.maxTokens,
     thinkingLevel: body.thinkingLevel,
+    promptCacheKey: body.promptCacheKey,
+    cacheControl: requestCacheControl(body),
     userId: user.uuid,
     spaceId,
     imageToTextConfig,
@@ -403,6 +452,8 @@ router.post("/", async (c) => {
         temperature: body.temperature ?? null,
         maxTokens: body.maxTokens ?? null,
         thinkingLevel: body.thinkingLevel ?? null,
+        promptCacheKey: body.promptCacheKey ?? null,
+        cacheControl: body.cacheControl ?? null,
         stream,
       },
       response: {

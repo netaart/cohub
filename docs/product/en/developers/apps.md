@@ -358,6 +358,30 @@ for await (const event of space.streamCompletion({
 
 `messages` accepts full conversation history, plain-string or structured `content` blocks, and an optional space-relative `systemPromptPath`. Image blocks support Cohub/Anthropic blocks, OpenAI Chat (`image_url`), and Responses (`input_image`); external URLs must be publicly reachable, and `data:` URLs are sent inline.
 
+#### Prompt caching
+
+Completions reuse the provider's prompt cache automatically: the system prompt, the previous reply and the latest user message are cached, so each request reads the conversation the previous one wrote. To keep it that way, only append to the history; content that changes every turn (state, time, reminders, retrieved notes) goes in a turn-scoped system message after the latest user message:
+
+```ts
+await space.completion({
+  messages: [
+    { role: "system", content: "Character card…" },
+    ...history,
+    { role: "user", content: "I open the door." },
+    { role: "system", clearAt: "next_user_message", content: "<state>HP 12, night</state>" },
+  ],
+  promptCacheKey: `adventure:${adventureId}`,
+});
+```
+
+- `clearAt: "next_user_message"` (as Anthropic's `clear_at`) applies to the current turn only. Its text is sent right after the latest user message, never cached, and ignored once a later user message exists, so you can keep old ones in the history or drop them. Other system messages join the system prompt.
+- `promptCacheKey` (as OpenAI's `prompt_cache_key`) keeps a conversation's requests where their cache is. It defaults to one key per user and conversation (from the system prompt and the first message); pass a stable id to be explicit.
+- `cacheControl: { type: "ephemeral", ttl: "1h" }` on the request (as Anthropic's `cache_control`) keeps entries for about an hour instead of the default `5m`; where the provider charges for cache writes, 1-hour writes cost more.
+- `cacheControl: { type: "ephemeral" }` on up to 2 user or assistant messages caches through exactly those messages instead of the automatic placement. A request uses one `ttl`: set it on the request or on any of these messages, and it applies to every entry. Breakpoints apply to models served through the Anthropic Messages API; other providers cache matching prefixes on their own.
+- Check `usage`: on a cache hit `cacheRead` covers the previous request's prompt and `cacheWrite` only what was added since.
+
+Chat prompts take the same per-turn content, since the Chat keeps the history: `space.prompt({ mode: "chat", sessionId, content, systemMessage: { content: "<state>…</state>", clearAt: "next_user_message" }, cacheControl: { type: "ephemeral", ttl: "1h" } })`.
+
 ### Structured decisions
 
 `space.decision()` evaluates structured questions against text, JSON, or images and returns calibrated probabilities (needs `session.prompt.readonly`):

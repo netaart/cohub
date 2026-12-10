@@ -3,10 +3,29 @@ import type { ModelThinkingLevel } from "./thinking.js";
 
 export type CompletionMessageRole = "user" | "assistant" | "system";
 
+/** As Anthropic's `clear_at`. */
+export type SystemMessageClearAt = "never" | "next_user_message";
+
+export type PromptCacheTtl = "5m" | "1h";
+
+export const PROMPT_CACHE_TTLS = ["5m", "1h"] as const satisfies readonly PromptCacheTtl[];
+
+/** As Anthropic's `cache_control`. */
+export type PromptCacheControl = { type: "ephemeral"; ttl?: PromptCacheTtl };
+
+export const isPromptCacheControl = (value: unknown): value is PromptCacheControl => {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { type, ttl, ...rest } = value as Record<string, unknown>;
+  return type === "ephemeral" && Object.keys(rest).length === 0
+    && (ttl === undefined || PROMPT_CACHE_TTLS.some((candidate) => candidate === ttl));
+};
+
 /** Raw completion message. Reuses session ContentBlock content shape. */
 export type CompletionMessage = {
   role: CompletionMessageRole;
   content: ContentBlock[];
+  clearAt?: SystemMessageClearAt;
+  cacheControl?: PromptCacheControl;
 };
 
 export type CompletionImageInput =
@@ -16,6 +35,10 @@ export type CompletionImageInput =
 export type CompletionMessageInput = {
   role: CompletionMessageRole;
   content: string | Array<ContentBlock | CompletionImageInput>;
+  /** System messages only. */
+  clearAt?: SystemMessageClearAt | null;
+  /** User and assistant messages only; at most 2. */
+  cacheControl?: PromptCacheControl | null;
 };
 
 /** @deprecated Use {@link ModelThinkingLevel} — kept for SDK compatibility. */
@@ -36,6 +59,9 @@ export type CreateSpaceCompletionInput = {
   temperature?: number | null;
   maxTokens?: number | null;
   thinkingLevel?: CompletionThinkingLevel | null;
+  /** As OpenAI's `prompt_cache_key`. Defaults to one per user and conversation. */
+  promptCacheKey?: string | null;
+  cacheControl?: PromptCacheControl | null;
   /** When true, respond with SSE. Default false (JSON). */
   stream?: boolean | null;
 };

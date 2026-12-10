@@ -4,7 +4,7 @@ import { releaseCancelledGeneration } from "../../generation-billing.js";
 import { getCurrentRequestId } from "@cohub/infra/tracing";
 import { Hono, type Context } from "hono";
 import type { ContentBlock } from "@cohub/protocol/core";
-import { isModelThinkingLevel, MODEL_THINKING_LEVELS, PROMPT_HOOK_EXECUTION_SOURCE, harnessSchema, isLocalHarness, isSessionTurnReplyMode, type ApprovalMode, type HarnessKind, type SystemPrompt } from "@cohub/protocol";
+import { isModelThinkingLevel, MODEL_THINKING_LEVELS, PROMPT_HOOK_EXECUTION_SOURCE, harnessSchema, isLocalHarness, isSessionTurnReplyMode, isPromptCacheControl, parseChatSystemMessage, type ApprovalMode, type HarnessKind, type SystemPrompt } from "@cohub/protocol";
 import { normalizeGenerationPolicy, type GenerationContentBlock } from "@cohub/protocol/generation";
 import * as cronParser from "cron-parser";
 import { rotateQueuedTurnSequences } from "../../queued-steer.js";
@@ -323,8 +323,10 @@ async function cancelQueuedTurn(input: {
 type SpacePromptInput = {
   mode?: "agent" | "create" | "note" | "chat";
   systemPrompt?: unknown;
+  systemMessage?: unknown;
   temperature?: number | null;
   maxTokens?: number | null;
+  cacheControl?: unknown;
   reply?: unknown;
   generation?: {
     model?: string | null;
@@ -503,8 +505,13 @@ router.post("/:id/prompt", async (c) => {
   if (body.reply != null && !isSessionTurnReplyMode(body.reply)) return c.json({ message: "reply must be one of: note, prompt" }, 400);
   const reply = body.reply == null ? null : { mode: body.reply };
   const chat = body.mode === "chat";
-  if (!chat && (body.systemPrompt !== undefined || body.temperature != null || body.maxTokens != null)) {
-    return c.json({ message: "systemPrompt, temperature and maxTokens require mode chat" }, 400);
+  if (!chat && (body.systemPrompt !== undefined || body.systemMessage != null || body.temperature != null || body.maxTokens != null || body.cacheControl != null)) {
+    return c.json({ message: "systemPrompt, systemMessage, temperature, maxTokens and cacheControl require mode chat" }, 400);
+  }
+  const systemMessage = parseChatSystemMessage(body.systemMessage);
+  if (typeof systemMessage === "string") return c.json({ message: systemMessage }, 400);
+  if (body.cacheControl != null && !isPromptCacheControl(body.cacheControl)) {
+    return c.json({ message: "cacheControl must be { type: \"ephemeral\", ttl?: \"5m\" | \"1h\" }" }, 400);
   }
   if (chat && body.harness != null && body.harness !== "cohub") return c.json({ message: "chat mode runs on the cohub harness" }, 400);
   if (body.temperature != null && !Number.isFinite(body.temperature)) return c.json({ message: "temperature must be a finite number" }, 400);
@@ -591,8 +598,10 @@ router.post("/:id/prompt", async (c) => {
   const chatInput = chat ? {
     mode: "chat" as const,
     ...(systemPrompt !== undefined ? { systemPrompt } : {}),
+    ...(systemMessage ? { systemMessage } : {}),
     ...(body.temperature != null ? { temperature: body.temperature } : {}),
     ...(body.maxTokens != null ? { maxTokens: body.maxTokens } : {}),
+    ...(isPromptCacheControl(body.cacheControl) ? { cacheControl: body.cacheControl } : {}),
   } : {};
 
   let content: ContentBlock[];

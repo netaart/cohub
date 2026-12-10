@@ -69,6 +69,8 @@ export type CompletionArchiveRecord = ModelCallArchiveBase & {
     temperature?: number | null;
     maxTokens?: number | null;
     thinkingLevel?: string | null;
+    promptCacheKey?: string | null;
+    cacheControl?: unknown;
     stream: boolean;
   };
   response: {

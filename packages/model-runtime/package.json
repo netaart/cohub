@@ -20,6 +20,10 @@
       "types": "./dist/pi-models-adapter.d.ts",
       "default": "./dist/pi-models-adapter.js"
     },
+    "./prompt-cache": {
+      "types": "./dist/prompt-cache.d.ts",
+      "default": "./dist/prompt-cache.js"
+    },
     "./request-profile": {
       "types": "./dist/request-profile/index.d.ts",
       "default": "./dist/request-profile/index.js"

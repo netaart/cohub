@@ -31,7 +31,7 @@ import { agentTurnQueue, enqueueAgentTurnJob, type AgentTurnJobData } from "./qu
 import { getAbortEvent } from "./abort.js";
 import { setActiveAbortController, clearActiveAbortController, getActiveAbortEvent, setActiveAbortEvent } from "./active-turns.js";
 import { logger } from "./logger.js";
-import { isApprovalMode, isChatTurn, isLocalHarness, readChatSampling, readSystemPromptTurnId, resolveHarness } from "@cohub/protocol";
+import { isApprovalMode, isChatTurn, isLocalHarness, readChatSampling, readPromptCacheControl, readSystemPromptTurnId, readTurnSystemMessage, resolveHarness } from "@cohub/protocol";
 import { executeRemoteHarnessTurn, markRuntimeRecovery, RuntimeExecutionUncertainError } from "./runtime/remote-runtime.js";
 import { loadRuntimeContext, loadSystemPrompt } from "./runtime/context-store.js";
 import { createTurnExecutionToken, getQueueWaitMs, logSpaceBootstrapWarning, resolveActorUserId, resolvePromptEnv, resolveRequestedModel, resolveRequestedThinkingLevel, resolveSourceClientId } from "./turn-job-meta.js";
@@ -407,7 +407,12 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
       try {
         await configureHandleAccessMode(activeHandle, accessMode);
         activeHandle.session.configureProfile(chat
-          ? { mode: "chat", systemPrompt: await loadPinnedSystemPrompt(ownerMeta), sampling: readChatSampling(ownerMeta) }
+          ? {
+              mode: "chat",
+              systemPrompt: await loadPinnedSystemPrompt(ownerMeta),
+              sampling: readChatSampling(ownerMeta),
+              turn: { systemMessage: readTurnSystemMessage(ownerMeta), cacheControl: readPromptCacheControl(ownerMeta) },
+            }
           : { mode: "agent" });
       } catch (error) {
         logger.error(`[Agent] failed to configure tools sessionId=${data.sessionId} turnId=${batch.ownerTurn.id} accessMode=${accessMode}:`, error);

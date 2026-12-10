@@ -3,6 +3,7 @@ import type {
   CompletionAssistantMessage,
   CompletionMessage,
   CompletionUsage,
+  PromptCacheControl,
   SpaceCompletionStreamEvent,
 } from "@cohub/protocol";
 import {
@@ -17,7 +18,9 @@ import {
 import type { ImageToTextConfig } from "@cohub/infra/config-runtime/model-tasks";
 import type { CompletionModelRegistry, RuntimeLlmModel } from "./completion-registry.js";
 import { prepareCompletionImagesForModel, type ImageToTextCall } from "./image-to-text.js";
+import { cacheRetentionFor, promptCachePayloadHook } from "@cohub/model-runtime/prompt-cache";
 import { createModelsFromRegistry, streamSimpleWithModels } from "./pi-models-adapter.js";
+import { planCompletionCache } from "./completion-cache.js";
 
 const THINKING_LEVELS = new Set<PiThinkingLevel>(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
 
@@ -56,44 +59,25 @@ function contentBlocksToPiContent(blocks: ContentBlock[]): string | Array<{ type
 }
 
 function toPiMessages(messages: CompletionMessage[]): Message[] {
-  const result: Message[] = [];
-  for (const message of messages) {
-    if (message.role === "system") {
-      // System role is folded into systemPrompt by the caller; keep as user text if present.
-      const text = contentBlocksToPiContent(message.content);
-      result.push({
-        role: "user",
-        content: typeof text === "string" ? text : text,
-        timestamp: Date.now(),
-      });
-      continue;
-    }
-    if (message.role === "user") {
-      result.push({
-        role: "user",
-        content: contentBlocksToPiContent(message.content),
-        timestamp: Date.now(),
-      });
-      continue;
-    }
-    if (message.role === "assistant") {
-      const textParts = message.content
-        .filter((block): block is Extract<ContentBlock, { type: "text" }> => block.type === "text")
-        .map((block) => block.text)
-        .join("");
-      result.push({
+  return messages.map((message): Message => message.role === "assistant"
+    ? {
         role: "assistant",
-        content: textParts ? [{ type: "text", text: textParts }] : [],
+        content: [{ type: "text", text: assistantText(message) }],
         api: "openai-completions",
         provider: "unknown",
         model: "unknown",
         usage: emptyPiUsage(),
         stopReason: "stop",
         timestamp: Date.now(),
-      });
-    }
-  }
-  return result;
+      }
+    : { role: "user", content: contentBlocksToPiContent(message.content), timestamp: Date.now() });
+}
+
+function assistantText(message: CompletionMessage) {
+  return message.content
+    .filter((block): block is Extract<ContentBlock, { type: "text" }> => block.type === "text")
+    .map((block) => block.text)
+    .join("");
 }
 
 function emptyPiUsage(): PiUsage {
@@ -180,7 +164,7 @@ export function extractSystemMessagesPrompt(messages: CompletionMessage[]): {
   const systemParts: string[] = [];
   const remaining: CompletionMessage[] = [];
   for (const message of messages) {
-    if (message.role !== "system") {
+    if (message.role !== "system" || message.clearAt === "next_user_message") {
       remaining.push(message);
       continue;
     }
@@ -208,6 +192,8 @@ export type RunCompletionInput = {
   userId: string;
   spaceId: string;
   imageToTextConfig?: ImageToTextConfig | null;
+  promptCacheKey?: string | null;
+  cacheControl?: PromptCacheControl | null;
   signal?: AbortSignal;
 };
 
@@ -231,7 +217,8 @@ export async function* streamCompletionEvents(input: RunCompletionInput): AsyncG
   });
   const { systemFromMessages, remaining } = extractSystemMessagesPrompt(prepared.projectedMessages);
   const systemPrompt = [input.systemPrompt, systemFromMessages].filter((part) => part.trim().length > 0).join("\n\n");
-  const piMessages = toPiMessages(remaining);
+  const cache = planCompletionCache({ spaceId: input.spaceId, userId: input.userId, promptCacheKey: input.promptCacheKey, systemPrompt, messages: remaining });
+  const piMessages = toPiMessages(cache.messages);
   const apiKey = input.registry.getApiKey(input.model.provider);
   const headers = input.registry.getHeaders(input.model.provider, input.model.id);
   const reasoning = resolveThinkingLevelForModel(input.model, input.thinkingLevel);
@@ -258,6 +245,11 @@ export async function* streamCompletionEvents(input: RunCompletionInput): AsyncG
       messages: piMessages,
     }, {
       apiKey,
+      sessionId: cache.sessionId,
+      disableContinuation: true,
+      ...(input.model.api === "openai-codex-responses" ? { transport: "sse" as const } : {}),
+      cacheRetention: cacheRetentionFor(input.cacheControl),
+      onPayload: promptCachePayloadHook(cache.plan, piMessages.length),
       headers: input.model.provider === "cohub"
         ? {
             ...(headers ?? {}),

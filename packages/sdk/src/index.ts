@@ -1,6 +1,6 @@
 export {
   RUNTIME_PROTOCOL_VERSION, RUNTIME_MAX_FRAME_BYTES, RUNTIME_RECOVERY_BATCH_SIZE, RUNTIME_CONTROL_FEATURES, runtimeCommandSchema, runtimeEventSchema, runtimeReadySchema,
-  MODEL_THINKING_LEVELS, isModelThinkingLevel, supportedThinkingLevels, clampThinkingLevel, thinkingLevelMapFor, findRuntimeModel, runtimeCapabilitiesSchema, runtimeHelloCapabilities, runtimeLimitsSchema, usageLimitsSchema, leadingCommand, currentUsagePercent, usageResetIso, usagePercent, runtimeServiceTierSchema, RUNTIME_MAX_SERVICE_TIERS,
+  MODEL_THINKING_LEVELS, PROMPT_CACHE_TTLS, isModelThinkingLevel, supportedThinkingLevels, clampThinkingLevel, thinkingLevelMapFor, findRuntimeModel, runtimeCapabilitiesSchema, runtimeHelloCapabilities, runtimeLimitsSchema, usageLimitsSchema, leadingCommand, currentUsagePercent, usageResetIso, usagePercent, runtimeServiceTierSchema, RUNTIME_MAX_SERVICE_TIERS,
   APPROVAL_MODES, approvalModeSchema, isApprovalMode, supportsApprovalMode, resolveRuntimeServiceTier, STANDARD_SERVICE_TIER,
   contextToPiMessages, selectRuntimeContextMessages, isLocalHarness, resolveHarness, harnessLabel, assertHarnessAccess, USAGE_CREDENTIALS, baseUrlHost,
   LOCAL_HARNESSES, LOCAL_HARNESS_SPECS, harnessSchema, localHarnessSchema,

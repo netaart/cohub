@@ -153,7 +153,7 @@ cohub -s <spaceId> spaces sessions turns wait <sessionId> <turnId> --json
 
 `--wait`（以及隐含 `--wait` 的 `--stream`）通过实时连接加 HTTP 校准等待 Turn 结束，遇到 `merged` 会自动跟到合并后的 Turn。`--timeout` 和 Ctrl-C 只停止本地等待，云端 Turn 继续跑，随时用 `spaces sessions turns wait` 接回来。加 `--abort-on-timeout` 才会在超时时停止 Turn；Ctrl-C 始终不会停它。不传 `--timeout` 就一直等到 Turn 结束。
 
-`cohub prompt` 其他常用参数：`-m/--model`、`-p/--provider`、`--harness`（`cohub`、`pi`、`codex`、`claude`、`workbuddy`、`cursor`、`antigravity`）、`--thinking-level`、`--context-window`、`--compact-first`、`--read-only`、`--steer`、`--image`、`--note`（只记录、不触发回复）、`--chat`（不带工具直接与模型对话；可配合 `--system-prompt <path>`、`--temperature` 和 `--max-tokens`）、`--reply`（把结果发回发起它的 Chat）、`--env key=value` 和 `--label`。
+`cohub prompt` 其他常用参数：`-m/--model`、`-p/--provider`、`--harness`（`cohub`、`pi`、`codex`、`claude`、`workbuddy`、`cursor`、`antigravity`）、`--thinking-level`、`--context-window`、`--compact-first`、`--read-only`、`--steer`、`--image`、`--note`（只记录、不触发回复）、`--chat`（不带工具直接与模型对话；可配合 `--system-prompt <path>`、只对本轮生效的 `--system-message <text>`、`--temperature`、`--max-tokens` 和 `--cache-ttl`）、`--reply`（把结果发回发起它的 Chat）、`--env key=value` 和 `--label`。
 
 定时一次或周期执行：
 
@@ -166,7 +166,7 @@ cohub -s <spaceId> prompt --cron "0 9 * * 1" --timezone Asia/Shanghai "Weekly re
 
 ## 其他模型调用
 
-`cohub completion` 由你自己给出消息列表，拿原始 LLM 回复。支持 `-m/--model`、`-p/--provider`、`--system-prompt <path>`（Space 里的文件）、`--stream`、`--temperature`、`--max-tokens`、`--thinking-level`。
+`cohub completion` 由你自己给出消息列表，拿原始 LLM 回复。支持 `-m/--model`、`-p/--provider`、`--system-prompt <path>`（Space 里的文件）、`--stream`、`--temperature`、`--max-tokens`、`--thinking-level`、`--prompt-cache-key`、`--cache-ttl`。
 
 `cohub decision` 针对文本或图片回答结构化问题。问题写成内联 JSON 或 JSON 文件；本地图片先转 WebP 再上传。
 

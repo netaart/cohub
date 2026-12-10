@@ -1,6 +1,6 @@
 import { readdir, stat } from "node:fs/promises";
 import { basename, dirname, relative, resolve, sep } from "node:path";
-import { APPROVAL_MODES, harnessLabel, harnessSchema, NATIVE_STOP_CONFIRMATION_REQUIRED, isApprovalMode, isModelThinkingLevel, MODEL_THINKING_LEVELS, readSentTurns, readSessionTurnOrigin, readTurnHooksMeta, readTurnSpeech, resolveCohubEnvironment, resolveHarness, type HarnessKind } from "@neta-art/cohub";
+import { APPROVAL_MODES, harnessLabel, harnessSchema, NATIVE_STOP_CONFIRMATION_REQUIRED, isApprovalMode, isModelThinkingLevel, MODEL_THINKING_LEVELS, PROMPT_CACHE_TTLS, readSentTurns, readSessionTurnOrigin, readTurnHooksMeta, readTurnSpeech, resolveCohubEnvironment, resolveHarness, type HarnessKind, type PromptCacheTtl } from "@neta-art/cohub";
 import type {
   CohubHttpClient,
   ContentBlock,
@@ -86,8 +86,10 @@ type PromptOptions = {
   note?: boolean;
   chat?: boolean;
   systemPrompt?: string;
+  systemMessage?: string;
   temperature?: string;
   maxTokens?: string;
+  cacheTtl?: string;
   reply?: boolean;
   wait?: boolean;
   stream?: boolean;
@@ -106,6 +108,8 @@ type CompletionOptions = {
   temperature?: string;
   maxTokens?: string;
   thinkingLevel?: string;
+  promptCacheKey?: string;
+  cacheTtl?: string;
   json?: boolean;
 };
 
@@ -451,7 +455,10 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
     return error("Conflicting options", "--reply cannot be combined with --note or scheduling");
   }
   if (!opts.chat) {
-    const chatOnly = Object.entries({ "--system-prompt": opts.systemPrompt, "--temperature": opts.temperature, "--max-tokens": opts.maxTokens })
+    const chatOnly = Object.entries({
+      "--system-prompt": opts.systemPrompt, "--system-message": opts.systemMessage, "--temperature": opts.temperature,
+      "--max-tokens": opts.maxTokens, "--cache-ttl": opts.cacheTtl,
+    })
       .flatMap(([flag, value]) => value ? [flag] : []);
     if (chatOnly.length) return error("Missing --chat", `${chatOnly.join(", ")} ${chatOnly.length === 1 ? "needs" : "need"} --chat`);
   } else {
@@ -464,6 +471,9 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
   const temperature = opts.temperature !== undefined ? Number(opts.temperature) : undefined;
   if (temperature !== undefined && !Number.isFinite(temperature)) return error("Invalid temperature", "--temperature must be a number");
   const maxTokens = opts.maxTokens !== undefined ? parseInteger(opts.maxTokens, "max-tokens", { min: 1 }) : undefined;
+  const cacheTtl = parseCacheTtl(opts.cacheTtl);
+  if (cacheTtl === null) return error("Invalid cache TTL", `Use ${PROMPT_CACHE_TTLS.join("|")}`);
+  if (opts.systemMessage !== undefined && !opts.systemMessage.trim()) return error("Invalid system message", "--system-message is empty");
 
   const requestedThinkingLevel = opts.thinkingLevel?.trim() || undefined;
   const thinkingLevel = isModelThinkingLevel(requestedThinkingLevel) ? requestedThinkingLevel : undefined;
@@ -519,8 +529,10 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
       ...(opts.chat ? {
         mode: "chat" as const,
         ...(systemPrompt ? { systemPrompt } : {}),
+        ...(opts.systemMessage ? { systemMessage: { content: opts.systemMessage, clearAt: "next_user_message" as const } } : {}),
         ...(temperature !== undefined ? { temperature } : {}),
         ...(maxTokens !== undefined ? { maxTokens } : {}),
+        ...(cacheTtl ? { cacheControl: { type: "ephemeral" as const, ttl: cacheTtl } } : {}),
       } : {}),
       sessionId,
       title: sessionId === opts.session ? opts.title : undefined,
@@ -599,6 +611,11 @@ function continuationHint(e: unknown, opts: PromptOptions): string | undefined {
 }
 
 
+function parseCacheTtl(value: string | undefined): PromptCacheTtl | undefined | null {
+  if (value === undefined) return undefined;
+  return PROMPT_CACHE_TTLS.find((ttl) => ttl === value.trim()) ?? null;
+}
+
 async function runCompletionCommand(command: Command, words: string[], opts: CompletionOptions) {
   const spaceId = await resolveSpace(command, { home: true });
   const content = words.join(" ").trim();
@@ -626,6 +643,8 @@ async function runCompletionCommand(command: Command, words: string[], opts: Com
   if (requestedThinkingLevel && !thinkingLevel) {
     return error("Invalid thinking level", `Use ${MODEL_THINKING_LEVELS.join("|")}`);
   }
+  const cacheTtl = parseCacheTtl(opts.cacheTtl);
+  if (cacheTtl === null) return error("Invalid cache TTL", `Use ${PROMPT_CACHE_TTLS.join("|")}`);
 
   const client = createClient();
   const input = {
@@ -636,6 +655,8 @@ async function runCompletionCommand(command: Command, words: string[], opts: Com
     temperature,
     maxTokens,
     thinkingLevel,
+    promptCacheKey: opts.promptCacheKey,
+    ...(cacheTtl ? { cacheControl: { type: "ephemeral" as const, ttl: cacheTtl } } : {}),
   };
 
   try {
@@ -702,6 +723,8 @@ function withPromptOptions(command: Command): Command {
     .option("--system-prompt <path>", "With --chat: set the session's system prompt from a Space text file (.md, .markdown, .txt, .prompt)")
     .option("--temperature <n>", "With --chat: sampling temperature for this turn")
     .option("--max-tokens <n>", "With --chat: maximum output tokens for this turn")
+    .option("--system-message <text>", "With --chat: a system message for this turn only, kept out of the chat history")
+    .option("--cache-ttl <ttl>", `With --chat: prompt cache lifetime for this turn: ${PROMPT_CACHE_TTLS.join("|")}`)
     .option("--reply", "Send the final reply back to the calling Chat and run its Agent")
     .option("--wait", "Wait for the turn to finish and print the final reply")
     .option("--stream", "Stream assistant text while waiting (implies --wait)")
@@ -726,6 +749,8 @@ export function registerPrompt(program: Command): void {
     .option("--temperature <n>", "Sampling temperature")
     .option("--max-tokens <n>", "Maximum output tokens")
     .option("--thinking-level <level>", "Thinking level: off|minimal|low|medium|high|xhigh")
+    .option("--prompt-cache-key <key>", "Requests with the same key share prompt cache; defaults to one per user and conversation")
+    .option("--cache-ttl <ttl>", `Prompt cache lifetime: ${PROMPT_CACHE_TTLS.join("|")}`)
     .option("--json", "Output as JSON")
     .action((words: string[], opts: CompletionOptions) => runCompletionCommand(program, words, opts));
 
@@ -1079,6 +1104,8 @@ export function registerSpaces(program: Command): void {
     .option("--temperature <n>", "Sampling temperature")
     .option("--max-tokens <n>", "Maximum output tokens")
     .option("--thinking-level <level>", "Thinking level: off|minimal|low|medium|high|xhigh")
+    .option("--prompt-cache-key <key>", "Requests with the same key share prompt cache; defaults to one per user and conversation")
+    .option("--cache-ttl <ttl>", `Prompt cache lifetime: ${PROMPT_CACHE_TTLS.join("|")}`)
     .option("--json", "Output as JSON")
     .action((words: string[], opts: CompletionOptions) => runCompletionCommand(spacesCmd, words, opts));
 

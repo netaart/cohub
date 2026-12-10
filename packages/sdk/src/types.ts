@@ -12,7 +12,7 @@ export type {
   ModelOffer,
   ModelQuotaOffer,
 } from "@cohub/protocol";
-import type { ModelOffer, SystemPromptInput, WorkspaceUsage } from "@cohub/protocol";
+import type { ChatSystemMessage, ModelOffer, PromptCacheControl, SystemPromptInput, WorkspaceUsage } from "@cohub/protocol";
 import type { UsageAttributionRanking, UsageAttributionSubject } from "@cohub/protocol/model-usage";
 export type {
   AppModelUsageStats,
@@ -1340,9 +1340,12 @@ export type CreateSpacePromptInput = {
    * file once, `{ text, filename? }` takes it as given; omit to keep the current one.
    */
   systemPrompt?: SystemPromptInput;
+  /** Chat only. */
+  systemMessage?: ChatSystemMessage | null;
   /** Chat only, this Turn only. */
   temperature?: number | null;
   maxTokens?: number | null;
+  cacheControl?: PromptCacheControl | null;
   /**
    * Deliver this Turn's final result back to the calling Turn's Chat: `note` records it,
    * `prompt` also runs that Chat's Agent. Needs an immediate prompt sent from a Cohub Turn.
@@ -1411,6 +1414,10 @@ export type CreateSpacePromptResponse =
 export type {
   SystemPrompt,
   SystemPromptInput,
+  ChatSystemMessage,
+  PromptCacheControl,
+  PromptCacheTtl,
+  SystemMessageClearAt,
   CompletionAssistantMessage,
   CompletionImageInput,
   CompletionMessage,

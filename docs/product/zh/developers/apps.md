@@ -357,6 +357,30 @@ for await (const event of space.streamCompletion({
 
 `messages` 支持多轮历史、纯字符串或结构化 `content` 块，以及可选的 Space 相对路径 `systemPromptPath`。图片支持 Cohub/Anthropic、OpenAI Chat（`image_url`）与 Responses（`input_image`）格式；外部 URL 需公网可达，`data:` URL 会内联传递。
 
+#### 提示词缓存
+
+补全会自动复用模型服务商的提示词缓存：系统提示词、上一条回复和最新的用户消息都会被缓存，下一次请求直接读取上一次写入的对话。要保持命中，历史只往后追加；每轮都会变的内容（状态、时间、提醒、检索结果）放进一条本轮生效的 system 消息，放在最新用户消息之后：
+
+```ts
+await space.completion({
+  messages: [
+    { role: "system", content: "角色卡…" },
+    ...history,
+    { role: "user", content: "我推开门。" },
+    { role: "system", clearAt: "next_user_message", content: "<state>HP 12，夜晚</state>" },
+  ],
+  promptCacheKey: `adventure:${adventureId}`,
+});
+```
+
+- `clearAt: "next_user_message"`（同 Anthropic 的 `clear_at`）只对当前这轮生效：它的文本紧跟在最新用户消息之后发送，不进缓存，之后出现新的用户消息时自动忽略，所以旧的可以留在历史里，也可以删掉。其他 system 消息并入系统提示词。
+- `promptCacheKey`（同 OpenAI 的 `prompt_cache_key`）让同一段对话的请求落到缓存所在的位置。默认按用户和对话生成（取系统提示词和第一条消息）；传一个固定 id 可以显式指定。
+- 请求上的 `cacheControl: { type: "ephemeral", ttl: "1h" }`（同 Anthropic 的 `cache_control`）把缓存保留约一小时，默认是 `5m`；服务商对缓存写入计费时，1 小时的写入价格更高。
+- 在最多 2 条 user 或 assistant 消息上设置 `cacheControl: { type: "ephemeral" }`，就只在这些位置写缓存，不再自动放置。一个请求只用一个 `ttl`：写在请求上或任意一条消息上都可以，对所有缓存位置生效。断点只对通过 Anthropic Messages API 提供的模型生效；其他服务商会自行缓存相同的前缀。
+- 用 `usage` 确认：命中时 `cacheRead` 约等于上一次请求的整段输入，`cacheWrite` 只包括新增的部分。
+
+对话模式由 Chat 保存历史，同样支持本轮内容：`space.prompt({ mode: "chat", sessionId, content, systemMessage: { content: "<state>…</state>", clearAt: "next_user_message" }, cacheControl: { type: "ephemeral", ttl: "1h" } })`。
+
 ### 结构化决策（Decision）
 
 对文本、JSON 或图片并行评估结构化问题并返回校准概率，适合路由、审核与打分（仅需 `session.prompt.readonly`）：

@@ -153,7 +153,7 @@ cohub -s <spaceId> spaces sessions turns wait <sessionId> <turnId> --json
 
 `--wait` (and `--stream`, which implies it) listens on the realtime connection with HTTP reconciliation until the Turn settles, following `merged` turns automatically. `--timeout` and Ctrl-C only stop waiting; the cloud Turn keeps running, and `spaces sessions turns wait` re-attaches. Add `--abort-on-timeout` to stop the Turn at the timeout; Ctrl-C never stops it. Without `--timeout` it waits until the Turn settles.
 
-Other useful flags on `cohub prompt`: `-m/--model`, `-p/--provider`, `--harness` (`cohub`, `pi`, `codex`, `claude`, `workbuddy`, `cursor`, `antigravity`), `--thinking-level`, `--context-window`, `--compact-first`, `--read-only`, `--steer`, `--image`, `--note` (record without a reply), `--chat` (talk to the model without tools; with `--system-prompt <path>`, `--temperature` and `--max-tokens`), `--reply` (send the result back to the calling Chat), `--env key=value` and `--label`.
+Other useful flags on `cohub prompt`: `-m/--model`, `-p/--provider`, `--harness` (`cohub`, `pi`, `codex`, `claude`, `workbuddy`, `cursor`, `antigravity`), `--thinking-level`, `--context-window`, `--compact-first`, `--read-only`, `--steer`, `--image`, `--note` (record without a reply), `--chat` (talk to the model without tools; with `--system-prompt <path>`, `--system-message <text>` for this turn only, `--temperature`, `--max-tokens` and `--cache-ttl`), `--reply` (send the result back to the calling Chat), `--env key=value` and `--label`.
 
 Schedule one run or a repeat:
 
@@ -166,7 +166,7 @@ cohub -s <spaceId> prompt --cron "0 9 * * 1" --timezone Asia/Shanghai "Weekly re
 
 ## Other model calls
 
-`cohub completion` sends your own message list and returns a raw LLM response. It accepts `-m/--model`, `-p/--provider`, `--system-prompt <path>` (a Space file), `--stream`, `--temperature`, `--max-tokens` and `--thinking-level`.
+`cohub completion` sends your own message list and returns a raw LLM response. It accepts `-m/--model`, `-p/--provider`, `--system-prompt <path>` (a Space file), `--stream`, `--temperature`, `--max-tokens`, `--thinking-level`, `--prompt-cache-key` and `--cache-ttl`.
 
 `cohub decision` answers structured questions about text or images. Questions are inline JSON or a JSON file; local images are uploaded as WebP first.
 
