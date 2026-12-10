@@ -1,5 +1,11 @@
 # @neta-art/cohub-cli
 
+## 10.45.1
+
+### Patch Changes
+
+- 83f5b94: `cohub auth` explains failed sign-ins: refresh errors show Logto's reason and keep the stored login, API 401s suggest `cohub auth login`, and only a rejected refresh token signs you out. `auth login` and `whoami` flag a stored login shadowed by `COHUB_EXECUTION_TOKEN` (`storedLoginShadowed`).
+
 ## 10.45.0
 
 ### Minor Changes
