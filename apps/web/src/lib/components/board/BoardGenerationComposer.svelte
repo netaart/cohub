@@ -32,8 +32,9 @@ import {
 	parseBoardGenerationReferences,
 	pendingGenerationTaskSnapshot,
 	pendingTaskPosition,
+	resolveBoardGenerationOperation,
 	supportsBoardGenerationComposer,
-	validateBoardGeneration,
+	validateBoardGenerationInput,
 	validateBoardGenerationParameters,
 } from "#lib/board/board-generation.ts";
 import type { BoardEditor } from "#lib/board/editor.svelte.ts";
@@ -129,9 +130,15 @@ function writeStorage(key: string, value: string | null) {
 const supportedModels = $derived(
 	models.filter((model) => supportsBoardGenerationComposer(model, references)),
 );
-const selectedModel = $derived(
-	supportedModels.find((model) => model.model === selectedModelId) ?? null,
-);
+const selectedModel = $derived.by(() => {
+	const model = supportedModels.find((item) => item.model === selectedModelId);
+	return model
+		? resolveBoardGenerationOperation(
+				model,
+				parametersByModel[selectedModelId] ?? {},
+			)
+		: null;
+});
 const parameters = $derived.by(() => {
 	const saved = parametersByModel[selectedModelId] ?? {};
 	if (!selectedModel || selectedModel.allowUnknownParameters) return saved;
@@ -148,8 +155,13 @@ const modelView = $derived(
 	}),
 );
 const validationError = $derived(
-	validateBoardGeneration({ model: selectedModel, prompt, references }) ??
-		validateBoardGenerationParameters(selectedModel, parameters),
+	validateBoardGenerationParameters(selectedModel, parameters) ??
+		validateBoardGenerationInput({
+			model: selectedModel,
+			prompt,
+			references,
+			parameters,
+		}),
 );
 const parameterEntries = $derived(
 	Object.entries(selectedModel?.parameters ?? {}),

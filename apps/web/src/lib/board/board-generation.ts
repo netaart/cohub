@@ -1,6 +1,8 @@
 import type {
 	CreateGenerationTaskRequest,
 	GenerationContentBlock,
+	GenerationContentSpec,
+	GenerationParameterSpec,
 	PublicGenerationDeclaration,
 } from "@cohub/protocol/generation";
 import type { TaskRunRecord } from "@neta-art/cohub";
@@ -118,8 +120,6 @@ export function pendingTaskPosition(
 	};
 }
 
-const QWEN_AUDIO_31_TTS_MODELS = new Set(["qwen-audio-3.1-tts-flash"]);
-
 export function normalizeGenerationReferenceUrl(value: string): string | null {
 	try {
 		const url = new URL(value.trim());
@@ -214,13 +214,111 @@ export function defaultGenerationReferenceRole(
 	return spec?.roleRequired ? spec.roles?.[0] : undefined;
 }
 
-export function validateBoardGeneration(input: {
+export function resolveBoardGenerationOperation(
+	model: PublicGenerationDeclaration,
+	parameters: Readonly<Record<string, unknown>>,
+): PublicGenerationDeclaration {
+	const name = parameters.operation ?? model.parameters?.operation?.default;
+	const { operations } = model;
+	if (
+		!operations ||
+		typeof name !== "string" ||
+		!Object.hasOwn(operations, name)
+	) {
+		return model;
+	}
+	const operation = operations[name];
+	return {
+		...model,
+		operations: undefined,
+		content: {
+			...model.content,
+			...operation.content,
+			input: [...model.content.input, ...(operation.content?.input ?? [])],
+		},
+		parameters: { ...model.parameters, ...operation.parameters },
+	};
+}
+
+type CountSpec = { required?: boolean; min?: number; max?: number };
+
+function validateInputCount(label: string, count: number, spec: CountSpec) {
+	if (spec.required && count === 0) return `Add ${label} input.`;
+	if (spec.min !== undefined && count < spec.min) {
+		return `Add at least ${spec.min} ${label} input${spec.min === 1 ? "" : "s"}.`;
+	}
+	if (spec.max !== undefined && count > spec.max) {
+		return `Use at most ${spec.max} ${label} input${spec.max === 1 ? "" : "s"}.`;
+	}
+	return null;
+}
+
+function validateTextInput(
+	text: string,
+	spec: GenerationContentSpec & {
+		nonEmpty?: boolean;
+		minChars?: number;
+		minCodePoints?: number;
+		maxCodePoints?: number;
+	},
+) {
+	if (spec.nonEmpty && !text) return "Enter non-empty text.";
+	if (spec.minChars !== undefined && text.length < spec.minChars) {
+		return `Enter at least ${spec.minChars} characters.`;
+	}
+	if (spec.maxChars !== undefined && text.length > spec.maxChars) {
+		return `Enter at most ${spec.maxChars} characters.`;
+	}
+	if (spec.minCodePoints !== undefined || spec.maxCodePoints !== undefined) {
+		const count = Array.from(text).length;
+		if (spec.minCodePoints !== undefined && count < spec.minCodePoints) {
+			return `Enter at least ${spec.minCodePoints} characters.`;
+		}
+		if (spec.maxCodePoints !== undefined && count > spec.maxCodePoints) {
+			return `Enter at most ${spec.maxCodePoints} characters.`;
+		}
+	}
+	return null;
+}
+
+function validateReferenceRoles(
+	spec: GenerationContentSpec & {
+		roleCounts?: Record<string, CountSpec>;
+		roleSpecs?: Record<string, CountSpec>;
+	},
+	references: readonly BoardGenerationReference[],
+) {
+	const roles = spec.roles ?? (spec.roleSpecs && Object.keys(spec.roleSpecs));
+	for (const { role } of references) {
+		if (spec.roleRequired && !role) {
+			return `Choose a role for each ${spec.type} reference.`;
+		}
+		if (role !== undefined && roles && !roles.includes(role)) {
+			return `Choose a valid role for each ${spec.type} reference.`;
+		}
+	}
+	for (const limits of [spec.roleCounts, spec.roleSpecs]) {
+		for (const [role, bounds] of Object.entries(limits ?? {})) {
+			const count = references.filter((ref) => ref.role === role).length;
+			const error = validateInputCount(`${role} ${spec.type}`, count, bounds);
+			if (error) return error;
+		}
+	}
+	return null;
+}
+
+export function validateBoardGenerationInput(input: {
 	model: PublicGenerationDeclaration | null;
 	prompt: string;
 	references: readonly BoardGenerationReference[];
+	parameters?: Readonly<Record<string, unknown>>;
 }): string | null {
-	const { model, references } = input;
-	if (!model) return "Select a model.";
+	if (!input.model) return "Select a model.";
+	const model = resolveBoardGenerationOperation(
+		input.model,
+		input.parameters ?? {},
+	);
+	const { references } = input;
 	if (!supportsBoardGenerationComposer(model, references)) {
 		return "This model requires additional metadata.";
 	}
@@ -228,55 +326,181 @@ export function validateBoardGeneration(input: {
 		return "The selected model does not support these references.";
 	}
 
-	const textCount = input.prompt.trim() ? 1 : 0;
-	if (textCount > 0 && !generationInputSpec(model, "text")) {
+	const { maxMedia }: typeof model.content & { maxMedia?: number } =
+		model.content;
+	if (maxMedia !== undefined && references.length > maxMedia) {
+		return `Use at most ${maxMedia} media references.`;
+	}
+	const text = input.prompt.trim();
+	if (text && !generationInputSpec(model, "text")) {
 		return "The selected model does not support text input.";
 	}
 	for (const spec of model.content.input) {
-		const count =
-			spec.type === "text"
-				? textCount
-				: references.filter((reference) => reference.type === spec.type).length;
-		if (spec.required === true && count === 0) {
-			return `Add ${spec.type} input.`;
+		if (spec.type === "text") {
+			const error = (text || spec.required) && validateTextInput(text, spec);
+			if (error) return error;
+			const countError = validateInputCount("text", text ? 1 : 0, spec);
+			if (countError) return countError;
+		} else {
+			const refs = references.filter((ref) => ref.type === spec.type);
+			const error =
+				validateInputCount(spec.type, refs.length, spec) ??
+				validateReferenceRoles(spec, refs);
+			if (error) return error;
 		}
-		if (typeof spec.min === "number" && count < spec.min) {
-			return `Add at least ${spec.min} ${spec.type} inputs.`;
-		}
-		if (typeof spec.max === "number" && count > spec.max) {
-			return `Use at most ${spec.max} ${spec.type} inputs.`;
-		}
-		if (
-			spec.roleRequired &&
-			spec.type !== "text" &&
-			references.some(
-				(reference) => reference.type === spec.type && !reference.role,
-			)
-		) {
-			return `Choose a role for each ${spec.type} reference.`;
-		}
-		if (
-			spec.type !== "text" &&
-			spec.roles &&
-			references.some(
-				(reference) =>
-					reference.type === spec.type &&
-					reference.role !== undefined &&
-					!spec.roles?.includes(reference.role),
-			)
-		) {
-			return `Choose a valid role for each ${spec.type} reference.`;
-		}
+	}
+	if (!text && references.length === 0) return "Add an input.";
+	return null;
+}
+
+export { validateBoardGenerationInput as validateBoardGeneration };
+
+type StringSpec = Extract<GenerationParameterSpec, { type: "string" }>;
+
+function validateStringParameter(
+	name: string,
+	spec: StringSpec & {
+		minLength?: number;
+		maxLength?: number;
+		pattern?: string;
+		nonEmpty?: boolean;
+		trim?: boolean;
+		dimensions?: NonNullable<StringSpec["dimensions"]> & { allow?: string[] };
+	},
+	raw: unknown,
+) {
+	if (typeof raw !== "string") return `${name} must be text.`;
+	const value = spec.trim ? raw.trim() : raw;
+	if (spec.nonEmpty && !value.trim()) return `${name} must not be empty.`;
+	if (spec.enum && !spec.enum.includes(value)) {
+		return `Choose a valid ${name.replaceAll("_", " ")}.`;
+	}
+	if (spec.minLength !== undefined && value.length < spec.minLength) {
+		return `${name} must be at least ${spec.minLength} characters.`;
+	}
+	if (spec.maxLength !== undefined && value.length > spec.maxLength) {
+		return `${name} must be at most ${spec.maxLength} characters.`;
+	}
+	if (
+		spec.pattern !== undefined &&
+		!new RegExp(spec.pattern, "u").test(value)
+	) {
+		return `${name} does not match the required pattern.`;
+	}
+	if (!spec.dimensions || spec.dimensions.allow?.includes(value)) return null;
+	if (
+		!/^\d/.test(value) &&
+		(value === spec.default || spec.examples?.includes(value))
+	) {
+		return null;
 	}
 
-	if (
-		QWEN_AUDIO_31_TTS_MODELS.has(model.model) &&
-		Array.from(input.prompt.trim()).length < 15
-	) {
-		return "Enter at least 15 characters for this model.";
+	const { min, max, multipleOf, separator = "x" } = spec.dimensions;
+	const parts = value.split(separator);
+	if (parts.length !== 2 || parts.some((part) => !/^\d+$/.test(part))) {
+		return `Use WIDTH${separator}HEIGHT for ${name}.`;
 	}
-	if (textCount === 0 && references.length === 0) return "Add an input.";
+	const dimensions = parts.map(Number);
+	if (min !== undefined && dimensions.some((n) => n < min)) {
+		return `${name} must be at least ${min}.`;
+	}
+	if (max !== undefined && dimensions.some((n) => n > max)) {
+		return `${name} must be at most ${max}.`;
+	}
+	if (
+		multipleOf !== undefined &&
+		dimensions.some((n) => n % multipleOf !== 0)
+	) {
+		return `${name} must use multiples of ${multipleOf}.`;
+	}
 	return null;
+}
+
+function validateNumericParameter(
+	name: string,
+	spec: Extract<GenerationParameterSpec, { type: "number" | "integer" }> & {
+		ranges?: { min: number; max: number }[];
+		values?: number[];
+		disallow?: number[];
+	},
+	value: unknown,
+) {
+	if (
+		typeof value !== "number" ||
+		!Number.isFinite(value) ||
+		(spec.type === "integer" && !Number.isInteger(value))
+	) {
+		return `${name} must be a valid ${spec.type}.`;
+	}
+	if (spec.min !== undefined && value < spec.min) {
+		return `${name} must be at least ${spec.min}.`;
+	}
+	if (spec.max !== undefined && value > spec.max) {
+		return `${name} must be at most ${spec.max}.`;
+	}
+	if (spec.multipleOf !== undefined) {
+		const steps = value / spec.multipleOf;
+		if (Math.abs(steps - Math.round(steps)) > 1e-9) {
+			return `${name} must be a multiple of ${spec.multipleOf}.`;
+		}
+	}
+	if (spec.values && !spec.values.includes(value)) {
+		return `${name} must be one of: ${spec.values.join(", ")}.`;
+	}
+	if (spec.disallow?.includes(value)) return `${name} cannot be ${value}.`;
+	if (
+		spec.ranges &&
+		!spec.ranges.some(({ min, max }) => min <= value && value <= max)
+	) {
+		const allowed = spec.ranges.map(({ min, max }) =>
+			min === max ? min : `${min}..${max}`,
+		);
+		return `${name} must be within ${allowed.join(" or ")}.`;
+	}
+	return null;
+}
+
+function validateParameterValue(
+	name: string,
+	spec: GenerationParameterSpec,
+	value: unknown,
+): string | null {
+	switch (spec.type) {
+		case "string":
+			return validateStringParameter(name, spec, value);
+		case "integer":
+		case "number":
+			return validateNumericParameter(name, spec, value);
+		case "boolean":
+			return typeof value === "boolean"
+				? null
+				: `${name} must be true or false.`;
+		case "object":
+			return record(value) ? null : `${name} must be a JSON object.`;
+		case "array":
+			if (!Array.isArray(value)) return `${name} must be an array.`;
+			if (spec.min !== undefined && value.length < spec.min) {
+				return `${name} must contain at least ${spec.min} items.`;
+			}
+			if (spec.max !== undefined && value.length > spec.max) {
+				return `${name} must contain at most ${spec.max} items.`;
+			}
+			if (spec.unique) {
+				const keys = value.map((item) => JSON.stringify(item));
+				if (new Set(keys).size !== value.length) {
+					return `${name} must not contain duplicate items.`;
+				}
+			}
+			for (const [index, item] of value.entries()) {
+				const error = validateParameterValue(
+					`${name}[${index}]`,
+					spec.items,
+					item,
+				);
+				if (error) return error;
+			}
+			return null;
+	}
 }
 
 export function validateBoardGenerationParameters(
@@ -284,7 +508,8 @@ export function validateBoardGenerationParameters(
 	parameters: Readonly<Record<string, unknown>>,
 ): string | null {
 	if (!model) return null;
-	for (const [name, spec] of Object.entries(model.parameters ?? {})) {
+	const active = resolveBoardGenerationOperation(model, parameters);
+	for (const [name, spec] of Object.entries(active.parameters ?? {})) {
 		const value = parameters[name];
 		if (value === undefined || (value === null && spec.type === "object")) {
 			if (spec.default === undefined && spec.optional !== true) {
@@ -292,62 +517,8 @@ export function validateBoardGenerationParameters(
 			}
 			continue;
 		}
-		if (spec.type === "string") {
-			if (typeof value !== "string") return `${name} must be text.`;
-			if (spec.enum && !spec.enum.includes(value)) {
-				return `Choose a valid ${name.replaceAll("_", " ")}.`;
-			}
-			if (spec.dimensions) {
-				const { min, max, multipleOf, separator = "x" } = spec.dimensions;
-				const parts = value.split(separator);
-				if (parts.length !== 2 || parts.some((part) => !/^\d+$/.test(part))) {
-					return `Use WIDTH${separator}HEIGHT for ${name}.`;
-				}
-				const dimensions = parts.map(Number);
-				if (
-					min !== undefined &&
-					dimensions.some((dimension) => dimension < min)
-				) {
-					return `${name} must be at least ${min}.`;
-				}
-				if (
-					max !== undefined &&
-					dimensions.some((dimension) => dimension > max)
-				) {
-					return `${name} must be at most ${max}.`;
-				}
-				if (
-					multipleOf !== undefined &&
-					dimensions.some((dimension) => dimension % multipleOf !== 0)
-				) {
-					return `${name} must use multiples of ${multipleOf}.`;
-				}
-			}
-			continue;
-		}
-		if (spec.type === "boolean") {
-			if (typeof value !== "boolean") return `${name} must be true or false.`;
-			continue;
-		}
-		if (spec.type === "object") {
-			if (typeof value !== "object" || value === null || Array.isArray(value)) {
-				return `${name} must be a JSON object.`;
-			}
-			continue;
-		}
-		if (
-			typeof value !== "number" ||
-			!Number.isFinite(value) ||
-			(spec.type === "integer" && !Number.isInteger(value))
-		) {
-			return `${name} must be a valid ${spec.type}.`;
-		}
-		if (spec.min !== undefined && value < spec.min) {
-			return `${name} must be at least ${spec.min}.`;
-		}
-		if (spec.max !== undefined && value > spec.max) {
-			return `${name} must be at most ${spec.max}.`;
-		}
+		const error = validateParameterValue(name, spec, value);
+		if (error) return error;
 	}
 	return null;
 }
