@@ -387,7 +387,7 @@ export class DiscordListener implements ConnectorListener {
         attachments: message.attachments.size,
       });
 
-      if ("sendTyping" in message.channel) {
+      if (admission.chat && "sendTyping" in message.channel) {
         await message.channel.sendTyping().catch((error) => {
           logger.warn(`[Discord:${this.id}] Failed to send typing indicator:`, error);
         });
@@ -482,7 +482,7 @@ export class DiscordListener implements ConnectorListener {
       const inboundEventBaseWithType = channelCommand
         ? { ...inboundEventBase, eventType: "channel_command" as const, command: channelCommand }
         : { ...inboundEventBase, eventType: "message_create" as const };
-      const mediaBlocks = await this.buildInboundMediaBlocks(message, inboundEventBaseWithType as GatewayInboundEvent);
+      const mediaBlocks = admission.chat ? await this.buildInboundMediaBlocks(message, inboundEventBaseWithType as GatewayInboundEvent) : [];
       const inboundEvent: GatewayInboundEvent = {
         ...inboundEventBaseWithType,
         content: [...inboundEventBase.content, ...mediaBlocks],

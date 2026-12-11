@@ -291,7 +291,7 @@ export class FeishuListener implements ConnectorListener {
       return;
     }
 
-    await this.addTypingReaction(msg.message_id);
+    if (admission.chat) await this.addTypingReaction(msg.message_id);
 
     const parsedContent = parseFeishuMessageContent(msg);
     const textOnlyBlocks = parsedContent.blocks.map((block) => ({ type: "text", text: block.type === "text" ? block.text : block.fallbackText }) satisfies ContentBlock);
@@ -365,10 +365,10 @@ export class FeishuListener implements ConnectorListener {
     const draftEvent = channelCommand
       ? { ...inboundEventBase, eventType: "channel_command" as const, command: channelCommand }
       : { ...inboundEventBase, eventType: "message_create" as const };
-    const contentBlocks = parsedContent.resources.length > 0
+    const contentBlocks = admission.chat && parsedContent.resources.length > 0
       ? await this.resolveParsedBlocks(parsedContent.blocks, msg.message_id, FEISHU_INBOUND_IMAGE_MAX_COUNT, draftEvent)
       : textOnlyBlocks;
-    const enrichedContentBlocks = await this.expandFeishuDocumentLinks(contentBlocks);
+    const enrichedContentBlocks = admission.chat ? await this.expandFeishuDocumentLinks(contentBlocks) : contentBlocks;
     const inboundEvent: GatewayInboundEvent = {
       ...draftEvent,
       content: enrichedContentBlocks,

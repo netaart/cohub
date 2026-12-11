@@ -29,6 +29,8 @@ export type InboundFacts = {
 export type Admission = {
   channelId: string;
   config: ChannelConfig | null;
+  /** False when the Space only receives the message as a hook event: no typing signal, no media to fetch. */
+  chat: boolean;
 };
 
 export type ListenerContext = {

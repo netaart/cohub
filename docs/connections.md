@@ -78,11 +78,11 @@ The chat bridge (a message opens a Chat, the reply goes back) and [Space hooks](
 
 **Rules.** Only a connection's owner adds it to a Space, changes its `scope` or its `actions`; members with `channel.manage` change `config` and remove it. A bot account is listened on by one Cohub account. A connection a Space still uses cannot be disconnected (`connection_in_use`).
 
-**Who a message acts as.** A channel Chat runs as the connection's owner, on text someone outside Cohub wrote. So it cannot use the owner's connections (below), and neither can what a hook runs for `connection.message`; those act on the bot only through the channel's `actions`:
+**Who a message acts as.** A channel Chat runs as the connection's owner, on text someone outside Cohub wrote. So it cannot use the owner's connections (below), and neither can what a hook runs for `connection.message`; those act on the bot only through the channel's `actions`. Turns queued in one Chat can merge into one run; a run that includes such a turn is held to its limits, whichever turn owns it. The limit is on the run, not the Chat: text a hook prompt leaves in an existing Chat is read by later turns there, so connection hooks are best left to open their own.
 
 `POST /api/spaces/<space>/channels/<connection>/actions/<action> { input }` runs an allowed action as the connection's owner. It accepts members who can run commands in the Space and the Space's own executions (agent turns, scheduled prompts, hooks); not Apps, App viewers, delegated prompts or channel Chats. `actions` is empty until the owner allows some.
 
-`config.inbound.chat: false` keeps messages out of Chats, for a Space that only handles them in hooks.
+`config.inbound.chat: false` keeps messages out of Chats, for a Space that only handles them in hooks: the listener then sends no typing signal and fetches no attachments.
 
 ### Moving from channels (`v2.user_channels`)
 

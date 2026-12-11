@@ -35,7 +35,7 @@ async function channelsOf(connectionId: string): Promise<GatewayListenerChannel[
 }
 
 const admissionOf = (channel: GatewayListenerChannel | null | undefined): Admission | null =>
-  channel ? { channelId: channel.id, config: channel.config } : null;
+  channel ? { channelId: channel.id, config: channel.config, chat: channel.config?.inbound?.chat !== false } : null;
 
 export async function admissionForOutbound(cmd: PlannedGatewayOutboundCommand): Promise<Admission | null> {
   return admissionOf((await channelsOf(cmd.connectionId)).find((channel) => channel.id === cmd.channelId));
@@ -59,7 +59,7 @@ export function createListenerContext(id: string, connector: ChannelConnectorId,
     async emit(event) {
       const channel = (await channelsOf(id)).find((candidate) => candidate.id === event.channelId);
       if (channel && event.eventType === "message_create") void enqueueSpaceHookFromEvent(connectionMessageEvent({ id, connector }, channel.spaceId, event));
-      if (channel?.config?.inbound?.chat === false) return;
+      if (admissionOf(channel)?.chat === false) return;
       await publishInboundEvent(event);
     },
     refused(reason) {

@@ -276,10 +276,11 @@ export class WeChatListener implements ConnectorListener {
     }
   }
 
-  private async contentFromMessage(message: WeChatMessage, externalMessageId: string, eventBase: Omit<GatewayInboundEvent, "eventType" | "command" | "content">) {
+  private async contentFromMessage(message: WeChatMessage, externalMessageId: string, eventBase: Omit<GatewayInboundEvent, "eventType" | "command" | "content">, media: boolean) {
     const content: ContentBlock[] = [];
-    const text = textFromMessage(message, { includeMediaPlaceholders: false });
+    const text = textFromMessage(message, { includeMediaPlaceholders: !media });
     if (text) content.push({ type: "text", text });
+    if (!media) return content;
 
     const downloadedImages: Array<{ id: string; buffer: Buffer; mediaType: string }> = [];
     const downloadedFiles: Array<{
@@ -429,7 +430,7 @@ export class WeChatListener implements ConnectorListener {
       },
     } satisfies Omit<GatewayInboundEvent, "eventType" | "command" | "content">;
 
-    const content = await this.contentFromMessage(message, externalMessageId, eventBase);
+    const content = await this.contentFromMessage(message, externalMessageId, eventBase, admission.chat);
     if (content.length === 0) {
       await releaseWeChatMessageReservation(this.id, externalMessageId).catch(() => undefined);
       return;
