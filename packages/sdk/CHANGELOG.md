@@ -1,5 +1,19 @@
 # @neta-art/cohub
 
+## 13.41.0
+
+### Minor Changes
+
+- 8801598: Connections: Discord Bot (`discord_bot`, from its bot token), QQ Bot (`qq_bot`, from its App ID and secret) and WeChat (`wechat`) connectors. WeChat connects by scanning a code: connectors with `connect: "qr"` start with `authorize`, whose `url` is the service's scan page, and whoever started it follows `getAuthorization` to the connection; the state `code_required` asks for the code shown on the phone, sent with `submitAuthorizationCode`. Each connector's `channel` names the messaging platform a Space can listen on with it. `cohub connections connect wechat` prints the link, waits for the scan and prompts for the code.
+- 117742c: Connection messages and channel actions. Every message a Space's channel admits is a Space hook event, `connection.message` (`on.connections`, `on.chats`; `COHUB_HOOK_CONNECTION_ID`, `COHUB_HOOK_CONNECTION_MESSAGE`), and each connector's `events` names the events its connections raise. A Space channel has `actions`: the connector actions the Space's hooks, scheduled prompts and agents may run on the bot, as its owner, with `client.space(id).channels.run(connectionId, action, input)` or `cohub spaces channels run <connection> <action> --input '<json>'`. Only the connection's owner sets them (`update(connectionId, { actions })`, `cohub spaces channels set <connection> --action <name...>` or `--no-actions`); none are allowed by default. What a hook runs for `connection.message` cannot use the owner's connections directly. Discord Bot gains `send_message`. Channel config `inbound.chat: false` keeps messages out of Chats for a Space that only handles them in hooks.
+- 668d56a: **Breaking:** channels are now connections. A Space listens on a messaging account the user connected (`discord_bot`, `feishu_bot`, `qq_bot`, `wechat`), so the separate channel accounts are gone: `client.channels`, the `Channel` and `SpaceChannelBindingRecord` types and the `cohub channels` command are removed. Connect the account once under Connections, then add it to a Space.
+  
+  `client.space(id).channels` is keyed by connection: `list()` returns `SpaceChannel[]` (the connection, its health, `scope` and `config`), and `bind(connectionId, input?)`, `update(connectionId, input)` and `unbind(connectionId)` take `{ config?, scope? }`. `scope` lists the chats, servers or threads this Space answers; without it the Space answers every chat no other Space names. `spaces.create({ channelBindings })` takes `{ connectionId, config?, scope? }`. Only the connection's owner can add it to a Space, a bot account can be listened on by one Cohub account, and a connection a Space still uses cannot be disconnected (`connection_in_use`).
+  
+  CLI: `cohub spaces channels ls | bind <connection> | set <connection> | unbind <connection>` with `--chat <id...>`, `--all-chats` and `--config <json>`.
+  
+  Refused channel requests carry a `code` from `SPACE_CHANNEL_ERROR_CODES` (`channel_not_owner`, `channel_reconnect_required`, `channel_bot_taken`, `channel_already_bound`, `channel_every_chat_taken`, `channel_chat_taken` with the `chat` it names, `channel_not_bound`, `channel_input_invalid`).
+
 ## 13.40.0
 
 ### Minor Changes
