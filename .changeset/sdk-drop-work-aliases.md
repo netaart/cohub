@@ -1,5 +1,5 @@
 ---
-"@neta-art/cohub": major
+"@neta-art/cohub": minor
 ---
 
 Remove the Work-era aliases and other deprecated SDK surfaces. Migrate:
