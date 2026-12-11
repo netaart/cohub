@@ -301,26 +301,61 @@ export type ExportQueuesPrometheusMetricsOptions = {
   includeQueueDefinitionLabels?: boolean;
 };
 
-const PROMETHEUS_HEADER_PATTERN = /^# (HELP|TYPE) bullmq_job_count /;
+const PROMETHEUS_HEADER_PATTERN = /^# (HELP|TYPE) (\S+)/;
+
+type PrometheusFamily = { help?: string; type?: string; samples: string[] };
+
+/** The text format requires one HELP/TYPE per family and each family's samples in one block. */
+export const mergePrometheusExpositions = (expositions: readonly string[]): string => {
+  const families = new Map<string, PrometheusFamily>();
+  const familyFor = (name: string) => {
+    let family = families.get(name);
+    if (!family) {
+      family = { samples: [] };
+      families.set(name, family);
+    }
+    return family;
+  };
+
+  for (const exposition of expositions) {
+    for (const line of exposition.split("\n")) {
+      if (!line.trim()) continue;
+      const header = PROMETHEUS_HEADER_PATTERN.exec(line);
+      if (header?.[2]) {
+        const family = familyFor(header[2]);
+        if (header[1] === "HELP") family.help ??= line;
+        else family.type ??= line;
+        continue;
+      }
+      if (line.startsWith("#")) continue;
+      const name = /^[^{\s]+/.exec(line)?.[0];
+      if (name) familyFor(name).samples.push(line);
+    }
+  }
+
+  const lines = [...families.values()].flatMap((family) => [
+    ...(family.help ? [family.help] : []),
+    ...(family.type ? [family.type] : []),
+    ...family.samples,
+  ]);
+  return `${lines.join("\n")}\n`;
+};
 
 export const exportQueuesPrometheusMetrics = async (
-  queues: Queue[],
+  queues: Pick<Queue, "name" | "exportPrometheusMetrics">[],
   options: ExportQueuesPrometheusMetricsOptions = {},
 ) => {
-  const chunks = await Promise.all(
-    queues.map(async (queue, index) => {
+  const expositions = await Promise.all(
+    queues.map((queue) => {
       const definition = getQueueDefinition(queue.name);
       const labels = options.includeQueueDefinitionLabels && definition
         ? { owner: definition.owner, criticality: definition.criticality }
         : undefined;
-      const metrics = await queue.exportPrometheusMetrics(labels);
-      return index === 0
-        ? metrics
-        : metrics.split("\n").filter((line) => !PROMETHEUS_HEADER_PATTERN.test(line)).join("\n");
+      return queue.exportPrometheusMetrics(labels);
     }),
   );
 
-  return `${chunks.join("\n")}\n`;
+  return mergePrometheusExpositions(expositions);
 };
 
 const SENSITIVE_KEY_PATTERN = /(token|secret|password|authorization|api[-_]?key|access[-_]?key|credential|executionAuth)/i;
