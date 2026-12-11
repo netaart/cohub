@@ -6,15 +6,22 @@ import {
 	type ConnectionsChangedEvent,
 	type ConnectorId,
 } from "@neta-art/cohub";
-import { untrack } from "svelte";
+import { onDestroy, untrack } from "svelte";
 import { ensureAuth } from "#lib/auth.ts";
 import ListHeader from "#lib/components/list-page/ListHeader.svelte";
 import ConnectionsPanel, {
 	type ConnectionsNotice,
 } from "#lib/features/connections/ConnectionsPanel.svelte";
 import {
+	type ConnectionScan,
+	followScan,
+	type ScanUpdate,
+} from "#lib/features/connections/connection-scan.ts";
+import {
 	connectionErrorText,
 	connectionName,
+	createFailedText,
+	scanFailedText,
 } from "#lib/features/connections/connector-copy.ts";
 import * as account from "#lib/features/settings/account-data.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
@@ -47,8 +54,11 @@ let editing = $state<{
 	connector: ConnectorId;
 	connection: Connection | null;
 } | null>(null);
+let scan = $state<ConnectionScan | null>(null);
 let notice = $state<ConnectionsNotice | null>(null);
 const completed = new Set<string>();
+let following: ReturnType<typeof followScan> | null = null;
+let scanRun = 0;
 
 const connectorOf = (id: ConnectorId) =>
 	connectors.find((item) => item.id === id);
@@ -57,8 +67,8 @@ const scopesOf = (connection: Connection) =>
 	connection.scopes.filter((scope) =>
 		connectorOf(connection.connector)?.scopes.supported.includes(scope),
 	);
-const failure = (caught: unknown, fallback: string) =>
-	connectionErrorText(caught, fallback, locale);
+const failure = (caught: unknown, fallback: string, connector?: ConnectorId) =>
+	connectionErrorText(caught, fallback, locale, connector);
 
 function upsert(connection: Connection) {
 	account.connections.update((current) => ({
@@ -88,6 +98,8 @@ $effect(() => {
 		stopGap();
 	};
 });
+
+onDestroy(unfollowScan);
 
 $effect(() => {
 	const completionId = page.url.searchParams.get(
@@ -182,16 +194,114 @@ async function authorize(
 	}
 }
 
-function connect(connector: ConnectorId) {
+function unfollowScan() {
+	scanRun += 1;
+	following?.stop();
+	following = null;
+}
+
+function closePanel() {
+	unfollowScan();
+	scan = null;
+	editing = null;
+}
+
+async function startScan(
+	connector: ConnectorId,
+	connection: Connection | null,
+) {
+	const restarting =
+		scan?.connector === connector && scan.connection?.id === connection?.id;
+	if (restarting) unfollowScan();
+	else closePanel();
+	const run = scanRun;
 	notice = null;
-	if (connectorOf(connector)?.fields.length)
-		editing = { connector, connection: null };
+	connecting = connector;
+	if (connection) busy = { id: connection.id, kind: "reconnect" };
+	try {
+		const authorization = await sdk.connections.authorize({ connector });
+		if (run !== scanRun) return;
+		scan = {
+			connector,
+			connection,
+			url: authorization.url,
+			step: "pending",
+			sending: false,
+			error: "",
+		};
+		following = followScan(sdk.connections, authorization, applyScan);
+	} catch (caught) {
+		if (run !== scanRun) return;
+		const text = failure(caught, m.connections_start_failed({}, { locale }));
+		if (scan) scan = { ...scan, step: "failed", sending: false, error: text };
+		else notice = { tone: "error", text };
+	} finally {
+		connecting = null;
+		if (connection) busy = null;
+	}
+}
+
+function applyScan(update: ScanUpdate) {
+	if (!scan) return;
+	if (update.state === "completed") {
+		upsert(update.connection);
+		void account.connections.load({ force: true });
+		closePanel();
+		notice = connectedNotice(update.connection);
+		return;
+	}
+	if (update.state === "failed") {
+		following = null;
+		scan = {
+			...scan,
+			step: "failed",
+			sending: false,
+			error: scanFailedText(update.reason, locale),
+		};
+		return;
+	}
+	const problem =
+		update.problem === "code_rejected"
+			? m.connections_qr_code_rejected({}, { locale })
+			: update.problem === "code_unsent"
+				? m.connections_qr_code_unsent({}, { locale })
+				: "";
+	scan = { ...scan, step: update.state, sending: false, error: problem };
+}
+
+function submitScanCode(code: string) {
+	if (!scan || !following) return;
+	scan = { ...scan, sending: true, error: "" };
+	void following.submitCode(code);
+}
+
+function restartScan() {
+	if (scan) void startScan(scan.connector, scan.connection);
+}
+
+function connect(connector: ConnectorId) {
+	if (connecting) return;
+	const target = connectorOf(connector);
+	if (target?.connect === "qr") {
+		void startScan(connector, null);
+		return;
+	}
+	closePanel();
+	notice = null;
+	if (target?.fields.length) editing = { connector, connection: null };
 	else void authorize(connector);
 }
 
 async function reconnect(connection: Connection) {
+	if (connecting) return;
+	const target = connectorOf(connection.connector);
+	if (target?.connect === "qr") {
+		await startScan(connection.connector, connection);
+		return;
+	}
+	closePanel();
 	notice = null;
-	if (connectorOf(connection.connector)?.fields.length) {
+	if (target?.fields.length) {
 		editing = { connector: connection.connector, connection };
 		return;
 	}
@@ -226,7 +336,11 @@ async function submitFields(fields: Record<string, string>) {
 	} catch (caught) {
 		notice = {
 			tone: "error",
-			text: failure(caught, m.connections_create_failed({}, { locale })),
+			text: failure(
+				caught,
+				createFailedText(connector.id, locale),
+				connector.id,
+			),
 		};
 	} finally {
 		connecting = null;
@@ -247,6 +361,7 @@ async function disconnect(connection: Connection) {
 	busy = { id: connection.id, kind: "disconnect" };
 	try {
 		const result = await sdk.connections.remove(connection.id);
+		if ((scan ?? editing)?.connection?.id === connection.id) closePanel();
 		account.connections.update(() => result);
 	} catch (caught) {
 		notice = {
@@ -283,12 +398,15 @@ async function disconnect(connection: Connection) {
 				{busy}
 				{connecting}
 				{editing}
+				{scan}
 				{redirectUri}
 				onConnect={connect}
 				onReconnect={(connection) => void reconnect(connection)}
 				onDisconnect={(connection) => void disconnect(connection)}
 				onSubmitFields={(fields) => void submitFields(fields)}
-				onCancelFields={() => (editing = null)}
+				onSubmitCode={submitScanCode}
+				onRestartScan={restartScan}
+				onCancel={closePanel}
 				onDismiss={() => (notice = null)}
 			/>
 		</div>

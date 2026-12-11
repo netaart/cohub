@@ -6,7 +6,12 @@ import Segmented from "#lib/components/Segmented.svelte";
 import Spinner from "#lib/components/Spinner.svelte";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
-import { brandName, connectorName, openPlatformUrl } from "./connector-copy.ts";
+import {
+	brandName,
+	connectorName,
+	connectorSetup,
+	openPlatformUrl,
+} from "./connector-copy.ts";
 
 const {
 	id,
@@ -46,11 +51,13 @@ const brand = $derived(values.brand ?? "feishu");
 const choices = $derived(connector.fields.filter((field) => field.options));
 const inputs = $derived(connector.fields.filter((field) => !field.options));
 const scopes = $derived(connector.scopes.default);
+const setup = $derived(connectorSetup(connector.id, locale));
 
 function fieldLabel(key: string) {
 	if (key === "appId") return m.connections_field_app_id({}, { locale });
-	if (key === "appSecret")
+	if (key === "appSecret" || key === "clientSecret")
 		return m.connections_field_app_secret({}, { locale });
+	if (key === "token") return m.connections_field_bot_token({}, { locale });
 	if (key === "brand") return m.connections_brand_label({}, { locale });
 	return key;
 }
@@ -127,46 +134,58 @@ function submit(event: SubmitEvent) {
 		/>
 	{/each}
 
-	<ol class="space-y-3 text-[12px] leading-[18px] text-text-secondary">
-		<li class="flex gap-2">
-			<span class="step">1</span>
-			<p class="min-w-0">
-				{m.connections_setup_app({}, { locale })}
-				<a
-					href={openPlatformUrl(brand)}
-					target="_blank"
-					rel="noopener noreferrer"
-					class="inline-flex items-center gap-0.5 text-brand hover:underline"
-				>{brandName(brand, locale)} {m.connections_setup_open_platform({}, { locale })}<ExternalLink class="h-3 w-3" /></a>
-			</p>
-		</li>
-		{#if oauth}
+	{#if setup}
+		<p class="text-[12px] leading-[18px] text-text-secondary">
+			{setup.text}
+			<a
+				href={setup.href}
+				target="_blank"
+				rel="noopener noreferrer"
+				class="inline-flex items-center gap-0.5 text-brand hover:underline"
+			>{setup.link}<ExternalLink class="h-3 w-3" /></a>
+		</p>
+	{:else}
+		<ol class="space-y-3 text-[12px] leading-[18px] text-text-secondary">
 			<li class="flex gap-2">
-				<span class="step">2</span>
+				<span class="step">1</span>
+				<p class="min-w-0">
+					{m.connections_setup_app({}, { locale })}
+					<a
+						href={openPlatformUrl(brand)}
+						target="_blank"
+						rel="noopener noreferrer"
+						class="inline-flex items-center gap-0.5 text-brand hover:underline"
+					>{brandName(brand, locale)} {m.connections_setup_open_platform({}, { locale })}<ExternalLink class="h-3 w-3" /></a>
+				</p>
+			</li>
+			{#if oauth}
+				<li class="flex gap-2">
+					<span class="step">2</span>
+					<div class="min-w-0 flex-1">
+						<p>{m.connections_setup_redirect({}, { locale })}</p>
+						<div class="mt-1 flex items-center gap-1 rounded-[5px] border border-border-subtle bg-bg-input pl-2.5">
+							<code class="min-w-0 flex-1 truncate font-mono text-[12px] text-text-primary" title={redirectUri}>{redirectUri}</code>
+							{@render copyButton("redirect", m.connections_copy_redirect({}, { locale }), redirectUri)}
+						</div>
+					</div>
+				</li>
+			{/if}
+			<li class="flex gap-2">
+				<span class="step">{oauth ? 3 : 2}</span>
 				<div class="min-w-0 flex-1">
-					<p>{m.connections_setup_redirect({}, { locale })}</p>
-					<div class="mt-1 flex items-center gap-1 rounded-[5px] border border-border-subtle bg-bg-input pl-2.5">
-						<code class="min-w-0 flex-1 truncate font-mono text-[12px] text-text-primary" title={redirectUri}>{redirectUri}</code>
-						{@render copyButton("redirect", m.connections_copy_redirect({}, { locale }), redirectUri)}
+					<p>{oauth ? m.connections_setup_scopes({}, { locale }) : m.connections_setup_bot({}, { locale })}</p>
+					<div class="mt-1 flex items-start gap-1 rounded-[5px] border border-border-subtle bg-bg-input py-1 pl-2.5">
+						<ul class="flex min-w-0 flex-1 flex-wrap gap-x-2 gap-y-0.5 py-0.5 font-mono text-[11px] text-text-primary">
+							{#each scopes as scope (scope)}<li class="break-all">{scope}</li>{/each}
+						</ul>
+						{@render copyButton("scopes", m.connections_copy_scopes({}, { locale }), scopes.join("\n"))}
 					</div>
 				</div>
 			</li>
-		{/if}
-		<li class="flex gap-2">
-			<span class="step">{oauth ? 3 : 2}</span>
-			<div class="min-w-0 flex-1">
-				<p>{oauth ? m.connections_setup_scopes({}, { locale }) : m.connections_setup_bot({}, { locale })}</p>
-				<div class="mt-1 flex items-start gap-1 rounded-[5px] border border-border-subtle bg-bg-input py-1 pl-2.5">
-					<ul class="flex min-w-0 flex-1 flex-wrap gap-x-2 gap-y-0.5 py-0.5 font-mono text-[11px] text-text-primary">
-						{#each scopes as scope (scope)}<li class="break-all">{scope}</li>{/each}
-					</ul>
-					{@render copyButton("scopes", m.connections_copy_scopes({}, { locale }), scopes.join("\n"))}
-				</div>
-			</div>
-		</li>
-	</ol>
+		</ol>
+	{/if}
 
-	<div class="grid gap-3 sm:grid-cols-2">
+	<div class="grid gap-3 {inputs.length > 1 ? 'sm:grid-cols-2' : ''}">
 		{#each inputs as field (field.key)}
 			{@const inputId = `${id}-${field.key}`}
 			{@const optional = field.secret && reusing}
@@ -179,6 +198,7 @@ function submit(event: SubmitEvent) {
 					class="h-10 rounded-[5px] border border-border-subtle bg-bg-input px-3 font-mono text-[16px] text-text-primary transition-colors outline-none placeholder:text-text-placeholder focus:border-brand sm:h-9 sm:text-[13px]"
 					placeholder={field.placeholder}
 					autocomplete="off"
+					inputmode={connector.id === "qq_bot" && field.key === "appId" ? "numeric" : undefined}
 					autocapitalize="none"
 					autocorrect="off"
 					spellcheck="false"

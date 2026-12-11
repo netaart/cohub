@@ -14,6 +14,8 @@ import { m } from "#lib/paraglide/messages.js";
 import ConnectionRow from "./ConnectionRow.svelte";
 import ConnectorForm from "./ConnectorForm.svelte";
 import ConnectorMark from "./ConnectorMark.svelte";
+import ConnectorScan from "./ConnectorScan.svelte";
+import type { ConnectionScan } from "./connection-scan.ts";
 import { connectorDescription, connectorName } from "./connector-copy.ts";
 
 const {
@@ -26,12 +28,15 @@ const {
 	busy,
 	connecting,
 	editing,
+	scan,
 	redirectUri,
 	onConnect,
 	onReconnect,
 	onDisconnect,
 	onSubmitFields,
-	onCancelFields,
+	onSubmitCode,
+	onRestartScan,
+	onCancel,
 	onDismiss,
 }: {
 	locale: Locale;
@@ -43,33 +48,52 @@ const {
 	busy: { id: string; kind: "reconnect" | "disconnect" } | null;
 	connecting: ConnectorId | null;
 	editing: { connector: ConnectorId; connection: Connection | null } | null;
+	scan: ConnectionScan | null;
 	redirectUri: string;
 	onConnect: (connector: ConnectorId) => void;
 	onReconnect: (connection: Connection) => void;
 	onDisconnect: (connection: Connection) => void;
 	onSubmitFields: (fields: Record<string, string>) => void;
-	onCancelFields: () => void;
+	onSubmitCode: (code: string) => void;
+	onRestartScan: () => void;
+	onCancel: () => void;
 	onDismiss: () => void;
 } = $props();
 
 const formId = (key: string) => `connection-form-${key}`;
 const formError = $derived(editing && notice?.tone === "error" ? notice.text : "");
+const opened = $derived(scan ?? editing);
 </script>
 
-{#snippet fieldsForm(connector: Connector, connection: Connection | null)}
-	{#key `${connector.id}:${connection?.id ?? ""}`}
-		<ConnectorForm
-			id={formId(connection?.id ?? connector.id)}
-			{connector}
-			{connection}
-			{redirectUri}
-			{locale}
-			pending={connecting !== null}
-			error={formError}
-			onSubmit={onSubmitFields}
-			onCancel={onCancelFields}
-		/>
-	{/key}
+{#snippet connectPanel(connector: Connector, connection: Connection | null)}
+	{#if scan}
+		{#key scan.url}
+			<ConnectorScan
+				id={formId(connection?.id ?? connector.id)}
+				{connector}
+				{scan}
+				{locale}
+				pending={connecting !== null}
+				{onSubmitCode}
+				onRestart={onRestartScan}
+				{onCancel}
+			/>
+		{/key}
+	{:else}
+		{#key `${connector.id}:${connection?.id ?? ""}`}
+			<ConnectorForm
+				id={formId(connection?.id ?? connector.id)}
+				{connector}
+				{connection}
+				{redirectUri}
+				{locale}
+				pending={connecting !== null}
+				error={formError}
+				onSubmit={onSubmitFields}
+				{onCancel}
+			/>
+		{/key}
+	{/if}
 {/snippet}
 
 	<h1 class="text-[18px] font-semibold tracking-tight text-text-primary">{m.library_connections({}, { locale })}</h1>
@@ -114,7 +138,7 @@ const formError = $derived(editing && notice?.tone === "error" ? notice.text : "
 			<ul class="mt-2 divide-y divide-border-subtle border-b border-border-subtle">
 				{#each connections as connection (connection.id)}
 					{@const connector = connectors.find((item) => item.id === connection.connector)}
-					{@const open = editing?.connection?.id === connection.id}
+					{@const open = opened?.connection?.id === connection.id}
 					<ConnectionRow
 						{connection}
 						{locale}
@@ -123,7 +147,7 @@ const formError = $derived(editing && notice?.tone === "error" ? notice.text : "
 						onReconnect={() => onReconnect(connection)}
 						onDisconnect={() => onDisconnect(connection)}
 					>
-						{#if open && connector}{@render fieldsForm(connector, connection)}{/if}
+						{#if open && connector}{@render connectPanel(connector, connection)}{/if}
 					</ConnectionRow>
 				{/each}
 			</ul>
@@ -133,7 +157,7 @@ const formError = $derived(editing && notice?.tone === "error" ? notice.text : "
 			<h2 class="text-[13px] font-medium text-text-primary">{m.connections_available_heading({}, { locale })}</h2>
 			<ul class="mt-1">
 				{#each connectors as connector (connector.id)}
-					{@const open = editing?.connector === connector.id && !editing.connection}
+					{@const open = opened?.connector === connector.id && !opened.connection}
 					{@const hasFields = connector.fields.length > 0}
 					<li>
 						<div class="flex items-center gap-3 py-3">
@@ -149,7 +173,7 @@ const formError = $derived(editing && notice?.tone === "error" ? notice.text : "
 									type="button"
 									class="primary-key h-10 shrink-0 px-3 text-[12px] sm:h-8"
 									disabled={!connector.available || connecting !== null}
-									aria-expanded={hasFields ? false : undefined}
+									aria-expanded={hasFields || connector.connect === "qr" ? false : undefined}
 									onclick={() => onConnect(connector.id)}
 								>
 									{#if connecting === connector.id && !hasFields}<Spinner class="text-[12px]" />{/if}
@@ -157,7 +181,7 @@ const formError = $derived(editing && notice?.tone === "error" ? notice.text : "
 								</button>
 							{/if}
 						</div>
-						{#if open}{@render fieldsForm(connector, null)}{/if}
+						{#if open}{@render connectPanel(connector, null)}{/if}
 					</li>
 				{/each}
 			</ul>
