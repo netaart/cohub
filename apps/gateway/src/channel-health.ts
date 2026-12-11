@@ -1,12 +1,20 @@
+import { randomUUID } from "node:crypto";
 import {
+  gatewayListenerChannelsKey,
   gatewayListenerHealthKey as healthKey,
-  type ChannelHealth,
+  gatewayListenerHealthLogKey,
   type ChannelHealthReasonCode,
   type ChannelRuntimeState,
+  type GatewayListenerChannel,
+  parseListenerHealth,
 } from "@cohub/protocol/gateway";
+import { REALTIME_OUTBOUND_CHANNEL, getRealtimeSpaceRoom, getRealtimeUserRoom } from "@cohub/protocol/realtime";
+import { createLogger } from "@cohub/infra/logging";
 import { redisCommandClient } from "./redis.js";
 
+const logger = createLogger({ serviceName: "cohub-gateway" });
 const HEALTH_TTL_SECONDS = 60 * 60 * 24 * 30;
+const HEALTH_LOG_MAX = 100;
 const DETAIL_MAX_CHARS = 500;
 const MESSAGE_MAX_CHARS = 160;
 
@@ -20,6 +28,7 @@ export type ChannelHealthPatch = {
   lastInboundAt?: number | string | null;
   lastOutboundAt?: number | string | null;
   nodeId?: string | null;
+  ownerId?: string | null;
   meta?: Record<string, string | number | boolean | null | undefined> | null;
 };
 
@@ -161,6 +170,16 @@ export function classifyChannelError(raw: unknown): {
   };
 }
 
+const FEISHU_SCOPE_LINK = /https:\/\/open\.(feishu\.cn|larksuite\.com)\/app\/(cli_[A-Za-z0-9]+)\/auth\?q=([^&\s"'\]]+)[^\s"'\]]*?token_type=(tenant|user)/;
+
+export function permissionLinkOf(detail: string): string | null {
+  const match = FEISHU_SCOPE_LINK.exec(detail);
+  if (!match) return null;
+  const [, host, appId, scopes, tokenType] = match;
+  const scope = decodeURIComponent(scopes ?? "").split(",")[0];
+  return scope ? `https://open.${host}/app/${appId}/auth?q=${encodeURIComponent(scope)}&op_from=openapi&token_type=${tokenType}` : null;
+}
+
 /** The service says these credentials are wrong, as opposed to failing for now. */
 export const refusesCredentials = (raw: unknown) => classifyChannelError(raw).reasonCode === "invalid_credentials";
 
@@ -171,21 +190,50 @@ function flattenMeta(meta: ChannelHealthPatch["meta"]): Record<string, string> {
     if (value == null) continue;
     const text = String(value).trim();
     if (!text) continue;
-    out[key] = truncate(text, 120);
+    out[key] = key === "fixUrl" ? text : truncate(text, 120);
   }
   return out;
 }
 
+function parseMeta(raw: string | null | undefined): Record<string, string> {
+  try {
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function publish(event: Record<string, unknown>) {
+  return redisCommandClient.publish(REALTIME_OUTBOUND_CHANNEL, JSON.stringify({ id: randomUUID(), timestamp: Date.now(), ...event }));
+}
+
+async function announceHealth(connectionId: string, ownerId: string | null) {
+  const [raw, channels] = await Promise.all([
+    redisCommandClient.hgetall(healthKey(connectionId)),
+    redisCommandClient.get(gatewayListenerChannelsKey(connectionId)),
+  ]);
+  const health = parseListenerHealth(raw);
+  const spaceIds = new Set((channels ? JSON.parse(channels) as GatewayListenerChannel[] : []).map((channel) => channel.spaceId));
+  await Promise.all([
+    ownerId && health
+      ? publish({ domain: "connections", type: "connections.health.changed", rooms: [getRealtimeUserRoom(ownerId)], payload: { connectionId, health } })
+      : null,
+    ...[...spaceIds].map((spaceId) => publish({ domain: "space", type: "space.channels.changed", spaceId, rooms: [getRealtimeSpaceRoom(spaceId)], payload: {} })),
+  ]);
+}
+
 export async function setChannelHealth(channelId: string, patch: ChannelHealthPatch): Promise<void> {
   if (!channelId.trim()) return;
-
-  const entries: string[] = ["updatedAt", new Date().toISOString()];
+  const key = healthKey(channelId);
+  const now = new Date().toISOString();
+  const entries: string[] = ["updatedAt", now];
 
   if (patch.state !== undefined) entries.push("state", patch.state);
   if (patch.reasonCode !== undefined) entries.push("reasonCode", patch.reasonCode ?? "");
   if (patch.message !== undefined) entries.push("message", sanitizeMessage(patch.message) ?? "");
   if (patch.detail !== undefined) entries.push("detail", sanitizeDetail(patch.detail) ?? "");
   if (patch.nodeId !== undefined) entries.push("nodeId", patch.nodeId ?? "");
+  if (patch.ownerId) entries.push("ownerId", patch.ownerId);
 
   for (const field of ["lastReadyAt", "lastErrorAt", "lastInboundAt", "lastOutboundAt"] as const) {
     if (patch[field] !== undefined) {
@@ -193,27 +241,47 @@ export async function setChannelHealth(channelId: string, patch: ChannelHealthPa
     }
   }
 
-  const multi = redisCommandClient.multi().hset(healthKey(channelId), ...entries);
+  const tracked = patch.state !== undefined || patch.lastInboundAt != null;
+  const [priorState, priorOwner, priorInbound] = tracked ? await redisCommandClient.hmget(key, "state", "ownerId", "lastInboundAt") : [];
+
+  const multi = redisCommandClient.multi().hset(key, ...entries);
 
   if (patch.meta === null) {
-    multi.hdel(healthKey(channelId), "meta");
+    multi.hdel(key, "meta");
   } else {
     const meta = flattenMeta(patch.meta);
     if (Object.keys(meta).length > 0) {
-      multi.hset(healthKey(channelId), "meta", JSON.stringify(meta));
+      multi.hset(key, "meta", JSON.stringify(meta));
     }
   }
 
-  await multi.expire(healthKey(channelId), HEALTH_TTL_SECONDS).exec();
+  const changed = patch.state !== undefined && patch.state !== priorState;
+  if (changed) {
+    const logKey = gatewayListenerHealthLogKey(channelId);
+    multi.xadd(logKey, "MAXLEN", "~", HEALTH_LOG_MAX, "*",
+      "state", patch.state as string,
+      "reasonCode", patch.reasonCode ?? "",
+      "message", sanitizeMessage(patch.message) ?? "",
+      "at", now);
+    multi.expire(logKey, HEALTH_TTL_SECONDS);
+  }
+
+  await multi.expire(key, HEALTH_TTL_SECONDS).exec();
+
+  if (changed || (patch.lastInboundAt != null && !priorInbound)) {
+    await announceHealth(channelId, patch.ownerId ?? priorOwner ?? null)
+      .catch((error) => logger.warn("[ChannelHealth] failed to announce a change", { connectionId: channelId, error }));
+  }
 }
 
-export async function markChannelConnecting(channelId: string, nodeId?: string | null) {
+export async function markChannelConnecting(channelId: string, nodeId?: string | null, ownerId?: string) {
   await setChannelHealth(channelId, {
     state: "connecting",
     reasonCode: null,
     message: null,
     detail: null,
     nodeId: nodeId ?? null,
+    ownerId,
     meta: null,
   });
 }
@@ -237,16 +305,19 @@ export async function markChannelReady(
 export async function markChannelDegraded(
   channelId: string,
   raw: unknown,
-  options: { nodeId?: string | null } = {},
+  options: { nodeId?: string | null; outbound?: boolean } = {},
 ) {
   const classified = classifyChannelError(raw);
+  const fixUrl = permissionLinkOf(classified.detail);
+  const outbound = options.outbound && !(await degradedByListener(channelId));
   await setChannelHealth(channelId, {
     state: "degraded",
-    reasonCode: classified.reasonCode,
-    message: classified.message,
+    reasonCode: fixUrl ? "permission" : classified.reasonCode,
+    message: fixUrl ? "Missing permissions" : classified.message,
     detail: classified.detail,
     lastErrorAt: Date.now(),
     nodeId: options.nodeId ?? null,
+    meta: fixUrl || outbound ? { fixUrl, outbound } : null,
   });
 }
 
@@ -260,14 +331,15 @@ export async function markChannelError(
   } = {},
 ) {
   const classified = classifyChannelError(raw);
+  const fixUrl = permissionLinkOf(classified.detail);
   await setChannelHealth(channelId, {
     state: "error",
-    reasonCode: options.reasonCode ?? classified.reasonCode,
-    message: options.message ?? classified.message,
+    reasonCode: options.reasonCode ?? (fixUrl ? "permission" : classified.reasonCode),
+    message: options.message ?? (fixUrl ? "Missing permissions" : classified.message),
     detail: classified.detail,
     lastErrorAt: Date.now(),
     nodeId: options.nodeId ?? null,
-    meta: null,
+    meta: fixUrl ? { fixUrl } : null,
   });
 }
 
@@ -286,8 +358,15 @@ export async function touchChannelInbound(channelId: string) {
   await setChannelHealth(channelId, { lastInboundAt: Date.now() });
 }
 
+async function degradedByListener(channelId: string) {
+  const [state, meta] = await redisCommandClient.hmget(healthKey(channelId), "state", "meta");
+  return state === "degraded" && parseMeta(meta).outbound !== "true";
+}
+
 export async function touchChannelOutbound(channelId: string) {
-  await setChannelHealth(channelId, { lastOutboundAt: Date.now() });
+  const [state, meta] = await redisCommandClient.hmget(healthKey(channelId), "state", "meta");
+  const recovered = state === "degraded" && parseMeta(meta).outbound === "true" ? { state: "ready" as const, reasonCode: null, message: null, detail: null, lastReadyAt: Date.now(), meta: null } : {};
+  await setChannelHealth(channelId, { lastOutboundAt: Date.now(), ...recovered });
 }
 
 /** Bound helpers for a single channel — preferred entry for new providers. */
@@ -308,68 +387,4 @@ export function channelHealthReporter(channelId: string) {
     inbound: () => touchChannelInbound(channelId),
     outbound: () => touchChannelOutbound(channelId),
   };
-}
-
-function parseHealthHash(raw: Record<string, string> | null | undefined): ChannelHealth | null {
-  if (!raw || Object.keys(raw).length === 0) return null;
-
-  const state = (raw.state as ChannelRuntimeState | undefined) ?? "connecting";
-  let meta: Record<string, string> | null = null;
-  if (raw.meta) {
-    try {
-      const parsed = JSON.parse(raw.meta) as unknown;
-      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-        meta = Object.fromEntries(
-          Object.entries(parsed as Record<string, unknown>)
-            .filter(([, value]) => value != null && String(value).trim())
-            .map(([key, value]) => [key, String(value)]),
-        );
-      }
-    } catch {
-      meta = null;
-    }
-  }
-
-  return {
-    state,
-    reasonCode: (raw.reasonCode as ChannelHealthReasonCode | undefined) || null,
-    message: raw.message?.trim() || null,
-    detail: raw.detail?.trim() || null,
-    lastReadyAt: raw.lastReadyAt?.trim() || null,
-    lastErrorAt: raw.lastErrorAt?.trim() || null,
-    lastInboundAt: raw.lastInboundAt?.trim() || null,
-    lastOutboundAt: raw.lastOutboundAt?.trim() || null,
-    nodeId: raw.nodeId?.trim() || null,
-    updatedAt: raw.updatedAt?.trim() || new Date(0).toISOString(),
-    meta,
-  };
-}
-
-export async function getChannelHealth(channelId: string): Promise<ChannelHealth | null> {
-  const raw = await redisCommandClient.hgetall(healthKey(channelId));
-  return parseHealthHash(raw);
-}
-
-export async function getChannelHealthMap(channelIds: string[]): Promise<Map<string, ChannelHealth | null>> {
-  const uniqueIds = Array.from(new Set(channelIds.filter((id) => Boolean(id?.trim()))));
-  const result = new Map<string, ChannelHealth | null>();
-  if (uniqueIds.length === 0) return result;
-
-  const pipeline = redisCommandClient.pipeline();
-  for (const channelId of uniqueIds) {
-    pipeline.hgetall(healthKey(channelId));
-  }
-  const rows = await pipeline.exec();
-
-  uniqueIds.forEach((channelId, index) => {
-    const entry = rows?.[index];
-    const raw = entry && entry[0] == null ? (entry[1] as Record<string, string>) : null;
-    result.set(channelId, parseHealthHash(raw));
-  });
-
-  return result;
-}
-
-export function healthKeyForTests(channelId: string) {
-  return healthKey(channelId);
 }

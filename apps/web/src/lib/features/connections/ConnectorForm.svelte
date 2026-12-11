@@ -6,12 +6,8 @@ import Segmented from "#lib/components/Segmented.svelte";
 import Spinner from "#lib/components/Spinner.svelte";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
-import {
-	brandName,
-	connectorName,
-	connectorSetup,
-	openPlatformUrl,
-} from "./connector-copy.ts";
+import { brandName, connectorName, connectorSetup } from "./connector-copy.ts";
+import { feishuConsole } from "./connector-guide.ts";
 
 const {
 	id,
@@ -52,6 +48,8 @@ const choices = $derived(connector.fields.filter((field) => field.options));
 const inputs = $derived(connector.fields.filter((field) => !field.options));
 const scopes = $derived(connector.scopes.default);
 const setup = $derived(connectorSetup(connector.id, locale));
+const feishu = $derived(feishuConsole(values));
+const grant = $derived(feishu.grant(scopes, oauth ? "user" : "tenant"));
 
 function fieldLabel(key: string) {
 	if (key === "appId") return m.connections_field_app_id({}, { locale });
@@ -116,7 +114,7 @@ function submit(event: SubmitEvent) {
 
 <form
 	{id}
-	class="mt-1 mb-3 space-y-4 rounded-md border border-border-subtle bg-bg-surface p-3 sm:p-4"
+	class="space-y-4"
 	aria-labelledby="{id}-title"
 	onsubmit={submit}
 	{@attach focusFirstEmpty}
@@ -151,7 +149,7 @@ function submit(event: SubmitEvent) {
 				<p class="min-w-0">
 					{m.connections_setup_app({}, { locale })}
 					<a
-						href={openPlatformUrl(brand)}
+						href={feishu.app}
 						target="_blank"
 						rel="noopener noreferrer"
 						class="inline-flex items-center gap-0.5 text-brand hover:underline"
@@ -162,7 +160,12 @@ function submit(event: SubmitEvent) {
 				<li class="flex gap-2">
 					<span class="step">2</span>
 					<div class="min-w-0 flex-1">
-						<p>{m.connections_setup_redirect({}, { locale })}</p>
+						<p>
+							{m.connections_setup_redirect({}, { locale })}
+							{#if feishu.security}
+								<a href={feishu.security} target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-0.5 text-brand hover:underline">{m.connections_setup_open_security({}, { locale })}<ExternalLink class="h-3 w-3" /></a>
+							{/if}
+						</p>
 						<div class="mt-1 flex items-center gap-1 rounded-[5px] border border-border-subtle bg-bg-input pl-2.5">
 							<code class="min-w-0 flex-1 truncate font-mono text-[12px] text-text-primary" title={redirectUri}>{redirectUri}</code>
 							{@render copyButton("redirect", m.connections_copy_redirect({}, { locale }), redirectUri)}
@@ -173,7 +176,12 @@ function submit(event: SubmitEvent) {
 			<li class="flex gap-2">
 				<span class="step">{oauth ? 3 : 2}</span>
 				<div class="min-w-0 flex-1">
-					<p>{oauth ? m.connections_setup_scopes({}, { locale }) : m.connections_setup_bot({}, { locale })}</p>
+					<p>
+						{oauth ? m.connections_setup_scopes({}, { locale }) : m.connections_setup_bot({}, { locale })}
+						{#if grant}
+							<a href={grant} target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-0.5 text-brand hover:underline">{m.connections_setup_grant({}, { locale })}<ExternalLink class="h-3 w-3" /></a>
+						{/if}
+					</p>
 					<div class="mt-1 flex items-start gap-1 rounded-[5px] border border-border-subtle bg-bg-input py-1 pl-2.5">
 						<ul class="flex min-w-0 flex-1 flex-wrap gap-x-2 gap-y-0.5 py-0.5 font-mono text-[11px] text-text-primary">
 							{#each scopes as scope (scope)}<li class="break-all">{scope}</li>{/each}
@@ -182,6 +190,12 @@ function submit(event: SubmitEvent) {
 					</div>
 				</div>
 			</li>
+			{#if !oauth}
+				<li class="flex gap-2">
+					<span class="step">3</span>
+					<p class="min-w-0">{m.connections_setup_events({}, { locale })}</p>
+				</li>
+			{/if}
 		</ol>
 	{/if}
 

@@ -701,6 +701,13 @@
       "when": 1796960248653,
       "tag": "0099_space_channel_actions",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1796990713497,
+      "tag": "0100_connection_names",
+      "breakpoints": true
     }
   ]
 }

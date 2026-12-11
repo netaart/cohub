@@ -69,17 +69,23 @@ export type {
   ByokUser,
 } from "@cohub/protocol";
 export type { ByokProvidersChangedEvent } from "@cohub/protocol/realtime";
-export { CONNECTION_AUTHORIZATION_PARAM, CONNECTION_ERROR_CODES, CONNECTION_ERROR_PARAM, CONNECTOR_CHANNELS, CONNECTOR_IDS, isChannelConnectorId, isConnectorId, SPACE_CHANNEL_ERROR_CODES } from "@cohub/protocol";
+export { CONNECTION_AUTHORIZATION_PARAM, CONNECTION_ERROR_CODES, CONNECTION_ERROR_PARAM, CONNECTION_NAME_MAX_LENGTH, CONNECTOR_CHANNELS, CONNECTOR_IDS, connectionTitle, isChannelConnectorId, isConnectorId, SPACE_CHANNEL_ERROR_CODES } from "@cohub/protocol";
 export type {
   Connection,
   ConnectionActionResponse,
+  ConnectionActivity,
   ConnectionAuthorization,
   ConnectionAuthorizationInput,
   ConnectionAuthorizationStatus,
+  ConnectionChannel,
+  ConnectionChat,
   ConnectionCreateInput,
   ConnectionErrorCode,
+  ConnectionHealthEvent,
+  ConnectionSession,
   ConnectionsResponse,
   ConnectionStatus,
+  ConnectionUpdateInput,
   Connector,
   ConnectorAction,
   ConnectorActionEffect,
@@ -89,7 +95,7 @@ export type {
   SpaceChannel,
   SpaceChannelInput,
 } from "@cohub/protocol";
-export type { ConnectionsChangedEvent } from "@cohub/protocol/realtime";
+export type { ConnectionsChangedEvent, ConnectionsHealthChangedEvent, SpaceChannelsChangedEvent } from "@cohub/protocol/realtime";
 export type {
   ViewportAppContext, ViewportBoardContext, ViewportBoardPlayhead, ViewportContext, ViewportFileContext, ViewportMediaContext, ViewportMediaMark, ViewportPortContext, ViewportSelectedNode, ViewportVisibleRect,
 } from "@cohub/protocol";

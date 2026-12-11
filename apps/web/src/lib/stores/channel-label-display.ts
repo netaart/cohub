@@ -1,4 +1,8 @@
-import { CONNECTOR_CHANNELS, isChannelConnectorId } from "@neta-art/cohub";
+import {
+	CONNECTOR_CHANNELS,
+	connectionTitle,
+	isChannelConnectorId,
+} from "@neta-art/cohub";
 import { sdk } from "#lib/sdk.ts";
 
 /** A channel as its `session-channel:<connection id>` label shows it: the connection's platform and label. */
@@ -102,7 +106,7 @@ async function refreshChannelLabels(spaceId: string, requestedIds: string[]) {
 				channels.map(({ connection }) => ({
 					id: connection.id,
 					provider: connection.provider,
-					name: connection.label,
+					name: connectionTitle(connection),
 				})),
 			) || changed;
 	} catch {
@@ -115,9 +119,15 @@ async function refreshChannelLabels(spaceId: string, requestedIds: string[]) {
 			const { connections } = await sdk.connections.list();
 			changed =
 				rememberChannels(
-					connections.flatMap(({ id, connector, label }) =>
-						isChannelConnectorId(connector)
-							? [{ id, provider: CONNECTOR_CHANNELS[connector], name: label }]
+					connections.flatMap((connection) =>
+						isChannelConnectorId(connection.connector)
+							? [
+									{
+										id: connection.id,
+										provider: CONNECTOR_CHANNELS[connection.connector],
+										name: connectionTitle(connection),
+									},
+								]
 							: [],
 					),
 				) || changed;

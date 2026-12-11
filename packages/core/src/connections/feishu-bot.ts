@@ -1,9 +1,10 @@
 import * as z from "zod";
-import { CredentialsRejectedError, defineAction, ServiceResponseError, type ConnectorDefinition } from "./connector.js";
+import { CredentialsRejectedError, defineAction, ServiceResponseError, type ConnectorDefinition, type ListedChat } from "./connector.js";
 import { FEISHU_APP_FIELDS, FEISHU_APP_REJECTED, feishuCall, feishuData, pageOf } from "./feishu-api.js";
 
 type BotInfo = { app_name?: string; avatar_url?: string; open_id?: string };
 
+const CHAT_PAGES = 5;
 const RECEIVER_TYPES = ["chat_id", "open_id", "union_id", "user_id", "email"] as const;
 const MESSAGE_TYPES = ["text", "post", "interactive", "image", "file", "share_chat", "share_user"] as const;
 
@@ -62,6 +63,19 @@ export const feishuBotConnector: ConnectorDefinition = {
   async identify(context) {
     const bot = (await feishuCall(context, "/bot/v3/info")).bot as BotInfo | undefined;
     return { accountId: context.settings.appId as string, label: bot?.app_name || (context.settings.appId as string), avatarUrl: bot?.avatar_url || null };
+  },
+  async chats(context) {
+    const chats: ListedChat[] = [];
+    let pageToken: string | undefined;
+    for (let page = 0; page < CHAT_PAGES; page += 1) {
+      const data = await feishuData(context, "/im/v1/chats", { query: { page_size: 100, page_token: pageToken } });
+      for (const item of pageOf(data).items as Array<{ chat_id?: string; name?: string }>) {
+        if (item.chat_id) chats.push({ id: item.chat_id, name: item.name || null, direct: false });
+      }
+      pageToken = typeof data.page_token === "string" && data.has_more === true ? data.page_token : undefined;
+      if (!pageToken) break;
+    }
+    return chats;
   },
   actions: {
     send_message: defineAction({

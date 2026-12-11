@@ -84,7 +84,7 @@ function submit(event: SubmitEvent) {
 
 <form
 	{id}
-	class="mt-1 mb-3 space-y-3 rounded-md border border-border-subtle bg-bg-surface p-3 sm:p-4"
+	class="space-y-3"
 	aria-labelledby="{id}-title"
 	onsubmit={submit}
 >

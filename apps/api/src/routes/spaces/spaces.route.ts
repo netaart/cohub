@@ -25,7 +25,7 @@ import {
 } from "../../space-create.js";
 import { normalizeSpaceBootstrapSource } from "../../space-bootstrap-source.js";
 import { normalizeSpaceEnv } from "../../space-sessions.js";
-import { parseChannelActions, parseChannelScope, SpaceChannelError, syncChannelListeners, type SpaceChannelRow } from "../../space-channels.js";
+import { parseChannelActions, parseChannelScope, SpaceChannelError, channelsChanged, type SpaceChannelRow } from "../../space-channels.js";
 import { asAccountIdentity, hasPermission } from "../../permissions.js";
 import { LogtoUserRequiredError } from "../../user-profiles.js";
 import { publicSpacePath, recordSpaceSlugChange, redirectTarget, resolvePublicSpace } from "../../slug-history.js";
@@ -463,7 +463,7 @@ router.post("/", async (c) => {
   if (!space) return c.json({ message: "failed to create space" }, 500);
   await dispatchSpaceListChanged(space.id);
 
-  syncChannelListeners(insertedChannels.map((channel) => channel.connectionId));
+  channelsChanged([space.id], insertedChannels.map((channel) => channel.connectionId));
 
   let provisioned: ProvisionCreatedSpaceResult;
   try {

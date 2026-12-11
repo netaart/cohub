@@ -29,6 +29,7 @@ function channel(overrides: Partial<SpaceChannel> = {}): SpaceChannel {
 			connector: "discord_bot",
 			provider: "discord",
 			label: "Helper",
+			name: null,
 			avatarUrl: null,
 			status: "active",
 		},

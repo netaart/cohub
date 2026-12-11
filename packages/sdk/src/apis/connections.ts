@@ -1,11 +1,14 @@
 import type {
   Connection,
   ConnectionActionResponse,
+  ConnectionActivity,
   ConnectionAuthorization,
   ConnectionAuthorizationInput,
   ConnectionAuthorizationStatus,
+  ConnectionChat,
   ConnectionCreateInput,
   ConnectionsResponse,
+  ConnectionUpdateInput,
 } from "@cohub/protocol";
 import type { HttpTransport } from "../transport.js";
 
@@ -49,8 +52,29 @@ export class ConnectionsApi {
     );
   }
 
-  remove(id: string) {
-    return this.transport.request<ConnectionsResponse>(`/api/me/connections/${encodeURIComponent(id)}`, { method: "DELETE" });
+  update(id: string, input: ConnectionUpdateInput) {
+    return this.transport.request<Connection>(`/api/me/connections/${encodeURIComponent(id)}`, { ...json(input), method: "PATCH" });
+  }
+
+  /** Disconnects it. While Spaces use it as a channel this fails with `connection_in_use`, unless `unbindChannels` removes it from them too. */
+  remove(id: string, options: { unbindChannels?: boolean } = {}) {
+    const query = options.unbindChannels ? "?unbindChannels=true" : "";
+    return this.transport.request<ConnectionsResponse>(`/api/me/connections/${encodeURIComponent(id)}${query}`, { method: "DELETE" });
+  }
+
+  removeChannel(id: string, spaceId: string) {
+    return this.transport.request<Connection>(
+      `/api/me/connections/${encodeURIComponent(id)}/channels/${encodeURIComponent(spaceId)}`,
+      { method: "DELETE" },
+    );
+  }
+
+  async chats(id: string) {
+    return (await this.transport.request<{ chats: ConnectionChat[] }>(`/api/me/connections/${encodeURIComponent(id)}/chats`)).chats;
+  }
+
+  activity(id: string) {
+    return this.transport.request<ConnectionActivity>(`/api/me/connections/${encodeURIComponent(id)}/activity`);
   }
 
   run<T = unknown>(id: string, action: string, input: Record<string, unknown> = {}) {

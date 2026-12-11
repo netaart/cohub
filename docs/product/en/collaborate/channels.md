@@ -26,20 +26,24 @@ Cohub supports four external messaging platforms:
 
 ## Connect the bot in Library → Connections
 
-Open **Library → Connections** (`/spaces/connections`), find the connector under **Add a connection**, and click **Connect**:
+Open **Library → Connections** (`/spaces/connections`) and click **+**, or **New bot** while adding a channel in a Space's settings. Pick the platform from the list and follow its steps. The sidebar lists your connections, bots first, then accounts; each opens a page with its name, status, the Spaces that use it, its authorization and recent activity. Give a connection a **name** there to tell several bots apart; the platform's own name stays next to it.
+
+Until a bot hears its first message, its page shows the remaining setup steps, with links to the right pages of the platform's console.
 
 ### Discord
 
 1. In the Discord Developer Portal, create or open an application, open the **Bot** page, and reset/copy the **Bot Token**.
-2. Enable **Message Content Intent** on the Bot page and invite the bot to your server with the OAuth2 `bot` scope.
+2. Enable **Message Content Intent** on the same page.
 3. In Cohub, choose **Discord Bot**, paste the **Bot Token**, and connect.
+4. On the connection's page, use the **Invite link** to add the bot to a server. The page also says when Message Content Intent is off; after turning it on, click **Check again**.
 
 ### Feishu / Lark
 
 1. In the Feishu or Lark Developer Console, create an **Enterprise Self-built** app and open **Credentials & Basic Info**.
-2. Copy the **App ID** (format `cli_...`) and **App Secret**.
-3. Enable **Bot** capability, switch event subscriptions to **Long Connection**, and publish the app.
+2. Copy the **App ID** (format `cli_...`) and **App Secret**. Once the App ID is entered, the form's links open that app's own pages, and **Enable in one click** opens its permission page with the bot's permissions selected.
+3. Enable the **Bot** capability and the permissions, then publish a version.
 4. In Cohub, choose **Feishu Bot**, select the **Platform** (Feishu or Lark), paste **App ID** and **App Secret**, and connect.
+5. Add the bot to a Space (below). Then, in **Events & Callbacks**, choose to receive events through a **persistent connection**, add **Receive message** (`im.message.receive_v1`), and publish again. Feishu only saves this setting while the bot is connected, which starts when a Space uses it.
 
 ### WeChat
 
@@ -70,19 +74,28 @@ cohub connections connect wechat
 cohub connections ls
 ```
 
-### Reconnect or disconnect
+### Name, reconnect or disconnect
 
-- Connecting the same bot or account again updates the existing connection; it does not add a second one.
-- If the platform refuses the bot's credentials, the connection shows **Reconnect needed** (`connect again` in the CLI). Reconnect it in **Library → Connections**, or run `cohub connections connect <connector>` again (with `--connection <id>` to reuse the saved app and secret, or with new credentials if they changed), and listening restarts. The Spaces that use it do not need to add it again.
-- To disconnect a bot, first remove it from every Space that uses it, then disconnect it in **Library → Connections** or with `cohub connections rm <connection>`.
+- Connecting the same bot or account again updates the existing connection; it does not add a second one. Connecting again from a connection's page must sign in as the same account.
+- **Change credentials** on the connection's page replaces a secret or token; **Check again** signs in with what is saved to pick up changes made in the platform's console.
+- If the platform refuses the bot's credentials, the connection shows **Reconnect needed** (`connect again` in the CLI). Reconnect it on its page, or run `cohub connections connect <connector>` again (with `--connection <id>` to reuse the saved app and secret, or with new credentials if they changed), and listening restarts. The Spaces that use it do not need to add it again.
+- **Disconnect** on the connection's page lists the Spaces that use it and removes it from them too. In the CLI: `cohub connections rm <connection> --unbind`.
+
+```bash
+cohub connections rename <connection> "Support bot"   # without a name, back to the platform's
+cohub connections chats <connection>                  # chats it heard from or is in, and which Space answers each
+cohub connections activity <connection>               # listener history and recent Chats
+cohub connections unbind <connection> <space>         # take your bot out of one Space
+cohub connections rm <connection> --unbind
+```
 
 ## Add the connection to a Space
 
 A connection does nothing until a Space uses it. To start receiving and replying to messages:
 
-1. Open **Space Settings → Channels** (requires `channel.manage`, held by Space `host`s; `builder`s have read-only `channel.view`).
-2. Add one of **your own** connections as a channel. Only the connection's owner can add it to a Space.
-3. Configure the channel:
+1. Open **Space Settings → Channels** (requires `channel.manage`, held by Space `host`s; `builder`s have read-only `channel.view`) and click **Add channel**.
+2. Pick one of **your own** bots, or **New bot** to connect one without leaving the page. Only the connection's owner can add it to a Space.
+3. Choose the chats it answers, then configure the channel:
    - **Model:** Pick a default model for messages arriving through this channel. External users can still override the model per conversation with `/model`.
    - **Discord mention rule:** Server channels require an `@mention` by default (`requireMentionInGuild: true`). Direct messages always trigger without a mention.
    - **Feishu / Lark mention rule:** Groups require an `@mention` by default (`requireMentionInGroup: true`). One-to-one (`p2p`) chats always trigger without a mention.
@@ -119,6 +132,8 @@ Each channel has a list of **chats** it answers. Leave it empty and the channel 
 - Two Spaces cannot list the same chat, and only one Space can be the channel with no chats listed.
 - Only the connection's owner can set or change the chats. A list holds up to 200 ids.
 
+You rarely need to look ids up. Under **Only these chats**, Cohub lists the chats the bot heard from, newest first, and the groups it is in (Feishu) or servers it joined (Discord); tick the ones this Space answers. Chats another Space already lists are shown with that Space and cannot be picked. Ids can still be typed in; `cohub connections chats <connection>` prints the same list.
+
 | Platform | Ids you can list |
 | --- | --- |
 | **Discord** | Thread, channel, or server id |
@@ -138,19 +153,19 @@ cohub -s support spaces channels set feishu_bot --all-chats
 
 ### Connection health states
 
-**Space Settings → Channels** and `cohub spaces channels ls` show each channel's live health:
+**Space Settings → Channels**, the connection's page and `cohub spaces channels ls` show each channel's live health; changes appear as they happen:
 
 - **Connecting** (`connecting`) — The channel was added and the bot is signing in to the platform.
-- **Ready** (`ready`) — Connected and receiving/sending messages.
-- **Degraded** (`degraded`) — Connected with warnings or partial failures; read the error message shown with the channel for details.
+- **Ready** (`ready`) — Connected and receiving/sending messages. Until the bot hears its first message, it shows **Waiting for a message**.
+- **Degraded** (`degraded`) — Connected with warnings or partial failures; read the error message shown with the channel for details. When Feishu reports a missing permission, **Grant permission** opens the console page that grants it. The next reply that gets through clears the state.
 - **Error** (`error`) — Connection failed (reason codes include `invalid_credentials`, `auth_failed`, `permission`, `network`, `rate_limit`, and `provider_error`).
 - **Stopped** (`stopped`) — The bot's connection to the platform stopped.
 
-When the platform refuses the bot's credentials, the connection is marked as needing to be connected again (`connect again` in `cohub spaces channels ls`) until you reconnect it.
+When the platform refuses the bot's credentials, the connection is marked as needing to be connected again (`connect again` in `cohub spaces channels ls`) until you reconnect it. The connection's **Activity** shows its recent state changes and the Chats its messages opened.
 
 ### Remove a channel
 
-Remove the channel in **Space Settings → Channels**, or run `cohub spaces channels unbind <connection>`. The Space stops answering that bot's chats; the connection stays in your account and keeps serving the other Spaces that use it. Any member with `channel.manage` can remove a channel, including one they do not own.
+Remove the channel in **Space Settings → Channels**, or run `cohub spaces channels unbind <connection>`. The Space stops answering that bot's chats; the connection stays in your account and keeps serving the other Spaces that use it. Any member with `channel.manage` can remove a channel, including one they do not own. The connection's owner can also remove it from any Space on the connection's page, or with `cohub connections unbind <connection> <space>`, whatever their role there.
 
 ## How external messages map to Space Chats, replies, and System labels
 
@@ -228,7 +243,8 @@ cohub -s <space> spaces channels set feishu_bot --config '{"inbound":{"chat":fal
 - **Already a channel of the Space (HTTP 409):** A connection is added to a Space once. Change its chats or config instead of adding it again.
 - **One Cohub account per bot (HTTP 409):** If another Cohub account already uses the same bot as a channel, adding it fails with `Another Cohub account already uses this bot as a channel`.
 - **Connection needs reconnecting (HTTP 409):** A connection in the **Reconnect needed** state cannot be added to a Space. Reconnect it in **Library → Connections** first.
-- **Cannot disconnect a connection in use (HTTP 409 `connection_in_use`):** Remove it from every Space's channels first.
+- **Disconnecting a connection in use (HTTP 409 `connection_in_use`):** Disconnect it from those Spaces as well (`?unbindChannels=true`, `cohub connections rm --unbind`), or remove it from them first.
+- **Signed in as another account (HTTP 409 `connection_account_mismatch`):** Connecting a connection again must sign in as its account. To use the other account, add it as a new connection.
 - **Action not allowed (HTTP 403):** `spaces channels run` fails with `This channel does not allow <action>` until the owner allows that action. Allowing an action the connector does not have fails with HTTP 400.
 - **Automatic removal on member demotion or removal:** If the connection's owner is demoted to a lower Space role or removed from the Space, all of their channels in that Space are removed immediately. Other Spaces keep using the connection.
 - **Owner permission or billing blocks:** If the connection's owner no longer has `session.prompt.fullaccess` on the Space, inbound messages are dropped. If execution is blocked by billing, Cohub sends a billing-blocked notice back to the external chat.

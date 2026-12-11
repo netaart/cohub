@@ -23,6 +23,7 @@ export type InboundFacts = {
   scope: string[];
   direct: boolean;
   mentioned: boolean;
+  names?: Record<string, string | null | undefined>;
 };
 
 /** The Space channel an inbound message was routed to. */

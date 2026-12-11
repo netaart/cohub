@@ -20,6 +20,7 @@ import type { Actor, ActorKind, ActorModel } from "../provenance.js";
 import type { InboxItem, InboxReadTarget, InboxSummary, Notice } from "../notifications.js";
 import type { ByokProviders } from "../byok.js";
 import type { Connection } from "../connections.js";
+import type { ChannelHealth } from "../gateway/types.js";
 import type {
   BoardAwarenessClientPayload,
   BoardAwarenessUpdate,
@@ -1068,6 +1069,30 @@ export type ConnectionsChangedEvent = {
   payload: { connections: Connection[] };
 };
 
+export type ConnectionsHealthChangedEvent = {
+  id: string;
+  timestamp: number;
+  domain: "connections";
+  type: "connections.health.changed";
+  requestId?: string | null;
+  spaceId?: null;
+  sessionId?: null;
+  rooms?: RealtimeRoom[];
+  payload: { connectionId: string; health: ChannelHealth };
+};
+
+export type SpaceChannelsChangedEvent = {
+  id: string;
+  timestamp: number;
+  domain: "space";
+  type: "space.channels.changed";
+  requestId?: string | null;
+  spaceId: string;
+  sessionId?: null;
+  rooms?: RealtimeRoom[];
+  payload: Record<string, never>;
+};
+
 export type RealtimeServerEvent =
   | SystemReadyEvent
   | SystemAuthOkEvent
@@ -1108,6 +1133,8 @@ export type RealtimeServerEvent =
   | NotificationSentEvent
   | ByokProvidersChangedEvent
   | ConnectionsChangedEvent
+  | ConnectionsHealthChangedEvent
+  | SpaceChannelsChangedEvent
   | RealtimeRoomEvent
   | RealtimeRoomJoinedEvent
   | RealtimeRoomHistoryResultEvent

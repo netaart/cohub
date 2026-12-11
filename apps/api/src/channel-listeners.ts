@@ -124,7 +124,7 @@ async function syncNow(only?: string[]): Promise<ListenerSyncStats> {
   if (ids.length === 0) return stats;
   const [connections, nodes] = await Promise.all([
     channelsOf.size > 0
-      ? db.select({ id: userConnections.id, connector: userConnections.connector, status: userConnections.status, signedInAt: userConnections.signedInAt })
+      ? db.select({ id: userConnections.id, userId: userConnections.userId, connector: userConnections.connector, status: userConnections.status, signedInAt: userConnections.signedInAt })
         .from(userConnections).where(inArray(userConnections.id, [...channelsOf.keys()]))
       : [],
     activeNodes(),
@@ -149,7 +149,7 @@ async function syncNow(only?: string[]): Promise<ListenerSyncStats> {
         scope: channel.scope,
         config: (channel.config as ChannelConfig | null) ?? null,
       } satisfies GatewayListenerChannel));
-      const task: GatewayListenerTask = { connector: connection.connector, rev: connection.signedInAt.getTime() };
+      const task: GatewayListenerTask = { connector: connection.connector, rev: connection.signedInAt.getTime(), userId: connection.userId };
       const pipeline = redis.multi()
         .set(gatewayListenerChannelsKey(id), JSON.stringify(listenerChannels))
         .hset(gatewayNodeListenersKey(nodeId), id, JSON.stringify(task))

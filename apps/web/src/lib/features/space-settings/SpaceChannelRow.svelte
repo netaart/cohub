@@ -1,26 +1,32 @@
 <script lang="ts">
-import type {
-	Connector,
-	SpaceChannel,
-	SpaceChannelInput,
+import {
+	type Connector,
+	connectionTitle,
+	type SpaceChannel,
+	type SpaceChannelInput,
 } from "@neta-art/cohub";
-import { ChevronDown } from "lucide-svelte";
+import { ChevronDown, ExternalLink } from "lucide-svelte";
 import { tick } from "svelte";
 import {
 	channelHealthClass,
 	channelHealthDetail,
 	channelHealthLabel,
 	channelHealthMessage,
+	channelReasonText,
 } from "#lib/channel-health.ts";
 import ChannelModelPicker from "#lib/components/ChannelModelPicker.svelte";
 import Spinner from "#lib/components/Spinner.svelte";
 import ConnectorMark from "#lib/features/connections/ConnectorMark.svelte";
+import {
+	CONNECTIONS_HREF,
+	connectionHref,
+} from "#lib/features/connections/connection-status.ts";
 import { connectorName } from "#lib/features/connections/connector-copy.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
-import ChannelScopeField from "./ChannelScopeField.svelte";
+import ChatScopePicker from "./ChatScopePicker.svelte";
 import {
-	CONNECTIONS_HREF,
+	actionLabel,
 	channelProblemText,
 	scopeSummary,
 } from "./space-channel-copy.ts";
@@ -36,6 +42,7 @@ import {
 
 const {
 	channel,
+	spaceId,
 	connector,
 	owner,
 	canManage,
@@ -44,6 +51,7 @@ const {
 	onUnbind,
 }: {
 	channel: SpaceChannel;
+	spaceId: string;
 	connector: Connector | undefined;
 	owner: boolean;
 	canManage: boolean;
@@ -60,7 +68,7 @@ let unbinding = $state(false);
 let saved = $state(false);
 let failure = $state("");
 let scopeProblem = $state<ScopeProblem | null>(null);
-let scopeField = $state<ReturnType<typeof ChannelScopeField> | null>(null);
+let scopeField = $state<ReturnType<typeof ChatScopePicker> | null>(null);
 
 const panelId = $derived(`channel-${channel.id}`);
 const active = $derived(channel.connection.status === "active");
@@ -73,6 +81,11 @@ const pending = $derived(
 );
 const dirty = $derived(pending ? !pending.ok || pending.patch !== null : false);
 const healthMessage = $derived(channelHealthMessage(channel.health));
+const fixUrl = $derived(channel.health.meta?.fixUrl ?? null);
+const waiting = $derived(
+	active && channel.health.state === "ready" && !channel.health.lastInboundAt,
+);
+const title = $derived(connectionTitle(channel.connection));
 const healthDetail = $derived(channelHealthDetail(channel.health));
 
 function toggle() {
@@ -138,10 +151,7 @@ async function save(event: SubmitEvent) {
 
 async function unbind() {
 	if (unbinding) return;
-	const question = m.space_channel_unbind_confirm(
-		{ name: channel.connection.label },
-		{ locale },
-	);
+	const question = m.space_channel_unbind_confirm({ name: title }, { locale });
 	if (!window.confirm(question)) return;
 	touched();
 	unbinding = true;
@@ -169,10 +179,14 @@ async function unbind() {
 	>
 		<ConnectorMark connector={channel.connection.connector} class="h-8 w-8" />
 		<span class="min-w-0 flex-1">
-			<span class="block truncate text-[13px] font-medium text-text-primary">{channel.connection.label}</span>
+			<span class="block truncate text-[13px] font-medium text-text-primary">{title}</span>
 			<span class="block truncate text-[12px] text-text-tertiary">{name} · {scopeSummary(channel.scope, locale)}</span>
 		</span>
-		{#if active}
+		{#if waiting}
+			<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning-soft ring-1 ring-warning-soft/25">
+				{m.connections_status_waiting({}, { locale })}
+			</span>
+		{:else if active}
 			<span class={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1 ${channelHealthClass(channel.health.state)}`}>
 				{channelHealthLabel(channel.health, { bound: true }, locale)}
 			</span>
@@ -185,11 +199,21 @@ async function unbind() {
 	{#if !active}
 		<p class="px-3 pb-2.5 text-[12px] leading-5 text-text-secondary sm:pl-14">
 			{m.connections_reauth_hint({ connector: name }, { locale })}
-			<a href={CONNECTIONS_HREF} class="text-text-primary underline underline-offset-2 hover:text-brand">{m.library_connections({}, { locale })}</a>
+			<a href={owner ? connectionHref(channel.connectionId) : CONNECTIONS_HREF} class="text-text-primary underline underline-offset-2 hover:text-brand">{m.library_connections({}, { locale })}</a>
 		</p>
 	{:else if healthMessage}
 		<p class="px-3 pb-2.5 text-[12px] leading-4 break-words text-error-soft sm:pl-14" title={healthDetail ?? undefined}>
-			{healthMessage}{#if healthDetail}{" "}<span class="text-text-tertiary">· {healthDetail}</span>{/if}
+			{channelReasonText(channel.health.reasonCode, locale) ?? healthMessage}{#if healthDetail}{" "}<span class="text-text-tertiary">· {healthDetail}</span>{/if}
+			{#if fixUrl}
+				<a href={fixUrl} target="_blank" rel="noopener noreferrer" class="ml-1 inline-flex items-center gap-0.5 text-text-primary underline underline-offset-2">{m.connections_fix_permission({}, { locale })}<ExternalLink class="h-3 w-3" /></a>
+			{/if}
+		</p>
+	{:else if waiting}
+		<p class="px-3 pb-2.5 text-[12px] leading-5 text-text-tertiary sm:pl-14">
+			{channel.connection.connector === "feishu_bot" ? m.space_channel_waiting_feishu({}, { locale }) : m.space_channel_waiting({}, { locale })}
+			{#if owner}
+				<a href={connectionHref(channel.connectionId)} class="ml-1 text-text-secondary underline underline-offset-2 hover:text-text-primary">{m.space_channel_setup_steps({}, { locale })}</a>
+			{/if}
 		</p>
 	{/if}
 
@@ -210,17 +234,21 @@ async function unbind() {
 			{/if}
 
 			{#if ownerEditable}
-				<ChannelScopeField bind:this={scopeField} id={panelId} bind:scope={draft.scope} problem={scopeProblem} disabled={saving} {locale} />
+				<ChatScopePicker bind:this={scopeField} id={panelId} connectionId={channel.connectionId} {spaceId} bind:scope={draft.scope} problem={scopeProblem} disabled={saving} {locale} />
 				{#if actions.length > 0}
 					<fieldset disabled={saving} class="min-w-0">
 						<legend class="text-[13px] text-text-primary">{m.space_channel_actions({}, { locale })}</legend>
 						<ul class="mt-2 space-y-2">
 							{#each actions as action (action.name)}
 								<li>
-									<label class="flex min-h-6 items-center gap-2 text-[12px] text-text-secondary" title={action.description}>
-										<input type="checkbox" checked={draft.actions.includes(action.name)} onchange={(event) => toggleAction(action.name, event.currentTarget.checked)} class="shrink-0" />
-										<span class="min-w-0 truncate font-mono text-text-primary">{action.name}</span>
-										<span class="tag shrink-0 whitespace-nowrap">{action.effect === "write" ? m.space_channel_action_write({}, { locale }) : m.space_channel_action_read({}, { locale })}</span>
+									<label class="flex items-start gap-2 text-[12px] text-text-secondary">
+										<input type="checkbox" checked={draft.actions.includes(action.name)} onchange={(event) => toggleAction(action.name, event.currentTarget.checked)} class="mt-0.5 shrink-0" />
+										<span class="min-w-0 flex-1">
+											<span class="flex items-center gap-1.5">
+												<span class="text-text-primary">{actionLabel(action.name, locale)}</span>
+												<span class="tag shrink-0 whitespace-nowrap">{action.effect === "write" ? m.space_channel_action_write({}, { locale }) : m.space_channel_action_read({}, { locale })}</span>
+											</span>
+										</span>
 									</label>
 								</li>
 							{/each}
@@ -236,7 +264,7 @@ async function unbind() {
 					{#if actions.length > 0 || channel.actions.length > 0}
 						<dt class="text-text-tertiary">{m.space_channel_actions({}, { locale })}</dt>
 						<dd class="min-w-0 break-words text-text-primary">
-							{#if channel.actions.length > 0}<span class="font-mono">{channel.actions.join(", ")}</span>{:else}{m.space_channel_actions_none({}, { locale })}{/if}
+							{#if channel.actions.length > 0}{channel.actions.map((action) => actionLabel(action, locale)).join(", ")}{:else}{m.space_channel_actions_none({}, { locale })}{/if}
 						</dd>
 					{/if}
 				</dl>

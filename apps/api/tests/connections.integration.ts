@@ -339,7 +339,7 @@ test("bots connect from their credentials, and a refused credential says so", as
   assert.equal(await rejected(await create("qq_bot", { appId: "102012345", clientSecret: "wrongwrongwrong" })), "connection_credentials_rejected");
 
   const discord = await (await create("discord_bot", { token: BOT_TOKEN })).json() as { accountId: string; label: string; settings: Record<string, string> };
-  assert.deepEqual([discord.accountId, discord.label, discord.settings], [DISCORD_USER.id, "Carol", {}]);
+  assert.deepEqual([discord.accountId, discord.label, discord.settings], [DISCORD_USER.id, "Carol", { applicationId: DISCORD_USER.id, messageContent: "unknown" }]);
   const qq = await (await create("qq_bot", { appId: "102012345", clientSecret: QQ_SECRET })).json() as { accountId: string; label: string };
   assert.deepEqual([qq.accountId, qq.label], ["102012345", "Cohub QQ"]);
 });

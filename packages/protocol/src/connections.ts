@@ -1,5 +1,5 @@
 import type { ChannelProvider } from "./gateway/index.js";
-import type { ChannelConfig, ChannelHealth } from "./gateway/types.js";
+import type { ChannelConfig, ChannelHealth, ChannelHealthReasonCode, ChannelRuntimeState } from "./gateway/types.js";
 import { CONNECTION_HOOK_SOURCE } from "./space-hooks.js";
 
 export const CONNECTOR_IDS = ["discord", "discord_bot", "feishu", "feishu_bot", "qq_bot", "wechat"] as const;
@@ -56,11 +56,21 @@ export type Connector = {
   events: string[];
 };
 
+export const CONNECTION_NAME_MAX_LENGTH = 64;
+
+/** A Space that listens on the connection, and the chats it covers there (null: every chat no other Space names). */
+export type ConnectionChannel = {
+  spaceId: string;
+  spaceName: string;
+  scope: string[] | null;
+};
+
 export type Connection = {
   id: string;
   connector: ConnectorId;
   accountId: string;
   label: string;
+  name: string | null;
   avatarUrl: string | null;
   scopes: string[];
   settings: Record<string, string>;
@@ -69,6 +79,42 @@ export type Connection = {
   lastUsedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  channels: ConnectionChannel[];
+  health: ChannelHealth | null;
+};
+
+export const connectionTitle = (connection: Pick<Connection, "name" | "label">) => connection.name || connection.label;
+
+export type ConnectionUpdateInput = {
+  name?: string | null;
+};
+
+export type ConnectionChat = {
+  id: string;
+  name: string | null;
+  direct: boolean;
+  lastSeenAt: string | null;
+  space: { id: string; name: string } | null;
+};
+
+export type ConnectionHealthEvent = {
+  state: ChannelRuntimeState;
+  reasonCode: ChannelHealthReasonCode | null;
+  message: string | null;
+  at: string;
+};
+
+export type ConnectionSession = {
+  id: string;
+  spaceId: string;
+  spaceName: string;
+  title: string | null;
+  lastMessageAt: string | null;
+};
+
+export type ConnectionActivity = {
+  events: ConnectionHealthEvent[];
+  sessions: ConnectionSession[];
 };
 
 export type ConnectionsResponse = {
@@ -126,6 +172,7 @@ export const CONNECTION_ERROR_CODES = {
   accessDenied: "connection_access_denied",
   credentialsRejected: "connection_credentials_rejected",
   inUse: "connection_in_use",
+  accountMismatch: "connection_account_mismatch",
 } as const;
 const CHANNEL_TURN_SOURCES: ReadonlySet<string> = new Set(["discord", "feishu", "wechat", "qq", "telegram", "slack"] satisfies Exclude<ChannelProvider, "web">[]);
 
@@ -177,6 +224,7 @@ export type SpaceChannel = {
     connector: ChannelConnectorId;
     provider: ChannelProvider;
     label: string;
+    name: string | null;
     avatarUrl: string | null;
     status: ConnectionStatus;
   };

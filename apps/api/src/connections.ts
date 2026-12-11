@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { ConnectionError, connectionsChangedEvent, createConnections, createConnectionsSecretBox } from "@cohub/core/connections";
+import { spaceChannels } from "@cohub/db";
 import { createLogger } from "@cohub/infra/logging";
 import {
   CONNECTION_AUTHORIZATION_PARAM,
@@ -13,6 +14,9 @@ import {
   type ConnectionCreateInput,
   type ConnectorId,
 } from "@cohub/protocol";
+import { eq } from "drizzle-orm";
+import { announceChannels } from "./channel-events.js";
+import { getChannelHealthMap } from "./channel-health.js";
 import { syncListeners } from "./channel-listeners.js";
 import { dispatchRealtimeEvent } from "./channels.js";
 import { config } from "./config.js";
@@ -46,6 +50,12 @@ export async function publishConnectionsChanged(userId: string): Promise<void> {
 async function connectionChanged(connection: Pick<Connection, "id" | "connector">, userId: string): Promise<void> {
   if (isChannelConnectorId(connection.connector)) {
     await syncListeners([connection.id]).catch((error) => logger.warn("[Connections] failed to sync the listener", { connectionId: connection.id, error }));
+    const bound = await db.select({ spaceId: spaceChannels.spaceId }).from(spaceChannels).where(eq(spaceChannels.connectionId, connection.id))
+      .catch((error) => {
+        logger.warn("[Connections] failed to find the Spaces to tell", { connectionId: connection.id, error });
+        return [];
+      });
+    announceChannels(bound.map((channel) => channel.spaceId), []);
   }
   await publishConnectionsChanged(userId);
 }
@@ -57,6 +67,7 @@ export const connections = createConnections({
     ? { discord: { clientId: config.discordClientId, clientSecret: config.discordClientSecret } }
     : {},
   onChanged: (userId, connection) => void connectionChanged(connection, userId),
+  health: getChannelHealthMap,
 });
 
 type StoredAuthorization = {
@@ -66,6 +77,7 @@ type StoredAuthorization = {
   returnTo: string;
   codeVerifier: string | null;
   fields: string | null;
+  target?: string;
   code?: string;
   completionId?: string;
   connectionId?: string;
@@ -128,6 +140,7 @@ export async function startConnectionAuthorization(userId: string, input: Connec
     returnTo,
     codeVerifier: codeVerifier ? box.seal(codeVerifier, sealContext(id)) : null,
     fields: Object.keys(fields).length ? box.seal(JSON.stringify(fields), sealContext(id)) : null,
+    ...(input.connection ? { target: input.connection } : {}),
     ...(scan ? { scan: box.seal(JSON.stringify({ code: scan } satisfies Scan), sealContext(id)) } : {}),
   });
   return { id, connector: input.connector, url, expiresAt: new Date(Date.now() + AUTHORIZATION_TTL_SEC * 1000).toISOString() };
@@ -184,7 +197,7 @@ async function advanceScan(id: string, started: StoredAuthorization, verifyCode?
     const concurrent = await settled();
     if (concurrent) return concurrent;
     const scan = JSON.parse(box.open(pending.scan as string, sealContext(id))) as Scan;
-    const result = await connections.scan({ userId: pending.userId, connector: pending.connector, ...scan, verifyCode });
+    const result = await connections.scan({ userId: pending.userId, connector: pending.connector, ...scan, verifyCode, connection: pending.target });
     if (result.state === "completed") {
       await update(id, { ...pending, scanState: undefined, connectionId: result.connection.id });
       await connectionChanged(result.connection, pending.userId);
@@ -266,6 +279,7 @@ export async function completeConnectionAuthorization(userId: string, id: string
         redirectUri,
         scopes: current.scopes,
         fields: current.fields ? JSON.parse(box.open(current.fields, sealContext(id))) as Record<string, string> : {},
+        connection: current.target,
       });
     } catch (error) {
       await update(id, { ...current, code: undefined, codeVerifier: null, fields: null, error: error instanceof ConnectionError ? error.code : CODES.providerError })

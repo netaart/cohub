@@ -805,7 +805,7 @@ export const spaceSessionBindings = v2.table(
   (table) => ({
     spaceIdx: index("v2_idx_space_session_bindings_space").on(table.spaceId),
     sessionIdx: index("v2_idx_space_session_bindings_session").on(table.spaceSessionId),
-    channelIdx: index("v2_idx_space_session_bindings_channel").on(table.spaceChannelId),
+    channelRecentIdx: index("v2_idx_space_session_bindings_channel_recent").on(table.spaceChannelId, table.lastMessageAt.desc()),
     bindingKeyIdx: index("v2_idx_space_session_bindings_binding_key").on(table.bindingKey),
     externalChatIdx: index("v2_idx_space_session_bindings_external_chat").on(table.externalChatId),
     uniqueChannelBinding: uniqueIndex("v2_uq_space_session_bindings_channel_binding").on(
@@ -1704,6 +1704,7 @@ export const userConnections = v2.table(
     connector: varchar("connector", { length: 32 }).$type<ConnectorId>().notNull(),
     accountId: varchar("account_id", { length: 255 }).notNull(),
     label: text("label").notNull(),
+    name: text("name"),
     avatarUrl: text("avatar_url"),
     scopes: jsonb("scopes").$type<string[]>().notNull(),
     settings: jsonb("settings").$type<Record<string, string>>().notNull().default({}),

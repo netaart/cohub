@@ -13,11 +13,11 @@ import { authzDenied, getExecutionPrincipal, getOptionalAuth, requireValidId, us
 import { getRoleForSpaceUser, hasPermission } from "../../permissions.js";
 import {
   bindSpaceChannel,
+  channelsChanged,
   deleteSpaceChannels,
   parseChannelActions,
   parseChannelScope,
   SpaceChannelError,
-  syncChannelListeners,
   updateSpaceChannel,
 } from "../../space-channels.js";
 
@@ -46,6 +46,7 @@ async function listSpaceChannels(spaceId: string, connectionId?: string): Promis
       connector: connection.connector,
       provider: CONNECTOR_CHANNELS[connection.connector],
       label: connection.label,
+      name: connection.name,
       avatarUrl: connection.avatarUrl,
       status: connection.status,
     },
@@ -136,7 +137,7 @@ router.delete("/:id/channels/:connectionId", async (c) => {
   if (target instanceof Response) return target;
   const removed = await deleteSpaceChannels(db, { spaceId: target.spaceId, connectionId: target.connectionId });
   if (removed.length === 0) return notBound(c);
-  syncChannelListeners(removed);
+  channelsChanged([target.spaceId], removed);
   return c.json({ ok: true });
 });
 

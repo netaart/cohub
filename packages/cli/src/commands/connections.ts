@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Connection, ConnectionAuthorization, ConnectionsResponse, Connector } from "@neta-art/cohub";
+import { type Connection, type ConnectionAuthorization, type ConnectionsResponse, type Connector, connectionTitle } from "@neta-art/cohub";
 import type { Command } from "commander";
 import { createClient } from "../client.js";
 import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok, table } from "../output.js";
@@ -11,10 +11,10 @@ type Client = ReturnType<typeof createClient>;
 export function findConnection(result: ConnectionsResponse, ref: string): Connection {
   const byId = result.connections.find((item) => item.id === ref);
   if (byId) return byId;
-  const matches = result.connections.filter((item) => item.connector === ref);
+  const matches = result.connections.filter((item) => item.name?.toLowerCase() === ref.toLowerCase() || item.connector === ref);
   if (matches.length === 1) return matches[0] as Connection;
-  const yours = result.connections.map((item) => `${item.id} (${item.connector} · ${item.label})`).join(", ") || "none";
-  if (matches.length > 1) error(`You have ${matches.length} ${ref} connections; pass an id`, `Yours: ${yours}`);
+  const yours = result.connections.map((item) => `${item.id} (${item.connector} · ${connectionTitle(item)})`).join(", ") || "none";
+  if (matches.length > 1) error(`${matches.length} of your connections match "${ref}"; pass an id`, `Yours: ${yours}`);
   error(`Connection "${ref}" not found`, `Yours: ${yours}. Connect one: cohub connections connect <connector>`);
 }
 
@@ -91,6 +91,7 @@ const FAILURES: Record<string, string> = {
   connection_already_linked: "This account is connected to another Cohub account; disconnect it there first",
   connection_authorization_invalid: "The service did not accept the authorization; check the app's ID, secret and redirect URL",
   connection_authorization_forbidden: "The browser finished it while signed in to another Cohub account",
+  connection_account_mismatch: "That signed in as a different account than the connection's; sign in as its account, or connect without --connection",
 };
 
 async function waitForAuthorization(client: Client, authorization: ConnectionAuthorization): Promise<Connection> {
@@ -143,15 +144,19 @@ on Cohub's servers.
         table(result.connections.map((item) => ({
           id: item.id,
           connector: item.connector,
-          account: item.label,
+          name: connectionTitle(item),
+          account: item.name ? item.label : "",
           scopes: item.scopes.join(" "),
+          spaces: item.channels.map((channel) => channel.spaceName).join(", "),
           status: statusLabel(item),
           used: item.lastUsedAt ? formatLocalDateTime(item.lastUsedAt) : "",
         })), [
           { key: "id", label: "ID" },
           { key: "connector", label: "Connector" },
+          { key: "name", label: "Name" },
           { key: "account", label: "Account" },
           { key: "scopes", label: "Scopes" },
+          { key: "spaces", label: "Channel of" },
           { key: "status", label: "Status" },
           { key: "used", label: "Last used" },
         ]);
@@ -195,7 +200,7 @@ Examples:
         if (target.connect === "credentials") {
           const connection = await client.connections.create({ connector: target.id, fields, connection: opts.connection });
           if (jsonRequested(opts)) return outJson(connection);
-          return ok(`Connected ${target.name} as ${connection.label} · ${connection.id}`);
+          return ok(`Connected ${target.name} as ${connectionTitle(connection)} · ${connection.id}`);
         }
         if (fields && !opts.connection) {
           process.stderr.write(`\n  Your app needs this redirect URL: ${redirectUri}\n  and these scopes enabled: ${target.scopes.default.join(" ")}\n`);
@@ -207,7 +212,7 @@ Examples:
           : `\n  Open this link and approve ${target.name}:\n  ${authorization.url}\n\n  Waiting for the browser to finish…\n`);
         const connection = await waitForAuthorization(client, authorization);
         if (jsonRequested(opts)) return outJson(connection);
-        ok(`Connected ${target.name} as ${connection.label} · ${connection.id}`);
+        ok(`Connected ${target.name} as ${connectionTitle(connection)} · ${connection.id}`);
       } catch (e: unknown) {
         handleHttp(e);
       }
@@ -261,15 +266,113 @@ Examples:
     });
 
   cmd
-    .command("rm <connection>")
-    .alias("remove")
-    .description("Disconnect an account and revoke its sign-in (id, or connector name)")
-    .action(async (ref: string) => {
+    .command("rename <connection> [name]")
+    .description("Name a connection; without a name it goes back to the account's own")
+    .option("--json", "Output as JSON")
+    .action(async (ref: string, name: string | undefined, opts: { json?: boolean }) => {
       const client = createClient();
       try {
         const connection = findConnection(await client.connections.list(), ref);
-        await client.connections.remove(connection.id);
-        ok(`Disconnected ${connection.connector} · ${connection.label}`);
+        const renamed = await client.connections.update(connection.id, { name: name ?? null });
+        if (jsonRequested(opts)) return outJson(renamed);
+        ok(`${connection.connector} · ${renamed.label} is now ${connectionTitle(renamed)}`);
+      } catch (e: unknown) {
+        handleHttp(e);
+      }
+    });
+
+  cmd
+    .command("chats <connection>")
+    .description("Chats a bot heard from or is in, and which Space answers each")
+    .option("--json", "Output as JSON")
+    .action(async (ref: string, opts: { json?: boolean }) => {
+      const client = createClient();
+      try {
+        const connection = findConnection(await client.connections.list(), ref);
+        const chats = await client.connections.chats(connection.id);
+        if (jsonRequested(opts)) return outJson(chats);
+        table(chats.map((chat) => ({
+          id: chat.id,
+          name: chat.name ?? (chat.direct ? "(direct)" : ""),
+          seen: chat.lastSeenAt ? formatLocalDateTime(chat.lastSeenAt) : "",
+          space: chat.space?.name ?? "",
+        })), [
+          { key: "id", label: "Chat" },
+          { key: "name", label: "Name" },
+          { key: "seen", label: "Last heard" },
+          { key: "space", label: "Listed by" },
+        ]);
+        console.log("\n  Limit a Space's channel to some of them: cohub spaces channels set <connection> --chat <id...>\n");
+      } catch (e: unknown) {
+        handleHttp(e);
+      }
+    });
+
+  cmd
+    .command("activity <connection>")
+    .description("A bot's listener history and the Chats its messages went to")
+    .option("--json", "Output as JSON")
+    .action(async (ref: string, opts: { json?: boolean }) => {
+      const client = createClient();
+      try {
+        const connection = findConnection(await client.connections.list(), ref);
+        const activity = await client.connections.activity(connection.id);
+        if (jsonRequested(opts)) return outJson(activity);
+        console.log("\n  Listener");
+        table(activity.events.map((event) => ({ at: formatLocalDateTime(event.at), state: event.state, why: event.message ?? "" })), [
+          { key: "at", label: "At" },
+          { key: "state", label: "State" },
+          { key: "why", label: "Reason" },
+        ]);
+        console.log("\n  Recent Chats");
+        table(activity.sessions.map((session) => ({
+          id: session.id,
+          space: session.spaceName,
+          title: session.title ?? "",
+          last: session.lastMessageAt ? formatLocalDateTime(session.lastMessageAt) : "",
+        })), [
+          { key: "id", label: "Chat" },
+          { key: "space", label: "Space" },
+          { key: "title", label: "Title" },
+          { key: "last", label: "Last message" },
+        ]);
+        console.log("");
+      } catch (e: unknown) {
+        handleHttp(e);
+      }
+    });
+
+  cmd
+    .command("unbind <connection> <space>")
+    .description("Take your bot out of a Space's channels, whether or not you manage that Space")
+    .action(async (ref: string, spaceId: string) => {
+      const client = createClient();
+      try {
+        const connection = findConnection(await client.connections.list(), ref);
+        await client.connections.removeChannel(connection.id, spaceId);
+        ok(`${connectionTitle(connection)} no longer answers in Space ${spaceId}`);
+      } catch (e: unknown) {
+        handleHttp(e);
+      }
+    });
+
+  cmd
+    .command("rm <connection>")
+    .alias("remove")
+    .description("Disconnect an account and revoke its sign-in (id, name, or connector name)")
+    .option("--unbind", "Also take it out of the Spaces that use it as a channel")
+    .action(async (ref: string, opts: { unbind?: boolean }) => {
+      const client = createClient();
+      try {
+        const connection = findConnection(await client.connections.list(), ref);
+        if (connection.channels.length > 0 && !opts.unbind) {
+          error(
+            `${connectionTitle(connection)} is a channel of ${connection.channels.map((channel) => channel.spaceName).join(", ")}`,
+            `Disconnect it from those Spaces too: cohub connections rm ${connection.id} --unbind`,
+          );
+        }
+        await client.connections.remove(connection.id, { unbindChannels: opts.unbind });
+        ok(`Disconnected ${connection.connector} · ${connectionTitle(connection)}`);
       } catch (e: unknown) {
         handleHttp(e);
       }

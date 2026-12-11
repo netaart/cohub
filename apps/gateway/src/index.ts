@@ -1036,14 +1036,14 @@ async function main() {
           void touchChannelOutbound(cmd.connectionId).catch(() => undefined);
         }
       } else {
-        void markChannelDegraded(cmd.connectionId, result.error ?? "Outbound failed").catch(() => undefined);
+        void markChannelDegraded(cmd.connectionId, result.error ?? "Outbound failed", { outbound: true }).catch(() => undefined);
       }
       logger.info(`[Gateway] Command ${cmd.commandId} result:`, result.success ? "success" : `failed: ${result.error}`);
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       logger.error(`[Gateway] Command ${cmd.commandId} threw:`, error);
-      void markChannelDegraded(cmd.connectionId, message).catch(() => undefined);
+      void markChannelDegraded(cmd.connectionId, message, { outbound: true }).catch(() => undefined);
       throw error;
     }
   }, outboundController.signal).catch((error) => {

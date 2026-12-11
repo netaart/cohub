@@ -82,6 +82,7 @@ import {
 import { requestAppNavigation } from "#lib/features/app/app-navigation-request.ts";
 import { formatBalance } from "#lib/features/billing/format.ts";
 import { currentCatalogSubscription } from "#lib/features/billing/product.ts";
+import ConnectionsNav from "#lib/features/connections/ConnectionsNav.svelte";
 import LibraryList from "#lib/features/library/LibraryList.svelte";
 import LibraryTabs from "#lib/features/library/LibraryTabs.svelte";
 import ChatsPane from "#lib/features/sessions/ChatsPane.svelte";
@@ -3504,7 +3505,11 @@ $effect(() => {
     <LibraryTabs variant="sidebar" />
     {#if libraryEntity === "spaces"}
       <SpacesViewsNav variant="list" />
-    {:else if libraryEntity === "inbox" || libraryEntity === "connections"}
+    {:else if libraryEntity === "connections"}
+      <div class="mt-1 flex min-h-0 flex-1 flex-col">
+        <ConnectionsNav />
+      </div>
+    {:else if libraryEntity === "inbox"}
       <div class="flex-1"></div>
     {:else}
       <div class="mt-1 min-h-0 flex-1">

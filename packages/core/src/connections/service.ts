@@ -1,17 +1,30 @@
 import { randomBytes } from "node:crypto";
-import { and, asc, eq, gt, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import { spaceChannels, userConnections } from "@cohub/db";
-import { CONNECTION_ERROR_CODES as CODES, isChannelConnectorId, isConnectorId, type ChannelConnectorId, type Connection, type Connector, type ConnectorId } from "@cohub/protocol";
+import { spaceChannels, spaces, userConnections } from "@cohub/db";
+import {
+  CONNECTION_ERROR_CODES as CODES,
+  CONNECTION_NAME_MAX_LENGTH,
+  isChannelConnectorId,
+  isConnectorId,
+  type ChannelConnectorId,
+  type Connection,
+  type ConnectionChannel,
+  type Connector,
+  type ConnectorId,
+} from "@cohub/protocol";
+import type { ChannelHealth } from "@cohub/protocol/gateway";
 import * as z from "zod";
 import { createSecretBox, type SecretBox } from "../security/secret-box.js";
 import {
   CredentialsRejectedError,
   ServiceResponseError,
   type ConnectedAccount,
+  type ConnectorContext,
   type ConnectorDefinition,
   type ConnectorFields,
   type IssuedToken,
+  type ListedChat,
   type OAuthClientCredentials,
   type OAuthConnectorAuth,
   type QrScan,
@@ -79,12 +92,13 @@ function isExclusiveConflict(error: unknown): boolean {
   return false;
 }
 
-function toConnection(row: Row): Connection {
+function toConnection(row: Row, channels: ConnectionChannel[] = [], health: ChannelHealth | null = null): Connection {
   return {
     id: row.id,
     connector: row.connector,
     accountId: row.accountId,
     label: row.label,
+    name: row.name,
     avatarUrl: row.avatarUrl,
     scopes: row.scopes,
     settings: row.settings,
@@ -93,6 +107,8 @@ function toConnection(row: Row): Connection {
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
+    channels,
+    health: channels.length > 0 ? health : null,
   };
 }
 
@@ -119,6 +135,7 @@ export type ConnectionsOptions = {
   connectors?: Record<ConnectorId, ConnectorDefinition>;
   /** A connection stopped working and must be signed in again. */
   onChanged?: (userId: string, connection: Pick<Connection, "id" | "connector">) => void;
+  health?: (connectionIds: string[]) => Promise<Map<string, ChannelHealth | null>>;
 };
 
 export type Connections = ReturnType<typeof createConnections>;
@@ -166,6 +183,23 @@ export function createConnections(options: ConnectionsOptions) {
     if (!client) throw new ConnectionError(503, CODES.connectorUnavailable, `${connector.name} connections are not configured on this server`);
     return { auth, client, settings: split(connector, fields).settings, fetch: fetcher, signal: timeout() };
   }
+
+  async function present(rows: Row[]): Promise<Connection[]> {
+    if (rows.length === 0) return [];
+    const used = await db.select({ connectionId: spaceChannels.connectionId, spaceId: spaceChannels.spaceId, spaceName: spaces.name, scope: spaceChannels.scope })
+      .from(spaceChannels)
+      .innerJoin(spaces, eq(spaces.id, spaceChannels.spaceId))
+      .where(inArray(spaceChannels.connectionId, rows.map((row) => row.id)))
+      .orderBy(asc(spaceChannels.createdAt));
+    const channelsOf = new Map<string, ConnectionChannel[]>();
+    for (const { connectionId, ...channel } of used) channelsOf.set(connectionId, [...(channelsOf.get(connectionId) ?? []), channel]);
+    const health = channelsOf.size > 0 && options.health
+      ? await options.health([...channelsOf.keys()]).catch(() => new Map<string, ChannelHealth | null>())
+      : new Map<string, ChannelHealth | null>();
+    return rows.map((row) => toConnection(row, channelsOf.get(row.id), health.get(row.id) ?? null));
+  }
+
+  const presentOne = async (row: Row) => (await present([row]))[0] as Connection;
 
   async function findOwned(userId: string, id: string): Promise<Row> {
     const [row] = z.uuid().safeParse(id).success
@@ -284,6 +318,27 @@ export function createConnections(options: ConnectionsOptions) {
 
   const expiring = (row: Row) => row.expiresAt !== null && row.expiresAt.getTime() - Date.now() <= REFRESH_LEAD_MS;
 
+  async function call<T>(row: Row, connector: ConnectorDefinition, run: (context: ConnectorContext) => Promise<T>): Promise<T> {
+    let current = row;
+    try {
+      let tokens = await currentTokens(row, connector, expiring);
+      current = tokens.row;
+      const execute = () => run({ accessToken: tokens.sealed.accessToken, settings: tokens.row.settings, fetch: fetcher, signal: timeout() });
+      try {
+        return await execute();
+      } catch (error) {
+        const renewable = connector.auth.type === "credentials" || tokens.sealed.refreshToken !== null;
+        if (!renewable || !(error instanceof ServiceResponseError) || error.status !== 401) throw error;
+        const stale = tokens.row.secret;
+        tokens = await currentTokens(tokens.row, connector, (latest) => latest.secret === stale);
+        current = tokens.row;
+        return await execute();
+      }
+    } catch (error) {
+      throw await failure(error, current, connector);
+    }
+  }
+
   async function failure(error: unknown, row: Row, connector: ConnectorDefinition): Promise<ConnectionError> {
     if (error instanceof ConnectionError) return error;
     if (!(error instanceof ServiceResponseError)) return new ConnectionError(502, CODES.providerError, `${connector.name} could not be reached. Try again.`);
@@ -297,8 +352,9 @@ export function createConnections(options: ConnectionsOptions) {
   }
 
   /** Saves a sign-in the service already confirmed, such as a scanned code. */
-  async function adopt(input: { id?: string; userId: string; connector: ConnectorDefinition; accessToken: string; settings: ConnectorFields }): Promise<Connection> {
+  async function adopt(input: { id?: string; userId: string; connector: ConnectorDefinition; accessToken: string; settings: ConnectorFields; connection?: string }): Promise<Connection> {
     const account = await identify(input.connector, input.accessToken, input.settings);
+    await assertSameAccount(input.userId, input.connection, input.connector, account);
     const tokens = { accessToken: input.accessToken, expiresAt: null, refreshToken: null, refreshExpiresAt: null, scopes: null };
     return save(input.userId, input.connector, account, tokens, { settings: input.settings, secrets: {} }, [], input.id);
   }
@@ -311,13 +367,20 @@ export function createConnections(options: ConnectionsOptions) {
     }
   }
 
+  async function assertSameAccount(userId: string, id: string | undefined, connector: ConnectorDefinition, account: ConnectedAccount) {
+    if (!id) return;
+    const row = await findOwned(userId, id);
+    if (row.accountId === account.accountId) return;
+    throw new ConnectionError(409, CODES.accountMismatch, `That signed in to ${connector.name} as ${account.label}, not ${row.label}. Sign in as ${row.label} to connect it again, or connect ${account.label} as a new connection.`);
+  }
+
   async function save(userId: string, connector: ConnectorDefinition, account: ConnectedAccount, tokens: OAuthTokens, { settings, secrets }: SplitFields, scopes: string[], id?: string): Promise<Connection> {
     const key = { ...(id ? { id } : {}), userId, connector: connector.id, accountId: account.accountId };
     const values = {
       label: account.label,
       avatarUrl: account.avatarUrl,
       scopes,
-      settings,
+      settings: { ...settings, ...account.settings },
       secret: seal(key, tokens, secrets),
       expiresAt: tokens.expiresAt ? new Date(tokens.expiresAt) : null,
       refreshExpiresAt: tokens.refreshExpiresAt ? new Date(tokens.refreshExpiresAt) : null,
@@ -336,11 +399,11 @@ export function createConnections(options: ConnectionsOptions) {
       const [row] = await (id
         ? insert.onConflictDoNothing({ target: sameAccount }).returning()
         : insert.onConflictDoUpdate({ target: sameAccount, set: values }).returning());
-      if (row) return toConnection(row as Row);
+      if (row) return presentOne(row as Row);
       const [existing] = await db.select().from(userConnections)
         .where(and(eq(userConnections.userId, userId), eq(userConnections.connector, connector.id), eq(userConnections.accountId, account.accountId)))
         .limit(1);
-      return toConnection(existing as Row);
+      return presentOne(existing as Row);
     } catch (error) {
       // Not revoked: the service revokes the whole grant, which the other user's connection shares.
       if (!isExclusiveConflict(error)) throw error;
@@ -356,16 +419,17 @@ export function createConnections(options: ConnectionsOptions) {
 
     async list(userId: string): Promise<Connection[]> {
       const rows = await db.select().from(userConnections).where(eq(userConnections.userId, userId)).orderBy(asc(userConnections.createdAt));
-      return rows.map(toConnection);
+      return present(rows);
     },
 
     async get(userId: string, id: string): Promise<Connection> {
-      return toConnection(await findOwned(userId, id));
+      return presentOne(await findOwned(userId, id));
     },
 
     async authorize(input: { userId: string; connector: string; scopes?: string[]; fields?: Record<string, unknown>; connection?: string; state: string; redirectUri: string }) {
       const connector = connectorOf(input.connector);
       if (connector.auth.type === "qr") {
+        if (input.connection) await findOwned(input.userId, input.connection);
         const rows = await db.select().from(userConnections)
           .where(and(eq(userConnections.userId, input.userId), eq(userConnections.connector, connector.id)));
         try {
@@ -381,13 +445,15 @@ export function createConnections(options: ConnectionsOptions) {
         throw new ConnectionError(400, CODES.inputInvalid, `Unsupported ${connector.name} scopes: ${unsupported.join(", ")}. Supported: ${connector.scopes.supported.join(", ")}`);
       }
       const fields = await resolveFields(input.userId, connector, input);
-      const call = tokenCall(connector, fields);
-      const scopes = resolveScopes(connector, input.scopes);
-      return { ...buildAuthorizationUrl(call.auth, call.client, { settings: call.settings, state: input.state, redirectUri: input.redirectUri, scopes }), scopes, fields, scan: null };
+      const client = tokenCall(connector, fields);
+      // Connecting again keeps what was granted and asks for what is now default, so a missed scope can be granted later.
+      const granted = input.connection ? (await findOwned(input.userId, input.connection)).scopes : null;
+      const scopes = resolveScopes(connector, granted ? [...connector.scopes.default, ...granted, ...(input.scopes ?? [])] : input.scopes);
+      return { ...buildAuthorizationUrl(client.auth, client.client, { settings: client.settings, state: input.state, redirectUri: input.redirectUri, scopes }), scopes, fields, scan: null };
     },
 
     /** Asks the service how a QR sign-in is going, and saves the connection once it confirms the scan. */
-    async scan(input: { userId: string; connector: string; code: string; cursor?: string; verifyCode?: string }): Promise<ConnectionScan> {
+    async scan(input: { userId: string; connector: string; code: string; cursor?: string; verifyCode?: string; connection?: string }): Promise<ConnectionScan> {
       const connector = connectorOf(input.connector);
       if (connector.auth.type !== "qr") throw new ConnectionError(400, CODES.inputInvalid, `${connector.name} does not connect by QR code`);
       let scan: QrScan;
@@ -399,10 +465,15 @@ export function createConnections(options: ConnectionsOptions) {
       if (scan.state === "known") {
         const rows = await db.select().from(userConnections)
           .where(and(eq(userConnections.userId, input.userId), eq(userConnections.connector, connector.id)));
-        return rows.length === 1 ? { state: "completed", connection: toConnection(rows[0] as Row) } : { state: "failed", reason: CODES.alreadyLinked };
+        return rows.length === 1 ? { state: "completed", connection: await presentOne(rows[0] as Row) } : { state: "failed", reason: CODES.alreadyLinked };
       }
       if (scan.state !== "confirmed") return scan;
-      return { state: "completed", connection: await adopt({ userId: input.userId, connector, accessToken: scan.accessToken, settings: scan.settings }) };
+      try {
+        return { state: "completed", connection: await adopt({ userId: input.userId, connector, accessToken: scan.accessToken, settings: scan.settings, connection: input.connection }) };
+      } catch (error) {
+        if (error instanceof ConnectionError && error.code === CODES.accountMismatch) return { state: "failed", reason: CODES.accountMismatch };
+        throw error;
+      }
     },
 
     /** Stores a sign-in confirmed elsewhere under a chosen id. For moving accounts in, not for requests. */
@@ -410,7 +481,7 @@ export function createConnections(options: ConnectionsOptions) {
       return adopt({ ...input, connector: connectorOf(input.connector) });
     },
 
-    async connect(input: { userId: string; connector: string; code: string; codeVerifier: string | null; redirectUri: string; scopes: string[]; fields: ConnectorFields }): Promise<Connection> {
+    async connect(input: { userId: string; connector: string; code: string; codeVerifier: string | null; redirectUri: string; scopes: string[]; fields: ConnectorFields; connection?: string }): Promise<Connection> {
       const connector = connectorOf(input.connector);
       let tokens: OAuthTokens;
       try {
@@ -422,6 +493,7 @@ export function createConnections(options: ConnectionsOptions) {
       }
       const fields = split(connector, input.fields);
       const account = await identify(connector, tokens.accessToken, fields.settings);
+      await assertSameAccount(input.userId, input.connection, connector, account);
       return save(input.userId, connector, account, tokens, fields, tokens.scopes ?? input.scopes);
     },
 
@@ -442,25 +514,42 @@ export function createConnections(options: ConnectionsOptions) {
       }
       const parts = split(connector, fields);
       const account = await identify(connector, issued.accessToken, parts.settings);
+      await assertSameAccount(input.userId, input.connection, connector, account);
       return save(input.userId, connector, account, { ...issued, refreshToken: null, refreshExpiresAt: null, scopes: null }, parts, [], input.id);
     },
 
-    async remove(userId: string, id: string): Promise<void> {
+    async rename(userId: string, id: string, name: string | null): Promise<Connection> {
+      const row = await findOwned(userId, id);
+      const value = name?.trim() || null;
+      if (value && value.length > CONNECTION_NAME_MAX_LENGTH) throw new ConnectionError(400, CODES.inputInvalid, `name is at most ${CONNECTION_NAME_MAX_LENGTH} characters`);
+      const [updated] = await db.update(userConnections).set({ name: value }).where(eq(userConnections.id, row.id)).returning();
+      return presentOne(updated as Row);
+    },
+
+    async remove(userId: string, id: string, options: { unbindChannels?: boolean } = {}): Promise<{ spaceIds: string[] }> {
       const row = await findOwned(userId, id);
       // The row lock orders this against a Space binding the connection at the same moment.
-      await db.transaction(async (tx) => {
+      const spaceIds = await db.transaction(async (tx) => {
         await tx.select({ id: userConnections.id }).from(userConnections).where(eq(userConnections.id, row.id)).for("update");
-        const [channel] = await tx.select({ id: spaceChannels.id }).from(spaceChannels).where(eq(spaceChannels.connectionId, row.id)).limit(1);
-        if (channel) throw new ConnectionError(409, CODES.inUse, "A Space uses this connection as a channel. Remove it from the Space's channels first.");
+        const used = await tx.select({ spaceId: spaceChannels.spaceId, spaceName: spaces.name }).from(spaceChannels)
+          .innerJoin(spaces, eq(spaces.id, spaceChannels.spaceId))
+          .where(eq(spaceChannels.connectionId, row.id));
+        if (used.length > 0 && !options.unbindChannels) {
+          throw new ConnectionError(409, CODES.inUse, `${used.map((channel) => channel.spaceName).join(", ")} ${used.length === 1 ? "uses" : "use"} this connection as a channel. Remove it there first, or disconnect it from every Space as well.`);
+        }
+        if (used.length > 0) await tx.delete(spaceChannels).where(eq(spaceChannels.connectionId, row.id));
         await tx.delete(userConnections).where(eq(userConnections.id, row.id));
+        return used.map((channel) => channel.spaceId);
       });
       const connector = connectors[row.connector];
-      if (connector?.auth.type !== "oauth") return;
-      try {
-        const sealed = open(row);
-        await revokeOAuthToken(tokenCall(connector, fieldsOf(row, sealed)), sealed.refreshToken ?? sealed.accessToken);
-      } catch {
+      if (connector?.auth.type === "oauth") {
+        try {
+          const sealed = open(row);
+          await revokeOAuthToken(tokenCall(connector, fieldsOf(row, sealed)), sealed.refreshToken ?? sealed.accessToken);
+        } catch {
+        }
       }
+      return { spaceIds };
     },
 
     async run(input: { userId: string; id: string; action: string; input: unknown }): Promise<unknown> {
@@ -476,29 +565,19 @@ export function createConnections(options: ConnectionsOptions) {
       if (missing.length > 0) {
         throw new ConnectionError(403, CODES.scopeMissing, `${input.action} needs the ${missing.join(", ")} scope. Connect ${connector.name} again and grant it.`);
       }
-      let current = row;
-      try {
-        let tokens = await currentTokens(row, connector, expiring);
-        current = tokens.row;
-        const execute = () => action.run({ accessToken: tokens.sealed.accessToken, settings: tokens.row.settings, fetch: fetcher, signal: timeout() }, parsed.data);
-        let result: unknown;
-        try {
-          result = await execute();
-        } catch (error) {
-          const renewable = connector.auth.type === "credentials" || tokens.sealed.refreshToken !== null;
-          if (!renewable || !(error instanceof ServiceResponseError) || error.status !== 401) throw error;
-          const stale = tokens.row.secret;
-          tokens = await currentTokens(tokens.row, connector, (latest) => latest.secret === stale);
-          current = tokens.row;
-          result = await execute();
-        }
-        void db.update(userConnections).set({ lastUsedAt: sql`now()` })
-          .where(and(eq(userConnections.id, row.id), or(isNull(userConnections.lastUsedAt), lt(userConnections.lastUsedAt, new Date(Date.now() - LAST_USED_RESOLUTION_MS)))))
-          .catch(() => undefined);
-        return result;
-      } catch (error) {
-        throw await failure(error, current, connector);
-      }
+      const result = await call(row, connector, (context) => action.run(context, parsed.data));
+      void db.update(userConnections).set({ lastUsedAt: sql`now()` })
+        .where(and(eq(userConnections.id, row.id), or(isNull(userConnections.lastUsedAt), lt(userConnections.lastUsedAt, new Date(Date.now() - LAST_USED_RESOLUTION_MS)))))
+        .catch(() => undefined);
+      return result;
+    },
+
+    async listChats(userId: string, id: string): Promise<ListedChat[]> {
+      const row = await findOwned(userId, id);
+      const connector = connectorOf(row.connector);
+      const list = connector.chats;
+      if (!list || row.status !== "active") return [];
+      return call(row, connector, list);
     },
 
     /** What the gateway's listener signs in with. Only for connectors it can listen on. */

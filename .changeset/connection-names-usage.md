@@ -1,0 +1,6 @@
+---
+"@neta-art/cohub": minor
+"@neta-art/cohub-cli": minor
+---
+
+Connections can be named, say where they are used, and be connected again for more scopes. A connection has `name` (`connections.update(id, { name })`, `cohub connections rename <connection> [name]`; `connectionTitle()` picks it over the account's `label`), `channels` (the Spaces that use it) and `health`. `connections.remove(id, { unbindChannels: true })` and `cohub connections rm <connection> --unbind` also take it out of those Spaces; `connections.removeChannel(id, spaceId)` and `cohub connections unbind <connection> <space>` take it out of one, as its owner. Connecting again with `connection` asks for the granted and default scopes plus any requested, and fails with `connection_account_mismatch` when the sign-in is another account. `connections.chats(id)` and `cohub connections chats` list the chats a bot heard from or is in, with the Space whose channel lists each by id; `connections.activity(id)` and `cohub connections activity` show its listener's history and recent Chats. Spaces emit `space.channels.changed` (`space.events.on("channels.changed")`) and owners receive `connections.health.changed`. Discord Bot connections record `applicationId` and `messageContent` in `settings`.

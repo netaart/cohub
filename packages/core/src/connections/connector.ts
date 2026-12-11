@@ -22,6 +22,13 @@ export type ConnectedAccount = {
   accountId: string;
   label: string;
   avatarUrl: string | null;
+  settings?: ConnectorFields;
+};
+
+export type ListedChat = {
+  id: string;
+  name: string | null;
+  direct: boolean;
 };
 
 export type OAuthClientCredentials = {
@@ -88,6 +95,7 @@ export type ConnectorDefinition = {
   exclusive: boolean;
   identify(context: ConnectorContext): Promise<ConnectedAccount>;
   actions: Record<string, ConnectorActionDefinition>;
+  chats?(context: ConnectorContext): Promise<ListedChat[]>;
 };
 
 export const defineAction = <Input extends z.ZodType>(action: ConnectorActionDefinition<Input>) =>

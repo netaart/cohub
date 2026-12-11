@@ -1,6 +1,7 @@
 import {
 	CONNECTION_ERROR_CODES,
 	type Connection,
+	type Connector,
 	type ConnectorId,
 	isHttpErrorCode,
 } from "@neta-art/cohub";
@@ -53,19 +54,29 @@ export function connectorName(
 export const connectionName = (connection: Connection, locale: Locale) =>
 	connectorName(connection.connector, locale, connection.settings.brand);
 
+export function connectionCaption(connection: Connection, locale: Locale) {
+	const service = connectionName(connection, locale);
+	return connection.name && connection.name !== connection.label
+		? `${service} · ${connection.label}`
+		: service;
+}
+
+export type ConnectorKind = "bot" | "account";
+
+export const connectorKind = (
+	connector: Pick<Connector, "channel">,
+): ConnectorKind => (connector.channel ? "bot" : "account");
+
+export const connectorKindLabel = (kind: ConnectorKind, locale: Locale) =>
+	kind === "bot"
+		? m.connections_group_bots({}, { locale })
+		: m.connections_group_accounts({}, { locale });
+
 export function brandName(brand: string, locale: Locale) {
 	return brand === "lark"
 		? m.connections_name_lark({}, { locale })
 		: m.connections_name_feishu({}, { locale });
 }
-
-const OPEN_PLATFORM: Record<string, string> = {
-	feishu: "https://open.feishu.cn/app",
-	lark: "https://open.larksuite.com/app",
-};
-
-export const openPlatformUrl = (brand: string) =>
-	OPEN_PLATFORM[brand] ?? OPEN_PLATFORM.feishu;
 
 /** Where a connector's fields come from, for connectors whose setup is one step. */
 export function connectorSetup(connector: ConnectorId, locale: Locale) {
@@ -101,6 +112,8 @@ export function scanFailedText(reason: string, locale: Locale) {
 			return m.connections_qr_code_blocked({}, { locale });
 		case CONNECTION_ERROR_CODES.alreadyLinked:
 			return m.connections_error_already_linked({}, { locale });
+		case CONNECTION_ERROR_CODES.accountMismatch:
+			return m.connections_error_account_mismatch({}, { locale });
 		default:
 			return m.connections_qr_failed({}, { locale });
 	}
@@ -117,6 +130,10 @@ const ERROR_COPY: Partial<
 		m.connections_error_authorization_invalid({}, { locale }),
 	[CONNECTION_ERROR_CODES.connectorUnavailable]: (locale) =>
 		m.connections_unavailable({}, { locale }),
+	[CONNECTION_ERROR_CODES.accountMismatch]: (locale) =>
+		m.connections_error_account_mismatch({}, { locale }),
+	[CONNECTION_ERROR_CODES.inUse]: (locale) =>
+		m.connections_error_in_use({}, { locale }),
 	[CONNECTION_ERROR_CODES.credentialsRejected]: (locale, connector) =>
 		connector === "discord_bot"
 			? m.connections_error_token_rejected({}, { locale })

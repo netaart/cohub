@@ -23,7 +23,7 @@ A connection is a third-party account a user connected, such as Discord or Feish
   - `oauth` with the user's app (Feishu): the client comes from the fields, so nothing needs configuring and any tenant works.
   - `credentials` (Feishu Bot, Discord Bot, QQ Bot): the fields are exchanged for an access token (`issue`) whenever it nears expiry, and on a 401 once.
   - `qr` (WeChat): the user scans a code. `authorize` returns the scan page as `url`; each `GET .../authorizations/<id>` advances the scan (`pending`, `consented`, `code_required`, `completed`, `failed`), and `POST .../authorizations/<id>/code` sends the code WeChat shows on the phone.
-- **Connection**: one row per user and account. `secret` holds the sealed tokens and secret fields (AES-256-GCM, key derived for `cohub/user-connections/v1`, bound to user, connector and account). Tokens and secrets stay on Cohub's servers: the API and the worker use them, nothing returns them.
+- **Connection**: one row per user and account. `secret` holds the sealed tokens and secret fields (AES-256-GCM, key derived for `cohub/user-connections/v1`, bound to user, connector and account). Tokens and secrets stay on Cohub's servers: the API and the worker use them, nothing returns them. `label` is the account's own name and follows the service on every sign-in; `name` is what its owner calls it (`PATCH /api/me/connections/<id> { name }`, null clears it); clients show `connectionTitle()`, the name before the label. A returned connection also carries `channels`, the Spaces that use it with their scope, and its listener's `health` while any does. A connector may report more about the account at sign-in (`ConnectedAccount.settings`), kept with its settings: Discord Bot stores `applicationId` and `messageContent` (`enabled`, `limited`, `disabled`).
 - **Exclusive connectors** (Discord): `exclusive_key` is unique, so an account belongs to one Cohub user. Connecting it from another user fails with `connection_already_linked`; connecting it again from the same user replaces its tokens and scopes.
 
 ## Renewal
@@ -42,7 +42,7 @@ The system worker runs `connections.renew` hourly and renews the due rows. A tra
 
 ## Authorization
 
-1. `POST /api/me/connections/authorizations { connector, scopes?, fields?, connection?, returnTo? }` returns the service's consent `url`. `connection` fills in the fields left out from an existing connection of the same connector, so reconnecting needs no secret. `returnTo` must be on `WEB_ORIGIN` or `CONNECTION_RETURN_ORIGINS`; it defaults to the web connections page. The fields are kept sealed with the pending authorization.
+1. `POST /api/me/connections/authorizations { connector, scopes?, fields?, connection?, returnTo? }` returns the service's consent `url`. `connection` fills in the fields left out from an existing connection of the same connector, so reconnecting needs no secret, and asks for the scopes it was granted, the connector's default scopes and `scopes`, so a scope missed the first time can be granted later. The sign-in must then be that connection's account, or completing fails with `connection_account_mismatch` (409) and nothing is saved; `POST /api/me/connections { connection }` checks the same. `returnTo` must be on `WEB_ORIGIN` or `CONNECTION_RETURN_ORIGINS`; it defaults to the web connections page. The fields are kept sealed with the pending authorization.
 2. The service redirects to `GET /api/connections/oauth/callback`. It redeems the `state` once, stores the code under a fresh completion id and redirects to `returnTo?cohub_connection=<completion id>` (or `?cohub_connection_error=<reason>`).
 3. That page, signed in, calls `POST /api/me/connections/authorizations/<completion id>/complete`. Only the redirected browser holds the completion id, and only the user who started the authorization can use it; anyone else's attempt discards it. So a consent link opened by someone else never lands on the starter's account, and the starter cannot complete a consent given elsewhere. Completing again returns the same connection.
 4. Whoever started it can follow it with `GET /api/me/connections/authorizations/<id>` (`pending`, `consented`, `completed` or `failed` with a reason); `cohub connections connect` waits on this.
@@ -53,7 +53,7 @@ The web app returns to its own origin. A preview or local origin must match `WEB
 
 ## Access
 
-`GET /api/me/connections`, `POST /api/me/connections { connector, fields }`, `POST .../authorizations`, `POST /api/me/connections/<id>/actions/<action> { input }` and `DELETE /api/me/connections/<id>` accept the user's token or an agent turn's execution token for that user. Tokens from Apps, App viewers, delegated prompts, turns started by channel messages and what hooks run for `connection.message` (whoever messages the bot writes those) get 403 `connection_access_denied`. Completing an authorization needs the user's own token, in the browser the service redirected.
+`GET /api/me/connections`, `POST /api/me/connections { connector, fields }`, `PATCH /api/me/connections/<id> { name }`, `POST .../authorizations`, `POST /api/me/connections/<id>/actions/<action> { input }`, `DELETE /api/me/connections/<id>[?unbindChannels=true]`, `DELETE /api/me/connections/<id>/channels/<space>`, `GET /api/me/connections/<id>/chats` and `GET /api/me/connections/<id>/activity` accept the user's token or an agent turn's execution token for that user. Tokens from Apps, App viewers, delegated prompts, turns started by channel messages and what hooks run for `connection.message` (whoever messages the bot writes those) get 403 `connection_access_denied`. Completing an authorization needs the user's own token, in the browser the service redirected.
 
 Action failures keep their causes apart: `connection_reauth_required` (409), `connection_scope_missing` and `connection_access_denied` (403), `connection_rate_limited` (429, with `Retry-After`), `connection_provider_error` (502). A Discord `get_guild_member` answers `{ member: null }` only when Discord says the user is not in the server. Scopes are checked before OAuth actions; apps connected with credentials grant permissions in the service's console, so the service's own permission error comes back as `connection_access_denied`.
 
@@ -76,13 +76,24 @@ The chat bridge (a message opens a Chat, the reply goes back) and [Space hooks](
 
 **Routing.** A listener reports each message's `scope`: the chat, then what encloses it (thread, channel, server). The message goes to the Space channel whose `scope` names one of those ids, else to the one without a scope. Scopes of one connection do not overlap, and at most one channel is unscoped. The mention rule (`config.inbound.requireMentionIn…`) is applied in the gateway before any work.
 
-**Rules.** Only a connection's owner adds it to a Space, changes its `scope` or its `actions`; members with `channel.manage` change `config` and remove it. A bot account is listened on by one Cohub account. A connection a Space still uses cannot be disconnected (`connection_in_use`). Managing channels counts as using the connection: an execution that cannot use its user's connections (below) cannot add or change channels either.
+**Rules.** Only a connection's owner adds it to a Space, changes its `scope` or its `actions`; members with `channel.manage` change `config` and remove it. The owner can also take it out of any Space (`DELETE /api/me/connections/<id>/channels/<space>`), whatever their role there. A bot account is listened on by one Cohub account. Disconnecting a connection a Space still uses fails with `connection_in_use`, naming the Spaces, unless `?unbindChannels=true` removes it from them in the same transaction. Managing channels counts as using the connection: an execution that cannot use its user's connections (below) cannot add or change channels either.
 
 **Who a message acts as.** A channel Chat runs as the connection's owner, on text someone outside Cohub wrote. So it cannot use the owner's connections (below), and neither can what a hook runs for `connection.message`; those act on the bot only through the channel's `actions`. Turns queued in one Chat can merge into one run; a run that includes such a turn is held to its limits, whichever turn owns it. The limit is on the run, not the Chat: text a hook prompt leaves in an existing Chat is read by later turns there, so connection hooks are best left to open their own.
 
 `POST /api/spaces/<space>/channels/<connection>/actions/<action> { input }` runs an allowed action as the connection's owner. It accepts members who can run commands in the Space and the Space's own executions (agent turns, scheduled prompts, hooks); not Apps, App viewers, delegated prompts or channel Chats. `actions` is empty until the owner allows some.
 
 `config.inbound.chat: false` keeps messages out of Chats, for a Space that only handles them in hooks: the listener then sends no typing signal and fetches no attachments.
+
+### What a listener keeps
+
+A listener's health lives in Redis under `gateway:listener:<connection>:health`; `parseListenerHealth` and `readListenerHealth` in `@cohub/protocol/gateway` read it for the API and the worker. The gateway also writes:
+
+| Key | What |
+|---|---|
+| `…:health:log` | A stream of its state changes (state, reason code, time), capped near 100. `GET /api/me/connections/<id>/activity` returns the latest 30 with the 10 most recent Chats its messages opened, read with one index range per Space channel (`v2_idx_space_session_bindings_channel_recent`). |
+| `…:chats`, `…:chats:info` | The chats it heard from, admitted or not, scored by time and capped at 50, with names and whether each is direct. `GET /api/me/connections/<id>/chats` merges them with the chats the connector lists (`ConnectorDefinition.chats`: Feishu Bot's groups, Discord Bot's servers) and says which Space's channel names each. |
+
+A change of state, and the first message a listener hears, publish `connections.health.changed` to the owner and `space.channels.changed` to each Space listening; adding, changing or removing a channel publishes `space.channels.changed` and `connections.changed`. `space.channels.changed` carries nothing: clients that may see the channels fetch them again. A reply that gets through ends a `degraded` state. A Feishu permission error links its console's grant page as `health.meta.fixUrl`. Disconnecting a connection drops these keys.
 
 ### Moving from channels (`v2.user_channels`)
 

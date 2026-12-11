@@ -3,25 +3,29 @@ import {
 	CONNECTION_AUTHORIZATION_PARAM,
 	CONNECTION_ERROR_PARAM,
 	type Connection,
-	type ConnectionsChangedEvent,
-	type ConnectorId,
+	type Connector,
+	connectionTitle,
 } from "@neta-art/cohub";
-import { onDestroy, untrack } from "svelte";
+import { CircleAlert, CircleCheck, X } from "lucide-svelte";
+import { onMount, untrack } from "svelte";
 import { ensureAuth } from "#lib/auth.ts";
 import ListHeader from "#lib/components/list-page/ListHeader.svelte";
-import ConnectionsPanel, {
-	type ConnectionsNotice,
-} from "#lib/features/connections/ConnectionsPanel.svelte";
+import Spinner from "#lib/components/Spinner.svelte";
+import AddConnectionDialog from "#lib/features/connections/AddConnectionDialog.svelte";
+import ConnectionDetail from "#lib/features/connections/ConnectionDetail.svelte";
+import ConnectionsList from "#lib/features/connections/ConnectionsList.svelte";
+import ConnectorCatalog from "#lib/features/connections/ConnectorCatalog.svelte";
 import {
-	type ConnectionScan,
-	followScan,
-	type ScanUpdate,
-} from "#lib/features/connections/connection-scan.ts";
+	CONNECTIONS_HREF,
+	connectionHref,
+} from "#lib/features/connections/connection-status.ts";
+import {
+	upsertConnection,
+	watchConnections,
+} from "#lib/features/connections/connections-sync.ts";
 import {
 	connectionErrorText,
 	connectionName,
-	createFailedText,
-	scanFailedText,
 } from "#lib/features/connections/connector-copy.ts";
 import * as account from "#lib/features/settings/account-data.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
@@ -29,77 +33,42 @@ import { useCompactShell } from "#lib/layout/compact-shell.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import { uiState } from "#lib/stores/ui.svelte.ts";
-import { syncStatus } from "#lib/sync/sync-status.svelte.ts";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
 import LibraryTabs from "./LibraryTabs.svelte";
 
+type Notice = { tone: "pending" | "success" | "error"; text: string };
+
 const locale = $derived(getLocale());
-const showHeader = $derived(useCompactShell() || uiState.leftSidebarCollapsed);
+const compact = $derived(useCompactShell());
+const listInSidebar = $derived(!compact && !uiState.leftSidebarCollapsed);
 const data = $derived(account.connections.data);
 const connections = $derived(data?.connections ?? []);
 const connectors = $derived(data?.connectors ?? []);
 const redirectUri = $derived(data?.redirectUri ?? "");
-const loadError = $derived(
-	!data && account.connections.error
-		? m.connections_load_failed({}, { locale })
-		: "",
+const selectedId = $derived(page.url.searchParams.get("connection"));
+const selected = $derived(
+	connections.find((connection) => connection.id === selectedId) ?? null,
+);
+const addParam = $derived(page.url.searchParams.get("add"));
+const adding = $derived(addParam !== null);
+const startWith = $derived(
+	connectors.find((connector) => connector.id === addParam) ?? null,
 );
 
-let busy = $state<{ id: string; kind: "reconnect" | "disconnect" } | null>(
-	null,
-);
-let connecting = $state<ConnectorId | null>(null);
-let editing = $state<{
-	connector: ConnectorId;
-	connection: Connection | null;
-} | null>(null);
-let scan = $state<ConnectionScan | null>(null);
-let notice = $state<ConnectionsNotice | null>(null);
+let notice = $state<Notice | null>(null);
+let justConnected = $state<string | null>(null);
 const completed = new Set<string>();
-let following: ReturnType<typeof followScan> | null = null;
-let scanRun = 0;
 
-const connectorOf = (id: ConnectorId) =>
-	connectors.find((item) => item.id === id);
-const returnTo = () => `${window.location.origin}/spaces/connections`;
-const scopesOf = (connection: Connection) =>
-	connection.scopes.filter((scope) =>
-		connectorOf(connection.connector)?.scopes.supported.includes(scope),
-	);
-const failure = (caught: unknown, fallback: string, connector?: ConnectorId) =>
-	connectionErrorText(caught, fallback, locale, connector);
+onMount(() => watchConnections());
 
-function upsert(connection: Connection) {
-	account.connections.update((current) => ({
-		...current,
-		connections: current.connections.some((item) => item.id === connection.id)
-			? current.connections.map((item) =>
-					item.id === connection.id ? connection : item,
-				)
-			: [...current.connections, connection],
-	}));
+function navigate(href: string) {
+	void goto(href, { replace: true, reset: false });
 }
 
-async function refresh(options?: { force?: boolean }) {
-	if (await ensureAuth()) await account.connections.load(options);
+function open(connection: Connection) {
+	navigate(connectionHref(connection.id));
 }
-
-$effect(() => {
-	void refresh();
-	const stopEvents = sdk.onUserEvent((event) => {
-		if (event.type !== "connections.changed") return;
-		const next = event.payload as ConnectionsChangedEvent["payload"];
-		account.connections.update((current) => ({ ...current, ...next }));
-	});
-	const stopGap = syncStatus.onGap(() => void refresh({ force: true }));
-	return () => {
-		stopEvents();
-		stopGap();
-	};
-});
-
-onDestroy(unfollowScan);
 
 $effect(() => {
 	const completionId = page.url.searchParams.get(
@@ -128,10 +97,7 @@ function clearReturnParams() {
 	const url = new URL(page.url.href);
 	url.searchParams.delete(CONNECTION_AUTHORIZATION_PARAM);
 	url.searchParams.delete(CONNECTION_ERROR_PARAM);
-	void goto(`${url.pathname}${url.search}${url.hash}`, {
-		replace: true,
-		reset: false,
-	});
+	navigate(`${url.pathname}${url.search}`);
 }
 
 async function complete(completionId: string) {
@@ -145,270 +111,116 @@ async function complete(completionId: string) {
 	clearReturnParams();
 	try {
 		const connection = await sdk.connections.complete(completionId);
-		upsert(connection);
-		void account.connections.load({ force: true });
-		notice = connectedNotice(connection);
+		upsertConnection(connection);
+		connected(connection);
 	} catch (caught) {
 		notice = {
 			tone: "error",
-			text: failure(caught, m.connections_complete_failed({}, { locale })),
+			text: connectionErrorText(
+				caught,
+				m.connections_complete_failed({}, { locale }),
+				locale,
+			),
 		};
 	}
 }
 
-function connectedNotice(connection: Connection): ConnectionsNotice {
-	return {
+function connected(connection: Connection) {
+	notice = {
 		tone: "success",
 		text: m.connections_connected(
 			{
 				connector: connectionName(connection, locale),
-				account: connection.label,
+				account: connectionTitle(connection),
 			},
 			{ locale },
 		),
 	};
+	justConnected = connection.id;
+	open(connection);
 }
 
-async function authorize(
-	connector: ConnectorId,
-	options: {
-		scopes?: string[];
-		fields?: Record<string, string>;
-		connection?: string;
-	} = {},
-) {
-	connecting = connector;
-	try {
-		const authorization = await sdk.connections.authorize({
-			connector,
-			...options,
-			returnTo: returnTo(),
-		});
-		window.location.assign(authorization.url);
-	} catch (caught) {
-		connecting = null;
-		notice = {
-			tone: "error",
-			text: failure(caught, m.connections_start_failed({}, { locale })),
-		};
-	}
+function startAdding(connector: Connector) {
+	navigate(`${CONNECTIONS_HREF}?add=${connector.id}`);
 }
 
-function unfollowScan() {
-	scanRun += 1;
-	following?.stop();
-	following = null;
-}
-
-function closePanel() {
-	unfollowScan();
-	scan = null;
-	editing = null;
-}
-
-async function startScan(
-	connector: ConnectorId,
-	connection: Connection | null,
-) {
-	const restarting =
-		scan?.connector === connector && scan.connection?.id === connection?.id;
-	if (restarting) unfollowScan();
-	else closePanel();
-	const run = scanRun;
-	notice = null;
-	connecting = connector;
-	if (connection) busy = { id: connection.id, kind: "reconnect" };
-	try {
-		const authorization = await sdk.connections.authorize({ connector });
-		if (run !== scanRun) return;
-		scan = {
-			connector,
-			connection,
-			url: authorization.url,
-			step: "pending",
-			sending: false,
-			error: "",
-		};
-		following = followScan(sdk.connections, authorization, applyScan);
-	} catch (caught) {
-		if (run !== scanRun) return;
-		const text = failure(caught, m.connections_start_failed({}, { locale }));
-		if (scan) scan = { ...scan, step: "failed", sending: false, error: text };
-		else notice = { tone: "error", text };
-	} finally {
-		connecting = null;
-		if (connection) busy = null;
-	}
-}
-
-function applyScan(update: ScanUpdate) {
-	if (!scan) return;
-	if (update.state === "completed") {
-		upsert(update.connection);
-		void account.connections.load({ force: true });
-		closePanel();
-		notice = connectedNotice(update.connection);
-		return;
-	}
-	if (update.state === "failed") {
-		following = null;
-		scan = {
-			...scan,
-			step: "failed",
-			sending: false,
-			error: scanFailedText(update.reason, locale),
-		};
-		return;
-	}
-	const problem =
-		update.problem === "code_rejected"
-			? m.connections_qr_code_rejected({}, { locale })
-			: update.problem === "code_unsent"
-				? m.connections_qr_code_unsent({}, { locale })
-				: "";
-	scan = { ...scan, step: update.state, sending: false, error: problem };
-}
-
-function submitScanCode(code: string) {
-	if (!scan || !following) return;
-	scan = { ...scan, sending: true, error: "" };
-	void following.submitCode(code);
-}
-
-function restartScan() {
-	if (scan) void startScan(scan.connector, scan.connection);
-}
-
-function connect(connector: ConnectorId) {
-	if (connecting) return;
-	const target = connectorOf(connector);
-	if (target?.connect === "qr") {
-		void startScan(connector, null);
-		return;
-	}
-	closePanel();
-	notice = null;
-	if (target?.fields.length) editing = { connector, connection: null };
-	else void authorize(connector);
-}
-
-async function reconnect(connection: Connection) {
-	if (connecting) return;
-	const target = connectorOf(connection.connector);
-	if (target?.connect === "qr") {
-		await startScan(connection.connector, connection);
-		return;
-	}
-	closePanel();
-	notice = null;
-	if (target?.fields.length) {
-		editing = { connector: connection.connector, connection };
-		return;
-	}
-	busy = { id: connection.id, kind: "reconnect" };
-	await authorize(connection.connector, { scopes: scopesOf(connection) });
-	busy = null;
-}
-
-async function submitFields(fields: Record<string, string>) {
-	const target = editing;
-	const connector = target && connectorOf(target.connector);
-	if (!target || !connector) return;
-	const reuse = target.connection ? { connection: target.connection.id } : {};
-	if (connector.connect === "oauth") {
-		await authorize(connector.id, {
-			fields,
-			...reuse,
-			scopes: target.connection ? scopesOf(target.connection) : undefined,
-		});
-		return;
-	}
-	connecting = connector.id;
-	try {
-		const connection = await sdk.connections.create({
-			connector: connector.id,
-			fields,
-			...reuse,
-		});
-		upsert(connection);
-		editing = null;
-		notice = connectedNotice(connection);
-	} catch (caught) {
-		notice = {
-			tone: "error",
-			text: failure(
-				caught,
-				createFailedText(connector.id, locale),
-				connector.id,
-			),
-		};
-	} finally {
-		connecting = null;
-	}
-}
-
-async function disconnect(connection: Connection) {
-	const name = connectionName(connection, locale);
-	if (
-		!confirm(
-			m.connections_disconnect_confirm(
-				{ connector: name, account: connection.label },
-				{ locale },
-			),
-		)
-	)
-		return;
-	busy = { id: connection.id, kind: "disconnect" };
-	try {
-		const result = await sdk.connections.remove(connection.id);
-		if ((scan ?? editing)?.connection?.id === connection.id) closePanel();
-		account.connections.update(() => result);
-	} catch (caught) {
-		notice = {
-			tone: "error",
-			text: failure(caught, m.connections_disconnect_failed({}, { locale })),
-		};
-	} finally {
-		busy = null;
-	}
+function closeAdding() {
+	navigate(selected ? connectionHref(selected.id) : CONNECTIONS_HREF);
 }
 </script>
 
 <svelte:head>
-	<title>{m.library_connections({}, { locale })} · Cohub</title>
+	<title>{selected ? `${connectionTitle(selected)} · ` : ""}{m.library_connections({}, { locale })} · Cohub</title>
 </svelte:head>
 
 <section class="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden bg-bg-primary">
-	{#if showHeader}
+	{#if !listInSidebar && !selected}
 		<div class="shrink-0">
 			<ListHeader title={m.nav_tab_library({}, { locale })}>
 				<LibraryTabs variant="header" />
 			</ListHeader>
 		</div>
 	{/if}
-	<div class="min-h-0 flex-1 overflow-y-auto">
-		<div class="mx-auto w-full max-w-2xl px-4 pt-5 pb-10 sm:px-6 sm:pt-8">
-			<ConnectionsPanel
-				{locale}
-				{connections}
-				{connectors}
-				loading={account.connections.loading}
-				{loadError}
-				{notice}
-				{busy}
-				{connecting}
-				{editing}
-				{scan}
-				{redirectUri}
-				onConnect={connect}
-				onReconnect={(connection) => void reconnect(connection)}
-				onDisconnect={(connection) => void disconnect(connection)}
-				onSubmitFields={(fields) => void submitFields(fields)}
-				onSubmitCode={submitScanCode}
-				onRestartScan={restartScan}
-				onCancel={closePanel}
-				onDismiss={() => (notice = null)}
-			/>
+
+	{#if notice}
+		<div class="mx-auto mt-4 w-full max-w-2xl px-4 sm:px-6">
+			<div
+				class="flex items-start gap-2 rounded-md border px-3 py-2.5 text-[12px] leading-5 {notice.tone === 'error' ? 'border-error-soft/30 bg-error-bg text-error-soft' : 'border-border-subtle bg-bg-surface text-text-secondary'}"
+				role={notice.tone === "error" ? "alert" : "status"}
+			>
+				<span class="mt-0.5 shrink-0">
+					{#if notice.tone === "pending"}<Spinner class="text-[12px]" />{:else if notice.tone === "success"}<CircleCheck class="h-3.5 w-3.5 text-success" />{:else}<CircleAlert class="h-3.5 w-3.5" />{/if}
+				</span>
+				<span class="min-w-0 flex-1 break-words">{notice.text}</span>
+				{#if notice.tone !== "pending"}
+					<button type="button" class="-my-1 -mr-1.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] opacity-70 hover:opacity-100" aria-label={m.connections_dismiss({}, { locale })} onclick={() => (notice = null)}>
+						<X class="h-3.5 w-3.5" />
+					</button>
+				{/if}
+			</div>
 		</div>
+	{/if}
+
+	<div class="min-h-0 flex-1 overflow-y-auto">
+		{#if selected}
+			{#key selected.id}
+				<ConnectionDetail
+					connection={selected}
+					connector={connectors.find((connector) => connector.id === selected.connector)}
+					{redirectUri}
+					{locale}
+					showBack={!listInSidebar}
+					focusName={selected.id === justConnected}
+					onRemoved={() => navigate(CONNECTIONS_HREF)}
+				/>
+			{/key}
+		{:else if !data && account.connections.error}
+			<p class="mx-auto mt-8 max-w-2xl px-6 text-[12px] text-error-soft">{m.connections_load_failed({}, { locale })}</p>
+		{:else if !listInSidebar && connections.length > 0}
+			<ConnectionsList {connections} {connectors} selectedId={null} loading={account.connections.loading} {locale} variant="page" />
+		{:else}
+			<div class="mx-auto w-full max-w-2xl px-4 pt-6 pb-12 sm:px-6 sm:pt-10">
+				<h1 class="text-[18px] font-semibold tracking-tight text-text-primary">{m.connections_add({}, { locale })}</h1>
+				<p class="mt-1 mb-5 max-w-xl text-[13px] leading-5 text-text-tertiary">{m.connections_intro({}, { locale })}</p>
+				{#if connectors.length > 0}
+					<ConnectorCatalog {connectors} {locale} onPick={startAdding} />
+				{:else if account.connections.loading}
+					<div class="space-y-2" aria-hidden="true">
+						<div class="h-14 rounded-md bg-bg-hover-strong"></div>
+						<div class="h-14 rounded-md bg-bg-hover-strong"></div>
+					</div>
+				{/if}
+			</div>
+		{/if}
 	</div>
 </section>
+
+<AddConnectionDialog
+	open={adding}
+	{connectors}
+	{redirectUri}
+	initial={startWith}
+	{locale}
+	onClose={closeAdding}
+	onConnected={connected}
+/>

@@ -1,14 +1,15 @@
 <script lang="ts">
 import type { SpaceChannel, SpaceChannelInput } from "@neta-art/cohub";
 import { untrack } from "svelte";
+import { watchConnections } from "#lib/features/connections/connections-sync.ts";
+import { subscribeSpaceChannel } from "#lib/features/session-chat/space-channel.ts";
 import * as account from "#lib/features/settings/account-data.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { sdk } from "#lib/sdk.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
+import { syncStatus } from "#lib/sync/sync-status.svelte.ts";
 import SpaceChannelsPanel from "./SpaceChannelsPanel.svelte";
 import { channelProblem } from "./space-channels.ts";
-
-const HEALTH_REFRESH_MS = 15_000;
 
 const {
 	spaceId,
@@ -43,21 +44,29 @@ function change(id: string, next: (current: SpaceChannel[]) => SpaceChannel[]) {
 
 $effect(() => {
 	const id = spaceId;
-	const timer = setInterval(() => {
-		void refresh(id).catch(() => undefined);
-	}, HEALTH_REFRESH_MS);
-	return () => clearInterval(timer);
+	const reload = () => void refresh(id).catch(() => undefined);
+	const stopEvents = subscribeSpaceChannel(id, (event) => {
+		if (event.type === "space.channels.changed") reload();
+	});
+	const stopGap = syncStatus.onGap(reload);
+	return () => {
+		stopEvents();
+		stopGap();
+	};
 });
 
 $effect(() => {
-	if (canManage) void account.connections.load();
+	if (canManage) return untrack(() => watchConnections());
 });
 
 async function bind(connectionId: string, input: SpaceChannelInput) {
 	const id = spaceId;
 	try {
 		const channel = await sdk.space(id).channels.bind(connectionId, input);
-		change(id, (current) => [...current, channel]);
+		change(id, (current) => [
+			...current.filter((item) => item.id !== channel.id),
+			channel,
+		]);
 	} catch (caught) {
 		if (channelProblem(caught).kind !== "already_bound") throw caught;
 		void refresh(id).catch(() => undefined);
@@ -95,9 +104,11 @@ async function unbind(connectionId: string) {
 
 <SpaceChannelsPanel
 	{locale}
+	{spaceId}
 	{channels}
 	{connections}
 	connectors={owned?.connectors ?? []}
+	redirectUri={owned?.redirectUri ?? ""}
 	viewerId={authStore.userUuid}
 	{canManage}
 	onBind={bind}

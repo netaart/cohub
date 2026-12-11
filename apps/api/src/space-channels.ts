@@ -4,6 +4,7 @@ import { createLogger } from "@cohub/infra/logging";
 import { isChannelConnectorId, SPACE_CHANNEL_ERROR_CODES as CODES, type SpaceChannelErrorCode } from "@cohub/protocol";
 import type { ChannelConfig } from "@cohub/protocol/gateway";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { announceChannels } from "./channel-events.js";
 import { syncListeners } from "./channel-listeners.js";
 import { db } from "./db/index.js";
 
@@ -48,8 +49,10 @@ function assertActions(connector: string, actions: string[]) {
   if (unknown.length > 0) throw new SpaceChannelError(400, CODES.inputInvalid, `${connector} has no action ${unknown.join(", ")}. Actions: ${known.join(", ") || "none"}`);
 }
 
-export function syncChannelListeners(connectionIds: string[]) {
+export function channelsChanged(spaceIds: string[], connectionIds: string[]) {
+  if (connectionIds.length === 0) return;
   void syncListeners([...new Set(connectionIds)]).catch((error) => logger.error("[SpaceChannels] failed to sync listeners", { connectionIds, error }));
+  announceChannels(spaceIds, connectionIds);
 }
 
 /** Each chat of a connection belongs to one Space: scopes do not overlap, and one channel may take the rest. */
@@ -99,7 +102,7 @@ export async function insertSpaceChannel(tx: Tx, input: { userId: string; spaceI
 
 export async function bindSpaceChannel(input: Parameters<typeof insertSpaceChannel>[1]): Promise<SpaceChannelRow> {
   const channel = await db.transaction((tx) => insertSpaceChannel(tx, input));
-  syncChannelListeners([channel.connectionId]);
+  channelsChanged([channel.spaceId], [channel.connectionId]);
   return channel;
 }
 
@@ -124,7 +127,7 @@ export async function updateSpaceChannel(input: { userId: string; spaceId: strin
       .returning();
     return updated as SpaceChannelRow;
   });
-  syncChannelListeners([channel.connectionId]);
+  channelsChanged([channel.spaceId], [channel.connectionId]);
   return channel;
 }
 
@@ -139,4 +142,10 @@ export async function deleteSpaceChannels(tx: Tx | typeof db, where: { spaceId: 
     ));
   if (rows.length > 0) await tx.delete(spaceChannels).where(inArray(spaceChannels.id, rows.map((row) => row.id)));
   return rows.map((row) => row.connectionId);
+}
+
+export async function revokeSpaceChannel(userId: string, spaceId: string, connectionId: string): Promise<boolean> {
+  const removed = await deleteSpaceChannels(db, { spaceId, connectionId, userId });
+  channelsChanged([spaceId], removed);
+  return removed.length > 0;
 }

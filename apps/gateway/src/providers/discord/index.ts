@@ -367,10 +367,20 @@ export class DiscordListener implements ConnectorListener {
       }
 
       const botUserId = message.client.user?.id;
+      const channelName = "name" in message.channel ? message.channel.name ?? null : null;
+      const parentChannelName =
+        isThread && "parent" in message.channel && message.channel.parent && "name" in message.channel.parent
+          ? message.channel.parent.name ?? null
+          : null;
       const admission = await this.context.admit({
         scope: scopeOf(message.channelId, parentConversationId, message.guildId),
         direct: isDM,
         mentioned: Boolean(botUserId && message.mentions.users.has(botUserId)),
+        names: {
+          [message.channelId]: isDM ? message.author.globalName || message.author.username : channelName,
+          ...(parentConversationId ? { [parentConversationId]: parentChannelName } : {}),
+          ...(message.guildId ? { [message.guildId]: message.guild?.name } : {}),
+        },
       });
       if (!admission) {
         logger.info(`[Discord:${this.id}] Ignoring message ${message.id}: nobody answers it`);
@@ -396,11 +406,6 @@ export class DiscordListener implements ConnectorListener {
       const cleanedContent = resolveMentions(message);
       const content: ContentBlock[] = [{ type: "text", text: cleanedContent }];
       const channelCommand = resolveChannelCommand(cleanedContent);
-      const channelName = "name" in message.channel ? message.channel.name ?? null : null;
-      const parentChannelName =
-        isThread && "parent" in message.channel && message.channel.parent && "name" in message.channel.parent
-          ? message.channel.parent.name ?? null
-          : null;
       const sourceChannel = buildDiscordSourceChannel({
         isDM,
         senderName: message.author.username,

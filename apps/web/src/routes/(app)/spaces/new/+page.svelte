@@ -8,6 +8,7 @@ import {
 	type ChannelConfig,
 	type Connection,
 	type CreateSpaceModInput,
+	connectionTitle,
 	type DiscordChannelConfig,
 	HttpError,
 	type SpaceChannelBindingInput,
@@ -30,12 +31,10 @@ import {
 	startDeviceRuntime,
 } from "#lib/device-runtime.svelte.ts";
 import ConnectorMark from "#lib/features/connections/ConnectorMark.svelte";
+import { CONNECTIONS_HREF } from "#lib/features/connections/connection-status.ts";
 import { connectionName } from "#lib/features/connections/connector-copy.ts";
-import ChannelScopeField from "#lib/features/space-settings/ChannelScopeField.svelte";
-import {
-	CONNECTIONS_HREF,
-	channelProblemText,
-} from "#lib/features/space-settings/space-channel-copy.ts";
+import ChatScopePicker from "#lib/features/space-settings/ChatScopePicker.svelte";
+import { channelProblemText } from "#lib/features/space-settings/space-channel-copy.ts";
 import {
 	type ChannelOffer,
 	channelOffers,
@@ -640,7 +639,7 @@ async function handleSubmit(event: SubmitEvent) {
                     <div class="min-w-0 flex-1">
                       <label for="new-channel-{connection.id}" class="flex items-center gap-2 min-w-0">
                         <ConnectorMark connector={connection.connector} class="h-6 w-6 rounded-[6px]" />
-                        <span class="text-[13px] font-medium text-text-primary truncate">{connection.label}</span>
+                        <span class="text-[13px] font-medium text-text-primary truncate">{connectionTitle(connection)}</span>
                         <span class="text-[12px] text-text-tertiary shrink-0">{connectionName(connection, locale)}</span>
                         {#if !ready}<span class="tag shrink-0 whitespace-nowrap" data-tone="warning">{m.connections_status_needs_reauth({}, { locale })}</span>{/if}
                       </label>
@@ -690,7 +689,7 @@ async function handleSubmit(event: SubmitEvent) {
 
                       {#if selected && channelScopeById[connection.id]}
                         <div class="mt-3 border-t border-border-subtle pt-3">
-                          <ChannelScopeField id="new-channel-{connection.id}" bind:scope={channelScopeById[connection.id]} problem={channelScopeProblemById[connection.id] ?? null} {locale} />
+                          <ChatScopePicker id="new-channel-{connection.id}" connectionId={connection.id} spaceId="" bind:scope={channelScopeById[connection.id]} problem={channelScopeProblemById[connection.id] ?? null} {locale} />
                         </div>
                       {/if}
                     </div>

@@ -26,19 +26,23 @@ Cohub 当前支持四个外部消息平台：
 
 ## 在资源库 → 连接中接入机器人
 
-打开 **资源库 → 连接**（`/spaces/connections`），在 **添加连接** 下找到对应的连接器，点击 **连接**：
+打开 **资源库 → 连接**（`/spaces/connections`）点击 **+**，或在 Space 设置中添加渠道时选择 **新建机器人**，从列表里选择平台并按步骤完成。侧边栏会列出你的连接，机器人在前、账号在后；点开每个连接可以看到它的名称、状态、正在使用它的 Space、授权和最近动态。可以在这里给连接起一个**名称**，方便区分多个机器人，平台上的名字仍会显示在旁边。
+
+机器人收到第一条消息之前，连接页面会列出剩下的接入步骤，并链接到平台后台的对应页面。
 
 ### Discord
 
 1. 前往 Discord Developer Portal，创建或选择一个应用，进入 **Bot** 页面重置并复制 **Bot Token**。
-2. 在同一页面开启 **Message Content Intent**，并通过 OAuth2 `bot` 范围将 Bot 邀请到目标服务器。
+2. 在同一页面开启 **Message Content Intent**。
 3. 回到 Cohub 选择 **Discord Bot**，粘贴 **Bot Token** 并连接。
+4. 在连接页面使用 **邀请链接** 把机器人拉进服务器。Message Content Intent 未开启时页面也会提示；开启后点击 **重新检查**。
 
 ### 飞书 / Lark
 
-1. 前往飞书或 Lark 开放平台创建**企业自建应用**，在 **凭证与基础信息** 页面复制 **App ID**（格式如 `cli_...`）和 **App Secret**。
-2. 开启应用的 **Bot** 能力，将事件订阅方式设为**长连接**，然后发布应用版本。
+1. 前往飞书或 Lark 开放平台创建**企业自建应用**，在 **凭证与基础信息** 页面复制 **App ID**（格式如 `cli_...`）和 **App Secret**。填入 App ID 后，表单里的链接会直接打开这个应用的页面，**一键开通** 会打开它的权限页并选好机器人需要的权限。
+2. 开启应用的 **Bot** 能力和这些权限，然后发布版本。
 3. 回到 Cohub 选择 **飞书机器人**，在 **平台** 中选择飞书或 Lark，粘贴 **App ID** 和 **App Secret** 并连接。
+4. 把机器人添加到 Space（见下文）。然后在 **事件与回调** 中选择**使用长连接接收事件**，添加 **接收消息**（`im.message.receive_v1`），再发布一次。飞书只在机器人在线时才能保存这项设置，而机器人在被 Space 使用后才会上线。
 
 ### 微信
 
@@ -69,19 +73,28 @@ cohub connections connect wechat
 cohub connections ls
 ```
 
-### 重新连接与断开
+### 命名、重新连接与断开
 
-- 再次连接同一个机器人或账号只会更新已有连接，不会新增一条。
-- 外部平台拒绝机器人的凭据时，连接会显示 **需要重新连接**（CLI 中显示为 `connect again`）。在 **资源库 → 连接** 中重新连接，或再次运行 `cohub connections connect <connector>`（加 `--connection <id>` 沿用已保存的应用与密钥；凭据已更换时则重新填写），消息监听就会恢复，使用它的 Space 不需要重新添加。
-- 要断开某个机器人，先在所有使用它的 Space 中移除对应渠道，再到 **资源库 → 连接** 中断开，或运行 `cohub connections rm <connection>`。
+- 再次连接同一个机器人或账号只会更新已有连接，不会新增一条。从连接页面重新连接时，必须登录同一个账号。
+- 连接页面的 **修改凭据** 用于更换密钥或 Token；**重新检查** 会用已保存的凭据重新登录，读取你在平台后台做的修改。
+- 外部平台拒绝机器人的凭据时，连接会显示 **需要重新连接**（CLI 中显示为 `connect again`）。在连接页面重新连接，或再次运行 `cohub connections connect <connector>`（加 `--connection <id>` 沿用已保存的应用与密钥；凭据已更换时则重新填写），消息监听就会恢复，使用它的 Space 不需要重新添加。
+- 连接页面的 **断开** 会列出正在使用它的 Space，并一并把它从这些 Space 中移除。CLI 中使用 `cohub connections rm <connection> --unbind`。
+
+```bash
+cohub connections rename <connection> "客服机器人"   # 不带名称则恢复平台上的名字
+cohub connections chats <connection>                 # 它收到过消息或所在的聊天，以及各自由哪个 Space 应答
+cohub connections activity <connection>              # 运行记录与最近的会话
+cohub connections unbind <connection> <space>        # 把你的机器人从某个 Space 中移除
+cohub connections rm <connection> --unbind
+```
 
 ## 把连接添加到 Space
 
 连接在被 Space 使用之前不会收发消息。要开始接收并回复消息：
 
-1. 进入 **Space 设置 → 渠道**（需要 `channel.manage` 权限，仅 `host` 拥有；`builder` 仅具备只读 `channel.view`）。
-2. 把**你自己名下**的连接添加为渠道。只有连接的所有者才能把它添加到 Space。
-3. 配置该渠道：
+1. 进入 **Space 设置 → 渠道**（需要 `channel.manage` 权限，仅 `host` 拥有；`builder` 仅具备只读 `channel.view`），点击 **添加渠道**。
+2. 选择**你自己名下**的机器人，或选择 **新建机器人**，不用离开当前页面就能连接一个。只有连接的所有者才能把它添加到 Space。
+3. 选择它应答的聊天，然后配置该渠道：
    - **默认模型：** 选择通过该渠道进入的消息默认使用的模型；外部对话内仍可通过 `/model` 单独覆盖。
    - **Discord 提及规则：** 服务器频道默认需要 `@提及`（`requireMentionInGuild: true`）；私信（DM）无需 `@提及` 即可触发。
    - **飞书 / Lark 提及规则：** 群组默认需要 `@提及`（`requireMentionInGroup: true`）；单聊（`p2p`）无需 `@提及` 即可触发。
@@ -118,6 +131,8 @@ cohub -s <space> spaces channels unbind feishu_bot
 - 两个 Space 不能列出同一个外部会话，同一个连接也只能有一个 Space 的渠道把列表留空。
 - 只有连接的所有者可以设置或修改应答范围，一份列表最多 200 个 ID。
 
+通常不需要自己查 ID。选择 **仅指定聊天** 后，Cohub 会列出机器人收到过消息的聊天（最新的在前），以及它所在的群（飞书）或加入的服务器（Discord），勾选这个 Space 要应答的即可。已被其他 Space 列出的聊天会标明所属 Space，不能勾选。仍然可以手动输入 ID；`cohub connections chats <connection>` 会输出同样的列表。
+
 | 平台 | 可填写的 ID |
 | --- | --- |
 | **Discord** | 子区（Thread）、频道或服务器 ID |
@@ -137,19 +152,19 @@ cohub -s support spaces channels set feishu_bot --all-chats
 
 ### 连接健康状态
 
-**Space 设置 → 渠道** 与 `cohub spaces channels ls` 会实时展示每个渠道的健康状态：
+**Space 设置 → 渠道**、连接页面与 `cohub spaces channels ls` 会展示每个渠道的健康状态，变化会实时出现：
 
 - **连接中**（`connecting`）— 渠道已添加，机器人正在登录外部平台。
-- **就绪**（`ready`）— 连接正常，可收发消息。
-- **已降级**（`degraded`）— 连接存在告警或部分异常，渠道旁会展示错误说明。
+- **就绪**（`ready`）— 连接正常，可收发消息。机器人收到第一条消息之前，会显示 **等待第一条消息**。
+- **已降级**（`degraded`）— 连接存在告警或部分异常，渠道旁会展示错误说明。飞书报告缺少权限时，**去开通权限** 会打开开通该权限的后台页面。下一条成功发出的回复会清除这个状态。
 - **错误**（`error`）— 连接失败（常见原因码：`invalid_credentials`、`auth_failed`、`permission`、`network`、`rate_limit`、`provider_error`）。
 - **已停止**（`stopped`）— 机器人与外部平台的连接已停止。
 
-外部平台拒绝机器人的凭据时，连接会被标记为需要重新连接（`cohub spaces channels ls` 中显示为 `connect again`），直到你重新连接为止。
+外部平台拒绝机器人的凭据时，连接会被标记为需要重新连接（`cohub spaces channels ls` 中显示为 `connect again`），直到你重新连接为止。连接页面的 **动态** 会显示最近的状态变化，以及它的消息打开的会话。
 
 ### 移除渠道
 
-在 **Space 设置 → 渠道** 中移除该渠道，或运行 `cohub spaces channels unbind <connection>`。此后这个 Space 不再应答该机器人的消息；连接仍保留在你的账号下，并继续服务其他使用它的 Space。任何拥有 `channel.manage` 的成员都可以移除渠道，包括不属于自己的连接。
+在 **Space 设置 → 渠道** 中移除该渠道，或运行 `cohub spaces channels unbind <connection>`。此后这个 Space 不再应答该机器人的消息；连接仍保留在你的账号下，并继续服务其他使用它的 Space。任何拥有 `channel.manage` 的成员都可以移除渠道，包括不属于自己的连接。连接的所有者也可以在连接页面，或通过 `cohub connections unbind <connection> <space>`，把它从任意 Space 中移除，不论自己在那个 Space 中是什么角色。
 
 ## 外部消息如何映射为 Space Chat、回复与系统标签
 
@@ -227,7 +242,8 @@ cohub -s <space> spaces channels set feishu_bot --config '{"inbound":{"chat":fal
 - **连接已是该 Space 的渠道（HTTP 409）：** 一个连接在同一个 Space 中只能添加一次；需要调整时修改它的应答范围或配置，不要重复添加。
 - **一个机器人只能由一个 Cohub 账号使用（HTTP 409）：** 如果另一个 Cohub 账号已经把同一个机器人用作渠道，添加会失败并返回 `Another Cohub account already uses this bot as a channel`。
 - **连接需要重新连接（HTTP 409）：** 处于 **需要重新连接** 状态的连接不能添加到 Space，请先在 **资源库 → 连接** 中重新连接。
-- **仍在使用的连接不能断开（HTTP 409 `connection_in_use`）：** 先在所有使用它的 Space 中移除对应渠道。
+- **断开仍在使用的连接（HTTP 409 `connection_in_use`）：** 同时把它从这些 Space 中移除（`?unbindChannels=true`、`cohub connections rm --unbind`），或先逐个移除。
+- **登录了另一个账号（HTTP 409 `connection_account_mismatch`）：** 重新连接时必须登录这个连接的账号。要使用另一个账号，请把它添加为新连接。
 - **动作未被允许（HTTP 403）：** 在所有者允许该动作之前，`spaces channels run` 会返回 `This channel does not allow <action>`。允许一个连接器并不提供的动作会返回 HTTP 400。
 - **成员降级或移除会自动移除渠道：** 当连接所有者在 Space 中被降级为更低角色或被移出成员列表时，该 Space 中使用其连接的所有渠道会立即被移除；其他 Space 仍可继续使用这些连接。
 - **所有者失去写权限或计费拦截：** 若连接所有者不再拥有该 Space 的 `session.prompt.fullaccess` 权限，入站消息会被忽略；若触发计费拦截，Cohub 会直接向外部会话回复计费提示消息。

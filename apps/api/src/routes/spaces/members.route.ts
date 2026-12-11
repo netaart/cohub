@@ -1,6 +1,6 @@
 import { and, count, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { deleteSpaceChannels, syncChannelListeners } from "../../space-channels.js";
+import { channelsChanged, deleteSpaceChannels } from "../../space-channels.js";
 import { db } from "../../db/index.js";
 import { spaceMembers, userProfiles } from "@cohub/db";
 import type { SpaceRole } from "@cohub/db";
@@ -106,7 +106,7 @@ router.put("/", async (c) => {
     return { member: updatedMember, unboundConnectionIds: await deleteSpaceChannels(tx, { spaceId, userId: targetUserId }) };
   });
 
-  syncChannelListeners(unboundConnectionIds);
+  channelsChanged([spaceId], unboundConnectionIds);
   await dispatchSpaceListChanged(spaceId, [targetUserId]);
 
   return c.json(member);
@@ -138,7 +138,7 @@ router.delete("/", async (c) => {
       .where(and(eq(spaceMembers.spaceId, spaceId), eq(spaceMembers.userId, targetUserId)));
     return connectionIds;
   });
-  syncChannelListeners(unboundConnectionIds);
+  channelsChanged([spaceId], unboundConnectionIds);
   await dispatchSpaceListChanged(spaceId, [targetUserId]);
 
   return c.json({ ok: true });

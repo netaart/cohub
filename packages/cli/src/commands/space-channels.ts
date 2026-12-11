@@ -1,4 +1,4 @@
-import type { SpaceChannel, SpaceChannelInput } from "@neta-art/cohub";
+import { connectionTitle, type SpaceChannel, type SpaceChannelInput } from "@neta-art/cohub";
 import type { Command } from "commander";
 import { createClient } from "../client.js";
 import { error, handleHttp, json as outJson, jsonRequested, ok, table } from "../output.js";
@@ -36,7 +36,7 @@ function findChannel(channels: SpaceChannel[], ref: string): SpaceChannel {
   if (byId) return byId;
   const matches = channels.filter((channel) => channel.connection.connector === ref);
   if (matches.length === 1) return matches[0] as SpaceChannel;
-  const bound = channels.map((channel) => `${channel.connectionId} (${channel.connection.connector} · ${channel.connection.label})`).join(", ") || "none";
+  const bound = channels.map((channel) => `${channel.connectionId} (${channel.connection.connector} · ${connectionTitle(channel.connection)})`).join(", ") || "none";
   if (matches.length > 1) error(`The Space has ${matches.length} ${ref} channels; pass a connection id`, `Channels: ${bound}`);
   error(`The Space has no channel "${ref}"`, `Channels: ${bound}. Bind one: cohub spaces channels bind <connection>`);
 }
@@ -75,7 +75,7 @@ prompts and agents may do with the bot is the list of connector actions its owne
         table(channels.map((channel) => ({
           connection: channel.connectionId,
           connector: channel.connection.connector,
-          account: channel.connection.label,
+          account: connectionTitle(channel.connection),
           chats: chatsOf(channel),
           actions: channel.actions.join(" ") || "-",
           status: channel.connection.status === "active" ? channel.health.state : "connect again",
@@ -110,7 +110,7 @@ prompts and agents may do with the bot is the list of connector actions its owne
         const [spaceId, connection] = await Promise.all([resolveSpace(spacesCmd), client.connections.list().then((result) => findConnection(result, ref))]);
         const channel = await client.space(spaceId).channels.bind(connection.id, inputOf(opts));
         if (jsonRequested(opts)) return outJson(channel);
-        ok(`${connection.label} now answers ${channel.scope ? chatsOf(channel) : "every chat"} in this Space`);
+        ok(`${connectionTitle(connection)} now answers ${channel.scope ? chatsOf(channel) : "every chat"} in this Space`);
       } catch (e: unknown) {
         handleHttp(e);
       }
@@ -132,7 +132,7 @@ prompts and agents may do with the bot is the list of connector actions its owne
         const { channels, channel: current } = await bound(ref);
         const channel = await channels.update(current.connectionId, input);
         if (jsonRequested(opts)) return outJson(channel);
-        ok(`Updated ${channel.connection.label} · chats: ${chatsOf(channel)} · actions: ${channel.actions.join(" ") || "none"}`);
+        ok(`Updated ${connectionTitle(channel.connection)} · chats: ${chatsOf(channel)} · actions: ${channel.actions.join(" ") || "none"}`);
       } catch (e: unknown) {
         handleHttp(e);
       }
@@ -165,7 +165,7 @@ In a connection.message hook, $COHUB_HOOK_CONNECTION_ID is the connection the me
       try {
         const { channels, channel } = await bound(ref);
         await channels.unbind(channel.connectionId);
-        ok(`${channel.connection.label} no longer answers in this Space`);
+        ok(`${connectionTitle(channel.connection)} no longer answers in this Space`);
       } catch (e: unknown) {
         handleHttp(e);
       }

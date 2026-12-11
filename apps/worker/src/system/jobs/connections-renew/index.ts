@@ -1,5 +1,6 @@
 import { CONNECTIONS_RENEW_JOB, connectionsChangedEvent, createConnections, createConnectionsSecretBox } from "@cohub/core/connections";
 import { createLogger } from "@cohub/infra/logging";
+import { readListenerHealth } from "@cohub/protocol/gateway";
 import { REALTIME_OUTBOUND_CHANNEL } from "@cohub/protocol/realtime";
 import { config } from "../../../config.js";
 import { db } from "../../../db.js";
@@ -19,6 +20,7 @@ const connections = createConnections({
       .then((event) => redisCommandClient.publish(REALTIME_OUTBOUND_CHANNEL, JSON.stringify(event)))
       .catch((error) => logger.warn("[Connections] failed to publish change", { userId, error }));
   },
+  health: (connectionIds) => readListenerHealth(redisCommandClient, connectionIds),
 });
 
 registerSystemJob(CONNECTIONS_RENEW_JOB, () => connections.renewDue((connection, error) => {

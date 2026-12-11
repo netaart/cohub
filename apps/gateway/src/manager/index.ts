@@ -160,7 +160,7 @@ export class GatewayManager {
 
   private async startListener(connectionId: string, task: GatewayListenerTask) {
     logger.info(`[Manager] Starting ${task.connector} listener for connection ${connectionId}`);
-    await markChannelConnecting(connectionId, this.nodeId).catch(() => undefined);
+    await markChannelConnecting(connectionId, this.nodeId, task.userId).catch(() => undefined);
     try {
       const factory = listenerFactories[task.connector];
       if (!factory) throw new Error(`No listener for connector ${task.connector}`);

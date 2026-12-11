@@ -8,8 +8,6 @@ import {
 	type ScopeProblem,
 } from "./space-channels.ts";
 
-export const CONNECTIONS_HREF = "/spaces/connections";
-
 export function scopeProblemText(problem: ScopeProblem, locale: Locale) {
 	switch (problem) {
 		case "empty":
@@ -63,3 +61,14 @@ export function channelProblemText(
 			return fallback;
 	}
 }
+
+const ACTION_LABELS: Record<string, (locale: Locale) => string> = {
+	send_message: (locale) => m.connections_action_send_message({}, { locale }),
+	reply_message: (locale) => m.connections_action_reply_message({}, { locale }),
+	list_chats: (locale) => m.connections_action_list_chats({}, { locale }),
+	get_chat: (locale) => m.connections_action_get_chat({}, { locale }),
+	list_messages: (locale) => m.connections_action_list_messages({}, { locale }),
+};
+
+export const actionLabel = (action: string, locale: Locale) =>
+	ACTION_LABELS[action]?.(locale) ?? action;

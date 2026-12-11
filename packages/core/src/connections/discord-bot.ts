@@ -4,6 +4,16 @@ import { DISCORD_API, discordAvatarUrl, snowflake, type DiscordUser } from "./di
 
 const getBot = (context: ConnectorContext) => requestJson<DiscordUser>(context, `${DISCORD_API}/users/@me`, { scheme: "Bot" });
 
+const MESSAGE_CONTENT = 1 << 18;
+const MESSAGE_CONTENT_LIMITED = 1 << 19;
+
+/** Whether the bot may read what messages say: without the Message Content intent it hears only mentions and DMs. */
+function messageContentOf(flags: number | undefined) {
+  if (flags === undefined) return "unknown";
+  if (flags & MESSAGE_CONTENT) return "enabled";
+  return flags & MESSAGE_CONTENT_LIMITED ? "limited" : "disabled";
+}
+
 export const discordBotConnector: ConnectorDefinition = {
   id: "discord_bot",
   name: "Discord Bot",
@@ -24,8 +34,20 @@ export const discordBotConnector: ConnectorDefinition = {
   scopes: { required: [], default: [], supported: [] },
   exclusive: false,
   async identify(context) {
-    const bot = await getBot(context);
-    return { accountId: bot.id, label: bot.global_name || bot.username, avatarUrl: discordAvatarUrl(bot) };
+    const [bot, application] = await Promise.all([
+      getBot(context),
+      requestJson<{ id: string; flags?: number }>(context, `${DISCORD_API}/applications/@me`, { scheme: "Bot" }).catch(() => null),
+    ]);
+    return {
+      accountId: bot.id,
+      label: bot.global_name || bot.username,
+      avatarUrl: discordAvatarUrl(bot),
+      settings: { applicationId: application?.id ?? bot.id, messageContent: messageContentOf(application?.flags) },
+    };
+  },
+  async chats(context) {
+    const guilds = await requestJson<Array<{ id: string; name: string }>>(context, `${DISCORD_API}/users/@me/guilds?limit=200`, { scheme: "Bot" });
+    return guilds.map((guild) => ({ id: guild.id, name: guild.name, direct: false }));
   },
   actions: {
     send_message: defineAction({

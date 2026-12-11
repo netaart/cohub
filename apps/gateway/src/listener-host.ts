@@ -1,5 +1,9 @@
 import {
+  GATEWAY_LISTENER_CHATS_MAX,
   gatewayListenerChannelsKey,
+  gatewayListenerChatInfoKey,
+  gatewayListenerChatsKey,
+  type GatewayListenerChatInfo,
   routeListenerChannel,
   type GatewayListenerChannel,
   type GatewayListenerTask,
@@ -8,8 +12,9 @@ import {
 import { createLogger } from "@cohub/infra/logging";
 import { reportListenerRefused } from "./api-client.js";
 import { publishInboundEvent } from "./bus.js";
+import { touchChannelInbound } from "./channel-health.js";
 import { answers, connectionMessageEvent, outboundChannel } from "./listener-rules.js";
-import type { Admission, ListenerContext } from "./providers/base.js";
+import type { Admission, InboundFacts, ListenerContext } from "./providers/base.js";
 import { redisCommandClient } from "./redis.js";
 import { enqueueSpaceHookFromEvent } from "./space-hooks.js";
 
@@ -32,6 +37,38 @@ async function channelsOf(connectionId: string): Promise<GatewayListenerChannel[
   }
   channelsCache.set(connectionId, { expiresAt: now + CHANNELS_TTL_MS, channels });
   return channels;
+}
+
+const CHAT_SEEN_RESOLUTION_MS = 60_000;
+const CHATS_TTL_SECONDS = 60 * 60 * 24 * 30;
+const chatSeenAt = new Map<string, number>();
+
+function rememberChats(connectionId: string, facts: InboundFacts) {
+  const now = Date.now();
+  const fresh = facts.scope.filter((chat) => {
+    const key = `${connectionId}\0${chat}`;
+    if ((chatSeenAt.get(key) ?? 0) > now - CHAT_SEEN_RESOLUTION_MS) return false;
+    chatSeenAt.set(key, now);
+    return true;
+  });
+  if (fresh.length === 0) return;
+  if (chatSeenAt.size > 10_000) chatSeenAt.clear();
+  const chats = gatewayListenerChatsKey(connectionId);
+  const info = gatewayListenerChatInfoKey(connectionId);
+  const multi = redisCommandClient.multi();
+  for (const chat of fresh) {
+    multi.zadd(chats, now, chat);
+    const name = facts.names?.[chat];
+    const direct = facts.direct && chat === facts.scope[0];
+    if (name || direct) multi.hset(info, chat, JSON.stringify({ ...(name ? { name } : {}), ...(direct ? { direct } : {}) } satisfies GatewayListenerChatInfo));
+  }
+  multi.expire(chats, CHATS_TTL_SECONDS).expire(info, CHATS_TTL_SECONDS).zcard(chats);
+  void (async () => {
+    const results = await multi.exec();
+    if (Number(results?.at(-1)?.[1] ?? 0) <= GATEWAY_LISTENER_CHATS_MAX) return;
+    const stale = await redisCommandClient.zrange(chats, "0", String(-GATEWAY_LISTENER_CHATS_MAX - 1));
+    if (stale.length > 0) await redisCommandClient.multi().zrem(chats, ...stale).hdel(info, ...stale).exec();
+  })().catch((error) => logger.warn(`[Listeners] Failed to remember the chats of connection ${connectionId}:`, error));
 }
 
 const admissionOf = (channel: GatewayListenerChannel | null | undefined): Admission | null =>
@@ -58,10 +95,12 @@ export function createListenerContext(id: string, task: GatewayListenerTask, cre
     credentials,
     route,
     async admit(facts) {
+      rememberChats(id, facts);
       const admission = await route(facts.scope);
       return admission && answers(admission.config, facts) ? admission : null;
     },
     async emit(event) {
+      if (event.eventType === "message_create") void touchChannelInbound(id).catch(() => undefined);
       const channel = (await channels()).find((candidate) => candidate.id === event.channelId);
       if (channel && event.eventType === "message_create") void enqueueSpaceHookFromEvent(connectionMessageEvent({ id, connector }, channel.spaceId, event));
       if (admissionOf(channel)?.chat === false) return;

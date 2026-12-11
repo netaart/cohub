@@ -1,5 +1,6 @@
 import type {
 	ChannelHealth,
+	ChannelHealthReasonCode,
 	ChannelRuntimeState,
 } from "@cohub/protocol/gateway/types";
 import type { Locale } from "#lib/i18n/locale.ts";
@@ -77,4 +78,27 @@ export function channelHealthDetail(
 	const message = health.message?.trim();
 	if (detail && detail !== message) return detail;
 	return null;
+}
+
+export function channelReasonText(
+	reasonCode: ChannelHealthReasonCode | null | undefined,
+	locale: Locale,
+): string | null {
+	switch (reasonCode) {
+		case "invalid_credentials":
+			return m.channel_reason_invalid_credentials({}, { locale });
+		case "auth_failed":
+			return m.channel_reason_auth_failed({}, { locale });
+		case "network":
+			return m.channel_reason_network({}, { locale });
+		case "permission":
+			return m.channel_reason_permission({}, { locale });
+		case "rate_limit":
+			return m.channel_reason_rate_limit({}, { locale });
+		case "provider_error":
+		case "unknown":
+			return m.channel_reason_unknown({}, { locale });
+		default:
+			return null;
+	}
 }

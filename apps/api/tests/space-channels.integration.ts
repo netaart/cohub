@@ -58,6 +58,7 @@ const chain = (): Chain => {
 };
 const redis = { ...commands, multi: chain, pipeline: chain };
 mock.module("../src/db/index.js", { namedExports: { db } });
+mock.module("../src/channel-events.js", { namedExports: { announceChannels: () => undefined } });
 mock.module("../src/redis.js", { namedExports: { redisCommandClient: redis, getGatewayNodeOutboundStreamKey: (nodeId: string) => `stream:${nodeId}` } });
 
 const SECRET = "s3cretS3cretS3cretS3cretS3cret00";

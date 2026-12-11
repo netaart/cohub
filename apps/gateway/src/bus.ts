@@ -4,7 +4,6 @@ import type { GatewayConversationCreateEvent, GatewayInboundEvent } from "@cohub
 import { buildTraceHeaders } from "@cohub/infra/tracing";
 import { injectTrace } from "@cohub/infra/tracing/propagator";
 import { gatewayConfig } from "./config.js";
-import { touchChannelInbound } from "./channel-health.js";
 
 export { initOutboundConsumerGroup, listenOutboundCommands, getOutboundStreamForNode } from "./outbound-consumer.js";
 
@@ -50,7 +49,6 @@ export const publishInboundEvent = async (event: GatewayInboundEvent) => {
     throw new Error(`Gateway inbound submit failed ${response.status}: ${text}`);
   }
   inboundDedup.set(dedupKey, Date.now());
-  if (event.channelId) void touchChannelInbound(event.channelId).catch(() => undefined);
   logger.info(`[Bus] Inbound submitted: ${event.eventId.slice(0, 8)}`);
 };
 

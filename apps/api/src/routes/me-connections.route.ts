@@ -7,6 +7,8 @@ import {
   type ConnectionCreateInput,
   type ConnectionsResponse,
 } from "@cohub/protocol";
+import { forgetConnectionListening } from "../channel-health.js";
+import { connectionActivity, connectionChats } from "../connection-activity.js";
 import {
   CONNECTION_CALLBACK_PATH,
   completeConnectionAuthorization,
@@ -20,7 +22,9 @@ import {
   submitConnectionAuthorizationCode,
 } from "../connections.js";
 import { mayUseConnections } from "../lib/connection-authority.js";
-import type { RequestPrincipal } from "../lib/middleware.js";
+import { requireValidId, type RequestPrincipal } from "../lib/middleware.js";
+import { announceChannels } from "../channel-events.js";
+import { channelsChanged, revokeSpaceChannel } from "../space-channels.js";
 
 const router = new Hono();
 
@@ -107,14 +111,58 @@ router.post("/connections/authorizations/:id/complete", async (c) => {
   return respond(c, () => completeConnectionAuthorization(userId, c.req.param("id")));
 });
 
+router.patch("/connections/:id", async (c) => {
+  const userId = actor(c, { agent: true });
+  if (userId instanceof Response) return userId;
+  const body: unknown = await c.req.json().catch(() => null);
+  if (typeof body !== "object" || body === null || !("name" in body) || (body.name !== null && typeof body.name !== "string")) {
+    return c.json({ message: "name must be a string, or null to clear it", code: CODES.inputInvalid }, 400);
+  }
+  return respond(c, async () => {
+    const connection = await connections.rename(userId, c.req.param("id"), body.name as string | null);
+    await publishConnectionsChanged(userId);
+    announceChannels(connection.channels.map((channel) => channel.spaceId), []);
+    return connection;
+  });
+});
+
 router.delete("/connections/:id", async (c) => {
   const userId = actor(c, { agent: true });
   if (userId instanceof Response) return userId;
+  const id = c.req.param("id");
   return respond(c, async () => {
-    await connections.remove(userId, c.req.param("id"));
+    const { spaceIds } = await connections.remove(userId, id, { unbindChannels: c.req.query("unbindChannels") === "true" });
+    channelsChanged(spaceIds, spaceIds.length > 0 ? [id] : []);
+    void forgetConnectionListening(id);
     await publishConnectionsChanged(userId);
     return listResponse(userId);
   });
+});
+
+router.delete("/connections/:id/channels/:spaceId", async (c) => {
+  const userId = actor(c, { agent: true });
+  if (userId instanceof Response) return userId;
+  const spaceId = c.req.param("spaceId");
+  if (!requireValidId(spaceId)) return c.json({ message: "space not found", code: CODES.notFound }, 404);
+  return respond(c, async () => {
+    const connection = await connections.get(userId, c.req.param("id"));
+    if (!(await revokeSpaceChannel(userId, spaceId, connection.id))) {
+      throw new ConnectionError(404, CODES.notFound, "This connection is not a channel of that Space");
+    }
+    return connections.get(userId, connection.id);
+  });
+});
+
+router.get("/connections/:id/chats", async (c) => {
+  const userId = actor(c, { agent: true });
+  if (userId instanceof Response) return userId;
+  return respond(c, async () => ({ chats: await connectionChats(userId, c.req.param("id")) }));
+});
+
+router.get("/connections/:id/activity", async (c) => {
+  const userId = actor(c, { agent: true });
+  if (userId instanceof Response) return userId;
+  return respond(c, () => connectionActivity(userId, c.req.param("id")));
 });
 
 router.post("/connections/:id/actions/:action", async (c) => {
