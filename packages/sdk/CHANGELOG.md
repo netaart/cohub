@@ -1,5 +1,20 @@
 # @neta-art/cohub
 
+## 13.42.0
+
+### Minor Changes
+
+- de1b915: Connections can be named, say where they are used, and be connected again for more scopes. A connection has `name` (`connections.update(id, { name })`, `cohub connections rename <connection> [name]`; `connectionTitle()` picks it over the account's `label`), `channels` (the Spaces that use it) and `health`. `connections.remove(id, { unbindChannels: true })` and `cohub connections rm <connection> --unbind` also take it out of those Spaces; `connections.removeChannel(id, spaceId)` and `cohub connections unbind <connection> <space>` take it out of one, as its owner. Connecting again with `connection` asks for the granted and default scopes plus any requested, and fails with `connection_account_mismatch` when the sign-in is another account. `connections.chats(id)` and `cohub connections chats` list the chats a bot heard from or is in, with the Space whose channel lists each by id; `connections.activity(id)` and `cohub connections activity` show its listener's history and recent Chats. Spaces emit `space.channels.changed` (`space.events.on("channels.changed")`) and owners receive `connections.health.changed`. Discord Bot connections record `applicationId` and `messageContent` in `settings`.
+- e20113d: Add gifts: give purchased balance as a shareable gift card link or straight to another user. The SDK adds `gifts` (`catalog`, `list`, `create`, `get`, `claim`, `reclaim`) and a `gift` notification kind; the CLI adds `cohub gifts tiers|send|ls|claim|reclaim`.
+- 92bf7f0: Remove the Work-era aliases and other deprecated SDK surfaces. Migrate:
+  
+  - `Work*` / `UiCommand*` / `RealtimeWork*` types and `WorkCommerceApi`, `WorkRealtimeApi`, `WorkRoom`, `WorkSurfaceApi`, `UiCommandsApi` → their `App*` / `Desktop*` names
+  - `createWorkRuntime`, `createWorkBridgeCore`, `parseWorkRef`, `formatWorkRef`, `isWorkId`, `WorkRefParseError` → `createAppRuntime`, `createAppBridgeCore`, `parseAppRef`, `formatAppRef`, `isAppId`, `AppRefParseError`
+  - `client.works`, `client.workCommerce`, `client.ui` → `client.apps`, `client.appCommerce`, `client.desktop`; the `work` client option → `app`
+  - `spaces.list(fetch)` → `spaces.list({}, fetch)`; `search.overview({ recentSpaceIds })` → `recentSpaces`
+  - `board.updateAwareness(seq, update)` → `updateAwareness(update)`; `stage.scriptCamera` → `stage.cameraDirected`
+  - `createAppBridgeCore({ isBackground })` → `authorizationContext: { surface: "background" }`; `CompletionThinkingLevel` → `ModelThinkingLevel`
+
 ## 13.41.0
 
 ### Minor Changes
