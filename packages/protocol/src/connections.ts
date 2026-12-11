@@ -1,5 +1,6 @@
 import type { ChannelProvider } from "./gateway/index.js";
 import type { ChannelConfig, ChannelHealth } from "./gateway/types.js";
+import { CONNECTION_HOOK_SOURCE } from "./space-hooks.js";
 
 export const CONNECTOR_IDS = ["discord", "discord_bot", "feishu", "feishu_bot", "qq_bot", "wechat"] as const;
 export type ConnectorId = (typeof CONNECTOR_IDS)[number];
@@ -126,6 +127,20 @@ export const CONNECTION_ERROR_CODES = {
   credentialsRejected: "connection_credentials_rejected",
   inUse: "connection_in_use",
 } as const;
+const CHANNEL_TURN_SOURCES: ReadonlySet<string> = new Set(["discord", "feishu", "wechat", "qq", "telegram", "slack"] satisfies Exclude<ChannelProvider, "web">[]);
+
+/** The source of a channel Chat's turn: whoever messages the bot wrote it. */
+export const isChannelTurnSource = (source: string) => CHANNEL_TURN_SOURCES.has(source);
+
+/**
+ * The source an execution answers for, from the turns it runs, owner last. Turns merge into one run, so text
+ * written outside Cohub (a channel Chat, a connection hook) holds the whole run to its limits, whichever turn owns it.
+ */
+export function executionSourceOf(sources: readonly unknown[]): string | null {
+  const named = sources.map((source) => typeof source === "string" ? source.trim() : "");
+  return named.find(isChannelTurnSource) ?? named.find((source) => source === CONNECTION_HOOK_SOURCE) ?? (named.at(-1) || null);
+}
+
 /** Why a Space refused a channel request. */
 export const SPACE_CHANNEL_ERROR_CODES = {
   inputInvalid: "channel_input_invalid",

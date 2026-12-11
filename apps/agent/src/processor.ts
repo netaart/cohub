@@ -457,7 +457,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
         spaceId: data.spaceId,
         sessionId: data.sessionId,
         turnId: batch.ownerTurn.id,
-        source: ownerMeta.source,
+        sources: batch.turns.map((turn) => (turn.meta as { source?: unknown } | null)?.source),
         promptAuth: promptContext?.auth,
         attribution,
       });
