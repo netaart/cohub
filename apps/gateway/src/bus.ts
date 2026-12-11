@@ -54,15 +54,13 @@ export const publishInboundEvent = async (event: GatewayInboundEvent) => {
   logger.info(`[Bus] Inbound submitted: ${event.eventId.slice(0, 8)}`);
 };
 
-export const publishConversationCreateEvent = async (
+export const conversationCreateEvent = (
   input: Omit<GatewayConversationCreateEvent, "eventId" | "timestamp" | "eventType" | "content" | "sender" | "command"> & { sender?: GatewayConversationCreateEvent["sender"] }
-) => {
-  await publishInboundEvent({
-    eventId: randomUUID(),
-    timestamp: Date.now(),
-    eventType: "conversation_create",
-    sender: input.sender ?? { id: "system", name: "system" },
-    content: [],
-    ...input,
-  });
-};
+): GatewayConversationCreateEvent => ({
+  eventId: randomUUID(),
+  timestamp: Date.now(),
+  eventType: "conversation_create",
+  sender: input.sender ?? { id: "system", name: "system" },
+  content: [],
+  ...input,
+});

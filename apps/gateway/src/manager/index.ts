@@ -1,10 +1,11 @@
 import os from "node:os";
 import { redisCommandClient } from "../redis.js";
-import { DiscordProvider } from "../providers/discord/index.js";
-import { FeishuProvider } from "../providers/feishu/index.js";
-import { WeChatProvider } from "../providers/wechat/index.js";
-import { QQProvider } from "../providers/qq/index.js";
-import type { GatewayProvider } from "../providers/base.js";
+import { DiscordListener } from "../providers/discord/index.js";
+import { FeishuListener } from "../providers/feishu/index.js";
+import { WeChatListener } from "../providers/wechat/index.js";
+import { QQListener } from "../providers/qq/index.js";
+import type { ConnectorListener, ListenerFactory } from "../providers/base.js";
+import { createListenerContext } from "../listener-host.js";
 import { createLogger } from "@cohub/infra/logging";
 import {
   markChannelConnecting,
@@ -23,30 +24,13 @@ interface ChannelConfig {
   externalChatId?: string;
 }
 
-type ProviderFactory = (channelId: string, credentials: Record<string, unknown>) => GatewayProvider;
-
-// Register new providers here. Lifecycle health (connecting/start-error/stopped) is automatic.
-// Connection ready/error should be reported inside the provider when detectable via channel-health helpers.
-const providerFactories: Record<string, ProviderFactory> = {
-  discord: (channelId, credentials) => new DiscordProvider(channelId, credentials.token as string),
-  feishu: (channelId, credentials) => new FeishuProvider(channelId, {
-    appId: credentials.appId as string,
-    appSecret: credentials.appSecret as string,
-    brand: (credentials.brand as "feishu" | "lark") ?? "feishu",
-  }),
-  wechat: (channelId, credentials) => new WeChatProvider(channelId, {
-    token: credentials.token as string,
-    accountId: credentials.accountId as string | undefined,
-    userId: credentials.userId as string | undefined,
-    baseUrl: credentials.baseUrl as string | undefined,
-    cdnBaseUrl: credentials.cdnBaseUrl as string | undefined,
-  }),
-  qq: (channelId, credentials) => new QQProvider(channelId, {
-    appId: credentials.appId as string,
-    clientSecret: credentials.clientSecret as string,
-    baseUrl: credentials.baseUrl as string | undefined,
-    tokenBaseUrl: credentials.tokenBaseUrl as string | undefined,
-  }),
+// Register new listeners here. Lifecycle health (connecting/start-error/stopped) is automatic.
+// A listener reports ready/error itself, through the channel-health helpers, when it can tell.
+const listenerFactories: Record<string, ListenerFactory> = {
+  discord: (context) => new DiscordListener(context),
+  feishu: (context) => new FeishuListener(context),
+  wechat: (context) => new WeChatListener(context),
+  qq: (context) => new QQListener(context),
 };
 
 type GatewayManagerOptions = {
@@ -62,7 +46,7 @@ export class GatewayManager {
   private syncInFlight = false;
 
   // 本地维持的实例集合 Map<ChannelId, ProviderInstance>
-  private providers = new Map<string, GatewayProvider>();
+  private providers = new Map<string, ConnectorListener>();
 
   constructor(options: GatewayManagerOptions = {}) {
     // 优先使用 k8s 的 pod name (如 gateway-0)，回退到 hostname，再回退到随机生成的 id
@@ -208,7 +192,7 @@ export class GatewayManager {
       logger.warn("[Manager] failed to mark channel connecting", { channelId, error });
     });
     try {
-      const factory = providerFactories[config.provider];
+      const factory = listenerFactories[config.provider];
       if (!factory) {
         logger.warn(`[Manager] Unsupported provider: ${config.provider}`);
         void markChannelError(channelId, `Unsupported provider: ${config.provider}`, {
@@ -218,7 +202,7 @@ export class GatewayManager {
         }).catch(() => undefined);
         return;
       }
-      const provider = factory(channelId, config.credentials);
+      const provider = factory(createListenerContext(channelId, config.credentials));
       this.providers.set(channelId, provider);
       logger.info(`[Manager] Provider for ${channelId} created and added to active providers`);
     } catch (error) {

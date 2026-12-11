@@ -3,10 +3,8 @@ import { randomUUID } from "node:crypto";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { GatewayInboundEvent, QQChannelConfig } from "@cohub/protocol/gateway";
 import type { PlannedGatewayOutboundCommand, QQMediaKind } from "@cohub/protocol/gateway";
-import type { GatewayProvider } from "../base.js";
+import type { Admission, ConnectorListener, ListenerContext } from "../base.js";
 import { resolveChannelCommand } from "../../channel-commands.js";
-import { publishInboundEvent } from "../../bus.js";
-import { getSpaceChannelConfig } from "../../redis.js";
 import { buildQQDeliveryPlan } from "../../session-output-planner.js";
 import { QQApiClient, QQApiError, QQMediaFileType } from "./api.js";
 import { buildQQInboundMediaBlocks, collectQQAttachments } from "./media.js";
@@ -68,12 +66,15 @@ const sourceChannel = (kind: QQChatKind, id: string) => {
   return `qq:guild:${id}`;
 };
 
-export class QQProvider implements GatewayProvider {
+export class QQListener implements ConnectorListener {
   private readonly api: QQApiClient;
   private readonly transport: QQWebSocketTransport;
+  private readonly id: string;
 
-  constructor(private readonly channelId: string, credentials: QQCredentials) {
-    this.api = new QQApiClient(credentials);
+  constructor(private readonly context: ListenerContext) {
+    const channelId = context.id;
+    this.id = channelId;
+    this.api = new QQApiClient(context.credentials as QQCredentials);
     this.transport = new QQWebSocketTransport({
       channelId,
       api: this.api,
@@ -86,8 +87,8 @@ export class QQProvider implements GatewayProvider {
     this.transport.start();
   }
 
-  async handleOutbound(cmd: PlannedGatewayOutboundCommand) {
-    const config = await getSpaceChannelConfig<QQChannelConfig>(this.channelId);
+  async deliver(cmd: PlannedGatewayOutboundCommand, admission: Admission) {
+    const config = admission.config as QQChannelConfig | null;
     const plan = cmd.deliveryPlan?.adapter === "qq" ? cmd.deliveryPlan : buildQQDeliveryPlan(cmd, config);
     if (plan.mode === "skip" || (plan.chunks.length === 0 && plan.mediaItems.length === 0 && !plan.streamText)) return { success: true as const };
 
@@ -129,12 +130,12 @@ export class QQProvider implements GatewayProvider {
         await this.recordOutboundRef(response.ext_info?.ref_idx, `[${item.kind}: ${item.filename ?? source}]`, target);
       }
 
-      await updateQQStatus(this.channelId, { lastOutboundAt: Date.now() }).catch(() => undefined);
+      await updateQQStatus(this.id, { lastOutboundAt: Date.now() }).catch(() => undefined);
       return { success: true as const, externalMessageId: lastExternalMessageId };
     } catch (error) {
       const errorMessage = error instanceof QQApiError ? `${error.status} ${error.bizMessage ?? error.message}` : error instanceof Error ? error.message : String(error);
-      logger.error(`[QQ:${this.channelId}] failed to send message`, error);
-      await updateQQStatus(this.channelId, { lastErrorAt: Date.now(), lastError: errorMessage }).catch(() => undefined);
+      logger.error(`[QQ:${this.id}] failed to send message`, error);
+      await updateQQStatus(this.id, { lastErrorAt: Date.now(), lastError: errorMessage }).catch(() => undefined);
       return { success: false as const, error: errorMessage, externalMessageId: lastExternalMessageId };
     }
   }
@@ -146,7 +147,7 @@ export class QQProvider implements GatewayProvider {
   private async handleStreamOutbound(plan: Extract<PlannedGatewayOutboundCommand["deliveryPlan"], { adapter: "qq" }>, target: QQTarget) {
     if (target.kind !== "c2c" || !plan.replyToExternalMessageId || !plan.eventId || !plan.turnAnchorMessageId || !plan.streamText) return null;
 
-    const existing = await getQQStreamState(this.channelId, plan.turnAnchorMessageId).catch(() => null);
+    const existing = await getQQStreamState(this.id, plan.turnAnchorMessageId).catch(() => null);
     const state = existing ?? { msgSeq: 1, index: 0, lastText: "" };
     const isDone = plan.streamState === "done";
     const response = await this.api.sendC2CStreamMessage(target.id, {
@@ -160,9 +161,9 @@ export class QQProvider implements GatewayProvider {
     });
 
     if (isDone) {
-      await clearQQStreamState(this.channelId, plan.turnAnchorMessageId).catch(() => undefined);
+      await clearQQStreamState(this.id, plan.turnAnchorMessageId).catch(() => undefined);
     } else {
-      await setQQStreamState(this.channelId, plan.turnAnchorMessageId, {
+      await setQQStreamState(this.id, plan.turnAnchorMessageId, {
         streamMsgId: response.id || state.streamMsgId,
         msgSeq: state.msgSeq + 1,
         index: state.index + 1,
@@ -175,20 +176,20 @@ export class QQProvider implements GatewayProvider {
 
   private async recordOutboundRef(refIdx: string | undefined, content: string, target: QQTarget) {
     if (!refIdx) return;
-    await setQQRefIndex(this.channelId, refIdx, {
+    await setQQRefIndex(this.id, refIdx, {
       content,
-      senderId: `bot:${this.channelId}`,
+      senderId: `bot:${this.id}`,
       senderName: "Cohub",
       timestamp: Date.now(),
       isBot: true,
       attachments: [],
-    }).catch((error) => logger.warn(`[QQ:${this.channelId}] failed to record outbound ref`, { refIdx, target, error }));
+    }).catch((error) => logger.warn(`[QQ:${this.id}] failed to record outbound ref`, { refIdx, target, error }));
   }
 
   private async reservePassiveMessageId(messageId: string | undefined) {
     if (!messageId) return undefined;
-    const allowed = await reserveQQPassiveReply(this.channelId, messageId, QQ_REPLY_LIMIT).catch((error) => {
-      logger.warn(`[QQ:${this.channelId}] passive reply reservation failed`, error);
+    const allowed = await reserveQQPassiveReply(this.id, messageId, QQ_REPLY_LIMIT).catch((error) => {
+      logger.warn(`[QQ:${this.id}] passive reply reservation failed`, error);
       return false;
     });
     return allowed ? messageId : undefined;
@@ -211,11 +212,13 @@ export class QQProvider implements GatewayProvider {
   private async publishC2CMessage(message: QQC2CMessageEvent, providerEvent: QQDispatchEvent) {
     const openid = message.author?.user_openid || message.author?.union_openid || message.author?.id;
     if (!openid || !message.id || message.author?.bot) return;
+    const admission = await this.context.admit({ scope: [`c2c:${openid}`], direct: true, mentioned: false });
+    if (!admission) return;
     const text = await this.resolveReferencedContent(normalizeContent(message.content), message.message_scene?.ext, message.msg_elements);
     const attachments = collectQQAttachments({ attachments: message.attachments, msgElements: message.msg_elements });
     const content: ContentBlock[] = text ? [{ type: "text", text }] : [];
     if (content.length === 0 && attachments.length === 0) content.push({ type: "text", text: "[Message]" });
-    await this.publishMessage({
+    await this.publishMessage(admission, {
       kind: "c2c",
       externalChatId: `c2c:${openid}`,
       externalConversationId: openid,
@@ -235,15 +238,14 @@ export class QQProvider implements GatewayProvider {
     const groupOpenid = message.group_openid || message.group_id;
     const senderId = message.author?.member_openid || message.author?.id || "unknown";
     if (!groupOpenid || !message.id || message.author?.bot) return;
-    const config = await getSpaceChannelConfig<QQChannelConfig>(this.channelId);
-    const requireMention = config?.inbound?.requireMentionInGroup !== false;
     const mentioned = rawEventType === "GROUP_AT_MESSAGE_CREATE" || (message.mentions ?? []).some((mention) => mention.is_you === true || mention.bot === true);
-    if (requireMention && !mentioned) return;
+    const admission = await this.context.admit({ scope: [`group:${groupOpenid}`], direct: false, mentioned });
+    if (!admission) return;
     const text = await this.resolveReferencedContent(normalizeContent(message.content), message.message_scene?.ext, message.msg_elements);
     const attachments = collectQQAttachments({ attachments: message.attachments, msgElements: message.msg_elements });
     const content: ContentBlock[] = text ? [{ type: "text", text }] : [];
     if (content.length === 0 && attachments.length === 0) content.push({ type: "text", text: "[Message]" });
-    await this.publishMessage({
+    await this.publishMessage(admission, {
       kind: "group",
       externalChatId: `group:${groupOpenid}`,
       externalConversationId: groupOpenid,
@@ -261,11 +263,13 @@ export class QQProvider implements GatewayProvider {
 
   private async publishGuildMessage(message: QQGuildMessageEvent, providerEvent: QQDispatchEvent) {
     if (!message.channel_id || !message.id || message.author?.bot) return;
+    const admission = await this.context.admit({ scope: [`guild:${message.channel_id}`], direct: false, mentioned: true });
+    if (!admission) return;
     const text = await this.resolveReferencedContent(normalizeContent(message.content), message.message_scene?.ext, message.msg_elements);
     const attachments = collectQQAttachments({ attachments: message.attachments, msgElements: message.msg_elements });
     const content: ContentBlock[] = text ? [{ type: "text", text }] : [];
     if (content.length === 0 && attachments.length === 0) content.push({ type: "text", text: "[Message]" });
-    await this.publishMessage({
+    await this.publishMessage(admission, {
       kind: "guild",
       externalChatId: `guild:${message.channel_id}`,
       externalConversationId: message.channel_id,
@@ -283,14 +287,14 @@ export class QQProvider implements GatewayProvider {
 
   private async resolveReferencedContent(text: string, ext?: string[], msgElements?: QQMsgElement[]) {
     const refIdx = extractRefIdx(ext, "ref_msg_idx");
-    const cached = refIdx ? await getQQRefIndex(this.channelId, refIdx).catch(() => null) : null;
+    const cached = refIdx ? await getQQRefIndex(this.id, refIdx).catch(() => null) : null;
     const embedded = msgElements?.[0]?.content?.trim();
     const referenced = cached?.content?.trim() || embedded;
     if (!referenced) return text;
     return `[Quoted message]\n${referenced}\n\n${text}`.trim();
   }
 
-  private async publishMessage(input: {
+  private async publishMessage(admission: Admission, input: {
     kind: QQChatKind;
     externalChatId: string;
     externalConversationId: string;
@@ -309,7 +313,7 @@ export class QQProvider implements GatewayProvider {
     const base = {
       eventId: randomUUID(),
       timestamp: Date.now(),
-      channelId: this.channelId,
+      channelId: admission.channelId,
       provider: "qq" as const,
       externalChatId: input.externalChatId,
       externalMessageId: input.externalMessageId,
@@ -341,19 +345,19 @@ export class QQProvider implements GatewayProvider {
     const mediaBlocks = await buildQQInboundMediaBlocks({
       event: mediaEvent,
       attachments: input.attachments,
-      channelId: this.channelId,
+      channelId: this.id,
     }).catch((error) => {
-      logger.warn(`[QQ:${this.channelId}] failed to process inbound media`, error);
+      logger.warn(`[QQ:${this.id}] failed to process inbound media`, error);
       return [] as ContentBlock[];
     });
     const content = [...input.content, ...mediaBlocks];
     const event: GatewayInboundEvent = command
       ? { ...base, content, eventType: "channel_command", command }
       : { ...base, content, eventType: "message_create" };
-    await publishInboundEvent(event);
+    await this.context.emit(event);
     const msgIdx = typeof input.meta.msgIdx === "string" ? input.meta.msgIdx : null;
     if (msgIdx) {
-      await setQQRefIndex(this.channelId, msgIdx, {
+      await setQQRefIndex(this.id, msgIdx, {
         content: input.text,
         senderId: input.senderId,
         senderName: input.senderName,
@@ -365,9 +369,9 @@ export class QQProvider implements GatewayProvider {
           contentType: attachment.content_type,
           url: attachment.url,
         })),
-      }).catch((error) => logger.warn(`[QQ:${this.channelId}] failed to record inbound ref`, { msgIdx, error }));
+      }).catch((error) => logger.warn(`[QQ:${this.id}] failed to record inbound ref`, { msgIdx, error }));
     }
-    await updateQQStatus(this.channelId, { lastInboundAt: Date.now() }).catch(() => undefined);
+    await updateQQStatus(this.id, { lastInboundAt: Date.now() }).catch(() => undefined);
   }
 
   private parseExternalChatId(value: string): QQTarget | null {

@@ -3,11 +3,11 @@ import { randomUUID } from "node:crypto";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { DiscordChannelConfig, GatewayInboundEvent } from "@cohub/protocol/gateway";
 import type { PlannedGatewayOutboundCommand } from "@cohub/protocol/gateway";
-import type { GatewayProvider } from "../base.js";
+import type { Admission, ConnectorListener, ListenerContext } from "../base.js";
 import { GATEWAY_CHANNEL_COMMAND_SPECS } from "@cohub/protocol/gateway";
+import { conversationCreateEvent } from "../../bus.js";
 import { resolveChannelCommand } from "../../channel-commands.js";
-import { publishConversationCreateEvent, publishInboundEvent } from "../../bus.js";
-import { getSpaceChannelConfig, getTurnMessageExternalRef, setTurnMessageExternalRef } from "../../redis.js";
+import { getTurnMessageExternalRef, setTurnMessageExternalRef } from "../../redis.js";
 import { buildDiscordDeliveryPlan } from "../../session-output-planner.js";
 import { createLogger } from "@cohub/infra/logging";
 import {
@@ -72,13 +72,6 @@ const buildDiscordSourceChannel = (input: {
 
 const DISCORD_ALLOWED_MENTIONS = { parse: [] as AllowedMentionsTypes[] };
 
-const getDiscordInboundConfig = (config: DiscordChannelConfig | null | undefined) => {
-  const inbound = config?.inbound ?? {};
-  return {
-    requireMentionInGuild: inbound.requireMentionInGuild !== false,
-  };
-};
-
 /**
  * Resolve Discord mention patterns to readable names.
  * Converts <@USER_ID> → @username, <@&ROLE_ID> → @role, <#CHANNEL_ID> → #channel.
@@ -135,18 +128,8 @@ const resolveMentions = (message: Message): string => {
   return content.replace(/\s{2,}/g, " ").trim();
 };
 
-const shouldAcceptDiscordInboundMessage = async (channelId: string, message: Message) => {
-  const isDM = message.channel?.isDMBased?.() ?? false;
-  if (isDM) return true;
-
-  const channelConfig = await getSpaceChannelConfig<DiscordChannelConfig>(channelId);
-  const inboundConfig = getDiscordInboundConfig(channelConfig);
-  if (!inboundConfig.requireMentionInGuild) return true;
-
-  const botUserId = message.client.user?.id;
-  if (!botUserId) return false;
-  return message.mentions.users.has(botUserId);
-};
+const scopeOf = (channelId: string, parentId: string | null | undefined, guildId: string | null | undefined) =>
+  [channelId, parentId, guildId].filter((id): id is string => Boolean(id));
 
 const buildThreadConversationMeta = async (thread: AnyThreadChannel) => {
   const fetchableThread = thread as AnyThreadChannel & { fetchStarterMessage?: () => Promise<Message | null> };
@@ -162,13 +145,13 @@ const buildThreadConversationMeta = async (thread: AnyThreadChannel) => {
   };
 };
 
-export class DiscordProvider implements GatewayProvider {
+export class DiscordListener implements ConnectorListener {
   private client: Client;
-  private channelId: string; // 在我们的数据库中定义的该 Channel 实体 ID
+  private readonly id: string;
 
-  constructor(channelId: string, token: string) {
-    this.channelId = channelId;
-    logger.info(`[Discord:${channelId}] Creating Discord client...`);
+  constructor(private readonly context: ListenerContext) {
+    this.id = context.id;
+    logger.info(`[Discord:${this.id}] Creating Discord client...`);
 
     this.client = new Client({
       intents: [
@@ -182,10 +165,10 @@ export class DiscordProvider implements GatewayProvider {
     });
 
     this.setupListeners();
-    logger.info(`[Discord:${channelId}] Logging in with token...`);
-    this.client.login(token).catch((err) => {
-      logger.error(`[Discord:${channelId}] Login failed:`, err);
-      void markChannelError(channelId, err).catch(() => undefined);
+    logger.info(`[Discord:${this.id}] Logging in with token...`);
+    this.client.login(context.credentials.token as string).catch((err) => {
+      logger.error(`[Discord:${this.id}] Login failed:`, err);
+      void markChannelError(this.id, err).catch(() => undefined);
     });
   }
 
@@ -213,19 +196,19 @@ export class DiscordProvider implements GatewayProvider {
     });
 
     this.client.on(Events.ClientReady, (readyClient) => {
-      logger.info(`[Discord:${this.channelId}] ✓ Connected as ${readyClient.user.tag} (${readyClient.user.id})`);
-      logger.info(`[Discord:${this.channelId}] Guilds: ${readyClient.guilds.cache.size}`);
+      logger.info(`[Discord:${this.id}] ✓ Connected as ${readyClient.user.tag} (${readyClient.user.id})`);
+      logger.info(`[Discord:${this.id}] Guilds: ${readyClient.guilds.cache.size}`);
       if (readyClient.guilds.cache.size > 0) {
-        logger.info(`[Discord:${this.channelId}] Guild names: ${readyClient.guilds.cache.map((g) => g.name).join(", ")}`);
+        logger.info(`[Discord:${this.id}] Guild names: ${readyClient.guilds.cache.map((g) => g.name).join(", ")}`);
       }
 
       const intents = Array.isArray(this.client.options.intents)
         ? this.client.options.intents.join(",")
         : this.client.options.intents.toArray().join(",");
       const partials = (this.client.options.partials ?? []).join(",") || "none";
-      logger.info(`[Discord:${this.channelId}] Client options: intents=${intents}, partials=${partials}`);
-      logger.info(`[Discord:${this.channelId}] DM debugging enabled. Waiting for MessageCreate events...`);
-      void markChannelReady(this.channelId, {
+      logger.info(`[Discord:${this.id}] Client options: intents=${intents}, partials=${partials}`);
+      logger.info(`[Discord:${this.id}] DM debugging enabled. Waiting for MessageCreate events...`);
+      void markChannelReady(this.id, {
         meta: {
           botTag: readyClient.user.tag,
           botId: readyClient.user.id,
@@ -233,51 +216,51 @@ export class DiscordProvider implements GatewayProvider {
         },
       }).catch(() => undefined);
       this.registerNativeCommands().catch((error) => {
-        logger.warn(`[Discord:${this.channelId}] Failed to register native commands:`, error);
+        logger.warn(`[Discord:${this.id}] Failed to register native commands:`, error);
       });
     });
 
     this.client.on(Events.Debug, (message) => {
       if (process.env.DEBUG_MODE === "true") {
-        logger.info(`[Discord:${this.channelId}] Debug: ${message}`);
+        logger.info(`[Discord:${this.id}] Debug: ${message}`);
       }
     });
 
     this.client.on(Events.Warn, (message) => {
-      logger.warn(`[Discord:${this.channelId}] Warn: ${message}`);
+      logger.warn(`[Discord:${this.id}] Warn: ${message}`);
     });
 
     this.client.on(Events.Error, (error) => {
-      logger.error(`[Discord:${this.channelId}] Error:`, error);
-      void markChannelDegraded(this.channelId, error).catch(() => undefined);
+      logger.error(`[Discord:${this.id}] Error:`, error);
+      void markChannelDegraded(this.id, error).catch(() => undefined);
     });
 
     this.client.on("disconnect", () => {
-      logger.warn(`[Discord:${this.channelId}] Disconnected from Discord`);
-      void markChannelDegraded(this.channelId, "Disconnected from Discord").catch(() => undefined);
+      logger.warn(`[Discord:${this.id}] Disconnected from Discord`);
+      void markChannelDegraded(this.id, "Disconnected from Discord").catch(() => undefined);
     });
 
     this.client.on("reconnecting", () => {
-      logger.info(`[Discord:${this.channelId}] Reconnecting to Discord...`);
-      void markChannelConnecting(this.channelId).catch(() => undefined);
+      logger.info(`[Discord:${this.id}] Reconnecting to Discord...`);
+      void markChannelConnecting(this.id).catch(() => undefined);
     });
 
     this.client.on(Events.ShardReady, (shardId) => {
-      logger.info(`[Discord:${this.channelId}] Shard ready: ${shardId}`);
-      void markChannelReady(this.channelId).catch(() => undefined);
+      logger.info(`[Discord:${this.id}] Shard ready: ${shardId}`);
+      void markChannelReady(this.id).catch(() => undefined);
     });
 
     this.client.on(Events.ShardResume, (shardId, replayedEvents) => {
-      logger.info(`[Discord:${this.channelId}] Shard resumed: ${shardId}, replayedEvents=${replayedEvents}`);
-      void markChannelReady(this.channelId).catch(() => undefined);
+      logger.info(`[Discord:${this.id}] Shard resumed: ${shardId}, replayedEvents=${replayedEvents}`);
+      void markChannelReady(this.id).catch(() => undefined);
     });
 
     this.client.on(Events.ShardDisconnect, (closeEvent, shardId) => {
       logger.warn(
-        `[Discord:${this.channelId}] Shard disconnected: shard=${shardId}, code=${closeEvent.code}, reason=${closeEvent.reason || "unknown"}`,
+        `[Discord:${this.id}] Shard disconnected: shard=${shardId}, code=${closeEvent.code}, reason=${closeEvent.reason || "unknown"}`,
       );
       void markChannelDegraded(
-        this.channelId,
+        this.id,
         `Shard disconnected: code=${closeEvent.code}, reason=${closeEvent.reason || "unknown"}`,
       ).catch(() => undefined);
     });
@@ -285,15 +268,17 @@ export class DiscordProvider implements GatewayProvider {
     this.client.on(Events.ThreadCreate, async (thread) => {
       try {
         const meta = await buildThreadConversationMeta(thread);
-        logger.info(`[Discord:${this.channelId}] ThreadCreate observed`, {
+        logger.info(`[Discord:${this.id}] ThreadCreate observed`, {
           threadId: thread.id,
           parentId: meta.parentId,
           starterMessageId: meta.starterMessageId,
           name: meta.threadName,
         });
 
-        await publishConversationCreateEvent({
-          channelId: this.channelId,
+        const admission = await this.context.route(scopeOf(thread.id, meta.parentId, thread.guildId));
+        if (!admission) return;
+        await this.context.emit(conversationCreateEvent({
+          channelId: admission.channelId,
           provider: "discord",
           externalChatId: thread.id,
           externalMessageId: meta.starterMessageId ?? `thread:${thread.id}`,
@@ -332,9 +317,9 @@ export class DiscordProvider implements GatewayProvider {
             guildName: thread.guild?.name ?? null,
             parentId: meta.parentId,
           },
-        });
+        }));
       } catch (error) {
-        logger.error(`[Discord:${this.channelId}] Failed to inspect thread create:`, error);
+        logger.error(`[Discord:${this.id}] Failed to inspect thread create:`, error);
       }
     });
 
@@ -359,7 +344,7 @@ export class DiscordProvider implements GatewayProvider {
         parentMessageId = starter?.id ?? null;
       }
 
-      logger.info(`[Discord:${this.channelId}] MessageCreate event observed:`, {
+      logger.info(`[Discord:${this.id}] MessageCreate event observed:`, {
         messageId: message.id,
         authorId: message.author?.id,
         authorTag: message.author?.tag,
@@ -375,17 +360,22 @@ export class DiscordProvider implements GatewayProvider {
       });
 
       if (message.author.bot) {
-        logger.info(`[Discord:${this.channelId}] Ignoring bot-authored message ${message.id}`);
+        logger.info(`[Discord:${this.id}] Ignoring bot-authored message ${message.id}`);
         return;
       }
 
-      const accepted = await shouldAcceptDiscordInboundMessage(this.channelId, message);
-      if (!accepted) {
-        logger.info(`[Discord:${this.channelId}] Ignoring message ${message.id}: mention required by inbound config`);
+      const botUserId = message.client.user?.id;
+      const admission = await this.context.admit({
+        scope: scopeOf(message.channelId, parentConversationId, message.guildId),
+        direct: isDM,
+        mentioned: Boolean(botUserId && message.mentions.users.has(botUserId)),
+      });
+      if (!admission) {
+        logger.info(`[Discord:${this.id}] Ignoring message ${message.id}: nobody answers it`);
         return;
       }
 
-      logger.info(`[Discord:${this.channelId}] ← Message received:`, {
+      logger.info(`[Discord:${this.id}] ← Message received:`, {
         author: `${message.author.tag} (${message.author.id})`,
         channelId: message.channelId,
         guildId: message.guildId || "DM",
@@ -397,7 +387,7 @@ export class DiscordProvider implements GatewayProvider {
 
       if ("sendTyping" in message.channel) {
         await message.channel.sendTyping().catch((error) => {
-          logger.warn(`[Discord:${this.channelId}] Failed to send typing indicator:`, error);
+          logger.warn(`[Discord:${this.id}] Failed to send typing indicator:`, error);
         });
       }
 
@@ -424,7 +414,7 @@ export class DiscordProvider implements GatewayProvider {
       const inboundEventBase = {
         eventId: randomUUID(),
         timestamp: Date.now(),
-        channelId: this.channelId,
+        channelId: admission.channelId,
         provider: "discord" as const,
         externalChatId: message.channelId,
         externalMessageId: message.id,
@@ -497,23 +487,23 @@ export class DiscordProvider implements GatewayProvider {
       };
 
       if (channelCommand) {
-        logger.info(`[Discord:${this.channelId}] → Publishing command event ${inboundEvent.eventId.slice(0, 8)}`, {
+        logger.info(`[Discord:${this.id}] → Publishing command event ${inboundEvent.eventId.slice(0, 8)}`, {
           externalChatId: inboundEvent.externalChatId,
           externalMessageId: inboundEvent.externalMessageId,
           command: channelCommand.name,
         });
-        await publishInboundEvent(inboundEvent);
+        await this.context.emit(inboundEvent);
         return;
       }
 
-      logger.info(`[Discord:${this.channelId}] → Publishing inbound event ${inboundEvent.eventId.slice(0, 8)}`, {
+      logger.info(`[Discord:${this.id}] → Publishing inbound event ${inboundEvent.eventId.slice(0, 8)}`, {
         externalChatId: inboundEvent.externalChatId,
         externalMessageId: inboundEvent.externalMessageId,
         bindingKey: inboundEvent.bindingKey,
         blockTypes: inboundEvent.content.map((block) => block.type).join(","),
       });
-      await publishInboundEvent(inboundEvent);
-      logger.info(`[Discord:${this.channelId}] ✓ Inbound event published ${inboundEvent.eventId.slice(0, 8)}`);
+      await this.context.emit(inboundEvent);
+      logger.info(`[Discord:${this.id}] ✓ Inbound event published ${inboundEvent.eventId.slice(0, 8)}`);
     });
   }
 
@@ -556,7 +546,7 @@ export class DiscordProvider implements GatewayProvider {
         const downloaded = await downloadInboundUrl({
           url: sourceUrl,
           maxBytes,
-          label: `discord:${this.channelId}:${label}`,
+          label: `discord:${this.id}:${label}`,
           allowedHosts: DISCORD_DOWNLOAD_ALLOWED_HOST_SUFFIXES,
           timeoutMs: DISCORD_DOWNLOAD_TIMEOUT_MS,
         });
@@ -580,9 +570,9 @@ export class DiscordProvider implements GatewayProvider {
             originalUrl: sourceUrl,
           });
         }
-        logger.info(`[Discord:${this.channelId}] Attachment queued for ingest: ${attachment.name || "unnamed"} (${attachment.contentType || kind})`);
+        logger.info(`[Discord:${this.id}] Attachment queued for ingest: ${attachment.name || "unnamed"} (${attachment.contentType || kind})`);
       } catch (error) {
-        logger.warn(`[Discord:${this.channelId}] attachment download failed`, { name: attachment.name, url: sourceUrl, error });
+        logger.warn(`[Discord:${this.id}] attachment download failed`, { name: attachment.name, url: sourceUrl, error });
         blocks.push({
           type: "text",
           text: kind === "image" ? "[Image unavailable]" : `[Attachment unavailable: ${sanitizeFilename(attachment.name, "file")}]`,
@@ -597,14 +587,14 @@ export class DiscordProvider implements GatewayProvider {
       source: "discord",
       images,
       files,
-      label: `discord:${this.channelId}`,
+      label: `discord:${this.id}`,
     });
     return [...blocks, ...ingested.blocks];
   }
 
   private async registerNativeCommands() {
     if (!this.client.application) {
-      logger.warn(`[Discord:${this.channelId}] Application unavailable; native command registration skipped`);
+      logger.warn(`[Discord:${this.id}] Application unavailable; native command registration skipped`);
       return;
     }
 
@@ -612,7 +602,7 @@ export class DiscordProvider implements GatewayProvider {
       name: command.name,
       description: command.description,
     })));
-    logger.info(`[Discord:${this.channelId}] Native commands registered: ${GATEWAY_CHANNEL_COMMAND_SPECS.map((command) => command.slash).join(", ")}`);
+    logger.info(`[Discord:${this.id}] Native commands registered: ${GATEWAY_CHANNEL_COMMAND_SPECS.map((command) => command.slash).join(", ")}`);
   }
 
   private async handleCommandInteraction(interaction: CommandInteraction, providerEvent: unknown) {
@@ -640,9 +630,12 @@ export class DiscordProvider implements GatewayProvider {
       fallbackId: channelId,
     });
 
+    const admission = await this.context.route(scopeOf(channelId, parentConversationId, interaction.guildId));
+    if (!admission) return;
+
     if (!interaction.deferred && !interaction.replied) {
       await interaction.reply({ content: "Command received.", ephemeral: true }).catch((error) => {
-        logger.warn(`[Discord:${this.channelId}] Failed to acknowledge command interaction:`, error);
+        logger.warn(`[Discord:${this.id}] Failed to acknowledge command interaction:`, error);
       });
     }
 
@@ -650,7 +643,7 @@ export class DiscordProvider implements GatewayProvider {
       eventId: randomUUID(),
       timestamp: Date.now(),
       eventType: "channel_command",
-      channelId: this.channelId,
+      channelId: admission.channelId,
       provider: "discord",
       externalChatId: channelId,
       externalMessageId: `${DISCORD_NATIVE_COMMAND_MESSAGE_PREFIX}${interaction.id}`,
@@ -704,16 +697,16 @@ export class DiscordProvider implements GatewayProvider {
       },
     };
 
-    logger.info(`[Discord:${this.channelId}] → Publishing native command event ${inboundEvent.eventId.slice(0, 8)}`, {
+    logger.info(`[Discord:${this.id}] → Publishing native command event ${inboundEvent.eventId.slice(0, 8)}`, {
       externalChatId: inboundEvent.externalChatId,
       externalMessageId: inboundEvent.externalMessageId,
       command: command.name,
     });
-    await publishInboundEvent(inboundEvent);
+    await this.context.emit(inboundEvent);
   }
 
-  public async handleOutbound(cmd: PlannedGatewayOutboundCommand) {
-    logger.info(`[Discord:${this.channelId}] → Sending message to ${cmd.externalChatId}:`, {
+  public async deliver(cmd: PlannedGatewayOutboundCommand, admission: Admission) {
+    logger.info(`[Discord:${this.id}] → Sending message to ${cmd.externalChatId}:`, {
       contentPreview: cmd.content.map((c: { type: string; text?: string }) => (c.type === "text" ? c.text?.slice(0, 30) : c.type)).join(", "),
       replyTo: cmd.replyToExternalMessageId?.slice(0, 8) || "none",
       sessionMessageId: cmd.sessionMessageId ?? "none",
@@ -722,15 +715,15 @@ export class DiscordProvider implements GatewayProvider {
     try {
       const channel = await this.client.channels.fetch(cmd.externalChatId);
       if (!channel) {
-        logger.error(`[Discord:${this.channelId}] Channel not found: ${cmd.externalChatId}`);
+        logger.error(`[Discord:${this.id}] Channel not found: ${cmd.externalChatId}`);
         return { success: false as const, error: `Channel not found: ${cmd.externalChatId}` };
       }
       if (!channel.isTextBased()) {
-        logger.error(`[Discord:${this.channelId}] Channel is not text-based: ${cmd.externalChatId}`);
+        logger.error(`[Discord:${this.id}] Channel is not text-based: ${cmd.externalChatId}`);
         return { success: false as const, error: `Channel is not text-based: ${cmd.externalChatId}` };
       }
 
-      const channelConfig = await getSpaceChannelConfig<DiscordChannelConfig>(this.channelId);
+      const channelConfig = admission.config as DiscordChannelConfig | null;
       const plan = cmd.deliveryPlan?.adapter === "discord"
         ? cmd.deliveryPlan
         : await buildDiscordDeliveryPlan(cmd, channelConfig);
@@ -739,7 +732,7 @@ export class DiscordProvider implements GatewayProvider {
       const hasRenderableContent = Boolean(plan.primaryText.trim()) || files.length > 0;
 
       if (plan.mode === "upsert" && !hasRenderableContent) {
-        logger.info(`[Discord:${this.channelId}] Skipping empty rich_status update`, {
+        logger.info(`[Discord:${this.id}] Skipping empty rich_status update`, {
           commandId: cmd.commandId,
           sessionMessageId: cmd.sessionMessageId ?? "none",
         });
@@ -748,14 +741,14 @@ export class DiscordProvider implements GatewayProvider {
 
       const turnAnchorMessageId = plan.turnAnchorMessageId?.trim() || "";
       const cachedTurnMessageId = turnAnchorMessageId
-        ? await getTurnMessageExternalRef(this.channelId, turnAnchorMessageId).catch(() => null)
+        ? await getTurnMessageExternalRef(this.id, turnAnchorMessageId).catch(() => null)
         : null;
       const editTargetMessageId = plan.preferredEditExternalMessageId?.trim().length
         ? plan.preferredEditExternalMessageId
         : (cachedTurnMessageId ?? undefined);
 
       if (!plan.primaryText && files.length === 0) {
-        logger.info(`[Discord:${this.channelId}] Skipping empty outbound message`, {
+        logger.info(`[Discord:${this.id}] Skipping empty outbound message`, {
           commandId: cmd.commandId,
           renderMode: plan.mode,
           source: typeof cmd.meta?.source === "string" ? cmd.meta.source : "unknown",
@@ -769,7 +762,7 @@ export class DiscordProvider implements GatewayProvider {
         if (target) {
           await target.edit({ content: plan.primaryText, allowedMentions: DISCORD_ALLOWED_MENTIONS });
           if (turnAnchorMessageId) {
-            await setTurnMessageExternalRef(this.channelId, turnAnchorMessageId, target.id).catch((error) => logger.error("[Discord] failed to persist edited turn message ref", { channelId: this.channelId, turnAnchorMessageId, externalMessageId: target.id, error }));
+            await setTurnMessageExternalRef(this.id, turnAnchorMessageId, target.id).catch((error) => logger.error("[Discord] failed to persist edited turn message ref", { channelId: this.id, turnAnchorMessageId, externalMessageId: target.id, error }));
           }
 
           if (plan.continuationChunks.length > 0) {
@@ -786,13 +779,13 @@ export class DiscordProvider implements GatewayProvider {
             }
           }
 
-          logger.info(`[Discord:${this.channelId}] ✓ Message edited successfully: ${target.id}`);
+          logger.info(`[Discord:${this.id}] ✓ Message edited successfully: ${target.id}`);
           return { success: true as const, externalMessageId: target.id };
         }
       }
 
       if (!("send" in textChannel)) {
-        logger.error(`[Discord:${this.channelId}] Channel ${cmd.externalChatId} does not support sending messages`);
+        logger.error(`[Discord:${this.id}] Channel ${cmd.externalChatId} does not support sending messages`);
         return { success: false as const, error: "Channel does not support sending messages" };
       }
 
@@ -804,7 +797,7 @@ export class DiscordProvider implements GatewayProvider {
       const sendableChannel = textChannel as Extract<typeof textChannel, { send: (options: MessageCreateOptions) => Promise<unknown> }>;
       const sentMsg = (await sendableChannel.send(messageOptions)) as { id: string };
       if (turnAnchorMessageId) {
-        await setTurnMessageExternalRef(this.channelId, turnAnchorMessageId, sentMsg.id).catch((error) => logger.error("[Discord] failed to persist sent turn message ref", { channelId: this.channelId, turnAnchorMessageId, externalMessageId: sentMsg.id, error }));
+        await setTurnMessageExternalRef(this.id, turnAnchorMessageId, sentMsg.id).catch((error) => logger.error("[Discord] failed to persist sent turn message ref", { channelId: this.id, turnAnchorMessageId, externalMessageId: sentMsg.id, error }));
       }
 
       let previousMessageId = sentMsg.id;
@@ -819,21 +812,21 @@ export class DiscordProvider implements GatewayProvider {
         previousMessageId = continuation.id;
       }
 
-      logger.info(`[Discord:${this.channelId}] ✓ Message sent successfully: ${sentMsg.id}`);
+      logger.info(`[Discord:${this.id}] ✓ Message sent successfully: ${sentMsg.id}`);
       return { success: true as const, externalMessageId: sentMsg.id };
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      logger.error(`[Discord:${this.channelId}] ✗ Failed to send message:`, errorMessage);
+      logger.error(`[Discord:${this.id}] ✗ Failed to send message:`, errorMessage);
       if (error instanceof Error && error.stack) {
-        logger.error(`[Discord:${this.channelId}] Stack trace:`, error.stack.split("\n").slice(0, 3).join("\n"));
+        logger.error(`[Discord:${this.id}] Stack trace:`, error.stack.split("\n").slice(0, 3).join("\n"));
       }
       return { success: false as const, error: errorMessage };
     }
   }
 
   public destroy() {
-    logger.info(`[Discord:${this.channelId}] Destroying Discord client...`);
+    logger.info(`[Discord:${this.id}] Destroying Discord client...`);
     this.client.destroy();
-    logger.info(`[Discord:${this.channelId}] Discord client destroyed`);
+    logger.info(`[Discord:${this.id}] Discord client destroyed`);
   }
 }

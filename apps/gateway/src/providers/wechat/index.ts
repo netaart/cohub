@@ -4,11 +4,9 @@ import type { WeChatChannelConfig } from "@cohub/protocol/gateway";
 import type { GatewayInboundEvent, GatewaySessionOutput } from "@cohub/protocol/gateway";
 import type { PlannedGatewayOutboundCommand } from "@cohub/protocol/gateway";
 import { randomUUID } from "node:crypto";
-import type { GatewayProvider, GatewayOutboundContext } from "../base.js";
+import type { Admission, ConnectorListener, GatewayOutboundContext, ListenerContext } from "../base.js";
 import { deliverWeChatReply } from "./outbound.js";
-import { publishInboundEvent } from "../../bus.js";
 import { resolveChannelCommand } from "../../channel-commands.js";
-import { getSpaceChannelConfig } from "../../redis.js";
 import { getWeChatUpdates, notifyWeChatStart, notifyWeChatStop } from "./api.js";
 import {
   getWeChatContextToken,
@@ -127,15 +125,17 @@ const getSessionOutput = (cmd: PlannedGatewayOutboundCommand): GatewaySessionOut
   return output as GatewaySessionOutput;
 };
 
-export class WeChatProvider implements GatewayProvider {
+export class WeChatListener implements ConnectorListener {
   private readonly abortController = new AbortController();
   private readonly credentials: ResolvedCredentials;
+  private readonly id: string;
   private healthReady = false;
 
-  constructor(private readonly channelId: string, credentials: WeChatCredentials) {
-    this.credentials = resolveCredentials(credentials);
+  constructor(private readonly context: ListenerContext) {
+    this.id = context.id;
+    this.credentials = resolveCredentials(context.credentials as WeChatCredentials);
     void this.start().catch((error) => {
-      if (!this.abortController.signal.aborted) logger.error(`[WeChat:${channelId}] poll loop stopped`, error);
+      if (!this.abortController.signal.aborted) logger.error(`[WeChat:${this.id}] poll loop stopped`, error);
     });
   }
 
@@ -144,21 +144,21 @@ export class WeChatProvider implements GatewayProvider {
     void this.notifyStop();
   }
 
-  async handleOutbound(cmd: PlannedGatewayOutboundCommand, context?: GatewayOutboundContext) {
+  async deliver(cmd: PlannedGatewayOutboundCommand, admission: Admission, context?: GatewayOutboundContext) {
     if (cmd.provider !== "wechat") return { success: false, error: "provider mismatch", retryable: false };
     const externalChatId = cmd.externalChatId?.trim();
     if (!externalChatId) return { success: false, error: "missing externalChatId", retryable: false };
     const output = getSessionOutput(cmd);
-    const config = await getSpaceChannelConfig<WeChatChannelConfig>(this.channelId);
+    const config = admission.config as WeChatChannelConfig | null;
     if (output?.type === "session.turn.patch" && config?.outbound?.showIntermediateStatus !== true) return { success: true };
     const result = await deliverWeChatReply({
       command: cmd,
       credentials: this.credentials,
-      contextToken: await getWeChatContextToken(this.channelId, externalChatId),
+      contextToken: await getWeChatContextToken(this.id, externalChatId),
       context,
     });
-    if (result.externalMessageId) await updateWeChatStatus(this.channelId, { lastOutboundAt: Date.now() });
-    if (!result.success) await updateWeChatStatus(this.channelId, { lastErrorAt: Date.now(), lastError: result.error });
+    if (result.externalMessageId) await updateWeChatStatus(this.id, { lastOutboundAt: Date.now() });
+    if (!result.success) await updateWeChatStatus(this.id, { lastErrorAt: Date.now(), lastError: result.error });
     return result;
   }
 
@@ -174,10 +174,10 @@ export class WeChatProvider implements GatewayProvider {
         token: this.credentials.token,
       });
       if ((response.ret !== undefined && response.ret !== 0) || (response.errcode !== undefined && response.errcode !== 0)) {
-        logger.warn(`[WeChat:${this.channelId}] notifyStart failed ret=${response.ret} errcode=${response.errcode} errmsg=${response.errmsg ?? ""}`);
+        logger.warn(`[WeChat:${this.id}] notifyStart failed ret=${response.ret} errcode=${response.errcode} errmsg=${response.errmsg ?? ""}`);
       }
     } catch (error) {
-      logger.warn(`[WeChat:${this.channelId}] notifyStart failed`, error);
+      logger.warn(`[WeChat:${this.id}] notifyStart failed`, error);
     }
   }
 
@@ -188,16 +188,16 @@ export class WeChatProvider implements GatewayProvider {
         token: this.credentials.token,
       });
       if ((response.ret !== undefined && response.ret !== 0) || (response.errcode !== undefined && response.errcode !== 0)) {
-        logger.warn(`[WeChat:${this.channelId}] notifyStop failed ret=${response.ret} errcode=${response.errcode} errmsg=${response.errmsg ?? ""}`);
+        logger.warn(`[WeChat:${this.id}] notifyStop failed ret=${response.ret} errcode=${response.errcode} errmsg=${response.errmsg ?? ""}`);
       }
     } catch (error) {
-      logger.warn(`[WeChat:${this.channelId}] notifyStop failed`, error);
+      logger.warn(`[WeChat:${this.id}] notifyStop failed`, error);
     }
   }
 
   private async pollLoop() {
-    let getUpdatesBuf = await getWeChatSyncBuf(this.channelId);
-    if (!getUpdatesBuf) logger.info(`[WeChat:${this.channelId}] no sync cursor found, starting fresh`);
+    let getUpdatesBuf = await getWeChatSyncBuf(this.id);
+    if (!getUpdatesBuf) logger.info(`[WeChat:${this.id}] no sync cursor found, starting fresh`);
 
     let timeoutMs = DEFAULT_LONG_POLL_TIMEOUT_MS;
     let consecutiveFailures = 0;
@@ -220,12 +220,12 @@ export class WeChatProvider implements GatewayProvider {
         if (apiError) {
           const isSessionExpired = response.ret === SESSION_EXPIRED_ERRCODE || response.errcode === SESSION_EXPIRED_ERRCODE;
           const errorMessage = `ret=${response.ret} errcode=${response.errcode} errmsg=${response.errmsg ?? ""}`;
-          await updateWeChatStatus(this.channelId, { lastErrorAt: Date.now(), lastError: errorMessage });
+          await updateWeChatStatus(this.id, { lastErrorAt: Date.now(), lastError: errorMessage });
           if (isSessionExpired) {
             consecutiveFailures = 0;
-            logger.warn(`[WeChat:${this.channelId}] session expired, backing off ${SESSION_EXPIRED_BACKOFF_MS}ms`);
+            logger.warn(`[WeChat:${this.id}] session expired, backing off ${SESSION_EXPIRED_BACKOFF_MS}ms`);
             this.healthReady = false;
-            void markChannelError(this.channelId, errorMessage, {
+            void markChannelError(this.id, errorMessage, {
               reasonCode: "auth_failed",
               message: "Authentication failed",
             }).catch(() => undefined);
@@ -233,9 +233,9 @@ export class WeChatProvider implements GatewayProvider {
             continue;
           }
           consecutiveFailures += 1;
-          logger.warn(`[WeChat:${this.channelId}] getUpdates failed ${errorMessage}`);
+          logger.warn(`[WeChat:${this.id}] getUpdates failed ${errorMessage}`);
           this.healthReady = false;
-          void markChannelDegraded(this.channelId, errorMessage).catch(() => undefined);
+          void markChannelDegraded(this.id, errorMessage).catch(() => undefined);
           const delay = consecutiveFailures >= MAX_CONSECUTIVE_FAILURES ? BACKOFF_DELAY_MS : RETRY_DELAY_MS;
           if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) consecutiveFailures = 0;
           await sleep(delay, this.abortController.signal);
@@ -243,10 +243,10 @@ export class WeChatProvider implements GatewayProvider {
         }
 
         consecutiveFailures = 0;
-        await updateWeChatStatus(this.channelId, { lastPollAt: Date.now() });
+        await updateWeChatStatus(this.id, { lastPollAt: Date.now() });
         if (!this.healthReady) {
           this.healthReady = true;
-          void markChannelReady(this.channelId).catch(() => undefined);
+          void markChannelReady(this.id).catch(() => undefined);
         }
         for (const message of response.msgs ?? []) {
           await this.publishMessage(message);
@@ -254,18 +254,18 @@ export class WeChatProvider implements GatewayProvider {
 
         if (response.get_updates_buf) {
           getUpdatesBuf = response.get_updates_buf;
-          await setWeChatSyncBuf(this.channelId, getUpdatesBuf);
+          await setWeChatSyncBuf(this.id, getUpdatesBuf);
         }
       } catch (error) {
         if (this.abortController.signal.aborted) return;
         consecutiveFailures += 1;
-        logger.error(`[WeChat:${this.channelId}] getUpdates error`, error);
-        await updateWeChatStatus(this.channelId, {
+        logger.error(`[WeChat:${this.id}] getUpdates error`, error);
+        await updateWeChatStatus(this.id, {
           lastErrorAt: Date.now(),
           lastError: error instanceof Error ? error.message : String(error),
         });
         this.healthReady = false;
-        void markChannelDegraded(this.channelId, error).catch(() => undefined);
+        void markChannelDegraded(this.id, error).catch(() => undefined);
         const delay = consecutiveFailures >= MAX_CONSECUTIVE_FAILURES ? BACKOFF_DELAY_MS : RETRY_DELAY_MS;
         if (consecutiveFailures >= MAX_CONSECUTIVE_FAILURES) consecutiveFailures = 0;
         await sleep(delay, this.abortController.signal).catch(() => undefined);
@@ -301,7 +301,7 @@ export class WeChatProvider implements GatewayProvider {
           const image = await downloadImageItem({
             item,
             cdnBaseUrl: this.credentials.cdnBaseUrl,
-            channelId: this.channelId,
+            channelId: this.id,
             externalMessageId,
           });
           if (!image) {
@@ -310,7 +310,7 @@ export class WeChatProvider implements GatewayProvider {
           }
           downloadedImages.push({ id: `image-${downloadedImages.length}`, buffer: image.buffer, mediaType: image.mediaType });
         } catch (error) {
-          logger.warn(`[WeChat:${this.channelId}] image download failed`, error);
+          logger.warn(`[WeChat:${this.id}] image download failed`, error);
           content.push({ type: "text", text: "[Image unavailable]" });
         }
       }
@@ -325,7 +325,7 @@ export class WeChatProvider implements GatewayProvider {
           const file = await downloadAttachmentItem({
             item,
             cdnBaseUrl: this.credentials.cdnBaseUrl,
-            channelId: this.channelId,
+            channelId: this.id,
             externalMessageId,
           });
           if (!file) {
@@ -342,7 +342,7 @@ export class WeChatProvider implements GatewayProvider {
             mediaType: file.mediaType,
           });
         } catch (error) {
-          logger.warn(`[WeChat:${this.channelId}] file download failed`, error);
+          logger.warn(`[WeChat:${this.id}] file download failed`, error);
           content.push({ type: "text", text: "[File unavailable]" });
         }
       }
@@ -367,7 +367,7 @@ export class WeChatProvider implements GatewayProvider {
             name: file.filename,
             relativePath: file.relativePath,
           })),
-          label: `wechat:${this.channelId}`,
+          label: `wechat:${this.id}`,
         });
         content.push(...ingested.blocks);
       } finally {
@@ -382,17 +382,19 @@ export class WeChatProvider implements GatewayProvider {
     const fromUserId = message.from_user_id?.trim();
     if (!fromUserId) return;
 
+    const admission = await this.context.admit({ scope: [fromUserId], direct: true, mentioned: false });
+    if (!admission) return;
     const externalMessageId = messageExternalId(message);
-    const reserved = await reserveWeChatMessage(this.channelId, externalMessageId);
+    const reserved = await reserveWeChatMessage(this.id, externalMessageId);
     if (!reserved) return;
 
     const text = textFromMessage(message);
-    const bindingKey = `wechat:${this.credentials.accountId ?? this.channelId}:dm:${fromUserId}`;
+    const bindingKey = `wechat:${this.credentials.accountId ?? this.id}:dm:${fromUserId}`;
     const channelCommand = resolveChannelCommand(text);
     const eventBase = {
-      eventId: `wechat:${this.channelId}:${externalMessageId}`,
+      eventId: `wechat:${this.id}:${externalMessageId}`,
       timestamp: message.create_time_ms ?? Date.now(),
-      channelId: this.channelId,
+      channelId: admission.channelId,
       provider: "wechat" as const,
       externalChatId: fromUserId,
       externalMessageId,
@@ -425,7 +427,7 @@ export class WeChatProvider implements GatewayProvider {
 
     const content = await this.contentFromMessage(message, externalMessageId, eventBase);
     if (content.length === 0) {
-      await releaseWeChatMessageReservation(this.channelId, externalMessageId).catch(() => undefined);
+      await releaseWeChatMessageReservation(this.id, externalMessageId).catch(() => undefined);
       return;
     }
 
@@ -434,11 +436,11 @@ export class WeChatProvider implements GatewayProvider {
       : { ...eventBase, content, eventType: "message_create" };
 
     try {
-      await publishInboundEvent(event);
-      await updateWeChatStatus(this.channelId, { lastInboundAt: Date.now() });
-      if (message.context_token) await setWeChatContextToken(this.channelId, fromUserId, message.context_token);
+      await this.context.emit(event);
+      await updateWeChatStatus(this.id, { lastInboundAt: Date.now() });
+      if (message.context_token) await setWeChatContextToken(this.id, fromUserId, message.context_token);
     } catch (error) {
-      await releaseWeChatMessageReservation(this.channelId, externalMessageId).catch(() => undefined);
+      await releaseWeChatMessageReservation(this.id, externalMessageId).catch(() => undefined);
       throw error;
     }
   }

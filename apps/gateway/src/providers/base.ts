@@ -1,3 +1,5 @@
+import type { ChannelConfig, GatewayInboundEvent, PlannedGatewayOutboundCommand } from "@cohub/protocol/gateway";
+
 export class OutboundDeliveryUnknownError extends Error {
   override name = "OutboundDeliveryUnknownError";
 }
@@ -15,17 +17,35 @@ export type GatewayOutboundContext = {
   checkpoint: <T, P = undefined>(itemId: string, send: (prepared: P) => Promise<T>, prepare?: () => Promise<P>) => Promise<T>;
 };
 
-export interface GatewayProvider {
+/** Where a message is and how it addresses the bot. The host decides from these which Space channel hears it. */
+export type InboundFacts = {
+  /** Thread, chat and server ids, most specific first. */
+  scope: string[];
+  direct: boolean;
+  mentioned: boolean;
+};
+
+/** The Space channel an inbound message was routed to. */
+export type Admission = {
+  channelId: string;
+  config: ChannelConfig | null;
+};
+
+export type ListenerContext = {
+  /** Names this listener's health and stored state. */
+  id: string;
+  credentials: Record<string, unknown>;
+  /** The Space channel that owns a conversation, whatever the message says. */
+  route(scope: string[]): Promise<Admission | null>;
+  /** The Space channel that answers this message, or null when nobody does: ask before doing any work for it. */
+  admit(facts: InboundFacts): Promise<Admission | null>;
+  emit(event: GatewayInboundEvent): Promise<void>;
+};
+
+/** A connector's live side: it hears the service for one account and delivers replies into it. */
+export interface ConnectorListener {
   destroy(): void;
-  handleOutbound(cmd: {
-    commandId: string;
-    provider: string;
-    channelId: string;
-    externalChatId: string;
-    deliveryPlan?: unknown;
-    content?: unknown[];
-    meta?: Record<string, unknown> | null;
-    replyToExternalMessageId?: string;
-    sessionMessageId?: string;
-  }, context?: GatewayOutboundContext): Promise<GatewayOutboundResult>;
+  deliver(cmd: PlannedGatewayOutboundCommand, admission: Admission, context?: GatewayOutboundContext): Promise<GatewayOutboundResult>;
 }
+
+export type ListenerFactory = (context: ListenerContext) => ConnectorListener;

@@ -54,6 +54,7 @@ import { listenOutboundCommands, initOutboundConsumerGroup } from "./bus.js";
 import { summarizeRedisUrl } from "./logging.js";
 import { gatewayConfig } from "./config.js";
 import { GatewayManager } from "./manager/index.js";
+import { admissionForOutbound, createListenerContext } from "./listener-host.js";
 import {
   BOARD_SCRIPT_MAX_BROADCASTS_PER_SECOND,
   consumeBoardAwarenessRate,
@@ -1024,7 +1025,7 @@ async function main() {
 
     logger.info(`[Gateway] Routing command ${cmd.commandId} to ${cmd.provider} provider`);
     try {
-      const result = await provider.handleOutbound(cmd, context);
+      const result = await provider.deliver(cmd, await admissionForOutbound(cmd), context);
       if (result.success) {
         // Only stamp outbound activity when a message was actually delivered.
         if (result.externalMessageId) {
@@ -1617,19 +1618,13 @@ async function main() {
       logger.info(`[Debug] Initializing test channel: ${channelId} (${providerType})`);
 
       if (providerType === "discord" && typeof credential === "string") {
-        const { DiscordProvider } = await import("./providers/discord/index.js");
-        const provider = new DiscordProvider(channelId, credential);
+        const { DiscordListener } = await import("./providers/discord/index.js");
         // @ts-expect-error
-        manager.providers.set(channelId, provider);
+        manager.providers.set(channelId, new DiscordListener(createListenerContext(channelId, { token: credential })));
       } else if (providerType === "feishu" && typeof credential === "object") {
-        const { FeishuProvider } = await import("./providers/feishu/index.js");
-        const provider = new FeishuProvider(channelId, {
-          appId: credential.appId,
-          appSecret: credential.appSecret,
-          brand: (credential.brand as "feishu" | "lark") ?? "feishu",
-        });
+        const { FeishuListener } = await import("./providers/feishu/index.js");
         // @ts-expect-error
-        manager.providers.set(channelId, provider);
+        manager.providers.set(channelId, new FeishuListener(createListenerContext(channelId, credential)));
       }
     };
 
