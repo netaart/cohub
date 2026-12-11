@@ -314,7 +314,7 @@ onMount(() => {
 
 <div class="min-h-screen bg-bg-primary">
 	<PublicHeader cta="open-app" />
-	<main class="mx-auto grid w-full max-w-[1040px] gap-10 px-5 pt-10 pb-20 sm:px-8 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:gap-16 lg:pt-20">
+	<main class="mx-auto grid w-full grid-cols-1 max-w-[1040px] gap-10 px-5 pt-10 pb-20 sm:px-8 lg:grid-cols-[minmax(0,1.05fr)_minmax(0,1fr)] lg:gap-16 lg:pt-20">
 		<section class="flex flex-col gap-8">
 			<div>
 				<h1 class="text-[34px] leading-[1.05] font-semibold tracking-[-0.03em] text-text-primary sm:text-[44px]">{m.gift_page_title({}, { locale })}</h1>
