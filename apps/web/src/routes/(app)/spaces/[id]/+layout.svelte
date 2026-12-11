@@ -22,7 +22,6 @@ type WorkspaceRouteData = {
 		| "app"
 		| "task";
 	sessionId: string | null;
-	filePath: string | null;
 	windowKind: WindowKind | null;
 	windowKey: string | null;
 	checkpointId: string | null;
@@ -52,7 +51,6 @@ const workspaceData = $derived.by(() => {
 		spaceId: data.spaceId as string,
 		view: data.view,
 		sessionId: data.sessionId ?? null,
-		filePath: data.filePath ?? null,
 		windowKind: data.windowKind ?? null,
 		windowKey: data.windowKey ?? null,
 		checkpointId: data.checkpointId ?? null,

@@ -47,8 +47,6 @@ export const load: PageServerLoad = async ({
 		return {
 			mode: "ready" as const,
 			app,
-			/** @deprecated Use app. Kept for Work-era public page consumers. */
-			work: app,
 			space: result.detail.space,
 			owner: result.detail.owner,
 			publisher: result.detail.publisher,

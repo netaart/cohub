@@ -252,7 +252,6 @@ type Props = {
 			| "app"
 			| "task";
 		sessionId?: string | null;
-		filePath?: string | null;
 		windowKind?: "file" | "board" | "port" | "app" | null;
 		windowKey?: string | null;
 		checkpointId?: string | null;
@@ -290,8 +289,6 @@ const routePreviewRef = $derived.by((): WindowRef | null => {
 	if (preview) return preview;
 	const legacyFile = searchParams.get("file");
 	if (legacyFile) return { kind: "file", key: legacyFile };
-	// Legacy residual for old /files routes.
-	if (data.filePath) return { kind: "file", key: data.filePath };
 	return null;
 });
 const routeCheckpointId = $derived(data.checkpointId ?? null);

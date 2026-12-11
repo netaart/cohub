@@ -68,10 +68,6 @@ async function renewViewerGrant(input: {
 
 /**
  * Explicit consent: creates or replaces the grant for (app, viewer, space).
- * Written as a manual upsert so it works under both the legacy two-column and
- * the current three-column unique index — code and migration can roll out in
- * either order. Returns null on a write failure, or "migration_pending" when
- * the legacy index still reserves the (app, viewer) slot for another space.
  * Host consent never revives a revoked grant (checked under the row lock).
  */
 async function upsertViewerGrant(input: {
@@ -83,7 +79,7 @@ async function upsertViewerGrant(input: {
   scopeMode?: "extend";
   consent?: "host";
   offline: boolean;
-}): Promise<typeof appViewerGrants.$inferSelect | null | "migration_pending" | "consent_required"> {
+}): Promise<typeof appViewerGrants.$inferSelect | null | "consent_required"> {
   return db.transaction(async (tx) => {
     const key = and(
       eq(appViewerGrants.appId, input.appId),
@@ -115,10 +111,8 @@ async function upsertViewerGrant(input: {
     }).onConflictDoNothing().returning();
     if (inserted.length > 0) return inserted[0] ?? null;
 
-    // Lost a concurrent insert, or the legacy (app, viewer) unique index is
-    // still in place. Distinguish by re-reading the three-column key.
     const [raced] = await tx.select().from(appViewerGrants).where(key).limit(1).for("update");
-    if (!raced) return "migration_pending";
+    if (!raced) return null;
     return refused(raced) ? "consent_required" : (await write(raced))[0] ?? null;
   });
 }
@@ -347,9 +341,6 @@ router.post("/:id/authorize", async (c) => {
   });
   if (grant === "consent_required") {
     return c.json({ message: "grant was revoked; viewer consent is required again", code: "consent_required" }, 403);
-  }
-  if (grant === "migration_pending") {
-    return c.json({ message: "space-scoped grants are not enabled yet; run the pending database migration", code: "migration_pending" }, 409);
   }
   if (!grant) return c.json({ message: "failed to create grant" }, 500);
 

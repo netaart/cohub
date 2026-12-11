@@ -23,7 +23,7 @@ export type AppPublishAssetJobResult = {
   sizeBytes: number;
   fileCount?: number;
   extracted?: AppPublishExtractedPageMeta | null;
-  artifact?: AppArtifactDescriptor;
+  artifact: AppArtifactDescriptor;
 } | {
   ok: false;
   status: number;

@@ -198,14 +198,7 @@ async function writeAppAsset(input: {
     : null;
   return {
     assetKey: result.assetKey,
-    // An older worker returns no descriptor; every publish it can perform is an
-    // HTML page or site, so `web` reconstructs it faithfully.
-    artifact: result.artifact ?? {
-      kind: "web",
-      mimeType: "text/html",
-      sizeBytes: result.sizeBytes,
-      fileCount: result.fileCount ?? 1,
-    },
+    artifact: result.artifact,
     extracted,
   };
 }

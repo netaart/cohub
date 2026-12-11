@@ -7,7 +7,6 @@ export const load: PageLoad = async ({ params, url }) => {
 		spaceId: params.id,
 		view: "session" as const,
 		sessionId: params.sessionId,
-		filePath: null,
 		windowKind: preview?.kind ?? null,
 		windowKey: preview?.key ?? null,
 		turnSequence: url.searchParams.get("turn"),
