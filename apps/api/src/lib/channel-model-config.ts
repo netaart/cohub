@@ -155,10 +155,15 @@ export function parseChannelConfigPatch(value: unknown): ChannelConfig | null {
   return next as ChannelConfig;
 }
 
+/** `model` is one choice and is replaced; `inbound` and `outbound` hold independent options, so their keys merge. */
 export function mergeChannelConfig(current: unknown, patch: ChannelConfig | null): ChannelConfig | null {
   const base = getRecord(current) ?? {};
   if (!patch) return null;
-  const next = { ...base, ...patch };
+  const next: Record<string, unknown> = { ...base, ...patch };
+  for (const group of ["inbound", "outbound"] as const) {
+    const [was, now] = [getRecord(base[group]), getRecord(patch[group])];
+    if (was && now) next[group] = { ...was, ...now };
+  }
   if ("model" in patch && patch.model == null) delete next.model;
   return Object.keys(next).length > 0 ? next as ChannelConfig : null;
 }

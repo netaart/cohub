@@ -78,6 +78,7 @@ const connections = createConnections({ db, box: createConnectionsSecretBox("tes
 const { bindSpaceChannel, deleteSpaceChannels, updateSpaceChannel } = await import("../src/space-channels.js");
 const { syncListeners } = await import("../src/channel-listeners.js");
 const { migrateChannels } = await import("../src/channel-migration.js");
+const { mergeChannelConfig } = await import("../src/lib/channel-model-config.js");
 
 const one = async <T>(sql: string, params: unknown[] = []) => (await client.query<T>(sql, params)).rows[0] as T;
 let spaces = 0;
@@ -165,4 +166,12 @@ test("channels move into connections under their ids; the ones a service refuses
 
   assert.deepEqual(await run(), { ...expected, [feishu]: "already", [wechat]: "already" });
   assert.equal((await one<{ count: number }>(`SELECT count(*)::int AS count FROM v2.user_connections WHERE user_id = 'mover'`)).count, 3);
+});
+
+test("a config patch changes the options it names and leaves the rest of their group", () => {
+  const current = { model: { provider: "cohub", id: "a" }, inbound: { requireMentionInGroup: false }, outbound: { renderMode: "card" } };
+
+  assert.deepEqual(mergeChannelConfig(current, { inbound: { chat: false } }), { ...current, inbound: { requireMentionInGroup: false, chat: false } });
+  assert.deepEqual(mergeChannelConfig(current, { model: null }), { inbound: current.inbound, outbound: current.outbound });
+  assert.equal(mergeChannelConfig(current, null), null);
 });
