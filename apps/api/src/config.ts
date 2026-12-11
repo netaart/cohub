@@ -4,6 +4,7 @@ import {
   parseCohubAppHostTemplate,
   type CohubAppHostTemplate,
 } from "@cohub/protocol";
+import { parseConnectionReturnOrigins } from "./connection-return-origins.js";
 
 export type AppConfig = {
   logtoEndpoint: string;
@@ -17,7 +18,7 @@ export type AppConfig = {
   env: "dev" | "prod";
   appEncryptionKey: string;
   apiOrigin: string;
-  connectionReturnOrigins: string[];
+  connectionReturnOrigins: ReturnType<typeof parseConnectionReturnOrigins>;
   discordClientId?: string;
   discordClientSecret?: string;
   /** Optional checkpoint to bootstrap first-time Home spaces from; blank when unset. */
@@ -204,12 +205,11 @@ export const config: AppConfig = {
   env,
   appEncryptionKey: process.env.APP_ENCRYPTION_KEY ?? "",
   apiOrigin: (process.env.PUBLIC_API_ORIGIN?.trim() || (env === "prod" ? "https://api.cohub.live" : "https://api-dev.cohub.live")).replace(/\/+$/, ""),
-  connectionReturnOrigins: [
-    ...new Set([
-      process.env.WEB_ORIGIN?.trim() || (env === "prod" ? "https://cohub.live" : "https://dev.cohub.live"),
-      ...(process.env.CONNECTION_RETURN_ORIGINS ?? "").split(","),
-    ].map((origin) => origin.trim().replace(/\/+$/, "")).filter(Boolean)),
-  ],
+  connectionReturnOrigins: parseConnectionReturnOrigins(
+    process.env.WEB_ORIGIN?.trim() || (env === "prod" ? "https://cohub.live" : "https://dev.cohub.live"),
+    parseCommaList(process.env.CONNECTION_RETURN_ORIGINS),
+    env,
+  ),
   discordClientId: process.env.DISCORD_CLIENT_ID?.trim() || undefined,
   discordClientSecret: process.env.DISCORD_CLIENT_SECRET?.trim() || undefined,
   homeBootstrapCheckpointId: process.env.HOME_BOOTSTRAP_CHECKPOINT_ID?.trim() || undefined,

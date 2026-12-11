@@ -21,7 +21,7 @@ const logger = createLogger({ serviceName: "cohub-api" });
 
 export const CONNECTION_CALLBACK_PATH = "/api/connections/oauth/callback";
 export const redirectUri = `${config.apiOrigin}${CONNECTION_CALLBACK_PATH}`;
-const defaultReturnTo = `${config.connectionReturnOrigins[0]}/spaces/connections`;
+const defaultReturnTo = `${config.connectionReturnOrigins.defaultOrigin}/spaces/connections`;
 
 const AUTHORIZATION_TTL_SEC = 10 * 60;
 const authorizationKey = (id: string) => `connections:authorization:v1:${id}`;
@@ -76,14 +76,10 @@ const update = (id: string, value: StoredAuthorization) =>
 
 function resolveReturnTo(value: string | undefined): string {
   if (!value) return defaultReturnTo;
-  let url: URL;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new ConnectionError(400, CODES.inputInvalid, "returnTo must be an absolute URL");
-  }
-  if (!config.connectionReturnOrigins.includes(url.origin)) {
-    throw new ConnectionError(400, CODES.inputInvalid, `returnTo must be on one of: ${config.connectionReturnOrigins.join(", ")}`);
+  const url = URL.parse(value);
+  if (!url) throw new ConnectionError(400, CODES.inputInvalid, "returnTo must be an absolute URL");
+  if (!config.connectionReturnOrigins.allows(url)) {
+    throw new ConnectionError(400, CODES.inputInvalid, "returnTo must be on an allowed origin");
   }
   return url.toString();
 }

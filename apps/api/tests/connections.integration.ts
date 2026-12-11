@@ -8,8 +8,9 @@ import { createTestDatabase } from "../../../scripts/test/database.mjs";
 process.env.LOG_LEVEL = "silent";
 process.env.APP_ENCRYPTION_KEY = "test-app-key";
 process.env.PUBLIC_API_ORIGIN = "https://api.test";
+process.env.ENV = "dev";
 process.env.WEB_ORIGIN = "https://web.test";
-process.env.CONNECTION_RETURN_ORIGINS = "https://partner.test";
+process.env.CONNECTION_RETURN_ORIGINS = "https://partner.test, https://*.preview-dev.example.com";
 process.env.DISCORD_CLIENT_ID = "client";
 process.env.DISCORD_CLIENT_SECRET = "secret";
 
@@ -190,8 +191,13 @@ test("authorizations return only to allowed origins, and a declined consent says
   assert.equal(partner.location.origin, "https://partner.test");
   assert.equal(partner.location.searchParams.get("x"), "1");
 
-  const rejected = await call(asUser("user-c"), "POST", "/api/me/connections/authorizations", { connector: "discord", returnTo: "https://evil.test/" });
-  assert.equal(rejected.status, 400);
+  const preview = await consent("user-c", "https://pr-123.preview-dev.example.com/tasks");
+  assert.equal(`${preview.location.origin}${preview.location.pathname}`, "https://pr-123.preview-dev.example.com/tasks");
+
+  for (const returnTo of ["https://evil.test/", "https://a.b.preview-dev.example.com/", "https://pr-123.preview-dev.example.com:8443/"]) {
+    const rejected = await call(asUser("user-c"), "POST", "/api/me/connections/authorizations", { connector: "discord", returnTo });
+    assert.equal(rejected.status, 400, returnTo);
+  }
 
   const started = await (await call(asUser("user-c"), "POST", "/api/me/connections/authorizations", { connector: "discord" })).json() as { id: string };
   assert.equal((await statusOf("user-c", started.id)).state, "pending");

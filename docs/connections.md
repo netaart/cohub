@@ -46,7 +46,7 @@ The system worker runs `connections.renew` hourly and renews the due rows. A tra
 
 `credentials` connectors skip all this: `POST /api/me/connections { connector, fields, connection? }` checks the fields with the service and returns the connection, or `connection_credentials_rejected`.
 
-The web app returns to its own origin, so a preview or local web origin must be in `CONNECTION_RETURN_ORIGINS`, or authorizing fails with 400. `GET /api/me/connections` returns `redirectUri`, which users register in apps they bring.
+The web app returns to its own origin. A preview or local origin must match `WEB_ORIGIN` or `CONNECTION_RETURN_ORIGINS`, or authorization fails with 400. `GET /api/me/connections` returns `redirectUri`, which users register in apps they bring.
 
 ## Access
 
@@ -94,6 +94,9 @@ Key one-time rewards on `connection.accountId`, the Discord user id: a user can 
 |---|---|
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Discord OAuth app; unset makes Discord unavailable and leaves Discord rows unrenewed |
 | `PUBLIC_API_ORIGIN` | Origin of the OAuth redirect URI; defaults to the Cohub API for `ENV` |
-| `WEB_ORIGIN`, `CONNECTION_RETURN_ORIGINS` | Origins an authorization may return to |
+| `WEB_ORIGIN` | Exact web origin and default authorization return destination |
+| `CONNECTION_RETURN_ORIGINS` | Optional comma-separated list of additional return origins |
+
+In dev, `CONNECTION_RETURN_ORIGINS=http://localhost:5173,https://*.preview-dev.example.com` also allows `https://pr-123.preview-dev.example.com`. The wildcard matches exactly one hostname label over HTTPS on the default port, not the bare domain or deeper subdomains. Use a dedicated domain where you control every matching host. Production accepts only exact origins. Invalid entries fail API startup.
 
 Feishu needs no configuration: users bring their own apps.
