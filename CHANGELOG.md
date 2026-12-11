@@ -4,6 +4,19 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.127 — 2026-12-11
+
+- **Connections power Space channels**: Connect Discord Bot, Feishu/Lark Bot, QQ Bot, or WeChat (by QR code) in the Library, then add the connection to one or more Spaces and choose which external chats each Space handles. Discord and Feishu/Lark accounts can also connect independently of channels.
+- **Channel hooks and actions**: Space hooks can react to `connection.message`, filter by connection or external chat, and run only the bot actions the connection owner has explicitly allowed. Set `inbound.chat` to `false` to handle messages without opening a Chat or sending an automatic reply.
+- **Breaking: channel API and CLI**: Replace `client.channels` with `client.space(id).channels` and `cohub channels` with `cohub connections` and `cohub spaces channels`. Self-hosted deployments must migrate legacy channels immediately after deploying this release to restore listening.
+- **Completion prompt caching**: Completion requests can reuse provider prompt caches across turns with conversation-level routing affinity and configurable cache controls.
+- **Foldable layouts**: The web app adapts to short viewports, medium-width windows, and supported hinge layouts.
+
+### Bug Fixes
+
+- Board generation validates inputs against the selected model's declared constraints.
+- Merged agent runs send replies to the external conversations whose incoming turns they contain.
+
 ## v2.126 — 2026-12-10
 
 - **Lower referral threshold**: The first-payment minimum for referral rewards drops from $10 to $8, so more invitees qualify and both sides still receive $5 in Cohub credits within the 30-day window.
