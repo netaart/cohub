@@ -33,7 +33,14 @@ function mapMeta(value: Record<string, unknown>): BillingRedemptionCodeMeta {
 }
 
 function mapCode(code: RedemptionCode): BillingRedemptionCode {
-  return { id: code.id, status: code.status, redeemedCount: code.redeemed_count, meta: mapMeta(code.meta), createdAt: code.created_at };
+  return {
+    id: code.id,
+    status: code.status,
+    redeemedCount: code.redeemed_count,
+    meta: mapMeta(code.meta),
+    revokeReasonCode: code.revoke_reason_code,
+    createdAt: code.created_at,
+  };
 }
 
 function mapRecord(record: RedemptionRecord): BillingCodeRedemption {
@@ -88,8 +95,8 @@ export function createRedemptionCodeOperations(input: { sdk: RedemptionSdk; busi
       await codes.update({ code_id: codeId }, { status: "active" });
     },
 
-    async revokeRedemptionCode({ codeId, reason }) {
-      await codes.revoke({ code_id: codeId }, { reason: reason.slice(0, 1024) });
+    async revokeRedemptionCode({ codeId, reason, reasonCode }) {
+      await codes.revoke({ code_id: codeId }, { reason: reason.slice(0, 1024), ...(reasonCode ? { reason_code: reasonCode } : {}) });
     },
 
     async getCodeRedemption(codeId) {

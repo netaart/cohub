@@ -699,6 +699,7 @@ export type BillingRedemptionCode = {
   status: BillingRedemptionCodeStatus;
   redeemedCount: number;
   meta: BillingRedemptionCodeMeta;
+  revokeReasonCode: string | null;
   createdAt: string;
 };
 
@@ -745,7 +746,7 @@ export interface BillingOperations {
   updateRedemptionCodeMeta(input: { codeId: string; meta: BillingRedemptionCodeMeta }): Promise<void>;
   addRedemptionCodeItem(input: { codeId: string; productKey: string; operationId: string }): Promise<void>;
   activateRedemptionCode(codeId: string): Promise<void>;
-  revokeRedemptionCode(input: { codeId: string; reason: string }): Promise<void>;
+  revokeRedemptionCode(input: { codeId: string; reason: string; reasonCode?: string }): Promise<void>;
   getCodeRedemption(codeId: string): Promise<BillingCodeRedemption | null>;
   findOrderRedemption(input: BillingUserRef & { orderId: string }): Promise<BillingCodeRedemption | null>;
   hasPaid(input: BillingUserRef): Promise<boolean>;

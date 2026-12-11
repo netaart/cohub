@@ -65,9 +65,9 @@ const META = {
   amount: "cohub_gift_amount_usd",
   message: "cohub_gift_message",
   seal: "cohub_gift_seal",
-  reclaimed: "cohub_gift_reclaimed",
 } as const;
 const SOURCE_PREFIX = "cohub:gift:";
+const RECLAIMED = "cohub_gift_reclaimed";
 const SETTLED_CACHE_MAX = 2_000;
 const ORDER_CACHE_MAX = 20_000;
 
@@ -109,7 +109,7 @@ const sameCode = (left: string, right: string) => {
   return timingSafeEqual(digest(left), digest(right));
 };
 
-type Parsed = Omit<GiftRecord, "state" | "claimantId" | "claimedAt" | "code"> & { sealed: string | null; reclaimed: boolean };
+type Parsed = Omit<GiftRecord, "state" | "claimantId" | "claimedAt" | "code"> & { sealed: string | null };
 
 function parse(code: BillingRedemptionCode): Parsed | null {
   const meta = code.meta;
@@ -129,7 +129,6 @@ function parse(code: BillingRedemptionCode): Parsed | null {
     message: text(META.message),
     createdAt: code.createdAt,
     sealed: text(META.seal),
-    reclaimed: Number(meta[META.reclaimed]) === 1,
   };
 }
 
@@ -156,7 +155,7 @@ export function createGifts(input: {
       .catch((error) => input.warn?.("Gift event hook failed", { giftId: event.gift.id, type: event.type, error }));
 
   async function view(code: BillingRedemptionCode, parsed: Parsed): Promise<GiftRecord> {
-    const { sealed, reclaimed, ...base } = parsed;
+    const { sealed, ...base } = parsed;
     if (code.redeemedCount > 0) {
       const redemption = await billing.getCodeRedemption(code.id);
       const claimantId = redemption?.userId ?? null;
@@ -171,7 +170,7 @@ export function createGifts(input: {
       return record;
     }
     if (code.status === "revoked" || code.status === "archived") {
-      const record: GiftRecord = { ...base, state: reclaimed ? "reclaimed" : "refunded", claimantId: null, claimedAt: null, code: null };
+      const record: GiftRecord = { ...base, state: code.revokeReasonCode === RECLAIMED ? "reclaimed" : "refunded", claimantId: null, claimedAt: null, code: null };
       remember(record);
       return record;
     }
@@ -254,7 +253,7 @@ export function createGifts(input: {
     const owner = giftIdFromSource(covered.sourceId ?? null);
     if (owner && owner !== job.codeId) return retire(job.codeId, code, parsed);
     const claimable = code.status === "active" && !parsed.recipientId;
-    if (consumption.reversedUsd > 0 || parsed.reclaimed || (mode === "refund" && !claimable) || code.status === "revoked" || code.status === "archived") {
+    if (consumption.reversedUsd > 0 || (mode === "refund" && !claimable) || code.status === "revoked" || code.status === "archived") {
       return back();
     }
     if (covered.consumeUsd < consumption.amountUsd) return back();
@@ -444,7 +443,7 @@ export function createGifts(input: {
     return withLock(request.userId, async (guard) => {
       if (record.state === "available") {
         await input.scheduleRecovery(job);
-        await billing.updateRedemptionCodeMeta({ codeId: request.codeId, meta: { [META.reclaimed]: 1 } });
+        await billing.revokeRedemptionCode({ codeId: request.codeId, reason: "Taken back by the sender", reasonCode: RECLAIMED });
       }
       const settled = await refund(job, guard);
       if (!settled) throw new GiftError("gift_not_found", "Gift not found");

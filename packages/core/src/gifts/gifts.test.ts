@@ -56,12 +56,12 @@ function setup(options: { failSealOnce?: boolean } = {}) {
     },
     async createRedemptionCode(input: { meta: Record<string, string | number>; allowedUserIds?: string[] }) {
       const id = `code_${++sequence}`;
-      codes.set(id, { id, status: "draft", redeemedCount: 0, meta: { ...input.meta }, createdAt: new Date(sequence * 1000).toISOString(), raw: `RDM-${id}`, items: [], allowed: input.allowedUserIds ?? [] });
+      codes.set(id, { id, status: "draft", redeemedCount: 0, meta: { ...input.meta }, revokeReasonCode: null, createdAt: new Date(sequence * 1000).toISOString(), raw: `RDM-${id}`, items: [], allowed: input.allowedUserIds ?? [] });
       return { codeId: id, code: `RDM-${id}` };
     },
     async getRedemptionCode(codeId: string) {
       const code = codes.get(codeId);
-      return code ? { id: code.id, status: code.status, redeemedCount: code.redeemedCount, meta: { ...code.meta }, createdAt: code.createdAt } : null;
+      return code ? { id: code.id, status: code.status, redeemedCount: code.redeemedCount, meta: { ...code.meta }, revokeReasonCode: code.revokeReasonCode, createdAt: code.createdAt } : null;
     },
     async findRedemptionCodes(meta: Record<string, string | number>) {
       return [...codes.values()].filter((code) => Object.entries(meta).every(([key, value]) => code.meta[key] === value));
@@ -71,7 +71,9 @@ function setup(options: { failSealOnce?: boolean } = {}) {
         failSeal = false;
         throw new Error("network");
       }
-      Object.assign(codeOf(input.codeId).meta, input.meta);
+      const code = codeOf(input.codeId);
+      if (code.status !== "draft") throw permanent("Only draft redemption codes can be updated");
+      Object.assign(code.meta, input.meta);
     },
     async addRedemptionCodeItem(input: { codeId: string; operationId: string }) {
       const code = codeOf(input.codeId);
@@ -80,8 +82,10 @@ function setup(options: { failSealOnce?: boolean } = {}) {
     async activateRedemptionCode(codeId: string) {
       codeOf(codeId).status = "active";
     },
-    async revokeRedemptionCode(input: { codeId: string }) {
-      codeOf(input.codeId).status = "revoked";
+    async revokeRedemptionCode(input: { codeId: string; reasonCode?: string }) {
+      const code = codeOf(input.codeId);
+      code.status = "revoked";
+      code.revokeReasonCode = input.reasonCode ?? null;
     },
     async redeemCode(input: { userId: string; code: string }) {
       const code = [...codes.values()].find((item) => item.raw === input.code);
