@@ -37,16 +37,21 @@ const getMe = (context: ConnectorContext) => requestJson<DiscordUser>(context, `
 export const discordConnector: ConnectorDefinition = {
   id: "discord",
   name: "Discord",
-  oauth: {
-    authorizeUrl: "https://discord.com/oauth2/authorize",
-    tokenUrl: "https://discord.com/api/oauth2/token",
-    revokeUrl: "https://discord.com/api/oauth2/token/revoke",
-    scopes: {
-      required: ["identify"],
-      default: ["identify", "guilds", "guilds.members.read"],
-      supported: ["identify", "email", "guilds", "guilds.members.read"],
-    },
+  fields: [],
+  auth: {
+    type: "oauth",
+    endpoints: () => ({
+      authorizeUrl: "https://discord.com/oauth2/authorize",
+      tokenUrl: "https://discord.com/api/oauth2/token",
+      revokeUrl: "https://discord.com/api/oauth2/token/revoke",
+    }),
+    tokenRequest: "basic-form",
     pkce: true,
+  },
+  scopes: {
+    required: ["identify"],
+    default: ["identify", "guilds", "guilds.members.read"],
+    supported: ["identify", "email", "guilds", "guilds.members.read"],
   },
   exclusive: true,
   async identify(context) {

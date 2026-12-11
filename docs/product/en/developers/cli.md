@@ -120,7 +120,7 @@ Every top-level command from `cohub --help`:
 | `cohub generate` | Generate images, video, audio, music and 3D |
 | `cohub models` | List LLM and multimodal models and their prices |
 | `cohub byok` | Connect and share your own model subscription |
-| `cohub connections` | Connect third-party accounts, such as Discord, and run their actions |
+| `cohub connections` | Connect third-party accounts, such as Discord and Feishu, and run their actions |
 | `cohub apps` | Publish and manage Apps, versions, domains, grants and App Actions |
 | `cohub boards` | Read, write, animate, present and export Boards |
 | `cohub rooms` | Join an App's realtime room, read and publish events, RTC media |
@@ -192,7 +192,7 @@ cohub -s <spaceId> generate "Restyle this image" -m <model> --image input.png
 
 `cohub byok` connects your own subscription with a device code and shares it with others; `cohub byok list`, `show <name>`, `share`, `unshare`, `leave` and `rm` manage it. See [BYOK](/docs/account/byok) for the credential and sharing model.
 
-`cohub connections` connects a third-party account in your browser (`connect discord`), lists connections and the actions each connector offers (`ls`, `actions`), runs an action with its JSON result (`run <connection> <action> --input '<json>'`) and disconnects (`rm`). Agents use the same commands to act with your connected accounts.
+`cohub connections` connects a third-party account in your browser (`connect discord`), or with your own app's credentials (`connect feishu_bot --field appId=cli_…`, with the secret read without echo), lists connections and the actions each connector offers (`ls`, `actions`), runs an action with its JSON result (`run <connection> <action> --input '<json>'`) and disconnects (`rm`). Agents use the same commands to act with your connected accounts.
 
 ## Files
 

@@ -35,6 +35,7 @@ import {
 
 import { APP_RTC_LIVENESS_INTERVAL_MS, APP_RTC_SWEEP_JOB, APP_RTC_SWEEP_SCHEDULER_ID } from "@cohub/core/app-rtc";
 import { BYOK_REFRESH_INTERVAL_MS, BYOK_REFRESH_JOB, BYOK_REFRESH_SCHEDULER_ID } from "@cohub/core/byok";
+import { CONNECTIONS_RENEW_INTERVAL_MS, CONNECTIONS_RENEW_JOB, CONNECTIONS_RENEW_SCHEDULER_ID } from "@cohub/core/connections";
 
 import "../system/jobs/index.js";
 
@@ -212,6 +213,23 @@ try {
   logger.info("[SystemWorker] Ensured BYOK refresh schedule", { schedulerId: BYOK_REFRESH_SCHEDULER_ID });
 } catch (error) {
   logger.error("[SystemWorker] Failed to ensure BYOK refresh schedule", {
+    error: error instanceof Error ? error.message : String(error),
+  });
+}
+
+try {
+  await systemQueue.upsertJobScheduler(
+    CONNECTIONS_RENEW_SCHEDULER_ID,
+    { every: CONNECTIONS_RENEW_INTERVAL_MS },
+    {
+      name: CONNECTIONS_RENEW_JOB,
+      data: {},
+      opts: { attempts: 1, ...defaultJobRetention },
+    },
+  );
+  logger.info("[SystemWorker] Ensured connections renewal schedule", { schedulerId: CONNECTIONS_RENEW_SCHEDULER_ID });
+} catch (error) {
+  logger.error("[SystemWorker] Failed to ensure connections renewal schedule", {
     error: error instanceof Error ? error.message : String(error),
   });
 }

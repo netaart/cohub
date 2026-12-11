@@ -5,6 +5,8 @@ export interface WorkerConfig {
   databaseUrl: string;
   workerSecret: string;
   appEncryptionKey: string;
+  discordClientId?: string;
+  discordClientSecret?: string;
   rtcSfuAppId?: string;
   rtcSfuAppSecret?: string;
   spaceStorageRoot: string;
@@ -74,6 +76,8 @@ export const config: WorkerConfig = {
   databaseUrl: process.env.DATABASE_URL ?? "",
   workerSecret: process.env.WORKER_SECRET ?? "",
   appEncryptionKey: process.env.APP_ENCRYPTION_KEY ?? "",
+  discordClientId: process.env.DISCORD_CLIENT_ID?.trim() || undefined,
+  discordClientSecret: process.env.DISCORD_CLIENT_SECRET?.trim() || undefined,
   rtcSfuAppId: process.env.RTC_SFU_APP_ID?.trim() || undefined,
   rtcSfuAppSecret: process.env.RTC_SFU_APP_SECRET?.trim() || undefined,
   spaceStorageRoot: process.env.SPACE_STORAGE_ROOT ?? "",

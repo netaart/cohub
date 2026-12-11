@@ -1,11 +1,20 @@
-import { createHash } from "node:crypto";
-import { and, asc, eq, isNull, lt, or, sql } from "drizzle-orm";
+import { randomBytes } from "node:crypto";
+import { and, asc, eq, gt, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { userConnections } from "@cohub/db";
 import { CONNECTION_ERROR_CODES as CODES, isConnectorId, type Connection, type Connector, type ConnectorId } from "@cohub/protocol";
 import * as z from "zod";
-import type { SecretBox } from "../security/secret-box.js";
-import { ServiceResponseError, type ConnectorDefinition, type OAuthClientCredentials } from "./connector.js";
+import { createSecretBox, type SecretBox } from "../security/secret-box.js";
+import {
+  CredentialsRejectedError,
+  ServiceResponseError,
+  type ConnectedAccount,
+  type ConnectorDefinition,
+  type ConnectorFields,
+  type IssuedToken,
+  type OAuthClientCredentials,
+  type OAuthConnectorAuth,
+} from "./connector.js";
 import { ConnectionError } from "./errors.js";
 import {
   OAuthGrantError,
@@ -21,18 +30,30 @@ import { CONNECTORS, describeConnector } from "./registry.js";
 export type ConnectionsDb = PostgresJsDatabase<Record<string, unknown>>;
 
 type Row = typeof userConnections.$inferSelect;
-type StoredCredential = { accessToken: string; refreshToken: string | null };
+type Key = Pick<Row, "userId" | "connector" | "accountId">;
+type Sealed = { accessToken: string; refreshToken: string | null; fields?: ConnectorFields };
 
 const REFRESH_LEAD_MS = 5 * 60 * 1000;
+const RENEW_LEAD_MS = 2 * 24 * 60 * 60 * 1000;
 const REFRESH_CLAIM_STALE_MS = 60 * 1000;
 const CLAIM_POLL_MS = 250;
 const REQUEST_TIMEOUT_MS = 15_000;
 const LAST_USED_RESOLUTION_MS = 60 * 1000;
+const RENEW_BATCH = 100;
+const RENEW_CONCURRENCY = 8;
+const FIELD_MAX_LENGTH = 256;
 const EXCLUSIVE_KEY_CONSTRAINT = "v2_uq_user_connections_exclusive_key";
 
+export const CONNECTIONS_RENEW_JOB = "connections.renew";
+export const CONNECTIONS_RENEW_SCHEDULER_ID = "connections-renew";
+export const CONNECTIONS_RENEW_INTERVAL_MS = 60 * 60 * 1000;
+
+export const createConnectionsSecretBox = (key: string) => createSecretBox(key, "cohub/user-connections/v1");
+
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const claimOf = (refreshToken: string) => createHash("sha256").update(refreshToken).digest("hex");
-const secretContext = (row: Pick<Row, "userId" | "connector" | "accountId">) => `${row.userId}\0${row.connector}\0${row.accountId}`;
+const timeout = () => AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+const secretContext = (key: Key) => `${key.userId}\0${key.connector}\0${key.accountId}`;
+const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 function isExclusiveConflict(error: unknown): boolean {
   for (let current = error, depth = 0; current && typeof current === "object" && depth < 5; depth += 1) {
@@ -51,12 +72,28 @@ function toConnection(row: Row): Connection {
     label: row.label,
     avatarUrl: row.avatarUrl,
     scopes: row.scopes,
+    settings: row.settings,
     status: row.status,
     error: row.error,
     lastUsedAt: row.lastUsedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+function renewAt(tokens: OAuthTokens): Date | null {
+  if (!tokens.refreshToken) return null;
+  if (tokens.refreshExpiresAt) {
+    return new Date(tokens.refreshExpiresAt - Math.min(RENEW_LEAD_MS, (tokens.refreshExpiresAt - Date.now()) / 2));
+  }
+  return tokens.expiresAt ? new Date(tokens.expiresAt) : null;
+}
+
+async function inPool<T>(items: T[], size: number, run: (item: T) => Promise<void>) {
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => {
+    while (next < items.length) await run(items[next++] as T);
+  }));
 }
 
 export type ConnectionsOptions = {
@@ -76,16 +113,42 @@ export function createConnections(options: ConnectionsOptions) {
   const fetcher = options.fetch ?? fetch;
   let catalog: Connector[] | undefined;
 
-  const open = (row: Row) => JSON.parse(box.open(row.secret, secretContext(row))) as StoredCredential;
-  const seal = (row: Pick<Row, "userId" | "connector" | "accountId">, tokens: OAuthTokens) =>
-    box.seal(JSON.stringify({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken } satisfies StoredCredential), secretContext(row));
+  const open = (row: Row) => JSON.parse(box.open(row.secret, secretContext(row))) as Sealed;
+  const seal = (key: Key, tokens: Pick<Sealed, "accessToken" | "refreshToken">, fields: ConnectorFields | undefined) =>
+    box.seal(JSON.stringify({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, ...(fields && Object.keys(fields).length ? { fields } : {}) } satisfies Sealed), secretContext(key));
+  const fieldsOf = (row: Row, sealed: Sealed): ConnectorFields => ({ ...row.settings, ...sealed.fields });
 
-  function resolve(id: string): { connector: ConnectorDefinition; client: OAuthClientCredentials } {
+  function split(connector: ConnectorDefinition, fields: ConnectorFields) {
+    const settings: ConnectorFields = {};
+    const secrets: ConnectorFields = {};
+    for (const field of connector.fields) {
+      const value = fields[field.key];
+      if (value !== undefined) (field.secret ? secrets : settings)[field.key] = value;
+    }
+    return { settings, secrets };
+  }
+
+  const available = (connector: ConnectorDefinition) =>
+    connector.auth.type === "credentials" || Boolean(connector.auth.client) || Boolean(clients[connector.id]);
+
+  function connectorOf(id: string): ConnectorDefinition {
     const connector = isConnectorId(id) ? connectors[id] : undefined;
     if (!connector) throw new ConnectionError(400, CODES.inputInvalid, `Unknown connector "${id}". Available: ${Object.keys(connectors).join(", ")}`);
-    const client = clients[connector.id];
+    return connector;
+  }
+
+  function oauthOf(connector: ConnectorDefinition): OAuthConnectorAuth {
+    if (connector.auth.type !== "oauth") {
+      throw new ConnectionError(400, CODES.inputInvalid, `${connector.name} connects with its fields, not a consent page: create the connection with them instead`);
+    }
+    return connector.auth;
+  }
+
+  function tokenCall(connector: ConnectorDefinition, fields: ConnectorFields) {
+    const auth = oauthOf(connector);
+    const client = auth.client ? auth.client(fields) : clients[connector.id];
     if (!client) throw new ConnectionError(503, CODES.connectorUnavailable, `${connector.name} connections are not configured on this server`);
-    return { connector, client };
+    return { auth, client, settings: split(connector, fields).settings, fetch: fetcher, signal: timeout() };
   }
 
   async function findOwned(userId: string, id: string): Promise<Row> {
@@ -96,10 +159,39 @@ export function createConnections(options: ConnectionsOptions) {
     return row;
   }
 
+  async function resolveFields(userId: string, connector: ConnectorDefinition, input: { fields?: Record<string, unknown>; connection?: string }): Promise<ConnectorFields> {
+    const keys = new Set(connector.fields.map((field) => field.key));
+    const unknown = Object.keys(input.fields ?? {}).filter((key) => !keys.has(key));
+    if (unknown.length > 0) {
+      throw new ConnectionError(400, CODES.inputInvalid, `Unknown ${connector.name} fields: ${unknown.join(", ")}. Fields: ${[...keys].join(", ") || "none"}`);
+    }
+    let stored: ConnectorFields = {};
+    if (input.connection) {
+      const row = await findOwned(userId, input.connection);
+      if (row.connector !== connector.id) throw new ConnectionError(400, CODES.inputInvalid, `Connection ${input.connection} is not a ${connector.name} connection`);
+      stored = fieldsOf(row, open(row));
+    }
+    const fields: ConnectorFields = {};
+    for (const field of connector.fields) {
+      const given = input.fields?.[field.key];
+      if (given !== undefined && typeof given !== "string") throw new ConnectionError(400, CODES.inputInvalid, `${field.key} must be a string`);
+      const value = given?.trim() || stored[field.key] || field.options?.[0] || "";
+      if (input.connection && !field.secret && value !== stored[field.key]) {
+        throw new ConnectionError(400, CODES.inputInvalid, `${field.key} identifies the connection and cannot change when reconnecting: connect ${connector.name} anew instead`);
+      }
+      if (!value) throw new ConnectionError(400, CODES.inputInvalid, `${field.key} is required`);
+      if (value.length > FIELD_MAX_LENGTH || (field.options && !field.options.includes(value)) || (field.pattern && !field.pattern.test(value))) {
+        throw new ConnectionError(400, CODES.inputInvalid, `${field.key} is not valid${field.options ? `: use one of ${field.options.join(", ")}` : ""}`);
+      }
+      fields[field.key] = value;
+    }
+    return fields;
+  }
+
   async function requireReauth(row: Row, error: string) {
     const updated = await db
       .update(userConnections)
-      .set({ status: "needs_reauth", error: error.slice(0, 1000), refreshClaim: null, refreshClaimedAt: null, updatedAt: sql`now()` })
+      .set({ status: "needs_reauth", error: error.slice(0, 1000), renewAt: null, refreshClaim: null, refreshClaimedAt: null, updatedAt: sql`now()` })
       .where(and(eq(userConnections.id, row.id), eq(userConnections.status, "active"), eq(userConnections.secret, row.secret)))
       .returning({ id: userConnections.id });
     if (updated.length > 0) options.onChanged?.(row.userId);
@@ -108,25 +200,36 @@ export function createConnections(options: ConnectionsOptions) {
   const reauthError = (connector: ConnectorDefinition) =>
     new ConnectionError(409, CODES.reauthRequired, `${connector.name} no longer accepts this sign-in. Connect it again.`);
 
-  async function accessToken(initial: Row, connector: ConnectorDefinition, client: OAuthClientCredentials): Promise<{ token: string; secret: string }> {
+  const releaseClaim = (row: Row, claim: string) => db.update(userConnections).set({ refreshClaim: null, refreshClaimedAt: null })
+    .where(and(eq(userConnections.id, row.id), eq(userConnections.refreshClaim, claim)));
+
+  async function renewTokens(connector: ConnectorDefinition, row: Row, sealed: Sealed): Promise<OAuthTokens> {
+    const fields = fieldsOf(row, sealed);
+    if (connector.auth.type === "credentials") {
+      const issued = await connector.auth.issue({ fields, fetch: fetcher, signal: timeout() });
+      return { ...issued, refreshToken: null, refreshExpiresAt: null, scopes: null };
+    }
+    const tokens = await refreshOAuthTokens(tokenCall(connector, fields), sealed.refreshToken as string);
+    return tokens.refreshToken === sealed.refreshToken && tokens.refreshExpiresAt === null
+      ? { ...tokens, refreshExpiresAt: row.refreshExpiresAt?.getTime() ?? null }
+      : tokens;
+  }
+
+  /** One process renews a row at a time: services that rotate refresh tokens accept each one only once. */
+  async function currentTokens(initial: Row, connector: ConnectorDefinition, due: (row: Row) => boolean): Promise<{ row: Row; sealed: Sealed }> {
     let row = initial;
     for (;;) {
       if (row.status !== "active") throw reauthError(connector);
-      const credential = open(row);
-      if (!row.expiresAt || row.expiresAt.getTime() - Date.now() > REFRESH_LEAD_MS || !credential.refreshToken) {
-        return { token: credential.accessToken, secret: row.secret };
-      }
+      const sealed = open(row);
+      const renewable = connector.auth.type === "credentials" || sealed.refreshToken !== null;
+      if (!renewable || !due(row)) return { row, sealed };
       if (row.refreshClaim) {
-        if (Date.now() - (row.refreshClaimedAt?.getTime() ?? 0) > REFRESH_CLAIM_STALE_MS) {
-          await db.update(userConnections).set({ refreshClaim: null, refreshClaimedAt: null })
-            .where(and(eq(userConnections.id, row.id), eq(userConnections.refreshClaim, row.refreshClaim)));
-        } else {
-          await sleep(CLAIM_POLL_MS);
-        }
+        if (Date.now() - (row.refreshClaimedAt?.getTime() ?? 0) > REFRESH_CLAIM_STALE_MS) await releaseClaim(row, row.refreshClaim);
+        else await sleep(CLAIM_POLL_MS);
         row = await findOwned(row.userId, row.id);
         continue;
       }
-      const claim = claimOf(credential.refreshToken);
+      const claim = randomBytes(16).toString("hex");
       const claimed = await db
         .update(userConnections)
         .set({ refreshClaim: claim, refreshClaimedAt: sql`now()` })
@@ -138,29 +241,32 @@ export function createConnections(options: ConnectionsOptions) {
       }
       let tokens: OAuthTokens;
       try {
-        tokens = await refreshOAuthTokens(connector, client, credential.refreshToken, fetcher, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+        tokens = await renewTokens(connector, row, sealed);
       } catch (error) {
-        if (error instanceof OAuthGrantError) {
-          await requireReauth(row, `${connector.name} rejected the refresh: ${error.message}`);
+        if (error instanceof OAuthGrantError || error instanceof CredentialsRejectedError) {
+          await requireReauth(row, `${connector.name} rejected the renewal: ${error.message}`);
           throw reauthError(connector);
         }
-        await db.update(userConnections).set({ refreshClaim: null, refreshClaimedAt: null })
-          .where(and(eq(userConnections.id, row.id), eq(userConnections.refreshClaim, claim)));
-        throw new ConnectionError(502, CODES.providerError, `Could not refresh the ${connector.name} sign-in. Try again.`);
+        await releaseClaim(row, claim);
+        if (error instanceof ConnectionError) throw error;
+        throw new ConnectionError(502, CODES.providerError, `Could not renew the ${connector.name} sign-in. Try again.`);
       }
-      const secret = seal(row, tokens);
-      const saved = await db.update(userConnections).set({
-        secret,
+      const [saved] = await db.update(userConnections).set({
+        secret: seal(row, tokens, sealed.fields),
         expiresAt: tokens.expiresAt ? new Date(tokens.expiresAt) : null,
+        refreshExpiresAt: tokens.refreshExpiresAt ? new Date(tokens.refreshExpiresAt) : null,
+        renewAt: renewAt(tokens),
         scopes: tokens.scopes ?? row.scopes,
         refreshClaim: null,
         refreshClaimedAt: null,
         updatedAt: sql`now()`,
-      }).where(and(eq(userConnections.id, row.id), eq(userConnections.refreshClaim, claim))).returning({ id: userConnections.id });
-      if (saved.length === 0) throw new ConnectionError(404, CODES.notFound, `Connection ${row.id} not found`);
-      return { token: tokens.accessToken, secret };
+      }).where(and(eq(userConnections.id, row.id), eq(userConnections.refreshClaim, claim))).returning();
+      if (!saved) throw new ConnectionError(404, CODES.notFound, `Connection ${row.id} not found`);
+      return { row: saved, sealed: { ...sealed, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken } };
     }
   }
+
+  const expiring = (row: Row) => row.expiresAt !== null && row.expiresAt.getTime() - Date.now() <= REFRESH_LEAD_MS;
 
   async function failure(error: unknown, row: Row, connector: ConnectorDefinition): Promise<ConnectionError> {
     if (error instanceof ConnectionError) return error;
@@ -174,9 +280,50 @@ export function createConnections(options: ConnectionsOptions) {
     return new ConnectionError(502, CODES.providerError, `${connector.name} answered ${error.status}: ${error.message}`);
   }
 
+  async function identify(connector: ConnectorDefinition, accessToken: string, fields: ConnectorFields): Promise<ConnectedAccount> {
+    try {
+      return await connector.identify({ accessToken, settings: split(connector, fields).settings, fetch: fetcher, signal: timeout() });
+    } catch (error) {
+      throw new ConnectionError(502, CODES.providerError, `${connector.name} did not return the account (${messageOf(error)}). Connect again.`);
+    }
+  }
+
+  async function save(userId: string, connector: ConnectorDefinition, account: ConnectedAccount, tokens: OAuthTokens, fields: ConnectorFields, scopes: string[]): Promise<Connection> {
+    const key = { userId, connector: connector.id, accountId: account.accountId };
+    const { settings, secrets } = split(connector, fields);
+    const values = {
+      label: account.label,
+      avatarUrl: account.avatarUrl,
+      scopes,
+      settings,
+      secret: seal(key, tokens, secrets),
+      expiresAt: tokens.expiresAt ? new Date(tokens.expiresAt) : null,
+      refreshExpiresAt: tokens.refreshExpiresAt ? new Date(tokens.refreshExpiresAt) : null,
+      renewAt: renewAt(tokens),
+      status: "active" as const,
+      error: null,
+      refreshClaim: null,
+      refreshClaimedAt: null,
+      exclusiveKey: connector.exclusive ? `${connector.id}:${account.accountId}` : null,
+      updatedAt: new Date(),
+    };
+    try {
+      const [row] = await db
+        .insert(userConnections)
+        .values({ ...key, ...values })
+        .onConflictDoUpdate({ target: [userConnections.userId, userConnections.connector, userConnections.accountId], set: values })
+        .returning();
+      return toConnection(row as Row);
+    } catch (error) {
+      // Not revoked: the service revokes the whole grant, which the other user's connection shares.
+      if (!isExclusiveConflict(error)) throw error;
+      throw new ConnectionError(409, CODES.alreadyLinked, `This ${connector.name} account is connected to another Cohub account. Disconnect it there first.`);
+    }
+  }
+
   return {
     catalog(): Connector[] {
-      catalog ??= Object.values(connectors).map((connector) => describeConnector(connector, Boolean(clients[connector.id])));
+      catalog ??= Object.values(connectors).map((connector) => describeConnector(connector, available(connector)));
       return catalog;
     },
 
@@ -189,92 +336,123 @@ export function createConnections(options: ConnectionsOptions) {
       return toConnection(await findOwned(userId, id));
     },
 
-    authorize(input: { connector: string; scopes?: string[]; state: string; redirectUri: string }) {
-      const { connector, client } = resolve(input.connector);
-      const unsupported = (input.scopes ?? []).filter((scope) => !connector.oauth.scopes.supported.includes(scope));
+    async authorize(input: { userId: string; connector: string; scopes?: string[]; fields?: Record<string, unknown>; connection?: string; state: string; redirectUri: string }) {
+      const connector = connectorOf(input.connector);
+      oauthOf(connector);
+      const unsupported = (input.scopes ?? []).filter((scope) => !connector.scopes.supported.includes(scope));
       if (unsupported.length > 0) {
-        throw new ConnectionError(400, CODES.inputInvalid, `Unsupported ${connector.name} scopes: ${unsupported.join(", ")}. Supported: ${connector.oauth.scopes.supported.join(", ")}`);
+        throw new ConnectionError(400, CODES.inputInvalid, `Unsupported ${connector.name} scopes: ${unsupported.join(", ")}. Supported: ${connector.scopes.supported.join(", ")}`);
       }
+      const fields = await resolveFields(input.userId, connector, input);
+      const call = tokenCall(connector, fields);
       const scopes = resolveScopes(connector, input.scopes);
-      return { ...buildAuthorizationUrl(connector, client, { state: input.state, redirectUri: input.redirectUri, scopes }), scopes };
+      return { ...buildAuthorizationUrl(call.auth, call.client, { settings: call.settings, state: input.state, redirectUri: input.redirectUri, scopes }), scopes, fields };
     },
 
-    async connect(input: { userId: string; connector: string; code: string; codeVerifier: string | null; redirectUri: string; scopes: string[] }): Promise<Connection> {
-      const { connector, client } = resolve(input.connector);
+    async connect(input: { userId: string; connector: string; code: string; codeVerifier: string | null; redirectUri: string; scopes: string[]; fields: ConnectorFields }): Promise<Connection> {
+      const connector = connectorOf(input.connector);
       let tokens: OAuthTokens;
       try {
-        tokens = await exchangeAuthorizationCode(connector, client, input, fetcher, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+        tokens = await exchangeAuthorizationCode(tokenCall(connector, input.fields), input);
       } catch (error) {
+        if (error instanceof ConnectionError) throw error;
         if (error instanceof OAuthGrantError) throw new ConnectionError(400, CODES.authorizationInvalid, `${connector.name} did not accept the authorization (${error.message}). Connect again.`);
         throw new ConnectionError(502, CODES.providerError, `${connector.name} could not be reached. Connect again.`);
       }
-      const account = await connector.identify({ accessToken: tokens.accessToken, fetch: fetcher, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) })
-        .catch(() => { throw new ConnectionError(502, CODES.providerError, `${connector.name} did not return the account. Connect again.`); });
-      const key = { userId: input.userId, connector: connector.id, accountId: account.accountId };
-      const values = {
-        label: account.label,
-        avatarUrl: account.avatarUrl,
-        scopes: tokens.scopes ?? input.scopes,
-        secret: seal(key, tokens),
-        expiresAt: tokens.expiresAt ? new Date(tokens.expiresAt) : null,
-        status: "active" as const,
-        error: null,
-        refreshClaim: null,
-        refreshClaimedAt: null,
-        exclusiveKey: connector.exclusive ? `${connector.id}:${account.accountId}` : null,
-        updatedAt: new Date(),
-      };
-      try {
-        const [row] = await db
-          .insert(userConnections)
-          .values({ ...key, ...values })
-          .onConflictDoUpdate({ target: [userConnections.userId, userConnections.connector, userConnections.accountId], set: values })
-          .returning();
-        return toConnection(row as Row);
-      } catch (error) {
-        // Not revoked: the service revokes the whole grant, which the other user's connection shares.
-        if (!isExclusiveConflict(error)) throw error;
-        throw new ConnectionError(409, CODES.alreadyLinked, `This ${connector.name} account is connected to another Cohub account. Disconnect it there first.`);
+      const account = await identify(connector, tokens.accessToken, input.fields);
+      return save(input.userId, connector, account, tokens, input.fields, tokens.scopes ?? input.scopes);
+    },
+
+    async create(input: { userId: string; connector: string; fields?: Record<string, unknown>; connection?: string }): Promise<Connection> {
+      const connector = connectorOf(input.connector);
+      if (connector.auth.type !== "credentials") {
+        throw new ConnectionError(400, CODES.inputInvalid, `${connector.name} connects on its consent page: start an authorization instead`);
       }
+      const fields = await resolveFields(input.userId, connector, input);
+      let issued: IssuedToken;
+      try {
+        issued = await connector.auth.issue({ fields, fetch: fetcher, signal: timeout() });
+      } catch (error) {
+        const refused = error instanceof CredentialsRejectedError
+          || (error instanceof ServiceResponseError && error.status < 500 && error.status !== 429);
+        if (refused) throw new ConnectionError(400, CODES.credentialsRejected, `${connector.name} rejected the credentials: ${(error as Error).message}`);
+        throw new ConnectionError(502, CODES.providerError, `${connector.name} could not be reached. Try again.`);
+      }
+      const account = await identify(connector, issued.accessToken, fields);
+      return save(input.userId, connector, account, { ...issued, refreshToken: null, refreshExpiresAt: null, scopes: null }, fields, []);
     },
 
     async remove(userId: string, id: string): Promise<void> {
       const row = await findOwned(userId, id);
       await db.delete(userConnections).where(eq(userConnections.id, row.id));
       const connector = connectors[row.connector];
-      const client = clients[row.connector];
-      if (!connector || !client) return;
+      if (connector?.auth.type !== "oauth") return;
       try {
-        const credential = open(row);
-        await revokeOAuthToken(connector, client, credential.refreshToken ?? credential.accessToken, fetcher, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+        const sealed = open(row);
+        await revokeOAuthToken(tokenCall(connector, fieldsOf(row, sealed)), sealed.refreshToken ?? sealed.accessToken);
       } catch {
       }
     },
 
     async run(input: { userId: string; id: string; action: string; input: unknown }): Promise<unknown> {
       const row = await findOwned(input.userId, input.id);
-      const { connector, client } = resolve(row.connector);
+      const connector = connectorOf(row.connector);
       const action = Object.hasOwn(connector.actions, input.action) ? connector.actions[input.action] : undefined;
       if (!action) {
         throw new ConnectionError(404, CODES.actionNotFound, `${connector.name} has no action "${input.action}". Actions: ${Object.keys(connector.actions).join(", ")}`);
       }
       const parsed = action.input.safeParse(input.input ?? {});
       if (!parsed.success) throw new ConnectionError(400, CODES.inputInvalid, `Invalid input for ${input.action}: ${z.prettifyError(parsed.error)}`);
-      const missing = action.scopes.filter((scope) => !row.scopes.includes(scope));
+      const missing = connector.auth.type === "oauth" ? action.scopes.filter((scope) => !row.scopes.includes(scope)) : [];
       if (missing.length > 0) {
         throw new ConnectionError(403, CODES.scopeMissing, `${input.action} needs the ${missing.join(", ")} scope. Connect ${connector.name} again and grant it.`);
       }
       let current = row;
       try {
-        const access = await accessToken(row, connector, client);
-        current = { ...row, secret: access.secret };
-        const result = await action.run({ accessToken: access.token, fetch: fetcher, signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }, parsed.data);
+        let tokens = await currentTokens(row, connector, expiring);
+        current = tokens.row;
+        const execute = () => action.run({ accessToken: tokens.sealed.accessToken, settings: tokens.row.settings, fetch: fetcher, signal: timeout() }, parsed.data);
+        let result: unknown;
+        try {
+          result = await execute();
+        } catch (error) {
+          const renewable = connector.auth.type === "credentials" || tokens.sealed.refreshToken !== null;
+          if (!renewable || !(error instanceof ServiceResponseError) || error.status !== 401) throw error;
+          const stale = tokens.row.secret;
+          tokens = await currentTokens(tokens.row, connector, (latest) => latest.secret === stale);
+          current = tokens.row;
+          result = await execute();
+        }
         void db.update(userConnections).set({ lastUsedAt: sql`now()` })
           .where(and(eq(userConnections.id, row.id), or(isNull(userConnections.lastUsedAt), lt(userConnections.lastUsedAt, new Date(Date.now() - LAST_USED_RESOLUTION_MS)))))
           .catch(() => undefined);
         return result;
       } catch (error) {
         throw await failure(error, current, connector);
+      }
+    },
+
+    async renewDue(onError?: (connection: Pick<Row, "id" | "userId" | "connector">, error: unknown) => void) {
+      const now = new Date();
+      const counts = { due: 0, renewed: 0, failed: 0 };
+      let after: string | undefined;
+      for (;;) {
+        const rows = await db.select().from(userConnections)
+          .where(and(eq(userConnections.status, "active"), lte(userConnections.renewAt, now), after ? gt(userConnections.id, after) : undefined))
+          .orderBy(asc(userConnections.id))
+          .limit(RENEW_BATCH);
+        await inPool(rows, RENEW_CONCURRENCY, async (row) => {
+          counts.due += 1;
+          try {
+            await currentTokens(row, connectorOf(row.connector), (latest) => latest.renewAt !== null && latest.renewAt <= now);
+            counts.renewed += 1;
+          } catch (error) {
+            counts.failed += 1;
+            onError?.(row, error);
+          }
+        });
+        if (rows.length < RENEW_BATCH) return counts;
+        after = rows.at(-1)?.id;
       }
     },
   };

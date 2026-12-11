@@ -4,6 +4,7 @@ import type {
   ConnectionAuthorization,
   ConnectionAuthorizationInput,
   ConnectionAuthorizationStatus,
+  ConnectionCreateInput,
   ConnectionsResponse,
 } from "@cohub/protocol";
 import type { HttpTransport } from "../transport.js";
@@ -19,6 +20,10 @@ export class ConnectionsApi {
 
   list() {
     return this.transport.request<ConnectionsResponse>("/api/me/connections");
+  }
+
+  create(input: ConnectionCreateInput) {
+    return this.transport.request<Connection>("/api/me/connections", json(input));
   }
 
   authorize(input: ConnectionAuthorizationInput) {

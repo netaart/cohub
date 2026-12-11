@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from "node:timers/promises";
-import type { Connection, ConnectionAuthorization, ConnectionsResponse } from "@neta-art/cohub";
+import type { Connection, ConnectionAuthorization, ConnectionsResponse, Connector } from "@neta-art/cohub";
 import type { Command } from "commander";
 import { createClient } from "../client.js";
 import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok, table } from "../output.js";
@@ -30,11 +30,62 @@ function parseInput(value: string | undefined): Record<string, unknown> {
   error("--input must be a JSON object", `Example: --input '{"guildId":"1234567890123456789"}'`);
 }
 
+async function readSecret(label: string): Promise<string> {
+  const stdin = process.stdin;
+  if (!stdin.isTTY) {
+    const chunks: Buffer[] = [];
+    for await (const chunk of stdin) chunks.push(Buffer.from(chunk));
+    return Buffer.concat(chunks).toString("utf8").trim();
+  }
+  process.stderr.write(`  ${label}: `);
+  stdin.setRawMode(true);
+  stdin.resume();
+  return new Promise((resolve) => {
+    let value = "";
+    const onData = (chunk: Buffer) => {
+      for (const char of chunk.toString("utf8")) {
+        if (char === "\u0003") process.exit(130);
+        if (char === "\r" || char === "\n") {
+          stdin.setRawMode(false);
+          stdin.pause();
+          stdin.off("data", onData);
+          process.stderr.write("\n");
+          return resolve(value.trim());
+        }
+        value = char === "\u007f" ? value.slice(0, -1) : value + char;
+      }
+    };
+    stdin.on("data", onData);
+  });
+}
+
+async function collectFields(connector: Connector, given: string[] = [], reusing: boolean): Promise<Record<string, string> | undefined> {
+  if (connector.fields.length === 0) return undefined;
+  const keys = connector.fields.map((field) => field.key);
+  const fields: Record<string, string> = {};
+  for (const pair of given) {
+    const at = pair.indexOf("=");
+    const key = at > 0 ? pair.slice(0, at) : "";
+    if (!keys.includes(key)) error(`Unknown field "${key || pair}" for ${connector.id}`, `Fields: ${keys.join(", ")}. Example: --field ${keys[0]}=<value>`);
+    if (connector.fields.find((field) => field.key === key)?.secret) error(`${key} is secret and cannot be passed with --field`, "Enter it when prompted, or pipe it on stdin");
+    fields[key] = pair.slice(at + 1);
+  }
+  if (reusing) return fields;
+  const missing = connector.fields.filter((field) => !fields[field.key] && !field.options?.length);
+  const secrets = missing.filter((field) => field.secret);
+  const plain = missing.filter((field) => !field.secret);
+  if (plain.length > 0) error(`Missing ${plain.map((field) => field.key).join(", ")}`, `Pass ${plain.map((field) => `--field ${field.key}=<value>`).join(" ")}`);
+  if (secrets.length > 1 && !process.stdin.isTTY) error(`Missing ${secrets.map((field) => field.key).join(", ")}`, "Run in a terminal to enter them");
+  for (const field of secrets) fields[field.key] = await readSecret(field.key);
+  return fields;
+}
+
 const FAILURES: Record<string, string> = {
   access_denied: "Authorization was declined in the browser",
   cancelled: "Authorization was cancelled in the browser",
   expired: "The authorization expired",
   connection_already_linked: "This account is connected to another Cohub account; disconnect it there first",
+  connection_authorization_invalid: "The service did not accept the authorization; check the app's ID, secret and redirect URL",
   connection_authorization_forbidden: "The browser finished it while signed in to another Cohub account",
 };
 
@@ -54,11 +105,12 @@ async function waitForAuthorization(client: Client, authorization: ConnectionAut
 export function registerConnections(program: Command): void {
   const cmd = program
     .command("connections")
-    .description("Third-party accounts agents can act with, such as Discord")
+    .description("Third-party accounts agents can act with, such as Discord and Feishu")
     .addHelpText("after", `
-Connect an account in your browser, then run its actions here or let an agent
-run them for you. Its sign-in stays on Cohub's servers.
+Connect an account in your browser, or with your own app's credentials, then run
+its actions here or let an agent run them for you. Its sign-in stays on Cohub's servers.
   cohub connections connect discord
+  cohub connections connect feishu_bot --field appId=cli_xxx
   cohub connections actions discord
   cohub connections run discord get_guild_member --input '{"guildId":"<server id>"}'
 `);
@@ -100,7 +152,9 @@ run them for you. Its sign-in stays on Cohub's servers.
 
   cmd
     .command("connect <connector>")
-    .description("Connect an account in your browser, or connect it again to grant more scopes")
+    .description("Connect an account, or connect it again to grant more scopes or update its credentials")
+    .option("--field <key=value...>", "A field of the app you bring, such as appId or brand (feishu, lark)")
+    .option("--connection <id>", "Connect again with this connection's app and saved secret")
     .option("--scope <scope...>", "Scopes to request (default: the connector's default scopes)")
     .option("--no-wait", "Print the link and exit; the browser finishes connecting")
     .option("--json", "Output as JSON")
@@ -108,18 +162,33 @@ run them for you. Its sign-in stays on Cohub's servers.
 Open the printed link, approve, and the page you land on finishes connecting
 while signed in to this account. \`cohub connections actions\` shows the scopes each action needs.
 
+Connectors that use your own app (Feishu, Feishu Bot) take its fields. Secrets such
+as appSecret are read without echo, or from stdin. --connection keeps the saved
+secret; to change it, connect again with --field appId (and brand) instead.
+
 Examples:
   cohub connections connect discord
   cohub connections connect discord --scope identify guilds.members.read
-  cohub connections connect discord --no-wait
+  cohub connections connect feishu --field appId=cli_xxx
+  cohub connections connect feishu_bot --field appId=cli_xxx --field brand=lark < secret.txt
+  cohub connections connect feishu --connection <id>
 `)
-    .action(async (connector: string, opts: { scope?: string[]; wait: boolean; json?: boolean }) => {
+    .action(async (connector: string, opts: { field?: string[]; connection?: string; scope?: string[]; wait: boolean; json?: boolean }) => {
       const client = createClient();
       try {
-        const { connectors } = await client.connections.list();
+        const { connectors, redirectUri } = await client.connections.list();
         const target = connectors.find((item) => item.id === connector);
         if (!target) error(`Unknown connector "${connector}"`, `Available: ${connectors.map((item) => item.id).join(", ")}`);
-        const authorization = await client.connections.authorize({ connector: target.id, scopes: opts.scope });
+        const fields = await collectFields(target, opts.field, Boolean(opts.connection));
+        if (target.connect === "credentials") {
+          const connection = await client.connections.create({ connector: target.id, fields, connection: opts.connection });
+          if (jsonRequested(opts)) return outJson(connection);
+          return ok(`Connected ${target.name} as ${connection.label} · ${connection.id}`);
+        }
+        if (fields && !opts.connection) {
+          process.stderr.write(`\n  Your app needs this redirect URL: ${redirectUri}\n  and these scopes enabled: ${target.scopes.default.join(" ")}\n`);
+        }
+        const authorization = await client.connections.authorize({ connector: target.id, scopes: opts.scope, fields, connection: opts.connection });
         if (!opts.wait) return jsonRequested(opts) ? outJson(authorization) : console.log(authorization.url);
         process.stderr.write(`\n  Open this link and approve ${target.name}:\n  ${authorization.url}\n\n  Waiting for the browser to finish…\n`);
         const connection = await waitForAuthorization(client, authorization);
@@ -144,7 +213,7 @@ Examples:
           console.log(`\n  ${item.name} (${item.id})${item.available ? "" : " · not available on this server"}`);
           for (const action of item.actions) {
             const properties = Object.keys((action.input as { properties?: Record<string, unknown> }).properties ?? {});
-            console.log(`    ${action.name}${properties.length ? ` {${properties.join(", ")}}` : ""} · ${action.effect} · needs ${action.scopes.join(", ")}`);
+            console.log(`    ${action.name}${properties.length ? ` {${properties.join(", ")}}` : ""} · ${action.effect}${action.scopes.length ? ` · needs ${action.scopes.join(", ")}` : ""}`);
             console.log(`      ${action.description}`);
           }
         }

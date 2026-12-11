@@ -1699,8 +1699,11 @@ export const userConnections = v2.table(
     label: text("label").notNull(),
     avatarUrl: text("avatar_url"),
     scopes: jsonb("scopes").$type<string[]>().notNull(),
+    settings: jsonb("settings").$type<Record<string, string>>().notNull().default({}),
     secret: text("secret").notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }),
+    refreshExpiresAt: timestamp("refresh_expires_at", { withTimezone: true }),
+    renewAt: timestamp("renew_at", { withTimezone: true }),
     status: varchar("status", { length: 16 }).$type<ConnectionStatus>().notNull().default("active"),
     error: text("error"),
     refreshClaim: varchar("refresh_claim", { length: 64 }),
@@ -1713,6 +1716,7 @@ export const userConnections = v2.table(
   (table) => ({
     userAccountUniqueIdx: uniqueIndex("v2_uq_user_connections_user_account").on(table.userId, table.connector, table.accountId),
     exclusiveKeyUniqueIdx: uniqueIndex("v2_uq_user_connections_exclusive_key").on(table.exclusiveKey),
+    renewAtIdx: index("v2_idx_user_connections_renew_at").on(table.renewAt).where(sql`${table.status} = 'active' and ${table.renewAt} is not null`),
     statusCheck: check("v2_chk_user_connections_status", sql`${table.status} in ('active', 'needs_reauth')`),
   }),
 );

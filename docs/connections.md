@@ -1,38 +1,67 @@
 # Connections
 
-A connection is a third-party account a user connected, such as Discord. The user's agents run its actions; other services built on Cohub use it to verify the account. Discord is the first connector.
+A connection is a third-party account a user connected, such as Discord or Feishu. The user's agents run its actions; other services built on Cohub use it to verify the account.
 
 | Piece | Where |
 |---|---|
 | Types, error codes, realtime event | `packages/protocol/src/connections.ts` |
 | Table `v2.user_connections` | `packages/db/src/schema-v2.ts` |
-| Connector definitions, OAuth, token vault, actions | `packages/core/src/connections/` |
+| Connector definitions, OAuth, token vault, actions, renewal | `packages/core/src/connections/` |
 | Authorization flow and routes | `apps/api/src/connections.ts`, `apps/api/src/routes/me-connections.route.ts` |
+| Background renewal job | `apps/worker/src/system/jobs/connections-renew/` |
 | SDK / CLI | `client.connections`, `cohub connections` |
 | Web | Library → Connections (`/spaces/connections`) |
 
 ## Model
 
-- **Connector**: a service definition in code (`ConnectorDefinition`): OAuth endpoints and scopes, `identify`, and `actions`. Each action declares an input schema (zod, published as JSON Schema), the scopes it needs and whether it reads or writes.
-- **Connection**: one row per user and account. `secret` holds the sealed access and refresh tokens (AES-256-GCM, key derived for `cohub/user-connections/v1`, bound to user, connector and account). Tokens never leave the API.
+- **Connector**: a service definition in code (`ConnectorDefinition`): its `fields`, how it authenticates (`auth`), scopes, `identify`, and `actions`. Each action declares an input schema (zod, published as JSON Schema), the scopes it needs and whether it reads or writes.
+- **Fields**: what the user provides, such as the App ID and App Secret of their own Feishu app. Non-secret values are stored in `settings` and returned with the connection; secret values are sealed with the tokens and never returned.
+- **Auth kinds**:
+  - `oauth` with the platform's app (Discord): the API's client from configuration.
+  - `oauth` with the user's app (Feishu): the client comes from the fields, so nothing needs configuring and any tenant works.
+  - `credentials` (Feishu Bot): the fields are exchanged for an access token (`issue`) whenever it nears expiry, and on a 401 once.
+- **Connection**: one row per user and account. `secret` holds the sealed tokens and secret fields (AES-256-GCM, key derived for `cohub/user-connections/v1`, bound to user, connector and account). Tokens and secrets stay on Cohub's servers: the API and the worker use them, nothing returns them.
 - **Exclusive connectors** (Discord): `exclusive_key` is unique, so an account belongs to one Cohub user. Connecting it from another user fails with `connection_already_linked`; connecting it again from the same user replaces its tokens and scopes.
 
-Access tokens are refreshed when they are within five minutes of expiring. A refresh claim on the row makes one process send a given refresh token; a refused refresh, or a service answering 401, sets `needs_reauth` and publishes `connections.changed`.
+## Renewal
+
+Access tokens are refreshed when they are within five minutes of expiring. A refresh claim on the row makes one process renew it at a time, which services that rotate refresh tokens (Discord, Feishu) need. A refused renewal, or a service answering 401 to an OAuth token, sets `needs_reauth` and publishes `connections.changed`.
+
+Idle connections are renewed in the background. Each token save sets `renew_at`:
+
+| Tokens | `renew_at` |
+|---|---|
+| The service returned the refresh token's lifetime (Feishu: 7 days) | Two days before it ends, or halfway through a shorter life |
+| No lifetime (Discord) | When the access token expires |
+| No refresh token (`credentials` connectors) | None: tokens are issued on use |
+
+The system worker runs `connections.renew` hourly and renews the due rows. A transient failure leaves the row due for the next run.
 
 ## Authorization
 
-1. `POST /api/me/connections/authorizations { connector, scopes?, returnTo? }` returns the service's consent `url`. `returnTo` must be on `WEB_ORIGIN` or `CONNECTION_RETURN_ORIGINS`; it defaults to the web connections page.
+1. `POST /api/me/connections/authorizations { connector, scopes?, fields?, connection?, returnTo? }` returns the service's consent `url`. `connection` fills in the fields left out from an existing connection of the same connector, so reconnecting needs no secret. `returnTo` must be on `WEB_ORIGIN` or `CONNECTION_RETURN_ORIGINS`; it defaults to the web connections page. The fields are kept sealed with the pending authorization.
 2. The service redirects to `GET /api/connections/oauth/callback`. It redeems the `state` once, stores the code under a fresh completion id and redirects to `returnTo?cohub_connection=<completion id>` (or `?cohub_connection_error=<reason>`).
 3. That page, signed in, calls `POST /api/me/connections/authorizations/<completion id>/complete`. Only the redirected browser holds the completion id, and only the user who started the authorization can use it; anyone else's attempt discards it. So a consent link opened by someone else never lands on the starter's account, and the starter cannot complete a consent given elsewhere. Completing again returns the same connection.
 4. Whoever started it can follow it with `GET /api/me/connections/authorizations/<id>` (`pending`, `consented`, `completed` or `failed` with a reason); `cohub connections connect` waits on this.
 
-The web app returns to its own origin, so a preview or local web origin must be in `CONNECTION_RETURN_ORIGINS`, or authorizing fails with 400.
+`credentials` connectors skip all this: `POST /api/me/connections { connector, fields, connection? }` checks the fields with the service and returns the connection, or `connection_credentials_rejected`.
+
+The web app returns to its own origin, so a preview or local web origin must be in `CONNECTION_RETURN_ORIGINS`, or authorizing fails with 400. `GET /api/me/connections` returns `redirectUri`, which users register in apps they bring.
 
 ## Access
 
-`GET /api/me/connections`, `POST .../authorizations` and `POST /api/me/connections/<id>/actions/<action> { input }` accept the user's token or an agent turn's execution token for that user. Tokens from Apps, App viewers, delegated prompts or turns started by channel messages (whoever messages the bot writes those) get 403 `connection_access_denied`. Completing an authorization and disconnecting need the user's own token.
+`GET /api/me/connections`, `POST /api/me/connections { connector, fields }`, `POST .../authorizations`, `POST /api/me/connections/<id>/actions/<action> { input }` and `DELETE /api/me/connections/<id>` accept the user's token or an agent turn's execution token for that user. Tokens from Apps, App viewers, delegated prompts or turns started by channel messages (whoever messages the bot writes those) get 403 `connection_access_denied`. Completing an authorization needs the user's own token, in the browser the service redirected.
 
-Action failures keep their causes apart: `connection_reauth_required` (409), `connection_scope_missing` and `connection_access_denied` (403), `connection_rate_limited` (429, with `Retry-After`), `connection_provider_error` (502). A Discord `get_guild_member` answers `{ member: null }` only when Discord says the user is not in the server.
+Action failures keep their causes apart: `connection_reauth_required` (409), `connection_scope_missing` and `connection_access_denied` (403), `connection_rate_limited` (429, with `Retry-After`), `connection_provider_error` (502). A Discord `get_guild_member` answers `{ member: null }` only when Discord says the user is not in the server. Scopes are checked before OAuth actions; apps connected with credentials grant permissions in the service's console, so the service's own permission error comes back as `connection_access_denied`.
+
+## Feishu and Lark
+
+Both connectors use an app the user creates on the Feishu or Lark Open Platform (`brand` picks the hosts):
+
+- **Feishu** (`feishu`): OAuth with the app as the user, v2 token endpoint, PKCE. The app needs the redirect URL in Security Settings and the connector's scopes enabled, including `offline_access`. Actions read documents, wiki pages and Bases, and take Feishu links as well as ids.
+- **Feishu Bot** (`feishu_bot`): the app's `tenant_access_token`. The app needs the Bot capability and the actions' permissions. The bot sends and reads messages only in chats it is in.
+
+The Open Platform reports most failures as HTTP 200 with a non-zero `code`; `feishu-api.ts` maps token, permission and rate-limit codes onto 401, 403 and 429.
 
 ## Verifying Discord membership from another service
 
@@ -56,13 +85,15 @@ Key one-time rewards on `connection.accountId`, the Discord user id: a user can 
 
 1. Add its id to `CONNECTOR_IDS` in `packages/protocol/src/connections.ts`.
 2. Write its `ConnectorDefinition` next to `discord.ts` and register it in `registry.ts`.
-3. Give the API its OAuth client (`config.ts`, deploy secrets) and register `<PUBLIC_API_ORIGIN>/api/connections/oauth/callback` with the service.
-4. Add its description and mark in `apps/web/src/lib/features/connections/`.
+3. With the platform's OAuth app, give the API and worker its client (`config.ts`, deploy secrets) and register `<PUBLIC_API_ORIGIN>/api/connections/oauth/callback` with the service.
+4. Add its name, description and mark in `apps/web/src/lib/features/connections/`.
 
-## Configuration (API)
+## Configuration (API and worker)
 
 | Variable | |
 |---|---|
-| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Discord OAuth app; unset makes Discord unavailable |
+| `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Discord OAuth app; unset makes Discord unavailable and leaves Discord rows unrenewed |
 | `PUBLIC_API_ORIGIN` | Origin of the OAuth redirect URI; defaults to the Cohub API for `ENV` |
 | `WEB_ORIGIN`, `CONNECTION_RETURN_ORIGINS` | Origins an authorization may return to |
+
+Feishu needs no configuration: users bring their own apps.

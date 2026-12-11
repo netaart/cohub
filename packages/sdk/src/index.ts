@@ -76,12 +76,14 @@ export type {
   ConnectionAuthorization,
   ConnectionAuthorizationInput,
   ConnectionAuthorizationStatus,
+  ConnectionCreateInput,
   ConnectionErrorCode,
   ConnectionsResponse,
   ConnectionStatus,
   Connector,
   ConnectorAction,
   ConnectorActionEffect,
+  ConnectorField,
   ConnectorId,
 } from "@cohub/protocol";
 export type { ConnectionsChangedEvent } from "@cohub/protocol/realtime";

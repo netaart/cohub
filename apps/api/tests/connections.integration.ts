@@ -48,9 +48,49 @@ mock.module("../src/redis.js", { namedExports: { redisCommandClient: redis, redi
 mock.module("../src/channels.js", { namedExports: { dispatchRealtimeEvent: async (event: (typeof published)[number]) => { published.push(event); } } });
 
 const DISCORD_USER = { id: "300000000000000001", username: "carol", global_name: "Carol", avatar: null };
-globalThis.fetch = (async (input: string | URL) => {
+const APP_ID = "cli_a1b2c3d4e5f6a7b8";
+const APP_SECRET = "s3cretS3cretS3cretS3cretS3cret00";
+const FEISHU_SCOPES = "offline_access auth:user.id:read docx:document:readonly wiki:node:read bitable:app:readonly";
+const feishu = { tenantTokens: 0, userRefreshes: 0, revoked: new Set<string>(), refreshExpired: false, tenantOutage: false };
+const feishuCalls: Array<{ path: string; query: URLSearchParams; body: Record<string, unknown> | null; auth: string | null }> = [];
+
+globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   const url = new URL(String(input));
-  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  if (url.hostname === "open.feishu.cn") {
+    const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : null;
+    const auth = new Headers(init?.headers).get("authorization");
+    feishuCalls.push({ path: url.pathname.replace("/open-apis", ""), query: url.searchParams, body, auth });
+    const ok = (extra: Record<string, unknown>) => json({ code: 0, msg: "success", ...extra });
+    if (auth && feishu.revoked.has(auth.slice("Bearer ".length))) return json({ code: 99991663, msg: "Invalid access token for authorization" });
+    switch (url.pathname.replace("/open-apis", "")) {
+      case "/auth/v3/tenant_access_token/internal":
+        if (feishu.tenantOutage) return json({ code: 1663999, msg: "internal error" });
+        if (body?.app_id !== APP_ID || body?.app_secret !== APP_SECRET) return json({ code: 10014, msg: "app secret invalid" });
+        return ok({ tenant_access_token: `t-${++feishu.tenantTokens}`, expire: 7200 });
+      case "/bot/v3/info":
+        return ok({ bot: { app_name: "Cohub Bot", avatar_url: "https://img.test/bot.png", open_id: "ou_bot" } });
+      case "/im/v1/messages":
+        return ok({ data: { message_id: "om_1", chat_id: "oc_1", create_time: "1700000000000" } });
+      case "/authen/v2/oauth/token":
+        if (body?.client_id !== APP_ID || body?.client_secret !== APP_SECRET) return json({ code: 20002, error: "invalid_client", error_description: "client secret invalid" }, 400);
+        if (body.grant_type === "authorization_code") {
+          return ok({ access_token: "u-access-1", refresh_token: "u-refresh-1", expires_in: 7200, refresh_token_expires_in: 604800, scope: FEISHU_SCOPES, token_type: "Bearer" });
+        }
+        if (feishu.refreshExpired) return json({ code: 20037, error: "invalid_grant", error_description: "The refresh token passed has expired" }, 400);
+        feishu.userRefreshes += 1;
+        return ok({ access_token: `u-access-${feishu.userRefreshes + 1}`, refresh_token: `u-refresh-${feishu.userRefreshes + 1}`, expires_in: 7200, refresh_token_expires_in: 604800, scope: FEISHU_SCOPES, token_type: "Bearer" });
+      case "/authen/v1/user_info":
+        return ok({ data: { name: "Dana", open_id: "ou_dana", union_id: "on_dana", avatar_url: "https://img.test/dana.png" } });
+      case "/wiki/v2/spaces/get_node":
+        return ok({ data: { node: { obj_token: "doxcnPlan", obj_type: "docx", title: "Plan" } } });
+      case "/docx/v1/documents/doxcnPlan":
+        return ok({ data: { document: { document_id: "doxcnPlan", title: "Plan", revision_id: 3 } } });
+      case "/docx/v1/documents/doxcnPlan/raw_content":
+        return ok({ data: { content: "Ship it" } });
+    }
+    return json({ code: 1254000, msg: "not found" }, 404);
+  }
   if (url.pathname === "/api/oauth2/token") return json({ access_token: "access", refresh_token: "refresh", expires_in: 604800, scope: "identify guilds", token_type: "Bearer" });
   if (url.pathname === "/api/v10/users/@me") return json(DISCORD_USER);
   if (url.pathname === "/api/v10/users/@me/guilds") return json([{ id: "1", name: "Cohub", icon: null, owner: false }]);
@@ -59,6 +99,7 @@ globalThis.fetch = (async (input: string | URL) => {
 
 const { default: meRouter, connectionsCallbackRouter } = await import("../src/routes/me-connections.route.js");
 const { consumeExecutionAuthFromToken } = await import("../src/auth.js");
+const { connections } = await import("../src/connections.js");
 const grants = createExecutionGrantService({ signingKey: "test-app-key" });
 
 type Principal = Record<string, unknown> | null;
@@ -82,8 +123,8 @@ const call = (principal: Principal, method: string, path: string, body?: unknown
   body: body ? JSON.stringify(body) : undefined,
 });
 
-async function consent(userId: string, returnTo?: string) {
-  const started = await call(asUser(userId), "POST", "/api/me/connections/authorizations", { connector: "discord", ...(returnTo ? { returnTo } : {}) });
+async function consent(userId: string, returnTo?: string, start: Record<string, unknown> = { connector: "discord" }) {
+  const started = await call(asUser(userId), "POST", "/api/me/connections/authorizations", { ...start, ...(returnTo ? { returnTo } : {}) });
   assert.equal(started.status, 201);
   const { id, url } = await started.json() as { id: string; url: string };
   const authorize = new URL(url);
@@ -120,9 +161,10 @@ test("only the browser the service redirected, signed in as the starter, complet
 
   assert.equal(published.at(-1)?.type, "connections.changed");
   assert.deepEqual(published.at(-1)?.rooms, ["user:user-a"]);
-  const list = await (await call(asUser("user-a"), "GET", "/api/me/connections")).json() as { connections: unknown[]; connectors: Array<{ id: string; available: boolean }> };
+  const list = await (await call(asUser("user-a"), "GET", "/api/me/connections")).json() as { connections: unknown[]; connectors: Array<{ id: string; available: boolean; connect: string }>; redirectUri: string };
   assert.equal(list.connections.length, 1);
-  assert.deepEqual(list.connectors.map((item) => [item.id, item.available]), [["discord", true]]);
+  assert.deepEqual(list.connectors.map((item) => [item.id, item.available, item.connect]), [["discord", true, "oauth"], ["feishu", true, "oauth"], ["feishu_bot", true, "credentials"]]);
+  assert.equal(list.redirectUri, "https://api.test/api/connections/oauth/callback");
 
   const second = await consent("user-b");
   const taken = await complete("user-b", second.completion);
@@ -182,7 +224,7 @@ test("the user's own agent turns use their connections; Apps and delegated promp
     assert.equal((await denied.json() as { code: string }).code, "connection_access_denied");
   }
   assert.equal((await run(await asAgent("user-e"))).status, 404);
-  assert.equal((await call(await asAgent("user-d"), "DELETE", `/api/me/connections/${connectionId}`)).status, 403);
+  assert.equal((await call(await asAgent("user-e"), "DELETE", `/api/me/connections/${connectionId}`)).status, 404);
   assert.equal((await run(null)).status, 401);
   const malformed = await app.request(`/api/me/connections/${connectionId}/actions/list_guilds`, {
     method: "POST",
@@ -190,5 +232,62 @@ test("the user's own agent turns use their connections; Apps and delegated promp
     body: "{",
   });
   assert.equal(malformed.status, 400);
-  assert.equal((await call(asUser("user-d"), "DELETE", `/api/me/connections/${connectionId}`)).status, 200);
+  assert.equal((await call(await asAgent("user-d"), "DELETE", `/api/me/connections/${connectionId}`)).status, 200);
+});
+
+type Row = { status: string; secret: string; renew_at: Date | null };
+const rowOf = async (id: string) => (await client.query<Row>("select * from v2.user_connections where id = $1", [id])).rows[0] as Row;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+test("a Feishu bot connects from its app's credentials, which stay on the server", async () => {
+  const create = (fields: Record<string, string>) => call(asUser("user-f"), "POST", "/api/me/connections", { connector: "feishu_bot", fields });
+  assert.equal((await (await create({ appId: APP_ID, appSecret: "wrongwrongwrong" })).json() as { code: string }).code, "connection_credentials_rejected");
+
+  const created = await call(await asAgent("user-f"), "POST", "/api/me/connections", { connector: "feishu_bot", fields: { appId: APP_ID, appSecret: APP_SECRET } });
+  const text = await created.text();
+  assert.equal(created.status, 201);
+  assert.ok(!text.includes(APP_SECRET));
+  const connection = JSON.parse(text) as { id: string; label: string; settings: Record<string, string> };
+  assert.deepEqual([connection.label, connection.settings], ["Cohub Bot", { brand: "feishu", appId: APP_ID }]);
+  assert.ok(!(await rowOf(connection.id)).secret.includes(APP_SECRET));
+
+  const send = (text: string) => call(asUser("user-f"), "POST", `/api/me/connections/${connection.id}/actions/send_message`, { input: { receiveId: "oc_1", text } });
+  assert.deepEqual(await (await send("hi")).json(), { result: { messageId: "om_1", chatId: "oc_1", createTime: "1700000000000" } });
+  assert.deepEqual(feishuCalls.at(-1)?.body, { receive_id: "oc_1", msg_type: "text", content: "{\"text\":\"hi\"}" });
+
+  feishu.revoked.add(`t-${feishu.tenantTokens}`);
+  assert.equal((await send("after a secret reset")).status, 200);
+  feishu.revoked.add(`t-${feishu.tenantTokens}`);
+  feishu.tenantOutage = true;
+  assert.equal((await (await send("during an outage")).json() as { code: string }).code, "connection_provider_error");
+  assert.equal((await rowOf(connection.id)).status, "active");
+  feishu.tenantOutage = false;
+});
+
+test("a Feishu user connects with their own app; renewal keeps it signed in until Feishu refuses", async () => {
+  const fields = { appId: APP_ID, appSecret: APP_SECRET };
+  const { completion } = await consent("user-g", undefined, { connector: "feishu", fields });
+  assert.ok(![...store.values()].some((value) => value.includes(APP_SECRET)));
+  const connection = await (await complete("user-g", completion)).json() as { id: string; label: string };
+  assert.equal(connection.label, "Dana");
+  assert.ok(Math.abs(((await rowOf(connection.id)).renew_at as Date).getTime() - Date.now() - 5 * DAY_MS) < 60_000);
+
+  const run = (action: string, input = {}) => call(asUser("user-g"), "POST", `/api/me/connections/${connection.id}/actions/${action}`, { input });
+  const read = await run("read_document", { document: "https://example.feishu.cn/wiki/wikcnPlan?from=share" });
+  assert.deepEqual(await read.json(), { result: { documentId: "doxcnPlan", title: "Plan", revisionId: 3, content: "Ship it" } });
+  const otherApp = { connector: "feishu", connection: connection.id, fields: { appId: "cli_otherapp0001" } };
+  assert.equal((await call(asUser("user-g"), "POST", "/api/me/connections/authorizations", otherApp)).status, 400);
+
+  const due = () => client.query("update v2.user_connections set renew_at = now() - interval '1 minute' where id = $1", [connection.id]);
+  await due();
+  assert.deepEqual(await connections.renewDue(), { due: 1, renewed: 1, failed: 0 });
+  feishu.revoked.add("u-access-2");
+  assert.equal((await run("get_me")).status, 200);
+  assert.equal(feishuCalls.at(-1)?.auth, "Bearer u-access-3");
+
+  await due();
+  feishu.refreshExpired = true;
+  assert.deepEqual(await connections.renewDue(), { due: 1, renewed: 0, failed: 1 });
+  assert.equal((await rowOf(connection.id)).status, "needs_reauth");
+  feishu.refreshExpired = false;
 });

@@ -12,7 +12,10 @@ import ListHeader from "#lib/components/list-page/ListHeader.svelte";
 import ConnectionsPanel, {
 	type ConnectionsNotice,
 } from "#lib/features/connections/ConnectionsPanel.svelte";
-import { connectionErrorText } from "#lib/features/connections/connector-copy.ts";
+import {
+	connectionErrorText,
+	connectionName,
+} from "#lib/features/connections/connector-copy.ts";
 import * as account from "#lib/features/settings/account-data.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { useCompactShell } from "#lib/layout/compact-shell.svelte.ts";
@@ -29,6 +32,7 @@ const showHeader = $derived(useCompactShell() || uiState.leftSidebarCollapsed);
 const data = $derived(account.connections.data);
 const connections = $derived(data?.connections ?? []);
 const connectors = $derived(data?.connectors ?? []);
+const redirectUri = $derived(data?.redirectUri ?? "");
 const loadError = $derived(
 	!data && account.connections.error
 		? m.connections_load_failed({}, { locale })
@@ -39,11 +43,20 @@ let busy = $state<{ id: string; kind: "reconnect" | "disconnect" } | null>(
 	null,
 );
 let connecting = $state<ConnectorId | null>(null);
+let editing = $state<{
+	connector: ConnectorId;
+	connection: Connection | null;
+} | null>(null);
 let notice = $state<ConnectionsNotice | null>(null);
 const completed = new Set<string>();
 
 const connectorOf = (id: ConnectorId) =>
 	connectors.find((item) => item.id === id);
+const returnTo = () => `${window.location.origin}/spaces/connections`;
+const scopesOf = (connection: Connection) =>
+	connection.scopes.filter((scope) =>
+		connectorOf(connection.connector)?.scopes.supported.includes(scope),
+	);
 const failure = (caught: unknown, fallback: string) =>
 	connectionErrorText(caught, fallback, locale);
 
@@ -122,17 +135,7 @@ async function complete(completionId: string) {
 		const connection = await sdk.connections.complete(completionId);
 		upsert(connection);
 		void account.connections.load({ force: true });
-		notice = {
-			tone: "success",
-			text: m.connections_connected(
-				{
-					connector:
-						connectorOf(connection.connector)?.name ?? connection.connector,
-					account: connection.label,
-				},
-				{ locale },
-			),
-		};
+		notice = connectedNotice(connection);
 	} catch (caught) {
 		notice = {
 			tone: "error",
@@ -141,13 +144,33 @@ async function complete(completionId: string) {
 	}
 }
 
-async function connect(connector: ConnectorId, scopes?: string[]) {
+function connectedNotice(connection: Connection): ConnectionsNotice {
+	return {
+		tone: "success",
+		text: m.connections_connected(
+			{
+				connector: connectionName(connection, locale),
+				account: connection.label,
+			},
+			{ locale },
+		),
+	};
+}
+
+async function authorize(
+	connector: ConnectorId,
+	options: {
+		scopes?: string[];
+		fields?: Record<string, string>;
+		connection?: string;
+	} = {},
+) {
 	connecting = connector;
 	try {
 		const authorization = await sdk.connections.authorize({
 			connector,
-			scopes,
-			returnTo: `${window.location.origin}/spaces/connections`,
+			...options,
+			returnTo: returnTo(),
 		});
 		window.location.assign(authorization.url);
 	} catch (caught) {
@@ -159,14 +182,59 @@ async function connect(connector: ConnectorId, scopes?: string[]) {
 	}
 }
 
+function connect(connector: ConnectorId) {
+	notice = null;
+	if (connectorOf(connector)?.fields.length)
+		editing = { connector, connection: null };
+	else void authorize(connector);
+}
+
 async function reconnect(connection: Connection) {
+	notice = null;
+	if (connectorOf(connection.connector)?.fields.length) {
+		editing = { connector: connection.connector, connection };
+		return;
+	}
 	busy = { id: connection.id, kind: "reconnect" };
-	await connect(connection.connector, connection.scopes);
+	await authorize(connection.connector, { scopes: scopesOf(connection) });
 	busy = null;
 }
 
+async function submitFields(fields: Record<string, string>) {
+	const target = editing;
+	const connector = target && connectorOf(target.connector);
+	if (!target || !connector) return;
+	const reuse = target.connection ? { connection: target.connection.id } : {};
+	if (connector.connect === "oauth") {
+		await authorize(connector.id, {
+			fields,
+			...reuse,
+			scopes: target.connection ? scopesOf(target.connection) : undefined,
+		});
+		return;
+	}
+	connecting = connector.id;
+	try {
+		const connection = await sdk.connections.create({
+			connector: connector.id,
+			fields,
+			...reuse,
+		});
+		upsert(connection);
+		editing = null;
+		notice = connectedNotice(connection);
+	} catch (caught) {
+		notice = {
+			tone: "error",
+			text: failure(caught, m.connections_create_failed({}, { locale })),
+		};
+	} finally {
+		connecting = null;
+	}
+}
+
 async function disconnect(connection: Connection) {
-	const name = connectorOf(connection.connector)?.name ?? connection.connector;
+	const name = connectionName(connection, locale);
 	if (
 		!confirm(
 			m.connections_disconnect_confirm(
@@ -214,9 +282,13 @@ async function disconnect(connection: Connection) {
 				{notice}
 				{busy}
 				{connecting}
-				onConnect={(connector) => void connect(connector)}
+				{editing}
+				{redirectUri}
+				onConnect={connect}
 				onReconnect={(connection) => void reconnect(connection)}
 				onDisconnect={(connection) => void disconnect(connection)}
+				onSubmitFields={(fields) => void submitFields(fields)}
+				onCancelFields={() => (editing = null)}
 				onDismiss={() => (notice = null)}
 			/>
 		</div>

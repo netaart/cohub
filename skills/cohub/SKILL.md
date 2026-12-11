@@ -312,16 +312,19 @@ cohub rooms events <room> --after <seq> --wait 10m
 
 ## Connections
 
-Third-party accounts the user connected, such as Discord. Use them when the user asks about those accounts. Actions run as the user who sent the prompt; their tokens never reach the sandbox. Turns started by channel messages cannot use them.
+Third-party accounts the user connected, such as Discord, Feishu (their docs, wiki and Bases) and a Feishu Bot (messages in its chats). Use them when the user asks about those accounts. Actions run as the user who sent the prompt; their tokens never reach the sandbox. Turns started by channel messages cannot use them.
 
 ```bash
 cohub connections ls --json
 cohub connections actions discord
 cohub connections run discord get_guild_member --input '{"guildId":"<server id>"}'
+cohub connections run feishu read_document --input '{"document":"<docx or wiki link>"}'
+cohub connections run feishu_bot send_message --input '{"receiveId":"<chat id oc_…>","text":"…"}'
 cohub connections connect discord --no-wait   # prints a link for the user to open; never open it yourself
+printf %s "$APP_SECRET" | cohub connections connect feishu_bot --field appId=cli_xxx   # brand=lark for Lark
 ```
 
-`connection_scope_missing` or `connection_reauth_required` means the user must connect again: send them the link from `connect`.
+`connection_scope_missing` or `connection_reauth_required` means the user must connect again: send them the link from `connect`, or for Feishu ask them to reconnect in Library → Connections (it takes their app's secret). Feishu permission errors name the permission their app must enable.
 
 ## Search
 

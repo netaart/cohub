@@ -1,14 +1,22 @@
 import { Hono, type Context } from "hono";
 import { ConnectionError } from "@cohub/core/connections";
-import { CONNECTION_ERROR_CODES as CODES, isConnectorId, type ConnectionAuthorizationInput, type ConnectionsResponse } from "@cohub/protocol";
+import {
+  CONNECTION_ERROR_CODES as CODES,
+  isConnectorId,
+  type ConnectionAuthorizationInput,
+  type ConnectionCreateInput,
+  type ConnectionsResponse,
+} from "@cohub/protocol";
 import type { ChannelProvider } from "@cohub/protocol/gateway";
 import {
   CONNECTION_CALLBACK_PATH,
   completeConnectionAuthorization,
   connections,
+  createConnection,
   getConnectionAuthorization,
   publishConnectionsChanged,
   receiveConnectionCallback,
+  redirectUri,
   startConnectionAuthorization,
 } from "../connections.js";
 import type { RequestPrincipal } from "../lib/middleware.js";
@@ -42,21 +50,38 @@ async function respond<T>(c: Context, run: () => Promise<T>, status: 200 | 201 =
 }
 
 async function listResponse(userId: string): Promise<ConnectionsResponse> {
-  return { connections: await connections.list(userId), connectors: connections.catalog() };
+  return { connections: await connections.list(userId), connectors: connections.catalog(), redirectUri };
+}
+
+function parseCreateInput(value: unknown): ConnectionCreateInput | string {
+  const body = value as Partial<ConnectionCreateInput> | null;
+  if (!isConnectorId(body?.connector)) return "connector is required";
+  if (body.fields !== undefined && (!body.fields || typeof body.fields !== "object" || Array.isArray(body.fields))) return "fields must be an object of strings";
+  if (body.connection !== undefined && typeof body.connection !== "string") return "connection must be a connection id";
+  return { connector: body.connector, fields: body.fields, connection: body.connection };
 }
 
 function parseAuthorizationInput(value: unknown): ConnectionAuthorizationInput | string {
   const body = value as Partial<ConnectionAuthorizationInput> | null;
-  if (!isConnectorId(body?.connector)) return "connector is required";
-  if (body.scopes !== undefined && (!Array.isArray(body.scopes) || !body.scopes.every((scope) => typeof scope === "string"))) return "scopes must be an array of strings";
-  if (body.returnTo !== undefined && typeof body.returnTo !== "string") return "returnTo must be a URL string";
-  return { connector: body.connector, scopes: body.scopes, returnTo: body.returnTo };
+  const base = parseCreateInput(body);
+  if (typeof base === "string") return base;
+  if (body?.scopes !== undefined && (!Array.isArray(body.scopes) || !body.scopes.every((scope) => typeof scope === "string"))) return "scopes must be an array of strings";
+  if (body?.returnTo !== undefined && typeof body.returnTo !== "string") return "returnTo must be a URL string";
+  return { ...base, scopes: body?.scopes, returnTo: body?.returnTo };
 }
 
 router.get("/connections", async (c) => {
   const userId = actor(c, { agent: true });
   if (userId instanceof Response) return userId;
   return respond(c, () => listResponse(userId));
+});
+
+router.post("/connections", async (c) => {
+  const userId = actor(c, { agent: true });
+  if (userId instanceof Response) return userId;
+  const input = parseCreateInput(await c.req.json().catch(() => null));
+  if (typeof input === "string") return c.json({ message: input, code: CODES.inputInvalid }, 400);
+  return respond(c, () => createConnection(userId, input), 201);
 });
 
 router.post("/connections/authorizations", async (c) => {
@@ -80,7 +105,7 @@ router.post("/connections/authorizations/:id/complete", async (c) => {
 });
 
 router.delete("/connections/:id", async (c) => {
-  const userId = actor(c, { agent: false });
+  const userId = actor(c, { agent: true });
   if (userId instanceof Response) return userId;
   return respond(c, async () => {
     await connections.remove(userId, c.req.param("id"));

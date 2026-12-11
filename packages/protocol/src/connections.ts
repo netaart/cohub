@@ -1,4 +1,4 @@
-export const CONNECTOR_IDS = ["discord"] as const;
+export const CONNECTOR_IDS = ["discord", "feishu", "feishu_bot"] as const;
 export type ConnectorId = (typeof CONNECTOR_IDS)[number];
 
 export const isConnectorId = (value: unknown): value is ConnectorId =>
@@ -16,10 +16,19 @@ export type ConnectorAction = {
   input: Record<string, unknown>;
 };
 
+export type ConnectorField = {
+  key: string;
+  secret: boolean;
+  options?: string[];
+  placeholder?: string;
+};
+
 export type Connector = {
   id: ConnectorId;
   name: string;
   available: boolean;
+  connect: "oauth" | "credentials";
+  fields: ConnectorField[];
   scopes: {
     default: string[];
     supported: string[];
@@ -34,6 +43,7 @@ export type Connection = {
   label: string;
   avatarUrl: string | null;
   scopes: string[];
+  settings: Record<string, string>;
   status: ConnectionStatus;
   error: string | null;
   lastUsedAt: string | null;
@@ -44,12 +54,21 @@ export type Connection = {
 export type ConnectionsResponse = {
   connections: Connection[];
   connectors: Connector[];
+  redirectUri: string;
 };
 
 export type ConnectionAuthorizationInput = {
   connector: ConnectorId;
   scopes?: string[];
   returnTo?: string;
+  fields?: Record<string, string>;
+  connection?: string;
+};
+
+export type ConnectionCreateInput = {
+  connector: ConnectorId;
+  fields?: Record<string, string>;
+  connection?: string;
 };
 
 export type ConnectionAuthorization = {
@@ -85,5 +104,6 @@ export const CONNECTION_ERROR_CODES = {
   rateLimited: "connection_rate_limited",
   providerError: "connection_provider_error",
   accessDenied: "connection_access_denied",
+  credentialsRejected: "connection_credentials_rejected",
 } as const;
 export type ConnectionErrorCode = (typeof CONNECTION_ERROR_CODES)[keyof typeof CONNECTION_ERROR_CODES];
