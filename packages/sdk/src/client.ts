@@ -27,6 +27,7 @@ import { RoomsApi } from "./apis/rooms.js";
 import { AppRealtimeApi } from "./apis/app-realtime.js";
 import { PublicInviteApi } from "./apis/invitations.js";
 import { ReferralsApi } from "./apis/referrals.js";
+import { GiftsApi } from "./apis/gifts.js";
 import { HttpTransport, sanitizeAccessToken, type CohubClientOptions } from "./transport.js";
 import { ensureRealtimeConnected } from "./realtime.js";
 import { createWebsocketClient, type WebsocketClientState, type WebsocketEventPayload } from "./websocket.js";
@@ -80,6 +81,7 @@ export class CohubClient {
   readonly desktop: DesktopCommandsApi;
   readonly invite: PublicInviteApi;
   readonly referrals: ReferralsApi;
+  readonly gifts: GiftsApi;
   readonly voice: VoiceApi;
   readonly apps: AppsApi;
   readonly appCommerce: AppCommerceApi;
@@ -198,6 +200,7 @@ export class CohubClient {
     this.desktop = new DesktopCommandsApi(this.transport);
     this.invite = new PublicInviteApi(this.transport);
     this.referrals = new ReferralsApi(this.transport);
+    this.gifts = new GiftsApi(this.transport);
     this.apps = new AppsApi(this.transport);
     this.appCommerce = new AppCommerceApi(this.transport);
     this.rooms = new RoomsApi(this.transport, this.websocketClient);

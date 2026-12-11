@@ -20,3 +20,4 @@ import "./board-session-sync/index.js";
 import "./session-turn-reply/index.js";
 import "./workspace-usage/index.js";
 import "./space-wallet-transfer-recover/index.js";
+import "./gift-recover/index.js";

@@ -19,11 +19,12 @@ Open your Inbox at **Library → Inbox** (`/spaces/inbox`; `/inbox` redirects to
 
 ## Notification kinds, channels, and delivery
 
-Cohub delivers two notification kinds across three independent channels (**Inbox**, **Push**, and **Email**). Any channel can be turned on or off independently of the others.
+Cohub delivers three notification kinds across three independent channels (**Inbox**, **Push**, and **Email**). Any channel can be turned on or off independently of the others.
 
 | Kind (`CLI / API`) | Web UI label | When it fires | Group key | Default channels |
 | --- | --- | --- | --- | --- |
 | `mention` | **Mentions** | Someone `@` mentions you in a prompt or note (up to 20 mentioned users per turn with `session.view`, never the author), or shares a BYOK subscription with you | `mention:<turnId>` or `byok.shared:<providerId>` | Inbox: on, Push: on, Email: on |
+| `gift` | **Gifts** | Someone sends balance straight to you; someone claims your gift card link; a gift you sent that was held up reaches its recipient later; or a gift you sent could not be completed and its amount was returned. You are never notified about what you just did yourself | `gift:<giftId>` | Inbox: on, Push: on, Email: on |
 | `turn.finished` | **Your tasks** | A turn you submitted finishes (`completed`) or fails (`failed`). Notes never trigger it; `completed` runs initiated by an agent or automation are skipped, while `failed` runs still notify | `turn:<sessionId>` | Inbox: off, Push: on, Email: off |
 
 ### Push delivery and 5-second foreground absorption

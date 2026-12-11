@@ -40,6 +40,10 @@
       "types": "./dist/sessions/service.d.ts",
       "default": "./dist/sessions/service.js"
     },
+    "./gifts": {
+      "types": "./dist/gifts/index.d.ts",
+      "default": "./dist/gifts/index.js"
+    },
     "./space-wallet": {
       "types": "./dist/space-wallet/index.d.ts",
       "default": "./dist/space-wallet/index.js"

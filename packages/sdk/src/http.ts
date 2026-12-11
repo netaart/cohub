@@ -21,6 +21,7 @@ import { UserApi } from "./apis/user.js";
 import { UsersApi } from "./apis/users.js";
 import { PublicInviteApi } from "./apis/invitations.js";
 import { ReferralsApi } from "./apis/referrals.js";
+import { GiftsApi } from "./apis/gifts.js";
 import { AppsApi } from "./apis/apps.js";
 import { DesktopCommandsApi } from "./apis/desktop-commands.js";
 import { AppCommerceApi } from "./apis/app-commerce.js";
@@ -49,6 +50,7 @@ export class CohubHttpClient {
   readonly cronJobs: CronJobsApi;
   readonly invite: PublicInviteApi;
   readonly referrals: ReferralsApi;
+  readonly gifts: GiftsApi;
   readonly apps: AppsApi;
   readonly appCommerce: AppCommerceApi;
   readonly rooms: RoomsApi;
@@ -104,6 +106,7 @@ export class CohubHttpClient {
     this.cronJobs = new CronJobsApi(this.transport);
     this.invite = new PublicInviteApi(this.transport);
     this.referrals = new ReferralsApi(this.transport);
+    this.gifts = new GiftsApi(this.transport);
     this.apps = new AppsApi(this.transport);
     this.appCommerce = new AppCommerceApi(this.transport);
     this.rooms = new RoomsApi(this.transport);

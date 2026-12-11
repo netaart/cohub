@@ -23,6 +23,7 @@ export const COMMANDS: ReadonlyArray<{ names: readonly string[]; load: () => Pro
   { names: ["notifications"], load: async () => (await import("./commands/notifications.js")).registerNotifications },
   { names: ["references"], load: async () => (await import("./commands/references.js")).registerReferences },
   { names: ["referrals"], load: async () => (await import("./commands/referrals.js")).registerReferrals },
+  { names: ["gifts"], load: async () => (await import("./commands/gifts.js")).registerGifts },
   { names: ["tasks"], load: async () => (await import("./commands/tasks.js")).registerTasks },
   { names: ["cron-jobs"], load: async () => (await import("./commands/cron-jobs.js")).registerCronJobs },
   { names: ["apps", "works"], load: async () => (await import("./commands/apps.js")).registerApps },

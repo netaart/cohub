@@ -1,6 +1,7 @@
 import type {
 	BillingBalanceActivity,
 	BillingBalanceActivityFilter,
+	Gift,
 } from "@neta-art/cohub";
 import { ActivityFeed } from "#lib/features/billing/activity-feed.svelte.ts";
 import { AccountResource } from "#lib/features/settings/account-resource.svelte.ts";
@@ -34,6 +35,10 @@ export function billingActivity(filter: BillingActivityFilter) {
 	}
 	return feed;
 }
+
+export const sentGifts = new ActivityFeed<Gift>("gifts-sent", (cursor) =>
+	sdk.gifts.list(cursor),
+);
 
 export const referrals = new AccountResource("referrals-v4", () =>
 	sdk.referrals.getMine(),

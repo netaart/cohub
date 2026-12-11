@@ -11,11 +11,13 @@ import {
 import {
   NOTIFICATION_EMAIL_JOB,
   NOTIFICATION_PUSH_JOB,
+  NOTIFICATION_SEND_JOB,
   NOTIFICATION_TURN_JOB,
   visibleDeviceIds,
   visibleDevicesKey,
   type NotificationEmailJobData,
   type NotificationPushJobData,
+  type NotificationSendJobData,
   type NotificationTurnJobData,
 } from "@cohub/protocol";
 import { REALTIME_OUTBOUND_CHANNEL } from "@cohub/protocol/realtime";
@@ -52,7 +54,7 @@ const scheduleDigest = (userId: string, jobId = `notification-email-${userId}-${
     removeOnFail: true,
   });
 
-const notifier = createNotifier({
+export const notifier = createNotifier({
   db,
   logger,
   publish: (event) => redisCommandClient.publish(REALTIME_OUTBOUND_CHANNEL, JSON.stringify(event)),
@@ -74,6 +76,10 @@ const notifier = createNotifier({
       await Promise.all([...new Set(entries.map((entry) => entry.userId))].map((userId) => scheduleDigest(userId)));
     }
     : undefined,
+});
+
+registerSystemJob(NOTIFICATION_SEND_JOB, async (job: Job<NotificationSendJobData>) => {
+  await notifier.notify(job.data.items);
 });
 
 registerSystemJob(NOTIFICATION_TURN_JOB, async (job: Job) => {

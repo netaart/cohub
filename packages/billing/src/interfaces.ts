@@ -74,6 +74,7 @@ export const COHUB_BILLING_USAGE_TYPES = {
   spaceStorage: "space.storage",
   workConsumption: "work.consumption",
   appDomain: "app.domain",
+  giftSend: "gift.send",
 } as const;
 
 export const COHUB_BILLING_BENEFITS = {
@@ -473,6 +474,7 @@ export type BillingRedemptionInput = BillingUserRef & {
 export type BillingRedemptionResult = BillingUserRef & {
   billing: BillingPluginStatus;
   redeemed: boolean;
+  codeId?: string | null;
   message: string | null;
   redemptionRecordId: string | null;
   itemCount: number;
@@ -558,6 +560,7 @@ export type BillingBalanceActivityListInput = BillingUserRef & {
   filter?: BillingBalanceActivityFilter;
   /** Quota tokens whose fully covered usage appears in the feed at no charge. */
   quotaTokenTypes?: readonly string[];
+  usageType?: CohubBillingUsageType;
 };
 
 export type BillingCreditGrantScope = "available" | "all" | "none";
@@ -594,6 +597,7 @@ export type BillingTransactionTotals = {
   grantUsd: number;
   consumeUsd: number;
   reversalUsd: number;
+  sourceId?: string | null;
 };
 
 export type BillingUsageConsumption = {
@@ -675,6 +679,37 @@ export type BillingPayment = {
   paidAmountUsd: number | null;
 };
 
+export type BillingGiftProduct = {
+  productKey: string;
+  name: string;
+  amountUsd: number;
+  priceUsd: number;
+};
+
+export type BillingGiftCatalog = {
+  products: BillingGiftProduct[];
+  payment: BillingPaymentStatus;
+};
+
+export type BillingRedemptionCodeStatus = "draft" | "active" | "revoked" | "archived";
+
+export type BillingRedemptionCodeMeta = Record<string, string | number>;
+
+export type BillingRedemptionCode = {
+  id: string;
+  status: BillingRedemptionCodeStatus;
+  redeemedCount: number;
+  meta: BillingRedemptionCodeMeta;
+  createdAt: string;
+};
+
+export type BillingCodeRedemption = {
+  codeId: string;
+  userId: string;
+  orderIds: string[];
+  redeemedAt: string;
+};
+
 export type BillingWebhookEvent = {
   id: string;
   type: string;
@@ -704,6 +739,16 @@ export interface BillingOperations {
   getSubscriptionPaymentAction(input: BillingUserRef & { subscriptionId: string }): Promise<{ checkoutUrl: string | null; reason: string | null }>;
   cancelSubscriptionAutoRenew(input: BillingUserRef & { subscriptionId: string }): Promise<BillingSubscriptionHistoryStatus>;
   redeemCode(input: BillingRedemptionInput): Promise<BillingRedemptionResult>;
+  getGiftCatalog(): Promise<BillingGiftCatalog>;
+  createRedemptionCode(input: { name: string; meta: BillingRedemptionCodeMeta; allowedUserIds?: string[] }): Promise<{ codeId: string; code: string }>;
+  getRedemptionCode(codeId: string): Promise<BillingRedemptionCode | null>;
+  findRedemptionCodes(meta: BillingRedemptionCodeMeta): Promise<BillingRedemptionCode[]>;
+  updateRedemptionCodeMeta(input: { codeId: string; meta: BillingRedemptionCodeMeta }): Promise<void>;
+  addRedemptionCodeItem(input: { codeId: string; productKey: string; operationId: string }): Promise<void>;
+  activateRedemptionCode(codeId: string): Promise<void>;
+  revokeRedemptionCode(input: { codeId: string; reason: string }): Promise<void>;
+  getCodeRedemption(codeId: string): Promise<BillingCodeRedemption | null>;
+  findOrderRedemption(input: BillingUserRef & { orderId: string }): Promise<BillingCodeRedemption | null>;
   hasPaid(input: BillingUserRef): Promise<boolean>;
   getPaymentAmountUsd(payment: BillingPayment): Promise<number>;
   grantReferralReward(input: BillingReferralRewardInput): Promise<BillingReferralRewardResult>;

@@ -1,4 +1,11 @@
 export type {
+  Gift,
+  GiftCatalog,
+  GiftCreateInput,
+  GiftPage,
+  GiftState,
+  GiftTier,
+  GiftUser,
   SpaceWalletSummary,
   SpaceWalletActivity,
   SpaceWalletActivityPage,

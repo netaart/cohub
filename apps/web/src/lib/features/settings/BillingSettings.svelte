@@ -19,6 +19,7 @@ import {
 	onBillingChange,
 } from "#lib/features/billing/refresh.ts";
 import SubscriptionHistory from "#lib/features/billing/SubscriptionHistory.svelte";
+import SentGifts from "#lib/features/gifts/SentGifts.svelte";
 import * as account from "#lib/features/settings/account-data.ts";
 import {
 	onSettingsPageActive,
@@ -32,7 +33,7 @@ import { billingCatalogStore } from "#lib/stores/billing-catalog.svelte.ts";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
 
-type Tab = "activity" | "plans";
+type Tab = "activity" | "plans" | "gifts";
 
 const locale = $derived(getLocale());
 const active = settingsPageActive();
@@ -89,14 +90,15 @@ const planDetail = $derived.by(() => {
 const tabs = $derived<[Tab, string][]>([
 	["activity", m.billing_tab_activity({}, { locale })],
 	["plans", m.billing_tab_plans({}, { locale })],
+	["gifts", m.billing_tab_gifts({}, { locale })],
 ]);
 
 function setTab(next: Tab, focus: PurchaseFocus | null = null) {
 	tab = next;
 	planFocus = focus;
 	const target = new URL(page.url.href);
-	if (next === "plans") target.searchParams.set("tab", "plans");
-	else target.searchParams.delete("tab");
+	if (next === "activity") target.searchParams.delete("tab");
+	else target.searchParams.set("tab", next);
 	void goto(`${target.pathname}${target.search}${target.hash}`, {
 		replace: true,
 		reset: false,
@@ -164,7 +166,7 @@ function buy() {
 $effect(() => {
 	if (!active()) return;
 	const requested = page.url.searchParams.get("tab");
-	tab = requested === "plans" ? "plans" : "activity";
+	tab = requested === "plans" || requested === "gifts" ? requested : "activity";
 	if (requested === "redeem") redeemOpen = true;
 	if (tab === "plans")
 		trackPurchase({
@@ -261,6 +263,8 @@ $effect(() =>
 		{#if tab === "activity"}
 			{#if credit}<CreditSources {credit} {locale} />{/if}
 			<BalanceLedger {locale} />
+		{:else if tab === "gifts"}
+			<SentGifts {locale} />
 		{:else}
 			<section class="py-5">
 				<PurchasePanel flow={purchase} {locale} signedIn focus={planFocus ?? purchase.focus()} onbuy={buy} />

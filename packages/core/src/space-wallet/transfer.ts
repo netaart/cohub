@@ -1,25 +1,27 @@
-import type { BillingCreditDenomination, BillingCreditStatus, BillingOperations, SpaceWalletBillingOperations } from "@cohub/billing";
+import type { BillingCreditDenomination, BillingOperations, SpaceWalletBillingOperations } from "@cohub/billing";
 import {
   SPACE_WALLET_TRANSFER_MAX_USD,
   SPACE_WALLET_TRANSFER_MIN_USD,
   type SpaceWalletTransferRecoverJobData,
   type SpaceWalletTransferStatus,
 } from "@cohub/protocol";
-import { randomUUID } from "node:crypto";
+import {
+  balanceTransferAllowance,
+  isPermanentBillingError as isPermanent,
+  withBalanceTransferLock,
+  type BalanceTransferGuard as Guard,
+  type BalanceTransferRedis,
+} from "../balance-transfer.js";
 import { spaceWalletCustomerId, walletActorReason } from "./customer.js";
 import { SPACE_WALLET_TRANSFER_BENEFIT_PREFIX, SPACE_WALLET_TRANSFER_USAGE_TYPE } from "./transfer-policy.js";
-import { isPurchasedOrderGrant } from "./policy.js";
+
+export { transferableUsd } from "../balance-transfer.js";
 
 const MAX_PIECES = 16;
-const LOCK_TTL_MS = 5 * 60_000;
 
 export type SpaceWalletTransferInput = Omit<SpaceWalletTransferRecoverJobData, "trace">;
 
-export type SpaceWalletTransferRedis = {
-  get(key: string): Promise<string | null>;
-  set(key: string, value: string, px: "PX", ttl: number, nx: "NX"): Promise<unknown>;
-  eval(script: string, numKeys: number, ...args: (string | number)[]): Promise<unknown>;
-};
+export type SpaceWalletTransferRedis = BalanceTransferRedis;
 
 export class SpaceWalletTransferError extends Error {
   constructor(readonly code: "transfer_busy" | "transfer_unavailable" | "transfer_amount_invalid" | "transfer_insufficient" | "transfer_conflict", message: string) {
@@ -48,27 +50,6 @@ export function planSpaceWalletTransfer(amountUsd: number, denominations: Billin
   return remainingCents === 0 && pieces.length > 0 ? pieces : null;
 }
 
-export function transferableUsd(credit: BillingCreditStatus, transferredUsd: number): number {
-  let remaining = 0;
-  let purchased = 0;
-  for (const group of credit.groups) {
-    for (const grant of group.grants) {
-      if (!isPurchasedOrderGrant(grant)) continue;
-      purchased += grant.originalAmountUsd ?? grant.remainingAmountUsd;
-      if (grant.status === "active" && grant.availableNow !== false) remaining += grant.remainingAmountUsd;
-    }
-  }
-  const available = Math.min(remaining, purchased - transferredUsd, credit.netUsd);
-  return Math.max(0, Math.floor(available * 100) / 100);
-}
-
-function isPermanent(error: unknown): boolean {
-  const status = (error as { status?: unknown } | null)?.status;
-  return typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429;
-}
-
-type Guard = () => Promise<void>;
-const UNLOCK_SCRIPT = "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end return 0";
 const usd = (value: number) => Math.round(value * 100) / 100;
 const pending = (id: string, amountUsd: number): SpaceWalletTransferStatus => ({ id, state: "processing", amountUsd, creditedUsd: 0, refundedUsd: 0 });
 
@@ -85,19 +66,8 @@ export function createSpaceWalletTransfers(input: {
   const configured = () => billing.status.configured && walletBilling.status.configured;
   const notify = (spaceId: string) => void Promise.resolve().then(() => input.onSettled?.(spaceId)).catch(() => undefined);
 
-  async function withLock<T>(userId: string, run: (guard: Guard) => Promise<T>): Promise<T> {
-    const key = `space-wallet:transfer-lock:${userId}`;
-    const token = randomUUID();
-    const busy = () => new SpaceWalletTransferError("transfer_busy", "Another transfer is in progress");
-    if (!await redis.set(key, token, "PX", LOCK_TTL_MS, "NX")) throw busy();
-    try {
-      return await run(async () => {
-        if (await redis.get(key) !== token) throw busy();
-      });
-    } finally {
-      await redis.eval(UNLOCK_SCRIPT, 1, key, token).catch(() => undefined);
-    }
-  }
+  const withLock = <T>(userId: string, run: (guard: Guard) => Promise<T>) =>
+    withBalanceTransferLock(redis, userId, () => new SpaceWalletTransferError("transfer_busy", "Another transfer is in progress"), run);
 
   async function denominations() {
     const list = await walletBilling.listCreditDenominations({ keyPrefix: SPACE_WALLET_TRANSFER_BENEFIT_PREFIX });
@@ -180,13 +150,7 @@ export function createSpaceWalletTransfers(input: {
     }
   }
 
-  async function allowance(userId: string): Promise<number> {
-    const [credit, totals] = await Promise.all([
-      billing.getCreditStatus({ userId, grants: "all", grantKind: "purchased" }),
-      billing.sumTransactions({ userId, usageType: SPACE_WALLET_TRANSFER_USAGE_TYPE }),
-    ]);
-    return transferableUsd(credit, totals.consumeUsd - totals.reversalUsd);
-  }
+  const allowance = (userId: string) => balanceTransferAllowance(billing, userId);
 
   async function start(transfer: SpaceWalletTransferInput & { amountUsd: number }): Promise<SpaceWalletTransferStatus> {
     if (!configured()) throw new SpaceWalletTransferError("transfer_unavailable", "Space wallet transfers are unavailable");

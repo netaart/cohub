@@ -17,6 +17,7 @@ export type {
   NativeTurnMessage, NativeTurnComplete, NativeTurnMessagesResult, NativeTurnProgress, NativeRuntimeEvent, NativeIngest, NativeIngestTurn, NativeCaller, NativeTrigger, NativeTask, NativeTaskKey, NativeTaskResult, NativeTasksResult, NativeIngestResult, NativeKnownResult, RuntimeNativeStop, RuntimeNativeTaskStop, RuntimeApproval, RuntimeApprovalDecision, SessionApproval, ApprovalDecision,
 } from "@cohub/protocol";
 export { buildViewportContentBlock } from "@cohub/protocol";
+export { GIFT_MESSAGE_MAX_LENGTH, giftClaimPath } from "@cohub/protocol";
 export { isUserAppFilter, isUserCronJobFilter, USER_APP_FILTERS, USER_CRONJOB_FILTERS } from "@cohub/protocol";
 export type { UserAppFilter, UserCronJobFilter } from "@cohub/protocol";
 export {
@@ -221,6 +222,7 @@ export { ReferencesApi } from "./apis/references.js";
 export { InboxApi } from "./apis/inbox.js";
 export { NotificationsApi } from "./apis/notifications.js";
 export { ReferralsApi } from "./apis/referrals.js";
+export { GiftsApi } from "./apis/gifts.js";
 export { buildSpaceInvitePath, buildSpacePath } from "./apis/invitations.js";
 export type { BuildSpaceInvitePathInput, BuildSpacePathInput } from "./apis/invitations.js";
 export type { ReferenceResourceSelector } from "./apis/references.js";

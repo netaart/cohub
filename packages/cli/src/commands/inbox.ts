@@ -6,8 +6,17 @@ import { webUrl } from "../web.js";
 
 function describe(item: InboxItem) {
   const actor = item.actors[0]?.displayName ?? "Someone";
-  const where = item.payload.sessionTitle || item.payload.spaceTitle || "";
   const repeated = item.count > 1 ? ` (${item.count}×)` : "";
+  if (item.kind === "gift") {
+    const amount = `$${item.payload.amountUsd}`;
+    return {
+      received: `${actor} sent you ${amount}`,
+      claimed: `${actor} claimed your ${amount} gift card`,
+      delivered: `Your ${amount} gift reached ${actor}`,
+      refunded: `Your ${amount} gift couldn't be completed and was returned`,
+    }[item.payload.event];
+  }
+  const where = item.payload.sessionTitle || item.payload.spaceTitle || "";
   switch (item.kind) {
     case "mention":
       if (item.payload.byokProvider) return `${actor} shared ${item.payload.byokProvider} with you${repeated}`;
@@ -38,7 +47,7 @@ export function registerInbox(program: Command): void {
           id: item.id,
           state: item.readAt ? "" : "●",
           what: describe(item),
-          preview: item.payload.preview ?? "",
+          preview: ("preview" in item.payload ? item.payload.preview : item.payload.message) ?? "",
           when: formatLocalDateTime(item.updatedAt),
           link: webUrl(notificationPath(item)),
         })), [

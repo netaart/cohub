@@ -16,6 +16,7 @@ import { trialCredit } from "../space-wallet-billing.js";
 import { usagePricing } from "../usage-pricing.js";
 import { readLedgerTags } from "../usage-attributions.js";
 import { db } from "../db/index.js";
+import { labelGiftActivities } from "../gift-ledger.js";
 
 const router = new Hono();
 const BILLING_PAGE_SIZE = 10;
@@ -35,6 +36,8 @@ function parsePositiveInt(value: string | undefined, fallback: number, max: numb
   return Math.min(parsed, max);
 }
 
+const CHECKOUT_RETURN_PATHS = new Set(["/settings/billing", "/gifts"]);
+
 function billingSettingsUrl(origin: string) {
   return new URL("/settings/billing", origin).toString();
 }
@@ -48,8 +51,8 @@ function parseReturnUrl(value: unknown) {
     const url = new URL(trimmed);
     if (!config.webOrigin) return fallback;
     const allowedOrigin = new URL(config.webOrigin).origin;
-    if (url.origin !== allowedOrigin || url.pathname !== "/settings/billing") return fallback;
-    return billingSettingsUrl(allowedOrigin);
+    if (url.origin !== allowedOrigin || !CHECKOUT_RETURN_PATHS.has(url.pathname)) return fallback;
+    return new URL(url.pathname, allowedOrigin).toString();
   } catch {
     return fallback;
   }
@@ -215,7 +218,8 @@ router.get("/balance-activities", async (c) => {
     filter: filter as BillingBalanceActivityFilter | undefined,
     quotaTokenTypes: [...(await quotaParameters()).keys()],
   });
-  const items = (await readLedgerTags(db, activities.items)).map(({ actorUserId: _actor, ...item }) => item);
+  const tagged = await readLedgerTags(db, await labelGiftActivities(user.uuid, activities.items));
+  const items = tagged.map(({ actorUserId: _actor, ...item }) => item);
   if (!legacyPage) return c.json({ activities: { ...activities, items } });
   const hasMore = activities.nextCursor !== null && offset + limit < LEGACY_ACTIVITY_MAX_OFFSET;
   return c.json({

@@ -95,6 +95,33 @@ cohub -s <space> spaces wallet activity --json
 
 If `transfer` or `recharge` ends with an uncertain network or server error, the CLI prints a retry command with `--request-id <uuid>`. Reusing the same UUID resumes the original transfer or checkout without creating a duplicate charge.
 
+## Gifts and gift cards
+
+Give purchased balance to someone else from **Gifts** (`/gifts`), also linked from **Settings → Billing → Gifts** and the pricing page. Pick an amount, add an optional note, and choose how to send it:
+
+| Send as | What happens |
+| --- | --- |
+| **A link** | Creates a gift card link (`/gift/<id>#<code>`). Whoever opens it first and signs in can add it to their balance. Until then you can copy the link again or **Take back** the gift from **Settings → Billing → Gifts**; the credit returns to where it came from, with its original expiry. Gift cards do not expire. |
+| **A Cohub user** | Puts the amount straight into that user's balance by username. They are notified in their inbox, by push and by email (per their settings). |
+
+Rules:
+
+- **What you can give:** gifts draw on the same transferable purchased balance as Space Wallet transfers, so one allowance covers both. If your balance is short, the page offers to pay by card; the payment adds the amount to your balance and the gift is created from it.
+- **What the recipient gets:** a claimed gift is purchased balance in the recipient's account, usable for any model, App or Space. Claiming a gift is not a payment, so it does not settle a referral.
+- **Activity:** each gift appears in balance activity as **Gift sent**, **Gift received**, or **Gift returned** (after you take a gift back, or when a gift could not be completed and is returned automatically).
+- **Sessions:** creating and taking back gifts require a direct signed-in user session, like balance transfers.
+
+```bash
+cohub gifts tiers                              # amounts and your givable balance
+cohub gifts send 20 --message "Happy birthday" # create a gift card link
+cohub gifts send 20 --to alice                 # send straight to @alice
+cohub gifts ls                                 # gifts you sent, with links still waiting
+cohub gifts claim "https://cohub.live/gift/<id>#<code>"
+cohub gifts reclaim <id>
+```
+
+If `send` ends with an uncertain error, retry with the printed `--request-id <uuid>`; the same ID never charges twice.
+
 ## Space & App Commerce
 
 **Space Commerce** gives a Space its own product catalog and order ledger so you can sell one-time products and grant entitlements inside the Space's published Apps.

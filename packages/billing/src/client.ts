@@ -369,6 +369,37 @@ export function createDisabledBillingOperations(
       return false;
     },
 
+    async getGiftCatalog() {
+      return { products: [], payment: { available: false, reason: status.reason ?? "Billing integration is not configured" } };
+    },
+    async createRedemptionCode(): Promise<{ codeId: string; code: string }> {
+      throw new BillingConfigurationError(status.reason);
+    },
+    async getRedemptionCode() {
+      return null;
+    },
+    async findRedemptionCodes() {
+      return [];
+    },
+    async updateRedemptionCodeMeta(): Promise<void> {
+      throw new BillingConfigurationError(status.reason);
+    },
+    async addRedemptionCodeItem(): Promise<void> {
+      throw new BillingConfigurationError(status.reason);
+    },
+    async activateRedemptionCode(): Promise<void> {
+      throw new BillingConfigurationError(status.reason);
+    },
+    async revokeRedemptionCode(): Promise<void> {
+      throw new BillingConfigurationError(status.reason);
+    },
+    async getCodeRedemption() {
+      return null;
+    },
+    async findOrderRedemption() {
+      return null;
+    },
+
     async getPaymentAmountUsd(): Promise<number> {
       throw new BillingConfigurationError(status.reason);
     },

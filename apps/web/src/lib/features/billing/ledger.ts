@@ -21,6 +21,19 @@ export function transferActivityKind(item: {
 	return null;
 }
 
+export function giftActivityKind(item: {
+	kind: string;
+	usageType: string | null;
+	sourceType: string | null;
+	sourceId: string | null;
+}): "sent" | "received" | "refunded" | null {
+	if (item.kind === "usage" && item.usageType === "gift.send") return "sent";
+	if (item.kind === "grant" && item.sourceType === "gift") return "received";
+	if (item.kind === "reversal" && item.usageType === "gift.send")
+		return "refunded";
+	return null;
+}
+
 export const quotedName = (reason: string | null) =>
 	reason?.match(/"(.+)"$/)?.[1] ?? reason;
 
@@ -107,7 +120,12 @@ function dayKey(date: Date) {
 }
 
 function runKey(item: BillingBalanceActivity) {
-	if (item.kind !== "usage" || transferActivityKind(item)) return null;
+	if (
+		item.kind !== "usage" ||
+		transferActivityKind(item) ||
+		giftActivityKind(item)
+	)
+		return null;
 	return `${item.usageType}|${plainReason(item.description)}|${item.status === "covered" ? "" : "overage"}|${item.quota ? "quota" : ""}|${item.attribution ? `${item.attribution.kind}:${item.attribution.id}` : ""}`;
 }
 

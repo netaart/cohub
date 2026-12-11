@@ -15,6 +15,7 @@ test("unknown paths under platform segments are not Space addresses", () => {
 		"zh/xxx",
 		"en/xxx",
 		"pricing/x",
+		"gift/x",
 		"docs/a/b",
 		"About/x",
 		"apps/genai-hot",
@@ -34,12 +35,14 @@ test("app routes, internal paths and public App pages are noindex", () => {
 		["/spaces/x/sessions/new", "/(app)/spaces/[id]/sessions/new"],
 		["/spaces/x/fund", "/(public)/spaces/[id]/fund"],
 		["/referrals/abc", "/(public)/referrals/[code]"],
+		["/gift/abc", "/(public)/gift/[id]"],
 		["/trending", "/(public)/trending"],
 		["/u/s/w/app", "/(public)/[username]/[spaceSlug]/w/[appSlug]"],
 	] as const;
 	for (const [path, route] of noindex)
 		assert.equal(robotsTag(path, route), "noindex", path);
 	assert.equal(robotsTag("/pricing", "/(public)/pricing"), null);
+	assert.equal(robotsTag("/gifts", "/(public)/gifts"), null);
 	assert.equal(robotsTag("/sessions-fan", null), null);
 	assert.equal(robotsTag("/xxx", null), null);
 });

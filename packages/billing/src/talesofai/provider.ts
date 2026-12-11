@@ -74,6 +74,7 @@ import {
   type BillingFeatureEntitlement,
   type BillingFeatureLimitCheck,
   type BillingFeatureLimitInput,
+  type BillingGiftCatalog,
   type BillingHistoryListInput,
   type BillingOperations,
   type BillingPaymentStatus,
@@ -92,6 +93,7 @@ import {
   type BillingWebhookEvent,
 } from "../interfaces.js";
 import type { TalesofaiProviderModule } from "../client.js";
+import { createRedemptionCodeOperations } from "./redemption-codes.js";
 import { BillingWebhookVerificationError } from "../errors.js";
 import type { CommerceSdk } from "../commerce.js";
 import type { BillingClientConfig } from "../types.js";
@@ -194,6 +196,10 @@ type CreditGrantDisplayStatus = (typeof CREDIT_GRANT_DISPLAY_STATUSES)[number];
 
 function isCohubCatalogProduct(product: Product): boolean {
   return product.meta?.appName === BILLING_CATALOG_APP_NAME;
+}
+
+function isGiftCardProduct(product: Product): boolean {
+  return product.meta?.giftCard === true;
 }
 
 function isNotFound(error: unknown): boolean {
@@ -1661,10 +1667,11 @@ export function createTalesofaiBillingOperations(
     tokenType: string;
     filter?: BillingBalanceActivityFilter;
     quotaTokenTypes?: readonly string[];
+    usageType?: string;
   }): LedgerSource[] => {
     const scope = { business_key: businessKey, external_user_id: input.userId, token_type: input.tokenType, include_count: false as const };
-    const transactions = (type?: CreditTransaction["type"]): LedgerSource => async ({ to, page, limit }) => {
-      const result = await sdk.admin.credits.listTransactions({ ...scope, type, created_at_to: to, sorting: "-created_at", page, limit });
+    const transactions = (type?: CreditTransaction["type"], usageType?: string): LedgerSource => async ({ to, page, limit }) => {
+      const result = await sdk.admin.credits.listTransactions({ ...scope, type, usage_type: usageType, created_at_to: to, sorting: "-created_at", page, limit });
       return { hasMore: result.pagination.has_more, items: result.items.map((row) => ledgerTransactionRow(row)) };
     };
     const overages: LedgerSource = async ({ to, page, limit }) => {
@@ -1690,6 +1697,7 @@ export function createTalesofaiBillingOperations(
       }));
       return { hasMore: result.pagination.has_more, items: rows.filter((row): row is LedgerRow => row !== null) };
     };
+    if (input.usageType) return [transactions("consume", input.usageType)];
     const quotaSources = (input.quotaTokenTypes ?? []).map(coveredByQuota);
     switch (input.filter) {
       case "usage":
@@ -1714,7 +1722,7 @@ export function createTalesofaiBillingOperations(
     if (input.createCustomer !== false) await ensureCustomer({ userId: input.userId });
     else if (!await getCustomerCreditsOrEmpty({ sdk, businessKey, userId: input.userId })) return list([], null);
     const page = await readLedger({
-      sources: ledgerSources({ userId: input.userId, tokenType, filter: input.filter, quotaTokenTypes: input.quotaTokenTypes }),
+      sources: ledgerSources({ userId: input.userId, tokenType, filter: input.filter, quotaTokenTypes: input.quotaTokenTypes, usageType: input.usageType }),
       cursor: input.cursor ?? null,
       offset: input.offset,
       limit,
@@ -2012,7 +2020,7 @@ export function createTalesofaiBillingOperations(
         })
       : catalogProducts;
     const baseProducts = products
-      .filter(isCohubCatalogProduct)
+      .filter((product) => isCohubCatalogProduct(product) && !isGiftCardProduct(product))
       .map((product) =>
         mapCatalogProduct(product, defaultPlanProductKey, creditBenefits),
       )
@@ -2036,6 +2044,26 @@ export function createTalesofaiBillingOperations(
       hasActiveSubscription,
       defaultPlanProductKey,
     };
+  };
+
+  const getGiftCatalog = async (): Promise<BillingGiftCatalog> => {
+    const { publicProducts, creditBenefits, payment } = await getStaticCatalog();
+    const tokenType = COHUB_BILLING_TOKEN_TYPES.usdMicroCent;
+    const products = publicProducts
+      .filter((product) => isCohubCatalogProduct(product) && isGiftCardProduct(product) && product.billing_type === "one_time")
+      .map((product) => {
+        const mapped = mapCatalogProduct(product, null, creditBenefits);
+        const amountUsd = roundUsd(
+          mapped.display.creditBenefits
+            .filter((benefit) => benefit.tokenType === tokenType && benefit.grantKind === "purchased" && benefit.expiresInDays === null)
+            .reduce((sum, benefit) => sum + benefit.cycleAmountUsd, 0),
+          2,
+        );
+        return { productKey: product.key, name: product.name, amountUsd, priceUsd: mapped.pricing.amountUsd };
+      })
+      .filter((product) => product.amountUsd > 0)
+      .sort((left, right) => left.amountUsd - right.amountUsd);
+    return { products, payment };
   };
 
   const findCheckoutProduct = async (input: {
@@ -2768,6 +2796,7 @@ export function createTalesofaiBillingOperations(
       userId: input.userId,
       billing: status,
       redeemed: true,
+      codeId: response.redemption_code.id,
       message: null,
       redemptionRecordId: response.redemption_record.id,
       itemCount: response.redemption_record.items_snapshot.length,
@@ -2777,6 +2806,8 @@ export function createTalesofaiBillingOperations(
   return {
     status,
     ensureCustomer,
+    getGiftCatalog,
+    ...createRedemptionCodeOperations({ sdk, businessKey }),
 
     async getState(input: BillingUserRef): Promise<BillingAccountState> {
       return getStateAfterEnsure(input.userId);
@@ -3108,7 +3139,7 @@ export function createTalesofaiBillingOperations(
 
     async sumTransactions(input) {
       const tokenType = COHUB_BILLING_TOKEN_TYPES.usdMicroCent;
-      const totals = { grantUsd: 0, consumeUsd: 0, reversalUsd: 0 };
+      const totals = { grantUsd: 0, consumeUsd: 0, reversalUsd: 0, sourceId: null as string | null };
       for (let page = 1; ; page += 1) {
         if (page > CREDIT_LIST_MAX_PAGES) throw billingApiError(503, "Transaction history too long to total", "transaction_history_too_long");
         const result = await sdk.admin.credits.listTransactions({
@@ -3125,6 +3156,7 @@ export function createTalesofaiBillingOperations(
           throw error;
         });
         for (const transaction of result?.items ?? []) {
+          totals.sourceId ??= transaction.source_id;
           const key = transaction.type === "grant" ? "grantUsd" : transaction.type === "consume" ? "consumeUsd" : transaction.type === "reversal" ? "reversalUsd" : null;
           if (key) totals[key] = roundUsd(totals[key] + amountToUsd(transaction.amount, tokenType));
         }
