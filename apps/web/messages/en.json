@@ -1484,7 +1484,7 @@
 	"chat_usage_limit_header": "Usage limit reached",
 	"chat_usage_limit_resets": "Available again {time}",
 	"usage_limits": "Usage limits",
-	"usage_limit_resets": "Resets {time}",
+	"usage_limit_resets": "Resets {time} ({relative})",
 	"chat_error_header": "Error",
 	"chat_copy_message": "Copy message",
 	"chat_fork_here": "Fork from here",

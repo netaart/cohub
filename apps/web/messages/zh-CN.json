@@ -1484,7 +1484,7 @@
 	"chat_usage_limit_header": "已达用量上限",
 	"chat_usage_limit_resets": "{time} 恢复可用",
 	"usage_limits": "用量额度",
-	"usage_limit_resets": "{time} 重置",
+	"usage_limit_resets": "{time} 重置（{relative}）",
 	"chat_error_header": "错误",
 	"chat_copy_message": "复制消息",
 	"chat_fork_here": "从此处派生",

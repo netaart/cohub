@@ -194,14 +194,19 @@ export function formatDate(
 	).format(date);
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** When a usage limit resets: the time today, or date and time when it's further out. */
 export function formatResetTime(iso: string, locale: Locale) {
-	const at = new Date(iso);
-	const options: Intl.DateTimeFormatOptions =
-		at.getTime() - Date.now() < DAY_MS
-			? { hour: "2-digit", minute: "2-digit" }
-			: { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" };
-	return at.toLocaleString(toIntlTag(locale), options);
+	return dateFormat(toIntlTag(locale), {
+		month: "short",
+		day: "numeric",
+		hour: "numeric",
+		minute: "2-digit",
+	}).format(new Date(iso));
+}
+
+export function formatTimeUntil(iso: string, locale: Locale, now = Date.now()) {
+	const minutes = Math.max(1, Math.round((Date.parse(iso) - now) / 60_000));
+	const format = new Intl.RelativeTimeFormat(toIntlTag(locale));
+	if (minutes < 60) return format.format(minutes, "minute");
+	if (minutes < 2880) return format.format(Math.round(minutes / 60), "hour");
+	return format.format(Math.round(minutes / 1440), "day");
 }
