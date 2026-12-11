@@ -97,7 +97,7 @@ Open `/spaces/:id/settings` from **Settings** in the Space sidebar.
 | **Profile** | `#profile` | Avatar, Space name, slug (`/:username/:spaceSlug`), description, Space ID, and **Like sticker** |
 | **Access** | `#access` | Default role for signed-in users and anonymous visitors, custom guest App (`--guest-app`), members and roles (`host`, `builder`, `guest`), invite links, and App access — see [Members, invites & access](/docs/collaborate/members-and-access) |
 | **Environment** | `#environment` | Sandbox environment variables and mounted Spaces (Mods under `/mods/<slug>`) — see [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts) |
-| **Channels** | `#channels` | External channel bindings (Discord, Feishu/Lark, WeChat, QQ), per-channel default model, and mention requirements in Discord guilds or Feishu groups — see [Channels](/docs/collaborate/channels) |
+| **Channels** | `#channels` | Bots connected in **Library → Connections** (Discord, Feishu/Lark, WeChat, QQ) added as channels, the chats each one answers, per-channel default model, and mention requirements in Discord guilds or Feishu groups — see [Channels](/docs/collaborate/channels) |
 | **Sandbox** | `#sandbox` | Sandbox status, compute spec, hibernation/auto-destroy policy, workspace storage usage, image, and startup setup status — see [Files & Sandbox](/docs/workspace/files-and-sandbox) |
 
 ## Activity and usage

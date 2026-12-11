@@ -111,7 +111,7 @@ Every top-level command from `cohub --help`:
 | `cohub auth` | Sign in, print a token, refresh, sign out |
 | `cohub profile` | Read a public profile, update yours, upload an avatar |
 | `cohub me` | Sessions, billing, wallet activity and usage across all your Spaces |
-| `cohub spaces` | Spaces, files, sessions and turns, members, access, invites, checkpoints, labels, displays, webhooks, commerce, wallet, usage |
+| `cohub spaces` | Spaces, files, sessions and turns, members, access, invites, checkpoints, labels, displays, channels, webhooks, commerce, wallet, usage |
 | `cohub labels` | Personal labels: list, create, rename, delete, reorder |
 | `cohub prompt` | Send or schedule a prompt in a Space |
 | `cohub completion` | Raw LLM completion with full message control |
@@ -120,7 +120,7 @@ Every top-level command from `cohub --help`:
 | `cohub generate` | Generate images, video, audio, music and 3D |
 | `cohub models` | List LLM and multimodal models and their prices |
 | `cohub byok` | Connect and share your own model subscription |
-| `cohub connections` | Connect third-party accounts, such as Discord and Feishu, and run their actions |
+| `cohub connections` | Connect third-party accounts and bots (Discord, Feishu / Lark, QQ, WeChat) and run their actions |
 | `cohub apps` | Publish and manage Apps, versions, domains, grants and App Actions |
 | `cohub boards` | Read, write, animate, present and export Boards |
 | `cohub rooms` | Join an App's realtime room, read and publish events, RTC media |
@@ -192,7 +192,7 @@ cohub -s <spaceId> generate "Restyle this image" -m <model> --image input.png
 
 `cohub byok` connects your own subscription with a device code and shares it with others; `cohub byok list`, `show <name>`, `share`, `unshare`, `leave` and `rm` manage it. See [BYOK](/docs/account/byok) for the credential and sharing model.
 
-`cohub connections` connects a third-party account in your browser (`connect discord`), or with your own app's credentials (`connect feishu_bot --field appId=cli_…`, with the secret read without echo), lists connections and the actions each connector offers (`ls`, `actions`), runs an action with its JSON result (`run <connection> <action> --input '<json>'`) and disconnects (`rm`). Agents use the same commands to act with your connected accounts.
+`cohub connections` connects a third-party account in your browser (`connect discord`), with your own app's or bot's credentials (`connect feishu`, `feishu_bot`, `discord_bot` or `qq_bot`, for example `connect feishu_bot --field appId=cli_…`; secrets are read without echo or from stdin, never from `--field`), or by scanning a QR code (`connect wechat` prints a link to the scan page, waits for the scan and asks for the code WeChat shows on the phone when one is required). It lists connections and the actions each connector offers (`ls`, `actions`), runs an action with its JSON result (`run <connection> <action> --input '<json>'`) and disconnects (`rm`; a connection that a Space still uses as a channel must be removed from that Space first). Agents use the same commands to act with your connected accounts. A bot or WeChat connection becomes a Space channel with `cohub spaces channels`, below.
 
 ## Files
 
@@ -251,6 +251,20 @@ cohub spaces config <spaceId> --guest-app welcome
 Links last 1–30 days, or never expire with `--never-expires`; host links always expire. `invites ls` shows active links, and `--all` adds revoked, used-up and expired ones. `access set` only changes the options you pass. `config --guest-app` names a published public App that visitors without access see, including on invite links; `none` restores the default page.
 
 `spaces members ls`, `spaces members update <userId> <role>` and `spaces members remove <userId>` manage roles (`host`, `builder`, `guest`). `spaces labels` attaches labels to Spaces, Chats and other resources; `cohub labels` manages your personal labels.
+
+Channels — bots and accounts whose chats open Chats in the Space:
+
+```bash
+cohub -s <spaceId> spaces channels ls
+cohub -s <spaceId> spaces channels bind feishu_bot
+cohub -s <spaceId> spaces channels bind feishu_bot --chat oc_1a2b3c
+cohub -s <spaceId> spaces channels set feishu_bot --config '{"inbound":{"requireMentionInGroup":false}}'
+cohub -s <spaceId> spaces channels set feishu_bot --action send_message reply_message
+cohub -s <spaceId> spaces channels run feishu_bot reply_message --input '{"messageId":"om_x","text":"On it"}'
+cohub -s <spaceId> spaces channels unbind feishu_bot
+```
+
+`<connection>` is one of your connections from `cohub connections ls`: its id, or the connector name when there is only one of it. `bind` makes it a channel of the Space, for every chat or only the ones named with `--chat <id...>`, so one connection can serve several Spaces. `set` changes the chats (`--chat`, `--all-chats`), merges config keys (`--config <json>`, or `null` to clear) and replaces the actions the Space may run on the bot (`--action <name...>`, `--no-actions`). `run` runs an allowed action as the connection's owner and prints its JSON result; `unbind` (alias `rm`) removes the channel. Only the connection's owner can bind it or change its chats and actions. See [Channels](/docs/collaborate/channels).
 
 ## Apps
 
@@ -408,6 +422,7 @@ Use `--json` whenever a script or Agent chains commands; human-readable output i
 - [Chats](/docs/workspace/chats) — Sessions, turns and how a prompt runs
 - [Files & Sandbox](/docs/workspace/files-and-sandbox) — the workspace, uploads and checkpoints
 - [Saves](/docs/workspace/saves) — publish Space configuration with a checkpoint
+- [Channels](/docs/collaborate/channels) — connect a bot and add it to a Space as a channel
 - [Apps](/docs/create/apps) — what publishing produces and how visitors reach it
 - [SDK](/docs/developers/sdk) — the same APIs from TypeScript
 - [BYOK](/docs/account/byok) — connect your own model subscription

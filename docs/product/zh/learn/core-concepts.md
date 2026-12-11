@@ -67,8 +67,9 @@ App 是对外可分享的 Web 表面，可由单个 HTML 文件、`.board` 文�
 Channel 将外部消息平台接入 Space，使外部消息映射为 Chat，并将 Agent 回复路由回原平台。
 
 - **实际支持的平台：** **Discord**、**飞书 / Lark**、**微信**、**QQ**。
-- **约束：** 不支持 Telegram。渠道需先在账户设置 → **渠道**（`/settings/channels`）创建，再在 Space 设置 → **渠道** 绑定到目标 Space。
-- 绑定流程与消息路由详见 [外部消息渠道](/zh/docs/collaborate/channels)。
+- **约束：** 不支持 Telegram。机器人先在 **资源库 → 连接** 中接入一次，再在 Space 设置 → **渠道** 中添加到目标 Space；只要各 Space 分别指定应答的外部会话，一个连接可以服务多个 Space。
+- **CLI：** `cohub connections` 与 `cohub spaces channels`。
+- 接入流程与消息路由详见 [外部消息渠道](/zh/docs/collaborate/channels)。
 
 ## Label（标签）
 
@@ -126,7 +127,7 @@ Space 成员分为三个角色，权限边界严格区分：
 ## 边界与常见误区
 
 - **Save 不是原地回滚：** Save 只能用来查看文件、对比 Diff 和分叉新 Space，无法直接把当前 Space 退回到旧版本。
-- **外部渠道仅支持 4 个平台：** 仅支持 Discord、飞书/Lark、微信和 QQ，不支持 Telegram。CLI 渠道管理当前未公开说明，请在 Web 界面配置。
+- **外部渠道仅支持 4 个平台：** 仅支持 Discord、飞书/Lark、微信和 QQ，不支持 Telegram。渠道不再是单独的账号：机器人是 **资源库 → 连接** 中的一个连接，只有它的所有者才能把它添加到 Space。
 - **角色权限边界：** 匿名访客最高只能设为 `guest`，不能设为 `builder`；`builder` 无法修改仅限 `host` 的 Space 设置（资料、成员与访问策略、Mods、渠道、Sandbox、商务）。
 - **Space 钱包不支持拆分扣费：** 单笔费用要么全额走 Space 钱包，要么全额走个人账户，不会混合分摊。
 

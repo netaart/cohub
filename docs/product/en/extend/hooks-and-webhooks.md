@@ -1,7 +1,7 @@
 ---
 title: Space Hooks & Webhooks
-description: Trigger shell commands, Agent prompts, or published App Actions automatically on Space events and inbound HTTP webhooks using declarative files under .cohub/hooks/.
-seoDescription: Automate Space workflows with .cohub/hooks/ YAML or JSON hooks: match file, turn, checkpoint, task, or webhook events and run shell commands, prompts, or apps.
+description: Trigger shell commands, Agent prompts, or published App Actions automatically on Space events, channel messages, and inbound HTTP webhooks using declarative files under .cohub/hooks/.
+seoDescription: Automate Space workflows with .cohub/hooks/ files: match file, turn, checkpoint, task, channel message, or webhook events and run commands, prompts, or apps.
 ---
 
 This page explains how to react automatically to Space activity and external HTTP calls without maintaining a polling loop: place declarative hook files under `.cohub/hooks/` to run shell commands, send Agent prompts, or invoke published App Actions whenever matching events or inbound webhooks arrive.
@@ -32,9 +32,10 @@ Each hook is a top-level `.yml`, `.yaml`, or `.json` file directly inside `.cohu
 | `app.version.published` | A Space App version is published | None |
 | `task.updated` | A Task run changes state (excluding hook-generated child tasks) | None |
 | `webhook` | External or CLI `POST` to `/api/spaces/:id/webhooks/<name>` (never triggered by broadcast events) | `secret` (optional shared secret, max 256 characters) |
+| `connection.message` | Someone messages a bot the Space uses as a channel (see [Connection messages](#connection-messages)) | `connections` (connection ids or connector names), `chats` (chat ids) |
 | `session.prompt.submit` | Before a prompt becomes a Turn; the hook can change or block it (see below) | `sessionIds`, `ignoreSessionIds`, `sources` |
 
-`on.labels` is valid only for `session.turn.finalized`, and `on.secret` is valid only for `webhook`.
+`on.labels` is valid only for `session.turn.finalized`, `on.secret` only for `webhook`, and `on.connections` / `on.chats` only for `connection.message`.
 
 ## Actions: run, prompt, and uses
 
@@ -85,7 +86,7 @@ prompt:
     - "Automated"
 ```
 
-Supported `prompt` fields: `text` (required; `content` is accepted as an alias), `sessionId`, `title`, `intent` (`followup` or `steer`), `accessMode` (`read_only` or `full_access`), `model`, `provider`, `thinkingLevel`, and `labelRefs`. Cohub automatically appends a `---` / `Hook context` block containing non-empty event metadata, changed file paths, and (for webhooks) the JSON request body.
+Supported `prompt` fields: `text` (required; `content` is accepted as an alias), `sessionId`, `title`, `intent` (`followup` or `steer`), `accessMode` (`read_only` or `full_access`), `model`, `provider`, `thinkingLevel`, and `labelRefs`. Cohub automatically appends a `---` / `Hook context` block containing non-empty event metadata, changed file paths, (for webhooks) the JSON request body, and (for `connection.message`) the message, quoted and marked as written outside Cohub.
 
 ### `uses`: invoke a published App Action
 
@@ -109,6 +110,7 @@ Cohub exports system `COHUB_HOOK_*` variables into every `run` and `uses` execut
 - **Filesystem (`space.fs.changed`):** `COHUB_HOOK_FS_CHANGE_COUNT`, `COHUB_HOOK_FS_PATHS` (newline-separated, capped at 100 paths), `COHUB_HOOK_FS_KINDS` (comma-separated).
 - **Tasks (`task.updated`):** `COHUB_HOOK_TASK_ID`, `COHUB_HOOK_TASK_TYPE`, `COHUB_HOOK_TASK_STATUS`, `COHUB_HOOK_TASK_CHANGED`, `COHUB_HOOK_TASK_ERROR`.
 - **Webhooks (`webhook`):** `COHUB_HOOK_WEBHOOK_NAME`, `COHUB_HOOK_WEBHOOK_BODY` (raw JSON string, or `null` when empty).
+- **Channel messages (`connection.message`):** `COHUB_HOOK_CONNECTION_ID` (the connection the message came in on), `COHUB_HOOK_CONNECTION_MESSAGE` (JSON: `connectionId`, `connector`, `chatId`, `messageId`, `sender`, `text`).
 
 The complete event payload is also saved on the `space_hook` Task run (`payload.data.event`) and can be fetched with `cohub tasks get <taskRunId> --json` or `GET /api/tasks/:id`.
 
@@ -171,6 +173,41 @@ cohub -s <space> spaces webhooks trigger ci-triage \
 cohub tasks ls --space <space> --type space_hook
 ```
 
+## Connection messages
+
+A Space that uses a connection as a channel (see [Channels](/docs/collaborate/channels)) receives each message the channel admits as a `connection.message` event: direct messages, and group messages that mention the bot unless the channel's mention rule is turned off.
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: connection.message
+  # Optional. Connection ids or connector names; omit = every channel of the Space.
+  connections: [feishu_bot]
+  # Optional chat ids; omit = every chat.
+  chats: [oc_1a2b3c]
+run: |
+  text=$(jq -r .text <<<"$COHUB_HOOK_CONNECTION_MESSAGE")
+  id=$(jq -r .messageId <<<"$COHUB_HOOK_CONNECTION_MESSAGE")
+  cohub spaces channels run "$COHUB_HOOK_CONNECTION_ID" reply_message \
+    --input "$(jq -n --arg id "$id" --arg text "Got it: $text" '{messageId:$id,text:$text}')"
+```
+
+`COHUB_HOOK_CONNECTION_MESSAGE` is JSON: `{ connectionId, connector, chatId, messageId, sender: { id, name }, text }`. `text` holds up to 8,000 characters. `on.chats` matches the message's own `chatId` exactly; unlike a channel's chats list, it does not match the thread, channel, or server that contains the chat.
+
+### What the hook may do with the bot
+
+The sender is not a Cohub user, so what the hook runs is held to what the channel allows:
+
+- **It cannot use connections directly.** `cohub connections …` answers 403 in what a `connection.message` hook runs, so a message from outside cannot reach the accounts of the user the hook runs as.
+- **It acts on the bot only through the channel's allowed actions.** `cohub spaces channels run <connection> <action> --input '<json>'` runs an action as the connection's owner, and only if that owner allowed it on this channel. No actions are allowed by default; the owner sets the list in **Space Settings → Channels** or with `cohub spaces channels set <connection> --action send_message reply_message`.
+
+The hook itself still runs under the Space owner's identity, like every other hook.
+
+### Hooks and the channel's own Chat
+
+- By default the channel also opens a Chat for the message and answers it. To handle messages only in hooks, set `inbound.chat` to `false` in the channel's config: `cohub spaces channels set <connection> --config '{"inbound":{"chat":false}}'`.
+- A message the platform delivers twice fires once, and what the bot itself sends never fires.
+
 ## Boundaries and common errors
 
 ### Hard limits and execution boundaries
@@ -190,12 +227,15 @@ cohub tasks ls --space <space> --type space_hook
 | `400 webhook body must be JSON` / `413 webhook body exceeds 65536 bytes` | Request body is not valid JSON or exceeds 64 KB. | Send valid JSON under 64 KB (or an empty body). |
 | `429 too many webhook requests` | Space exceeded 60 webhook requests per minute. | Back off and retry after the current minute window. |
 | `unsupported hook schema ...; expected cohub.space-hook.v1` / `exactly one of run, prompt or uses is required` | Missing/wrong `schema`, or zero/multiple actions defined in one file. | Set `schema: cohub.space-hook.v1` and keep exactly one of `run`, `prompt`, or `uses`. |
-| `on.labels is only supported for session.turn.finalized` / `on.secret is only supported for webhook` | Filter used on an incompatible event type. | Remove the filter or switch `on.event` to the supported event. |
+| `on.labels is only supported for session.turn.finalized` / `on.secret is only supported for webhook` / `on.connections and on.chats are only supported for connection.message` | Filter used on an incompatible event type. | Remove the filter or switch `on.event` to the supported event. |
+| `This channel does not allow <action>` (403) from `cohub spaces channels run` | The connection's owner has not allowed that action on the channel. | Ask the owner to allow it in **Space Settings → Channels** or with `cohub spaces channels set <connection> --action <name...>`. |
+| `cohub connections …` answers 403 in a `connection.message` hook | Hooks for channel messages cannot use connections directly. | Use `cohub spaces channels run <connection> <action>` with an allowed action. |
 | `app not found` / `app is not published` / `app actions require a directory app` | `uses` points to an unpublished, missing, or non-directory App. | Publish the directory App and use the exact `username/spaceSlug/appSlug/action` reference. |
 | File change hook did not fire | Edited files under `.cohub/**`, received a resync-only event without paths, or the file sits in a subdirectory of `.cohub/hooks/`. | Place hook files directly in `.cohub/hooks/` and verify `on.paths` / `on.ignore` / `on.kinds` against non-`.cohub/` files. |
 
 ## Next steps
 
+- [Channels](/docs/collaborate/channels) — connect a bot, add it to a Space, and allow actions for `connection.message` hooks
 - [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules) — inspect `space_hook` Task runs and set up time-based schedules
 - [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts) — share reusable instructions and skills with hook-triggered Agents
 - [Files & Sandbox](/docs/workspace/files-and-sandbox) — how workspace files and Sandbox commands run

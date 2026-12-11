@@ -1,7 +1,7 @@
 ---
 title: Space Hooks 与 Webhooks
-description: 在 .cohub/hooks/ 下编写声明式 YAML 或 JSON 文件，按 Space 事件和入站 HTTP Webhook 自动执行 Shell 命令、发送 Agent 提示或调用已发布的 App Action。
-seoDescription: 在 .cohub/hooks/ 中配置 YAML 或 JSON Space Hooks，匹配文件变更、回合结束、检查点、任务更新或入站 HTTP Webhook 事件，自动运行 Shell 命令、Agent 提示或 App Action，并用 cohub spaces webhooks 管理。
+description: 在 .cohub/hooks/ 下编写声明式 YAML 或 JSON 文件，按 Space 事件、渠道消息和入站 HTTP Webhook 自动执行 Shell 命令、发送 Agent 提示或调用已发布的 App Action。
+seoDescription: 在 .cohub/hooks/ 中配置 YAML 或 JSON Space Hooks，匹配文件变更、回合结束、检查点、任务更新、渠道消息或入站 Webhook 事件，自动运行 Shell 命令、Agent 提示或 App Action，并用 cohub spaces webhooks 管理。
 ---
 
 本页说明如何在不维护轮询脚本的情况下，自动响应 Space 内活动与外部 HTTP 请求：在 `.cohub/hooks/` 中放置声明式配置文件，当匹配的事件或入站 Webhook 到达时自动执行 Shell 命令、发送 Agent 提示或调用已发布的 App Action。
@@ -32,9 +32,10 @@ seoDescription: 在 .cohub/hooks/ 中配置 YAML 或 JSON Space Hooks，匹配�
 | `app.version.published` | 发布了 Space App 版本 | 无 |
 | `task.updated` | 任务运行状态变更（排除 Hook 派生的子任务） | 无 |
 | `webhook` | 外部或 CLI 向 `/api/spaces/:id/webhooks/<name>` 发送 `POST`（不会被广播事件触发） | `secret`（可选共享密钥，最长 256 个字符） |
+| `connection.message` | 有人向 Space 用作渠道的机器人发送消息（见 [渠道消息](#渠道消息)） | `connections`（连接 ID 或连接器名称）、`chats`（外部会话 ID） |
 | `session.prompt.submit` | 消息成为回合之前；Hook 可以修改或拦截它（见下文） | `sessionIds`、`ignoreSessionIds`、`sources` |
 
-`on.labels` 仅适用于 `session.turn.finalized`，`on.secret` 仅适用于 `webhook`。
+`on.labels` 仅适用于 `session.turn.finalized`，`on.secret` 仅适用于 `webhook`，`on.connections` / `on.chats` 仅适用于 `connection.message`。
 
 ## 动作类型：run、prompt 与 uses
 
@@ -85,7 +86,7 @@ prompt:
     - "Automated"
 ```
 
-`prompt` 对象支持字段：`text`（必填；也兼容别名 `content`）、`sessionId`、`title`、`intent`（`followup` 或 `steer`）、`accessMode`（`read_only` 或 `full_access`）、`model`、`provider`、`thinkingLevel` 与 `labelRefs`。Cohub 会自动在提示末尾附加 `---` / `Hook context` 上下文块，包含非空的事件元数据、变更路径以及（对 Webhook 而言）JSON 请求体。
+`prompt` 对象支持字段：`text`（必填；也兼容别名 `content`）、`sessionId`、`title`、`intent`（`followup` 或 `steer`）、`accessMode`（`read_only` 或 `full_access`）、`model`、`provider`、`thinkingLevel` 与 `labelRefs`。Cohub 会自动在提示末尾附加 `---` / `Hook context` 上下文块，包含非空的事件元数据、变更路径、（对 Webhook 而言）JSON 请求体，以及（对 `connection.message` 而言）以引用形式附上的消息内容，并标明它来自 Cohub 之外。
 
 ### `uses`：调用已发布的 App Action
 
@@ -109,6 +110,7 @@ Cohub 会向每次 `run` 与 `uses` 执行注入系统 `COHUB_HOOK_*` 环境变�
 - **文件变更（`space.fs.changed`）：** `COHUB_HOOK_FS_CHANGE_COUNT`、`COHUB_HOOK_FS_PATHS`（换行分隔，最多 100 条路径）、`COHUB_HOOK_FS_KINDS`（逗号分隔）。
 - **任务更新（`task.updated`）：** `COHUB_HOOK_TASK_ID`、`COHUB_HOOK_TASK_TYPE`、`COHUB_HOOK_TASK_STATUS`、`COHUB_HOOK_TASK_CHANGED`、`COHUB_HOOK_TASK_ERROR`。
 - **入站 Webhook（`webhook`）：** `COHUB_HOOK_WEBHOOK_NAME`、`COHUB_HOOK_WEBHOOK_BODY`（原始 JSON 字符串；空请求体为 `null`）。
+- **渠道消息（`connection.message`）：** `COHUB_HOOK_CONNECTION_ID`（消息所属的连接）、`COHUB_HOOK_CONNECTION_MESSAGE`（JSON：`connectionId`、`connector`、`chatId`、`messageId`、`sender`、`text`）。
 
 完整事件载荷同样保存在 `space_hook` 任务运行记录的 `payload.data.event` 中，可通过 `cohub tasks get <taskRunId> --json` 或 `GET /api/tasks/:id` 获取。
 
@@ -171,6 +173,41 @@ cohub -s <space> spaces webhooks trigger ci-triage \
 cohub tasks ls --space <space> --type space_hook
 ```
 
+## 渠道消息
+
+把连接用作渠道的 Space（见 [外部消息渠道](/zh/docs/collaborate/channels)）会把渠道接收的每条消息作为 `connection.message` 事件收到：包括私聊消息，以及 `@提及` 机器人的群消息（关闭渠道的提及规则后，未提及的群消息也会触发）。
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: connection.message
+  # 可选：连接 ID 或连接器名称；省略表示该 Space 的所有渠道。
+  connections: [feishu_bot]
+  # 可选：外部会话（群聊、单聊）的 ID；省略表示全部。
+  chats: [oc_1a2b3c]
+run: |
+  text=$(jq -r .text <<<"$COHUB_HOOK_CONNECTION_MESSAGE")
+  id=$(jq -r .messageId <<<"$COHUB_HOOK_CONNECTION_MESSAGE")
+  cohub spaces channels run "$COHUB_HOOK_CONNECTION_ID" reply_message \
+    --input "$(jq -n --arg id "$id" --arg text "Got it: $text" '{messageId:$id,text:$text}')"
+```
+
+`COHUB_HOOK_CONNECTION_MESSAGE` 是一段 JSON：`{ connectionId, connector, chatId, messageId, sender: { id, name }, text }`，其中 `text` 最多保留 8,000 个字符。`on.chats` 只与消息自身的 `chatId` 精确匹配；它不同于渠道的应答范围，不会匹配该外部会话所属的子区、频道或服务器。
+
+### Hook 能对机器人做什么
+
+发消息的人不是 Cohub 用户，所以 Hook 运行的内容只能在渠道允许的范围内操作：
+
+- **不能直接使用连接。** 在 `connection.message` Hook 运行的内容中，`cohub connections …` 会返回 403，外部消息因此无法触及 Hook 执行身份名下的账号。
+- **只能通过渠道允许的动作操作机器人。** `cohub spaces channels run <connection> <action> --input '<json>'` 以连接所有者的身份运行动作，且该动作必须已由所有者在这个渠道上允许。默认不允许任何动作；所有者可在 **Space 设置 → 渠道** 中设置，或运行 `cohub spaces channels set <connection> --action send_message reply_message`。
+
+Hook 本身仍与其他 Hook 一样，以 Space 所有者的身份运行。
+
+### Hook 与渠道自身的 Chat
+
+- 默认情况下，渠道仍会为这条消息创建 Chat 并回复。如果只想在 Hook 中处理消息，把渠道配置中的 `inbound.chat` 设为 `false`：`cohub spaces channels set <connection> --config '{"inbound":{"chat":false}}'`。
+- 外部平台重复投递的同一条消息只触发一次；机器人自己发出的消息不会触发。
+
 ## 边界与常见错误
 
 ### 硬性限制与执行边界
@@ -190,12 +227,15 @@ cohub tasks ls --space <space> --type space_hook
 | `400 webhook body must be JSON` / `413 webhook body exceeds 65536 bytes` | 请求体不是合法 JSON 或超过 64 KB。 | 发送 64 KB 以内的合法 JSON（或空请求体）。 |
 | `429 too many webhook requests` | 当前 Space 超过每分钟 60 次的 Webhook 限流。 | 降低调用频率并在下一分钟窗口重试。 |
 | `unsupported hook schema ...; expected cohub.space-hook.v1` / `exactly one of run, prompt or uses is required` | `schema` 缺失或写错，或者同一文件声明了零个或多个动作。 | 设置 `schema: cohub.space-hook.v1`，并只保留 `run`、`prompt`、`uses` 之一。 |
-| `on.labels is only supported for session.turn.finalized` / `on.secret is only supported for webhook` | 在不支持对应过滤器的事件上配置了 `labels` 或 `secret`。 | 移除该过滤字段，或切换到对应的 `on.event`。 |
+| `on.labels is only supported for session.turn.finalized` / `on.secret is only supported for webhook` / `on.connections and on.chats are only supported for connection.message` | 在不支持对应过滤器的事件上配置了 `labels`、`secret`、`connections` 或 `chats`。 | 移除该过滤字段，或切换到对应的 `on.event`。 |
+| `cohub spaces channels run` 返回 `This channel does not allow <action>`（403） | 连接的所有者尚未在该渠道上允许这个动作。 | 请所有者在 **Space 设置 → 渠道** 中允许，或运行 `cohub spaces channels set <connection> --action <name...>`。 |
+| `connection.message` Hook 中 `cohub connections …` 返回 403 | 处理渠道消息的 Hook 不能直接使用连接。 | 改用 `cohub spaces channels run <connection> <action>` 运行已允许的动作。 |
 | `app not found` / `app is not published` / `app actions require a directory app` | `uses` 指向的 App 不存在、未发布或不是目录型 App。 | 发布目标目录型 App，并使用精确的 `username/spaceSlug/appSlug/action` 引用。 |
 | 文件变更 Hook 未触发 | 修改的是 `.cohub/**` 下文件、收到了不含路径的纯同步信号，或 Hook 文件放进了 `.cohub/hooks/` 的子目录。 | 将 Hook 文件直接放在 `.cohub/hooks/` 顶层，并核对非 `.cohub/` 文件的 `on.paths` / `on.ignore` / `on.kinds`。 |
 
 ## 下一步
 
+- [外部消息渠道](/zh/docs/collaborate/channels) — 接入机器人、把它添加到 Space，并为 `connection.message` Hook 允许动作
 - [任务与定时提示](/zh/docs/extend/tasks-and-schedules) — 查看 `space_hook` 任务运行记录并设置基于时间的定时任务
 - [Mods、Skills 与提示模板](/zh/docs/extend/mods-skills-and-prompts) — 为 Hook 触发的 Agent 复用规则与 Skills
 - [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox) — 了解工作区文件与 Sandbox 命令执行方式

@@ -36,7 +36,7 @@ seoDescription: 管理 Cohub Space 的 host、builder、guest 角色权限矩阵
 | | `member.manage`（成员、邀请链接、Space 访问策略、撤销他人的应用长期访问） | 支持 | 不支持 | 不支持 |
 | **资源引用索引** | `references.view` | 支持 | 支持 | 不支持 |
 | **外部消息渠道** | `channel.view` | 支持 | 支持 | 不支持 |
-| | `channel.manage`（绑定、配置、解绑） | 支持 | 不支持 | 不支持 |
+| | `channel.manage`（添加、配置、移除；添加连接、修改其应答范围或允许的动作还要求是该连接的所有者） | 支持 | 不支持 | 不支持 |
 | **定时任务与运行记录** | `cronjob.view`、`cronjob.manage`、`taskrun.view` | 支持 | 支持 | 不支持 |
 | **Sandbox 与命令** | `sandbox.view`、`command.execute` | 支持 | 支持 | 不支持 |
 | | `sandbox.manage` | 支持 | 不支持 | 不支持 |
@@ -73,7 +73,7 @@ cohub -s <space-id> spaces members update <user-uuid> builder
 cohub -s <space-id> spaces members remove <user-uuid>
 ```
 
-**降级或移除时的联动清理：** 当某位成员被降级为更低角色或被移出 Space 时，该成员名下绑定到此 Space 的所有外部消息渠道都会自动解除绑定并从网关摘除。
+**降级或移除时的联动清理：** 当某位成员被降级为更低角色或被移出 Space 时，此 Space 中使用该成员连接的所有外部消息渠道都会被自动移除；连接本身仍保留在该成员的账号下。
 
 ## 邀请链接
 
@@ -262,7 +262,7 @@ cohub references aggregate <space-id> --group-by day --days 30
 
 - **不能降级或移除最后一位 Host（HTTP 400）：** 每个 Space 至少保留一名 `host`，尝试降级或移除唯一 Host 会返回 `cannot demote the last host` 或 `cannot remove the last host`。
 - **管理操作权限不足（HTTP 403）：** 成员变更要求 `member.manage` 且当前角色必须是 `host`；邀请链接与 Space 默认访问策略要求 `member.manage`；修改访客页（`--guest-app`）要求 `space.edit`。
-- **降级或移除成员会自动解绑渠道：** 成员角色下调或被移出后，其名下绑定到该 Space 的外部消息渠道会立即解绑并断开网关。
+- **降级或移除成员会自动移除渠道：** 成员角色下调或被移出后，该 Space 中使用其连接的外部消息渠道会立即被移除。
 - **邀请链接参数限制与失效状态：**
   - `--days` 必须是 `1`–`30` 的整数；`--max-uses` 必须是 `0`–`10000` 的整数。
   - 同时传 `--days` 和 `--never-expires` 会报错 `Conflicting options`。

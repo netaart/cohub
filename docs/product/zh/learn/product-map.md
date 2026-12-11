@@ -1,7 +1,7 @@
 ---
 title: 产品地图
-description: 快速定位 Cohub Web 界面的顶层分区、资源库 4 个视图、对话右侧 5 个标签页、Space 设置 5 分区与账户设置 8 个分组。
-seoDescription: Cohub Web 界面完整导航地图：桌面端与移动端顶层分区、资源库 4 个视图（Space/App/定时任务/通知）、对话右侧 5 个标签页、Space 设置 5 分区与钱包/商务入口、账户设置 8 个分组，以及与产品文档分区的对应关系。
+description: 快速定位 Cohub Web 界面的顶层分区、资源库 5 个视图、对话右侧 5 个标签页、Space 设置 5 分区与账户设置 7 个分组。
+seoDescription: Cohub Web 界面完整导航地图：桌面端与移动端顶层分区、资源库 5 个视图（Space/App/定时任务/通知/连接）、对话右侧 5 个标签页、Space 设置 5 分区与钱包/商务入口、账户设置 7 个分组，以及与产品文档分区的对应关系。
 ---
 
 这页用于快速定位 Cohub Web 端各个导航区域、侧栏标签页和设置分组，并说明当前产品文档各分区分别对应哪些页面。
@@ -19,9 +19,9 @@ Cohub 按屏幕尺寸划分顶层导航入口：
 - **全局搜索与帮助：** 按 `⌘K` / `Ctrl K` 打开全局搜索与导航，按 `?` 打开快捷键面板。
 - **移动端底栏自动隐藏：** 进入 `/spaces/new`、具体对话页（`/spaces/:id/sessions/:sessionId`）或 Space 子页面（`files`、`checkpoints`、`cronjobs`、`apps`、`tasks`）时，底部标签栏会自动收起。
 
-## 资源库（4 个视图）
+## 资源库（5 个视图）
 
-进入 **资源库**（`/spaces`）后，可在四个跨 Space 视图之间切换：
+进入 **资源库**（`/spaces`）后，可在五个跨 Space 视图之间切换：
 
 | 视图 | 路由 | 内容 |
 | --- | --- | --- |
@@ -29,6 +29,7 @@ Cohub 按屏幕尺寸划分顶层导航入口：
 | **App** | `/spaces/apps` | 跨 Space 的已发布 App，支持按 **我发布的**、**全部可管理**、**已停用** 筛选 |
 | **定时任务** | `/spaces/scheduled` | 跨 Space 的定时 prompt / cron job 列表 |
 | **通知**（Inbox） | `/spaces/inbox` | 账户通知与跨 Space 动态（`/inbox` 同样指向此处） |
+| **连接**（Connections） | `/spaces/connections` | 你接入的第三方账号与机器人（Discord、飞书/Lark、QQ、微信）；接入的机器人可以添加为 Space 的渠道 |
 
 ## 进入单个 Space 后
 
@@ -68,10 +69,10 @@ Cohub 按屏幕尺寸划分顶层导航入口：
 | **资料**（Profile） | `#profile` | Space 公开身份：头像、名称、Slug（`/:username/:spaceSlug`）与点赞贴纸 |
 | **访问权限**（Access） | `#access` | 已登录用户与匿名访客的默认访问策略、自定义访客页、成员角色（`host`/`builder`/`guest`）与邀请链接 |
 | **环境**（Environment） | `#environment` | Sandbox 环境变量与挂载的 Space（Mods，只读挂载于 `/mods/<slug>`） |
-| **渠道**（Channels） | `#channels` | 绑定外部消息渠道（Discord、飞书/Lark、微信、QQ）并配置渠道默认模型 |
+| **渠道**（Channels） | `#channels` | 把 **资源库 → 连接** 中接入的机器人（Discord、飞书/Lark、微信、QQ）添加为渠道，指定各渠道应答的外部会话，并配置渠道默认模型 |
 | **Sandbox** | `#sandbox` | 运行状态、算力规格、休眠策略、存储用量、镜像与启动配置 |
 
-## 账户设置（8 个分组）
+## 账户设置（7 个分组）
 
 从桌面端左侧栏底部或移动端底栏 **账户** 进入 `/settings/general`：
 
@@ -82,7 +83,6 @@ Cohub 按屏幕尺寸划分顶层导航入口：
 | **活动**（Activity） | `/settings/activity` | 账户级用量与操作活动 |
 | **邀请奖励**（Referrals） | `/settings/referrals` | 推荐链接与奖励 |
 | **用户规则**（User Rules） | `/settings/rules` | 跨 Space 生效的个人指令与规则 |
-| **渠道**（Channels） | `/settings/channels` | 创建并管理外部平台连接（Discord、飞书/Lark、微信、QQ），供 Space 绑定 |
 | **BYOK**（自带模型） | `/settings/byok` | 自带模型 API Key 与共享凭据 |
 | **通知**（Notifications） | `/settings/notifications` | 通知推送偏好 |
 

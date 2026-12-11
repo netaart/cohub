@@ -1,109 +1,182 @@
 ---
 title: Channels
-description: Connect Discord, Feishu / Lark, WeChat, and QQ to a Cohub Space, bind channels, configure model and @mention rules, and understand Chat mapping and System labels.
-seoDescription: Connect Discord, Feishu/Lark, WeChat, and QQ bots to a Cohub Space, configure model and @mention rules, inspect health, and map threads to Space Chats.
+description: Connect a Discord, Feishu / Lark, QQ bot or a WeChat account in Library → Connections, add it to a Space as a channel, choose the chats it answers, and handle its messages in Chats or hooks.
+seoDescription: Connect Discord, Feishu/Lark, QQ bots and WeChat in Library → Connections, add them to Spaces as channels, split chats by Space, and handle messages in hooks.
 ---
 
-This page explains how to connect external messaging platforms—Discord, Feishu / Lark, WeChat, and QQ—to your Cohub account, bind a channel to a Space so messages arrive as Space Chats and replies route back, configure per-channel models and `@mention` rules, and diagnose connection health issues.
+This page explains how to let a Space answer messages on Discord, Feishu / Lark, WeChat, and QQ: connect the bot once in **Library → Connections**, add that connection to a Space as a channel, choose which chats it answers, configure the model and `@mention` rules, and handle messages in Chats or in Space hooks.
 
 ## Supported platforms
 
-Channels use a two-step workflow: first create a channel under your account in **Account Settings → Channels** (`/settings/channels`), then bind it to a Space in **Space Settings → Channels**. Each channel can be bound to **at most one Space at a time**.
+Channels take two steps:
+
+1. **Connect the bot** in **Library → Connections** (`/spaces/connections`), or with `cohub connections connect`. The connection belongs to your account. Its credentials are sealed on Cohub's servers and are never shown again.
+2. **Add the connection to a Space** in **Space Settings → Channels**, or with `cohub spaces channels bind`. No credentials are entered there. One connection can serve several Spaces when each Space names the chats it answers.
+
+Channels you created before are now under **Library → Connections** and stay attached to their Spaces; a bot whose platform no longer accepts its credentials has to be connected again.
 
 Cohub supports four external messaging platforms:
 
-| Platform | Setup method | Fields in **New Channel** (`/settings/channels/new`) | External platform prerequisites |
+| Platform | Connector | What you provide | External platform prerequisites |
 | --- | --- | --- | --- |
-| **Discord** | Bot token | **Channel Name**, **Bot Token** | Create or select an application in the Discord Developer Portal, copy the bot token, enable **Message Content Intent**, and invite the bot with the OAuth2 `bot` scope. |
-| **Feishu / Lark** | App credentials | **Channel Name**, **Platform** (`Feishu` or `Lark (International)`), **App ID**, **App Secret** | Create an Enterprise Self-built app in the Feishu / Lark console, enable Bot capability, configure **Long Connection** event subscriptions, and publish the app. |
-| **WeChat** | QR scan login | **Channel Name**, then click **Start WeChat Binding** | Open the scan page within **10 minutes**, scan the QR code with WeChat, and confirm on your phone (enter the 6-digit verification code if prompted). |
-| **QQ Bot** | App credentials | **Channel Name**, **App ID**, **Client Secret** | Create or select a bot on QQ Open Platform (`q.qq.com`), copy **App ID** and **Client Secret**, enable C2C and group message events, and ensure the bot has QQ WebSocket gateway access. |
+| **Discord** | `discord_bot` | **Bot Token** | Create or select an application in the Discord Developer Portal, copy the bot token, enable **Message Content Intent**, and invite the bot with the OAuth2 `bot` scope. |
+| **Feishu / Lark** | `feishu_bot` | **Platform** (Feishu or Lark), **App ID**, **App Secret** | Create an Enterprise Self-built app in the Feishu / Lark console, enable Bot capability, configure **Long Connection** event subscriptions, and publish the app. |
+| **WeChat** | `wechat` | Nothing to type: scan a QR code | Scan the code with WeChat within **10 minutes** and confirm on your phone (enter the code WeChat shows if asked). |
+| **QQ Bot** | `qq_bot` | **App ID**, **Client Secret** | Create or select a bot on QQ Open Platform (`q.qq.com`), copy **App ID** and **Client Secret**, enable C2C and group message events, and ensure the bot has QQ WebSocket gateway access. |
 
-## Connect a channel in Account Settings
+## Connect the bot in Library → Connections
 
-Open **Account Settings → Channels** (`/settings/channels`) and click **Add Channel** (`/settings/channels/new`), then choose a platform:
+Open **Library → Connections** (`/spaces/connections`), find the connector under **Add a connection**, and click **Connect**:
 
 ### Discord
 
 1. In the Discord Developer Portal, create or open an application, open the **Bot** page, and reset/copy the **Bot Token**.
 2. Enable **Message Content Intent** on the Bot page and invite the bot to your server with the OAuth2 `bot` scope.
-3. In Cohub, enter **Channel Name** and **Bot Token**, then click **Save Channel**.
+3. In Cohub, choose **Discord Bot**, paste the **Bot Token**, and connect.
 
 ### Feishu / Lark
 
 1. In the Feishu or Lark Developer Console, create an **Enterprise Self-built** app and open **Credentials & Basic Info**.
 2. Copy the **App ID** (format `cli_...`) and **App Secret**.
 3. Enable **Bot** capability, switch event subscriptions to **Long Connection**, and publish the app.
-4. In Cohub, enter **Channel Name**, select **Platform** (**Feishu** or **Lark (International)**), paste **App ID** and **App Secret**, and click **Save Channel**.
+4. In Cohub, choose **Feishu Bot**, select the **Platform** (Feishu or Lark), paste **App ID** and **App Secret**, and connect.
 
 ### WeChat
 
-WeChat channels use a QR login session rather than manually pasted tokens:
+WeChat connects by scanning a code; there is nothing to paste:
 
-1. Enter **Channel Name** (shown inside Cohub to identify the channel) and click **Start WeChat Binding**.
-2. Cohub starts a **10-minute** login session and displays a countdown timer with **Open Scan Page to Bind**.
-3. Open the scan page, scan the QR code in WeChat, and confirm on your phone.
-4. If WeChat prompts for a 6-digit verification code, enter it in the verification field and click **Continue**.
-5. Once confirmed, the channel is saved automatically and redirects back to `/settings/channels`. Re-scanning an already-connected WeChat account refreshes its credentials instead of creating a duplicate entry.
+1. Choose **WeChat**. Cohub shows a QR code on the page; it is valid for **10 minutes**.
+2. Scan the code with WeChat and confirm on your phone.
+3. If WeChat shows a code on your phone, enter it on the page and submit.
+4. Once confirmed, the connection appears in the list.
 
 ### QQ Bot
 
-1. On QQ Open Platform (`q.qq.com`), create or select a bot and open **Developer Settings**.
+1. On QQ Open Platform (`q.qq.com`), create or select a bot and open **Development Settings** (开发设置).
 2. Copy the **App ID** and **Client Secret**, and enable C2C and group message events.
-3. In Cohub, enter **Channel Name**, **App ID**, and **Client Secret**, then click **Save Channel**.
+3. In Cohub, choose **QQ Bot**, enter the **App ID** and the Client Secret (the form's **App Secret** field), and connect.
 
-## Bind and configure a channel in a Space
+### With the CLI
 
-Creating a channel stores it in your account in the **Not bound** state. To start receiving and replying to messages, bind it to a Space:
+```bash
+# Secrets are never passed as flags: they are prompted without echo, or read from stdin
+cohub connections connect discord_bot < token.txt
+cohub connections connect feishu_bot --field appId=cli_xxx --field brand=lark
+cohub connections connect qq_bot --field appId=102012345
+
+# Prints a link to the scan page, waits for the scan, and asks for the phone's code if WeChat requires one
+cohub connections connect wechat
+
+cohub connections ls
+```
+
+### Reconnect or disconnect
+
+- Connecting the same bot or account again updates the existing connection; it does not add a second one.
+- If the platform refuses the bot's credentials, the connection shows **Reconnect needed** (`connect again` in the CLI). Reconnect it in **Library → Connections**, or run `cohub connections connect <connector>` again (with `--connection <id>` to reuse the saved app and secret, or with new credentials if they changed), and listening restarts. The Spaces that use it do not need to add it again.
+- To disconnect a bot, first remove it from every Space that uses it, then disconnect it in **Library → Connections** or with `cohub connections rm <connection>`.
+
+## Add the connection to a Space
+
+A connection does nothing until a Space uses it. To start receiving and replying to messages:
 
 1. Open **Space Settings → Channels** (requires `channel.manage`, held by Space `host`s; `builder`s have read-only `channel.view`).
-2. Choose one of your unbound channels from **Select a channel…** and click **Bind**.
-3. Configure per-binding options directly on the bound channel row:
+2. Add one of **your own** connections as a channel. Only the connection's owner can add it to a Space.
+3. Configure the channel:
    - **Model:** Pick a default model for messages arriving through this channel. External users can still override the model per conversation with `/model`.
-   - **Discord mention rule:** **Require @mention in Discord server channels** is checked by default (`requireMentionInGuild: true`). Direct messages always trigger without a mention.
-   - **Feishu / Lark mention rule:** **Require @mention in Feishu groups** is checked by default (`requireMentionInGroup: true`). One-to-one (`p2p`) chats always trigger without a mention.
-   - **QQ Bot mention rule:** Group messages require `@mention` by default (`GROUP_AT_MESSAGE_CREATE` or explicit bot mention); C2C direct messages always trigger.
+   - **Discord mention rule:** Server channels require an `@mention` by default (`requireMentionInGuild: true`). Direct messages always trigger without a mention.
+   - **Feishu / Lark mention rule:** Groups require an `@mention` by default (`requireMentionInGroup: true`). One-to-one (`p2p`) chats always trigger without a mention.
+   - **QQ Bot mention rule:** Group messages require an `@mention` by default; C2C direct messages always trigger.
+   - **Reply rendering:** Whether thinking and tool calls are shown (Discord, Feishu / Lark), card or post replies (Feishu / Lark), intermediate status (WeChat), and Markdown (QQ).
+
+```bash
+cohub -s <space> spaces channels ls
+cohub -s <space> spaces channels bind feishu_bot
+cohub -s <space> spaces channels set feishu_bot --config '{"inbound":{"requireMentionInGroup":false}}'
+cohub -s <space> spaces channels unbind feishu_bot
+```
+
+`<connection>` is a connection id, or the connector name when there is only one of it. `--config` takes these keys:
+
+| Key | Platforms | Meaning |
+| --- | --- | --- |
+| `model` (`{ "provider", "id", "thinkingLevel" }`) | All | Default model for the channel |
+| `inbound.requireMentionInGuild` | Discord | `false` answers server messages without an `@mention` (default `true`) |
+| `inbound.requireMentionInGroup` | Feishu / Lark, QQ | `false` answers group messages without an `@mention` (default `true`) |
+| `inbound.chat` | All | `false` handles messages only in hooks, see [Hooks and allowed actions](#hooks-and-allowed-actions) (default `true`) |
+| `outbound.showThinking`, `outbound.showToolCalls` | Discord, Feishu / Lark | Show thinking and tool calls while a reply is in progress (default off) |
+| `outbound.renderMode` (`card` or `post`) | Feishu / Lark | How replies are rendered (default `post`) |
+| `outbound.showIntermediateStatus` | WeChat | Send progress updates before the final reply (default off) |
+| `outbound.markdownSupport` | QQ | Send replies as Markdown (default off) |
+
+`--config` merges into the current config: the `inbound` and `outbound` options you name change and the others stay, a `model` you pass replaces the previous one, and `--config null` clears the config.
+
+### Chats: one connection for several Spaces
+
+Each channel has a list of **chats** it answers. Leave it empty and the channel answers every chat of the bot that no other Space names. List chat ids and it answers only those, which lets other Spaces use the same bot for other chats:
+
+- A message goes to the channel that lists its chat (or the thread, channel, or server that contains it); otherwise to the channel with no chats listed.
+- Two Spaces cannot list the same chat, and only one Space can be the channel with no chats listed.
+- Only the connection's owner can set or change the chats. A list holds up to 200 ids.
+
+| Platform | Ids you can list |
+| --- | --- |
+| **Discord** | Thread, channel, or server id |
+| **Feishu / Lark** | Chat id (`oc_...`) |
+| **WeChat** | The contact's user id |
+| **QQ Bot** | `c2c:<user openid>` or `group:<group openid>` |
+
+```bash
+# Support Space answers two groups; the Team Space answers everything else
+cohub -s support spaces channels bind feishu_bot --chat oc_1a2b3c oc_4d5e6f
+cohub -s team spaces channels bind feishu_bot
+
+# Change the list later, or go back to every chat
+cohub -s support spaces channels set feishu_bot --chat oc_1a2b3c
+cohub -s support spaces channels set feishu_bot --all-chats
+```
 
 ### Connection health states
 
-Both **Account Settings → Channels** and **Space Settings → Channels** display each bound channel's live gateway health badge:
+**Space Settings → Channels** and `cohub spaces channels ls` show each channel's live health:
 
-- **Not bound** (`unbound`) — Saved in your account but not attached to any Space.
-- **Connecting** (`connecting`) — Binding has been dispatched to the gateway and the provider client is connecting.
+- **Connecting** (`connecting`) — The channel was added and the bot is signing in to the platform.
 - **Ready** (`ready`) — Connected and receiving/sending messages.
-- **Degraded** (`degraded`) — Connected with warnings or partial failures; hover or read the inline error message for details.
+- **Degraded** (`degraded`) — Connected with warnings or partial failures; read the error message shown with the channel for details.
 - **Error** (`error`) — Connection failed (reason codes include `invalid_credentials`, `auth_failed`, `permission`, `network`, `rate_limit`, and `provider_error`).
-- **Stopped** (`stopped`) — Provider client stopped.
+- **Stopped** (`stopped`) — The bot's connection to the platform stopped.
 
-### Unbind or delete a channel
+When the platform refuses the bot's credentials, the connection is marked as needing to be connected again (`connect again` in `cohub spaces channels ls`) until you reconnect it.
 
-- To stop routing messages to a Space, click **Unbind** in **Space Settings → Channels**. Cohub removes the Space binding and disconnects the channel from the gateway.
-- To delete a channel permanently, first unbind it from its Space, then open **Account Settings → Channels** and click **Delete channel**.
+### Remove a channel
+
+Remove the channel in **Space Settings → Channels**, or run `cohub spaces channels unbind <connection>`. The Space stops answering that bot's chats; the connection stays in your account and keeps serving the other Spaces that use it. Any member with `channel.manage` can remove a channel, including one they do not own.
 
 ## How external messages map to Space Chats, replies, and System labels
 
 ### Conversation-to-Chat mapping
 
-When an external message arrives on a bound channel, the gateway resolves a provider-specific binding key and maps that conversation to a dedicated Space Chat (`spaceSessionBindings`):
+When an external message arrives on a channel, Cohub maps that conversation to a dedicated Space Chat:
 
-- **Discord:** Each server channel, thread, or DM maps to its own Space Chat. New Discord threads (`ThreadCreate`) can pre-create a bound Chat automatically.
-- **Feishu / Lark:** Each chat (`chat_id`) maps to a Space Chat; messages inside an explicit thread (`thread_id`) map to a separate Space Chat (`feishu:conversation:<chatId>:<threadId>`), and outbound replies stay in that thread.
-- **WeChat:** Each sender's direct conversation maps to its own Space Chat (`wechat:<accountId>:dm:<fromUserId>`).
+- **Discord:** Each server channel, thread, or DM maps to its own Space Chat. New Discord threads (`ThreadCreate`) can pre-create a Chat automatically.
+- **Feishu / Lark:** Each chat (`chat_id`) maps to a Space Chat; messages inside an explicit thread (`thread_id`) map to a separate Space Chat, and outbound replies stay in that thread.
+- **WeChat:** Each sender's direct conversation maps to its own Space Chat.
 - **QQ Bot:** Each C2C user conversation or QQ group maps to its own Space Chat.
 
 Execution and reply details:
 
-- Incoming turns run under the **channel owner's** Cohub account and require the owner to hold `session.prompt.fullaccess` on the Space.
-- Duplicate provider message IDs are ignored via `providerMessageRefs` deduplication.
-- Model precedence for incoming turns is: per-conversation `/model` selection → bound channel default model → Space/platform default model.
+- Incoming turns run under the **connection owner's** Cohub account and require the owner to hold `session.prompt.fullaccess` on the Space.
+- Because the text was written by someone outside Cohub, these turns cannot use the owner's connections (`cohub connections …` answers 403).
+- A message the platform delivers twice is handled once.
+- Model precedence for incoming turns is: per-conversation `/model` selection → the channel's default model → Space/platform default model.
 - Assistant replies and errors route back to the originating external chat (and thread/message reference when supported by the provider).
 
 ### System labels
 
-When Cohub creates a Space Chat from an external channel, it automatically attaches a read-only System label under the Space's root **`Channel`** label:
+When Cohub creates a Space Chat from a channel, it automatically attaches a read-only System label under the Space's root **`Channel`** label:
 
 - Root System label: `Channel` (`systemKey: "session-channel:root"`)
-- Child System label: `Channel/<channelId>` (`systemKey: "session-channel:<channelId>"`, `source: "system"`)
+- Child System label: `Channel/<connectionId>` (`systemKey: "session-channel:<connectionId>"`, `source: "system"`)
 
 System labels let you filter Chats by originating channel in the Space sidebar. Because they are system-managed (`source: "system"`), users cannot rename, delete, reorder, or remove them from Chats.
 
@@ -114,30 +187,62 @@ Users messaging the bot from an external platform can send built-in slash comman
 | Command | Behavior |
 | --- | --- |
 | `/help` | Reply with the list of available commands and usage notes |
-| `/new` | Start a new Space Chat for the current external conversation (assigns the same `Channel/<channelId>` System label and switches the conversation binding to the fresh Chat) |
+| `/new` | Start a new Space Chat for the current external conversation (assigns the same `Channel/<connectionId>` System label and switches the conversation to the fresh Chat) |
 | `/status` | Reply with the current Space Chat status, web link, and context token usage |
 | `/model [provider/model_id]` | With no argument, list the current model and available non-hidden models; with `provider/model_id`, switch the model for the current conversation |
 | `/models` | Alias for listing models via `/model` |
 
+## Hooks and allowed actions
+
+Every message a channel admits (a direct message, or a group message that passes the mention rule) is also a `connection.message` event for the Space's hooks. A hook can log it, route it, or answer it with its own logic. See [Space Hooks & Webhooks](/docs/extend/hooks-and-webhooks#connection-messages) for the filters, variables, and an example.
+
+What a hook, a scheduled prompt, or an Agent in the Space may do with the bot is the channel's **allowed actions**: a list of the connector's actions, empty by default, that only the connection's owner can change.
+
+```bash
+# Allow two actions on this channel (replaces the current list; --no-actions allows none)
+cohub -s <space> spaces channels set feishu_bot --action send_message reply_message
+
+# Run an allowed action; it runs as the connection's owner
+cohub -s <space> spaces channels run feishu_bot reply_message \
+  --input '{"messageId":"om_x","text":"On it"}'
+```
+
+| Connector | Actions |
+| --- | --- |
+| `feishu_bot` | `send_message`, `reply_message`, `list_chats`, `get_chat`, `list_messages` |
+| `discord_bot` | `send_message` |
+| `qq_bot`, `wechat` | None |
+
+`cohub connections actions <connector>` prints each action's input. `spaces channels run` accepts members who can run commands in the Space (`command.execute`) and the Space's own Agent turns, scheduled prompts, and hooks. Apps and Chats opened by channel messages cannot call it.
+
+**Hooks only, no Chat:** set `inbound.chat` to `false` in the channel's config and messages no longer open Chats or get an automatic reply; the Space receives them only as `connection.message`. This is set with the CLI, not in the UI. Pass the mention rule in the same `inbound` object if you changed it:
+
+```bash
+cohub -s <space> spaces channels set feishu_bot --config '{"inbound":{"chat":false}}'
+```
+
 ## Boundaries & common errors
 
-- **One Space per channel (HTTP 409):** A channel cannot be bound to two Spaces simultaneously (`channel is already bound to another space`). Unbind it from the first Space before binding it to another.
-- **Cannot delete a bound channel (HTTP 409):** Deleting a channel while bound fails with `channel is bound to a space`. Unbind it in **Space Settings → Channels** first.
-- **Owner-only binding (HTTP 403):** You can only bind channels owned by your own Cohub account (`channel not owned by you`), and you must be a Space `host` (`channel.manage`).
-- **Automatic unbind on member demotion or removal:** If the channel owner is demoted to a lower Space role or removed from the Space, all of their channels bound to that Space are immediately unbound and disconnected from the gateway.
-- **Owner permission or billing blocks:** If the channel owner no longer has `session.prompt.fullaccess` on the Space, inbound messages are dropped. If execution is blocked by billing, Cohub sends a billing-blocked notice back to the external chat.
-- **WeChat QR login expiry and verification limits:**
-  - Each QR login session lasts **10 minutes** (`QR code expired. Generate a new one.`).
-  - Entering too many incorrect 6-digit verification codes triggers `verify_code_blocked`, ending the session so you must start again later.
-  - WeChat channels cannot be created with manual credentials (`Create WeChat channels through the QR login flow.`).
+- **Owner-only changes (HTTP 403):** Only the connection's owner can add it to a Space, change its chats, or change its allowed actions (`connection not owned by you`), and they must also hold `channel.manage` on the Space. Other members with `channel.manage` can change the config (model, mention rule, reply rendering) and remove the channel.
+- **Overlapping chats (HTTP 409):** A chat listed by one Space cannot be listed by another (`Another Space's channel already covers <id>`), and only one Space can answer every chat (`Another Space already answers every chat of this connection`). Give the second channel its own list of chats.
+- **Already a channel of the Space (HTTP 409):** A connection is added to a Space once. Change its chats or config instead of adding it again.
+- **One Cohub account per bot (HTTP 409):** If another Cohub account already uses the same bot as a channel, adding it fails with `Another Cohub account already uses this bot as a channel`.
+- **Connection needs reconnecting (HTTP 409):** A connection in the **Reconnect needed** state cannot be added to a Space. Reconnect it in **Library → Connections** first.
+- **Cannot disconnect a connection in use (HTTP 409 `connection_in_use`):** Remove it from every Space's channels first.
+- **Action not allowed (HTTP 403):** `spaces channels run` fails with `This channel does not allow <action>` until the owner allows that action. Allowing an action the connector does not have fails with HTTP 400.
+- **Automatic removal on member demotion or removal:** If the connection's owner is demoted to a lower Space role or removed from the Space, all of their channels in that Space are removed immediately. Other Spaces keep using the connection.
+- **Owner permission or billing blocks:** If the connection's owner no longer has `session.prompt.fullaccess` on the Space, inbound messages are dropped. If execution is blocked by billing, Cohub sends a billing-blocked notice back to the external chat.
+- **WeChat scan expiry and code limits:** The QR code expires after **10 minutes**; start again to get a new one. Too many wrong codes end the attempt, and you must wait before connecting again.
 - **Provider configuration pitfalls:**
-  - **Discord:** Missing **Message Content Intent** or server permissions causes missing message text or failed replies; forgetting `@mention` in a server channel while **Require @mention in Discord server channels** is checked silently skips the message.
-  - **Feishu / Lark:** Choosing `Feishu` for an international `Lark` app (or vice versa), not enabling Bot capability, not using **Long Connection** event subscriptions, or leaving the app unpublished causes `auth_failed` or missing events.
+  - **Discord:** Missing **Message Content Intent** or server permissions causes missing message text or failed replies; without an `@mention` in a server channel while the mention rule is on, the message is silently skipped.
+  - **Feishu / Lark:** Choosing Feishu for an international Lark app (or vice versa), not enabling Bot capability, not using **Long Connection** event subscriptions, or leaving the app unpublished causes rejected credentials, `auth_failed`, or missing events.
   - **QQ Bot:** Bots without QQ Open Platform WebSocket gateway access or without C2C/group message events enabled fail to connect or receive events.
 
 ## Next steps
 
-- [Members, invites & access](/docs/collaborate/members-and-access) — Understand `host` / `builder` / `guest` permissions, including `channel.manage` and automatic channel unbinding on demotion
+- [Space Hooks & Webhooks](/docs/extend/hooks-and-webhooks) — Handle `connection.message` events and run allowed actions from hooks
+- [Members, invites & access](/docs/collaborate/members-and-access) — Understand `host` / `builder` / `guest` permissions, including `channel.manage` and automatic channel removal on demotion
+- [CLI](/docs/developers/cli) — `cohub connections` and `cohub spaces channels`
 - [Spaces](/docs/workspace/spaces) — Manage Space settings, environment variables, and Sandbox configuration
 - [Chats](/docs/workspace/chats) — Filter Chats by System labels, inspect turns, fork conversations, and share sessions
 - [Product map](/docs/learn/product-map) — See where Channels fit alongside Spaces, Apps, Boards, and Local Runtime

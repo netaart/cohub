@@ -111,7 +111,7 @@ COHUB_SPACE_ID=<spaceId> cohub spaces get
 | `cohub auth` | 登录、打印令牌、刷新、退出 |
 | `cohub profile` | 查看公开资料、更新自己的资料、上传头像 |
 | `cohub me` | 跨所有 Space 的会话、账单、钱包流水与用量 |
-| `cohub spaces` | Space 本身、文件、会话与 Turn、成员、访问控制、邀请、Checkpoint、标签、屏幕、webhook、商业、钱包、用量 |
+| `cohub spaces` | Space 本身、文件、会话与 Turn、成员、访问控制、邀请、Checkpoint、标签、屏幕、渠道、webhook、商业、钱包、用量 |
 | `cohub labels` | 个人标签的列表、创建、重命名、删除、排序 |
 | `cohub prompt` | 在 Space 里发送或定时一条 prompt |
 | `cohub completion` | 完全自定义消息的原始 LLM 补全 |
@@ -120,7 +120,7 @@ COHUB_SPACE_ID=<spaceId> cohub spaces get
 | `cohub generate` | 生成图片、视频、音频、音乐与 3D |
 | `cohub models` | 列出 LLM 与多模态模型及价格 |
 | `cohub byok` | 接入并共享自己的模型订阅 |
-| `cohub connections` | 连接 Discord、飞书等第三方账号并运行其动作 |
+| `cohub connections` | 连接第三方账号与机器人（Discord、飞书 / Lark、QQ、微信）并运行其动作 |
 | `cohub apps` | 发布与管理 App、版本、域名、授权与 App Actions |
 | `cohub boards` | 读取、写入、播放、演示和导出 Board |
 | `cohub rooms` | 进入 App 的实时房间、收发事件、RTC 媒体 |
@@ -192,7 +192,7 @@ cohub -s <spaceId> generate "Restyle this image" -m <model> --image input.png
 
 `cohub byok` 用设备码接入你自己的订阅并支持共享；`cohub byok list`、`show <name>`、`share`、`unshare`、`leave`、`rm` 负责日常管理。凭证与共享规则见 [BYOK](/zh/docs/account/byok)。
 
-`cohub connections` 在浏览器中连接第三方账号（`connect discord`），或用你自己应用的凭证连接（`connect feishu_bot --field appId=cli_…`，Secret 以不回显方式读取），列出连接和各连接器的动作（`ls`、`actions`），运行动作并输出 JSON 结果（`run <connection> <action> --input '<json>'`），以及断开连接（`rm`）。Agent 也用这些命令代你使用已连接的账号。
+`cohub connections` 有三种连接方式：在浏览器中连接第三方账号（`connect discord`）；用你自己的应用或机器人的凭证连接（`connect feishu`、`feishu_bot`、`discord_bot` 或 `qq_bot`，例如 `connect feishu_bot --field appId=cli_…`；Secret 以不回显方式读取或从 stdin 读入，不能用 `--field` 传）；扫码连接（`connect wechat` 打印扫码页链接并等待扫码，微信要求校验时会提示输入手机上显示的验证码）。此外可以列出连接和各连接器的动作（`ls`、`actions`），运行动作并输出 JSON 结果（`run <connection> <action> --input '<json>'`），以及断开连接（`rm`；仍被某个 Space 用作渠道的连接，需先在该 Space 中移除渠道）。Agent 也用这些命令代你使用已连接的账号。机器人与微信连接可以通过下文的 `cohub spaces channels` 添加为 Space 的渠道。
 
 ## 文件
 
@@ -251,6 +251,20 @@ cohub spaces config <spaceId> --guest-app welcome
 链接有效期 1–30 天，加 `--never-expires` 则长期有效；host 链接必须设有效期。`invites ls` 只列有效链接，`--all` 会带上已撤销、已用完和已过期的记录。`access set` 只改传入的选项。`config --guest-app` 指定一个已发布的公开 App，作为无权限访客（包括通过邀请链接进入的访客）看到的页面；传 `none` 恢复默认页。
 
 角色用 `spaces members ls`、`spaces members update <userId> <role>`、`spaces members remove <userId>` 管理，角色为 `host`、`builder`、`guest`。`spaces labels` 给 Space、Chat 等资源挂标签；`cohub labels` 管理你的个人标签。
+
+渠道，即把外部平台的消息接入 Space、为其创建 Chat 的机器人与账号：
+
+```bash
+cohub -s <spaceId> spaces channels ls
+cohub -s <spaceId> spaces channels bind feishu_bot
+cohub -s <spaceId> spaces channels bind feishu_bot --chat oc_1a2b3c
+cohub -s <spaceId> spaces channels set feishu_bot --config '{"inbound":{"requireMentionInGroup":false}}'
+cohub -s <spaceId> spaces channels set feishu_bot --action send_message reply_message
+cohub -s <spaceId> spaces channels run feishu_bot reply_message --input '{"messageId":"om_x","text":"On it"}'
+cohub -s <spaceId> spaces channels unbind feishu_bot
+```
+
+`<connection>` 是 `cohub connections ls` 中你自己的连接：写连接 ID，同类连接器只有一个连接时也可以写连接器名称。`bind` 把它添加为 Space 的渠道，默认应答全部外部会话（群聊、单聊等），加 `--chat <id...>` 则只应答指定的外部会话，因此一个连接可以服务多个 Space。`set` 修改应答范围（`--chat`、`--all-chats`）、合并配置字段（`--config <json>`，传 `null` 清空），并替换 Space 可以对机器人运行的动作（`--action <name...>`、`--no-actions`）。`run` 以连接所有者的身份运行一个已允许的动作并输出 JSON 结果；`unbind`（别名 `rm`）移除渠道。只有连接的所有者才能绑定它或修改它的应答范围与动作。详见 [外部消息渠道](/zh/docs/collaborate/channels)。
 
 ## Apps
 
@@ -408,6 +422,7 @@ cohub -s <spaceId> spaces sessions ls --json
 - [Chats](/zh/docs/workspace/chats) —— Session、Turn 与 prompt 如何执行
 - [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox) —— 工作区、上传与 Checkpoint
 - [Saves](/zh/docs/workspace/saves) —— 用 Checkpoint 发布 Space 配置
+- [外部消息渠道](/zh/docs/collaborate/channels) —— 接入机器人并把它添加为 Space 的渠道
 - [Apps](/zh/docs/create/apps) —— 发布产物是什么，访客如何打开
 - [SDK](/zh/docs/developers/sdk) —— 在 TypeScript 里调用同一套 API
 - [BYOK](/zh/docs/account/byok) —— 接入自己的模型订阅

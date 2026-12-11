@@ -1,7 +1,7 @@
 ---
 title: Product map
 description: Where to find every area, Library view, Chat right-panel tab, Space Settings section, and Account Settings page in the Cohub web UI.
-seoDescription: Map of the Cohub web UI: Chats and Library areas, 4 Library views, 5 chat panel tabs, 5 Space Settings sections plus Wallet/Commerce, and 8 Account sections.
+seoDescription: Map of the Cohub web UI: Chats and Library areas, 5 Library views, 5 chat panel tabs, 5 Space Settings sections plus Wallet/Commerce, and 7 Account sections.
 ---
 
 This page maps the Cohub web interface — top-level areas, Library views, the Space workspace, the five Chat side-panel tabs, Space Settings, Account Settings, and how the documentation sections align with them.
@@ -19,9 +19,9 @@ Cohub separates top-level navigation by viewport:
 - **Command palette and help:** Press `⌘K` / `Ctrl K` for global search and navigation, and `?` for the keyboard shortcuts panel.
 - **Mobile tab bar visibility:** The mobile bottom tab bar hides automatically on `/spaces/new`, individual Chat pages (`/spaces/:id/sessions/:sessionId`), and Space sub-pages (`files`, `checkpoints`, `cronjobs`, `apps`, `tasks`).
 
-## Library (4 views)
+## Library (5 views)
 
-Opening **Library** (`/spaces`) switches across four top-level collections:
+Opening **Library** (`/spaces`) switches across five top-level collections:
 
 | View | Route | What it shows |
 | --- | --- | --- |
@@ -29,6 +29,7 @@ Opening **Library** (`/spaces`) switches across four top-level collections:
 | **Apps** | `/spaces/apps` | Apps across Spaces, filterable by **Published by me**, **All manageable**, and **Disabled** |
 | **Scheduled** | `/spaces/scheduled` | Scheduled prompts / cron jobs across your Spaces |
 | **Inbox** | `/spaces/inbox` | Account notifications and cross-Space updates (`/inbox` routes here) |
+| **Connections** | `/spaces/connections` | Third-party accounts and bots you connected (Discord, Feishu/Lark, QQ, WeChat); a connected bot can be added to a Space as a channel |
 
 ## Inside a Space
 
@@ -68,10 +69,10 @@ Open `/spaces/:id/settings` from **Settings** in the Space sidebar.
 | **Profile** | `#profile` | Public identity of the Space: avatar, name, slug (`/:username/:spaceSlug`), like sticker |
 | **Access** | `#access` | Default access policy for signed-in users and anonymous visitors, custom guest page, members and roles (`host`/`builder`/`guest`), and invite links |
 | **Environment** | `#environment` | Sandbox environment variables and mounted Spaces (Mods under `/mods/<slug>`) |
-| **Channels** | `#channels` | Bind external messaging channels (Discord, Feishu/Lark, WeChat, QQ) and set default models per channel |
+| **Channels** | `#channels` | Add bots connected in **Library → Connections** (Discord, Feishu/Lark, WeChat, QQ) as channels, choose the chats each one answers, and set default models per channel |
 | **Sandbox** | `#sandbox` | Runtime status, compute spec, hibernation policy, storage usage, image, and startup settings |
 
-## Account Settings (8 sections)
+## Account Settings (7 sections)
 
 Open `/settings/general` from the sidebar footer (desktop) or the **Account** tab (mobile):
 
@@ -82,7 +83,6 @@ Open `/settings/general` from the sidebar footer (desktop) or the **Account** ta
 | **Activity** | `/settings/activity` | Account-level usage and activity log |
 | **Referrals** | `/settings/referrals` | Referral links and rewards |
 | **User Rules** | `/settings/rules` | Personal instructions and rules synced across Spaces |
-| **Channels** | `/settings/channels` | Create and manage external platform connections (Discord, Feishu/Lark, WeChat, QQ) before binding them to a Space |
 | **BYOK** | `/settings/byok` | Bring your own model API keys and shared credentials |
 | **Notifications** | `/settings/notifications` | Notification delivery preferences |
 

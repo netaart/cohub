@@ -1,108 +1,181 @@
 ---
 title: 外部消息渠道
-description: 在 Cohub 中连接 Discord、飞书 / Lark、微信和 QQ，将渠道绑定到 Space、配置默认模型与 @提及规则，并了解外部会话到 Space Chat 的映射、系统标签与斜杠命令。
-seoDescription: 在 Cohub 中配置 Discord、飞书 / Lark、微信和 QQ 四个外部消息渠道，完成账号凭据或扫码绑定、Space 级绑定与模型/@提及策略设置、外部会话到 Space Chat 的映射与 Channel 系统标签、斜杠命令及常见连接错误排查。
+description: 在资源库 → 连接中接入 Discord、飞书 / Lark、QQ 机器人或微信账号，把连接添加为 Space 的渠道，指定它应答的外部会话，并在 Chat 或 Hook 中处理消息。
+seoDescription: 在 Cohub 资源库 → 连接中接入 Discord、飞书 / Lark、QQ 机器人与微信账号，把连接添加为 Space 渠道，让一个机器人按外部会话服务多个 Space，配置默认模型与 @提及规则，了解外部会话到 Space Chat 的映射、系统标签、斜杠命令、Hook 与允许的动作。
 ---
 
-这页说明如何在 Cohub 中接入 Discord、飞书 / Lark、微信和 QQ 四个外部消息平台，将渠道绑定到指定 Space 以自动映射为 Space Chat 并回传回复，配置默认模型与 `@提及` 规则，以及排查连接健康状态异常。
+这页说明如何让 Space 应答 Discord、飞书 / Lark、微信和 QQ 上的消息：先在 **资源库 → 连接** 中把机器人接入一次，再把这个连接添加为 Space 的渠道，指定它应答哪些外部会话（群聊、单聊等），配置默认模型与 `@提及` 规则，并在 Chat 或 Space Hook 中处理消息。
 
 ## 支持的平台
 
-外部渠道采用两步管理机制：先在 **账号设置 → 渠道**（`/settings/channels`）下创建属于个人账号的渠道，再到目标 Space 的 **Space 设置 → 渠道** 中完成绑定。每个渠道同一时间**最多只能绑定到一个 Space**。
+接入渠道分两步：
+
+1. **接入机器人：** 在 **资源库 → 连接**（`/spaces/connections`）中连接，或使用 `cohub connections connect`。连接属于你的个人账号，凭据加密保存在 Cohub 服务器上，之后不会再次显示。
+2. **把连接添加到 Space：** 在 **Space 设置 → 渠道** 中添加，或使用 `cohub spaces channels bind`。这一步不需要再填任何凭据。只要每个 Space 各自指定应答的外部会话，一个连接可以同时服务多个 Space。
+
+此前创建的渠道现已归入 **资源库 → 连接**，与原 Space 的绑定保持不变；如果外部平台已不再接受某个机器人的凭据，需要重新连接该机器人。
 
 Cohub 当前支持四个外部消息平台：
 
-| 平台 | 接入方式 | **新建渠道**（`/settings/channels/new`）表单字段 | 外部平台前置配置 |
+| 平台 | 连接器 | 需要提供的内容 | 外部平台前置配置 |
 | --- | --- | --- | --- |
-| **Discord** | Bot Token | **渠道名称**、**Bot Token** | 在 Discord Developer Portal 创建或选择应用，复制 Bot Token，开启 **Message Content Intent**，并通过 OAuth2 `bot` 权限范围邀请进服务器。 |
-| **飞书 / Lark** | 应用凭据 | **渠道名称**、**平台**（`飞书` 或 `Lark（国际版）`）、**App ID**、**App Secret** | 在飞书 / Lark 开发者后台创建企业自建应用，开启 Bot 能力，将事件订阅切换为**长连接**并发布应用。 |
-| **微信** | 扫码登录 | **渠道名称**，随后点击 **开始微信绑定** | 在 **10 分钟**内打开扫码页，用微信扫码并在手机上确认（如触发校验则输入 6 位验证码）。 |
-| **QQ Bot** | 应用凭据 | **渠道名称**、**App ID**、**Client Secret** | 在 QQ 开放平台（`q.qq.com`）创建或选择 Bot，复制 **App ID** 与 **Client Secret**，开启 C2C 与群聊消息事件，并确保 Bot 已具备 QQ WebSocket 网关权限。 |
+| **Discord** | `discord_bot` | **Bot Token** | 在 Discord Developer Portal 创建或选择应用，复制 Bot Token，开启 **Message Content Intent**，并通过 OAuth2 `bot` 权限范围邀请进服务器。 |
+| **飞书 / Lark** | `feishu_bot` | **平台**（飞书或 Lark）、**App ID**、**App Secret** | 在飞书 / Lark 开发者后台创建企业自建应用，开启 Bot 能力，将事件订阅切换为**长连接**并发布应用。 |
+| **微信** | `wechat` | 无需填写，扫码即可 | 在 **10 分钟**内用微信扫码并在手机上确认（如微信要求校验，输入手机上显示的验证码）。 |
+| **QQ Bot** | `qq_bot` | **App ID**、**Client Secret** | 在 QQ 开放平台（`q.qq.com`）创建或选择 Bot，复制 **App ID** 与 **Client Secret**，开启 C2C 与群聊消息事件，并确保 Bot 已具备 QQ WebSocket 网关权限。 |
 
-## 在账号设置中创建渠道
+## 在资源库 → 连接中接入机器人
 
-打开 **账号设置 → 渠道**（`/settings/channels`），点击 **添加渠道**（`/settings/channels/new`），按平台填写凭据或扫码：
+打开 **资源库 → 连接**（`/spaces/connections`），在 **添加连接** 下找到对应的连接器，点击 **连接**：
 
 ### Discord
 
 1. 前往 Discord Developer Portal，创建或选择一个应用，进入 **Bot** 页面重置并复制 **Bot Token**。
 2. 在同一页面开启 **Message Content Intent**，并通过 OAuth2 `bot` 范围将 Bot 邀请到目标服务器。
-3. 回到 Cohub 填写 **渠道名称** 与 **Bot Token**，点击 **保存渠道**。
+3. 回到 Cohub 选择 **Discord Bot**，粘贴 **Bot Token** 并连接。
 
 ### 飞书 / Lark
 
 1. 前往飞书或 Lark 开放平台创建**企业自建应用**，在 **凭证与基础信息** 页面复制 **App ID**（格式如 `cli_...`）和 **App Secret**。
 2. 开启应用的 **Bot** 能力，将事件订阅方式设为**长连接**，然后发布应用版本。
-3. 回到 Cohub 填写 **渠道名称**，在 **平台** 中选择 **飞书** 或 **Lark（国际版）**，粘贴 **App ID** 和 **App Secret**，点击 **保存渠道**。
+3. 回到 Cohub 选择 **飞书机器人**，在 **平台** 中选择飞书或 Lark，粘贴 **App ID** 和 **App Secret** 并连接。
 
 ### 微信
 
-微信渠道通过扫码登录会话创建，不支持手工填 Token：
+微信通过扫码连接，不需要粘贴任何凭据：
 
-1. 填写 **渠道名称**（用于在 Cohub 中区分不同渠道），点击 **开始微信绑定**。
-2. 系统会启动一个有效期 **10 分钟**的绑定会话，显示倒计时与 **打开扫码页进行绑定** 按钮。
-3. 打开扫码页并用微信扫描二维码，在手机端确认授权。
-4. 若微信端提示安全校验，在页面输入微信中显示的 **6 位验证码** 并点击 **继续**。
-5. 确认完成后渠道自动保存并跳回 `/settings/channels`。如果重新扫描已接入的同一个微信账号，系统会刷新其凭据而不会重复新建记录。
+1. 选择 **微信**，页面上会直接显示二维码，有效期 **10 分钟**。
+2. 用微信扫描二维码，并在手机上确认。
+3. 如果手机上显示了验证码，在页面中输入并提交。
+4. 确认完成后，连接会出现在列表中。
 
 ### QQ Bot
 
-1. 前往 QQ 开放平台（`q.qq.com`）创建或选择 Bot，打开 **开发者设置**。
+1. 前往 QQ 开放平台（`q.qq.com`）创建或选择 Bot，打开 **开发设置**。
 2. 复制 **App ID** 与 **Client Secret**，并开启 C2C 私聊与群聊的消息事件。
-3. 回到 Cohub 填写 **渠道名称**、**App ID** 和 **Client Secret**，点击 **保存渠道**。
+3. 回到 Cohub 选择 **QQ Bot**，填写 **App ID** 与 Client Secret（表单中的 **App Secret** 一栏）并连接。
 
-## 将渠道绑定到 Space 并配置规则
+### 使用 CLI
 
-新建完成的渠道默认处于 **未绑定** 状态，不会收发消息。需要由 Space `host` 绑定到具体 Space：
+```bash
+# 密钥不能通过参数传入：终端会以不回显的方式提示输入，或从 stdin 读取
+cohub connections connect discord_bot < token.txt
+cohub connections connect feishu_bot --field appId=cli_xxx --field brand=lark
+cohub connections connect qq_bot --field appId=102012345
 
-1. 进入 **Space 设置 → 渠道**（绑定、修改配置与解绑需要 `channel.manage` 权限，仅 `host` 拥有；`builder` 仅具备只读 `channel.view`）。
-2. 在 **选择渠道…** 下拉框中选中你账号下未绑定的渠道，点击 **绑定**。
-3. 绑定后可在该渠道条目下直接配置运行选项：
+# 打印扫码页链接并等待扫码；微信要求校验时会提示输入手机上显示的验证码
+cohub connections connect wechat
+
+cohub connections ls
+```
+
+### 重新连接与断开
+
+- 再次连接同一个机器人或账号只会更新已有连接，不会新增一条。
+- 外部平台拒绝机器人的凭据时，连接会显示 **需要重新连接**（CLI 中显示为 `connect again`）。在 **资源库 → 连接** 中重新连接，或再次运行 `cohub connections connect <connector>`（加 `--connection <id>` 沿用已保存的应用与密钥；凭据已更换时则重新填写），消息监听就会恢复，使用它的 Space 不需要重新添加。
+- 要断开某个机器人，先在所有使用它的 Space 中移除对应渠道，再到 **资源库 → 连接** 中断开，或运行 `cohub connections rm <connection>`。
+
+## 把连接添加到 Space
+
+连接在被 Space 使用之前不会收发消息。要开始接收并回复消息：
+
+1. 进入 **Space 设置 → 渠道**（需要 `channel.manage` 权限，仅 `host` 拥有；`builder` 仅具备只读 `channel.view`）。
+2. 把**你自己名下**的连接添加为渠道。只有连接的所有者才能把它添加到 Space。
+3. 配置该渠道：
    - **默认模型：** 选择通过该渠道进入的消息默认使用的模型；外部对话内仍可通过 `/model` 单独覆盖。
-   - **Discord 提及规则：** 默认勾选 **在 Discord 服务器频道中需要 @提及**（`requireMentionInGuild: true`）；私信（DM）无需 `@提及` 即可触发。
-   - **飞书 / Lark 提及规则：** 默认勾选 **在飞书群组中需要 @提及**（`requireMentionInGroup: true`）；单聊（`p2p`）无需 `@提及` 即可触发。
-   - **QQ Bot 提及规则：** 群聊默认需要 `@提及`（通过 `GROUP_AT_MESSAGE_CREATE` 或显式 `@Bot` 触发）；C2C 私聊直接触发。
+   - **Discord 提及规则：** 服务器频道默认需要 `@提及`（`requireMentionInGuild: true`）；私信（DM）无需 `@提及` 即可触发。
+   - **飞书 / Lark 提及规则：** 群组默认需要 `@提及`（`requireMentionInGroup: true`）；单聊（`p2p`）无需 `@提及` 即可触发。
+   - **QQ Bot 提及规则：** 群聊默认需要 `@提及`；C2C 私聊直接触发。
+   - **回复呈现方式：** 是否展示思考过程与工具调用（Discord、飞书 / Lark）、卡片或富文本回复（飞书 / Lark）、中间状态（微信）以及 Markdown（QQ）。
+
+```bash
+cohub -s <space> spaces channels ls
+cohub -s <space> spaces channels bind feishu_bot
+cohub -s <space> spaces channels set feishu_bot --config '{"inbound":{"requireMentionInGroup":false}}'
+cohub -s <space> spaces channels unbind feishu_bot
+```
+
+`<connection>` 是连接 ID；同类连接器只有一个连接时，也可以直接写连接器名称。`--config` 支持以下字段：
+
+| 字段 | 平台 | 含义 |
+| --- | --- | --- |
+| `model`（`{ "provider", "id", "thinkingLevel" }`） | 全部 | 渠道默认模型 |
+| `inbound.requireMentionInGuild` | Discord | 设为 `false` 时，服务器消息无需 `@提及` 也会应答（默认 `true`） |
+| `inbound.requireMentionInGroup` | 飞书 / Lark、QQ | 设为 `false` 时，群消息无需 `@提及` 也会应答（默认 `true`） |
+| `inbound.chat` | 全部 | 设为 `false` 时只在 Hook 中处理消息，见 [Hook 与允许的动作](#hook-与允许的动作)（默认 `true`） |
+| `outbound.showThinking`、`outbound.showToolCalls` | Discord、飞书 / Lark | 回复生成过程中展示思考过程与工具调用（默认关闭） |
+| `outbound.renderMode`（`card` 或 `post`） | 飞书 / Lark | 回复的呈现形式（默认 `post`） |
+| `outbound.showIntermediateStatus` | 微信 | 在最终回复之前发送进度消息（默认关闭） |
+| `outbound.markdownSupport` | QQ | 以 Markdown 发送回复（默认关闭） |
+
+`--config` 会合并到现有配置：`inbound` 和 `outbound` 中只有你写出的选项会改变，其余保持不变；传入的 `model` 会整体替换原有的模型选择；`--config null` 清空配置。
+
+### 应答范围：一个连接服务多个 Space
+
+每个渠道都有一份它应答的**外部会话**列表（群聊、单聊、子区或服务器）。列表留空时，渠道应答该机器人下所有未被其他 Space 指定的外部会话；填入 ID 后只应答这些外部会话，其余的可以交给其他 Space：
+
+- 消息会交给列出了它所在外部会话（或其所属子区、频道、服务器）的渠道；没有渠道列出时，交给列表留空的那个渠道。
+- 两个 Space 不能列出同一个外部会话，同一个连接也只能有一个 Space 的渠道把列表留空。
+- 只有连接的所有者可以设置或修改应答范围，一份列表最多 200 个 ID。
+
+| 平台 | 可填写的 ID |
+| --- | --- |
+| **Discord** | 子区（Thread）、频道或服务器 ID |
+| **飞书 / Lark** | 群聊或单聊的 `chat_id`（`oc_...`） |
+| **微信** | 联系人的用户 ID |
+| **QQ Bot** | `c2c:<用户 openid>` 或 `group:<群 openid>` |
+
+```bash
+# 客服 Space 只应答两个群，团队 Space 应答其余所有群聊与单聊
+cohub -s support spaces channels bind feishu_bot --chat oc_1a2b3c oc_4d5e6f
+cohub -s team spaces channels bind feishu_bot
+
+# 之后调整列表，或改回应答全部外部会话
+cohub -s support spaces channels set feishu_bot --chat oc_1a2b3c
+cohub -s support spaces channels set feishu_bot --all-chats
+```
 
 ### 连接健康状态
 
-**账号设置 → 渠道** 与 **Space 设置 → 渠道** 都会实时展示每个绑定渠道的网关健康状态：
+**Space 设置 → 渠道** 与 `cohub spaces channels ls` 会实时展示每个渠道的健康状态：
 
-- **未绑定**（`unbound`）— 已保存到账号，尚未绑定到任何 Space。
-- **连接中**（`connecting`）— 绑定已下发至网关，正在建立外部平台连接。
+- **连接中**（`connecting`）— 渠道已添加，机器人正在登录外部平台。
 - **就绪**（`ready`）— 连接正常，可收发消息。
-- **已降级**（`degraded`）— 连接存在告警或部分异常，行内会展示错误说明。
+- **已降级**（`degraded`）— 连接存在告警或部分异常，渠道旁会展示错误说明。
 - **错误**（`error`）— 连接失败（常见原因码：`invalid_credentials`、`auth_failed`、`permission`、`network`、`rate_limit`、`provider_error`）。
-- **已停止**（`stopped`）— 网关侧连接已停止。
+- **已停止**（`stopped`）— 机器人与外部平台的连接已停止。
 
-### 解除绑定与删除渠道
+外部平台拒绝机器人的凭据时，连接会被标记为需要重新连接（`cohub spaces channels ls` 中显示为 `connect again`），直到你重新连接为止。
 
-- 要停止向某个 Space 转发消息，在 **Space 设置 → 渠道** 中点击 **解除绑定**，系统会立即删除绑定关系并从网关断开连接。
-- 要彻底删除渠道，必须先在对应 Space 解除绑定，再回到 **账号设置 → 渠道** 点击 **删除渠道**。
+### 移除渠道
+
+在 **Space 设置 → 渠道** 中移除该渠道，或运行 `cohub spaces channels unbind <connection>`。此后这个 Space 不再应答该机器人的消息；连接仍保留在你的账号下，并继续服务其他使用它的 Space。任何拥有 `channel.manage` 的成员都可以移除渠道，包括不属于自己的连接。
 
 ## 外部消息如何映射为 Space Chat、回复与系统标签
 
 ### 会话到 Space Chat 的映射
 
-外部消息抵达已绑定渠道后，网关按平台规则生成绑定键（`bindingKey`），将每段外部会话稳定映射到一条独立的 Space Chat（`spaceSessionBindings`）：
+外部消息抵达渠道后，Cohub 会将每段外部会话稳定映射到一条独立的 Space Chat：
 
-- **Discord：** 每个服务器频道、子区（Thread）或私信各自对应一条 Space Chat；新建 Thread（`ThreadCreate`）时可自动预创建绑定会话。
-- **飞书 / Lark：** 每个群聊或单聊（`chat_id`）对应一条 Space Chat；带显式话题线程（`thread_id`）的消息映射到独立 Space Chat（`feishu:conversation:<chatId>:<threadId>`），且回复会自动发回原话题内。
-- **微信：** 每位联系人的单聊对应一条 Space Chat（`wechat:<accountId>:dm:<fromUserId>`）。
+- **Discord：** 每个服务器频道、子区（Thread）或私信各自对应一条 Space Chat；新建 Thread（`ThreadCreate`）时可自动预创建对应的 Chat。
+- **飞书 / Lark：** 每个群聊或单聊（`chat_id`）对应一条 Space Chat；带显式话题线程（`thread_id`）的消息映射到独立的 Space Chat，且回复会自动发回原话题内。
+- **微信：** 每位联系人的单聊对应一条 Space Chat。
 - **QQ Bot：** 每个 C2C 私聊用户或 QQ 群各自对应一条 Space Chat。
 
 执行与回复规则：
 
-- 入站消息以**渠道所有者**的 Cohub 身份在目标 Space 中执行，要求该所有者在 Space 中具备 `session.prompt.fullaccess` 权限。
-- 外部平台重复投递的同一消息 ID 会通过 `providerMessageRefs` 自动去重。
-- 入站消息的模型选择优先级为：当前外部会话通过 `/model` 指定的模型 → 渠道绑定的默认模型 → Space/平台默认模型。
+- 入站消息以**连接所有者**的 Cohub 身份在目标 Space 中执行，要求该所有者在 Space 中具备 `session.prompt.fullaccess` 权限。
+- 由于消息内容出自 Cohub 之外的人，这些回合不能使用所有者名下的连接（`cohub connections …` 会返回 403）。
+- 外部平台重复投递的同一条消息只会处理一次。
+- 入站消息的模型选择优先级为：当前外部会话通过 `/model` 指定的模型 → 渠道的默认模型 → Space/平台默认模型。
 - Agent 生成的回复与错误信息会原路回传到对应的外部会话（在平台支持时自动回复到原线程或原消息）。
 
 ### 自动挂载的系统标签
 
-通过外部渠道自动创建的 Space Chat，会被系统自动打上只读的层级系统标签，统一归类在根标签 **`Channel`** 下：
+通过渠道自动创建的 Space Chat，会被系统自动打上只读的层级系统标签，统一归类在根标签 **`Channel`** 下：
 
 - 根系统标签：`Channel`（`systemKey: "session-channel:root"`）
-- 子系统标签：`Channel/<channelId>`（`systemKey: "session-channel:<channelId>"`，`source: "system"`）
+- 子系统标签：`Channel/<connectionId>`（`systemKey: "session-channel:<connectionId>"`，`source: "system"`）
 
 你可以直接在 Space 侧栏按渠道系统标签筛选来自不同外部平台的对话。系统标签受保护（`source: "system"`），普通用户不能重命名、删除、调整排序或从 Chat 上摘除。
 
@@ -113,30 +186,62 @@ Cohub 当前支持四个外部消息平台：
 | 命令 | 作用 |
 | --- | --- |
 | `/help` | 返回可用命令与用法说明 |
-| `/new` | 为当前外部会话新建一条全新的 Space Chat（自动继承相同的 `Channel/<channelId>` 系统标签并切换会话绑定） |
-| `/status` | 返回当前绑定 Space Chat 的状态、Web 访问链接与上下文 Token 用量 |
+| `/new` | 为当前外部会话新建一条全新的 Space Chat（自动继承相同的 `Channel/<connectionId>` 系统标签，并把当前会话切换到新 Chat） |
+| `/status` | 返回当前 Space Chat 的状态、Web 访问链接与上下文 Token 用量 |
 | `/model [provider/model_id]` | 不带参数时查看当前模型及全部可用（非隐藏）模型列表；带 `provider/model_id` 时切换当前会话模型 |
 | `/models` | 列出可用模型（`/model` 的别名） |
 
+## Hook 与允许的动作
+
+渠道接收的每条消息（私聊消息，或通过提及规则的群消息）同时也是 Space Hook 的 `connection.message` 事件。Hook 可以记录、分流消息，或按自己的逻辑回复。过滤字段、环境变量与示例见 [Space Hooks 与 Webhooks](/zh/docs/extend/hooks-and-webhooks#渠道消息)。
+
+Space 里的 Hook、定时提示或 Agent 能对机器人做什么，取决于该渠道**允许的动作**：一份连接器动作的白名单，默认为空，只有连接的所有者可以修改。
+
+```bash
+# 为该渠道允许两个动作（替换现有列表；--no-actions 表示一个都不允许）
+cohub -s <space> spaces channels set feishu_bot --action send_message reply_message
+
+# 运行一个已允许的动作，以连接所有者的身份执行
+cohub -s <space> spaces channels run feishu_bot reply_message \
+  --input '{"messageId":"om_x","text":"On it"}'
+```
+
+| 连接器 | 动作 |
+| --- | --- |
+| `feishu_bot` | `send_message`、`reply_message`、`list_chats`、`get_chat`、`list_messages` |
+| `discord_bot` | `send_message` |
+| `qq_bot`、`wechat` | 无 |
+
+`cohub connections actions <connector>` 会列出每个动作的输入参数。能调用 `spaces channels run` 的有：在该 Space 中可执行命令（`command.execute`）的成员，以及 Space 自身的 Agent 回合、定时提示与 Hook。App 和由渠道消息创建的 Chat 不能调用。
+
+**只走 Hook、不建 Chat：** 把渠道配置中的 `inbound.chat` 设为 `false` 后，消息不再创建 Chat，也不会自动回复，Space 只会以 `connection.message` 事件收到它们。这一项只能用 CLI 设置，界面中没有对应开关。如果你改过提及规则，请在同一个 `inbound` 对象里一并传入：
+
+```bash
+cohub -s <space> spaces channels set feishu_bot --config '{"inbound":{"chat":false}}'
+```
+
 ## 边界与常见报错
 
-- **一个渠道只能绑定一个 Space（HTTP 409）：** 尝试将已绑定渠道再次绑定到其他 Space 会返回 `channel is already bound to another space`，需先从原 Space 解绑。
-- **已绑定渠道不可直接删除（HTTP 409）：** 删除仍处于绑定状态的渠道会返回 `channel is bound to a space`（界面提示先解除与 Space 的绑定再删除）。
-- **仅可绑定本人名下的渠道（HTTP 403）：** 除需具备目标 Space 的 `channel.manage`（`host`）权限外，待绑定渠道也必须属于当前操作账号（否则返回 `channel not owned by you`）。
-- **成员降级或移除会自动解绑渠道：** 当渠道所有者在 Space 中被降级为更低角色或被移出成员列表时，其名下绑定到该 Space 的所有渠道会立即解绑并从网关断开。
-- **所有者失去写权限或计费拦截：** 若渠道所有者不再拥有该 Space 的 `session.prompt.fullaccess` 权限，入站消息会被忽略；若触发计费拦截，网关会直接向外部会话回复计费提示消息。
-- **微信扫码超时与验证码限制：**
-  - 每次扫码登录会话有效期为 **10 分钟**，超时后需重新发起（`QR code expired. Generate a new one.`）。
-  - 若 6 位验证码连续输错触发 `verify_code_blocked`，当前登录会话会失效，需稍后重试。
-  - 微信渠道不能通过手工提交凭据接口创建（`Create WeChat channels through the QR login flow.`）。
+- **仅所有者可做的修改（HTTP 403）：** 只有连接的所有者才能把它添加到 Space、修改应答范围或修改允许的动作（否则返回 `connection not owned by you`），并且还需具备该 Space 的 `channel.manage` 权限。其他拥有 `channel.manage` 的成员可以修改配置（默认模型、提及规则、回复呈现方式）并移除渠道。
+- **应答范围冲突（HTTP 409）：** 已被某个 Space 列出的外部会话不能再被另一个 Space 列出（`Another Space's channel already covers <id>`）；同一个连接也只能有一个 Space 应答全部外部会话（`Another Space already answers every chat of this connection`）。为后添加的渠道单独指定应答范围即可。
+- **连接已是该 Space 的渠道（HTTP 409）：** 一个连接在同一个 Space 中只能添加一次；需要调整时修改它的应答范围或配置，不要重复添加。
+- **一个机器人只能由一个 Cohub 账号使用（HTTP 409）：** 如果另一个 Cohub 账号已经把同一个机器人用作渠道，添加会失败并返回 `Another Cohub account already uses this bot as a channel`。
+- **连接需要重新连接（HTTP 409）：** 处于 **需要重新连接** 状态的连接不能添加到 Space，请先在 **资源库 → 连接** 中重新连接。
+- **仍在使用的连接不能断开（HTTP 409 `connection_in_use`）：** 先在所有使用它的 Space 中移除对应渠道。
+- **动作未被允许（HTTP 403）：** 在所有者允许该动作之前，`spaces channels run` 会返回 `This channel does not allow <action>`。允许一个连接器并不提供的动作会返回 HTTP 400。
+- **成员降级或移除会自动移除渠道：** 当连接所有者在 Space 中被降级为更低角色或被移出成员列表时，该 Space 中使用其连接的所有渠道会立即被移除；其他 Space 仍可继续使用这些连接。
+- **所有者失去写权限或计费拦截：** 若连接所有者不再拥有该 Space 的 `session.prompt.fullaccess` 权限，入站消息会被忽略；若触发计费拦截，Cohub 会直接向外部会话回复计费提示消息。
+- **微信扫码超时与验证码限制：** 二维码 **10 分钟**后过期，需重新开始以获取新的二维码；验证码输错次数过多会终止本次连接，需稍后再重新连接。
 - **常见平台配置遗漏：**
-  - **Discord：** 未开启 **Message Content Intent** 或缺少服务器权限会导致读不到消息或回复失败；勾选 **在 Discord 服务器频道中需要 @提及** 时，服务器频道内未 `@Bot` 的消息会被忽略。
-  - **飞书 / Lark：** 国际版 Lark 错选成飞书（或反之）、未开启 Bot 能力、未使用**长连接**事件订阅或应用未发布，均会导致 `auth_failed` 或收不到消息。
+  - **Discord：** 未开启 **Message Content Intent** 或缺少服务器权限会导致读不到消息或回复失败；提及规则开启时，服务器频道内未 `@Bot` 的消息会被忽略。
+  - **飞书 / Lark：** 国际版 Lark 错选成飞书（或反之）、未开启 Bot 能力、未使用**长连接**事件订阅或应用未发布，均会导致凭据被拒绝、`auth_failed` 或收不到消息。
   - **QQ Bot：** 未开通 QQ 开放平台 WebSocket 网关权限或未开启 C2C / 群聊消息事件会导致无法连上网关或无消息触发。
 
 ## 下一步
 
-- [成员、邀请与权限](/zh/docs/collaborate/members-and-access) — 了解 `host` / `builder` / `guest` 权限边界，包括 `channel.manage` 与成员降级自动解绑规则
+- [Space Hooks 与 Webhooks](/zh/docs/extend/hooks-and-webhooks) — 处理 `connection.message` 事件，并在 Hook 中运行允许的动作
+- [成员、邀请与权限](/zh/docs/collaborate/members-and-access) — 了解 `host` / `builder` / `guest` 权限边界，包括 `channel.manage` 与成员降级时自动移除渠道的规则
+- [CLI](/zh/docs/developers/cli) — `cohub connections` 与 `cohub spaces channels`
 - [Spaces](/zh/docs/workspace/spaces) — 管理 Space 设置、环境变量与 Sandbox 配置
 - [Chats](/zh/docs/workspace/chats) — 使用系统标签筛选对话、查看轮次记录、分叉与公开分享会话
 - [产品地图](/zh/docs/learn/product-map) — 查看外部消息渠道与 Spaces、Apps、画板及本地 Runtime 的整体关系

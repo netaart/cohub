@@ -97,7 +97,7 @@ Home Space 是每个用户的个人配置 Space，固定使用 slug `home`。可
 | **资料**（Profile） | `#profile` | 头像、Space 名称、Slug（`/:username/:spaceSlug`）、简介、Space ID 与 **点赞贴纸** |
 | **访问权限**（Access） | `#access` | 已登录用户与匿名访客的默认角色、自定义访客 App（`--guest-app`）、成员与角色（`host`、`builder`、`guest`）、邀请链接以及 App 访问授权，详见 [成员、邀请与权限](/zh/docs/collaborate/members-and-access) |
 | **环境**（Environment） | `#environment` | Sandbox 环境变量与挂载的 Space（Mods，挂载于 `/mods/<slug>`），详见 [Mods、Skills 与提示模板](/zh/docs/extend/mods-skills-and-prompts) |
-| **渠道**（Channels） | `#channels` | 绑定外部消息渠道（Discord、飞书/Lark、微信、QQ）、配置渠道默认模型，以及 Discord 频道 / 飞书群聊的 @提及 开关，详见 [外部消息渠道](/zh/docs/collaborate/channels) |
+| **渠道**（Channels） | `#channels` | 把 **资源库 → 连接** 中接入的机器人（Discord、飞书/Lark、微信、QQ）添加为渠道、指定各渠道应答的外部会话、配置渠道默认模型，以及 Discord 频道 / 飞书群聊的 @提及 开关，详见 [外部消息渠道](/zh/docs/collaborate/channels) |
 | **Sandbox** | `#sandbox` | Sandbox 运行状态、算力规格、休眠与自动销毁策略、工作区存储用量、镜像与启动脚本状态，详见 [Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox) |
 
 ## 活动与用量
