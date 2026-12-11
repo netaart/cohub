@@ -14,6 +14,7 @@ import {
   type IssuedToken,
   type OAuthClientCredentials,
   type OAuthConnectorAuth,
+  type QrScan,
 } from "./connector.js";
 import { ConnectionError } from "./errors.js";
 import {
@@ -32,6 +33,12 @@ export type ConnectionsDb = PostgresJsDatabase<Record<string, unknown>>;
 type Row = typeof userConnections.$inferSelect;
 type Key = Pick<Row, "userId" | "connector" | "accountId">;
 type Sealed = { accessToken: string; refreshToken: string | null; fields?: ConnectorFields };
+type SplitFields = { settings: ConnectorFields; secrets: ConnectorFields };
+
+export type ConnectionScan =
+  | { state: "pending" | "scanned" | "code_required"; cursor?: string }
+  | { state: "failed"; reason: string }
+  | { state: "completed"; connection: Connection };
 
 const REFRESH_LEAD_MS = 5 * 60 * 1000;
 const RENEW_LEAD_MS = 2 * 24 * 60 * 60 * 1000;
@@ -118,7 +125,7 @@ export function createConnections(options: ConnectionsOptions) {
     box.seal(JSON.stringify({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken, ...(fields && Object.keys(fields).length ? { fields } : {}) } satisfies Sealed), secretContext(key));
   const fieldsOf = (row: Row, sealed: Sealed): ConnectorFields => ({ ...row.settings, ...sealed.fields });
 
-  function split(connector: ConnectorDefinition, fields: ConnectorFields) {
+  function split(connector: ConnectorDefinition, fields: ConnectorFields): SplitFields {
     const settings: ConnectorFields = {};
     const secrets: ConnectorFields = {};
     for (const field of connector.fields) {
@@ -129,7 +136,7 @@ export function createConnections(options: ConnectionsOptions) {
   }
 
   const available = (connector: ConnectorDefinition) =>
-    connector.auth.type === "credentials" || Boolean(connector.auth.client) || Boolean(clients[connector.id]);
+    connector.auth.type !== "oauth" || Boolean(connector.auth.client) || Boolean(clients[connector.id]);
 
   function connectorOf(id: string): ConnectorDefinition {
     const connector = isConnectorId(id) ? connectors[id] : undefined;
@@ -139,7 +146,7 @@ export function createConnections(options: ConnectionsOptions) {
 
   function oauthOf(connector: ConnectorDefinition): OAuthConnectorAuth {
     if (connector.auth.type !== "oauth") {
-      throw new ConnectionError(400, CODES.inputInvalid, `${connector.name} connects with its fields, not a consent page: create the connection with them instead`);
+      throw new ConnectionError(400, CODES.inputInvalid, `${connector.name} does not connect on a consent page`);
     }
     return connector.auth;
   }
@@ -280,17 +287,16 @@ export function createConnections(options: ConnectionsOptions) {
     return new ConnectionError(502, CODES.providerError, `${connector.name} answered ${error.status}: ${error.message}`);
   }
 
-  async function identify(connector: ConnectorDefinition, accessToken: string, fields: ConnectorFields): Promise<ConnectedAccount> {
+  async function identify(connector: ConnectorDefinition, accessToken: string, settings: ConnectorFields): Promise<ConnectedAccount> {
     try {
-      return await connector.identify({ accessToken, settings: split(connector, fields).settings, fetch: fetcher, signal: timeout() });
+      return await connector.identify({ accessToken, settings, fetch: fetcher, signal: timeout() });
     } catch (error) {
       throw new ConnectionError(502, CODES.providerError, `${connector.name} did not return the account (${messageOf(error)}). Connect again.`);
     }
   }
 
-  async function save(userId: string, connector: ConnectorDefinition, account: ConnectedAccount, tokens: OAuthTokens, fields: ConnectorFields, scopes: string[]): Promise<Connection> {
+  async function save(userId: string, connector: ConnectorDefinition, account: ConnectedAccount, tokens: OAuthTokens, { settings, secrets }: SplitFields, scopes: string[]): Promise<Connection> {
     const key = { userId, connector: connector.id, accountId: account.accountId };
-    const { settings, secrets } = split(connector, fields);
     const values = {
       label: account.label,
       avatarUrl: account.avatarUrl,
@@ -338,6 +344,16 @@ export function createConnections(options: ConnectionsOptions) {
 
     async authorize(input: { userId: string; connector: string; scopes?: string[]; fields?: Record<string, unknown>; connection?: string; state: string; redirectUri: string }) {
       const connector = connectorOf(input.connector);
+      if (connector.auth.type === "qr") {
+        const rows = await db.select().from(userConnections)
+          .where(and(eq(userConnections.userId, input.userId), eq(userConnections.connector, connector.id)));
+        try {
+          const started = await connector.auth.start({ known: rows.map((row) => open(row).accessToken), fetch: fetcher });
+          return { url: started.url, codeVerifier: null, scopes: [], fields: {}, scan: started.code };
+        } catch {
+          throw new ConnectionError(502, CODES.providerError, `${connector.name} could not be reached. Try again.`);
+        }
+      }
       oauthOf(connector);
       const unsupported = (input.scopes ?? []).filter((scope) => !connector.scopes.supported.includes(scope));
       if (unsupported.length > 0) {
@@ -346,7 +362,28 @@ export function createConnections(options: ConnectionsOptions) {
       const fields = await resolveFields(input.userId, connector, input);
       const call = tokenCall(connector, fields);
       const scopes = resolveScopes(connector, input.scopes);
-      return { ...buildAuthorizationUrl(call.auth, call.client, { settings: call.settings, state: input.state, redirectUri: input.redirectUri, scopes }), scopes, fields };
+      return { ...buildAuthorizationUrl(call.auth, call.client, { settings: call.settings, state: input.state, redirectUri: input.redirectUri, scopes }), scopes, fields, scan: null };
+    },
+
+    /** Asks the service how a QR sign-in is going, and saves the connection once it confirms the scan. */
+    async scan(input: { userId: string; connector: string; code: string; cursor?: string; verifyCode?: string }): Promise<ConnectionScan> {
+      const connector = connectorOf(input.connector);
+      if (connector.auth.type !== "qr") throw new ConnectionError(400, CODES.inputInvalid, `${connector.name} does not connect by QR code`);
+      let scan: QrScan;
+      try {
+        scan = await connector.auth.poll({ code: input.code, cursor: input.cursor, verifyCode: input.verifyCode, fetch: fetcher });
+      } catch {
+        throw new ConnectionError(502, CODES.providerError, `${connector.name} could not be reached. Try again.`);
+      }
+      if (scan.state === "known") {
+        const rows = await db.select().from(userConnections)
+          .where(and(eq(userConnections.userId, input.userId), eq(userConnections.connector, connector.id)));
+        return rows.length === 1 ? { state: "completed", connection: toConnection(rows[0] as Row) } : { state: "failed", reason: CODES.alreadyLinked };
+      }
+      if (scan.state !== "confirmed") return scan;
+      const account = await identify(connector, scan.accessToken, scan.settings);
+      const tokens = { accessToken: scan.accessToken, expiresAt: null, refreshToken: null, refreshExpiresAt: null, scopes: null };
+      return { state: "completed", connection: await save(input.userId, connector, account, tokens, { settings: scan.settings, secrets: {} }, []) };
     },
 
     async connect(input: { userId: string; connector: string; code: string; codeVerifier: string | null; redirectUri: string; scopes: string[]; fields: ConnectorFields }): Promise<Connection> {
@@ -359,14 +396,15 @@ export function createConnections(options: ConnectionsOptions) {
         if (error instanceof OAuthGrantError) throw new ConnectionError(400, CODES.authorizationInvalid, `${connector.name} did not accept the authorization (${error.message}). Connect again.`);
         throw new ConnectionError(502, CODES.providerError, `${connector.name} could not be reached. Connect again.`);
       }
-      const account = await identify(connector, tokens.accessToken, input.fields);
-      return save(input.userId, connector, account, tokens, input.fields, tokens.scopes ?? input.scopes);
+      const fields = split(connector, input.fields);
+      const account = await identify(connector, tokens.accessToken, fields.settings);
+      return save(input.userId, connector, account, tokens, fields, tokens.scopes ?? input.scopes);
     },
 
     async create(input: { userId: string; connector: string; fields?: Record<string, unknown>; connection?: string }): Promise<Connection> {
       const connector = connectorOf(input.connector);
       if (connector.auth.type !== "credentials") {
-        throw new ConnectionError(400, CODES.inputInvalid, `${connector.name} connects on its consent page: start an authorization instead`);
+        throw new ConnectionError(400, CODES.inputInvalid, `${connector.name} connects on its own page: start an authorization instead`);
       }
       const fields = await resolveFields(input.userId, connector, input);
       let issued: IssuedToken;
@@ -378,8 +416,9 @@ export function createConnections(options: ConnectionsOptions) {
         if (refused) throw new ConnectionError(400, CODES.credentialsRejected, `${connector.name} rejected the credentials: ${(error as Error).message}`);
         throw new ConnectionError(502, CODES.providerError, `${connector.name} could not be reached. Try again.`);
       }
-      const account = await identify(connector, issued.accessToken, fields);
-      return save(input.userId, connector, account, { ...issued, refreshToken: null, refreshExpiresAt: null, scopes: null }, fields, []);
+      const parts = split(connector, fields);
+      const account = await identify(connector, issued.accessToken, parts.settings);
+      return save(input.userId, connector, account, { ...issued, refreshToken: null, refreshExpiresAt: null, scopes: null }, parts, []);
     },
 
     async remove(userId: string, id: string): Promise<void> {

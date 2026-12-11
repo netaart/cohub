@@ -55,9 +55,25 @@ const FEISHU_SCOPES = "offline_access auth:user.id:read docx:document:readonly w
 const feishu = { tenantTokens: 0, userRefreshes: 0, revoked: new Set<string>(), refreshExpired: false, tenantOutage: false };
 const feishuCalls: Array<{ path: string; query: URLSearchParams; body: Record<string, unknown> | null; auth: string | null }> = [];
 
+const BOT_TOKEN = "MTIzNDU2Nzg5MDEyMzQ1Njc4.GabcDE.abcdefghijklmnopqrstuvwxyz0123456789ab";
+const QQ_SECRET = "qqSecretQqSecret0123";
+const wechat = { scans: [] as Array<Record<string, string>>, calls: [] as string[] };
+
 globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   const url = new URL(String(input));
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const authorization = new Headers(init?.headers).get("authorization");
+  if (url.hostname.endsWith("weixin.qq.com")) {
+    wechat.calls.push(`${url.hostname}${url.pathname}${url.search}`);
+    if (url.pathname === "/ilink/bot/get_bot_qrcode") return json({ qrcode: "qr-1", qrcode_img_content: "https://liteapp.weixin.qq.com/q/qr-1" });
+    return json(wechat.scans.shift() ?? { status: "wait" });
+  }
+  if (url.hostname === "bots.qq.com") {
+    const body = JSON.parse(init?.body as string) as { clientSecret: string };
+    return body.clientSecret === QQ_SECRET ? json({ access_token: "qq-access", expires_in: "7200" }) : json({ code: 100016, message: "invalid appid or secret" });
+  }
+  if (url.hostname === "api.sgroup.qq.com") return json({ id: "qq-bot", username: "Cohub QQ", avatar: "https://img.test/qq.png" });
+  if (authorization?.startsWith("Bot ") && authorization !== `Bot ${BOT_TOKEN}`) return json({ message: "401: Unauthorized" }, 401);
   if (url.hostname === "open.feishu.cn") {
     const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : null;
     const auth = new Headers(init?.headers).get("authorization");
@@ -162,9 +178,13 @@ test("only the browser the service redirected, signed in as the starter, complet
 
   assert.equal(published.at(-1)?.type, "connections.changed");
   assert.deepEqual(published.at(-1)?.rooms, ["user:user-a"]);
-  const list = await (await call(asUser("user-a"), "GET", "/api/me/connections")).json() as { connections: unknown[]; connectors: Array<{ id: string; available: boolean; connect: string }>; redirectUri: string };
+  const list = await (await call(asUser("user-a"), "GET", "/api/me/connections")).json() as { connections: unknown[]; connectors: Array<{ id: string; available: boolean; connect: string; channel: string | null }>; redirectUri: string };
   assert.equal(list.connections.length, 1);
-  assert.deepEqual(list.connectors.map((item) => [item.id, item.available, item.connect]), [["discord", true, "oauth"], ["feishu", true, "oauth"], ["feishu_bot", true, "credentials"]]);
+  assert.ok(list.connectors.every((item) => item.available));
+  assert.deepEqual(
+    list.connectors.map((item) => [item.id, item.connect, item.channel]),
+    [["discord", "oauth", null], ["discord_bot", "credentials", "discord"], ["feishu", "oauth", null], ["feishu_bot", "credentials", "feishu"], ["qq_bot", "credentials", "qq"], ["wechat", "qr", "wechat"]],
+  );
   assert.equal(list.redirectUri, "https://api.test/api/connections/oauth/callback");
 
   const second = await consent("user-b");
@@ -268,6 +288,51 @@ test("a Feishu bot connects from its app's credentials, which stay on the server
   assert.equal((await (await send("during an outage")).json() as { code: string }).code, "connection_provider_error");
   assert.equal((await rowOf(connection.id)).status, "active");
   feishu.tenantOutage = false;
+});
+
+test("bots connect from their credentials, and a refused credential says so", async () => {
+  const create = (connector: string, fields: Record<string, string>) => call(asUser("user-b"), "POST", "/api/me/connections", { connector, fields });
+  const rejected = async (response: Response) => (await response.json() as { code: string }).code;
+  assert.equal(await rejected(await create("discord_bot", { token: BOT_TOKEN.replace("Gabc", "Gxyz") })), "connection_credentials_rejected");
+  assert.equal(await rejected(await create("qq_bot", { appId: "102012345", clientSecret: "wrongwrongwrong" })), "connection_credentials_rejected");
+
+  const discord = await (await create("discord_bot", { token: BOT_TOKEN })).json() as { accountId: string; label: string; settings: Record<string, string> };
+  assert.deepEqual([discord.accountId, discord.label, discord.settings], [DISCORD_USER.id, "Carol", {}]);
+  const qq = await (await create("qq_bot", { appId: "102012345", clientSecret: QQ_SECRET })).json() as { accountId: string; label: string };
+  assert.deepEqual([qq.accountId, qq.label], ["102012345", "Cohub QQ"]);
+});
+
+test("WeChat connects by scanning a code, which whoever started it follows to the connection", async () => {
+  const started = await call(asUser("user-w"), "POST", "/api/me/connections/authorizations", { connector: "wechat" });
+  assert.equal(started.status, 201);
+  const { id, url } = await started.json() as { id: string; url: string };
+  assert.equal(url, "https://liteapp.weixin.qq.com/q/qr-1");
+  assert.equal((await call(asUser("user-x"), "GET", `/api/me/connections/authorizations/${id}`)).status, 404);
+
+  wechat.scans.push({ status: "wait" }, { status: "scaned_but_redirect", redirect_host: "sz.weixin.qq.com" }, { status: "need_verifycode" });
+  assert.equal((await statusOf("user-w", id)).state, "pending");
+  assert.equal((await statusOf("user-w", id)).state, "consented");
+  assert.equal((await statusOf("user-w", id)).state, "code_required");
+  const polls = wechat.calls.length;
+  assert.equal((await statusOf("user-w", id)).state, "code_required");
+  assert.equal(wechat.calls.length, polls);
+
+  wechat.scans.push({ status: "confirmed", bot_token: "wx-bot-token", ilink_bot_id: "bot-1@im.bot", ilink_user_id: "user-1@im.wechat", baseurl: "https://evil.example" });
+  const code = await call(asUser("user-w"), "POST", `/api/me/connections/authorizations/${id}/code`, { code: "123456" });
+  const text = await code.text();
+  assert.equal(wechat.calls.at(-1), "sz.weixin.qq.com/ilink/bot/get_qrcode_status?qrcode=qr-1&verify_code=123456");
+  assert.ok(!text.includes("wx-bot-token"));
+  const { state, connection } = JSON.parse(text) as { state: string; connection: { id: string; accountId: string; settings: Record<string, string> } };
+  assert.deepEqual([state, connection.accountId, connection.settings], ["completed", "bot-1@im.bot", { accountId: "bot-1@im.bot", baseUrl: "https://ilinkai.weixin.qq.com", userId: "user-1@im.wechat" }]);
+  assert.ok(!(await rowOf(connection.id)).secret.includes("wx-bot-token"));
+  assert.equal((await statusOf("user-w", id)).connection?.id, connection.id);
+
+  const again = await (await call(asUser("user-w"), "POST", "/api/me/connections/authorizations", { connector: "wechat" })).json() as { id: string };
+  wechat.scans.push({ status: "binded_redirect" });
+  assert.equal((await statusOf("user-w", again.id)).connection?.id, connection.id);
+  const expired = await (await call(asUser("user-w"), "POST", "/api/me/connections/authorizations", { connector: "wechat" })).json() as { id: string };
+  wechat.scans.push({ status: "expired" });
+  assert.deepEqual([(await statusOf("user-w", expired.id)).error, (await statusOf("user-w", expired.id)).state], ["expired", "failed"]);
 });
 
 test("a Feishu user connects with their own app; renewal keeps it signed in until Feishu refuses", async () => {

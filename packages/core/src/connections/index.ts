@@ -5,5 +5,8 @@ export * from "./oauth.js";
 export * from "./registry.js";
 export * from "./service.js";
 export { discordConnector } from "./discord.js";
+export { discordBotConnector } from "./discord-bot.js";
 export { feishuConnector } from "./feishu.js";
 export { feishuBotConnector } from "./feishu-bot.js";
+export { qqBotConnector } from "./qq-bot.js";
+export { wechatConnector, wechatBaseUrl } from "./wechat.js";

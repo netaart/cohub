@@ -18,6 +18,7 @@ import {
   receiveConnectionCallback,
   redirectUri,
   startConnectionAuthorization,
+  submitConnectionAuthorizationCode,
 } from "../connections.js";
 import type { RequestPrincipal } from "../lib/middleware.js";
 
@@ -96,6 +97,15 @@ router.get("/connections/authorizations/:id", async (c) => {
   const userId = actor(c, { agent: true });
   if (userId instanceof Response) return userId;
   return respond(c, () => getConnectionAuthorization(userId, c.req.param("id")));
+});
+
+router.post("/connections/authorizations/:id/code", async (c) => {
+  const userId = actor(c, { agent: true });
+  if (userId instanceof Response) return userId;
+  const body = await c.req.json().catch(() => null) as { code?: unknown } | null;
+  const code = typeof body?.code === "string" ? body.code.trim() : "";
+  if (!/^\d{4,8}$/.test(code)) return c.json({ message: "code must be the digits the service shows", code: CODES.inputInvalid }, 400);
+  return respond(c, () => submitConnectionAuthorizationCode(userId, c.req.param("id"), code));
 });
 
 router.post("/connections/authorizations/:id/complete", async (c) => {

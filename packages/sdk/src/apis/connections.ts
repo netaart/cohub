@@ -34,6 +34,14 @@ export class ConnectionsApi {
     return this.transport.request<ConnectionAuthorizationStatus>(`/api/me/connections/authorizations/${encodeURIComponent(id)}`);
   }
 
+  /** Sends the code a QR sign-in asks for when its state is `code_required`. */
+  submitAuthorizationCode(id: string, code: string) {
+    return this.transport.request<ConnectionAuthorizationStatus>(
+      `/api/me/connections/authorizations/${encodeURIComponent(id)}/code`,
+      json({ code }),
+    );
+  }
+
   complete(completionId: string) {
     return this.transport.request<Connection>(
       `/api/me/connections/authorizations/${encodeURIComponent(completionId)}/complete`,

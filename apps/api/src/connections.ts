@@ -27,6 +27,8 @@ const AUTHORIZATION_TTL_SEC = 10 * 60;
 const authorizationKey = (id: string) => `connections:authorization:v1:${id}`;
 const completingKey = (id: string) => `connections:authorization:v1:${id}:completing`;
 const redeemedKey = (id: string) => `connections:authorization:v1:${id}:redeemed`;
+const scanningKey = (id: string) => `connections:authorization:v1:${id}:scanning`;
+const SCAN_LOCK_SEC = 40;
 
 const box = createConnectionsSecretBox(config.appEncryptionKey);
 
@@ -58,7 +60,12 @@ type StoredAuthorization = {
   completionId?: string;
   connectionId?: string;
   error?: string;
+  /** A QR sign-in: the sealed code and cursor, and where the scan stands. */
+  scan?: string;
+  scanState?: "scanned" | "code_required";
 };
+
+type Scan = { code: string; cursor?: string };
 
 const sealContext = (id: string) => `authorization\0${id}`;
 const newId = () => randomBytes(24).toString("base64url");
@@ -95,7 +102,7 @@ function withParam(target: string, key: string, value: string): string {
 export async function startConnectionAuthorization(userId: string, input: ConnectionAuthorizationInput): Promise<ConnectionAuthorization> {
   const returnTo = resolveReturnTo(input.returnTo);
   const id = newId();
-  const { url, codeVerifier, scopes, fields } = await connections.authorize({
+  const { url, codeVerifier, scopes, fields, scan } = await connections.authorize({
     userId,
     connector: input.connector,
     scopes: input.scopes,
@@ -111,6 +118,7 @@ export async function startConnectionAuthorization(userId: string, input: Connec
     returnTo,
     codeVerifier: codeVerifier ? box.seal(codeVerifier, sealContext(id)) : null,
     fields: Object.keys(fields).length ? box.seal(JSON.stringify(fields), sealContext(id)) : null,
+    ...(scan ? { scan: box.seal(JSON.stringify({ code: scan } satisfies Scan), sealContext(id)) } : {}),
   });
   return { id, connector: input.connector, url, expiresAt: new Date(Date.now() + AUTHORIZATION_TTL_SEC * 1000).toISOString() };
 }
@@ -142,13 +150,75 @@ export async function receiveConnectionCallback(query: { state?: string; code?: 
   return withParam(pending.returnTo, CONNECTION_AUTHORIZATION_PARAM, completionId);
 }
 
-export async function getConnectionAuthorization(userId: string, id: string): Promise<ConnectionAuthorizationStatus> {
-  const pending = await read(id);
-  if (!pending || pending.userId !== userId || pending.code || pending.connectionId) {
-    throw new ConnectionError(404, CODES.authorizationInvalid, "Authorization not found or expired");
-  }
+/** One request at a time asks the service: it holds the request open until the scan moves on. */
+async function advanceScan(id: string, started: StoredAuthorization, verifyCode?: string): Promise<ConnectionAuthorizationStatus> {
+  let pending = started;
   const status = (state: ConnectionAuthorizationStatus["state"], extra: Partial<ConnectionAuthorizationStatus> = {}): ConnectionAuthorizationStatus =>
     ({ id, connector: pending.connector, state, connection: null, error: null, ...extra });
+  const standing = () => status(pending.scanState === "scanned" ? "consented" : pending.scanState ?? "pending");
+  const settled = async () => {
+    if (pending.error) return status("failed", { error: pending.error });
+    if (!pending.connectionId) return null;
+    const connection = await connections.get(pending.userId, pending.connectionId).catch(() => null);
+    return connection ? status("completed", { connection }) : status("failed", { error: CODES.notFound });
+  };
+  const done = await settled();
+  if (done) return done;
+  if (pending.scanState === "code_required" && !verifyCode) return standing();
+  if (await redis.set(scanningKey(id), "1", "EX", SCAN_LOCK_SEC, "NX") !== "OK") {
+    if (verifyCode) throw new ConnectionError(409, CODES.authorizationInvalid, "This authorization is already being completed");
+    return standing();
+  }
+  try {
+    pending = await read(id) ?? pending;
+    const concurrent = await settled();
+    if (concurrent) return concurrent;
+    const scan = JSON.parse(box.open(pending.scan as string, sealContext(id))) as Scan;
+    const result = await connections.scan({ userId: pending.userId, connector: pending.connector, ...scan, verifyCode });
+    if (result.state === "completed") {
+      await update(id, { ...pending, scanState: undefined, connectionId: result.connection.id });
+      await publishConnectionsChanged(pending.userId);
+      return status("completed", { connection: result.connection });
+    }
+    if (result.state === "failed") {
+      await update(id, { ...pending, scanState: undefined, error: result.reason });
+      return status("failed", { error: result.reason });
+    }
+    const scanState = result.state === "pending" ? undefined : result.state;
+    if (result.cursor || scanState !== pending.scanState) {
+      await update(id, {
+        ...pending,
+        scanState,
+        ...(result.cursor ? { scan: box.seal(JSON.stringify({ ...scan, cursor: result.cursor } satisfies Scan), sealContext(id)) } : {}),
+      });
+    }
+    return status(scanState === "scanned" ? "consented" : scanState ?? "pending");
+  } finally {
+    await redis.del(scanningKey(id));
+  }
+}
+
+async function readStarted(userId: string, id: string): Promise<StoredAuthorization> {
+  const pending = await read(id);
+  if (!pending || pending.userId !== userId || pending.code || (pending.connectionId && !pending.scan)) {
+    throw new ConnectionError(404, CODES.authorizationInvalid, "Authorization not found or expired");
+  }
+  return pending;
+}
+
+export async function submitConnectionAuthorizationCode(userId: string, id: string, code: string): Promise<ConnectionAuthorizationStatus> {
+  const pending = await readStarted(userId, id);
+  if (!pending.scan || pending.error || pending.connectionId) {
+    throw new ConnectionError(400, CODES.authorizationInvalid, "This authorization is not waiting for a code");
+  }
+  return advanceScan(id, pending, code);
+}
+
+export async function getConnectionAuthorization(userId: string, id: string): Promise<ConnectionAuthorizationStatus> {
+  const pending = await readStarted(userId, id);
+  const status = (state: ConnectionAuthorizationStatus["state"], extra: Partial<ConnectionAuthorizationStatus> = {}): ConnectionAuthorizationStatus =>
+    ({ id, connector: pending.connector, state, connection: null, error: null, ...extra });
+  if (pending.scan) return advanceScan(id, pending);
   if (pending.error) return status("failed", { error: pending.error });
   if (!pending.completionId) return status("pending");
   const completion = await read(pending.completionId);

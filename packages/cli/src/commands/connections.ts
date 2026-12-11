@@ -30,7 +30,7 @@ function parseInput(value: string | undefined): Record<string, unknown> {
   error("--input must be a JSON object", `Example: --input '{"guildId":"1234567890123456789"}'`);
 }
 
-async function readSecret(label: string): Promise<string> {
+async function readSecret(label: string, echo = false): Promise<string> {
   const stdin = process.stdin;
   if (!stdin.isTTY) {
     const chunks: Buffer[] = [];
@@ -52,7 +52,9 @@ async function readSecret(label: string): Promise<string> {
           process.stderr.write("\n");
           return resolve(value.trim());
         }
-        value = char === "\u007f" ? value.slice(0, -1) : value + char;
+        const erased = char === "\u007f";
+        if (echo && (!erased || value)) process.stderr.write(erased ? "\b \b" : char);
+        value = erased ? value.slice(0, -1) : value + char;
       }
     };
     stdin.on("data", onData);
@@ -84,6 +86,8 @@ const FAILURES: Record<string, string> = {
   access_denied: "Authorization was declined in the browser",
   cancelled: "Authorization was cancelled in the browser",
   expired: "The authorization expired",
+  code_blocked: "Too many wrong codes; wait a while before connecting again",
+  incomplete: "The service confirmed the scan without a sign-in",
   connection_already_linked: "This account is connected to another Cohub account; disconnect it there first",
   connection_authorization_invalid: "The service did not accept the authorization; check the app's ID, secret and redirect URL",
   connection_authorization_forbidden: "The browser finished it while signed in to another Cohub account",
@@ -91,12 +95,17 @@ const FAILURES: Record<string, string> = {
 
 async function waitForAuthorization(client: Client, authorization: ConnectionAuthorization): Promise<Connection> {
   const retry = `Run cohub connections connect ${authorization.connector} again`;
+  const expired = (e: unknown): never => {
+    if ((e as { status?: number }).status === 404) error(FAILURES.expired as string, retry);
+    throw e;
+  };
   for (;;) {
     await sleep(POLL_MS);
-    const status = await client.connections.getAuthorization(authorization.id).catch((e: unknown) => {
-      if ((e as { status?: number }).status === 404) error(FAILURES.expired as string, retry);
-      throw e;
-    });
+    let status = await client.connections.getAuthorization(authorization.id).catch(expired);
+    if (status.state === "code_required") {
+      if (!process.stdin.isTTY) error("The service asks for the code it shows on the phone", "Run this in a terminal to enter it");
+      status = await client.connections.submitAuthorizationCode(authorization.id, await readSecret("Code shown on the phone", true)).catch(expired);
+    }
     if (status.state === "completed" && status.connection) return status.connection;
     if (status.state === "failed") error(FAILURES[status.error ?? ""] ?? `Authorization failed: ${status.error}`, retry);
   }
@@ -107,10 +116,12 @@ export function registerConnections(program: Command): void {
     .command("connections")
     .description("Third-party accounts agents can act with, such as Discord and Feishu")
     .addHelpText("after", `
-Connect an account in your browser, or with your own app's credentials, then run
-its actions here or let an agent run them for you. Its sign-in stays on Cohub's servers.
+Connect an account in your browser, with your own app's credentials, or by scanning
+a code, then run its actions here or let an agent run them for you. Its sign-in stays
+on Cohub's servers.
   cohub connections connect discord
   cohub connections connect feishu_bot --field appId=cli_xxx
+  cohub connections connect wechat
   cohub connections actions discord
   cohub connections run discord get_guild_member --input '{"guildId":"<server id>"}'
 `);
@@ -162,8 +173,8 @@ its actions here or let an agent run them for you. Its sign-in stays on Cohub's 
 Open the printed link, approve, and the page you land on finishes connecting
 while signed in to this account. \`cohub connections actions\` shows the scopes each action needs.
 
-Connectors that use your own app (Feishu, Feishu Bot) take its fields. Secrets such
-as appSecret are read without echo, or from stdin. --connection keeps the saved
+Connectors that use your own app or bot (Feishu, Feishu Bot, Discord Bot, QQ Bot) take
+its fields. Secrets such as appSecret are read without echo, or from stdin. --connection keeps the saved
 secret; to change it, connect again with --field appId (and brand) instead.
 
 Examples:
@@ -171,6 +182,7 @@ Examples:
   cohub connections connect discord --scope identify guilds.members.read
   cohub connections connect feishu --field appId=cli_xxx
   cohub connections connect feishu_bot --field appId=cli_xxx --field brand=lark < secret.txt
+  cohub connections connect discord_bot < token.txt
   cohub connections connect feishu --connection <id>
 `)
     .action(async (connector: string, opts: { field?: string[]; connection?: string; scope?: string[]; wait: boolean; json?: boolean }) => {
@@ -190,7 +202,9 @@ Examples:
         }
         const authorization = await client.connections.authorize({ connector: target.id, scopes: opts.scope, fields, connection: opts.connection });
         if (!opts.wait) return jsonRequested(opts) ? outJson(authorization) : console.log(authorization.url);
-        process.stderr.write(`\n  Open this link and approve ${target.name}:\n  ${authorization.url}\n\n  Waiting for the browser to finish…\n`);
+        process.stderr.write(target.connect === "qr"
+          ? `\n  Open this link and scan the code with ${target.name}:\n  ${authorization.url}\n\n  Waiting for the scan…\n`
+          : `\n  Open this link and approve ${target.name}:\n  ${authorization.url}\n\n  Waiting for the browser to finish…\n`);
         const connection = await waitForAuthorization(client, authorization);
         if (jsonRequested(opts)) return outJson(connection);
         ok(`Connected ${target.name} as ${connection.label} · ${connection.id}`);

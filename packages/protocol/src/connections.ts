@@ -1,8 +1,22 @@
-export const CONNECTOR_IDS = ["discord", "feishu", "feishu_bot"] as const;
+import type { ChannelProvider } from "./gateway/index.js";
+
+export const CONNECTOR_IDS = ["discord", "discord_bot", "feishu", "feishu_bot", "qq_bot", "wechat"] as const;
 export type ConnectorId = (typeof CONNECTOR_IDS)[number];
 
 export const isConnectorId = (value: unknown): value is ConnectorId =>
   typeof value === "string" && (CONNECTOR_IDS as readonly string[]).includes(value);
+
+/** Connectors the gateway can listen on, and the messaging platform each one speaks. */
+export const CONNECTOR_CHANNELS = {
+  discord_bot: "discord",
+  feishu_bot: "feishu",
+  qq_bot: "qq",
+  wechat: "wechat",
+} as const satisfies Partial<Record<ConnectorId, ChannelProvider>>;
+export type ChannelConnectorId = keyof typeof CONNECTOR_CHANNELS;
+
+export const isChannelConnectorId = (value: unknown): value is ChannelConnectorId =>
+  typeof value === "string" && Object.hasOwn(CONNECTOR_CHANNELS, value);
 
 export type ConnectionStatus = "active" | "needs_reauth";
 
@@ -27,7 +41,9 @@ export type Connector = {
   id: ConnectorId;
   name: string;
   available: boolean;
-  connect: "oauth" | "credentials";
+  connect: "oauth" | "credentials" | "qr";
+  /** The messaging platform this connector can listen on, when a Space can use it as a channel. */
+  channel: ChannelProvider | null;
   fields: ConnectorField[];
   scopes: {
     default: string[];
@@ -81,7 +97,7 @@ export type ConnectionAuthorization = {
 export type ConnectionAuthorizationStatus = {
   id: string;
   connector: ConnectorId;
-  state: "pending" | "consented" | "completed" | "failed";
+  state: "pending" | "consented" | "code_required" | "completed" | "failed";
   connection: Connection | null;
   error: string | null;
 };

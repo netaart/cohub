@@ -1,12 +1,13 @@
 import * as z from "zod";
 import { defineAction, requestJson, ServiceResponseError, type ConnectorContext, type ConnectorDefinition } from "./connector.js";
 
-const API = "https://discord.com/api/v10";
+export const DISCORD_API = "https://discord.com/api/v10";
+const API = DISCORD_API;
 const CDN = "https://cdn.discordapp.com";
 
 const snowflake = z.string().regex(/^\d{17,20}$/, "must be a Discord id (a 17-20 digit snowflake)");
 
-type DiscordUser = {
+export type DiscordUser = {
   id: string;
   username: string;
   global_name: string | null;
@@ -28,7 +29,7 @@ type DiscordMember = {
   pending?: boolean;
 };
 
-const avatarUrl = (user: DiscordUser) => user.avatar
+export const discordAvatarUrl = (user: Pick<DiscordUser, "id" | "avatar">) => user.avatar
   ? `${CDN}/avatars/${user.id}/${user.avatar}.png?size=128`
   : `${CDN}/embed/avatars/${Number((BigInt(user.id) >> 22n) % 6n)}.png`;
 
@@ -56,7 +57,7 @@ export const discordConnector: ConnectorDefinition = {
   exclusive: true,
   async identify(context) {
     const user = await getMe(context);
-    return { accountId: user.id, label: user.global_name || user.username, avatarUrl: avatarUrl(user) };
+    return { accountId: user.id, label: user.global_name || user.username, avatarUrl: discordAvatarUrl(user) };
   },
   actions: {
     get_me: defineAction({
@@ -70,7 +71,7 @@ export const discordConnector: ConnectorDefinition = {
           id: user.id,
           username: user.username,
           globalName: user.global_name,
-          avatarUrl: avatarUrl(user),
+          avatarUrl: discordAvatarUrl(user),
           ...(user.email !== undefined ? { email: user.email } : {}),
         };
       },

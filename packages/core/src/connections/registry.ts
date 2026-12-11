@@ -1,14 +1,20 @@
-import type { Connector, ConnectorId } from "@cohub/protocol";
+import { CONNECTOR_CHANNELS, isChannelConnectorId, type Connector, type ConnectorId } from "@cohub/protocol";
 import * as z from "zod";
 import type { ConnectorDefinition } from "./connector.js";
 import { discordConnector } from "./discord.js";
+import { discordBotConnector } from "./discord-bot.js";
 import { feishuConnector } from "./feishu.js";
 import { feishuBotConnector } from "./feishu-bot.js";
+import { qqBotConnector } from "./qq-bot.js";
+import { wechatConnector } from "./wechat.js";
 
 export const CONNECTORS: Record<ConnectorId, ConnectorDefinition> = {
   discord: discordConnector,
+  discord_bot: discordBotConnector,
   feishu: feishuConnector,
   feishu_bot: feishuBotConnector,
+  qq_bot: qqBotConnector,
+  wechat: wechatConnector,
 };
 
 export function describeConnector(connector: ConnectorDefinition, available: boolean): Connector {
@@ -17,6 +23,7 @@ export function describeConnector(connector: ConnectorDefinition, available: boo
     name: connector.name,
     available,
     connect: connector.auth.type,
+    channel: isChannelConnectorId(connector.id) ? CONNECTOR_CHANNELS[connector.id] : null,
     fields: connector.fields.map((field) => ({
       key: field.key,
       secret: field.secret,

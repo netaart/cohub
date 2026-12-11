@@ -62,11 +62,24 @@ export type CredentialsConnectorAuth = {
   issue(context: { fields: ConnectorFields; fetch: typeof fetch; signal: AbortSignal }): Promise<IssuedToken>;
 };
 
+export type QrScan =
+  | { state: "pending" | "scanned" | "code_required"; cursor?: string }
+  | { state: "known" }
+  | { state: "failed"; reason: string }
+  | { state: "confirmed"; accessToken: string; settings: ConnectorFields };
+
+/** The user signs in by scanning a code on the service's own page; `cursor` carries what the service returns between polls. */
+export type QrConnectorAuth = {
+  type: "qr";
+  start(context: { known: string[]; fetch: typeof fetch }): Promise<{ code: string; url: string }>;
+  poll(context: { code: string; cursor?: string; verifyCode?: string; fetch: typeof fetch }): Promise<QrScan>;
+};
+
 export type ConnectorDefinition = {
   id: ConnectorId;
   name: string;
   fields: readonly ConnectorFieldDefinition[];
-  auth: OAuthConnectorAuth | CredentialsConnectorAuth;
+  auth: OAuthConnectorAuth | CredentialsConnectorAuth | QrConnectorAuth;
   scopes: {
     required: readonly string[];
     default: readonly string[];
@@ -111,11 +124,12 @@ export async function fetchJson(context: Pick<ConnectorContext, "fetch" | "signa
   method?: string;
   body?: unknown;
   token?: string;
+  scheme?: string;
 } = {}): Promise<JsonResponse> {
   const response = await context.fetch(url, {
     method: init.method ?? "GET",
     headers: {
-      ...(init.token ? { Authorization: `Bearer ${init.token}` } : {}),
+      ...(init.token ? { Authorization: `${init.scheme ?? "Bearer"} ${init.token}` } : {}),
       Accept: "application/json",
       ...(init.body === undefined ? {} : { "Content-Type": "application/json; charset=utf-8" }),
     },
@@ -126,7 +140,7 @@ export async function fetchJson(context: Pick<ConnectorContext, "fetch" | "signa
   return { response, body: text ? safeJson(text) : null };
 }
 
-export async function requestJson<T>(context: ConnectorContext, url: string, init: { method?: string; body?: unknown } = {}): Promise<T> {
+export async function requestJson<T>(context: ConnectorContext, url: string, init: { method?: string; body?: unknown; scheme?: string } = {}): Promise<T> {
   const { response, body } = await fetchJson(context, url, { ...init, token: context.accessToken });
   if (!response.ok) {
     const message = (body as { message?: unknown } | null)?.message;
