@@ -22,17 +22,6 @@ export type {
   DesktopTarget,
 } from "@cohub/protocol/desktop-command";
 
-// ── Legacy aliases (the `preview.show` wire shape) ────────────────────────────
-
-/** @deprecated Use `DesktopCommand`. */
-export type UiCommand = DesktopCommand;
-/** @deprecated Use `DesktopCommandError`. */
-export type UiCommandError = DesktopCommandError;
-/** @deprecated Use `DesktopCommandRecord`. */
-export type UiCommandRecord = DesktopCommandRecord;
-/** @deprecated Use `DesktopCommandStatus`. */
-export type UiCommandStatus = DesktopCommandStatus;
-
 export type CreateDesktopCommandInput = {
   command: DesktopCommand;
   commandId?: string;
@@ -44,11 +33,6 @@ export type WaitForDesktopCommandOptions = {
   pollIntervalMs?: number;
   signal?: AbortSignal;
 };
-
-/** @deprecated Use `CreateDesktopCommandInput`. */
-export type CreateUiCommandInput = CreateDesktopCommandInput;
-/** @deprecated Use `WaitForDesktopCommandOptions`. */
-export type WaitForUiCommandOptions = WaitForDesktopCommandOptions;
 
 const DEFAULT_POLL_INTERVAL_MS = 300;
 
@@ -159,6 +143,3 @@ export class DesktopCommandsApi {
     };
   }
 }
-
-/** @deprecated Use `DesktopCommandsApi`. */
-export class UiCommandsApi extends DesktopCommandsApi {}

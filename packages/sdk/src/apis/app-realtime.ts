@@ -759,27 +759,3 @@ export class AppRealtimeApi {
     }
   }
 }
-
-// ── Legacy aliases ────────────────────────────────────────────────────────────
-
-/** @deprecated Use `AppRoomAdmissionResponse`. */
-export type WorkRoomAdmissionResponse = AppRoomAdmissionResponse;
-/** @deprecated Use `AppRoomCreateInput`. */
-export type WorkRoomCreateInput = AppRoomCreateInput;
-/** @deprecated Use `AppRoomEvent`. */
-export type WorkRoomEvent<T = unknown> = AppRoomEvent<T>;
-/** @deprecated Use `AppRoomEventMap`. */
-export type WorkRoomEventMap = AppRoomEventMap;
-/** @deprecated Use `AppRoomPublishResult`. */
-export type WorkRoomPublishResult = AppRoomPublishResult;
-/** @deprecated Use `AppRoomState`. */
-export type WorkRoomState = AppRoomState;
-
-// ── Legacy aliases ────────────────────────────────────────────────────────────
-
-/** @deprecated Use `AppRealtimeApi`. */
-export class WorkRealtimeApi extends AppRealtimeApi {}
-/** @deprecated Use `AppRoom`. */
-export class WorkRoom<
-	Events extends AppRoomEventMap = AppRoomEventMap,
-> extends AppRoom<Events> {}

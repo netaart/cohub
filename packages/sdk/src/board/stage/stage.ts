@@ -212,8 +212,6 @@ export type BoardStage = {
 	restoreScript(id: string, snapshot: BoardScriptSnapshot): void;
 	subscribeScripts(listener: () => void): () => void;
 	readonly cameraDirected: boolean;
-	/** @deprecated Use cameraDirected. */
-	readonly scriptCamera: boolean;
 	invalidate(options?: { cards?: boolean; items?: Iterable<string> }): void;
 	isMaterialized(id: string): boolean;
 	setRunning(id: string, running: boolean | null): void;
@@ -468,7 +466,6 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 	let playbackId: string | null = null;
 	let directed = false;
 	let cameraDirected = false;
-	let scriptCamera = false;
 	const scriptListeners = new Set<() => void>();
 	const notifyCamera = () => {
 		for (const listener of scriptListeners) listener();
@@ -1492,9 +1489,8 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 		playbackCamera = follows ? followCamera(override, frame, editor.scene) : null;
 		editor.followCamera(playbackCamera, { settle: directed });
 		directed = Boolean(directing) && follows;
-		if (steered !== cameraDirected || Boolean(directing) !== scriptCamera) {
+		if (steered !== cameraDirected) {
 			cameraDirected = steered;
-			scriptCamera = Boolean(directing);
 			notifyCamera();
 		}
 		const camera = renderCamera();
@@ -2130,9 +2126,6 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 		},
 		get cameraDirected() {
 			return cameraDirected;
-		},
-		get scriptCamera() {
-			return scriptCamera;
 		},
 		scriptError: (id) => scripts.error(id),
 		setActive(next) {

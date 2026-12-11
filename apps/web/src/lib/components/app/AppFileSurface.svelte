@@ -1,6 +1,6 @@
 <script lang="ts">
 import { isTextMime } from "@cohub/protocol/fs";
-import type { WorkContent } from "@neta-art/cohub";
+import type { AppContent } from "@neta-art/cohub";
 import { Download } from "lucide-svelte";
 import CenteredLoading from "#lib/components/CenteredLoading.svelte";
 import FileContentPreview from "#lib/components/FileContentPreview.svelte";
@@ -21,7 +21,7 @@ const {
 	onOpenFile,
 	onOpenUrl,
 }: {
-	content: Extract<WorkContent, { kind: "file" }>;
+	content: Extract<AppContent, { kind: "file" }>;
 	isMobile?: boolean;
 	resolveWorkspaceAsset?: ResolveWorkspaceAsset;
 	onOpenFile?: (target: WorkspaceFileLinkTarget) => void | Promise<void>;

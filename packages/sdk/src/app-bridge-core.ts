@@ -200,8 +200,6 @@ export type AppBridgeCoreConfig = {
 	/** Sends an unsolicited event to the app runtime. */
 	notify?: (payload: Record<string, unknown>) => void;
 	devices?: boolean;
-	/** @deprecated Use authorizationContext with a background surface. */
-	isBackground?: boolean;
 	/** Base origin for Cohub API requests (e.g. "https://cohub.live"). */
 	apiOrigin: string;
 	/** Sends a reply payload back to the app runtime. */
@@ -503,11 +501,7 @@ export function createAppBridgeCore(
 	const { app, reply, getCheckoutState, getAccessToken, getViewerUuid } =
 		config;
 	const apiOrigin = config.apiOrigin;
-	const authorizationContext =
-		config.authorizationContext ??
-		(config.isBackground
-			? { surface: "background" as const }
-			: { surface: "page" as const });
+	const authorizationContext = config.authorizationContext ?? { surface: "page" as const };
 	const onStateChange = config.onStateChange;
 	// Tokens leaving Cohub through the broker end with the account's web sign-out.
 	const broker = authorizationContext.surface === "broker";

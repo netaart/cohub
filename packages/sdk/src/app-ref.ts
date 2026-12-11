@@ -114,19 +114,3 @@ export function parseAppRef(input: string): ParsedAppRef {
 export function formatAppRef(ref: ParsedAppRef): string {
   return "id" in ref ? ref.id : `${ref.username}/${ref.spaceSlug}/${ref.appSlug}`;
 }
-
-// ── Legacy aliases ────────────────────────────────────────────────────────────
-// The work-era names stay exported so existing SDK consumers keep compiling.
-
-/** @deprecated Use `AppPublicRef`. */
-export type WorkPublicRef = AppPublicRef;
-/** @deprecated Use `ParsedAppRef`. */
-export type ParsedWorkRef = ParsedAppRef;
-/** @deprecated Use `isAppId`. */
-export const isWorkId = isAppId;
-/** @deprecated Use `AppRefParseError`. */
-export const WorkRefParseError = AppRefParseError;
-/** @deprecated Use `parseAppRef`. */
-export const parseWorkRef = parseAppRef;
-/** @deprecated Use `formatAppRef`. */
-export const formatWorkRef = formatAppRef;

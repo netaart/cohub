@@ -41,9 +41,6 @@ export type CompletionMessageInput = {
   cacheControl?: PromptCacheControl | null;
 };
 
-/** @deprecated Use {@link ModelThinkingLevel} — kept for SDK compatibility. */
-export type CompletionThinkingLevel = ModelThinkingLevel;
-
 export type CreateSpaceCompletionInput = {
   /** Optional provider. Defaults to the first available model provider. */
   provider?: string | null;
@@ -58,7 +55,7 @@ export type CreateSpaceCompletionInput = {
   messages: CompletionMessageInput[];
   temperature?: number | null;
   maxTokens?: number | null;
-  thinkingLevel?: CompletionThinkingLevel | null;
+  thinkingLevel?: ModelThinkingLevel | null;
   /** As OpenAI's `prompt_cache_key`. Defaults to one per user and conversation. */
   promptCacheKey?: string | null;
   cacheControl?: PromptCacheControl | null;

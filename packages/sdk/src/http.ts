@@ -54,21 +54,7 @@ export class CohubHttpClient {
   readonly apps: AppsApi;
   readonly appCommerce: AppCommerceApi;
   readonly rooms: RoomsApi;
-
-  /** @deprecated Use `apps`. */
-  get works(): AppsApi {
-    return this.apps;
-  }
-  /** @deprecated Use `appCommerce`. */
-  get workCommerce(): AppCommerceApi {
-    return this.appCommerce;
-  }
   readonly desktop: DesktopCommandsApi;
-
-  /** @deprecated Use `desktop`. */
-  get ui(): DesktopCommandsApi {
-    return this.desktop;
-  }
 
   private readonly transport: HttpTransport;
   private readonly fileServices: SpaceFileServices;

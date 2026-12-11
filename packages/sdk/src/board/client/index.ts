@@ -343,11 +343,7 @@ export class BoardClient implements BoardRemote {
     return this.control({ commandId: createBoardEntityId(), type: "stop" });
   }
 
-  updateAwareness(update: BoardAwarenessUpdate): Promise<void>;
-  /** @deprecated The SDK orders updates itself; `seq` is ignored. */
-  updateAwareness(seq: number, update: BoardAwarenessUpdate): Promise<void>;
-  updateAwareness(...args: [BoardAwarenessUpdate] | [number, BoardAwarenessUpdate]) {
-    const update = args.length === 2 ? args[1] : args[0];
+  updateAwareness(update: BoardAwarenessUpdate): Promise<void> {
     if (!this.websocket) return Promise.resolve();
     return this.websocket.updateBoardAwareness({ boardId: this.id, update });
   }

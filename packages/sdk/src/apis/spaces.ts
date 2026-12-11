@@ -245,12 +245,7 @@ export type SpaceListFilter = "recent" | "all" | "mine" | "pinned" | "archived";
 export class SpacesApi {
   constructor(private readonly transport: HttpTransport) {}
 
-  list(options?: SpaceListOptions, customFetch?: Fetch): Promise<SpaceListPage>;
-  list(customFetch: Fetch): Promise<SpaceListPage>;
-  list(optionsOrFetch: SpaceListOptions | Fetch = {}, customFetch?: Fetch): Promise<SpaceListPage> {
-    // The SDK is published, so keep the legacy `list(customFetch)` call shape working.
-    const options = typeof optionsOrFetch === "function" ? {} : optionsOrFetch;
-    const fetch = typeof optionsOrFetch === "function" ? optionsOrFetch : customFetch;
+  list(options: SpaceListOptions = {}, customFetch?: Fetch): Promise<SpaceListPage> {
     const params = new URLSearchParams();
     params.set("filter", options.filter ?? "recent");
     if (options.limit) params.set("limit", String(options.limit));
@@ -261,7 +256,7 @@ export class SpacesApi {
       params.append("recentSpaceId", recent.id);
       params.append("recentSpaceAt", new Date(recent.timestamp).toISOString());
     }
-    return this.transport.request<SpaceListPage>(`/api/spaces?${params}`, { fetch });
+    return this.transport.request<SpaceListPage>(`/api/spaces?${params}`, { fetch: customFetch });
   }
 
   /** Landing Space within the user's own Spaces; use `ensureHome()` for a write target. */

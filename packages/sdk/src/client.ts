@@ -93,19 +93,6 @@ export class CohubClient {
     ) => Promise<import("@cohub/protocol/app-navigation").AppNavigationOpenResponse>;
   };
 
-  /** @deprecated Use `client.desktop`. */
-  get ui(): DesktopCommandsApi {
-    return this.desktop;
-  }
-  /** @deprecated Use `client.apps`. */
-  get works(): AppsApi {
-    return this.apps;
-  }
-  /** @deprecated Use `client.appCommerce`. */
-  get workCommerce(): AppCommerceApi {
-    return this.appCommerce;
-  }
-
   private readonly transport: HttpTransport;
   private readonly getAccessToken: NonNullable<CohubClientOptions["getAccessToken"]>;
   private readonly websocketClient: ReturnType<typeof createWebsocketClient>;
@@ -115,7 +102,7 @@ export class CohubClient {
 
   constructor(options: CohubClientOptions = {}) {
     const apiBaseUrl = resolveApiBaseUrl(options);
-    const appRuntime = options.app ?? options.work;
+    const appRuntime = options.app;
     // When broker mode is configured with a slug triple instead of an explicit
     // appId, build a resolver that reverse-looks-up the appId at runtime via
     // the public getBySlug API. Shared by both the transport (popup) and the

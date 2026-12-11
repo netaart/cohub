@@ -42,8 +42,8 @@ import { elementClientToLocal, parseBoardLaunch } from "@neta-art/cohub/board";
 import { onMount, type Snippet, untrack } from "svelte";
 import { appDisplayTitle } from "#lib/app-page-meta.ts";
 import { type AppLaunchState, resolveAppFrame } from "#lib/app-url.ts";
-import WorkBoardSurface from "#lib/components/app/AppBoardSurface.svelte";
-import WorkFileSurface from "#lib/components/app/AppFileSurface.svelte";
+import AppBoardSurface from "#lib/components/app/AppBoardSurface.svelte";
+import AppFileSurface from "#lib/components/app/AppFileSurface.svelte";
 import CohubBar, {
 	type CohubBarOwner,
 	type CohubBarSpace,
@@ -658,7 +658,7 @@ onMount(() => {
 
 	{#if boardContent}
 		<div class="app-native">
-			<WorkBoardSurface
+			<AppBoardSurface
 				content={boardContent}
 				appId={app.id}
 				playable={!isBackground}
@@ -672,7 +672,7 @@ onMount(() => {
 		</div>
 	{:else if fileContent}
 		<div class="app-native">
-			<WorkFileSurface
+			<AppFileSurface
 				content={fileContent}
 				{isMobile}
 				resolveWorkspaceAsset={workspaceAssetResolver}

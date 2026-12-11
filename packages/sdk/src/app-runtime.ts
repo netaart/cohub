@@ -1529,8 +1529,8 @@ export function createSlugAppIdResolver(deps: {
       const url = `${deps.apiBaseUrl}/api/apps/by-slug/${encodeURIComponent(deps.ownerUsername)}/${encodeURIComponent(deps.spaceSlug)}/${encodeURIComponent(deps.appSlug)}`;
       const response = await doFetch(url);
       if (!response.ok) throw new Error(`getBySlug failed: ${response.status}`);
-      const data = (await response.json()) as { app?: { id?: string }; work?: { id?: string } } | null;
-      return data?.app?.id ?? data?.work?.id ?? null;
+      const data = (await response.json()) as { app?: { id?: string } } | null;
+      return data?.app?.id ?? null;
     })().catch(() => {
       // Do not cache failures — allow a later retry.
       cached = null;

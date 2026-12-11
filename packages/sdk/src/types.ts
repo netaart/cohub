@@ -1409,7 +1409,6 @@ export type {
   CompletionMessage,
   CompletionMessageInput,
   CompletionMessageRole,
-  CompletionThinkingLevel,
   CompletionUsage,
   CreateSpaceCompletionInput,
   CreateSpaceDecisionInput,
@@ -2197,6 +2196,3 @@ export type ReferenceAggregateResponse = {
   groupBy: ReferenceAggregateGroupBy;
   groups: ReferenceAggregateGroup[];
 };
-
-/** @deprecated Use `PublicUserAppItem`. */
-export type PublicUserWorkItem = PublicUserAppItem;

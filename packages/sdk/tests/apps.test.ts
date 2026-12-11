@@ -25,13 +25,6 @@ test("CohubClient reuses App Action execution identity and context", async () =>
   }
 });
 
-test("client.apps and client.works point at the same API instance", () => {
-	const client = new CohubClient({ getAccessToken: async () => null });
-	assert.equal(client.apps, client.works);
-	assert.equal(client.desktop, client.ui);
-	assert.equal(client.appCommerce, client.workCommerce);
-});
-
 test("apps REST request paths use the canonical /api/apps mount", async () => {
   const requests: string[] = [];
   const bodies: Record<string, unknown> = {};
