@@ -158,7 +158,7 @@ export class GatewayManager {
       const factory = listenerFactories[task.connector];
       if (!factory) throw new Error(`No listener for connector ${task.connector}`);
       const signIn = await requestListenerSignIn(connectionId);
-      this.listeners.set(connectionId, { rev: task.rev, listener: factory(createListenerContext(connectionId, signIn.credentials)) });
+      this.listeners.set(connectionId, { rev: task.rev, listener: factory(createListenerContext(connectionId, task.connector, signIn.credentials)) });
     } catch (error) {
       // Left out of the map, so the next sync tries again.
       logger.error(`[Manager] Error starting listener for ${connectionId}:`, error);

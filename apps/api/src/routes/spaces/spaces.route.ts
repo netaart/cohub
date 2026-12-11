@@ -24,7 +24,7 @@ import {
 } from "../../space-create.js";
 import { normalizeSpaceBootstrapSource } from "../../space-bootstrap-source.js";
 import { normalizeSpaceEnv } from "../../space-sessions.js";
-import { parseChannelScope, SpaceChannelError, syncChannelListeners, type SpaceChannelRow } from "../../space-channels.js";
+import { parseChannelActions, parseChannelScope, SpaceChannelError, syncChannelListeners, type SpaceChannelRow } from "../../space-channels.js";
 import { asAccountIdentity, hasPermission } from "../../permissions.js";
 import { LogtoUserRequiredError } from "../../user-profiles.js";
 import { publicSpacePath, recordSpaceSlugChange, redirectTarget, resolvePublicSpace } from "../../slug-history.js";
@@ -310,7 +310,7 @@ router.post("/", async (c) => {
       protocol?: "pi" | "acp" | "internal";
       meta?: Record<string, unknown>;
       extraEnv?: Array<{ name: string; value: string }>;
-      channelBindings?: Array<{ connectionId: string; config?: Record<string, unknown> | null; scope?: string[] | null }>;
+      channelBindings?: Array<{ connectionId: string; config?: Record<string, unknown> | null; scope?: string[] | null; actions?: string[] }>;
       mods?: CreateSpaceModInput[];
       bootstrapSource?:
         | { type: "blank" }
@@ -327,7 +327,7 @@ router.post("/", async (c) => {
     protocol?: "pi" | "acp" | "internal";
     meta?: Record<string, unknown>;
     extraEnv?: Array<{ name: string; value: string }>;
-    channelBindings?: Array<{ connectionId: string; config?: Record<string, unknown> | null; scope?: string[] | null }>;
+    channelBindings?: Array<{ connectionId: string; config?: Record<string, unknown> | null; scope?: string[] | null; actions?: string[] }>;
     mods?: CreateSpaceModInput[];
     bootstrapSource?:
       | { type: "blank" }
@@ -378,6 +378,7 @@ router.post("/", async (c) => {
             connectionId: binding.connectionId,
             config: parseChannelConfigPatch(binding.config ?? null),
             scope: parseChannelScope(binding.scope),
+            ...(binding.actions !== undefined ? { actions: parseChannelActions(binding.actions) } : {}),
           }))
       : [];
   } catch (error) {

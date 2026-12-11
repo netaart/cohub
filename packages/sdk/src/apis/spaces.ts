@@ -4,7 +4,7 @@ import { readSessionStats, type SessionStats } from "@cohub/protocol/model";
 import type { SpacePublicEndpoints } from "@cohub/protocol/ports";
 import type { SandboxSetupInfo } from "@cohub/protocol/sandbox";
 import type { ContentBlock } from "@cohub/protocol/core";
-import { SESSION_TURN_SIGNED_URL_LIMIT, SPACE_HOOK_WEBHOOK_SECRET_HEADER } from "@cohub/protocol";
+import { SESSION_TURN_SIGNED_URL_LIMIT, SPACE_HOOK_WEBHOOK_SECRET_HEADER, type ConnectionActionResponse } from "@cohub/protocol";
 import type {
   PublicFileCreateUploadInput,
   PublicFileCreateUploadResponse,
@@ -1539,6 +1539,18 @@ export class SpaceChannelsApi {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input),
+      },
+    );
+  }
+
+  /** Runs a connector action the channel allows (`actions`), as the connection's owner. */
+  run<T = unknown>(connectionId: string, action: string, input: Record<string, unknown> = {}) {
+    return this.transport.request<ConnectionActionResponse<T>>(
+      `/api/spaces/${this.spaceId}/channels/${connectionId}/actions/${encodeURIComponent(action)}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ input }),
       },
     );
   }

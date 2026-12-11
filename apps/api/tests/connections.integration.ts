@@ -116,6 +116,8 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
 }) as typeof fetch;
 
 const { default: meRouter, connectionsCallbackRouter } = await import("../src/routes/me-connections.route.js");
+const { default: channelsRouter } = await import("../src/routes/spaces/channels.route.js");
+const { bindSpaceChannel, updateSpaceChannel } = await import("../src/space-channels.js");
 const { consumeExecutionAuthFromToken } = await import("../src/auth.js");
 const { connections } = await import("../src/connections.js");
 const grants = createExecutionGrantService({ signingKey: "test-app-key" });
@@ -129,9 +131,10 @@ app.use("*", async (c, next) => {
 });
 app.route("/api/me", meRouter);
 app.route("/api/connections", connectionsCallbackRouter);
+app.route("/api/spaces", channelsRouter);
 
 const asUser = (uuid: string) => ({ type: "user", user: { uuid } });
-async function asAgent(actorUserId: string, patch: { source?: string; appId?: string; viewerUserId?: string; scopes?: string[] } = {}) {
+async function asAgent(actorUserId: string, patch: { source?: string; spaceId?: string; appId?: string; viewerUserId?: string; scopes?: string[] } = {}) {
   const { token } = await grants.createExecutionGrant({ actorUserId, spaceId: "space-1", sessionId: "session-1", turnId: "turn-1", source: "agent_turn", ...patch });
   return { type: "execution", execution: await consumeExecutionAuthFromToken(token) };
 }
@@ -289,6 +292,42 @@ test("a Feishu bot connects from its app's credentials, which stay on the server
   assert.equal((await (await send("during an outage")).json() as { code: string }).code, "connection_provider_error");
   assert.equal((await rowOf(connection.id)).status, "active");
   feishu.tenantOutage = false;
+});
+
+test("a Space runs on a bot only the actions its owner allows, as hooks for its messages do", async () => {
+  const bot = await (await call(asUser("user-s"), "POST", "/api/me/connections", { connector: "feishu_bot", fields: { appId: APP_ID, appSecret: APP_SECRET } })).json() as { id: string };
+  const spaceId = (await client.query<{ id: string }>("insert into v2.spaces (user_uuid, name) values ('user-s', 'Support') returning id")).rows[0]?.id as string;
+  await client.query("insert into v2.space_members (space_id, user_id, role, created_by, updated_by) values ($1, 'user-s', 'host', 'user-s', 'user-s')", [spaceId]);
+  await bindSpaceChannel({ userId: "user-s", spaceId, connectionId: bot.id, config: null, scope: null });
+  const run = (principal: Principal, action = "send_message") =>
+    call(principal, "POST", `/api/spaces/${spaceId}/channels/${bot.id}/actions/${action}`, { input: { receiveId: "oc_1", text: "On it" } });
+  const allow = (userId: string, actions: string[]) => updateSpaceChannel({ userId, spaceId, connectionId: bot.id, patch: { actions } });
+
+  const refusal = await run(asUser("user-s"));
+  assert.equal(refusal.status, 403);
+  assert.match((await refusal.json() as { message: string }).message, /does not allow send_message. Allowed: none/);
+  await assert.rejects(allow("user-t", ["send_message"]), { status: 403 });
+  await assert.rejects(allow("user-s", ["delete_everything"]), { status: 400 });
+  assert.deepEqual((await allow("user-s", ["send_message"])).actions, ["send_message"]);
+
+  const hook = await asAgent("user-s", { spaceId, source: "connection_hook" });
+  assert.deepEqual(await (await run(hook)).json(), { result: { messageId: "om_1", chatId: "oc_1", createTime: "1700000000000" } });
+  assert.equal((await run(hook, "list_chats")).status, 403);
+  assert.equal((await run(asUser("user-s"))).status, 200);
+  assert.equal((await run(await asAgent("user-s", { spaceId }))).status, 200);
+
+  for (const outsider of [
+    asUser("user-t"),
+    await asAgent("user-s", { source: "connection_hook" }),
+    await asAgent("user-s", { spaceId, source: "feishu" }),
+    await asAgent("user-s", { spaceId, appId: "app-1" }),
+    await asAgent("user-s", { spaceId, viewerUserId: "user-t" }),
+    await asAgent("user-s", { spaceId, scopes: ["command.execute"] }),
+  ]) {
+    assert.equal((await run(outsider)).status, 403);
+  }
+  const direct = await call(hook, "POST", `/api/me/connections/${bot.id}/actions/send_message`, { input: { receiveId: "oc_1", text: "hi" } });
+  assert.equal((await direct.json() as { code: string }).code, "connection_access_denied");
 });
 
 test("bots connect from their credentials, and a refused credential says so", async () => {

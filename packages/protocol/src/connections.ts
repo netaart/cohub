@@ -51,6 +51,8 @@ export type Connector = {
     supported: string[];
   };
   actions: ConnectorAction[];
+  /** Space hook events a Space receives while it listens on a connection of this connector. */
+  events: string[];
 };
 
 export type Connection = {
@@ -134,6 +136,8 @@ export type SpaceChannel = {
   /** The chats, threads or servers it covers; null covers every chat no other Space's channel names. */
   scope: string[] | null;
   config: ChannelConfig | null;
+  /** Connector actions the Space may run on the connection, as its owner. */
+  actions: string[];
   createdAt: string | null;
   connection: {
     id: string;
@@ -150,4 +154,6 @@ export type SpaceChannel = {
 export type SpaceChannelInput = {
   config?: ChannelConfig | null;
   scope?: string[] | null;
+  /** Only the connection's owner can set these. */
+  actions?: string[];
 };

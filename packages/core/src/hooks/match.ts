@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { SPACE_HOOK_WEBHOOK_EVENT, getSpaceHookName, type SpaceHookEventEnvelope } from "@cohub/protocol";
+import { CONNECTION_MESSAGE_EVENT, SPACE_HOOK_WEBHOOK_EVENT, getSpaceHookName, type SpaceHookEventEnvelope } from "@cohub/protocol";
 import { picomatch } from "./picomatch-shim.js";
 import type { SpaceHookDefinition } from "./types.js";
 
@@ -162,6 +162,16 @@ export function spaceHookMatchesEvent(
   }
   if (event.type === "session.turn.finalized") {
     return matchSessionTurnFinalized(hook, event);
+  }
+  if (event.type === CONNECTION_MESSAGE_EVENT) {
+    const { connectionId, connector, chatId } = event.payload;
+    if (hook.connections?.length && !hook.connections.some((ref) => ref === connectionId || ref === connector)) {
+      return { matched: false, reason: "connection_filter" };
+    }
+    if (hook.chats?.length && !hook.chats.includes(chatId as string)) {
+      return { matched: false, reason: "chat_filter" };
+    }
+    return { matched: true };
   }
   if (event.type === SPACE_HOOK_WEBHOOK_EVENT) {
     // Webhooks are addressed, not broadcast: only the same-named hook file runs.

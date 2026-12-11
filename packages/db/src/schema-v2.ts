@@ -683,6 +683,7 @@ export const spaceChannels = v2.table(
     // Column renamed to connection_id once nothing reads v2.user_channels.
     connectionId: uuid("channel_id").notNull(),
     scope: jsonb("scope").$type<string[]>(),
+    actions: jsonb("actions").$type<string[]>().notNull().default([]),
     config: jsonb("config"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
   },

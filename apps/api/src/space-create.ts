@@ -40,6 +40,7 @@ export type SpaceChannelBindingInsert = {
   connectionId: string;
   config: Record<string, unknown> | null;
   scope: string[] | null;
+  actions?: string[];
 };
 
 export type CreateOwnedSpaceInput = {

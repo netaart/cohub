@@ -312,7 +312,7 @@ cohub rooms events <room> --after <seq> --wait 10m
 
 ## Connections
 
-Third-party accounts the user connected, such as Discord, Feishu (their docs, wiki and Bases) and a Feishu Bot (messages in its chats). Use them when the user asks about those accounts. Actions run as the user who sent the prompt; their tokens never reach the sandbox. Turns started by channel messages cannot use them.
+Third-party accounts the user connected, such as Discord, Feishu (their docs, wiki and Bases), bots (Feishu Bot, Discord Bot, QQ Bot) and WeChat. Use them when the user asks about those accounts. Actions run as the user who sent the prompt; their tokens never reach the sandbox. Turns started by channel messages, and hooks run for `connection.message`, cannot use them.
 
 ```bash
 cohub connections ls --json
@@ -322,6 +322,15 @@ cohub connections run feishu read_document --input '{"document":"<docx or wiki l
 cohub connections run feishu_bot send_message --input '{"receiveId":"<chat id oc_…>","text":"…"}'
 cohub connections connect discord --no-wait   # prints a link for the user to open; never open it yourself
 printf %s "$APP_SECRET" | cohub connections connect feishu_bot --field appId=cli_xxx   # brand=lark for Lark
+```
+
+A bot connection becomes a channel of a Space when its owner binds it: its chats open Chats in the Space, and hooks receive each message as `connection.message` (`$COHUB_HOOK_CONNECTION_ID`, `$COHUB_HOOK_CONNECTION_MESSAGE`). In such a Space, act on the bot with the actions its owner allowed on the channel, whoever you run as:
+
+```bash
+cohub spaces channels ls                                   # connections, their chats and allowed actions
+cohub spaces channels bind feishu_bot --chat <chat id>     # owner only; omit --chat for every chat
+cohub spaces channels set feishu_bot --action send_message reply_message   # owner only
+cohub spaces channels run feishu_bot reply_message --input '{"messageId":"<om_…>","text":"…"}'
 ```
 
 `connection_scope_missing` or `connection_reauth_required` means the user must connect again: send them the link from `connect`, or for Feishu ask them to reconnect in Library → Connections (it takes their app's secret). Feishu permission errors name the permission their app must enable.
@@ -393,7 +402,7 @@ cohub spaces commerce -h
 cohub spaces usage -h
 cohub references -h
 cohub me -h
-cohub channels -h
+cohub spaces channels -h
 cohub auth -h
 cohub runtime -h
 ```

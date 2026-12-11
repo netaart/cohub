@@ -1,16 +1,20 @@
+import { ConnectionError } from "@cohub/core/connections";
 import { spaceChannels, userConnections } from "@cohub/db";
-import { CONNECTOR_CHANNELS, isChannelConnectorId, type SpaceChannel } from "@cohub/protocol";
+import { CONNECTION_ERROR_CODES as CODES, CONNECTOR_CHANNELS, isChannelConnectorId, type SpaceChannel } from "@cohub/protocol";
 import type { ChannelConfig } from "@cohub/protocol/gateway";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Hono, type Context } from "hono";
 import { fallbackBoundChannelHealth, getChannelHealthMap } from "../../channel-health.js";
+import { connections } from "../../connections.js";
 import { db } from "../../db/index.js";
 import { mergeChannelConfig, parseChannelConfigPatch, validateChannelModelConfig } from "../../lib/channel-model-config.js";
-import { authzDenied, getOptionalAuth, requireValidId, useAuth } from "../../lib/middleware.js";
+import { mayRunChannelActions } from "../../lib/connection-authority.js";
+import { authzDenied, getOptionalAuth, requireValidId, useAuth, type RequestPrincipal } from "../../lib/middleware.js";
 import { hasPermission } from "../../permissions.js";
 import {
   bindSpaceChannel,
   deleteSpaceChannels,
+  parseChannelActions,
   parseChannelScope,
   SpaceChannelError,
   syncChannelListeners,
@@ -34,6 +38,7 @@ async function listSpaceChannels(spaceId: string, connectionId?: string): Promis
     connectionId: connection.id,
     scope: channel.scope,
     config: (channel.config as ChannelConfig | null) ?? null,
+    actions: channel.actions,
     createdAt: channel.createdAt?.toISOString() ?? null,
     connection: {
       id: connection.id,
@@ -59,12 +64,15 @@ async function respond(c: Context, spaceId: string, connectionId: string, run: (
   return channel ? c.json(channel, status) : c.json({ message: "channel not bound to this space" }, 404);
 }
 
-function parsePatch(body: { config?: unknown; scope?: unknown } | null) {
+function parsePatch(body: { config?: unknown; scope?: unknown; actions?: unknown } | null) {
   return {
     ...(body && "config" in body ? { config: parseChannelConfigPatch(body.config ?? null) } : {}),
     ...(body && "scope" in body ? { scope: parseChannelScope(body.scope) } : {}),
+    ...(body && "actions" in body ? { actions: parseChannelActions(body.actions) } : {}),
   };
 }
+
+const principalOf = (c: Context) => c.get("principal") as RequestPrincipal | null | undefined;
 
 async function manage(c: Context) {
   const user = useAuth(c);
@@ -95,7 +103,7 @@ router.post("/:id/channels/:connectionId", async (c) => {
     return c.json({ message: error instanceof Error ? error.message : "invalid channel" }, 400);
   }
   if (!(await validateChannelModelConfig(db, spaceId, patch.config?.model ?? null))) return c.json({ message: "model not found" }, 400);
-  return respond(c, spaceId, connectionId, () => bindSpaceChannel({ userId: user.uuid, spaceId, connectionId, config: patch.config ?? null, scope: patch.scope ?? null }), 201);
+  return respond(c, spaceId, connectionId, () => bindSpaceChannel({ userId: user.uuid, spaceId, connectionId, config: patch.config ?? null, scope: patch.scope ?? null, actions: patch.actions }), 201);
 });
 
 router.patch("/:id/channels/:connectionId", async (c) => {
@@ -124,6 +132,53 @@ router.delete("/:id/channels/:connectionId", async (c) => {
   if (removed.length === 0) return c.json({ message: "channel not bound to this space" }, 404);
   syncChannelListeners(removed);
   return c.json({ ok: true });
+});
+
+/**
+ * Runs a connector action the channel allows, as the connection's owner. This is how the Space's hooks, scheduled
+ * prompts and agents act on a bot that is not theirs: the owner's allowlist is the whole of what they can do with it.
+ */
+router.post("/:id/channels/:connectionId/actions/:action", async (c) => {
+  const spaceId = c.req.param("id");
+  const connectionId = c.req.param("connectionId");
+  const action = c.req.param("action");
+  if (!requireValidId(spaceId) || !requireValidId(connectionId)) return c.json({ message: "space or channel not found" }, 404);
+  const principal = principalOf(c);
+  if (!principal) return c.json({ message: "unauthorized" }, 401);
+  const allowed = principal.type === "user"
+    || (principal.type === "execution" && principal.execution.spaceId === spaceId && mayRunChannelActions(principal.execution));
+  if (!allowed) return c.json({ message: "This credential cannot run a channel's actions", code: CODES.accessDenied }, 403);
+  const user = useAuth(c);
+  if (user instanceof Response) return user;
+  if (!(await hasPermission(user, "command.execute", { spaceId }))) return authzDenied(c);
+
+  const [channel] = await db
+    .select({ actions: spaceChannels.actions, ownerId: userConnections.userId })
+    .from(spaceChannels)
+    .innerJoin(userConnections, eq(userConnections.id, spaceChannels.connectionId))
+    .where(and(eq(spaceChannels.spaceId, spaceId), eq(spaceChannels.connectionId, connectionId)))
+    .limit(1);
+  if (!channel) return c.json({ message: "channel not bound to this space" }, 404);
+  if (!channel.actions.includes(action)) {
+    return c.json({
+      message: `This channel does not allow ${action}. Allowed: ${channel.actions.join(", ") || "none"}. The connection's owner allows actions in the Space's channel settings.`,
+      code: CODES.accessDenied,
+    }, 403);
+  }
+  const text = await c.req.text();
+  let body: { input?: unknown } | null = null;
+  try {
+    body = text.trim() ? JSON.parse(text) : null;
+  } catch {
+    return c.json({ message: "Request body must be JSON: { \"input\": { ... } }", code: CODES.inputInvalid }, 400);
+  }
+  try {
+    return c.json({ result: await connections.run({ userId: channel.ownerId, id: connectionId, action, input: body?.input ?? {} }) });
+  } catch (error) {
+    if (!(error instanceof ConnectionError)) throw error;
+    if (error.retryAfterSec) c.header("Retry-After", String(error.retryAfterSec));
+    return c.json({ message: error.message, code: error.code }, error.status);
+  }
 });
 
 export default router;

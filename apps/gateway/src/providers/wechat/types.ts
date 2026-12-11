@@ -105,6 +105,7 @@ export type WeChatMessage = {
   from_user_id?: string;
   to_user_id?: string;
   client_id?: string;
+  message_type?: number;
   create_time_ms?: number;
   update_time_ms?: number;
   session_id?: string;

@@ -5,7 +5,7 @@ export const DISCORD_API = "https://discord.com/api/v10";
 const API = DISCORD_API;
 const CDN = "https://cdn.discordapp.com";
 
-const snowflake = z.string().regex(/^\d{17,20}$/, "must be a Discord id (a 17-20 digit snowflake)");
+export const snowflake = z.string().regex(/^\d{17,20}$/, "must be a Discord id (a 17-20 digit snowflake)");
 
 export type DiscordUser = {
   id: string;

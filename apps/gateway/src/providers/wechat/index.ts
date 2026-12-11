@@ -21,6 +21,7 @@ import {
   WECHAT_DEFAULT_BASE_URL,
   WECHAT_DEFAULT_CDN_BASE_URL,
   WeChatMessageItemType,
+  WeChatMessageType,
   type WeChatCredentials,
   type WeChatMessage,
   type WeChatMessageItem,
@@ -382,7 +383,8 @@ export class WeChatListener implements ConnectorListener {
 
   private async publishMessage(message: WeChatMessage) {
     const fromUserId = message.from_user_id?.trim();
-    if (!fromUserId) return;
+    // What the bot itself sent is never an inbound message: answering it would loop.
+    if (!fromUserId || message.message_type === WeChatMessageType.BOT) return;
 
     const admission = await this.context.admit({ scope: [fromUserId], direct: true, mentioned: false });
     if (!admission) return;

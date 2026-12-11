@@ -7,7 +7,6 @@ import {
   type ConnectionCreateInput,
   type ConnectionsResponse,
 } from "@cohub/protocol";
-import type { ChannelProvider } from "@cohub/protocol/gateway";
 import {
   CONNECTION_CALLBACK_PATH,
   completeConnectionAuthorization,
@@ -20,22 +19,16 @@ import {
   startConnectionAuthorization,
   submitConnectionAuthorizationCode,
 } from "../connections.js";
+import { mayUseConnections } from "../lib/connection-authority.js";
 import type { RequestPrincipal } from "../lib/middleware.js";
 
 const router = new Hono();
-
-const CHANNEL_SOURCES: ReadonlySet<string> = new Set(["discord", "feishu", "wechat", "qq", "telegram", "slack"] satisfies Exclude<ChannelProvider, "web">[]);
 
 function actor(c: Context, options: { agent: boolean }): string | Response {
   const principal = c.get("principal") as RequestPrincipal | null | undefined;
   if (principal?.type === "user") return principal.user.uuid;
   const execution = principal?.type === "execution" ? principal.execution : null;
-  if (
-    options.agent && execution?.actorUserId && !execution.appId && !execution.viewerUserId && execution.scopes.length === 0
-    && !CHANNEL_SOURCES.has(execution.source)
-  ) {
-    return execution.actorUserId;
-  }
+  if (options.agent && execution?.actorUserId && mayUseConnections(execution)) return execution.actorUserId;
   if (!principal) return c.json({ message: "unauthorized" }, 401);
   return c.json({ message: "This credential cannot use the user's connections", code: CODES.accessDenied }, 403);
 }

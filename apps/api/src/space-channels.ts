@@ -1,3 +1,4 @@
+import { CONNECTORS } from "@cohub/core/connections";
 import { spaceChannels, userConnections } from "@cohub/db";
 import { createLogger } from "@cohub/infra/logging";
 import { isChannelConnectorId } from "@cohub/protocol";
@@ -31,6 +32,18 @@ export function parseChannelScope(value: unknown): string[] | null {
   return scope;
 }
 
+/** The connector actions a Space may run on the connection, as its owner. */
+export function parseChannelActions(value: unknown): string[] {
+  if (!Array.isArray(value) || !value.every((action) => typeof action === "string")) throw new SpaceChannelError(400, "actions must be a list of the connector's action names");
+  return [...new Set(value as string[])];
+}
+
+function assertActions(connector: string, actions: string[]) {
+  const known = isChannelConnectorId(connector) ? Object.keys(CONNECTORS[connector].actions) : [];
+  const unknown = actions.filter((action) => !known.includes(action));
+  if (unknown.length > 0) throw new SpaceChannelError(400, `${connector} has no action ${unknown.join(", ")}. Actions: ${known.join(", ") || "none"}`);
+}
+
 export function syncChannelListeners(connectionIds: string[]) {
   void syncListeners([...new Set(connectionIds)]).catch((error) => logger.error("[SpaceChannels] failed to sync listeners", { connectionIds, error }));
 }
@@ -61,8 +74,9 @@ async function lockConnection(tx: Tx, userId: string, connectionId: string) {
   return connection;
 }
 
-export async function insertSpaceChannel(tx: Tx, input: { userId: string; spaceId: string; connectionId: string; config: ChannelConfig | Record<string, unknown> | null; scope: string[] | null }): Promise<SpaceChannelRow> {
+export async function insertSpaceChannel(tx: Tx, input: { userId: string; spaceId: string; connectionId: string; config: ChannelConfig | Record<string, unknown> | null; scope: string[] | null; actions?: string[] }): Promise<SpaceChannelRow> {
   const connection = await lockConnection(tx, input.userId, input.connectionId);
+  assertActions(connection.connector, input.actions ?? []);
   if (connection.status !== "active") throw new SpaceChannelError(409, "Connect this account again before using it as a channel");
   const [elsewhere] = await tx.select({ id: spaceChannels.id }).from(spaceChannels)
     .innerJoin(userConnections, eq(userConnections.id, spaceChannels.connectionId))
@@ -74,7 +88,7 @@ export async function insertSpaceChannel(tx: Tx, input: { userId: string; spaceI
   if (existing) throw new SpaceChannelError(409, "This connection is already a channel of the Space");
   await assertScopeFree(tx, input);
   const [channel] = await tx.insert(spaceChannels)
-    .values({ spaceId: input.spaceId, connectionId: input.connectionId, config: input.config, scope: input.scope })
+    .values({ spaceId: input.spaceId, connectionId: input.connectionId, config: input.config, scope: input.scope, actions: input.actions ?? [] })
     .returning();
   return channel as SpaceChannelRow;
 }
@@ -85,9 +99,13 @@ export async function bindSpaceChannel(input: Parameters<typeof insertSpaceChann
   return channel;
 }
 
-export async function updateSpaceChannel(input: { userId: string; spaceId: string; connectionId: string; patch: { config?: ChannelConfig | null; scope?: string[] | null } }): Promise<SpaceChannelRow> {
+/** Config is the Space's to change; the scope and the allowed actions say what a bot does, so only its owner changes them. */
+export async function updateSpaceChannel(input: { userId: string; spaceId: string; connectionId: string; patch: { config?: ChannelConfig | null; scope?: string[] | null; actions?: string[] } }): Promise<SpaceChannelRow> {
   const channel = await db.transaction(async (tx) => {
-    if (input.patch.scope !== undefined) await lockConnection(tx, input.userId, input.connectionId);
+    if (input.patch.scope !== undefined || input.patch.actions !== undefined) {
+      const connection = await lockConnection(tx, input.userId, input.connectionId);
+      assertActions(connection.connector, input.patch.actions ?? []);
+    }
     const [current] = await tx.select().from(spaceChannels)
       .where(and(eq(spaceChannels.spaceId, input.spaceId), eq(spaceChannels.connectionId, input.connectionId))).limit(1);
     if (!current) throw new SpaceChannelError(404, "channel not bound to this space");
@@ -96,6 +114,7 @@ export async function updateSpaceChannel(input: { userId: string; spaceId: strin
       .set({
         ...(input.patch.config !== undefined ? { config: input.patch.config } : {}),
         ...(input.patch.scope !== undefined ? { scope: input.patch.scope } : {}),
+        ...(input.patch.actions !== undefined ? { actions: input.patch.actions } : {}),
       })
       .where(eq(spaceChannels.id, current.id))
       .returning();

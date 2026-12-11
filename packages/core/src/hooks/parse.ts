@@ -1,5 +1,6 @@
 import { parse as parseYaml } from "yaml";
 import {
+  CONNECTION_MESSAGE_EVENT,
   PLATFORM_HOOKS_DIR,
   PROMPT_HOOK_DEFAULT_TIMEOUT_SECS,
   PROMPT_HOOK_EVENT,
@@ -143,8 +144,13 @@ export function parseSpaceHookDefinition(raw: string, path: string, options: { d
     ignoreSessionIds: normalizeStringList(on?.ignoreSessionIds),
     sources: normalizeStringList(on?.sources),
     labels: normalizeLabelFilter(on?.labels),
+    connections: normalizeStringList(on?.connections),
+    chats: normalizeStringList(on?.chats),
     secret: parseWebhookSecret(on?.secret, normalizedPath),
   };
+  if ((triggerFilters.connections || triggerFilters.chats) && eventValue !== CONNECTION_MESSAGE_EVENT) {
+    throw new Error(`on.connections and on.chats are only supported for ${CONNECTION_MESSAGE_EVENT} in ${normalizedPath}`);
+  }
   if (triggerFilters.labels && eventValue !== "session.turn.finalized") {
     throw new Error(`on.labels is only supported for session.turn.finalized in ${normalizedPath}`);
   }

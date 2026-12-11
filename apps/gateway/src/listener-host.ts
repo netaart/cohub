@@ -1,28 +1,21 @@
+import type { ChannelConnectorId } from "@cohub/protocol";
 import {
   gatewayListenerChannelsKey,
   routeListenerChannel,
-  type ChannelConfig,
   type GatewayListenerChannel,
   type PlannedGatewayOutboundCommand,
 } from "@cohub/protocol/gateway";
 import { createLogger } from "@cohub/infra/logging";
 import { reportListenerRefused } from "./api-client.js";
 import { publishInboundEvent } from "./bus.js";
-import type { Admission, InboundFacts, ListenerContext } from "./providers/base.js";
+import { answers, connectionMessageEvent } from "./listener-rules.js";
+import type { Admission, ListenerContext } from "./providers/base.js";
 import { redisCommandClient } from "./redis.js";
+import { enqueueSpaceHookFromEvent } from "./space-hooks.js";
 
 const logger = createLogger({ serviceName: "cohub-gateway" });
 const CHANNELS_TTL_MS = 3000;
 const channelsCache = new Map<string, { expiresAt: number; channels: GatewayListenerChannel[] }>();
-
-type MentionPolicy = { inbound?: { requireMentionInGuild?: boolean; requireMentionInGroup?: boolean } };
-
-/** Outside direct chats a channel answers only when addressed, unless its config says otherwise. */
-export function answers(config: ChannelConfig | null, facts: InboundFacts): boolean {
-  if (facts.direct || facts.mentioned) return true;
-  const inbound = (config as MentionPolicy | null)?.inbound;
-  return (inbound?.requireMentionInGuild ?? inbound?.requireMentionInGroup) === false;
-}
 
 /** The Space channels on a connection, as the API last wrote them. Read on every message, so held briefly. */
 async function channelsOf(connectionId: string): Promise<GatewayListenerChannel[]> {
@@ -52,7 +45,7 @@ export function forgetListener(connectionId: string) {
   channelsCache.delete(connectionId);
 }
 
-export function createListenerContext(id: string, credentials: Record<string, unknown>): ListenerContext {
+export function createListenerContext(id: string, connector: ChannelConnectorId, credentials: Record<string, unknown>): ListenerContext {
   const route = async (scope: string[]) => admissionOf(routeListenerChannel(await channelsOf(id), scope));
   let refused = false;
   return {
@@ -63,7 +56,12 @@ export function createListenerContext(id: string, credentials: Record<string, un
       const admission = await route(facts.scope);
       return admission && answers(admission.config, facts) ? admission : null;
     },
-    emit: publishInboundEvent,
+    async emit(event) {
+      const channel = (await channelsOf(id)).find((candidate) => candidate.id === event.channelId);
+      if (channel && event.eventType === "message_create") void enqueueSpaceHookFromEvent(connectionMessageEvent({ id, connector }, channel.spaceId, event));
+      if (channel?.config?.inbound?.chat === false) return;
+      await publishInboundEvent(event);
+    },
     refused(reason) {
       if (refused) return;
       refused = true;

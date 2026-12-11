@@ -20,7 +20,7 @@ export function findConnection(result: ConnectionsResponse, ref: string): Connec
 
 const statusLabel = (connection: Connection) => connection.status === "active" ? "active" : "connect again";
 
-function parseInput(value: string | undefined): Record<string, unknown> {
+export function parseInput(value: string | undefined): Record<string, unknown> {
   if (!value) return {};
   try {
     const parsed: unknown = JSON.parse(value);

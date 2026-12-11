@@ -22,6 +22,7 @@ export const SPACE_HOOKABLE_EVENTS = [
   "task.updated",
   "webhook",
   "session.prompt.submit",
+  "connection.message",
 ] as const;
 
 export type SpaceHookableEvent = (typeof SPACE_HOOKABLE_EVENTS)[number];
@@ -33,6 +34,24 @@ export type SpaceHookableEvent = (typeof SPACE_HOOKABLE_EVENTS)[number];
  */
 export const SPACE_HOOK_WEBHOOK_EVENT = "webhook" satisfies SpaceHookableEvent;
 export const SPACE_HOOK_WEBHOOK_BODY_MAX_BYTES = 64 * 1024;
+
+/** A message someone sent to a connection the Space listens on. */
+export const CONNECTION_MESSAGE_EVENT = "connection.message" satisfies SpaceHookableEvent;
+export const CONNECTION_MESSAGE_TEXT_MAX_CHARS = 8000;
+/**
+ * Source of what a hook runs for a connection event. Its input was written outside Cohub, so it acts on
+ * connections only through the actions the Space's channel allows.
+ */
+export const CONNECTION_HOOK_SOURCE = "connection_hook";
+
+export type ConnectionMessagePayload = {
+  connectionId: string;
+  connector: string;
+  chatId: string;
+  messageId: string;
+  sender: { id: string; name: string | null };
+  text: string;
+};
 export const SPACE_HOOK_WEBHOOK_SECRET_HEADER = "x-cohub-webhook-secret";
 
 const SPACE_HOOK_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;

@@ -8,6 +8,10 @@ export type ChannelModelConfig = {
 
 export type BaseChannelConfig = {
   model?: ChannelModelConfig | null;
+  inbound?: {
+    /** False keeps messages out of Chats: the Space only receives them as `connection.message` hook events. */
+    chat?: boolean;
+  };
 };
 
 export type DiscordChannelConfig = BaseChannelConfig & {

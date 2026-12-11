@@ -23,7 +23,7 @@ import {
 import { resolveSessionTurnOrigin } from "@cohub/core/sessions";
 import { turnEventRequestSource } from "@cohub/protocol/model";
 import { buildAppActionCommand } from "@cohub/core/apps";
-import { SPACE_HOOK_TASK_TYPE, type SpaceHookEventEnvelope } from "@cohub/protocol";
+import { CONNECTION_HOOK_SOURCE, CONNECTION_MESSAGE_EVENT, SPACE_HOOK_TASK_TYPE, type SpaceHookEventEnvelope } from "@cohub/protocol";
 import { hookAttributionId } from "@cohub/protocol/model-usage";
 import { APP_ACTION_EXECUTION_SOURCE } from "@cohub/protocol/task";
 import type { TaskPayload } from "@cohub/protocol/task";
@@ -102,6 +102,9 @@ function parseEvent(data: Record<string, unknown>): SpaceHookEventEnvelope {
   };
 }
 
+/** What a connection event starts carries text written outside Cohub; its source keeps it off the owner's other connections. */
+const hookSource = (event: SpaceHookEventEnvelope) => event.type === CONNECTION_MESSAGE_EVENT ? CONNECTION_HOOK_SOURCE : undefined;
+
 async function runPromptHook(input: {
   spaceId: string;
   userId: string;
@@ -177,7 +180,7 @@ async function runPromptHook(input: {
           env: input.hookEnv,
         }),
       }],
-      source: "space_hook",
+      source: hookSource(input.event) ?? "space_hook",
       requestSource,
       origin,
       ...(prompt.model ? { harness: "cohub" as const } : {}),
@@ -308,7 +311,7 @@ async function runCommandHook(input: {
             action: uses.action,
             viewerUserId: input.userId,
           }
-        : {}),
+        : { source: hookSource(input.event) }),
       attribution: uses
         ? { kind: "app_action", id: uses.appId, versionId: uses.appVersionId }
         : { kind: "hook", id: hookAttributionId(input.spaceId, input.hook.path) },

@@ -236,7 +236,7 @@ export class FeishuListener implements ConnectorListener {
     const event = data as {
       event_id?: string;
       app_id?: string;
-      sender?: { sender_id: { open_id?: string; user_id?: string } };
+      sender?: { sender_type?: string; sender_id: { open_id?: string; user_id?: string } };
       message?: {
         message_id: string;
         chat_id: string;
@@ -267,6 +267,8 @@ export class FeishuListener implements ConnectorListener {
 
     const msg = event.message;
     if (!msg) return;
+    // What an app wrote, this bot included, is never an inbound message: answering it would loop.
+    if (event.sender?.sender_type === "app") return;
 
     // Expired message filter (5 min)
     if (msg.create_time) {

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { routeListenerChannel } from "@cohub/protocol/gateway";
 import { refusesCredentials } from "./channel-health.js";
-import { answers } from "./listener-host.js";
+import { answers, connectionMessageEvent } from "./listener-rules.js";
 
 test("a message goes to the channel that names its chat, then to the one that covers the rest", () => {
   const rest = { id: "rest", scope: null };
@@ -31,4 +31,27 @@ test("only a rejected sign-in counts as refused credentials", () => {
   assert.equal(refusesCredentials(new Error("An invalid token was provided.")), true);
   assert.equal(refusesCredentials(new Error("connect ETIMEDOUT")), false);
   assert.equal(refusesCredentials(new Error("WebSocket closed: code=4014")), false);
+});
+
+test("a message reaches hooks under the service's id, as text", () => {
+  const event = connectionMessageEvent({ id: "conn-1", connector: "discord_bot" }, "space-1", {
+    eventId: "evt-1",
+    eventType: "message_create",
+    timestamp: 1_700_000_000_000,
+    channelId: "channel-1",
+    provider: "discord",
+    externalChatId: "chat-2",
+    externalMessageId: "msg-3",
+    conversation: { id: "chat-2" },
+    sender: { id: "user-4" },
+    content: [{ type: "text", text: "deploy" }, { type: "image", url: "https://cdn.example/a.png" } as never, { type: "text", text: "now" }],
+  });
+
+  assert.deepEqual(event, {
+    id: "conn-1:msg-3",
+    type: "connection.message",
+    timestamp: 1_700_000_000_000,
+    spaceId: "space-1",
+    payload: { connectionId: "conn-1", connector: "discord_bot", chatId: "chat-2", messageId: "msg-3", sender: { id: "user-4", name: null }, text: "deploy\nnow" },
+  });
 });

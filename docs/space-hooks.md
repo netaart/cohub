@@ -120,6 +120,7 @@ Supported events:
 - `app.version.published`
 - `task.updated` — fires on task run state transitions (`pending`→`running`→`completed`/`failed`); payload carries the task record and `changed` fields. `space_hook` tasks and the `run_command` children they spawn are filtered out to prevent re-entrant loops.
 - `webhook` — an inbound HTTP trigger addressed by file name, see below.
+- `connection.message` — a message someone sent to a bot the Space listens on, see [Connection messages](#connection-messages). Optional `connections` / `chats` filters.
 - `session.prompt.submit` — runs **before** a prompt becomes a Turn and may change or block it, see [Prompt hooks](#prompt-hooks).
 
 ## Webhook triggers
@@ -147,6 +148,36 @@ curl -X POST https://<api>/api/spaces/<spaceId>/webhooks/mail \
 `on.secret` is optional. Pass it as `x-cohub-webhook-secret` or `?secret=`.
 The JSON body is `COHUB_HOOK_WEBHOOK_BODY` (64 KB max). The response is
 `{ taskRunId, hook, eventId }`.
+
+## Connection messages
+
+A Space that uses a connection as a channel (Space settings → Channels, `cohub spaces channels`) receives each message the channel admits as `connection.message`: direct messages, and group messages that mention the bot unless the channel's config drops that rule.
+
+```yaml
+schema: cohub.space-hook.v1
+
+on:
+  event: connection.message
+  # Optional. Connection ids or connector names; omit = every channel of the Space.
+  connections: [feishu_bot]
+  # Optional chat ids; omit = every chat.
+  chats: [oc_1a2b3c]
+
+run: |
+  text=$(jq -r .text <<<"$COHUB_HOOK_CONNECTION_MESSAGE")
+  id=$(jq -r .messageId <<<"$COHUB_HOOK_CONNECTION_MESSAGE")
+  cohub spaces channels run "$COHUB_HOOK_CONNECTION_ID" reply_message \
+    --input "$(jq -n --arg id "$id" --arg text "Got it: $text" '{messageId:$id,text:$text}')"
+```
+
+`COHUB_HOOK_CONNECTION_MESSAGE` is JSON: `{ connectionId, connector, chatId, messageId, sender: { id, name }, text }`. A `prompt` hook gets it quoted in the hook context, marked as written outside Cohub.
+
+The sender is not a Cohub user, so what the hook runs is held to what the channel allows:
+
+- It cannot use the owner's connections (`cohub connections …` answers 403).
+- It acts on the bot with `cohub spaces channels run <connection> <action>`, and only the actions the connection's owner allowed on this channel (`cohub spaces channels set <connection> --action send_message`). None are allowed by default.
+
+The channel still opens a Chat for the message and answers it. Set `inbound.chat` to `false` in the channel's config for a Space that only handles messages in hooks. A message the service delivers twice fires once, and what the bot itself sends never fires.
 
 ## Trigger
 
@@ -256,6 +287,13 @@ COHUB_HOOK_TASK_ERROR          # "" unless task.updated
 COHUB_HOOK_FS_CHANGE_COUNT
 COHUB_HOOK_FS_PATHS          # newline-separated, hard-capped at 100
 COHUB_HOOK_FS_KINDS          # comma-separated
+```
+
+`connection.message` extras (always present for that event):
+
+```text
+COHUB_HOOK_CONNECTION_ID       # the connection the message came in on
+COHUB_HOOK_CONNECTION_MESSAGE  # JSON: connectionId, connector, chatId, messageId, sender, text
 ```
 
 `webhook` extras (always present for that event):
