@@ -1,5 +1,20 @@
 [
 	{
+		"version": "2.128",
+		"date": "2026-12-11",
+		"tags": ["v2.128.0"],
+		"highlights": [
+			"**Gift balance**: Users can now give purchased balance to another Cohub user or as a shareable gift card link anyone can claim. The `/gifts` page takes an amount and note and pays from balance or card, `/gift/<id>` claims it, and Settings → Billing → Gifts copies links and takes unclaimed gifts back. Take-backs reverse the original debit into the grants it came from, keeping their expiry, and a recovery job completes or refunds gifts interrupted mid-way without touching a debit that paid for another code. Gift rows appear in the balance ledger, gift notices reach push and email through a new worker notification job, and the SDK/CLI expose `gifts` (`catalog`, `list`, `create`, `get`, `claim`, `reclaim`) plus a `gift` notification kind.",
+			"**Connection management**: Connections are now nameable and inspectable on dedicated detail pages that show where each is used, its listener's health, state history and recent Chats, with a catalog grouped into bots and accounts. Owners can unbind a connection from one Space, disconnect it everywhere, or reconnect for missed scopes while refusing a different account, including on a QR re-scan. Space settings add channels through a wizard with a picker of chats the bot has already seen. The gateway keeps listener state in capped Redis keys and pushes `connections.health.changed` and `space.channels.changed` in realtime instead of polling, and recent Chats come from a single indexed range per channel with no counting queries. SDK and CLI gain rename, unbind, chats and activity.",
+			"**SDK breaking cleanup**: `@neta-art/cohub` 13.42 removes the Work-era aliases and deprecated surfaces long promised for removal: `Work*`, `UiCommand*` and `RealtimeWork*` types, `client.works`/`workCommerce`/`ui`, `createWorkRuntime`, `parseWorkRef`, the `work` client option and legacy call shapes now have only their `App*`/`Desktop*` equivalents. Old `work://` refs and `cohub.work.*` bridge messages are kept so already-published Apps keep working.",
+			"**Compatibility sweep**: Compatibility paths verified unused in production were removed across the API, worker, gateway and web — legacy space-hook partitioning fallbacks, unversioned billing retry payloads, dead API query aliases (`/api/ui/commands`, `balance-activities ?page=`, references aliases), singular config fallbacks and the pre-May recent-space key — trimming fallback logic from the hot paths."
+		],
+		"fixes": [
+			"Usage limit resets always show date and time, with a minute-refreshing countdown in the tooltip, so a reset tomorrow morning is no longer confused with one later today.",
+			"Taking back an unclaimed gift no longer fails with a 409: the take-back is recorded as the redemption code's revoke reason, so credit reliably returns to its source grants."
+		]
+	},
+	{
 		"version": "2.127",
 		"date": "2026-12-11",
 		"tags": ["v2.127.1", "v2.127.0"],
