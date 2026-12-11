@@ -101,7 +101,7 @@ export type WeChatMessageItem = {
 
 export type WeChatMessage = {
   seq?: number;
-  message_id?: number;
+  message_id?: string;
   from_user_id?: string;
   to_user_id?: string;
   client_id?: string;

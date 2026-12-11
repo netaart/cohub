@@ -16,6 +16,7 @@ import {
 const logger = createLogger({ serviceName: "cohub-gateway" });
 const DEFAULT_LONG_POLL_TIMEOUT_MS = 35_000;
 const DEFAULT_API_TIMEOUT_MS = 15_000;
+const SESSION_EXPIRED_CODE = -14;
 const WECHAT_ILINK_APP_ID = "bot";
 const WECHAT_ILINK_APP_CLIENT_VERSION = "132099";
 
@@ -69,7 +70,47 @@ const withTimeoutSignal = (timeoutMs: number, externalSignal?: AbortSignal) => {
   };
 };
 
-async function postJson(params: {
+type WeChatResult = { ret?: number; errcode?: number; errmsg?: string };
+type WeChatBodyFailure = "empty_body" | "invalid_json" | "non_object" | "invalid_result_code";
+type WeChatFailure = WeChatBodyFailure | "http_status" | "result_code";
+type WeChatResponseInfo = WeChatResult & { status: number; contentType: string | null; bytes: number };
+
+export class WeChatApiError extends Error {
+  override name = "WeChatApiError";
+  constructor(label: string, readonly reason: WeChatFailure, readonly response: WeChatResponseInfo) {
+    const { ret, errcode, errmsg } = response;
+    const result = Object.entries({ ret, errcode, errmsg }).filter(([, value]) => value !== undefined).map(([key, value]) => `${key}=${value}`);
+    super([`${label} failed: ${reason}`, `status=${response.status}`, ...result].join(" "));
+  }
+
+  get sessionExpired() {
+    return this.response.ret === SESSION_EXPIRED_CODE || this.response.errcode === SESSION_EXPIRED_CODE;
+  }
+}
+
+const UINT64_ID_FIELDS = new Set(["message_id", "msg_id", "svr_id"]);
+
+export const parseWeChatJson = (text: string): unknown =>
+  JSON.parse(text, (key, value: unknown, context?: { source?: string }) =>
+    typeof value === "number" && UINT64_ID_FIELDS.has(key) && context?.source ? context.source : value);
+
+const isResultCode = (value: unknown) => value === undefined || Number.isInteger(value);
+
+const readWeChatResult = (text: string): WeChatResult | WeChatBodyFailure => {
+  if (!text.trim()) return "empty_body";
+  let value: unknown;
+  try {
+    value = parseWeChatJson(text);
+  } catch {
+    return "invalid_json";
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return "non_object";
+  const { ret, errcode } = value as WeChatResult;
+  return isResultCode(ret) && isResultCode(errcode) ? value as WeChatResult : "invalid_result_code";
+};
+
+// Per openclaw-weixin, ret and errcode are optional; only non-zero values fail.
+async function requestWeChatJson<T extends object = WeChatResult>(params: {
   baseUrl: string;
   endpoint: string;
   token?: string;
@@ -77,7 +118,7 @@ async function postJson(params: {
   timeoutMs: number;
   signal?: AbortSignal;
   label: string;
-}) {
+}): Promise<T> {
   const { signal, cleanup } = withTimeoutSignal(params.timeoutMs, params.signal);
   try {
     const url = new URL(params.endpoint, ensureTrailingSlash(resolveWeChatBaseUrl(params.baseUrl)));
@@ -88,8 +129,14 @@ async function postJson(params: {
       signal,
     });
     const text = await response.text();
-    if (!response.ok) throw new Error(`${params.label} failed ${response.status}: ${text.slice(0, 300)}`);
-    return text;
+    const result = readWeChatResult(text);
+    const info = { status: response.status, contentType: response.headers.get("content-type"), bytes: Buffer.byteLength(text) };
+    const errmsg = typeof result === "object" && typeof result.errmsg === "string" ? result.errmsg.slice(0, 300) : undefined;
+    const fields = typeof result === "object" ? { ret: result.ret, errcode: result.errcode, errmsg } : {};
+    if (!response.ok) throw new WeChatApiError(params.label, "http_status", { ...info, ...fields });
+    if (typeof result === "string") throw new WeChatApiError(params.label, result, info);
+    if ((result.ret ?? 0) !== 0 || (result.errcode ?? 0) !== 0) throw new WeChatApiError(params.label, "result_code", { ...info, ...fields });
+    return result as T;
   } finally {
     cleanup();
   }
@@ -103,13 +150,12 @@ export async function getWeChatUpdates(params: {
   signal?: AbortSignal;
   botAgent?: string;
 }): Promise<WeChatGetUpdatesResponse> {
-  const timeoutMs = params.timeoutMs ?? DEFAULT_LONG_POLL_TIMEOUT_MS;
   try {
-    const text = await postJson({
+    return await requestWeChatJson<WeChatGetUpdatesResponse>({
       baseUrl: params.baseUrl,
       endpoint: "ilink/bot/getupdates",
       token: params.token,
-      timeoutMs,
+      timeoutMs: params.timeoutMs ?? DEFAULT_LONG_POLL_TIMEOUT_MS,
       signal: params.signal,
       label: "wechat getUpdates",
       body: {
@@ -117,7 +163,6 @@ export async function getWeChatUpdates(params: {
         base_info: { bot_agent: sanitizeBotAgent(params.botAgent) },
       },
     });
-    return JSON.parse(text) as WeChatGetUpdatesResponse;
   } catch (error) {
     if (error instanceof Error && error.name === "AbortError") {
       if (params.signal?.aborted) throw error;
@@ -127,37 +172,18 @@ export async function getWeChatUpdates(params: {
   }
 }
 
-export async function notifyWeChatStart(params: {
-  baseUrl: string;
-  token: string;
-  botAgent?: string;
-}) {
-  const text = await postJson({
+const notifyWeChat = (action: "Start" | "Stop", params: { baseUrl: string; token: string; botAgent?: string }) =>
+  requestWeChatJson({
     baseUrl: params.baseUrl,
-    endpoint: "ilink/bot/msg/notifystart",
+    endpoint: `ilink/bot/msg/notify${action.toLowerCase()}`,
     token: params.token,
     timeoutMs: DEFAULT_API_TIMEOUT_MS,
-    label: "wechat notifyStart",
+    label: `wechat notify${action}`,
     body: { base_info: { bot_agent: sanitizeBotAgent(params.botAgent) } },
   });
-  return JSON.parse(text) as { ret?: number; errcode?: number; errmsg?: string };
-}
 
-export async function notifyWeChatStop(params: {
-  baseUrl: string;
-  token: string;
-  botAgent?: string;
-}) {
-  const text = await postJson({
-    baseUrl: params.baseUrl,
-    endpoint: "ilink/bot/msg/notifystop",
-    token: params.token,
-    timeoutMs: DEFAULT_API_TIMEOUT_MS,
-    label: "wechat notifyStop",
-    body: { base_info: { bot_agent: sanitizeBotAgent(params.botAgent) } },
-  });
-  return JSON.parse(text) as { ret?: number; errcode?: number; errmsg?: string };
-}
+export const notifyWeChatStart = (params: { baseUrl: string; token: string; botAgent?: string }) => notifyWeChat("Start", params);
+export const notifyWeChatStop = (params: { baseUrl: string; token: string; botAgent?: string }) => notifyWeChat("Stop", params);
 
 export async function getWeChatUploadUrl(params: {
   baseUrl: string;
@@ -172,7 +198,7 @@ export async function getWeChatUploadUrl(params: {
   botAgent?: string;
   signal?: AbortSignal;
 }) {
-  const text = await postJson({
+  return requestWeChatJson<WeChatGetUploadUrlResponse>({
     baseUrl: params.baseUrl,
     endpoint: "ilink/bot/getuploadurl",
     token: params.token,
@@ -191,19 +217,19 @@ export async function getWeChatUploadUrl(params: {
       base_info: { bot_agent: sanitizeBotAgent(params.botAgent) },
     },
   });
-  return JSON.parse(text) as WeChatGetUploadUrlResponse;
 }
 
-export async function sendWeChatMessageItems(params: {
+type WeChatSendParams = {
   baseUrl: string;
   token: string;
   to: string;
-  items: WeChatMessageItem[];
   contextToken?: string | null;
   botAgent?: string;
-  label?: string;
+  commandId?: string;
   signal?: AbortSignal;
-}): Promise<{ externalMessageId: string }> {
+};
+
+export async function sendWeChatMessageItems(params: WeChatSendParams & { items: WeChatMessageItem[] }): Promise<{ externalMessageId: string }> {
   const clientId = crypto.randomUUID();
   const body: WeChatSendMessageRequest & { base_info: { bot_agent: string } } = {
     msg: {
@@ -219,55 +245,34 @@ export async function sendWeChatMessageItems(params: {
   };
 
   if (!body.msg.context_token) {
-    logger.warn(`[WeChat] sending without context token to=${params.to}`);
+    logger.warn("[WeChat] Sending without context token", { commandId: params.commandId });
   }
 
-  let responseText: string;
   try {
     params.signal?.throwIfAborted();
-    responseText = await postJson({
+    await requestWeChatJson({
       baseUrl: params.baseUrl,
       endpoint: "ilink/bot/sendmessage",
       token: params.token,
       timeoutMs: DEFAULT_API_TIMEOUT_MS,
       signal: params.signal,
-      label: params.label ?? "wechat sendMessage",
+      label: "wechat sendMessage",
       body,
     });
   } catch (error) {
+    if (error instanceof WeChatApiError) {
+      if (error.reason === "result_code") throw error;
+      const { status, contentType, bytes } = error.response;
+      logger.warn("[WeChat] Send outcome unknown", { commandId: params.commandId, reason: error.reason, status, contentType, bytes });
+    }
     throw new OutboundDeliveryUnknownError(`WeChat send outcome unknown: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
-  }
-  let response: { ret?: number; errcode?: number; errmsg?: string };
-  try {
-    response = JSON.parse(responseText);
-    if (!response || (response.ret === undefined && response.errcode === undefined)) throw new Error("Missing WeChat result code");
-  } catch (error) {
-    throw new OutboundDeliveryUnknownError("Invalid WeChat send response", { cause: error });
-  }
-  if ((response.ret !== undefined && response.ret !== 0) || (response.errcode !== undefined && response.errcode !== 0)) {
-    throw new Error(`WeChat send failed ret=${response.ret} errcode=${response.errcode}: ${response.errmsg ?? ""}`);
   }
   return { externalMessageId: clientId };
 }
 
-export async function sendWeChatTextMessage(params: {
-  baseUrl: string;
-  token: string;
-  to: string;
-  text: string;
-  contextToken?: string | null;
-  botAgent?: string;
-  signal?: AbortSignal;
-}) {
+export async function sendWeChatTextMessage({ text, ...params }: WeChatSendParams & { text: string }) {
   return sendWeChatMessageItems({
-    baseUrl: params.baseUrl,
-    token: params.token,
-    to: params.to,
-    contextToken: params.contextToken,
-    botAgent: params.botAgent,
-    signal: params.signal,
-    items: params.text.trim()
-      ? [{ type: WeChatMessageItemType.TEXT, text_item: { text: params.text } }]
-      : [],
+    ...params,
+    items: text.trim() ? [{ type: WeChatMessageItemType.TEXT, text_item: { text } }] : [],
   });
 }
