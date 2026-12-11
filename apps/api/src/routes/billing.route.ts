@@ -187,7 +187,6 @@ router.get("/quotas", async (c) => {
 });
 
 const ACTIVITY_LIMIT = 100;
-const LEGACY_ACTIVITY_MAX_OFFSET = 2_000;
 
 router.get("/balance-activities", async (c) => {
   const user = useAuth(c);
@@ -200,31 +199,18 @@ router.get("/balance-activities", async (c) => {
   if (filter && !(BILLING_BALANCE_ACTIVITY_FILTERS as readonly string[]).includes(filter)) {
     return c.json({ message: "Invalid filter" }, 400);
   }
-  // Requests without a cursor also answer older page-number clients (SDK <= 13.x).
-  const legacyPage = cursor ? null : parsePositiveInt(c.req.query("page"), 1, 10_000);
   const limit = parsePositiveInt(c.req.query("limit"), 50, ACTIVITY_LIMIT);
-  const offset = legacyPage ? (legacyPage - 1) * limit : 0;
-  if (legacyPage && offset >= LEGACY_ACTIVITY_MAX_OFFSET) {
-    return c.json({
-      activities: { userId: user.uuid, billing: billingOperations.status, tokenType: resolved.tokenType, limit, items: [], nextCursor: null, page: legacyPage, pagination: { hasMore: false, nextPage: null } },
-    });
-  }
   const activities = await billingOperations.listBalanceActivities({
     userId: user.uuid,
     tokenType: resolved.tokenType,
     cursor,
-    offset,
     limit,
     filter: filter as BillingBalanceActivityFilter | undefined,
     quotaTokenTypes: [...(await quotaParameters()).keys()],
   });
   const tagged = await readLedgerTags(db, await labelGiftActivities(user.uuid, activities.items));
   const items = tagged.map(({ actorUserId: _actor, ...item }) => item);
-  if (!legacyPage) return c.json({ activities: { ...activities, items } });
-  const hasMore = activities.nextCursor !== null && offset + limit < LEGACY_ACTIVITY_MAX_OFFSET;
-  return c.json({
-    activities: { ...activities, items, page: legacyPage, pagination: { hasMore, nextPage: hasMore ? legacyPage + 1 : null } },
-  });
+  return c.json({ activities: { ...activities, items } });
 });
 
 router.post("/checkout-confirmation", async (c) => {

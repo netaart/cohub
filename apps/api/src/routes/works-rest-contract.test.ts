@@ -43,7 +43,6 @@ const WEB_DIRECT_PATHS = [
 /** Canonical -> legacy prefix pairs kept mounted with identical payloads. */
 const LEGACY_PREFIXES: Array<[canonical: string, legacy: string]> = [
   ["/api/apps", "/api/works"],
-  ["/api/desktop/commands", "/api/ui/commands"],
 ];
 
 /** Normalize a template string: `${...}` interpolations become `:p` segments. */

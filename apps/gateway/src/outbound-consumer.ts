@@ -130,8 +130,7 @@ const processEntry = async (nodeId: string, stream: string, id: string, fields: 
         delete: (itemId) => redis.hdel(progressKey, `item:${itemId}`),
       }, signal),
     };
-    const legacyAttempt = cmd.meta?.deliveryAttempt;
-    let attempt = Number(await redis.hget(progressKey, "attempt")) || (typeof legacyAttempt === "number" ? legacyAttempt : 0);
+    let attempt = Number(await redis.hget(progressKey, "attempt")) || 0;
     let result: GatewayOutboundResult = { success: false, error: "Outbound attempts exhausted" };
     while (attempt < 3) {
       signal.throwIfAborted();

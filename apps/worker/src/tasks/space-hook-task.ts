@@ -15,7 +15,6 @@ import {
   buildSpaceHookPromptText,
   loadSpaceHookDefinitions,
   mergeSpaceHookExecutionEnv,
-  partitionSpaceHooksForEvent,
   spaceHookMatchesEvent,
   type SpaceHookDefinition,
   type SpaceHookRunResult,
@@ -371,7 +370,7 @@ async function resolveTaskRunRecordId(jobId: string) {
 
 type MatchedHookReference = {
   path: string;
-  fingerprint: string | null;
+  fingerprint: string;
 };
 
 function parseMatchedHooks(data: Record<string, unknown>): MatchedHookReference[] | null {
@@ -385,14 +384,6 @@ function parseMatchedHooks(data: Record<string, unknown>): MatchedHookReference[
     matched.push({ path, fingerprint });
   }
   return matched;
-}
-
-function parseMatchedPaths(data: Record<string, unknown>): string[] | null {
-  if (!Array.isArray(data.matchedPaths)) return null;
-  const paths = data.matchedPaths
-    .filter((value): value is string => typeof value === "string" && value.trim().length > 0)
-    .map((value) => value.trim());
-  return paths.length > 0 ? paths : [];
 }
 
 /** User-visible execution task, enqueued after dispatch matches at least one hook. */
@@ -422,9 +413,8 @@ registerTask(SPACE_HOOK_TASK_TYPE, async (job, context) => {
     };
   }
 
-  const matchedHooks = parseMatchedHooks(data);
-  const matchedPaths = matchedHooks === null ? parseMatchedPaths(data) : null;
-  if ((matchedHooks && matchedHooks.length === 0) || (matchedPaths && matchedPaths.length === 0)) {
+  const references = parseMatchedHooks(data) ?? [];
+  if (references.length === 0) {
     return {
       eventId: event.id,
       eventType: event.type,
@@ -441,19 +431,9 @@ registerTask(SPACE_HOOK_TASK_TYPE, async (job, context) => {
     redis: redisCommandClient,
   });
   const byPath = new Map(loaded.definitions.map((definition) => [definition.path, definition]));
-  const legacyPartition = matchedHooks === null && matchedPaths === null
-    ? partitionSpaceHooksForEvent(loaded.definitions, event)
-    : null;
-  const references: MatchedHookReference[] = matchedHooks
-    ?? matchedPaths?.map((path) => ({ path, fingerprint: null }))
-    ?? legacyPartition?.matched.map((definition) => ({ path: definition.path, fingerprint: null }))
-    ?? [];
 
   const toRun: SpaceHookDefinition[] = [];
-  const preflight: SpaceHookRunResult[] = legacyPartition?.skipped.map((item) => ({
-    ...item,
-    status: "skipped",
-  })) ?? [];
+  const preflight: SpaceHookRunResult[] = [];
   for (const reference of references) {
     const definition = byPath.get(reference.path);
     if (!definition) {
@@ -464,10 +444,7 @@ registerTask(SPACE_HOOK_TASK_TYPE, async (job, context) => {
       });
       continue;
     }
-    if (
-      reference.fingerprint
-      && buildSpaceHookDefinitionFingerprint(definition) !== reference.fingerprint
-    ) {
+    if (buildSpaceHookDefinitionFingerprint(definition) !== reference.fingerprint) {
       preflight.push({
         path: reference.path,
         action: definition.action,

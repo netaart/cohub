@@ -555,7 +555,6 @@ export type BillingBalanceActivityListInput = BillingUserRef & {
   createCustomer?: boolean;
   tokenType?: CohubBillingTokenType;
   cursor?: string | null;
-  offset?: number;
   limit?: number;
   filter?: BillingBalanceActivityFilter;
   /** Quota tokens whose fully covered usage appears in the feed at no charge. */

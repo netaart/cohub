@@ -1724,7 +1724,6 @@ export function createTalesofaiBillingOperations(
     const page = await readLedger({
       sources: ledgerSources({ userId: input.userId, tokenType, filter: input.filter, quotaTokenTypes: input.quotaTokenTypes, usageType: input.usageType }),
       cursor: input.cursor ?? null,
-      offset: input.offset,
       limit,
     });
     return list(page.items, page.nextCursor);

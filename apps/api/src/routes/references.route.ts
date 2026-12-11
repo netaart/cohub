@@ -79,7 +79,7 @@ const REFERENCES_PERMISSION = "references.view" as const;
  */
 router.get("/", async (c) => {
   const user = getOptionalAuth(c);
-  const ref = parseResourceRef(c.req.query("source") ?? c.req.query("resource"));
+  const ref = parseResourceRef(c.req.query("source"));
   if (!ref) return c.json({ message: "invalid or missing source" }, 400);
   if (!requireValidId(ref.id)) return c.json({ message: "invalid resource id" }, 400);
 
@@ -122,7 +122,7 @@ router.get("/", async (c) => {
  */
 router.get("/aggregate", async (c) => {
   const user = getOptionalAuth(c);
-  const spaceId = c.req.query("space") ?? c.req.query("spaceId");
+  const spaceId = c.req.query("space");
   if (!spaceId || !requireValidId(spaceId)) return c.json({ message: "invalid or missing space" }, 400);
   if (!(await hasPermission(user, REFERENCES_PERMISSION, { spaceId }))) return authzDenied(c);
 

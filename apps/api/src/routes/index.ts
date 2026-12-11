@@ -92,7 +92,6 @@ router.route("/api", createAppCommerceRouter("works"));
 router.route("/api/users", usersRouter);
 router.route("/api/references", referencesRouter);
 router.route("/api/desktop/commands", desktopCommandsRouter);
-router.route("/api/ui/commands", desktopCommandsRouter);
 router.route("/", previewRouter);
 router.route("/internal", internalRouter);
 

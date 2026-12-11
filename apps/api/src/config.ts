@@ -274,11 +274,11 @@ export const config: AppConfig = {
   checkpointAssetOssSecretAccessKey: process.env.CHECKPOINT_ASSET_OSS_SECRET_ACCESS_KEY ?? process.env.TURN_OBJECT_S3_SECRET_ACCESS_KEY,
   routerStatusUrl: process.env.ROUTER_STATUS_URL?.trim() || undefined,
   previewHostnames: parseDomainList(
-    process.env.PREVIEW_HOSTNAMES ?? process.env.PREVIEW_HOSTNAME,
+    process.env.PREVIEW_HOSTNAMES,
     [],
   ),
   sandboxPublicDomains: parseDomainList(
-    process.env.SANDBOX_PUBLIC_DOMAINS ?? process.env.SANDBOX_PUBLIC_DOMAIN,
+    process.env.SANDBOX_PUBLIC_DOMAINS,
     ["cohub.live", "cohub.run"],
   ),
   allowedAppContentHostSuffixes: parseDomainList(
