@@ -687,6 +687,13 @@
       "when": 1796925668619,
       "tag": "0097_user_connections_renewal",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1796958665481,
+      "tag": "0098_space_channel_connections",
+      "breakpoints": true
     }
   ]
 }

@@ -5,7 +5,7 @@ import { resolveSessionInitiatorLabelId } from "@cohub/core/labels/session-attri
 import { createLogger } from "@cohub/infra/logging";
 import { DEFAULT_SESSION_INITIATOR } from "@cohub/protocol/model";
 import type { SandboxSpecId } from "@cohub/sandbox-controller";
-import { spaceChannels, spaceMembers, spaceMods, spaces } from "@cohub/db";
+import { spaceMembers, spaceMods, spaces } from "@cohub/db";
 import { eq, sql } from "drizzle-orm";
 import { db } from "./db/index.js";
 import { config } from "./config.js";
@@ -15,6 +15,7 @@ import {
   validateChannelModelConfig,
 } from "./lib/channel-model-config.js";
 import { scheduleSandboxAutoDestroy } from "./sandbox-idle-scheduler.js";
+import { insertSpaceChannel, type SpaceChannelRow } from "./space-channels.js";
 import type { PreparedSpaceModInsert } from "./space-mods.js";
 import { ensureSpaceSandbox, reconcileSpaceSandbox } from "./space-sandboxes.js";
 import { dispatchSpaceDomainEvent, dispatchSpaceFsChanged } from "./space-events.js";
@@ -36,8 +37,9 @@ export type SpaceSandboxAutoDestroyPolicy =
 export type SpaceSandboxProvider = "cloud" | "local";
 
 export type SpaceChannelBindingInsert = {
-  channelId: string;
+  connectionId: string;
   config: Record<string, unknown> | null;
+  scope: string[] | null;
 };
 
 export type CreateOwnedSpaceInput = {
@@ -62,7 +64,7 @@ export type CreateOwnedSpaceInput = {
 
 export type CreateOwnedSpaceResult = {
   space: typeof spaces.$inferSelect;
-  insertedChannels: Array<typeof spaceChannels.$inferSelect>;
+  insertedChannels: SpaceChannelRow[];
 };
 
 export type ProvisionCreatedSpaceInput = {
@@ -273,19 +275,10 @@ async function insertOwnedSpaceRecord(
       }
     }
 
-    const insertedChannels =
-      channelBindings.length > 0
-        ? await tx
-            .insert(spaceChannels)
-            .values(
-              channelBindings.map((binding) => ({
-                spaceId: createdSpace.id,
-                channelId: binding.channelId,
-                config: binding.config,
-              })),
-            )
-            .returning()
-        : [];
+    const insertedChannels: SpaceChannelRow[] = [];
+    for (const binding of channelBindings) {
+      insertedChannels.push(await insertSpaceChannel(tx, { userId: input.user.uuid, spaceId: createdSpace.id, ...binding }));
+    }
 
     return { space: createdSpace, insertedChannels };
   });

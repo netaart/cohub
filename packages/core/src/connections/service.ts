@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
 import { and, asc, eq, gt, isNull, lt, lte, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import { userConnections } from "@cohub/db";
-import { CONNECTION_ERROR_CODES as CODES, isConnectorId, type Connection, type Connector, type ConnectorId } from "@cohub/protocol";
+import { spaceChannels, userConnections } from "@cohub/db";
+import { CONNECTION_ERROR_CODES as CODES, isChannelConnectorId, isConnectorId, type ChannelConnectorId, type Connection, type Connector, type ConnectorId } from "@cohub/protocol";
 import * as z from "zod";
 import { createSecretBox, type SecretBox } from "../security/secret-box.js";
 import {
@@ -34,6 +34,14 @@ type Row = typeof userConnections.$inferSelect;
 type Key = Pick<Row, "userId" | "connector" | "accountId">;
 type Sealed = { accessToken: string; refreshToken: string | null; fields?: ConnectorFields };
 type SplitFields = { settings: ConnectorFields; secrets: ConnectorFields };
+
+/** What a listener signs in with: the connection's fields and its access token. */
+export type ListenerSignIn = {
+  userId: string;
+  connector: ChannelConnectorId;
+  accountId: string;
+  credentials: ConnectorFields & { accessToken: string };
+};
 
 export type ConnectionScan =
   | { state: "pending" | "scanned" | "code_required"; cursor?: string }
@@ -109,7 +117,8 @@ export type ConnectionsOptions = {
   clients: Partial<Record<ConnectorId, OAuthClientCredentials>>;
   fetch?: typeof fetch;
   connectors?: Record<ConnectorId, ConnectorDefinition>;
-  onChanged?: (userId: string) => void;
+  /** A connection stopped working and must be signed in again. */
+  onChanged?: (userId: string, connection: Pick<Connection, "id" | "connector">) => void;
 };
 
 export type Connections = ReturnType<typeof createConnections>;
@@ -201,7 +210,7 @@ export function createConnections(options: ConnectionsOptions) {
       .set({ status: "needs_reauth", error: error.slice(0, 1000), renewAt: null, refreshClaim: null, refreshClaimedAt: null, updatedAt: sql`now()` })
       .where(and(eq(userConnections.id, row.id), eq(userConnections.status, "active"), eq(userConnections.secret, row.secret)))
       .returning({ id: userConnections.id });
-    if (updated.length > 0) options.onChanged?.(row.userId);
+    if (updated.length > 0) options.onChanged?.(row.userId, row);
   }
 
   const reauthError = (connector: ConnectorDefinition) =>
@@ -287,6 +296,13 @@ export function createConnections(options: ConnectionsOptions) {
     return new ConnectionError(502, CODES.providerError, `${connector.name} answered ${error.status}: ${error.message}`);
   }
 
+  /** Saves a sign-in the service already confirmed, such as a scanned code. */
+  async function adopt(input: { id?: string; userId: string; connector: ConnectorDefinition; accessToken: string; settings: ConnectorFields }): Promise<Connection> {
+    const account = await identify(input.connector, input.accessToken, input.settings);
+    const tokens = { accessToken: input.accessToken, expiresAt: null, refreshToken: null, refreshExpiresAt: null, scopes: null };
+    return save(input.userId, input.connector, account, tokens, { settings: input.settings, secrets: {} }, [], input.id);
+  }
+
   async function identify(connector: ConnectorDefinition, accessToken: string, settings: ConnectorFields): Promise<ConnectedAccount> {
     try {
       return await connector.identify({ accessToken, settings, fetch: fetcher, signal: timeout() });
@@ -295,8 +311,8 @@ export function createConnections(options: ConnectionsOptions) {
     }
   }
 
-  async function save(userId: string, connector: ConnectorDefinition, account: ConnectedAccount, tokens: OAuthTokens, { settings, secrets }: SplitFields, scopes: string[]): Promise<Connection> {
-    const key = { userId, connector: connector.id, accountId: account.accountId };
+  async function save(userId: string, connector: ConnectorDefinition, account: ConnectedAccount, tokens: OAuthTokens, { settings, secrets }: SplitFields, scopes: string[], id?: string): Promise<Connection> {
+    const key = { ...(id ? { id } : {}), userId, connector: connector.id, accountId: account.accountId };
     const values = {
       label: account.label,
       avatarUrl: account.avatarUrl,
@@ -381,9 +397,12 @@ export function createConnections(options: ConnectionsOptions) {
         return rows.length === 1 ? { state: "completed", connection: toConnection(rows[0] as Row) } : { state: "failed", reason: CODES.alreadyLinked };
       }
       if (scan.state !== "confirmed") return scan;
-      const account = await identify(connector, scan.accessToken, scan.settings);
-      const tokens = { accessToken: scan.accessToken, expiresAt: null, refreshToken: null, refreshExpiresAt: null, scopes: null };
-      return { state: "completed", connection: await save(input.userId, connector, account, tokens, { settings: scan.settings, secrets: {} }, []) };
+      return { state: "completed", connection: await adopt({ userId: input.userId, connector, accessToken: scan.accessToken, settings: scan.settings }) };
+    },
+
+    /** Stores a sign-in confirmed elsewhere under a chosen id. For moving accounts in, not for requests. */
+    async adopt(input: { id: string; userId: string; connector: string; accessToken: string; settings: ConnectorFields }): Promise<Connection> {
+      return adopt({ ...input, connector: connectorOf(input.connector) });
     },
 
     async connect(input: { userId: string; connector: string; code: string; codeVerifier: string | null; redirectUri: string; scopes: string[]; fields: ConnectorFields }): Promise<Connection> {
@@ -401,7 +420,7 @@ export function createConnections(options: ConnectionsOptions) {
       return save(input.userId, connector, account, tokens, fields, tokens.scopes ?? input.scopes);
     },
 
-    async create(input: { userId: string; connector: string; fields?: Record<string, unknown>; connection?: string }): Promise<Connection> {
+    async create(input: { userId: string; connector: string; fields?: Record<string, unknown>; connection?: string; id?: string }): Promise<Connection> {
       const connector = connectorOf(input.connector);
       if (connector.auth.type !== "credentials") {
         throw new ConnectionError(400, CODES.inputInvalid, `${connector.name} connects on its own page: start an authorization instead`);
@@ -418,12 +437,18 @@ export function createConnections(options: ConnectionsOptions) {
       }
       const parts = split(connector, fields);
       const account = await identify(connector, issued.accessToken, parts.settings);
-      return save(input.userId, connector, account, { ...issued, refreshToken: null, refreshExpiresAt: null, scopes: null }, parts, []);
+      return save(input.userId, connector, account, { ...issued, refreshToken: null, refreshExpiresAt: null, scopes: null }, parts, [], input.id);
     },
 
     async remove(userId: string, id: string): Promise<void> {
       const row = await findOwned(userId, id);
-      await db.delete(userConnections).where(eq(userConnections.id, row.id));
+      // The row lock orders this against a Space binding the connection at the same moment.
+      await db.transaction(async (tx) => {
+        await tx.select({ id: userConnections.id }).from(userConnections).where(eq(userConnections.id, row.id)).for("update");
+        const [channel] = await tx.select({ id: spaceChannels.id }).from(spaceChannels).where(eq(spaceChannels.connectionId, row.id)).limit(1);
+        if (channel) throw new ConnectionError(409, CODES.inUse, "A Space uses this connection as a channel. Remove it from the Space's channels first.");
+        await tx.delete(userConnections).where(eq(userConnections.id, row.id));
+      });
       const connector = connectors[row.connector];
       if (connector?.auth.type !== "oauth") return;
       try {
@@ -469,6 +494,25 @@ export function createConnections(options: ConnectionsOptions) {
       } catch (error) {
         throw await failure(error, current, connector);
       }
+    },
+
+    /** What the gateway's listener signs in with. Only for connectors it can listen on. */
+    async listenerSignIn(id: string): Promise<ListenerSignIn | null> {
+      const [row] = await db.select().from(userConnections).where(eq(userConnections.id, id)).limit(1);
+      if (row?.status !== "active" || !isChannelConnectorId(row.connector)) return null;
+      const sealed = open(row);
+      return {
+        userId: row.userId,
+        connector: row.connector,
+        accountId: row.accountId,
+        credentials: { ...fieldsOf(row, sealed), accessToken: sealed.accessToken },
+      };
+    },
+
+    /** The service refused the connection's sign-in while it was listening. */
+    async refuse(id: string, reason: string): Promise<void> {
+      const [row] = await db.select().from(userConnections).where(eq(userConnections.id, id)).limit(1);
+      if (row) await requireReauth(row, reason);
     },
 
     async renewDue(onError?: (connection: Pick<Row, "id" | "userId" | "connector">, error: unknown) => void) {

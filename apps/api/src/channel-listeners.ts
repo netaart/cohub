@@ -1,0 +1,165 @@
+import { createHash, randomUUID } from "node:crypto";
+import { spaceChannels, userConnections } from "@cohub/db";
+import { createLogger } from "@cohub/infra/logging";
+import { isChannelConnectorId } from "@cohub/protocol";
+import {
+  GATEWAY_LISTENER_ROUTING_KEY,
+  GATEWAY_NODES_KEY,
+  gatewayListenerChannelsKey,
+  gatewayNodeListenersKey,
+  type ChannelConfig,
+  type GatewayListenerChannel,
+  type GatewayListenerTask,
+  type GatewayOutboundCommand,
+} from "@cohub/protocol/gateway";
+import { eq, inArray } from "drizzle-orm";
+import { clearChannelHealth } from "./channel-health.js";
+import { db } from "./db/index.js";
+import { getGatewayNodeOutboundStreamKey, redisCommandClient as redis } from "./redis.js";
+
+const logger = createLogger({ serviceName: "cohub-api" });
+const GATEWAY_NODE_TTL_MS = 15_000;
+const OUTBOUND_STREAM_SCAN_COUNT = 500;
+const OUTBOUND_MIGRATION_LOCK_TTL_MS = 60_000;
+const OUTBOUND_ROUTE_RETRY_DELAYS_MS = [200, 800, 2_000];
+
+export type ListenerSyncStats = { total: number; bound: number; skipped: number; failed: number };
+
+const scoreNode = (connectionId: string, nodeId: string) =>
+  createHash("sha256").update(`${connectionId}:${nodeId}`).digest().readBigUInt64BE(0);
+
+async function activeNodes(): Promise<string[]> {
+  const alive = Date.now() - GATEWAY_NODE_TTL_MS;
+  await redis.zremrangebyscore(GATEWAY_NODES_KEY, 0, alive);
+  return redis.zrangebyscore(GATEWAY_NODES_KEY, alive, "+inf");
+}
+
+function pickNode(connectionId: string, nodes: string[]): string {
+  const [first, ...rest] = nodes;
+  if (!first) throw new Error("No active gateway nodes available");
+  return rest.reduce((best, node) => (scoreNode(connectionId, node) > scoreNode(connectionId, best) ? node : best), first);
+}
+
+/** Commands queued on a node that died go to the node that now listens for the connection. */
+async function moveOutboundCommands(input: { connectionId: string; fromNodeId: string; toNodeId: string }) {
+  const lockKey = `gateway:listener_migration:${input.connectionId}:${input.fromNodeId}:${input.toNodeId}`;
+  const token = randomUUID();
+  if (await redis.set(lockKey, token, "PX", OUTBOUND_MIGRATION_LOCK_TTL_MS, "NX") !== "OK") return;
+  try {
+    const fromStream = getGatewayNodeOutboundStreamKey(input.fromNodeId);
+    const toStream = getGatewayNodeOutboundStreamKey(input.toNodeId);
+    let moved = 0;
+    let start = "-";
+    for (;;) {
+      const messages = await redis.xrange(fromStream, start, "+", "COUNT", OUTBOUND_STREAM_SCAN_COUNT).catch(() => [] as Array<[string, string[]]>);
+      for (const [id, fields] of messages) {
+        const payload = fields[fields.indexOf("payload") + 1];
+        if (!payload) continue;
+        let command: GatewayOutboundCommand;
+        try {
+          command = JSON.parse(payload) as GatewayOutboundCommand;
+        } catch {
+          continue;
+        }
+        if (command.connectionId !== input.connectionId) continue;
+        await redis.xadd(toStream, "*", "payload", JSON.stringify({ ...command, meta: { ...(command.meta ?? {}), targetNodeId: input.toNodeId } }));
+        await redis.xdel(fromStream, id).catch(() => undefined);
+        moved += 1;
+      }
+      if (messages.length < OUTBOUND_STREAM_SCAN_COUNT) break;
+      start = `(${messages.at(-1)?.[0]}`;
+    }
+    if (moved > 0) logger.info("[Listeners] moved outbound commands", { ...input, moved });
+  } finally {
+    if (await redis.get(lockKey).catch(() => null) === token) await redis.del(lockKey).catch(() => undefined);
+  }
+}
+
+async function stopListener(connectionId: string, nodeId: string | undefined) {
+  const pipeline = redis.multi().hdel(GATEWAY_LISTENER_ROUTING_KEY, connectionId).del(gatewayListenerChannelsKey(connectionId));
+  if (nodeId) pipeline.hdel(gatewayNodeListenersKey(nodeId), connectionId);
+  await pipeline.exec();
+  await clearChannelHealth(connectionId).catch(() => undefined);
+}
+
+/**
+ * Brings the gateway in line with the database: a node listens on every active connection a Space uses as a
+ * channel, knows those channels, and stops listening on the rest. Pass ids to sync only those connections.
+ */
+export async function syncListeners(only?: string[]): Promise<ListenerSyncStats> {
+  const stats: ListenerSyncStats = { total: 0, bound: 0, skipped: 0, failed: 0 };
+  if (only?.length === 0) return stats;
+  const [channels, routing] = await Promise.all([
+    db.select().from(spaceChannels).where(only ? inArray(spaceChannels.connectionId, only) : undefined),
+    only
+      ? redis.hmget(GATEWAY_LISTENER_ROUTING_KEY, ...only).then((nodes) => Object.fromEntries(only.map((id, index) => [id, nodes[index] ?? undefined])))
+      : redis.hgetall(GATEWAY_LISTENER_ROUTING_KEY) as Promise<Record<string, string | undefined>>,
+  ]);
+  const channelsOf = new Map<string, typeof channels>();
+  for (const channel of channels) channelsOf.set(channel.connectionId, [...(channelsOf.get(channel.connectionId) ?? []), channel]);
+  const ids = only ?? [...new Set([...channelsOf.keys(), ...Object.keys(routing)])];
+  if (ids.length === 0) return stats;
+  const [connections, nodes] = await Promise.all([
+    channelsOf.size > 0
+      ? db.select({ id: userConnections.id, connector: userConnections.connector, status: userConnections.status, updatedAt: userConnections.updatedAt })
+        .from(userConnections).where(inArray(userConnections.id, [...channelsOf.keys()]))
+      : [],
+    activeNodes(),
+  ]);
+  const connectionOf = new Map(connections.map((connection) => [connection.id, connection]));
+  const alive = new Set(nodes);
+  stats.total = ids.length;
+
+  for (const id of ids) {
+    const connection = connectionOf.get(id);
+    const routed = routing[id];
+    try {
+      if (connection?.status !== "active" || !isChannelConnectorId(connection.connector)) {
+        await stopListener(id, routed);
+        stats.skipped += 1;
+        continue;
+      }
+      const nodeId = routed && alive.has(routed) ? routed : pickNode(id, nodes);
+      const listenerChannels = (channelsOf.get(id) ?? []).map((channel) => ({
+        id: channel.id,
+        spaceId: channel.spaceId,
+        scope: channel.scope,
+        config: (channel.config as ChannelConfig | null) ?? null,
+      } satisfies GatewayListenerChannel));
+      const task: GatewayListenerTask = { connector: connection.connector, rev: connection.updatedAt.getTime() };
+      const pipeline = redis.multi()
+        .set(gatewayListenerChannelsKey(id), JSON.stringify(listenerChannels))
+        .hset(gatewayNodeListenersKey(nodeId), id, JSON.stringify(task))
+        .hset(GATEWAY_LISTENER_ROUTING_KEY, id, nodeId);
+      if (routed && routed !== nodeId) pipeline.hdel(gatewayNodeListenersKey(routed), id);
+      await pipeline.exec();
+      if (routed && routed !== nodeId) {
+        await moveOutboundCommands({ connectionId: id, fromNodeId: routed, toNodeId: nodeId })
+          .catch((error) => logger.warn("[Listeners] failed to move outbound commands", { connectionId: id, routed, nodeId, error }));
+      }
+      stats.bound += 1;
+    } catch (error) {
+      stats.failed += 1;
+      logger.warn("[Listeners] failed to sync listener", { connectionId: id, error });
+    }
+  }
+  return stats;
+}
+
+export async function syncSpaceListeners(spaceId: string) {
+  const rows = await db.selectDistinct({ connectionId: spaceChannels.connectionId }).from(spaceChannels).where(eq(spaceChannels.spaceId, spaceId));
+  return syncListeners(rows.map((row) => row.connectionId));
+}
+
+/** The node listening on a connection; asks for a sync when the route is missing, e.g. after a node died. */
+export async function resolveListenerNode(connectionId: string): Promise<string> {
+  for (let attempt = 0; ; attempt += 1) {
+    const nodeId = await redis.hget(GATEWAY_LISTENER_ROUTING_KEY, connectionId);
+    if (nodeId) return nodeId;
+    logger.warn("[Listeners] no route for outbound; syncing", { connectionId, attempt: attempt + 1 });
+    await syncListeners([connectionId]).catch((error) => logger.warn("[Listeners] failed to sync missing route", { connectionId, error }));
+    const delay = OUTBOUND_ROUTE_RETRY_DELAYS_MS[attempt];
+    if (delay == null) throw new Error(`No gateway node listens on connection ${connectionId}`);
+    await new Promise((resolve) => setTimeout(resolve, delay));
+  }
+}

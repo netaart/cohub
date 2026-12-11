@@ -1,5 +1,4 @@
 import { BillingApi } from "./apis/billing.js";
-import { ChannelsApi } from "./apis/channels.js";
 import { CronJobsApi } from "./apis/cron-jobs.js";
 import { GenerationsApi } from "./apis/generations.js";
 import { ModelsApi } from "./apis/models.js";
@@ -31,7 +30,6 @@ import { resolveApiBaseUrl, resolveExecutionToken } from "./environment.js";
 
 export class CohubHttpClient {
   readonly spaces: SpacesApi;
-  readonly channels: ChannelsApi;
   readonly user: UserApi;
   readonly billing: BillingApi;
   readonly users: UsersApi;
@@ -82,7 +80,6 @@ export class CohubHttpClient {
     this.transport = new HttpTransport(resolvedOptions);
     this.fileServices = createSpaceFileServices(this.transport, null, createLocalWorkspaces(options.localWorkspace));
     this.spaces = new SpacesApi(this.transport);
-    this.channels = new ChannelsApi(this.transport);
     this.billing = new BillingApi(this.transport);
     this.user = new UserApi(
       this.transport,

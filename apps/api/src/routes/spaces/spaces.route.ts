@@ -9,7 +9,7 @@ import {
 } from "@cohub/protocol/public-identifiers";
 import { db } from "../../db/index.js";
 import { getPostgresErrorConstraint, isPostgresUniqueViolation } from "../../db/postgres-error.js";
-import { spaces, spaceChannels, spaceSandboxes, userChannels, checkpoints } from "@cohub/db";
+import { spaces, spaceSandboxes, checkpoints } from "@cohub/db";
 import { eq, and, inArray, sql } from "drizzle-orm";
 import { isSpaceLikeStickerUrl } from "../../public-asset-storage.js";
 import { useAuth, getOptionalAuth, requireValidId, authzDenied, normalizePublicAvatarUrl } from "../../lib/middleware.js";
@@ -20,10 +20,11 @@ import {
   provisionCreatedSpace,
   type ProvisionCreatedSpaceResult,
   type SpaceBootstrapSource,
+  type SpaceChannelBindingInsert,
 } from "../../space-create.js";
 import { normalizeSpaceBootstrapSource } from "../../space-bootstrap-source.js";
 import { normalizeSpaceEnv } from "../../space-sessions.js";
-import { syncSpaceChannelConfigCache, bindSpaceChannelsToGateway } from "../../channels.js";
+import { parseChannelScope, SpaceChannelError, syncChannelListeners, type SpaceChannelRow } from "../../space-channels.js";
 import { asAccountIdentity, hasPermission } from "../../permissions.js";
 import { LogtoUserRequiredError } from "../../user-profiles.js";
 import { publicSpacePath, recordSpaceSlugChange, redirectTarget, resolvePublicSpace } from "../../slug-history.js";
@@ -309,7 +310,7 @@ router.post("/", async (c) => {
       protocol?: "pi" | "acp" | "internal";
       meta?: Record<string, unknown>;
       extraEnv?: Array<{ name: string; value: string }>;
-      channelBindings?: Array<{ channelId: string; config?: Record<string, unknown> | null }>;
+      channelBindings?: Array<{ connectionId: string; config?: Record<string, unknown> | null; scope?: string[] | null }>;
       mods?: CreateSpaceModInput[];
       bootstrapSource?:
         | { type: "blank" }
@@ -326,7 +327,7 @@ router.post("/", async (c) => {
     protocol?: "pi" | "acp" | "internal";
     meta?: Record<string, unknown>;
     extraEnv?: Array<{ name: string; value: string }>;
-    channelBindings?: Array<{ channelId: string; config?: Record<string, unknown> | null }>;
+    channelBindings?: Array<{ connectionId: string; config?: Record<string, unknown> | null; scope?: string[] | null }>;
     mods?: CreateSpaceModInput[];
     bootstrapSource?:
       | { type: "blank" }
@@ -368,34 +369,19 @@ router.post("/", async (c) => {
     return createSandboxSpecRequiredResponse(c, requestedSpec);
   }
 
-  let normalizedChannelBindings: Array<{ channelId: string; config: ReturnType<typeof parseChannelConfigPatch> }> = [];
+  let channelBindings: SpaceChannelBindingInsert[] = [];
   try {
-    normalizedChannelBindings = Array.isArray(body.channelBindings)
+    channelBindings = Array.isArray(body.channelBindings)
       ? body.channelBindings
-          .filter((binding) => binding?.channelId && requireValidId(binding.channelId))
-          .map((binding) => ({ channelId: binding.channelId, config: parseChannelConfigPatch(binding.config ?? null) }))
+          .filter((binding) => binding?.connectionId && requireValidId(binding.connectionId))
+          .map((binding) => ({
+            connectionId: binding.connectionId,
+            config: parseChannelConfigPatch(binding.config ?? null),
+            scope: parseChannelScope(binding.scope),
+          }))
       : [];
   } catch (error) {
     return c.json({ message: error instanceof Error ? error.message : "invalid channel config" }, 400);
-  }
-
-  if (normalizedChannelBindings.length > 0) {
-    const ids = normalizedChannelBindings.map((binding) => binding.channelId);
-    const channels = await db
-      .select({ id: userChannels.id })
-      .from(userChannels)
-      .where(and(eq(userChannels.userUuid, user.uuid), inArray(userChannels.id, ids)));
-    if (channels.length !== ids.length) return c.json({ message: "one or more channels are invalid" }, 400);
-  }
-
-  const occupiedChannels = normalizedChannelBindings.length
-    ? await db
-        .select({ channelId: spaceChannels.channelId })
-        .from(spaceChannels)
-        .where(inArray(spaceChannels.channelId, normalizedChannelBindings.map((binding) => binding.channelId)))
-    : [];
-  if (occupiedChannels.length > 0) {
-    return c.json({ message: "channel binding already exists for this channel" }, 409);
   }
 
   let normalizedBootstrapSource: SpaceBootstrapSource;
@@ -433,7 +419,7 @@ router.post("/", async (c) => {
   const sandboxAutoDestroy = normalizedConfig.sandbox?.autoDestroy ?? DEFAULT_SPACE_SANDBOX_AUTO_DESTROY;
 
   let space: typeof spaces.$inferSelect | undefined;
-  let insertedChannels: Array<typeof spaceChannels.$inferSelect> = [];
+  let insertedChannels: SpaceChannelRow[] = [];
   try {
     const result = await createOwnedSpace({
       user,
@@ -450,10 +436,7 @@ router.post("/", async (c) => {
       extraEnv: normalizedExtraEnv,
       mods: preparedModValues,
       meta: applyRequestSourceToMeta(c, body.meta ?? {}) ?? {},
-      channelBindings: normalizedChannelBindings.map((binding) => ({
-        channelId: binding.channelId,
-        config: (binding.config as Record<string, unknown> | null) ?? null,
-      })),
+      channelBindings,
     });
     space = result.space;
     insertedChannels = result.insertedChannels;
@@ -465,6 +448,7 @@ router.post("/", async (c) => {
     if (constraint?.includes("user_slug")) return c.json({ message: "space slug already exists" }, 409);
     const modResponse = spaceModErrorResponse(error);
     if (modResponse) return c.json({ message: modResponse.message }, modResponse.status);
+    if (error instanceof SpaceChannelError) return c.json({ message: error.message }, error.status);
     if (error instanceof Error && error.message === "model not found") return c.json({ message: "model not found" }, 400);
     throw error;
   }
@@ -472,18 +456,7 @@ router.post("/", async (c) => {
   if (!space) return c.json({ message: "failed to create space" }, 500);
   await dispatchSpaceListChanged(space.id);
 
-  if (insertedChannels.length > 0) {
-    await Promise.all(
-      insertedChannels.map((channel) =>
-        syncSpaceChannelConfigCache({
-          spaceChannelId: channel.id,
-          config: (channel.config as Record<string, unknown> | null) ?? null,
-        }),
-      ),
-    );
-    // Push channel config to gateway so it starts long-polling
-    void bindSpaceChannelsToGateway(space.id).catch((error) => logger.error("[SpaceChannels] failed to bind channels after space creation", { spaceId: space.id, error }));
-  }
+  syncChannelListeners(insertedChannels.map((channel) => channel.connectionId));
 
   let provisioned: ProvisionCreatedSpaceResult;
   try {

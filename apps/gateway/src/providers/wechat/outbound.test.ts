@@ -8,7 +8,7 @@ import { OutboundDeliveryUnknownError } from "../base.js";
 import { WeChatMessageItemType } from "./types.js";
 
 const command = (content: ContentBlock[]): PlannedGatewayOutboundCommand => ({
-  commandId: "command", channelId: "channel", externalChatId: "peer", provider: "wechat", timestamp: Date.now(), content,
+  commandId: "command", connectionId: "connection", channelId: "channel", externalChatId: "peer", provider: "wechat", timestamp: Date.now(), content,
   meta: { sessionOutput: { type: "session.message.persisted", spaceId: "space", sessionId: "session", message: {
     id: "message", sessionId: "session", role: "assistant", content, text: null, sequence: 1, provider: null, model: null,
     stopReason: null, errorMessage: null, usage: null, meta: null, startedAt: null, completedAt: null, durationMs: null, createdAt: new Date().toISOString(),

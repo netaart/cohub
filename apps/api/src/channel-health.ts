@@ -1,11 +1,10 @@
-import type {
-  ChannelHealth,
-  ChannelHealthReasonCode,
-  ChannelRuntimeState,
+import {
+  gatewayListenerHealthKey as healthKey,
+  type ChannelHealth,
+  type ChannelHealthReasonCode,
+  type ChannelRuntimeState,
 } from "@cohub/protocol/gateway";
 import { redisCommandClient } from "./redis.js";
-
-const healthKey = (channelId: string) => `gateway:channel:${channelId}:health`;
 
 function parseHealthHash(raw: Record<string, string> | null | undefined): ChannelHealth | null {
   if (!raw || Object.keys(raw).length === 0) return null;
@@ -59,27 +58,28 @@ export function fallbackBoundChannelHealth(): ChannelHealth {
   };
 }
 
-export async function getChannelHealthMap(channelIds: string[]): Promise<Map<string, ChannelHealth | null>> {
-  const uniqueIds = Array.from(new Set(channelIds.filter((id) => Boolean(id?.trim()))));
+/** Health of the listeners on these connections, as their gateway nodes report it. */
+export async function getChannelHealthMap(connectionIds: string[]): Promise<Map<string, ChannelHealth | null>> {
+  const uniqueIds = Array.from(new Set(connectionIds.filter((id) => Boolean(id?.trim()))));
   const result = new Map<string, ChannelHealth | null>();
   if (uniqueIds.length === 0) return result;
 
   const pipeline = redisCommandClient.pipeline();
-  for (const channelId of uniqueIds) {
-    pipeline.hgetall(healthKey(channelId));
+  for (const connectionId of uniqueIds) {
+    pipeline.hgetall(healthKey(connectionId));
   }
   const rows = await pipeline.exec();
 
-  uniqueIds.forEach((channelId, index) => {
+  uniqueIds.forEach((connectionId, index) => {
     const entry = rows?.[index];
     const raw = entry && entry[0] == null ? (entry[1] as Record<string, string>) : null;
-    result.set(channelId, parseHealthHash(raw));
+    result.set(connectionId, parseHealthHash(raw));
   });
 
   return result;
 }
 
-export async function clearChannelHealth(channelId: string) {
-  if (!channelId.trim()) return;
-  await redisCommandClient.del(healthKey(channelId)).catch(() => undefined);
+export async function clearChannelHealth(connectionId: string) {
+  if (!connectionId.trim()) return;
+  await redisCommandClient.del(healthKey(connectionId)).catch(() => undefined);
 }

@@ -8,7 +8,7 @@ const POLL_MS = 2_000;
 
 type Client = ReturnType<typeof createClient>;
 
-function findConnection(result: ConnectionsResponse, ref: string): Connection {
+export function findConnection(result: ConnectionsResponse, ref: string): Connection {
   const byId = result.connections.find((item) => item.id === ref);
   if (byId) return byId;
   const matches = result.connections.filter((item) => item.connector === ref);

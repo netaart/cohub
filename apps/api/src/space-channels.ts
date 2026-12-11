@@ -1,0 +1,119 @@
+import { spaceChannels, userConnections } from "@cohub/db";
+import { createLogger } from "@cohub/infra/logging";
+import { isChannelConnectorId } from "@cohub/protocol";
+import type { ChannelConfig } from "@cohub/protocol/gateway";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
+import { syncListeners } from "./channel-listeners.js";
+import { db } from "./db/index.js";
+
+const logger = createLogger({ serviceName: "cohub-api" });
+const SCOPE_MAX_CHATS = 200;
+const SCOPE_ID_MAX_LENGTH = 255;
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type SpaceChannelRow = typeof spaceChannels.$inferSelect;
+
+export class SpaceChannelError extends Error {
+  constructor(readonly status: 400 | 403 | 404 | 409, message: string) {
+    super(message);
+    this.name = "SpaceChannelError";
+  }
+}
+
+/** `null` covers every chat; a list covers only those chats, threads or servers. */
+export function parseChannelScope(value: unknown): string[] | null {
+  if (value == null) return null;
+  if (!Array.isArray(value) || value.length === 0 || !value.every((id) => typeof id === "string" && id.trim() && id.length <= SCOPE_ID_MAX_LENGTH)) {
+    throw new SpaceChannelError(400, "scope must be null for every chat, or a list of chat ids");
+  }
+  const scope = [...new Set(value.map((id: string) => id.trim()))];
+  if (scope.length > SCOPE_MAX_CHATS) throw new SpaceChannelError(400, `scope lists at most ${SCOPE_MAX_CHATS} chats`);
+  return scope;
+}
+
+export function syncChannelListeners(connectionIds: string[]) {
+  void syncListeners([...new Set(connectionIds)]).catch((error) => logger.error("[SpaceChannels] failed to sync listeners", { connectionIds, error }));
+}
+
+/** Each chat of a connection belongs to one Space: scopes do not overlap, and one channel may take the rest. */
+async function assertScopeFree(tx: Tx, channel: Pick<SpaceChannelRow, "spaceId" | "connectionId" | "scope">) {
+  const others = await tx.select({ scope: spaceChannels.scope }).from(spaceChannels)
+    .where(and(eq(spaceChannels.connectionId, channel.connectionId), ne(spaceChannels.spaceId, channel.spaceId)));
+  if (channel.scope === null) {
+    if (others.some((other) => other.scope === null)) {
+      throw new SpaceChannelError(409, "Another Space already answers every chat of this connection. Give this channel a scope: the chats it covers.");
+    }
+    return;
+  }
+  const taken = channel.scope.find((id) => others.some((other) => other.scope?.includes(id)));
+  if (taken) throw new SpaceChannelError(409, `Another Space's channel already covers ${taken}`);
+}
+
+/** Serializes binds of one bot account, across the Cohub accounts that connected it, and against its disconnect. */
+async function lockConnection(tx: Tx, userId: string, connectionId: string) {
+  const [connection] = await tx.select().from(userConnections)
+    .where(and(eq(userConnections.id, connectionId), eq(userConnections.userId, userId)))
+    .for("update")
+    .limit(1);
+  if (!connection) throw new SpaceChannelError(403, "connection not owned by you");
+  if (!isChannelConnectorId(connection.connector)) throw new SpaceChannelError(400, `${connection.connector} connections cannot be used as channels`);
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`space-channel:${connection.connector}:${connection.accountId}`}, 0))`);
+  return connection;
+}
+
+export async function insertSpaceChannel(tx: Tx, input: { userId: string; spaceId: string; connectionId: string; config: ChannelConfig | Record<string, unknown> | null; scope: string[] | null }): Promise<SpaceChannelRow> {
+  const connection = await lockConnection(tx, input.userId, input.connectionId);
+  if (connection.status !== "active") throw new SpaceChannelError(409, "Connect this account again before using it as a channel");
+  const [elsewhere] = await tx.select({ id: spaceChannels.id }).from(spaceChannels)
+    .innerJoin(userConnections, eq(userConnections.id, spaceChannels.connectionId))
+    .where(and(eq(userConnections.connector, connection.connector), eq(userConnections.accountId, connection.accountId), ne(userConnections.id, connection.id)))
+    .limit(1);
+  if (elsewhere) throw new SpaceChannelError(409, "Another Cohub account already uses this bot as a channel");
+  const [existing] = await tx.select({ id: spaceChannels.id }).from(spaceChannels)
+    .where(and(eq(spaceChannels.spaceId, input.spaceId), eq(spaceChannels.connectionId, input.connectionId))).limit(1);
+  if (existing) throw new SpaceChannelError(409, "This connection is already a channel of the Space");
+  await assertScopeFree(tx, input);
+  const [channel] = await tx.insert(spaceChannels)
+    .values({ spaceId: input.spaceId, connectionId: input.connectionId, config: input.config, scope: input.scope })
+    .returning();
+  return channel as SpaceChannelRow;
+}
+
+export async function bindSpaceChannel(input: Parameters<typeof insertSpaceChannel>[1]): Promise<SpaceChannelRow> {
+  const channel = await db.transaction((tx) => insertSpaceChannel(tx, input));
+  syncChannelListeners([channel.connectionId]);
+  return channel;
+}
+
+export async function updateSpaceChannel(input: { userId: string; spaceId: string; connectionId: string; patch: { config?: ChannelConfig | null; scope?: string[] | null } }): Promise<SpaceChannelRow> {
+  const channel = await db.transaction(async (tx) => {
+    if (input.patch.scope !== undefined) await lockConnection(tx, input.userId, input.connectionId);
+    const [current] = await tx.select().from(spaceChannels)
+      .where(and(eq(spaceChannels.spaceId, input.spaceId), eq(spaceChannels.connectionId, input.connectionId))).limit(1);
+    if (!current) throw new SpaceChannelError(404, "channel not bound to this space");
+    if (input.patch.scope !== undefined) await assertScopeFree(tx, { ...current, scope: input.patch.scope });
+    const [updated] = await tx.update(spaceChannels)
+      .set({
+        ...(input.patch.config !== undefined ? { config: input.patch.config } : {}),
+        ...(input.patch.scope !== undefined ? { scope: input.patch.scope } : {}),
+      })
+      .where(eq(spaceChannels.id, current.id))
+      .returning();
+    return updated as SpaceChannelRow;
+  });
+  syncChannelListeners([channel.connectionId]);
+  return channel;
+}
+
+/** Removes Space channels, all of a Space's or only those on one user's connections; the caller syncs the listeners. */
+export async function deleteSpaceChannels(tx: Tx | typeof db, where: { spaceId: string; connectionId?: string; userId?: string }): Promise<string[]> {
+  const rows = await tx.select({ id: spaceChannels.id, connectionId: spaceChannels.connectionId }).from(spaceChannels)
+    .innerJoin(userConnections, eq(userConnections.id, spaceChannels.connectionId))
+    .where(and(
+      eq(spaceChannels.spaceId, where.spaceId),
+      where.connectionId ? eq(spaceChannels.connectionId, where.connectionId) : undefined,
+      where.userId ? eq(userConnections.userId, where.userId) : undefined,
+    ));
+  if (rows.length > 0) await tx.delete(spaceChannels).where(inArray(spaceChannels.id, rows.map((row) => row.id)));
+  return rows.map((row) => row.connectionId);
+}

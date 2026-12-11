@@ -46,6 +46,7 @@ const redis = {
 const published: Array<{ type: string; rooms: string[]; payload: { connections: unknown[] } }> = [];
 mock.module("../src/db/index.js", { namedExports: { db: drizzle(client) } });
 mock.module("../src/redis.js", { namedExports: { redisCommandClient: redis, redisBestEffortCommandClient: redis } });
+mock.module("../src/channel-listeners.js", { namedExports: { syncListeners: async () => ({ total: 0, bound: 0, skipped: 0, failed: 0 }) } });
 mock.module("../src/channels.js", { namedExports: { dispatchRealtimeEvent: async (event: (typeof published)[number]) => { published.push(event); } } });
 
 const DISCORD_USER = { id: "300000000000000001", username: "carol", global_name: "Carol", avatar: null };

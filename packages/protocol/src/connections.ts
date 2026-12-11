@@ -1,4 +1,5 @@
 import type { ChannelProvider } from "./gateway/index.js";
+import type { ChannelConfig, ChannelHealth } from "./gateway/types.js";
 
 export const CONNECTOR_IDS = ["discord", "discord_bot", "feishu", "feishu_bot", "qq_bot", "wechat"] as const;
 export type ConnectorId = (typeof CONNECTOR_IDS)[number];
@@ -121,5 +122,32 @@ export const CONNECTION_ERROR_CODES = {
   providerError: "connection_provider_error",
   accessDenied: "connection_access_denied",
   credentialsRejected: "connection_credentials_rejected",
+  inUse: "connection_in_use",
 } as const;
 export type ConnectionErrorCode = (typeof CONNECTION_ERROR_CODES)[keyof typeof CONNECTION_ERROR_CODES];
+
+/** A connection a Space uses as a channel: messages in its scope open Chats in the Space and get its replies. */
+export type SpaceChannel = {
+  id: string;
+  spaceId: string;
+  connectionId: string;
+  /** The chats, threads or servers it covers; null covers every chat no other Space's channel names. */
+  scope: string[] | null;
+  config: ChannelConfig | null;
+  createdAt: string | null;
+  connection: {
+    id: string;
+    userId: string;
+    connector: ChannelConnectorId;
+    provider: ChannelProvider;
+    label: string;
+    avatarUrl: string | null;
+    status: ConnectionStatus;
+  };
+  health: ChannelHealth;
+};
+
+export type SpaceChannelInput = {
+  config?: ChannelConfig | null;
+  scope?: string[] | null;
+};

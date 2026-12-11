@@ -133,7 +133,8 @@ export class WeChatListener implements ConnectorListener {
 
   constructor(private readonly context: ListenerContext) {
     this.id = context.id;
-    this.credentials = resolveCredentials(context.credentials as WeChatCredentials);
+    const { accessToken, ...settings } = context.credentials as Record<string, string>;
+    this.credentials = resolveCredentials({ ...settings, token: accessToken ?? "" });
     void this.start().catch((error) => {
       if (!this.abortController.signal.aborted) logger.error(`[WeChat:${this.id}] poll loop stopped`, error);
     });
@@ -229,6 +230,7 @@ export class WeChatListener implements ConnectorListener {
               reasonCode: "auth_failed",
               message: "Authentication failed",
             }).catch(() => undefined);
+            this.context.refused("WeChat ended this sign-in. Scan the code again.");
             await sleep(SESSION_EXPIRED_BACKOFF_MS, this.abortController.signal);
             continue;
           }

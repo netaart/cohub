@@ -69,7 +69,7 @@ export type {
   ByokUser,
 } from "@cohub/protocol";
 export type { ByokProvidersChangedEvent } from "@cohub/protocol/realtime";
-export { CONNECTION_AUTHORIZATION_PARAM, CONNECTION_ERROR_CODES, CONNECTION_ERROR_PARAM, CONNECTOR_IDS, isConnectorId } from "@cohub/protocol";
+export { CONNECTION_AUTHORIZATION_PARAM, CONNECTION_ERROR_CODES, CONNECTION_ERROR_PARAM, CONNECTOR_CHANNELS, CONNECTOR_IDS, isChannelConnectorId, isConnectorId } from "@cohub/protocol";
 export type {
   Connection,
   ConnectionActionResponse,
@@ -85,6 +85,9 @@ export type {
   ConnectorActionEffect,
   ConnectorField,
   ConnectorId,
+  ChannelConnectorId,
+  SpaceChannel,
+  SpaceChannelInput,
 } from "@cohub/protocol";
 export type { ConnectionsChangedEvent } from "@cohub/protocol/realtime";
 export type {
@@ -396,7 +399,6 @@ export type {
   ResolveSpaceFileOptions,
   SessionEventName,
   SessionSubscriptionHandlers,
-  SpaceChannelBindingRecord,
   SpaceEventName,
   SpaceFileSaveSource,
   SpaceFileStream,

@@ -33,6 +33,7 @@ import { imageExtensionFromMimeType, sanitizeFilename } from "../../media/mime.j
 import {
   markChannelDegraded,
   markChannelError,
+  refusesCredentials,
   markChannelReady
 } from "../../channel-health.js";
 
@@ -188,6 +189,7 @@ export class FeishuListener implements ConnectorListener {
     this.wsClient.start({ eventDispatcher: this.dispatcher }).catch((err) => {
       logger.error(`[Feishu:${this.id}] WS start failed:`, err);
       void markChannelError(this.id, err).catch(() => undefined);
+      if (refusesCredentials(err)) context.refused("The app's ID or secret is no longer valid");
     });
 
     // Probe bot identity

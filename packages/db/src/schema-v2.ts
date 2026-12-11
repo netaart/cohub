@@ -115,6 +115,7 @@ export const slugHistory = v2.table(
 );
 
 
+/** Superseded by v2.user_connections; kept for scripts/migrate-channels.ts until the next release drops it. */
 export const userChannels = v2.table(
   "user_channels",
   {
@@ -673,18 +674,23 @@ export const proposals = v2.table(
   }),
 );
 
+/** A connection a Space uses as a channel. `scope` lists the chats it covers; null covers every chat no other Space claimed. */
 export const spaceChannels = v2.table(
   "space_channels",
   {
     id: uuid("id").primaryKey().defaultRandom(),
     spaceId: uuid("space_id").notNull(),
-    channelId: uuid("channel_id").notNull(),
+    // Column renamed to connection_id once nothing reads v2.user_channels.
+    connectionId: uuid("channel_id").notNull(),
+    scope: jsonb("scope").$type<string[]>(),
     config: jsonb("config"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
   },
   (table) => ({
     spaceIdx: index("v2_idx_space_channels_space").on(table.spaceId),
-    channelIdx: uniqueIndex("v2_uq_space_channels_channel").on(table.channelId),
+    spaceConnectionIdx: uniqueIndex("v2_uq_space_channels_space_connection").on(table.spaceId, table.connectionId),
+    unscopedIdx: uniqueIndex("v2_uq_space_channels_unscoped").on(table.connectionId).where(sql`${table.scope} is null`),
+    connectionIdx: index("v2_idx_space_channels_connection").on(table.connectionId),
   }),
 );
 

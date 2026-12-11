@@ -5,6 +5,7 @@ import {
   CONNECTION_AUTHORIZATION_PARAM,
   CONNECTION_ERROR_CODES as CODES,
   CONNECTION_ERROR_PARAM,
+  isChannelConnectorId,
   type Connection,
   type ConnectionAuthorization,
   type ConnectionAuthorizationInput,
@@ -12,6 +13,7 @@ import {
   type ConnectionCreateInput,
   type ConnectorId,
 } from "@cohub/protocol";
+import { syncListeners } from "./channel-listeners.js";
 import { dispatchRealtimeEvent } from "./channels.js";
 import { config } from "./config.js";
 import { db } from "./db/index.js";
@@ -40,13 +42,21 @@ export async function publishConnectionsChanged(userId: string): Promise<void> {
   }
 }
 
+/** A connection was signed in again or stopped working: its listener restarts with the new sign-in, or stops. */
+async function connectionChanged(connection: Pick<Connection, "id" | "connector">, userId: string): Promise<void> {
+  if (isChannelConnectorId(connection.connector)) {
+    await syncListeners([connection.id]).catch((error) => logger.warn("[Connections] failed to sync the listener", { connectionId: connection.id, error }));
+  }
+  await publishConnectionsChanged(userId);
+}
+
 export const connections = createConnections({
   db,
   box,
   clients: config.discordClientId && config.discordClientSecret
     ? { discord: { clientId: config.discordClientId, clientSecret: config.discordClientSecret } }
     : {},
-  onChanged: (userId) => void publishConnectionsChanged(userId),
+  onChanged: (userId, connection) => void connectionChanged(connection, userId),
 });
 
 type StoredAuthorization = {
@@ -177,7 +187,7 @@ async function advanceScan(id: string, started: StoredAuthorization, verifyCode?
     const result = await connections.scan({ userId: pending.userId, connector: pending.connector, ...scan, verifyCode });
     if (result.state === "completed") {
       await update(id, { ...pending, scanState: undefined, connectionId: result.connection.id });
-      await publishConnectionsChanged(pending.userId);
+      await connectionChanged(result.connection, pending.userId);
       return status("completed", { connection: result.connection });
     }
     if (result.state === "failed") {
@@ -267,12 +277,12 @@ export async function completeConnectionAuthorization(userId: string, id: string
   } finally {
     await redis.del(completingKey(id));
   }
-  await publishConnectionsChanged(userId);
+  await connectionChanged(connection, userId);
   return connection;
 }
 
 export async function createConnection(userId: string, input: ConnectionCreateInput): Promise<Connection> {
   const connection = await connections.create({ userId, connector: input.connector, fields: input.fields, connection: input.connection });
-  await publishConnectionsChanged(userId);
+  await connectionChanged(connection, userId);
   return connection;
 }

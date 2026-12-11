@@ -1,5 +1,4 @@
 import { Redis } from "ioredis";
-import type { ChannelConfig } from "@cohub/protocol/gateway";
 import { summarizeRedisUrl } from "./logging.js";
 import { createLogger } from "@cohub/infra/logging";
 
@@ -77,56 +76,24 @@ export const createPubSubRedisClient = () => {
   return client;
 };
 
-export const getSpaceChannelConfig = async <TConfig extends ChannelConfig = ChannelConfig>(
-  spaceChannelId: string,
-): Promise<TConfig | null> => {
-  const now = Date.now();
-  const cached = spaceChannelConfigCache.get(spaceChannelId);
-  if (cached && cached.expiresAt > now) {
-    return (cached.value as TConfig | null) ?? null;
-  }
-
-  const raw = await redisCommandClient.get(getSpaceChannelConfigKey(spaceChannelId));
-  if (!raw) {
-    spaceChannelConfigCache.set(spaceChannelId, { expiresAt: now + SPACE_CHANNEL_CONFIG_TTL_MS, value: null });
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(raw) as TConfig;
-    spaceChannelConfigCache.set(spaceChannelId, {
-      expiresAt: now + SPACE_CHANNEL_CONFIG_TTL_MS,
-      value: parsed,
-    });
-    return parsed;
-  } catch (error) {
-    logger.error(`[Redis] Failed to parse space channel config for ${spaceChannelId}:`, error);
-    spaceChannelConfigCache.set(spaceChannelId, { expiresAt: now + 1000, value: null });
-    return null;
-  }
-};
-
-export const getTurnMessageExternalRef = async (spaceChannelId: string, turnAnchorMessageId: string) => {
-  const value = await redisCommandClient.get(getTurnMessageRefKey(spaceChannelId, turnAnchorMessageId));
+export const getTurnMessageExternalRef = async (listenerId: string, turnAnchorMessageId: string) => {
+  const value = await redisCommandClient.get(getTurnMessageRefKey(listenerId, turnAnchorMessageId));
   return value?.trim() || null;
 };
 
 export const setTurnMessageExternalRef = async (
-  spaceChannelId: string,
+  listenerId: string,
   turnAnchorMessageId: string,
   externalMessageId: string,
 ) => {
   await redisCommandClient.set(
-    getTurnMessageRefKey(spaceChannelId, turnAnchorMessageId),
+    getTurnMessageRefKey(listenerId, turnAnchorMessageId),
     externalMessageId,
     "EX",
     TURN_MESSAGE_REF_TTL_SECONDS,
   );
 };
 
-const getSpaceChannelConfigKey = (spaceChannelId: string) => `gateway:space_channel_config:${spaceChannelId}`;
-const getTurnMessageRefKey = (spaceChannelId: string, turnAnchorMessageId: string) =>
-  `gateway:turn_message_ref:${spaceChannelId}:${turnAnchorMessageId}`;
-const spaceChannelConfigCache = new Map<string, { expiresAt: number; value: ChannelConfig | null }>();
-const SPACE_CHANNEL_CONFIG_TTL_MS = 3000;
+const getTurnMessageRefKey = (listenerId: string, turnAnchorMessageId: string) =>
+  `gateway:turn_message_ref:${listenerId}:${turnAnchorMessageId}`;
 const TURN_MESSAGE_REF_TTL_SECONDS = 60 * 30;

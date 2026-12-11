@@ -54,7 +54,7 @@ import { listenOutboundCommands, initOutboundConsumerGroup } from "./bus.js";
 import { summarizeRedisUrl } from "./logging.js";
 import { gatewayConfig } from "./config.js";
 import { GatewayManager } from "./manager/index.js";
-import { admissionForOutbound, createListenerContext } from "./listener-host.js";
+import { admissionForOutbound } from "./listener-host.js";
 import {
   BOARD_SCRIPT_MAX_BROADCASTS_PER_SECOND,
   consumeBoardAwarenessRate,
@@ -1009,37 +1009,37 @@ async function main() {
   const outboundListener = listenOutboundCommands(manager.nodeId, async (cmd: PlannedGatewayOutboundCommand, context) => {
     logger.info("[Gateway] Received outbound command:", {
       commandId: cmd.commandId,
+      connectionId: cmd.connectionId,
       channelId: cmd.channelId,
       provider: cmd.provider,
       externalChatId: cmd.externalChatId,
       contentPreview: cmd.content.map((c: { type: string }) => c.type).join(", "),
     });
 
-    const provider = manager.getProvider(cmd.channelId);
-    if (!provider) {
-      logger.warn(`[Gateway] Command rejected: provider not found for channel ${cmd.channelId}`);
-      logger.warn(`[Gateway] Active channels: ${manager.getActiveChannelIds().join(", ") || "none"}`);
+    const listener = manager.getListener(cmd.connectionId);
+    const admission = listener ? await admissionForOutbound(cmd) : null;
+    if (!listener || !admission) {
+      logger.warn(`[Gateway] Command deferred: ${listener ? `channel ${cmd.channelId} is not on` : "no listener for"} connection ${cmd.connectionId}`);
       // Routing flap — don't thrash channel health to degraded.
-      return { success: false, deferred: true, error: `Provider not found for channel ${cmd.channelId}` };
+      return { success: false, deferred: true, error: `Connection ${cmd.connectionId} is not listening for channel ${cmd.channelId}` };
     }
 
-    logger.info(`[Gateway] Routing command ${cmd.commandId} to ${cmd.provider} provider`);
     try {
-      const result = await provider.deliver(cmd, await admissionForOutbound(cmd), context);
+      const result = await listener.deliver(cmd, admission, context);
       if (result.success) {
         // Only stamp outbound activity when a message was actually delivered.
         if (result.externalMessageId) {
-          void touchChannelOutbound(cmd.channelId).catch(() => undefined);
+          void touchChannelOutbound(cmd.connectionId).catch(() => undefined);
         }
       } else {
-        void markChannelDegraded(cmd.channelId, result.error ?? "Outbound failed").catch(() => undefined);
+        void markChannelDegraded(cmd.connectionId, result.error ?? "Outbound failed").catch(() => undefined);
       }
       logger.info(`[Gateway] Command ${cmd.commandId} result:`, result.success ? "success" : `failed: ${result.error}`);
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       logger.error(`[Gateway] Command ${cmd.commandId} threw:`, error);
-      void markChannelDegraded(cmd.channelId, message).catch(() => undefined);
+      void markChannelDegraded(cmd.connectionId, message).catch(() => undefined);
       throw error;
     }
   }, outboundController.signal).catch((error) => {
@@ -1610,39 +1610,6 @@ async function main() {
 
   process.on("SIGTERM", shutdown);
   process.on("SIGINT", shutdown);
-
-  if (process.env.DEBUG_MODE === "true") {
-    logger.info("[Gateway] DEBUG_MODE enabled.");
-
-    const startDebugProvider = async (channelId: string, providerType: string, credential: string | { appId: string; appSecret: string; brand?: string }) => {
-      logger.info(`[Debug] Initializing test channel: ${channelId} (${providerType})`);
-
-      if (providerType === "discord" && typeof credential === "string") {
-        const { DiscordListener } = await import("./providers/discord/index.js");
-        // @ts-expect-error
-        manager.providers.set(channelId, new DiscordListener(createListenerContext(channelId, { token: credential })));
-      } else if (providerType === "feishu" && typeof credential === "object") {
-        const { FeishuListener } = await import("./providers/feishu/index.js");
-        // @ts-expect-error
-        manager.providers.set(channelId, new FeishuListener(createListenerContext(channelId, credential)));
-      }
-    };
-
-    if (process.env.DEBUG_DISCORD_BOT_TOKEN) {
-      await startDebugProvider("debug-discord", "discord", process.env.DEBUG_DISCORD_BOT_TOKEN);
-    }
-    if (process.env.DEBUG_TELEGRAM_BOT_TOKEN) {
-      await startDebugProvider("debug-telegram", "telegram", process.env.DEBUG_TELEGRAM_BOT_TOKEN);
-    }
-    if (process.env.DEBUG_FEISHU_APP_ID) {
-      await startDebugProvider("debug-feishu", "feishu", {
-        appId: process.env.DEBUG_FEISHU_APP_ID,
-        appSecret: process.env.DEBUG_FEISHU_APP_SECRET ?? "",
-        brand: process.env.DEBUG_FEISHU_BRAND ?? "feishu",
-      });
-    }
-
-  }
 }
 
 main().catch((error) => logger.error("[Gateway] main failed", error));

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import type { PlannedGatewayOutboundCommand } from "@cohub/protocol/gateway";
+import { GATEWAY_LISTENER_ROUTING_KEY, type PlannedGatewayOutboundCommand } from "@cohub/protocol/gateway";
 import { createLogger } from "@cohub/infra/logging";
 import { createBlockingRedisClient, getGatewayNodeOutboundStreamKey, redisCommandClient as redis, type RedisStreamEntry } from "./redis.js";
 import { createOutboundCheckpoint } from "./outbound-progress.js";
@@ -17,13 +17,13 @@ export const OUTBOUND_FAILURE_STREAM = "stream:gateway:outbound:failed";
 export const getOutboundStreamForNode = getGatewayNodeOutboundStreamKey;
 type Handler = (cmd: PlannedGatewayOutboundCommand, context: GatewayOutboundContext) => Promise<GatewayOutboundResult>;
 
-export const conversationKey = (cmd: PlannedGatewayOutboundCommand) => JSON.stringify([cmd.channelId, cmd.externalChatId]);
+export const conversationKey = (cmd: PlannedGatewayOutboundCommand) => JSON.stringify([cmd.connectionId, cmd.externalChatId]);
 export function parseOutboundCommand(fields: string[]): PlannedGatewayOutboundCommand {
   const index = fields.indexOf("payload");
   const payload = index < 0 ? undefined : fields[index + 1];
   if (!payload) throw new Error("Missing outbound payload");
   const cmd = JSON.parse(payload) as PlannedGatewayOutboundCommand;
-  if (!cmd || ![cmd.commandId, cmd.channelId, cmd.externalChatId, cmd.provider].every((value) => typeof value === "string" && value.length > 0)
+  if (!cmd || ![cmd.commandId, cmd.connectionId, cmd.channelId, cmd.externalChatId, cmd.provider].every((value) => typeof value === "string" && value.length > 0)
     || !Array.isArray(cmd.content) || !Number.isFinite(cmd.timestamp)) throw new Error("Invalid outbound command");
   for (const block of cmd.content) {
     if (!block || typeof block.type !== "string") throw new Error("Invalid outbound content block");
@@ -53,7 +53,7 @@ const ack = async (stream: string, id: string) => {
   await redis.eval("redis.call('XACK', KEYS[1], ARGV[1], ARGV[2]); return redis.call('XDEL', KEYS[1], ARGV[2])", 1, stream, GROUP, id);
 };
 
-const archive = async (stream: string, id: string, fields: string[], error: string, commandId?: string, route?: { nodeId: string; channelId: string; unbound?: boolean }) => {
+const archive = async (stream: string, id: string, fields: string[], error: string, commandId?: string, route?: { nodeId: string; connectionId: string; unbound?: boolean }) => {
   const archived = await redis.eval(`
     if ARGV[8] ~= '' then
       local owner = redis.call('HGET', KEYS[4], ARGV[9])
@@ -64,7 +64,7 @@ const archive = async (stream: string, id: string, fields: string[], error: stri
     redis.call('XACK', KEYS[1], ARGV[1], ARGV[2])
     redis.call('XDEL', KEYS[1], ARGV[2])
     return 1
-  `, 4, stream, OUTBOUND_FAILURE_STREAM, `gateway:outbound:done:${commandId ?? "invalid"}`, "gateway:channel_routing", GROUP, id, JSON.stringify(fields), error, Date.now(), commandId ?? "", DONE_TTL, route?.nodeId ?? "", route?.channelId ?? "", route?.unbound ? "1" : "0");
+  `, 4, stream, OUTBOUND_FAILURE_STREAM, `gateway:outbound:done:${commandId ?? "invalid"}`, GATEWAY_LISTENER_ROUTING_KEY, GROUP, id, JSON.stringify(fields), error, Date.now(), commandId ?? "", DONE_TTL, route?.nodeId ?? "", route?.connectionId ?? "", route?.unbound ? "1" : "0");
   if (archived !== 1) return false;
   logger.error("[Bus] Archived failed outbound command", { streamId: id, commandId, error });
   return true;
@@ -72,7 +72,7 @@ const archive = async (stream: string, id: string, fields: string[], error: stri
 
 const rerouteIfMoved = async (nodeId: string, stream: string, id: string, cmd: PlannedGatewayOutboundCommand) => {
   while (true) {
-    const owner = await redis.hget("gateway:channel_routing", cmd.channelId);
+    const owner = await redis.hget(GATEWAY_LISTENER_ROUTING_KEY, cmd.connectionId);
     if (!owner || owner === nodeId) return false;
     const moved = await redis.eval(`
       if redis.call('HGET', KEYS[2], ARGV[4]) ~= ARGV[1] then return 0 end
@@ -82,7 +82,7 @@ const rerouteIfMoved = async (nodeId: string, stream: string, id: string, cmd: P
       redis.call('XACK', KEYS[1], ARGV[2], ARGV[3])
       redis.call('XDEL', KEYS[1], ARGV[3])
       return 1
-    `, 3, stream, "gateway:channel_routing", getOutboundStreamForNode(owner), owner, GROUP, id, cmd.channelId,
+    `, 3, stream, GATEWAY_LISTENER_ROUTING_KEY, getOutboundStreamForNode(owner), owner, GROUP, id, cmd.connectionId,
     JSON.stringify({ ...cmd, meta: { ...cmd.meta, targetNodeId: owner } }));
     if (moved === 1) return true;
   }
@@ -146,8 +146,8 @@ const processEntry = async (nodeId: string, stream: string, id: string, fields: 
       signal.throwIfAborted();
       if (!result.success && await rerouteIfMoved(nodeId, stream, id, cmd)) return;
       if (result.deferred) {
-        const owner = await redis.hget("gateway:channel_routing", cmd.channelId);
-        if (!owner && await archive(stream, id, fields, "Channel is unbound", cmd.commandId, { nodeId, channelId: cmd.channelId, unbound: true })) return;
+        const owner = await redis.hget(GATEWAY_LISTENER_ROUTING_KEY, cmd.connectionId);
+        if (!owner && await archive(stream, id, fields, "Channel is unbound", cmd.commandId, { nodeId, connectionId: cmd.connectionId, unbound: true })) return;
         return "deferred";
       }
       attempt += 1;
@@ -165,7 +165,7 @@ const processEntry = async (nodeId: string, stream: string, id: string, fields: 
       `, 3, stream, doneKey, progressKey, GROUP, id, DONE_TTL);
     } else {
       if (await rerouteIfMoved(nodeId, stream, id, cmd)) return;
-      if (!await archive(stream, id, fields, result.error ?? "Outbound failed", cmd.commandId, { nodeId, channelId: cmd.channelId })) {
+      if (!await archive(stream, id, fields, result.error ?? "Outbound failed", cmd.commandId, { nodeId, connectionId: cmd.connectionId })) {
         if (!await rerouteIfMoved(nodeId, stream, id, cmd)) throw new Error("Outbound route changed during archival");
       }
     }

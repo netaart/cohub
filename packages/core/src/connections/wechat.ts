@@ -99,7 +99,8 @@ export const wechatConnector: ConnectorDefinition = {
   scopes: { required: [], default: [], supported: [] },
   exclusive: false,
   async identify(context) {
-    return { accountId: context.settings.accountId as string, label: "WeChat", avatarUrl: null };
+    const accountId = context.settings.accountId as string;
+    return { accountId, label: accountId.replace(/@im\.bot$/, ""), avatarUrl: null };
   },
   actions: {},
 };

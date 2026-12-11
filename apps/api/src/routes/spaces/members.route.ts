@@ -1,8 +1,8 @@
-import { and, count, eq, inArray } from "drizzle-orm";
+import { and, count, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { unbindSpaceChannelFromGateway } from "../../channels.js";
+import { deleteSpaceChannels, syncChannelListeners } from "../../space-channels.js";
 import { db } from "../../db/index.js";
-import { spaceChannels, spaceMembers, userChannels, userProfiles } from "@cohub/db";
+import { spaceMembers, userProfiles } from "@cohub/db";
 import type { SpaceRole } from "@cohub/db";
 import { requireValidId, useAuth, authzDenied } from "../../lib/middleware.js";
 import { isRoleLowerThan } from "@cohub/core/permissions";
@@ -10,10 +10,8 @@ import { hasPermission, getRoleForSpaceUser } from "../../permissions.js";
 import { getSpaceById } from "../../space-sessions.js";
 import { fallbackPublicUserProfile } from "../../user-profiles.js";
 import { dispatchSpaceListChanged } from "../../space-list-events.js";
-import { createLogger } from "@cohub/infra/logging";
 
 
-const logger = createLogger({ serviceName: "cohub-api" });
 const VALID_ROLES: SpaceRole[] = ["host", "builder", "guest"];
 const router = new Hono();
 
@@ -23,12 +21,6 @@ async function isLastHost(spaceId: string): Promise<boolean> {
     .from(spaceMembers)
     .where(and(eq(spaceMembers.spaceId, spaceId), eq(spaceMembers.role, "host")));
   return (rows[0]?.count ?? 0) <= 1;
-}
-
-function cleanupGatewayBindings(spaceChannelIds: string[]) {
-  for (const spaceChannelId of spaceChannelIds) {
-    void unbindSpaceChannelFromGateway(spaceChannelId).catch((error) => logger.error("[SpaceMembers] failed to unbind removed member channel from gateway", error));
-  }
 }
 
 router.get("/", async (c) => {
@@ -91,7 +83,7 @@ router.put("/", async (c) => {
   }
 
   const shouldUnbindChannels = Boolean(currentRole && isRoleLowerThan(newRole, currentRole));
-  const { member, spaceChannelIdsToUnbind } = await db.transaction(async (tx) => {
+  const { member, unboundConnectionIds } = await db.transaction(async (tx) => {
     const [updatedMember] = await tx
       .insert(spaceMembers)
       .values({
@@ -108,23 +100,13 @@ router.put("/", async (c) => {
       .returning();
 
     if (!shouldUnbindChannels) {
-      return { member: updatedMember, spaceChannelIdsToUnbind: [] };
+      return { member: updatedMember, unboundConnectionIds: [] as string[] };
     }
 
-    const channels = await tx
-      .select({ id: spaceChannels.id })
-      .from(spaceChannels)
-      .innerJoin(userChannels, eq(userChannels.id, spaceChannels.channelId))
-      .where(and(eq(spaceChannels.spaceId, spaceId), eq(userChannels.userUuid, targetUserId)));
-    const spaceChannelIds = channels.map((channel) => channel.id);
-    if (spaceChannelIds.length > 0) {
-      await tx.delete(spaceChannels).where(inArray(spaceChannels.id, spaceChannelIds));
-    }
-
-    return { member: updatedMember, spaceChannelIdsToUnbind: spaceChannelIds };
+    return { member: updatedMember, unboundConnectionIds: await deleteSpaceChannels(tx, { spaceId, userId: targetUserId }) };
   });
 
-  cleanupGatewayBindings(spaceChannelIdsToUnbind);
+  syncChannelListeners(unboundConnectionIds);
   await dispatchSpaceListChanged(spaceId, [targetUserId]);
 
   return c.json(member);
@@ -149,24 +131,14 @@ router.delete("/", async (c) => {
   if (targetRole === "host" && await isLastHost(spaceId))
     return c.json({ message: "cannot remove the last host" }, 400);
 
-  const spaceChannelIdsToUnbind = await db.transaction(async (tx) => {
-    const channels = await tx
-      .select({ id: spaceChannels.id })
-      .from(spaceChannels)
-      .innerJoin(userChannels, eq(userChannels.id, spaceChannels.channelId))
-      .where(and(eq(spaceChannels.spaceId, spaceId), eq(userChannels.userUuid, targetUserId)));
-    const spaceChannelIds = channels.map((channel) => channel.id);
-
-    if (spaceChannelIds.length > 0) {
-      await tx.delete(spaceChannels).where(inArray(spaceChannels.id, spaceChannelIds));
-    }
+  const unboundConnectionIds = await db.transaction(async (tx) => {
+    const connectionIds = await deleteSpaceChannels(tx, { spaceId, userId: targetUserId });
     await tx
       .delete(spaceMembers)
       .where(and(eq(spaceMembers.spaceId, spaceId), eq(spaceMembers.userId, targetUserId)));
-
-    return spaceChannelIds;
+    return connectionIds;
   });
-  cleanupGatewayBindings(spaceChannelIdsToUnbind);
+  syncChannelListeners(unboundConnectionIds);
   await dispatchSpaceListChanged(spaceId, [targetUserId]);
 
   return c.json({ ok: true });

@@ -1,12 +1,15 @@
 import os from "node:os";
+import { GATEWAY_NODES_KEY, gatewayNodeListenersKey, type GatewayListenerTask } from "@cohub/protocol/gateway";
+import type { ChannelConnectorId } from "@cohub/protocol";
 import { redisCommandClient } from "../redis.js";
 import { DiscordListener } from "../providers/discord/index.js";
 import { FeishuListener } from "../providers/feishu/index.js";
 import { WeChatListener } from "../providers/wechat/index.js";
 import { QQListener } from "../providers/qq/index.js";
 import type { ConnectorListener, ListenerFactory } from "../providers/base.js";
-import { createListenerContext } from "../listener-host.js";
 import { createLogger } from "@cohub/infra/logging";
+import { createListenerContext, forgetListener } from "../listener-host.js";
+import { requestListenerSignIn } from "../api-client.js";
 import {
   markChannelConnecting,
   markChannelError,
@@ -16,21 +19,15 @@ import {
 
 const logger = createLogger({ serviceName: "cohub-gateway" });
 const GATEWAY_NODE_TTL_MS = 15_000;
+const START_CONCURRENCY = 16;
 
-interface ChannelConfig {
-  provider: string;
-  credentials: Record<string, unknown>;
-  spaceId?: string;
-  externalChatId?: string;
-}
-
-// Register new listeners here. Lifecycle health (connecting/start-error/stopped) is automatic.
-// A listener reports ready/error itself, through the channel-health helpers, when it can tell.
-const listenerFactories: Record<string, ListenerFactory> = {
-  discord: (context) => new DiscordListener(context),
-  feishu: (context) => new FeishuListener(context),
+// One listener per connector the protocol says the gateway listens on (CONNECTOR_CHANNELS).
+// Lifecycle health (connecting/start-error/stopped) is automatic; a listener reports ready/error itself when it can tell.
+const listenerFactories: Record<ChannelConnectorId, ListenerFactory> = {
+  discord_bot: (context) => new DiscordListener(context),
+  feishu_bot: (context) => new FeishuListener(context),
   wechat: (context) => new WeChatListener(context),
-  qq: (context) => new QQListener(context),
+  qq_bot: (context) => new QQListener(context),
 };
 
 type GatewayManagerOptions = {
@@ -45,8 +42,7 @@ export class GatewayManager {
   private readonly onStaleNodesPruned?: GatewayManagerOptions["onStaleNodesPruned"];
   private syncInFlight = false;
 
-  // 本地维持的实例集合 Map<ChannelId, ProviderInstance>
-  private providers = new Map<string, ConnectorListener>();
+  private listeners = new Map<string, { rev: number; listener: ConnectorListener }>();
 
   constructor(options: GatewayManagerOptions = {}) {
     // 优先使用 k8s 的 pod name (如 gateway-0)，回退到 hostname，再回退到随机生成的 id
@@ -75,7 +71,7 @@ export class GatewayManager {
 
   public async stop() {
     logger.info(`[Manager] Stopping Gateway Node: ${this.nodeId}`);
-    logger.info(`[Manager] Active providers to stop: ${this.providers.size}`);
+    logger.info(`[Manager] Active listeners to stop: ${this.listeners.size}`);
 
     if (this.heartbeatInterval) {
       clearInterval(this.heartbeatInterval);
@@ -86,16 +82,14 @@ export class GatewayManager {
       logger.info("[Manager] Sync loop stopped");
     }
 
-    // 清理本地所有的长连接
-    for (const [channelId, provider] of this.providers.entries()) {
+    for (const [connectionId, { listener }] of this.listeners) {
       try {
-        logger.info(`[Manager] Destroying provider for ${channelId}...`);
-        provider.destroy();
+        listener.destroy();
       } catch (err) {
-        logger.error(`[Manager] Error destroying provider for ${channelId}:`, err);
+        logger.error(`[Manager] Error destroying listener for ${connectionId}:`, err);
       }
     }
-    this.providers.clear();
+    this.listeners.clear();
 
     logger.info("[Manager] Leaving task assignments intact for stable restart handoff");
 
@@ -107,11 +101,11 @@ export class GatewayManager {
       const now = Date.now();
       const staleBefore = now - GATEWAY_NODE_TTL_MS;
       // 使用 ZSET 记录节点和它的最后心跳时间 (用于 API 剔除死节点)
-      const staleNodeIds = await redisCommandClient.zrangebyscore("gateway:nodes", 0, staleBefore);
+      const staleNodeIds = await redisCommandClient.zrangebyscore(GATEWAY_NODES_KEY, 0, staleBefore);
       await redisCommandClient
         .multi()
-        .zadd("gateway:nodes", String(now), this.nodeId)
-        .zremrangebyscore("gateway:nodes", 0, staleBefore)
+        .zadd(GATEWAY_NODES_KEY, String(now), this.nodeId)
+        .zremrangebyscore(GATEWAY_NODES_KEY, 0, staleBefore)
         .exec();
 
       const prunedStaleNodeIds = staleNodeIds.filter((nodeId) => nodeId !== this.nodeId);
@@ -119,7 +113,7 @@ export class GatewayManager {
         logger.warn("[Manager] Pruned stale gateway nodes", { nodeIds: prunedStaleNodeIds });
         const reconciled = await this.onStaleNodesPruned?.(prunedStaleNodeIds);
         if (reconciled) {
-          await redisCommandClient.del(...prunedStaleNodeIds.map((nodeId) => `gateway:node:${nodeId}:channels`));
+          await redisCommandClient.del(...prunedStaleNodeIds.map(gatewayNodeListenersKey));
         }
       }
     } catch (error) {
@@ -127,6 +121,7 @@ export class GatewayManager {
     }
   }
 
+  /** Follows this node's assignments: starts listeners, restarts those signed in again, stops the rest. */
   private async syncTasks() {
     if (this.syncInFlight) {
       logger.debug("[Manager] Skipping overlapping task sync");
@@ -135,50 +130,20 @@ export class GatewayManager {
 
     this.syncInFlight = true;
     try {
-      const syncStart = Date.now();
-      // 获取分配给本节点的专属任务
-      // 数据结构: HASH gateway:node:<nodeId>:channels
-      // Field: channelId, Value: JSON string of ChannelConfig
-      const tasksStr = await redisCommandClient.hgetall(`gateway:node:${this.nodeId}:channels`);
-
-      const expectedChannelIds = new Set(Object.keys(tasksStr));
-      const currentChannelIds = new Set(this.providers.keys());
-
-      // 1. 需要新增或更新的连接
-      const toAdd = Array.from(expectedChannelIds).filter(id => !currentChannelIds.has(id));
-      const toRemove = Array.from(currentChannelIds).filter(id => !expectedChannelIds.has(id));
-
-      logger.debug("[Manager] Gateway task sync", {
-        expected_count: expectedChannelIds.size,
-        current_count: currentChannelIds.size,
-        to_add_count: toAdd.length,
-        to_remove_count: toRemove.length,
-      });
-
-      if (toAdd.length > 0) {
-        logger.info(`[Manager] Channels to add: [${toAdd.join(", ")}]`);
+      const assigned = await redisCommandClient.hgetall(gatewayNodeListenersKey(this.nodeId));
+      for (const connectionId of [...this.listeners.keys()]) {
+        if (!(connectionId in assigned)) await this.stopListener(connectionId);
       }
-      if (toRemove.length > 0) {
-        logger.info(`[Manager] Channels to remove: [${toRemove.join(", ")}]`);
+      const due = Object.entries(assigned)
+        .map(([connectionId, raw]) => ({ connectionId, task: JSON.parse(raw) as GatewayListenerTask }))
+        .filter(({ connectionId, task }) => this.listeners.get(connectionId)?.rev !== task.rev);
+      // A cold node starts every listener at once; each asks the API for its sign-in.
+      for (let index = 0; index < due.length; index += START_CONCURRENCY) {
+        await Promise.all(due.slice(index, index + START_CONCURRENCY).map(async ({ connectionId, task }) => {
+          if (this.listeners.has(connectionId)) await this.stopListener(connectionId);
+          await this.startListener(connectionId, task);
+        }));
       }
-
-      for (const channelId of toAdd) {
-        const configStr = tasksStr[channelId];
-        if (configStr) {
-          const config = JSON.parse(configStr);
-          this.startProvider(channelId, config);
-        }
-      }
-      // TODO: 如果配置变了(比如 token 变了)，可能需要重启 provider
-
-      // 2. 需要断开的连接 (本地有，但 Redis 里没有了)
-      for (const channelId of toRemove) {
-        await this.stopProvider(channelId);
-      }
-
-      logger.debug("[Manager] Gateway task sync completed", {
-        duration_ms: Date.now() - syncStart,
-      });
     } catch (error) {
       logger.error("[Manager] Failed to sync tasks:", error);
     } finally {
@@ -186,55 +151,39 @@ export class GatewayManager {
     }
   }
 
-  private startProvider(channelId: string, config: ChannelConfig) {
-    logger.info(`[Manager] Starting provider for channel ${channelId} (${config.provider})`);
-    void markChannelConnecting(channelId, this.nodeId).catch((error) => {
-      logger.warn("[Manager] failed to mark channel connecting", { channelId, error });
-    });
+  private async startListener(connectionId: string, task: GatewayListenerTask) {
+    logger.info(`[Manager] Starting ${task.connector} listener for connection ${connectionId}`);
+    await markChannelConnecting(connectionId, this.nodeId).catch(() => undefined);
     try {
-      const factory = listenerFactories[config.provider];
-      if (!factory) {
-        logger.warn(`[Manager] Unsupported provider: ${config.provider}`);
-        void markChannelError(channelId, `Unsupported provider: ${config.provider}`, {
-          nodeId: this.nodeId,
-          reasonCode: "provider_error",
-          message: "Unsupported provider",
-        }).catch(() => undefined);
-        return;
-      }
-      const provider = factory(createListenerContext(channelId, config.credentials));
-      this.providers.set(channelId, provider);
-      logger.info(`[Manager] Provider for ${channelId} created and added to active providers`);
+      const factory = listenerFactories[task.connector];
+      if (!factory) throw new Error(`No listener for connector ${task.connector}`);
+      const signIn = await requestListenerSignIn(connectionId);
+      this.listeners.set(connectionId, { rev: task.rev, listener: factory(createListenerContext(connectionId, signIn.credentials)) });
     } catch (error) {
-      logger.error(`[Manager] Error starting provider for ${channelId}:`, error);
-      void markChannelError(channelId, error, { nodeId: this.nodeId }).catch(() => undefined);
+      // Left out of the map, so the next sync tries again.
+      logger.error(`[Manager] Error starting listener for ${connectionId}:`, error);
+      void markChannelError(connectionId, error, { nodeId: this.nodeId }).catch(() => undefined);
     }
   }
 
-  private async stopProvider(channelId: string) {
-    logger.info(`[Manager] Stopping provider for ${channelId}`);
-    const provider = this.providers.get(channelId);
-    if (provider) {
-      try {
-        provider.destroy();
-        logger.info(`[Manager] Provider for ${channelId} destroyed`);
-      } catch (error) {
-        logger.error(`[Manager] Error destroying provider for ${channelId}:`, error);
-      }
-      this.providers.delete(channelId);
+  private async stopListener(connectionId: string) {
+    logger.info(`[Manager] Stopping listener for ${connectionId}`);
+    const running = this.listeners.get(connectionId);
+    this.listeners.delete(connectionId);
+    try {
+      running?.listener.destroy();
+    } catch (error) {
+      logger.error(`[Manager] Error destroying listener for ${connectionId}:`, error);
     }
-    await markChannelStopped(channelId).catch((error) => {
-      logger.warn("[Manager] failed to mark channel stopped", { channelId, error });
-    });
+    forgetListener(connectionId);
+    await markChannelStopped(connectionId).catch(() => undefined);
   }
 
-  // 供 index.ts 使用，当收到 API 的 outbound 消息时路由给具体的 provider
-  public getProvider(channelId: string) {
-    return this.providers.get(channelId);
+  public getListener(connectionId: string) {
+    return this.listeners.get(connectionId)?.listener;
   }
 
-  // 获取当前活跃的 channel IDs (用于 debug)
-  public getActiveChannelIds(): string[] {
-    return Array.from(this.providers.keys());
+  public getActiveConnectionIds(): string[] {
+    return [...this.listeners.keys()];
   }
 }

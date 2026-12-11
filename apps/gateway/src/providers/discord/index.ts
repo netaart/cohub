@@ -26,6 +26,7 @@ import {
   markChannelConnecting,
   markChannelDegraded,
   markChannelError,
+  refusesCredentials,
   markChannelReady
 } from "../../channel-health.js";
 
@@ -169,6 +170,7 @@ export class DiscordListener implements ConnectorListener {
     this.client.login(context.credentials.token as string).catch((err) => {
       logger.error(`[Discord:${this.id}] Login failed:`, err);
       void markChannelError(this.id, err).catch(() => undefined);
+      if (refusesCredentials(err)) context.refused("Discord does not recognize this bot token");
     });
   }
 

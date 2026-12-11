@@ -119,6 +119,26 @@ export const requestGatewayChannelReconcile = async (): Promise<{ stats: unknown
   return { stats: data.stats };
 };
 
+const internalPost = (path: string, body: unknown) => fetch(`${gatewayConfig.apiBaseUrl}${path}`, {
+  method: "POST",
+  headers: { "content-type": "application/json", "x-worker-secret": gatewayConfig.workerSecret, ...buildTraceHeaders() },
+  body: JSON.stringify(body),
+});
+
+/** What a listener signs in with. Asked for when it starts and kept in memory only. */
+export const requestListenerSignIn = async (connectionId: string): Promise<{ connector: string; credentials: Record<string, string> }> => {
+  const response = await internalPost("/internal/gateway/listener-sign-in", { connectionId });
+  const data = response.ok ? await parseJson<{ connector?: string; credentials?: Record<string, string> }>(response) : null;
+  if (!data?.connector || !data.credentials) throw new Error(`Connection ${connectionId} is not available to listen on (${response.status})`);
+  return { connector: data.connector, credentials: data.credentials };
+};
+
+/** The service refused the connection's sign-in: the user must connect it again. */
+export const reportListenerRefused = async (connectionId: string, reason: string): Promise<void> => {
+  const response = await internalPost("/internal/gateway/listener-refused", { connectionId, reason });
+  if (!response.ok) throw new Error(`Reporting a refused sign-in failed ${response.status}`);
+};
+
 export const notifySpacePresenceUpdated = async (spaceId: string): Promise<void> => {
   const response = await fetch(`${gatewayConfig.apiBaseUrl}/internal/gateway/space-presence-updated`, {
     method: "POST",

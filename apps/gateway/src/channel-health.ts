@@ -1,7 +1,8 @@
-import type {
-  ChannelHealth,
-  ChannelHealthReasonCode,
-  ChannelRuntimeState,
+import {
+  gatewayListenerHealthKey as healthKey,
+  type ChannelHealth,
+  type ChannelHealthReasonCode,
+  type ChannelRuntimeState,
 } from "@cohub/protocol/gateway";
 import { redisCommandClient } from "./redis.js";
 
@@ -21,8 +22,6 @@ export type ChannelHealthPatch = {
   nodeId?: string | null;
   meta?: Record<string, string | number | boolean | null | undefined> | null;
 };
-
-const healthKey = (channelId: string) => `gateway:channel:${channelId}:health`;
 
 const truncate = (value: string, max: number) => {
   const trimmed = value.trim();
@@ -161,6 +160,9 @@ export function classifyChannelError(raw: unknown): {
     detail,
   };
 }
+
+/** The service says these credentials are wrong, as opposed to failing for now. */
+export const refusesCredentials = (raw: unknown) => classifyChannelError(raw).reasonCode === "invalid_credentials";
 
 function flattenMeta(meta: ChannelHealthPatch["meta"]): Record<string, string> {
   if (!meta) return {};

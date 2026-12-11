@@ -1,17 +1,18 @@
 import { createLogger } from "@cohub/infra/logging";
 import { BillingAccessBlockedError } from "@cohub/billing";
 import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, PromptBlockedError } from "@cohub/core/sessions";
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import type { ContentBlock } from "@cohub/protocol/core";
-import type { ChannelConfig, ChannelProvider, GatewayChannelCommandEvent, GatewayInboundEvent, GatewayOutboundCommand } from "@cohub/protocol/gateway";
+import { CONNECTOR_CHANNELS, isChannelConnectorId } from "@cohub/protocol";
+import type { ChannelProvider, GatewayChannelCommandEvent, GatewayInboundEvent, GatewayOutboundCommand } from "@cohub/protocol/gateway";
 import type { RealtimeEnvelope, RealtimeRoom, RealtimeServerEvent } from "@cohub/protocol/realtime";
 import { getRealtimeBoardEventRoom, getRealtimeSpaceRoom, getRealtimeUserRoom, normalizeRealtimeRooms } from "@cohub/protocol/realtime";
 import { executeChannelCommand } from "./channel-commands.js";
 import { db } from "./db/index.js";
-import { providerMessageRefs, spaceChannels, spaceSessionBindings, userChannels } from "@cohub/db";
+import { providerMessageRefs, spaceChannels, spaceSessionBindings, userConnections } from "@cohub/db";
 import { REALTIME_OUTBOUND_CHANNEL, getGatewayNodeOutboundStreamKey, redisCommandClient } from "./redis.js";
-import { clearChannelHealth } from "./channel-health.js";
+import { resolveListenerNode } from "./channel-listeners.js";
 import { registerSpaceSession } from "./space-sessions.js";
 import {
   executeSessionInteraction,
@@ -26,7 +27,6 @@ import { formatChannelBillingBlockedMessage, serializeChannelBillingBlocked } fr
 
 
 const logger = createLogger({ serviceName: "cohub-api" });
-const GATEWAY_NODE_TTL_MS = 15_000;
 const INBOUND_BINDING_LOCK_TTL_MS = 30_000;
 const INBOUND_BINDING_LOCK_WAIT_TIMEOUT_MS = 35_000;
 const INBOUND_BINDING_LOCK_RETRY_MS = 50;
@@ -94,234 +94,9 @@ export function resolveInboundParentBindingKey(event: GatewayInboundEvent) {
   return event.binding?.parentKey?.trim() || null;
 }
 
-async function pruneStaleGatewayNodes() {
-  const staleBefore = Date.now() - GATEWAY_NODE_TTL_MS;
-  await redisCommandClient.zremrangebyscore("gateway:nodes", 0, staleBefore);
-}
-
-function scoreGatewayNode(channelId: string, nodeId: string) {
-  return createHash("sha256").update(`${channelId}:${nodeId}`).digest().readBigUInt64BE(0);
-}
-
-async function pickGatewayNode(channelId: string): Promise<string> {
-  const now = Date.now();
-  await pruneStaleGatewayNodes();
-  const activeNodes = await redisCommandClient.zrangebyscore("gateway:nodes", now - GATEWAY_NODE_TTL_MS, "+inf");
-  if (activeNodes.length === 0) throw new Error("No active gateway nodes available");
-
-  let selectedNodeId = activeNodes[0];
-  let selectedScore = selectedNodeId ? scoreGatewayNode(channelId, selectedNodeId) : -1n;
-  for (const nodeId of activeNodes.slice(1)) {
-    const score = scoreGatewayNode(channelId, nodeId);
-    if (score > selectedScore) {
-      selectedNodeId = nodeId;
-      selectedScore = score;
-    }
-  }
-
-  if (!selectedNodeId) throw new Error("Failed to pick gateway node");
-  return selectedNodeId;
-}
-
-const getSpaceChannelConfigKey = (spaceChannelId: string) => `gateway:space_channel_config:${spaceChannelId}`;
-const OUTBOUND_STREAM_SCAN_COUNT = 500;
-const OUTBOUND_MIGRATION_LOCK_TTL_MS = 60_000;
-const OUTBOUND_ROUTE_RETRY_DELAYS_MS = [200, 800, 2_000];
-
-async function withRedisLock<T>(input: { key: string; ttlMs: number; run: () => Promise<T>; fallback: T }) {
-  const token = randomUUID();
-  const acquired = await redisCommandClient.set(input.key, token, "PX", input.ttlMs, "NX");
-  if (acquired !== "OK") return input.fallback;
-  try {
-    return await input.run();
-  } finally {
-    const current = await redisCommandClient.get(input.key).catch(() => null);
-    if (current === token) await redisCommandClient.del(input.key).catch(() => undefined);
-  }
-}
-
-async function migrateOutboundCommandsForChannel(input: { spaceChannelId: string; fromNodeId: string; toNodeId: string }) {
-  if (input.fromNodeId === input.toNodeId) return 0;
-  return withRedisLock({
-    key: `gateway:channel_migration:${input.spaceChannelId}:${input.fromNodeId}:${input.toNodeId}`,
-    ttlMs: OUTBOUND_MIGRATION_LOCK_TTL_MS,
-    fallback: 0,
-    run: async () => {
-      const fromStream = getGatewayNodeOutboundStreamKey(input.fromNodeId);
-      const toStream = getGatewayNodeOutboundStreamKey(input.toNodeId);
-      let moved = 0;
-      let start = "-";
-
-      while (true) {
-        const messages = await redisCommandClient.xrange(fromStream, start, "+", "COUNT", OUTBOUND_STREAM_SCAN_COUNT).catch(() => [] as Array<[string, string[]]>);
-        if (messages.length === 0) break;
-
-        for (const [id, fields] of messages) {
-          const payload = fields[fields.indexOf("payload") + 1];
-          if (!payload) continue;
-          let command: GatewayOutboundCommand;
-          try {
-            command = JSON.parse(payload) as GatewayOutboundCommand;
-          } catch {
-            continue;
-          }
-          if (command.channelId !== input.spaceChannelId) continue;
-          await redisCommandClient.xadd(toStream, "*", "payload", JSON.stringify({
-            ...command,
-            meta: { ...(command.meta ?? {}), targetNodeId: input.toNodeId },
-          }));
-          await redisCommandClient.xdel(fromStream, id).catch(() => undefined);
-          moved += 1;
-        }
-
-        if (messages.length < OUTBOUND_STREAM_SCAN_COUNT) break;
-        start = `(${messages[messages.length - 1]?.[0]}`;
-      }
-      if (moved > 0) logger.info("[GatewayBinding] migrated outbound commands", { ...input, moved });
-      return moved;
-    },
-  });
-}
-
-export async function syncSpaceChannelConfigCache(input: { spaceChannelId: string; config: ChannelConfig | Record<string, unknown> | null }) {
-  await redisCommandClient.set(getSpaceChannelConfigKey(input.spaceChannelId), JSON.stringify(input.config ?? {}));
-}
-
 export async function getSpaceChannelRecord(spaceChannelId: string) {
   const [channel] = await db.select().from(spaceChannels).where(eq(spaceChannels.id, spaceChannelId)).limit(1);
   return channel ?? null;
-}
-
-export async function bindSpaceChannelsToGateway(spaceId: string) {
-  const channels = await db.select().from(spaceChannels).where(eq(spaceChannels.spaceId, spaceId));
-  if (channels.length === 0) return;
-
-  // Batch fetch all user channels in a single query
-  const channelIds = channels.map((ch) => ch.channelId);
-  const userChannelRows = await db
-    .select()
-    .from(userChannels)
-    .where(inArray(userChannels.id, channelIds));
-  const userChannelMap = new Map(userChannelRows.map((uc) => [uc.id, uc]));
-
-  for (const channel of channels) {
-    await bindSingleChannelToGateway(channel, userChannelMap.get(channel.channelId));
-  }
-}
-
-export async function bindAllActiveSpaceChannelsToGateway() {
-  const channels = await db.select().from(spaceChannels);
-  if (channels.length === 0) return { total: 0, bound: 0, skipped: 0, failed: 0 };
-
-  const channelIds = Array.from(new Set(channels.map((ch) => ch.channelId)));
-  const userChannelRows = await db
-    .select()
-    .from(userChannels)
-    .where(inArray(userChannels.id, channelIds));
-  const userChannelMap = new Map(userChannelRows.map((uc) => [uc.id, uc]));
-
-  const stats = { total: channels.length, bound: 0, skipped: 0, failed: 0 };
-  for (const channel of channels) {
-    const userChannel = userChannelMap.get(channel.channelId);
-    if (userChannel?.status !== "active") {
-      stats.skipped += 1;
-      continue;
-    }
-
-    try {
-      await bindSingleChannelToGateway(channel, userChannel);
-      stats.bound += 1;
-    } catch (error) {
-      stats.failed += 1;
-      logger.warn(`[GatewayBinding] failed to bind space channel ${channel.id}:`, error);
-    }
-  }
-
-  return stats;
-}
-
-async function bindSingleChannelToGateway(spaceChannel: typeof spaceChannels.$inferSelect, userChannel: typeof userChannels.$inferSelect | undefined) {
-  if (userChannel?.status !== "active") return;
-
-  const existingNodeId = await redisCommandClient.hget("gateway:channel_routing", spaceChannel.id);
-  let nodeId = existingNodeId;
-  let staleNodeId: string | null = null;
-
-  if (existingNodeId) {
-    const nodeLastHeartbeatStr = await redisCommandClient.zscore("gateway:nodes", existingNodeId);
-    const nodeLastHeartbeat = typeof nodeLastHeartbeatStr === "string" ? Number.parseFloat(nodeLastHeartbeatStr) : null;
-    const isExistingNodeAlive = Boolean(nodeLastHeartbeat && Date.now() - nodeLastHeartbeat < GATEWAY_NODE_TTL_MS);
-
-    if (!isExistingNodeAlive) {
-      staleNodeId = existingNodeId;
-      nodeId = await pickGatewayNode(spaceChannel.id);
-    }
-  } else {
-    nodeId = await pickGatewayNode(spaceChannel.id);
-  }
-
-  if (!nodeId) {
-    throw new Error(`Failed to resolve gateway node for space channel ${spaceChannel.id}`);
-  }
-
-  const serializedTask = JSON.stringify({
-    channelId: spaceChannel.id,
-    spaceId: spaceChannel.spaceId,
-    provider: userChannel.provider,
-    credentials: userChannel.credentials,
-  });
-
-  const pipeline = redisCommandClient.multi()
-    .set(
-      getSpaceChannelConfigKey(spaceChannel.id),
-      JSON.stringify((spaceChannel.config as ChannelConfig | Record<string, unknown> | null) ?? {}),
-    )
-    .hset(`gateway:node:${nodeId}:channels`, spaceChannel.id, serializedTask)
-    .hset("gateway:channel_routing", spaceChannel.id, nodeId);
-
-  if (staleNodeId && staleNodeId !== nodeId) {
-    pipeline.hdel(`gateway:node:${staleNodeId}:channels`, spaceChannel.id);
-  }
-
-  await pipeline.exec();
-  if (staleNodeId && staleNodeId !== nodeId) {
-    await migrateOutboundCommandsForChannel({ spaceChannelId: spaceChannel.id, fromNodeId: staleNodeId, toNodeId: nodeId }).catch((error) => {
-      logger.warn("[GatewayBinding] failed to migrate stale outbound commands", { spaceChannelId: spaceChannel.id, staleNodeId, nodeId, error });
-    });
-  }
-}
-
-export async function unbindSpaceChannelFromGateway(spaceChannelId: string) {
-  const nodeId = await redisCommandClient.hget("gateway:channel_routing", spaceChannelId);
-  if (!nodeId) {
-    await clearChannelHealth(spaceChannelId).catch(() => undefined);
-    return;
-  }
-
-  // Remove from gateway node's channel list
-  await redisCommandClient.hdel(`gateway:node:${nodeId}:channels`, spaceChannelId);
-  // Remove from global routing table
-  await redisCommandClient.hdel("gateway:channel_routing", spaceChannelId);
-  // Clear config cache
-  await redisCommandClient.del(getSpaceChannelConfigKey(spaceChannelId));
-  await clearChannelHealth(spaceChannelId).catch(() => undefined);
-}
-
-async function resolveGatewayNodeForOutbound(input: { spaceChannelId: string; spaceId: string }) {
-  for (let attempt = 0; attempt <= OUTBOUND_ROUTE_RETRY_DELAYS_MS.length; attempt += 1) {
-    const nodeId = await redisCommandClient.hget("gateway:channel_routing", input.spaceChannelId);
-    if (nodeId) return nodeId;
-
-    logger.warn("[GatewayBinding] missing routing for outbound channel; requesting rebind", { ...input, attempt: attempt + 1 });
-    await bindSpaceChannelsToGateway(input.spaceId).catch((error) => {
-      logger.warn("[GatewayBinding] failed to rebind missing outbound route", { ...input, attempt: attempt + 1, error });
-    });
-
-    const retryDelay = OUTBOUND_ROUTE_RETRY_DELAYS_MS[attempt];
-    if (retryDelay == null) break;
-    await new Promise((resolve) => setTimeout(resolve, retryDelay));
-  }
-  throw new Error(`Gateway route is missing for channel ${input.spaceChannelId}`);
 }
 
 export async function dispatchOutboundMessage(input: {
@@ -337,22 +112,24 @@ export async function dispatchOutboundMessage(input: {
   replyToExternalMessageId?: string;
   meta?: Record<string, unknown> | null;
 }) {
-  const [spaceChannel] = await db.select().from(spaceChannels).where(eq(spaceChannels.id, input.spaceChannelId)).limit(1);
-  if (!spaceChannel) return;
-
-  const [userChannel] = await db.select().from(userChannels).where(eq(userChannels.id, spaceChannel.channelId)).limit(1);
-  if (!userChannel) return;
-
-  const nodeId = await resolveGatewayNodeForOutbound({ spaceChannelId: input.spaceChannelId, spaceId: spaceChannel.spaceId });
-
   const externalChatId = input.externalChatId?.trim();
   if (!externalChatId) return;
+  const [spaceChannel] = await db
+    .select({ id: spaceChannels.id, spaceId: spaceChannels.spaceId, connectionId: spaceChannels.connectionId, connector: userConnections.connector })
+    .from(spaceChannels)
+    .innerJoin(userConnections, eq(userConnections.id, spaceChannels.connectionId))
+    .where(eq(spaceChannels.id, input.spaceChannelId))
+    .limit(1);
+  if (!spaceChannel || !isChannelConnectorId(spaceChannel.connector)) return;
+
+  const nodeId = await resolveListenerNode(spaceChannel.connectionId);
 
   const command: GatewayOutboundCommand = {
     commandId: input.commandId ?? randomUUID(),
     timestamp: Date.now(),
+    connectionId: spaceChannel.connectionId,
     channelId: spaceChannel.id,
-    provider: (input.provider ?? userChannel.provider) as ChannelProvider,
+    provider: (input.provider ?? CONNECTOR_CHANNELS[spaceChannel.connector]) as ChannelProvider,
     externalChatId,
     content: input.content,
     replyToExternalMessageId: input.replyToExternalMessageId,
@@ -421,13 +198,6 @@ export async function getSpaceChannelsBySpaceId(spaceId: string) {
 export async function getSpaceChannelById(spaceChannelId: string) {
   const [spaceChannel] = await db.select().from(spaceChannels).where(eq(spaceChannels.id, spaceChannelId)).limit(1);
   return spaceChannel ?? null;
-}
-
-export async function updateSpaceChannelConfig(input: { spaceChannelId: string; config: Record<string, unknown> | null }) {
-  const [updated] = await db.update(spaceChannels).set({ config: input.config ?? null }).where(eq(spaceChannels.id, input.spaceChannelId)).returning();
-  if (!updated) return null;
-  await syncSpaceChannelConfigCache({ spaceChannelId: updated.id, config: (updated.config as Record<string, unknown> | null) ?? null });
-  return updated;
 }
 
 export async function getBindingsBySessionId(spaceSessionId: string) {
@@ -640,10 +410,14 @@ async function resolveOrCreateSessionBindingForEventImpl(input: { spaceId: strin
 }
 
 export async function resolveChannelInboundForEvent(event: GatewayInboundEvent): Promise<ResolvedChannelInbound | null> {
-  const [spaceChannel] = await db.select().from(spaceChannels).where(eq(spaceChannels.id, event.channelId)).limit(1);
-  if (!spaceChannel) return null;
-  const [userChannel] = await db.select({ userUuid: userChannels.userUuid }).from(userChannels).where(eq(userChannels.id, spaceChannel.channelId)).limit(1);
-  if (!userChannel) return null;
+  const [row] = await db
+    .select({ spaceChannel: spaceChannels, userId: userConnections.userId })
+    .from(spaceChannels)
+    .innerJoin(userConnections, eq(userConnections.id, spaceChannels.connectionId))
+    .where(eq(spaceChannels.id, event.channelId))
+    .limit(1);
+  if (!row) return null;
+  const { spaceChannel, userId } = row;
 
   const conversationId = event.conversation?.id?.trim() || event.externalChatId;
   const existingInboundRef = await getProviderMessageRef({
@@ -657,9 +431,9 @@ export async function resolveChannelInboundForEvent(event: GatewayInboundEvent):
   const bindingKey = resolveInboundBindingKey(event, conversationId);
   const binding = await _resolveOrCreateSessionBindingForEvent({
     spaceId: spaceChannel.spaceId,
-    userUuid: userChannel.userUuid,
+    userUuid: userId,
     spaceChannelId: spaceChannel.id,
-    channelId: spaceChannel.channelId,
+    channelId: spaceChannel.connectionId,
     provider: event.provider,
     externalChatId: event.externalChatId,
     bindingKey,
@@ -669,8 +443,8 @@ export async function resolveChannelInboundForEvent(event: GatewayInboundEvent):
   return {
     spaceId: spaceChannel.spaceId,
     spaceChannelId: spaceChannel.id,
-    channelId: spaceChannel.channelId,
-    userId: userChannel.userUuid,
+    channelId: spaceChannel.connectionId,
+    userId,
     sessionId: binding.spaceSessionId,
     binding,
     conversationId,

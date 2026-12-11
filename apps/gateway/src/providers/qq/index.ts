@@ -83,6 +83,7 @@ export class QQListener implements ConnectorListener {
         logger.info(`[QQ:${channelId}] ready`);
         void markChannelReady(channelId).catch(() => undefined);
       },
+      onRefused: context.refused,
     });
     this.transport.start();
   }

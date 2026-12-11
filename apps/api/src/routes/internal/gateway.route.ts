@@ -9,7 +9,9 @@ import { parseRealtimeRoom, type RealtimeRoomRejection } from "@cohub/protocol/r
 import { dispatchSpacePresenceUpdated } from "../../realtime-events.js";
 import { getSpacePresenceSnapshot } from "../../space-presence.js";
 import { Hono } from "hono";
-import { bindAllActiveSpaceChannelsToGateway, handleInboundEvent, resolveChannelInboundForEventWithLock } from "../../channels.js";
+import { handleInboundEvent, resolveChannelInboundForEventWithLock } from "../../channels.js";
+import { syncListeners } from "../../channel-listeners.js";
+import { connections } from "../../connections.js";
 import type { Permission } from "@cohub/core/permissions";
 import { hasPermission } from "../../permissions.js";
 import { type BoardAccess, canAccessBoard, readBoardSpace } from "../../board-access.js";
@@ -107,15 +109,33 @@ router.post("/reconcile-channels", async (c) => {
 
   const span = tracer.startSpan("api.gateway_channels.reconcile");
   try {
-    const stats = await bindAllActiveSpaceChannelsToGateway();
-    return c.json({ ok: true, stats });
+    return c.json({ ok: true, stats: await syncListeners() });
   } catch (error) {
     recordSpanError(span, error);
-    logger.error("[GatewayBinding] reconcile failed", error);
+    logger.error("[Listeners] reconcile failed", error);
     return c.json({ ok: false, message: "gateway channel reconcile failed" }, 500);
   } finally {
     span.end();
   }
+});
+
+router.post("/listener-sign-in", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const body = await c.req.json<{ connectionId?: string }>().catch(() => null);
+  const signIn = body?.connectionId && requireValidId(body.connectionId) ? await connections.listenerSignIn(body.connectionId) : null;
+  if (!signIn) return c.json({ message: "connection is not available to listen on" }, 404);
+  c.header("Cache-Control", "no-store");
+  return c.json({ connector: signIn.connector, accountId: signIn.accountId, credentials: signIn.credentials });
+});
+
+router.post("/listener-refused", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const body = await c.req.json<{ connectionId?: string; reason?: string }>().catch(() => null);
+  if (!body?.connectionId || !requireValidId(body.connectionId)) return c.json({ message: "connectionId is required" }, 400);
+  await connections.refuse(body.connectionId, typeof body.reason === "string" && body.reason ? body.reason : "The service refused the sign-in");
+  return c.json({ ok: true });
 });
 
 router.post("/space-presence-updated", async (c) => {

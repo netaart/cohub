@@ -32,7 +32,7 @@ export type Admission = {
 };
 
 export type ListenerContext = {
-  /** Names this listener's health and stored state. */
+  /** The connection it listens on; names its health and stored state. */
   id: string;
   credentials: Record<string, unknown>;
   /** The Space channel that owns a conversation, whatever the message says. */
@@ -40,6 +40,8 @@ export type ListenerContext = {
   /** The Space channel that answers this message, or null when nobody does: ask before doing any work for it. */
   admit(facts: InboundFacts): Promise<Admission | null>;
   emit(event: GatewayInboundEvent): Promise<void>;
+  /** The service refused this sign-in for good: the user has to connect the account again. */
+  refused(reason: string): void;
 };
 
 /** A connector's live side: it hears the service for one account and delivers replies into it. */

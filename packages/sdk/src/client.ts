@@ -1,7 +1,6 @@
 import type { AppDevice } from "@cohub/protocol/app-devices";
 import { ByokApi } from "./apis/byok.js";
 import { ConnectionsApi } from "./apis/connections.js";
-import { ChannelsApi } from "./apis/channels.js";
 import { BillingApi } from "./apis/billing.js";
 import { CronJobsApi } from "./apis/cron-jobs.js";
 import { GenerationsApi } from "./apis/generations.js";
@@ -60,7 +59,6 @@ import type { AppCommerceCheckoutStatus, AppCommercePurchaseInput } from "./apis
 
 export class CohubClient {
   readonly spaces: SpacesApi;
-  readonly channels: ChannelsApi;
   readonly billing: BillingApi;
   readonly user: UserApi;
   readonly users: UsersApi;
@@ -174,7 +172,6 @@ export class CohubClient {
       idleConnectionTimeoutMs: options.voice?.idleConnectionTimeoutMs,
     });
     this.spaces = new SpacesApi(this.transport);
-    this.channels = new ChannelsApi(this.transport);
     this.billing = new BillingApi(this.transport);
     this.user = new UserApi(
       this.transport,

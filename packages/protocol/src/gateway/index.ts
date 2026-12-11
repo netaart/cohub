@@ -263,6 +263,9 @@ export interface GatewayOutboundCommand {
   commandId: string;
   timestamp: number;
 
+  /** The connection whose listener delivers it. */
+  connectionId: string;
+  /** The Space channel it answers for. */
   channelId: string;
   provider: ChannelProvider;
   externalChatId: string;
@@ -306,3 +309,4 @@ export interface GatewayLogEvent {
 }
 
 export * from "./delivery-plan.js";
+export * from "./listeners.js";

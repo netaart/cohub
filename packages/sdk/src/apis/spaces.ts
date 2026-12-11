@@ -115,8 +115,8 @@ import type {
   SpaceConfigInput,
   SpaceConfigResponse,
   SpaceConfigUpdateResponse,
-  ChannelConfig,
-  ChannelHealth,
+  SpaceChannel,
+  SpaceChannelInput,
   PublicSlugRedirect,
   SpaceFsEntry,
 } from "../types.js";
@@ -1505,24 +1505,7 @@ export class SpaceActivityApi {
   }
 }
 
-export type SpaceChannelBindingRecord = {
-  id: string;
-  spaceId: string;
-  channelId: string;
-  config: ChannelConfig | null;
-  createdAt: string;
-  channel: {
-    id: string;
-    userUuid: string;
-    provider: string;
-    name: string;
-    status: string;
-    createdAt: string;
-    updatedAt: string;
-  } | null;
-  health?: ChannelHealth | null;
-};
-
+/** The connections a Space uses as channels: messages in their chats open Chats in the Space and get its replies. */
 export class SpaceChannelsApi {
 
   constructor(
@@ -1531,36 +1514,38 @@ export class SpaceChannelsApi {
   ) {}
 
   list() {
-    return this.transport.request<SpaceChannelBindingRecord[]>(
+    return this.transport.request<SpaceChannel[]>(
       `/api/spaces/${this.spaceId}/channels`,
     );
   }
 
-  bind(channelId: string, config?: ChannelConfig | null) {
-    return this.transport.request<SpaceChannelBindingRecord>(
-      `/api/spaces/${this.spaceId}/channels/${channelId}`,
+  /** Binds one of your connections. `scope` limits it to those chats; without it the channel answers every chat. */
+  bind(connectionId: string, input: SpaceChannelInput = {}) {
+    return this.transport.request<SpaceChannel>(
+      `/api/spaces/${this.spaceId}/channels/${connectionId}`,
       {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ config: config ?? null }),
+        body: JSON.stringify(input),
       },
     );
   }
 
-  updateConfig(channelId: string, config?: ChannelConfig | null) {
-    return this.transport.request<SpaceChannelBindingRecord>(
-      `/api/spaces/${this.spaceId}/channels/${channelId}`,
+  /** Changes what is given: `config` keys merge into the current config, and `config: null` clears it. */
+  update(connectionId: string, input: SpaceChannelInput) {
+    return this.transport.request<SpaceChannel>(
+      `/api/spaces/${this.spaceId}/channels/${connectionId}`,
       {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ config: config ?? null }),
+        body: JSON.stringify(input),
       },
     );
   }
 
-  unbind(channelId: string) {
+  unbind(connectionId: string) {
     return this.transport.request<{ ok: true }>(
-      `/api/spaces/${this.spaceId}/channels/${channelId}`,
+      `/api/spaces/${this.spaceId}/channels/${connectionId}`,
       { method: "DELETE" },
     );
   }

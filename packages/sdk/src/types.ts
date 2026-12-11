@@ -50,10 +50,6 @@ import type {
   ModelStatusResponse,
 } from "@cohub/protocol/model/status";
 import type {
-  ChannelConfig,
-  ChannelHealth,
-} from "@cohub/protocol/gateway/types";
-import type {
   ContentBlock,
   Usage,
 } from "@cohub/protocol/core";
@@ -69,11 +65,11 @@ import type {
   PublicGenerationDeclaration,
 } from "@cohub/protocol/generation";
 import type { MessageRecord, SessionTurnReplyMode } from "@cohub/protocol/model";
-import type { ApprovalMode, HarnessKind, ModelThinkingLevel, SearchTextRange, UsageCredential } from "@cohub/protocol";
+import type { ApprovalMode, HarnessKind, ModelThinkingLevel, SearchTextRange, SpaceChannelInput, UsageCredential } from "@cohub/protocol";
 import type { TaskRunBoard } from "@cohub/protocol/task";
 export type { TaskRunBoard } from "@cohub/protocol/task";
 
-export type { SearchTextRange } from "@cohub/protocol";
+export type { SearchTextRange, SpaceChannel, SpaceChannelInput } from "@cohub/protocol";
 
 export type {
   BoardAnimation,
@@ -1180,30 +1176,13 @@ export type SkillCatalogResponse = {
   skills: SkillCatalogEntry[];
 };
 
-export type Channel = {
-  id: string;
-  userUuid: string;
-  provider: string;
-  name: string;
-  status: string;
-  createdAt: string;
-  updatedAt: string;
-  boundSpace: {
-    id: string;
-    title: string | null;
-    status: string;
-  } | null;
-  health?: ChannelHealth | null;
-};
-
 export type SpaceEnvInput = {
   name: string;
   value: string;
 };
 
-export type SpaceChannelBindingInput = {
-  channelId: string;
-  config?: ChannelConfig | null;
+export type SpaceChannelBindingInput = SpaceChannelInput & {
+  connectionId: string;
 };
 
 export type GlobalSearchType = "chat" | "space" | "label";
