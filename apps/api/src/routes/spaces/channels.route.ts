@@ -1,6 +1,6 @@
 import { ConnectionError } from "@cohub/core/connections";
 import { spaceChannels, userConnections } from "@cohub/db";
-import { CONNECTION_ERROR_CODES as CODES, CONNECTOR_CHANNELS, isChannelConnectorId, type SpaceChannel } from "@cohub/protocol";
+import { CONNECTION_ERROR_CODES as CODES, CONNECTOR_CHANNELS, isChannelConnectorId, SPACE_CHANNEL_ERROR_CODES, type SpaceChannel } from "@cohub/protocol";
 import type { ChannelConfig } from "@cohub/protocol/gateway";
 import { and, eq } from "drizzle-orm";
 import { Hono, type Context } from "hono";
@@ -53,15 +53,19 @@ async function listSpaceChannels(spaceId: string, connectionId?: string): Promis
   }] : []);
 }
 
+const notBound = (c: Context) => c.json({ message: "channel not bound to this space", code: SPACE_CHANNEL_ERROR_CODES.notBound }, 404);
+const invalid = (c: Context, error: unknown) =>
+  c.json({ message: error instanceof Error ? error.message : "invalid channel", code: SPACE_CHANNEL_ERROR_CODES.inputInvalid }, 400);
+
 async function respond(c: Context, spaceId: string, connectionId: string, run: () => Promise<unknown>, status: 200 | 201 = 200) {
   try {
     await run();
   } catch (error) {
-    if (error instanceof SpaceChannelError) return c.json({ message: error.message }, error.status);
+    if (error instanceof SpaceChannelError) return c.json(error.body, error.status);
     throw error;
   }
   const [channel] = await listSpaceChannels(spaceId, connectionId);
-  return channel ? c.json(channel, status) : c.json({ message: "channel not bound to this space" }, 404);
+  return channel ? c.json(channel, status) : notBound(c);
 }
 
 function parsePatch(body: { config?: unknown; scope?: unknown; actions?: unknown } | null) {
@@ -100,7 +104,7 @@ router.post("/:id/channels/:connectionId", async (c) => {
   try {
     patch = parsePatch(await c.req.json().catch(() => null));
   } catch (error) {
-    return c.json({ message: error instanceof Error ? error.message : "invalid channel" }, 400);
+    return invalid(c, error);
   }
   if (!(await validateChannelModelConfig(db, spaceId, patch.config?.model ?? null))) return c.json({ message: "model not found" }, 400);
   return respond(c, spaceId, connectionId, () => bindSpaceChannel({ userId: user.uuid, spaceId, connectionId, config: patch.config ?? null, scope: patch.scope ?? null, actions: patch.actions }), 201);
@@ -114,11 +118,11 @@ router.patch("/:id/channels/:connectionId", async (c) => {
   try {
     patch = parsePatch(await c.req.json().catch(() => null));
   } catch (error) {
-    return c.json({ message: error instanceof Error ? error.message : "invalid channel" }, 400);
+    return invalid(c, error);
   }
   if (patch.config !== undefined) {
     const [current] = await listSpaceChannels(spaceId, connectionId);
-    if (!current) return c.json({ message: "channel not bound to this space" }, 404);
+    if (!current) return notBound(c);
     patch.config = mergeChannelConfig(current.config, patch.config);
     if (!(await validateChannelModelConfig(db, spaceId, patch.config?.model ?? null))) return c.json({ message: "model not found" }, 400);
   }
@@ -129,7 +133,7 @@ router.delete("/:id/channels/:connectionId", async (c) => {
   const target = await manage(c);
   if (target instanceof Response) return target;
   const removed = await deleteSpaceChannels(db, { spaceId: target.spaceId, connectionId: target.connectionId });
-  if (removed.length === 0) return c.json({ message: "channel not bound to this space" }, 404);
+  if (removed.length === 0) return notBound(c);
   syncChannelListeners(removed);
   return c.json({ ok: true });
 });
@@ -158,7 +162,7 @@ router.post("/:id/channels/:connectionId/actions/:action", async (c) => {
     .innerJoin(userConnections, eq(userConnections.id, spaceChannels.connectionId))
     .where(and(eq(spaceChannels.spaceId, spaceId), eq(spaceChannels.connectionId, connectionId)))
     .limit(1);
-  if (!channel) return c.json({ message: "channel not bound to this space" }, 404);
+  if (!channel) return notBound(c);
   if (!channel.actions.includes(action)) {
     return c.json({
       message: `This channel does not allow ${action}. Allowed: ${channel.actions.join(", ") || "none"}. The connection's owner allows actions in the Space's channel settings.`,

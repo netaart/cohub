@@ -126,6 +126,21 @@ export const CONNECTION_ERROR_CODES = {
   credentialsRejected: "connection_credentials_rejected",
   inUse: "connection_in_use",
 } as const;
+/** Why a Space refused a channel request. */
+export const SPACE_CHANNEL_ERROR_CODES = {
+  inputInvalid: "channel_input_invalid",
+  notOwner: "channel_not_owner",
+  reconnectRequired: "channel_reconnect_required",
+  botTaken: "channel_bot_taken",
+  alreadyBound: "channel_already_bound",
+  everyChatTaken: "channel_every_chat_taken",
+  /** The body's `chat` names the chat another Space's channel covers. */
+  chatTaken: "channel_chat_taken",
+  notBound: "channel_not_bound",
+} as const;
+
+export type SpaceChannelErrorCode = (typeof SPACE_CHANNEL_ERROR_CODES)[keyof typeof SPACE_CHANNEL_ERROR_CODES];
+
 export type ConnectionErrorCode = (typeof CONNECTION_ERROR_CODES)[keyof typeof CONNECTION_ERROR_CODES];
 
 /** A connection a Space uses as a channel: messages in its scope open Chats in the Space and get its replies. */

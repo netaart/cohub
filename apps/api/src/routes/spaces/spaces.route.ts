@@ -449,7 +449,7 @@ router.post("/", async (c) => {
     if (constraint?.includes("user_slug")) return c.json({ message: "space slug already exists" }, 409);
     const modResponse = spaceModErrorResponse(error);
     if (modResponse) return c.json({ message: modResponse.message }, modResponse.status);
-    if (error instanceof SpaceChannelError) return c.json({ message: error.message }, error.status);
+    if (error instanceof SpaceChannelError) return c.json(error.body, error.status);
     if (error instanceof Error && error.message === "model not found") return c.json({ message: "model not found" }, 400);
     throw error;
   }

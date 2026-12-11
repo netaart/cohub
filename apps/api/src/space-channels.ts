@@ -1,7 +1,7 @@
 import { CONNECTORS } from "@cohub/core/connections";
 import { spaceChannels, userConnections } from "@cohub/db";
 import { createLogger } from "@cohub/infra/logging";
-import { isChannelConnectorId } from "@cohub/protocol";
+import { isChannelConnectorId, SPACE_CHANNEL_ERROR_CODES as CODES, type SpaceChannelErrorCode } from "@cohub/protocol";
 import type { ChannelConfig } from "@cohub/protocol/gateway";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { syncListeners } from "./channel-listeners.js";
@@ -15,9 +15,13 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export type SpaceChannelRow = typeof spaceChannels.$inferSelect;
 
 export class SpaceChannelError extends Error {
-  constructor(readonly status: 400 | 403 | 404 | 409, message: string) {
+  constructor(readonly status: 400 | 403 | 404 | 409, readonly code: SpaceChannelErrorCode, message: string, readonly chat?: string) {
     super(message);
     this.name = "SpaceChannelError";
+  }
+
+  get body() {
+    return { message: this.message, code: this.code, ...(this.chat ? { chat: this.chat } : {}) };
   }
 }
 
@@ -25,23 +29,23 @@ export class SpaceChannelError extends Error {
 export function parseChannelScope(value: unknown): string[] | null {
   if (value == null) return null;
   if (!Array.isArray(value) || value.length === 0 || !value.every((id) => typeof id === "string" && id.trim() && id.length <= SCOPE_ID_MAX_LENGTH)) {
-    throw new SpaceChannelError(400, "scope must be null for every chat, or a list of chat ids");
+    throw new SpaceChannelError(400, CODES.inputInvalid, "scope must be null for every chat, or a list of chat ids");
   }
   const scope = [...new Set(value.map((id: string) => id.trim()))];
-  if (scope.length > SCOPE_MAX_CHATS) throw new SpaceChannelError(400, `scope lists at most ${SCOPE_MAX_CHATS} chats`);
+  if (scope.length > SCOPE_MAX_CHATS) throw new SpaceChannelError(400, CODES.inputInvalid, `scope lists at most ${SCOPE_MAX_CHATS} chats`);
   return scope;
 }
 
 /** The connector actions a Space may run on the connection, as its owner. */
 export function parseChannelActions(value: unknown): string[] {
-  if (!Array.isArray(value) || !value.every((action) => typeof action === "string")) throw new SpaceChannelError(400, "actions must be a list of the connector's action names");
+  if (!Array.isArray(value) || !value.every((action) => typeof action === "string")) throw new SpaceChannelError(400, CODES.inputInvalid, "actions must be a list of the connector's action names");
   return [...new Set(value as string[])];
 }
 
 function assertActions(connector: string, actions: string[]) {
   const known = isChannelConnectorId(connector) ? Object.keys(CONNECTORS[connector].actions) : [];
   const unknown = actions.filter((action) => !known.includes(action));
-  if (unknown.length > 0) throw new SpaceChannelError(400, `${connector} has no action ${unknown.join(", ")}. Actions: ${known.join(", ") || "none"}`);
+  if (unknown.length > 0) throw new SpaceChannelError(400, CODES.inputInvalid, `${connector} has no action ${unknown.join(", ")}. Actions: ${known.join(", ") || "none"}`);
 }
 
 export function syncChannelListeners(connectionIds: string[]) {
@@ -54,12 +58,12 @@ async function assertScopeFree(tx: Tx, channel: Pick<SpaceChannelRow, "spaceId" 
     .where(and(eq(spaceChannels.connectionId, channel.connectionId), ne(spaceChannels.spaceId, channel.spaceId)));
   if (channel.scope === null) {
     if (others.some((other) => other.scope === null)) {
-      throw new SpaceChannelError(409, "Another Space already answers every chat of this connection. Give this channel a scope: the chats it covers.");
+      throw new SpaceChannelError(409, CODES.everyChatTaken, "Another Space already answers every chat of this connection. Give this channel a scope: the chats it covers.");
     }
     return;
   }
   const taken = channel.scope.find((id) => others.some((other) => other.scope?.includes(id)));
-  if (taken) throw new SpaceChannelError(409, `Another Space's channel already covers ${taken}`);
+  if (taken) throw new SpaceChannelError(409, CODES.chatTaken, `Another Space's channel already covers ${taken}`, taken);
 }
 
 /** Serializes binds of one bot account, across the Cohub accounts that connected it, and against its disconnect. */
@@ -68,8 +72,8 @@ async function lockConnection(tx: Tx, userId: string, connectionId: string) {
     .where(and(eq(userConnections.id, connectionId), eq(userConnections.userId, userId)))
     .for("update")
     .limit(1);
-  if (!connection) throw new SpaceChannelError(403, "connection not owned by you");
-  if (!isChannelConnectorId(connection.connector)) throw new SpaceChannelError(400, `${connection.connector} connections cannot be used as channels`);
+  if (!connection) throw new SpaceChannelError(403, CODES.notOwner, "connection not owned by you");
+  if (!isChannelConnectorId(connection.connector)) throw new SpaceChannelError(400, CODES.inputInvalid, `${connection.connector} connections cannot be used as channels`);
   await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`space-channel:${connection.connector}:${connection.accountId}`}, 0))`);
   return connection;
 }
@@ -77,15 +81,15 @@ async function lockConnection(tx: Tx, userId: string, connectionId: string) {
 export async function insertSpaceChannel(tx: Tx, input: { userId: string; spaceId: string; connectionId: string; config: ChannelConfig | Record<string, unknown> | null; scope: string[] | null; actions?: string[] }): Promise<SpaceChannelRow> {
   const connection = await lockConnection(tx, input.userId, input.connectionId);
   assertActions(connection.connector, input.actions ?? []);
-  if (connection.status !== "active") throw new SpaceChannelError(409, "Connect this account again before using it as a channel");
+  if (connection.status !== "active") throw new SpaceChannelError(409, CODES.reconnectRequired, "Connect this account again before using it as a channel");
   const [elsewhere] = await tx.select({ id: spaceChannels.id }).from(spaceChannels)
     .innerJoin(userConnections, eq(userConnections.id, spaceChannels.connectionId))
     .where(and(eq(userConnections.connector, connection.connector), eq(userConnections.accountId, connection.accountId), ne(userConnections.id, connection.id)))
     .limit(1);
-  if (elsewhere) throw new SpaceChannelError(409, "Another Cohub account already uses this bot as a channel");
+  if (elsewhere) throw new SpaceChannelError(409, CODES.botTaken, "Another Cohub account already uses this bot as a channel");
   const [existing] = await tx.select({ id: spaceChannels.id }).from(spaceChannels)
     .where(and(eq(spaceChannels.spaceId, input.spaceId), eq(spaceChannels.connectionId, input.connectionId))).limit(1);
-  if (existing) throw new SpaceChannelError(409, "This connection is already a channel of the Space");
+  if (existing) throw new SpaceChannelError(409, CODES.alreadyBound, "This connection is already a channel of the Space");
   await assertScopeFree(tx, input);
   const [channel] = await tx.insert(spaceChannels)
     .values({ spaceId: input.spaceId, connectionId: input.connectionId, config: input.config, scope: input.scope, actions: input.actions ?? [] })
@@ -108,7 +112,7 @@ export async function updateSpaceChannel(input: { userId: string; spaceId: strin
     }
     const [current] = await tx.select().from(spaceChannels)
       .where(and(eq(spaceChannels.spaceId, input.spaceId), eq(spaceChannels.connectionId, input.connectionId))).limit(1);
-    if (!current) throw new SpaceChannelError(404, "channel not bound to this space");
+    if (!current) throw new SpaceChannelError(404, CODES.notBound, "channel not bound to this space");
     if (input.patch.scope !== undefined) await assertScopeFree(tx, { ...current, scope: input.patch.scope });
     const [updated] = await tx.update(spaceChannels)
       .set({

@@ -69,7 +69,7 @@ export type {
   ByokUser,
 } from "@cohub/protocol";
 export type { ByokProvidersChangedEvent } from "@cohub/protocol/realtime";
-export { CONNECTION_AUTHORIZATION_PARAM, CONNECTION_ERROR_CODES, CONNECTION_ERROR_PARAM, CONNECTOR_CHANNELS, CONNECTOR_IDS, isChannelConnectorId, isConnectorId } from "@cohub/protocol";
+export { CONNECTION_AUTHORIZATION_PARAM, CONNECTION_ERROR_CODES, CONNECTION_ERROR_PARAM, CONNECTOR_CHANNELS, CONNECTOR_IDS, isChannelConnectorId, isConnectorId, SPACE_CHANNEL_ERROR_CODES } from "@cohub/protocol";
 export type {
   Connection,
   ConnectionActionResponse,
