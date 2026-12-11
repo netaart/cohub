@@ -1717,6 +1717,8 @@ export const userConnections = v2.table(
     refreshClaimedAt: timestamp("refresh_claimed_at", { withTimezone: true }),
     exclusiveKey: varchar("exclusive_key", { length: 300 }),
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
+    /** Renewals keep it; listeners restart when it changes. */
+    signedInAt: timestamp("signed_in_at", { withTimezone: true }).notNull().defaultNow(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },

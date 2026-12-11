@@ -23,6 +23,23 @@ const OUTBOUND_STREAM_SCAN_COUNT = 500;
 const OUTBOUND_MIGRATION_LOCK_TTL_MS = 60_000;
 const OUTBOUND_ROUTE_RETRY_DELAYS_MS = [200, 800, 2_000];
 
+const SYNC_LOCK_KEY = "gateway:listener_sync";
+const SYNC_LOCK_TTL_MS = 30_000;
+const SYNC_LOCK_POLL_MS = 50;
+
+async function exclusively<T>(run: () => Promise<T>): Promise<T> {
+  const token = randomUUID();
+  for (let waited = 0; await redis.set(SYNC_LOCK_KEY, token, "PX", SYNC_LOCK_TTL_MS, "NX") !== "OK"; waited += SYNC_LOCK_POLL_MS) {
+    if (waited >= SYNC_LOCK_TTL_MS) throw new Error("Timed out waiting for another listener sync");
+    await new Promise((resolve) => setTimeout(resolve, SYNC_LOCK_POLL_MS));
+  }
+  try {
+    return await run();
+  } finally {
+    if (await redis.get(SYNC_LOCK_KEY).catch(() => null) === token) await redis.del(SYNC_LOCK_KEY).catch(() => undefined);
+  }
+}
+
 export type ListenerSyncStats = { total: number; bound: number; skipped: number; failed: number };
 
 const scoreNode = (connectionId: string, nodeId: string) =>
@@ -76,7 +93,9 @@ async function moveOutboundCommands(input: { connectionId: string; fromNodeId: s
 }
 
 async function stopListener(connectionId: string, nodeId: string | undefined) {
-  const pipeline = redis.multi().hdel(GATEWAY_LISTENER_ROUTING_KEY, connectionId).del(gatewayListenerChannelsKey(connectionId));
+  const pipeline = redis.multi()
+    .hdel(GATEWAY_LISTENER_ROUTING_KEY, connectionId)
+    .del(gatewayListenerChannelsKey(connectionId));
   if (nodeId) pipeline.hdel(gatewayNodeListenersKey(nodeId), connectionId);
   await pipeline.exec();
   await clearChannelHealth(connectionId).catch(() => undefined);
@@ -87,8 +106,12 @@ async function stopListener(connectionId: string, nodeId: string | undefined) {
  * channel, knows those channels, and stops listening on the rest. Pass ids to sync only those connections.
  */
 export async function syncListeners(only?: string[]): Promise<ListenerSyncStats> {
+  if (only?.length === 0) return { total: 0, bound: 0, skipped: 0, failed: 0 };
+  return exclusively(() => syncNow(only));
+}
+
+async function syncNow(only?: string[]): Promise<ListenerSyncStats> {
   const stats: ListenerSyncStats = { total: 0, bound: 0, skipped: 0, failed: 0 };
-  if (only?.length === 0) return stats;
   const [channels, routing] = await Promise.all([
     db.select().from(spaceChannels).where(only ? inArray(spaceChannels.connectionId, only) : undefined),
     only
@@ -101,7 +124,7 @@ export async function syncListeners(only?: string[]): Promise<ListenerSyncStats>
   if (ids.length === 0) return stats;
   const [connections, nodes] = await Promise.all([
     channelsOf.size > 0
-      ? db.select({ id: userConnections.id, connector: userConnections.connector, status: userConnections.status, updatedAt: userConnections.updatedAt })
+      ? db.select({ id: userConnections.id, connector: userConnections.connector, status: userConnections.status, signedInAt: userConnections.signedInAt })
         .from(userConnections).where(inArray(userConnections.id, [...channelsOf.keys()]))
       : [],
     activeNodes(),
@@ -126,7 +149,7 @@ export async function syncListeners(only?: string[]): Promise<ListenerSyncStats>
         scope: channel.scope,
         config: (channel.config as ChannelConfig | null) ?? null,
       } satisfies GatewayListenerChannel));
-      const task: GatewayListenerTask = { connector: connection.connector, rev: connection.updatedAt.getTime() };
+      const task: GatewayListenerTask = { connector: connection.connector, rev: connection.signedInAt.getTime() };
       const pipeline = redis.multi()
         .set(gatewayListenerChannelsKey(id), JSON.stringify(listenerChannels))
         .hset(gatewayNodeListenersKey(nodeId), id, JSON.stringify(task))

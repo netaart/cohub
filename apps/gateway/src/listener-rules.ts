@@ -4,7 +4,7 @@ import {
   type ChannelConnectorId,
   type ConnectionMessagePayload,
 } from "@cohub/protocol";
-import type { ChannelConfig, GatewayMessageCreateEvent } from "@cohub/protocol/gateway";
+import type { ChannelConfig, GatewayListenerChannel, GatewayMessageCreateEvent } from "@cohub/protocol/gateway";
 import type { InboundFacts } from "./providers/base.js";
 
 type MentionPolicy = { inbound?: { requireMentionInGuild?: boolean; requireMentionInGroup?: boolean } };
@@ -14,6 +14,12 @@ export function answers(config: ChannelConfig | null, facts: InboundFacts): bool
   if (facts.direct || facts.mentioned) return true;
   const inbound = (config as MentionPolicy | null)?.inbound;
   return (inbound?.requireMentionInGuild ?? inbound?.requireMentionInGroup) === false;
+}
+
+export function outboundChannel<T extends Pick<GatewayListenerChannel, "id" | "scope">>(channels: readonly T[], cmd: { channelId: string; externalChatId: string }): T | null {
+  const channel = channels.find((candidate) => candidate.id === cmd.channelId) ?? null;
+  const claimed = channels.find((candidate) => candidate.scope?.includes(cmd.externalChatId));
+  return claimed && claimed !== channel ? null : channel;
 }
 
 /** A message as the Space's hooks see it. The id is the service's, so a message it delivers twice fires once. */

@@ -27,10 +27,18 @@ const connections = $derived(
 );
 
 let channels = $state.raw<SpaceChannel[]>(untrack(() => initial));
+let changes = 0;
 
 async function refresh(id: string) {
+	const before = changes;
 	const next = await sdk.space(id).channels.list();
-	if (id === spaceId) channels = next;
+	if (id === spaceId && before === changes) channels = next;
+}
+
+function change(id: string, next: (current: SpaceChannel[]) => SpaceChannel[]) {
+	if (id !== spaceId) return;
+	changes += 1;
+	channels = next(channels);
 }
 
 $effect(() => {
@@ -48,22 +56,21 @@ $effect(() => {
 async function bind(connectionId: string, input: SpaceChannelInput) {
 	const id = spaceId;
 	try {
-		await sdk.space(id).channels.bind(connectionId, input);
+		const channel = await sdk.space(id).channels.bind(connectionId, input);
+		change(id, (current) => [...current, channel]);
 	} catch (caught) {
 		if (channelProblem(caught).kind !== "already_bound") throw caught;
+		void refresh(id).catch(() => undefined);
 	}
-	await refresh(id);
 }
 
 async function update(connectionId: string, input: SpaceChannelInput) {
 	const id = spaceId;
 	try {
 		const channel = await sdk.space(id).channels.update(connectionId, input);
-		if (id === spaceId) {
-			channels = channels.map((item) =>
-				item.id === channel.id ? channel : item,
-			);
-		}
+		change(id, (current) =>
+			current.map((item) => (item.id === channel.id ? channel : item)),
+		);
 		return channel;
 	} catch (caught) {
 		if (channelProblem(caught).kind === "gone") {
@@ -80,9 +87,9 @@ async function unbind(connectionId: string) {
 	} catch (caught) {
 		if (channelProblem(caught).kind !== "gone") throw caught;
 	}
-	if (id === spaceId) {
-		channels = channels.filter((item) => item.connectionId !== connectionId);
-	}
+	change(id, (current) =>
+		current.filter((item) => item.connectionId !== connectionId),
+	);
 }
 </script>
 

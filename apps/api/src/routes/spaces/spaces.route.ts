@@ -1,7 +1,7 @@
 import { DEFAULT_SANDBOX_SPEC_ID, getSandboxSpecRank } from "@cohub/sandbox-controller";
 import { createLogger } from "@cohub/infra/logging";
 import { Hono, type Context } from "hono";
-import { getDefaultSpaceModsForEnv } from "@cohub/protocol";
+import { CONNECTION_ERROR_CODES, getDefaultSpaceModsForEnv } from "@cohub/protocol";
 import {
   HOME_SPACE_SLUG,
   parseSpaceSlug,
@@ -12,7 +12,8 @@ import { getPostgresErrorConstraint, isPostgresUniqueViolation } from "../../db/
 import { spaces, spaceSandboxes, checkpoints } from "@cohub/db";
 import { eq, and, inArray, sql } from "drizzle-orm";
 import { isSpaceLikeStickerUrl } from "../../public-asset-storage.js";
-import { useAuth, getOptionalAuth, requireValidId, authzDenied, normalizePublicAvatarUrl } from "../../lib/middleware.js";
+import { mayUseConnections } from "../../lib/connection-authority.js";
+import { useAuth, getExecutionPrincipal, getOptionalAuth, requireValidId, authzDenied, normalizePublicAvatarUrl } from "../../lib/middleware.js";
 import { getAllowedSandboxSpecId } from "../../space-sandbox-preferences.js";
 import { config } from "../../config.js";
 import {
@@ -383,6 +384,11 @@ router.post("/", async (c) => {
       : [];
   } catch (error) {
     return c.json({ message: error instanceof Error ? error.message : "invalid channel config" }, 400);
+  }
+
+  const execution = getExecutionPrincipal(c);
+  if (channelBindings.length > 0 && execution && !mayUseConnections(execution)) {
+    return c.json({ message: "This credential cannot manage channels", code: CONNECTION_ERROR_CODES.accessDenied }, 403);
   }
 
   let normalizedBootstrapSource: SpaceBootstrapSource;

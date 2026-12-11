@@ -27,6 +27,7 @@ export type ToolExecutionContext = {
   actorUserId?: string | null;
   executionToken?: string | null;
   executionScopes?: Permission[] | null;
+  executionSource?: string | null;
   attribution?: UsageAttribution | null;
   /**
    * Frontend instance that originated this work, propagated from request

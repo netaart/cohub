@@ -1,8 +1,8 @@
 import { wechatBaseUrl, type Connections } from "@cohub/core/connections";
 import { getSessionChannelLabelSystemKey } from "@cohub/core/labels/session-channel";
-import { labels, spaceChannels, userChannels, userConnections } from "@cohub/db";
+import { labels, spaceChannels, userChannels } from "@cohub/db";
 import type { Connection, ConnectorId } from "@cohub/protocol";
-import { asc, eq, inArray } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 
 type Db = PostgresJsDatabase<Record<string, unknown>>;
@@ -20,6 +20,8 @@ export type ChannelMigrationOutcome = {
   result: "migrated" | "merged" | "already" | "skipped" | "failed";
   detail?: string;
 };
+
+const MOVED = "migrated";
 
 /** What the gateway keyed by Space channel and now keys by connection; without it WeChat replays or loses its place. */
 const LISTENER_STATE: Record<string, string[]> = {
@@ -70,14 +72,12 @@ function signInOf(provider: string, credentials: Credentials): SignIn | string {
 export async function migrateChannels(input: { db: Db; connections: Connections; redis: Redis; dryRun?: boolean }): Promise<ChannelMigrationOutcome[]> {
   const { db, connections, redis } = input;
   const channels = await db.select().from(userChannels).orderBy(asc(userChannels.createdAt));
-  if (channels.length === 0) return [];
-  const moved = new Set((await db.select({ id: userConnections.id }).from(userConnections).where(inArray(userConnections.id, channels.map((channel) => channel.id)))).map((row) => row.id));
   const outcomes: ChannelMigrationOutcome[] = [];
 
   for (const channel of channels) {
     const outcome = (result: ChannelMigrationOutcome["result"], detail?: string) =>
       outcomes.push({ channelId: channel.id, provider: channel.provider, result, ...(detail ? { detail } : {}) });
-    if (moved.has(channel.id)) {
+    if (channel.status === MOVED) {
       outcome("already");
       continue;
     }
@@ -96,13 +96,13 @@ export async function migrateChannels(input: { db: Db; connections: Connections;
       const connection = "fields" in signIn
         ? await connections.create({ id: channel.id, userId: channel.userUuid, ...signIn })
         : await connections.adopt({ id: channel.id, userId: channel.userUuid, ...signIn });
-      if (connection.id === channel.id) {
-        outcome("migrated");
-        continue;
+      if (connection.id !== channel.id) {
+        await moveListenerState(redis, channel.provider, [channel.id], connection.id);
+        await mergeInto(db, channel, connection);
       }
-      await moveListenerState(redis, channel.provider, [channel.id], connection.id);
-      await mergeInto(db, channel, connection);
-      outcome("merged", `the account was already connected as ${connection.id}`);
+      await db.update(userChannels).set({ status: MOVED }).where(eq(userChannels.id, channel.id));
+      if (connection.id === channel.id) outcome("migrated");
+      else outcome("merged", `the account was already connected as ${connection.id}`);
     } catch (error) {
       outcome("failed", error instanceof Error ? error.message : String(error));
     }

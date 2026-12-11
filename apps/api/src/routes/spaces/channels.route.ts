@@ -8,9 +8,9 @@ import { fallbackBoundChannelHealth, getChannelHealthMap } from "../../channel-h
 import { connections } from "../../connections.js";
 import { db } from "../../db/index.js";
 import { mergeChannelConfig, parseChannelConfigPatch, validateChannelModelConfig } from "../../lib/channel-model-config.js";
-import { mayRunChannelActions } from "../../lib/connection-authority.js";
-import { authzDenied, getOptionalAuth, requireValidId, useAuth, type RequestPrincipal } from "../../lib/middleware.js";
-import { hasPermission } from "../../permissions.js";
+import { mayRunChannelActions, mayUseConnections } from "../../lib/connection-authority.js";
+import { authzDenied, getExecutionPrincipal, getOptionalAuth, requireValidId, useAuth, type RequestPrincipal } from "../../lib/middleware.js";
+import { getRoleForSpaceUser, hasPermission } from "../../permissions.js";
 import {
   bindSpaceChannel,
   deleteSpaceChannels,
@@ -84,6 +84,8 @@ async function manage(c: Context) {
   const spaceId = c.req.param("id") ?? "";
   const connectionId = c.req.param("connectionId") ?? "";
   if (!requireValidId(spaceId) || !requireValidId(connectionId)) return c.json({ message: "space or channel not found" }, 404);
+  const execution = getExecutionPrincipal(c);
+  if (execution && !mayUseConnections(execution)) return c.json({ message: "This credential cannot manage channels", code: CODES.accessDenied }, 403);
   if (!(await hasPermission(user, "channel.manage", { spaceId }))) return authzDenied(c);
   return { user, spaceId, connectionId };
 }
@@ -154,7 +156,8 @@ router.post("/:id/channels/:connectionId/actions/:action", async (c) => {
   if (!allowed) return c.json({ message: "This credential cannot run a channel's actions", code: CODES.accessDenied }, 403);
   const user = useAuth(c);
   if (user instanceof Response) return user;
-  if (!(await hasPermission(user, "command.execute", { spaceId }))) return authzDenied(c);
+  // Members only: an access policy can grant command.execute to anyone signed in.
+  if (!(await getRoleForSpaceUser(spaceId, user.uuid)) || !(await hasPermission(user, "command.execute", { spaceId }))) return authzDenied(c);
 
   const [channel] = await db
     .select({ actions: spaceChannels.actions, ownerId: userConnections.userId })

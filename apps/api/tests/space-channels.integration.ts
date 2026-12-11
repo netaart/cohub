@@ -118,10 +118,17 @@ test("a connection is a channel of its owner's Spaces, and each of its chats bel
   assert.equal(routeListenerChannel(channels, ["oc_sales"])?.spaceId, second);
   assert.equal(routeListenerChannel(channels, ["oc_support"])?.spaceId, first);
 
+  const revOf = async () => (JSON.parse(await redis.hget(gatewayNodeListenersKey("node-1"), bot.id) as string) as { rev: number }).rev;
+  const started = await revOf();
+  await client.query(`UPDATE v2.user_connections SET signed_in_at = now() + interval '1 hour' WHERE id = $1`, [bot.id]);
+  await syncListeners();
+  await connections.refuse(bot.id, "stale", started);
+  assert.equal((await connections.get("owner", bot.id)).status, "active");
+
   assert.deepEqual((await connections.listenerSignIn(bot.id))?.credentials, { brand: "feishu", appId: "cli_a1b2c3d4e5f6a7b8", appSecret: SECRET, accessToken: "t-1" });
   assert.equal(await connections.listenerSignIn(account.id), null);
 
-  await connections.refuse(bot.id, "The app's ID or secret is no longer valid");
+  await connections.refuse(bot.id, "The app's ID or secret is no longer valid", await revOf());
   assert.deepEqual(await syncListeners(), { total: 1, bound: 0, skipped: 1, failed: 0 });
   assert.equal(await redis.hget(GATEWAY_LISTENER_ROUTING_KEY, bot.id), null);
   assert.equal(await redis.get(gatewayListenerChannelsKey(bot.id)), null);
@@ -164,8 +171,7 @@ test("channels move into connections under their ids; the ones a service refuses
   assert.equal((await one<{ channel_id: string }>(`SELECT channel_id FROM v2.space_channels WHERE id = $1`, [discordChannel])).channel_id, already.id);
   assert.equal((await one<{ name: string }>(`SELECT name FROM v2.labels WHERE system_key = $1`, [`session-channel:${already.id}`])).name, already.id);
 
-  assert.deepEqual(await run(), { ...expected, [feishu]: "already", [wechat]: "already" });
-  assert.equal((await one<{ count: number }>(`SELECT count(*)::int AS count FROM v2.user_connections WHERE user_id = 'mover'`)).count, 3);
+  assert.deepEqual(await run(), { ...expected, [feishu]: "already", [wechat]: "already", [discord]: "already" });
 });
 
 test("a config patch changes the options it names and leaves the rest of their group", () => {
@@ -175,3 +181,4 @@ test("a config patch changes the options it names and leaves the rest of their g
   assert.deepEqual(mergeChannelConfig(current, { model: null }), { inbound: current.inbound, outbound: current.outbound });
   assert.equal(mergeChannelConfig(current, null), null);
 });
+

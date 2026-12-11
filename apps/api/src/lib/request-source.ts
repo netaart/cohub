@@ -9,6 +9,8 @@ import {
 import type { Context, MiddlewareHandler } from "hono";
 import { readRuntimeRecovery } from "@cohub/core/sessions";
 import { getSessionRuntimeTurn } from "../runtime.js";
+import { inheritedSource } from "./connection-authority.js";
+import { getExecutionPrincipal } from "./middleware.js";
 
 export const getRequestSource = (c: Context): RequestSource | null =>
   (c.get("requestSource") as RequestSource | null | undefined) ?? parseRequestSourceFromHeaders((name) => c.req.header(name));
@@ -28,12 +30,14 @@ export const resolveRequestSourceTurn: MiddlewareHandler = async (c, next) => {
   await next();
 };
 
-/** body.source > header via > fallback. Display-only, not auth. */
+/** Inherited outside source > body.source > header via > fallback. */
 export const resolveSessionSourceFromRequest = (
   c: Context,
   bodySource?: string | null,
   fallback = "public_api",
 ): string => {
+  const inherited = inheritedSource(getExecutionPrincipal(c));
+  if (inherited) return inherited;
   const explicit =
     typeof bodySource === "string" ? stripControlChars(bodySource).trim() : "";
   if (explicit) return explicit.slice(0, REQUEST_SOURCE_VIA_MAX_LENGTH);

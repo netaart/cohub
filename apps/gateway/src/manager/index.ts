@@ -135,7 +135,14 @@ export class GatewayManager {
         if (!(connectionId in assigned)) await this.stopListener(connectionId);
       }
       const due = Object.entries(assigned)
-        .map(([connectionId, raw]) => ({ connectionId, task: JSON.parse(raw) as GatewayListenerTask }))
+        .flatMap(([connectionId, raw]) => {
+          try {
+            return [{ connectionId, task: JSON.parse(raw) as GatewayListenerTask }];
+          } catch {
+            logger.error(`[Manager] Unreadable listener task for connection ${connectionId}, skipping`);
+            return [];
+          }
+        })
         .filter(({ connectionId, task }) => this.listeners.get(connectionId)?.rev !== task.rev);
       // A cold node starts every listener at once; each asks the API for its sign-in.
       for (let index = 0; index < due.length; index += START_CONCURRENCY) {
@@ -158,7 +165,7 @@ export class GatewayManager {
       const factory = listenerFactories[task.connector];
       if (!factory) throw new Error(`No listener for connector ${task.connector}`);
       const signIn = await requestListenerSignIn(connectionId);
-      this.listeners.set(connectionId, { rev: task.rev, listener: factory(createListenerContext(connectionId, task.connector, signIn.credentials)) });
+      this.listeners.set(connectionId, { rev: task.rev, listener: factory(createListenerContext(connectionId, task, signIn.credentials)) });
     } catch (error) {
       // Left out of the map, so the next sync tries again.
       logger.error(`[Manager] Error starting listener for ${connectionId}:`, error);

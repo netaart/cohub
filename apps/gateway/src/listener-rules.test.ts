@@ -55,3 +55,4 @@ test("a message reaches hooks under the service's id, as text", () => {
     payload: { connectionId: "conn-1", connector: "discord_bot", chatId: "chat-2", messageId: "msg-3", sender: { id: "user-4", name: null }, text: "deploy\nnow" },
   });
 });
+

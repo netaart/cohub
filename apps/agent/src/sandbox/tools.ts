@@ -37,6 +37,7 @@ import { createRgJsonGrepCollector, formatRgJsonGrepResult } from "../runtime/to
 
 import { encodeGenerationPolicy, GENERATION_POLICY_ENV_KEY } from "@cohub/protocol/generation";
 import type { TaskPayload } from "@cohub/protocol/task";
+import { isOutsideSource } from "@cohub/protocol";
 import { RUN_COMMAND_TASK_TYPE } from "@cohub/core/commands";
 import { enqueueTaskRun } from "@cohub/core/tasks";
 import { COHUB_TASKS_QUEUE, createBullmqQueue } from "@cohub/infra/bullmq";
@@ -658,6 +659,7 @@ function createRemoteBashOperations(): BashOperations {
         throw new Error("Background bash execution requires space, session, turn, and user context.");
       }
 
+      const outsideSource = ctx.executionSource && isOutsideSource(ctx.executionSource) ? ctx.executionSource : null;
       const payload: TaskPayload = {
         type: RUN_COMMAND_TASK_TYPE,
         spaceId: ctx.spaceId,
@@ -669,6 +671,7 @@ function createRemoteBashOperations(): BashOperations {
           cwd,
           ...(timeout !== undefined ? { timeout } : {}),
           ...(ctx.sourceClientId ? { sourceClientId: ctx.sourceClientId } : {}),
+          ...(outsideSource ? { source: outsideSource } : {}),
           ...(ctx.model ? { model: ctx.model } : {}),
           ...(ctx.generationPolicy ? { generationPolicy: ctx.generationPolicy } : {}),
           ...(ctx.env ? { env: ctx.env } : {}),
@@ -684,7 +687,7 @@ function createRemoteBashOperations(): BashOperations {
           notify: {
             kind: "session_prompt",
             sessionId: ctx.sessionId,
-            source: "background_bash_task",
+            source: outsideSource ?? "background_bash_task",
           },
         },
       };

@@ -2,7 +2,6 @@ import type { Job } from "bullmq";
 import { logger } from "./logger.js";
 import { getPromptAuthScopes, parsePromptEnv, type PromptAccessMode } from "@cohub/core/sessions";
 import { createAgentExecutionToken } from "./execution-grants.js";
-import { executionSourceOf } from "@cohub/protocol";
 import type { UsageAttribution } from "@cohub/protocol/model-usage";
 
 export function resolveRequestedModel(ownerMeta: Record<string, unknown>) {
@@ -61,8 +60,7 @@ export async function createTurnExecutionToken(input: {
   spaceId: string;
   sessionId: string;
   turnId: string;
-  /** The source of each turn this execution runs, owner last. */
-  sources: readonly unknown[];
+  source: string | null;
   promptAuth?: unknown;
   attribution?: UsageAttribution | null;
 }) {
@@ -72,7 +70,7 @@ export async function createTurnExecutionToken(input: {
     spaceId: input.spaceId,
     sessionId: input.sessionId,
     turnId: input.turnId,
-    source: executionSourceOf(input.sources) ?? "agent_turn",
+    source: input.source ?? "agent_turn",
     scopes: getPromptAuthScopes(input.promptAuth, input.spaceId),
     attribution: input.attribution,
   });

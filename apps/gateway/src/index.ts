@@ -1017,11 +1017,15 @@ async function main() {
     });
 
     const listener = manager.getListener(cmd.connectionId);
-    const admission = listener ? await admissionForOutbound(cmd) : null;
-    if (!listener || !admission) {
-      logger.warn(`[Gateway] Command deferred: ${listener ? `channel ${cmd.channelId} is not on` : "no listener for"} connection ${cmd.connectionId}`);
+    if (!listener) {
+      logger.warn(`[Gateway] Command deferred: no listener for connection ${cmd.connectionId}`);
       // Routing flap — don't thrash channel health to degraded.
-      return { success: false, deferred: true, error: `Connection ${cmd.connectionId} is not listening for channel ${cmd.channelId}` };
+      return { success: false, deferred: true, error: `Connection ${cmd.connectionId} is not listening` };
+    }
+    const admission = await admissionForOutbound(cmd);
+    if (!admission) {
+      logger.warn(`[Gateway] Command dropped: channel ${cmd.channelId} no longer answers ${cmd.externalChatId} on connection ${cmd.connectionId}`);
+      return { success: false, retryable: false, error: `Channel ${cmd.channelId} no longer answers this chat` };
     }
 
     try {

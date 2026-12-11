@@ -31,7 +31,7 @@ import { agentTurnQueue, enqueueAgentTurnJob, type AgentTurnJobData } from "./qu
 import { getAbortEvent } from "./abort.js";
 import { setActiveAbortController, clearActiveAbortController, getActiveAbortEvent, setActiveAbortEvent } from "./active-turns.js";
 import { logger } from "./logger.js";
-import { isApprovalMode, isChatTurn, isLocalHarness, readChatSampling, readPromptCacheControl, readSystemPromptTurnId, readTurnSystemMessage, resolveHarness } from "@cohub/protocol";
+import { executionSourceOf, isApprovalMode, isChatTurn, isLocalHarness, readChatSampling, readPromptCacheControl, readSystemPromptTurnId, readTurnSystemMessage, resolveHarness } from "@cohub/protocol";
 import { executeRemoteHarnessTurn, markRuntimeRecovery, RuntimeExecutionUncertainError } from "./runtime/remote-runtime.js";
 import { loadRuntimeContext, loadSystemPrompt } from "./runtime/context-store.js";
 import { createTurnExecutionToken, getQueueWaitMs, logSpaceBootstrapWarning, resolveActorUserId, resolvePromptEnv, resolveRequestedModel, resolveRequestedThinkingLevel, resolveSourceClientId } from "./turn-job-meta.js";
@@ -451,13 +451,14 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
       const ownerUserMessageId = batch.executionBatch.anchorUserMessageId ?? turnUserMessages.at(-1)?.userMessageId ?? null;
       const executionScopes = getPromptAuthScopes(promptContext?.auth, data.spaceId);
       const attribution = normalizeUsageAttribution(ownerMeta.attribution);
+      const executionSource = executionSourceOf(batch.turns.map((turn) => (turn.meta as { source?: unknown } | null)?.source));
       const executionToken = await createTurnExecutionToken({
         accessMode,
         actorUserId,
         spaceId: data.spaceId,
         sessionId: data.sessionId,
         turnId: batch.ownerTurn.id,
-        sources: batch.turns.map((turn) => (turn.meta as { source?: unknown } | null)?.source),
+        source: executionSource,
         promptAuth: promptContext?.auth,
         attribution,
       });
@@ -515,6 +516,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
             actorUserId,
             executionToken,
             executionScopes,
+            executionSource,
             attribution,
             sourceClientId,
             fileVisibility,
@@ -588,6 +590,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
           actorUserId,
           executionToken,
           executionScopes,
+          executionSource,
           attribution,
           sourceClientId,
           fileVisibility,

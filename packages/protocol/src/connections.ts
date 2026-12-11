@@ -132,6 +132,8 @@ const CHANNEL_TURN_SOURCES: ReadonlySet<string> = new Set(["discord", "feishu", 
 /** The source of a channel Chat's turn: whoever messages the bot wrote it. */
 export const isChannelTurnSource = (source: string) => CHANNEL_TURN_SOURCES.has(source);
 
+export const isOutsideSource = (source: string) => isChannelTurnSource(source) || source === CONNECTION_HOOK_SOURCE;
+
 /**
  * The source an execution answers for, from the turns it runs, owner last. Turns merge into one run, so text
  * written outside Cohub (a channel Chat, a connection hook) holds the whole run to its limits, whichever turn owns it.

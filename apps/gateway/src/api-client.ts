@@ -134,8 +134,8 @@ export const requestListenerSignIn = async (connectionId: string): Promise<{ con
 };
 
 /** The service refused the connection's sign-in: the user must connect it again. */
-export const reportListenerRefused = async (connectionId: string, reason: string): Promise<void> => {
-  const response = await internalPost("/internal/gateway/listener-refused", { connectionId, reason });
+export const reportListenerRefused = async (connectionId: string, rev: number, reason: string): Promise<void> => {
+  const response = await internalPost("/internal/gateway/listener-refused", { connectionId, rev, reason });
   if (!response.ok) throw new Error(`Reporting a refused sign-in failed ${response.status}`);
 };
 

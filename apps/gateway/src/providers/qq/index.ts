@@ -343,14 +343,16 @@ export class QQListener implements ConnectorListener {
       meta: input.meta,
     } satisfies Omit<GatewayInboundEvent, "eventType" | "command">;
     const mediaEvent = { ...base, eventType: command ? "channel_command" : "message_create", ...(command ? { command } : {}) } as GatewayInboundEvent;
-    const mediaBlocks = await buildQQInboundMediaBlocks({
-      event: mediaEvent,
-      attachments: input.attachments,
-      channelId: this.id,
-    }).catch((error) => {
-      logger.warn(`[QQ:${this.id}] failed to process inbound media`, error);
-      return [] as ContentBlock[];
-    });
+    const mediaBlocks = admission.chat
+      ? await buildQQInboundMediaBlocks({
+        event: mediaEvent,
+        attachments: input.attachments,
+        channelId: this.id,
+      }).catch((error) => {
+        logger.warn(`[QQ:${this.id}] failed to process inbound media`, error);
+        return [] as ContentBlock[];
+      })
+      : [];
     const content = [...input.content, ...mediaBlocks];
     const event: GatewayInboundEvent = command
       ? { ...base, content, eventType: "channel_command", command }

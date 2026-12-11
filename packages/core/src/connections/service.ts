@@ -327,15 +327,20 @@ export function createConnections(options: ConnectionsOptions) {
       refreshClaim: null,
       refreshClaimedAt: null,
       exclusiveKey: connector.exclusive ? `${connector.id}:${account.accountId}` : null,
+      signedInAt: new Date(),
       updatedAt: new Date(),
     };
+    const sameAccount = [userConnections.userId, userConnections.connector, userConnections.accountId];
     try {
-      const [row] = await db
-        .insert(userConnections)
-        .values({ ...key, ...values })
-        .onConflictDoUpdate({ target: [userConnections.userId, userConnections.connector, userConnections.accountId], set: values })
-        .returning();
-      return toConnection(row as Row);
+      const insert = db.insert(userConnections).values({ ...key, ...values });
+      const [row] = await (id
+        ? insert.onConflictDoNothing({ target: sameAccount }).returning()
+        : insert.onConflictDoUpdate({ target: sameAccount, set: values }).returning());
+      if (row) return toConnection(row as Row);
+      const [existing] = await db.select().from(userConnections)
+        .where(and(eq(userConnections.userId, userId), eq(userConnections.connector, connector.id), eq(userConnections.accountId, account.accountId)))
+        .limit(1);
+      return toConnection(existing as Row);
     } catch (error) {
       // Not revoked: the service revokes the whole grant, which the other user's connection shares.
       if (!isExclusiveConflict(error)) throw error;
@@ -509,10 +514,10 @@ export function createConnections(options: ConnectionsOptions) {
       };
     },
 
-    /** The service refused the connection's sign-in while it was listening. */
-    async refuse(id: string, reason: string): Promise<void> {
+    /** The service refused the sign-in a listener started with; stale reports are ignored. */
+    async refuse(id: string, reason: string, signedInAt: number): Promise<void> {
       const [row] = await db.select().from(userConnections).where(eq(userConnections.id, id)).limit(1);
-      if (row) await requireReauth(row, reason);
+      if (row?.signedInAt.getTime() === signedInAt) await requireReauth(row, reason);
     },
 
     async renewDue(onError?: (connection: Pick<Row, "id" | "userId" | "connector">, error: unknown) => void) {

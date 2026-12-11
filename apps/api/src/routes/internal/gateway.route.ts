@@ -132,9 +132,10 @@ router.post("/listener-sign-in", async (c) => {
 router.post("/listener-refused", async (c) => {
   const forbidden = ensureInternalRequest(c);
   if (forbidden) return forbidden;
-  const body = await c.req.json<{ connectionId?: string; reason?: string }>().catch(() => null);
+  const body = await c.req.json<{ connectionId?: string; reason?: string; rev?: number }>().catch(() => null);
   if (!body?.connectionId || !requireValidId(body.connectionId)) return c.json({ message: "connectionId is required" }, 400);
-  await connections.refuse(body.connectionId, typeof body.reason === "string" && body.reason ? body.reason : "The service refused the sign-in");
+  if (typeof body.rev !== "number") return c.json({ message: "rev is required" }, 400);
+  await connections.refuse(body.connectionId, typeof body.reason === "string" && body.reason ? body.reason : "The service refused the sign-in", body.rev);
   return c.json({ ok: true });
 });
 

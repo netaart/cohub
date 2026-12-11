@@ -326,6 +326,8 @@ test("a Space runs on a bot only the actions its owner allows, as hooks for its 
   ]) {
     assert.equal((await run(outsider)).status, 403);
   }
+  const widen = await call(hook, "PATCH", `/api/spaces/${spaceId}/channels/${bot.id}`, { actions: ["send_message", "list_chats"] });
+  assert.equal((await widen.json() as { code: string }).code, "connection_access_denied");
   const direct = await call(hook, "POST", `/api/me/connections/${bot.id}/actions/send_message`, { input: { receiveId: "oc_1", text: "hi" } });
   assert.equal((await direct.json() as { code: string }).code, "connection_access_denied");
 });

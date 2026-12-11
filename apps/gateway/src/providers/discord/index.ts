@@ -634,6 +634,10 @@ export class DiscordListener implements ConnectorListener {
 
     const admission = await this.context.route(scopeOf(channelId, parentConversationId, interaction.guildId));
     if (!admission) return;
+    if (!admission.chat) {
+      await interaction.reply({ content: "This bot takes no commands here.", ephemeral: true }).catch(() => undefined);
+      return;
+    }
 
     if (!interaction.deferred && !interaction.replied) {
       await interaction.reply({ content: "Command received.", ephemeral: true }).catch((error) => {
