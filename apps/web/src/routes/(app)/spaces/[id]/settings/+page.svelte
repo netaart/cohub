@@ -8,11 +8,8 @@ import {
 } from "@cohub/protocol";
 import type {
 	AppRecord,
-	Channel,
-	DiscordChannelConfig,
-	FeishuChannelConfig,
 	SpaceAccessPolicy,
-	SpaceChannelBindingRecord,
+	SpaceChannel,
 	SpaceEnvInput,
 	SpaceMember,
 	SpaceModListItem,
@@ -43,14 +40,7 @@ import {
 } from "lucide-svelte";
 import { onDestroy, untrack } from "svelte";
 import { appDisplayTitle } from "#lib/app-page-meta.ts";
-import {
-	channelHealthClass,
-	channelHealthDetail,
-	channelHealthLabel,
-	channelHealthMessage,
-} from "#lib/channel-health.ts";
 import { copyTextToClipboard } from "#lib/clipboard.ts";
-import ChannelModelPicker from "#lib/components/ChannelModelPicker.svelte";
 import FilterBar from "#lib/components/list-page/FilterBar.svelte";
 import FilterChip from "#lib/components/list-page/FilterChip.svelte";
 import HeaderAction from "#lib/components/list-page/HeaderAction.svelte";
@@ -68,6 +58,7 @@ import SettingsRow, {
 	SETTINGS_SELECT,
 } from "#lib/features/space-settings/SettingsRow.svelte";
 import SpaceAppAccess from "#lib/features/space-settings/SpaceAppAccess.svelte";
+import SpaceChannels from "#lib/features/space-settings/SpaceChannels.svelte";
 import SpaceInvitations from "#lib/features/space-settings/SpaceInvitations.svelte";
 import SpaceLikeStickerSetting from "#lib/features/space-settings/SpaceLikeStickerSetting.svelte";
 import { SandboxSettingsState } from "#lib/features/space-settings/sandbox-settings.svelte.ts";
@@ -102,15 +93,12 @@ let access = $state<SpaceAccessPolicy | null>(null);
 let members = $state<SpaceMember[]>([]);
 let guestApps = $state<AppRecord[]>([]);
 let env = $state<SpaceEnvInput[]>([]);
-let channels = $state<SpaceChannelBindingRecord[]>([]);
+let channels = $state.raw<SpaceChannel[]>([]);
 let mods = $state<SpaceModListItem[]>([]);
-let allChannels = $state<Channel[]>([]);
 let loading = $state(true);
 let error = $state("");
 let envName = $state("");
 let envValue = $state("");
-let selectedChannelId = $state("");
-let savingChannelConfigIds = $state<Set<string>>(new Set());
 let modSpaceId = $state("");
 let modName = $state("");
 let modMountSlug = $state("");
@@ -129,8 +117,6 @@ let addingMemberRole = $state<SpaceRole>("guest");
 let savingMember = $state(false);
 let accessError = $state("");
 let envError = $state("");
-let channelError = $state("");
-let channelHealthRefreshTimer: ReturnType<typeof setInterval> | null = null;
 let addingMemberError = $state("");
 let updatingMemberUserId = $state<string | null>(null);
 let removingMemberUserId = $state<string | null>(null);
@@ -189,7 +175,6 @@ onDestroy(() => {
 	if (copiedSpaceIdTimer) clearTimeout(copiedSpaceIdTimer);
 	if (copiedSpaceSlugLinkTimer) clearTimeout(copiedSpaceSlugLinkTimer);
 	if (programmaticScrollTimer) clearTimeout(programmaticScrollTimer);
-	if (channelHealthRefreshTimer) clearInterval(channelHealthRefreshTimer);
 	if (scrollSpyRaf) cancelAnimationFrame(scrollSpyRaf);
 	scrollSpyObserver?.disconnect();
 });
@@ -446,7 +431,6 @@ async function loadPage() {
 			envResult,
 			channelResult,
 			modResult,
-			allChannelResult,
 			appResult,
 		] = await Promise.all([
 			spacePromise,
@@ -470,7 +454,6 @@ async function loadPage() {
 				.space(spaceId)
 				.mods.list()
 				.catch(() => ({ items: [] })),
-			sdk.channels.list().catch(() => []),
 			sdk.apps.listBySpace(spaceId).catch(() => ({ apps: [] })),
 			sandboxSettings.load(),
 		]);
@@ -482,28 +465,15 @@ async function loadPage() {
 		env = envResult.env;
 		channels = channelResult;
 		mods = modResult.items;
-		allChannels = allChannelResult;
 		guestApps = appResult.apps.filter(
 			(app) => app.status === "published" && app.visibility === "public",
 		);
-		if (channelHealthRefreshTimer) clearInterval(channelHealthRefreshTimer);
-		channelHealthRefreshTimer = setInterval(() => {
-			void refreshChannelHealth();
-		}, 15_000);
 	} catch (err) {
 		error =
 			err instanceof Error ? err.message : m.space_failed_load({}, { locale });
 	} finally {
 		loading = false;
 	}
-}
-
-async function refreshChannelHealth() {
-	if (loading) return;
-	try {
-		const channelResult = await sdk.space(spaceId).channels.list();
-		channels = channelResult;
-	} catch {}
 }
 
 async function setAccess(body: {
@@ -684,109 +654,6 @@ async function removeMember(userId: string) {
 				: m.space_failed_member_remove({}, { locale });
 	} finally {
 		removingMemberUserId = null;
-	}
-}
-
-async function saveChannelConfig(
-	binding: SpaceChannelBindingRecord,
-	config: NonNullable<SpaceChannelBindingRecord["config"]>,
-	errorMessage: string,
-) {
-	if (!canManageSpaceChannels) return;
-	channelError = "";
-	savingChannelConfigIds = new Set(savingChannelConfigIds).add(binding.id);
-	try {
-		const updated = await sdk
-			.space(spaceId)
-			.channels.updateConfig(binding.channelId, config);
-		channels = channels.map((item) =>
-			item.id === binding.id
-				? { ...item, ...updated, channel: item.channel }
-				: item,
-		);
-	} catch (err) {
-		channelError = err instanceof Error ? err.message : errorMessage;
-	} finally {
-		const next = new Set(savingChannelConfigIds);
-		next.delete(binding.id);
-		savingChannelConfigIds = next;
-	}
-}
-
-async function saveChannelModel(
-	binding: SpaceChannelBindingRecord,
-	model: { provider: string; id: string } | null,
-) {
-	const nextConfig = { ...(binding.config ?? {}), model };
-	await saveChannelConfig(
-		binding,
-		nextConfig,
-		m.space_failed_channel_model({}, { locale }),
-	);
-}
-
-async function saveDiscordRequireMention(
-	binding: SpaceChannelBindingRecord,
-	requireMentionInGuild: boolean,
-) {
-	const current = (binding.config ?? {}) as DiscordChannelConfig;
-	await saveChannelConfig(
-		binding,
-		{
-			...current,
-			inbound: {
-				...(current.inbound ?? {}),
-				requireMentionInGuild,
-			},
-		},
-		m.space_failed_channel_discord({}, { locale }),
-	);
-}
-
-async function saveFeishuRequireMention(
-	binding: SpaceChannelBindingRecord,
-	requireMentionInGroup: boolean,
-) {
-	const current = (binding.config ?? {}) as FeishuChannelConfig;
-	await saveChannelConfig(
-		binding,
-		{
-			...current,
-			inbound: {
-				...(current.inbound ?? {}),
-				requireMentionInGroup,
-			},
-		},
-		m.space_failed_channel_feishu({}, { locale }),
-	);
-}
-
-async function bindChannel() {
-	if (!canManageSpaceChannels || !selectedChannelId) return;
-	channelError = "";
-	try {
-		await sdk.space(spaceId).channels.bind(selectedChannelId);
-		channels = await sdk.space(spaceId).channels.list();
-		selectedChannelId = "";
-	} catch (err) {
-		channelError =
-			err instanceof Error
-				? err.message
-				: m.space_failed_channel_bind({}, { locale });
-	}
-}
-
-async function unbindChannel(channelId: string) {
-	if (!canManageSpaceChannels) return;
-	channelError = "";
-	try {
-		await sdk.space(spaceId).channels.unbind(channelId);
-		channels = await sdk.space(spaceId).channels.list();
-	} catch (err) {
-		channelError =
-			err instanceof Error
-				? err.message
-				: m.space_failed_channel_unbind({}, { locale });
 	}
 }
 
@@ -1390,77 +1257,7 @@ $effect(() => {
 						</section>
 
 						<section id={sectionElementId("channels")} class="-scroll-mt-4 border-t border-border-subtle pt-10">
-						<SettingsHeading title={m.space_section_channels({}, { locale })} description={m.space_channels_desc({}, { locale })} />
-
-						<div class="py-6">
-							<div class="overflow-hidden rounded-md border border-border-subtle">
-								<div class="divide-y divide-border-subtle">
-									{#each channels as binding (binding.id)}
-										<div class="px-3 py-2.5">
-											<div class="flex items-start justify-between gap-3">
-												<div class="min-w-0 flex-1">
-													<div class="flex min-w-0 flex-wrap items-center gap-2">
-														<span class="min-w-0 truncate text-[13px] font-medium text-text-primary">{binding.channel?.provider ?? 'channel'} · {binding.channel?.name ?? binding.channelId}</span>
-														<span class={`inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1 ${channelHealthClass(binding.health?.state ?? "connecting")}`}>
-															{channelHealthLabel(binding.health, { bound: true })}
-														</span>
-													</div>
-													{#if channelHealthMessage(binding.health)}
-														<p class="mt-1 text-[12px] leading-4 text-error-soft break-words" title={channelHealthDetail(binding.health) ?? undefined}>
-															{channelHealthMessage(binding.health)}
-															{#if channelHealthDetail(binding.health)}
-																<span class="text-text-tertiary"> · {channelHealthDetail(binding.health)}</span>
-															{/if}
-														</p>
-													{/if}
-												</div>
-												{#if canManageSpaceChannels}
-													<button type="button" onclick={() => unbindChannel(binding.channelId)} class="inline-flex h-7 shrink-0 items-center rounded-[5px] px-2 text-[11px] text-text-tertiary transition-colors hover:bg-error-bg hover:text-error-soft">{m.space_unbind({}, { locale })}</button>
-												{/if}
-											</div>
-											<div class="mt-2"><ChannelModelPicker model={binding.config?.model ?? null} disabled={!canManageSpaceChannels} saving={savingChannelConfigIds.has(binding.id)} onSelect={(model) => saveChannelModel(binding, model)} /></div>
-											{#if binding.channel?.provider === "discord"}
-												{@const discordConfig = (binding.config ?? {}) as DiscordChannelConfig}
-												<label class="mt-2 flex items-center gap-2 rounded-[5px] border border-border-subtle bg-bg-code px-2.5 py-2 text-[12px] text-text-secondary">
-													<input
-														type="checkbox"
-														checked={discordConfig.inbound?.requireMentionInGuild ?? true}
-														disabled={!canManageSpaceChannels || savingChannelConfigIds.has(binding.id)}
-														onchange={(event) => saveDiscordRequireMention(binding, event.currentTarget.checked)}
-														class="disabled:opacity-50"
-													/>
-													<span class="min-w-0">{m.space_require_discord_mention({}, { locale })}</span>
-												</label>
-											{:else if binding.channel?.provider === "feishu"}
-												{@const feishuConfig = (binding.config ?? {}) as FeishuChannelConfig}
-												<label class="mt-2 flex items-center gap-2 rounded-[5px] border border-border-subtle bg-bg-code px-2.5 py-2 text-[12px] text-text-secondary">
-													<input
-														type="checkbox"
-														checked={feishuConfig.inbound?.requireMentionInGroup ?? true}
-														disabled={!canManageSpaceChannels || savingChannelConfigIds.has(binding.id)}
-														onchange={(event) => saveFeishuRequireMention(binding, event.currentTarget.checked)}
-														class="disabled:opacity-50"
-													/>
-													<span class="min-w-0">{m.space_require_feishu_mention({}, { locale })}</span>
-												</label>
-											{/if}
-										</div>
-									{:else}
-										<div class="px-3 py-4 text-center text-[12px] text-text-tertiary">{m.space_no_channels({}, { locale })}<a href="/settings/channels" class="text-text-secondary underline underline-offset-2 hover:text-text-primary">{m.space_manage_channels({}, { locale })}</a></div>
-									{/each}
-								</div>
-								{#if canManageSpaceChannels && allChannels.filter((ch) => !channels.some((binding) => binding.channelId === ch.id)).length > 0}
-									<div class="flex flex-col gap-2 border-t border-border-subtle bg-bg-header-alt px-3 py-2.5 sm:flex-row sm:items-center">
-										<select bind:value={selectedChannelId} class="h-8 min-w-0 flex-1 rounded-[5px] border border-border-subtle bg-bg-input px-2.5 text-[12px] text-text-primary focus:border-brand/40 focus:outline-none" aria-label={m.space_channel_to_bind({}, { locale })}>
-											<option value="">{m.space_select_channel({}, { locale })}</option>
-											{#each allChannels.filter((ch) => !channels.some((binding) => binding.channelId === ch.id)) as channel (channel.id)}<option value={channel.id}>{channel.provider} · {channel.name}</option>{/each}
-										</select>
-										<button type="button" onclick={bindChannel} disabled={!selectedChannelId} class="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[5px] border border-border-subtle bg-bg-input px-3 text-[12px] font-medium text-text-primary transition-colors hover:bg-bg-hover disabled:opacity-50"><Plus class="h-3.5 w-3.5" /> {m.space_bind({}, { locale })}</button>
-									</div>
-								{/if}
-							</div>
-							{#if channelError}<p class="mt-2 text-[12px] text-error-soft break-words">{channelError}</p>{/if}
-						</div>
+							<SpaceChannels {spaceId} initial={channels} canManage={canManageSpaceChannels} />
 						</section>
 
 						<section id={sectionElementId("sandbox")} class="-scroll-mt-4 border-t border-border-subtle pt-10">

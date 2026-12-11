@@ -270,6 +270,7 @@ const recentItems = $derived.by(() => {
 // Local commands are always resolved synchronously — never blocked by network/IDB.
 function localizedCommandTitle(item: CommandPaletteItem) {
 	if (item.id === "manage-spaces") return m.spaces_manage({}, { locale });
+	if (item.id === "connections") return m.library_connections({}, { locale });
 	if (item.id === "about") return m.about_title({}, { locale });
 	const section = settingsCommandSection(item);
 	return section ? settingsSectionLabel(section, locale) : null;
@@ -278,6 +279,7 @@ function localizedCommandTitle(item: CommandPaletteItem) {
 function localizedCommandExcerpt(item: CommandPaletteItem) {
 	if (item.id === "manage-spaces")
 		return m.spaces_search_placeholder({}, { locale });
+	if (item.id === "connections") return m.nav_tab_library({}, { locale });
 	if (item.id === "about") return m.about_excerpt({}, { locale });
 	return settingsCommandSection(item) ? m.nav_settings({}, { locale }) : null;
 }

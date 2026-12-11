@@ -39,10 +39,6 @@ export const referrals = new AccountResource("referrals-v4", () =>
 	sdk.referrals.getMine(),
 );
 
-export const channels = new AccountResource("channels", () =>
-	sdk.channels.list(),
-);
-
 export const rules = new AccountResource("home-rules", () =>
 	sdk.user.getRules(),
 );

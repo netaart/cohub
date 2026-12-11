@@ -1,6 +1,7 @@
-import type { Channel } from "@neta-art/cohub";
+import { CONNECTOR_CHANNELS, isChannelConnectorId } from "@neta-art/cohub";
 import { sdk } from "#lib/sdk.ts";
 
+/** A channel as its `session-channel:<connection id>` label shows it: the connection's platform and label. */
 export type ChannelLabelInfo = {
 	id: string;
 	provider: string;
@@ -21,16 +22,6 @@ function emit() {
 	for (const listener of listeners) listener();
 }
 
-function toInfo(
-	channel: Pick<Channel, "id" | "provider" | "name">,
-): ChannelLabelInfo {
-	return {
-		id: channel.id,
-		provider: channel.provider,
-		name: channel.name,
-	};
-}
-
 function isFreshMiss(channelId: string) {
 	const until = missUntil.get(channelId);
 	if (until == null) return false;
@@ -49,13 +40,9 @@ function collectMissing(channelIds: string[]) {
 	];
 }
 
-function rememberChannels(
-	channels: Array<Pick<Channel, "id" | "provider" | "name"> | null | undefined>,
-) {
+function rememberChannels(channels: ChannelLabelInfo[]) {
 	let changed = false;
-	for (const channel of channels) {
-		if (!channel?.id) continue;
-		const next = toInfo(channel);
+	for (const next of channels) {
 		const prev = byId.get(next.id);
 		if (!prev || prev.name !== next.name || prev.provider !== next.provider) {
 			changed = true;
@@ -109,18 +96,31 @@ async function refreshChannelLabels(spaceId: string, requestedIds: string[]) {
 	let changed = false;
 
 	try {
-		const bindings = await sdk.space(spaceId).channels.list();
+		const channels = await sdk.space(spaceId).channels.list();
 		changed =
-			rememberChannels(bindings.map((binding) => binding.channel)) || changed;
+			rememberChannels(
+				channels.map(({ connection }) => ({
+					id: connection.id,
+					provider: connection.provider,
+					name: connection.label,
+				})),
+			) || changed;
 	} catch {
-		// Keep going — personal channels may still resolve owner-owned labels.
+		// Keep going — the viewer's own connections may still resolve labels.
 	}
 
 	const stillMissing = collectMissing(requestedIds);
 	if (stillMissing.length > 0) {
 		try {
-			const personal = await sdk.channels.list();
-			changed = rememberChannels(personal) || changed;
+			const { connections } = await sdk.connections.list();
+			changed =
+				rememberChannels(
+					connections.flatMap(({ id, connector, label }) =>
+						isChannelConnectorId(connector)
+							? [{ id, provider: CONNECTOR_CHANNELS[connector], name: label }]
+							: [],
+					),
+				) || changed;
 		} catch {
 			// Do not write misses on total failure — retry on next hydrate.
 			if (changed) emit();
