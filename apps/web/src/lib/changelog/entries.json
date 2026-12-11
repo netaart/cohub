@@ -2,7 +2,7 @@
 	{
 		"version": "2.127",
 		"date": "2026-12-11",
-		"tags": ["v2.127.0"],
+		"tags": ["v2.127.1", "v2.127.0"],
 		"highlights": [
 			"**Connections power Space channels**: Connect Discord Bot, Feishu/Lark Bot, QQ Bot, or WeChat (by QR code) in the Library, then add the connection to one or more Spaces and choose which external chats each Space handles. Discord and Feishu/Lark accounts can also connect independently of channels.",
 			"**Channel hooks and actions**: Space hooks can react to `connection.message`, filter by connection or external chat, and run only the bot actions the connection owner has explicitly allowed. Set `inbound.chat` to `false` to handle messages without opening a Chat or sending an automatic reply.",
@@ -11,6 +11,7 @@
 			"**Foldable layouts**: The web app adapts to short viewports, medium-width windows, and supported hinge layouts."
 		],
 		"fixes": [
+			"WeChat sends no longer report a failure when a successful reply omits the result code, so follow-up images and attachments are sent.",
 			"Board generation validates inputs against the selected model's declared constraints.",
 			"Merged agent runs send replies to the external conversations whose incoming turns they contain."
 		]

@@ -14,6 +14,7 @@ All notable changes to Cohub are documented in this file.
 
 ### Bug Fixes
 
+- WeChat sends no longer report a failure when a successful reply omits the result code, so follow-up images and attachments are sent.
 - Board generation validates inputs against the selected model's declared constraints.
 - Merged agent runs send replies to the external conversations whose incoming turns they contain.
 
