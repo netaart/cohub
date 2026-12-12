@@ -1,5 +1,17 @@
 # @neta-art/cohub
 
+## 13.43.0
+
+### Minor Changes
+
+- a8b5ca2: Connections hear more than messages and move files. Space hooks can listen for `connection.event` (reactions, button and card presses, bots and members joining or leaving, direct chats opened, and subscribed Feishu documents, Bases and calendars changing), filtered by `on.types`. `Connector.events` now lists `{ type, description, scopes }` instead of hook event names, and `ConnectionActivity.received` says when each type was last heard. Actions can take a file (`run(id, action, input, { file })`, CLI `--file`) or return one (`download(id, action, input)`, CLI `--output`), on connections and on Space channels alike. Feishu gains search, document writing, Base record writes, sheets, drive, wiki and calendar actions as the user, and message editing, recall, reactions, members and file send/download as the bot; Discord Bot gains message history, channels, reactions, edits, threads and file send/download.
+- 0eb0bfe: Pin chats to the top of Chats. The SDK adds `user.pins` (`listSessions`, `setSession`, `reorderSessions`) and `user.labels.reorderResources`; the CLI adds `cohub spaces sessions pin|unpin <ids...>` and `cohub me sessions --pinned`.
+- cb47991: Voice input starts faster. `VoiceInputClient` keeps one authenticated connection across sessions, with a heartbeat that drops dead connections, and `prepare()` connects ahead of time. `start(callbacks)` takes callbacks for that session (`cancel()` the running session before starting another; after `stop()` a new session starts at once while the previous one finishes), and the new `onListening` fires as soon as the microphone is live, while the speech session is still opening. Audio spoken before the service is ready, including after an early `stop()`, is no longer dropped. Each session is tagged with its own `requestId`, so late events from an ended session are ignored. `onLevel` reports the input level.
+
+### Patch Changes
+
+- 14b1a2b: Export the generation task view helpers from `@neta-art/cohub/generation-task`, so consumers can project task runs without loading the full client.
+
 ## 13.42.0
 
 ### Minor Changes
