@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { enableEnvProxy, envProxyExecArgv } from "./env-proxy.js";
+import { enableEnvProxy, envProxyExecArgv, envProxyUnsupported } from "./env-proxy.js";
 import { relaunchCli } from "./launcher.js";
 import { runCliSelfUpdate, SELF_UPDATE_WORKER_ENV, startCliSelfUpdate } from "./self-update.js";
 
@@ -24,7 +24,12 @@ if (process.env[SELF_UPDATE_WORKER_ENV] === "1") {
   process.exit(0);
 }
 
-if (!isVersionRequest && !enableEnvProxy() && entrypoint) {
+if (envProxyUnsupported()) {
+  process.stderr.write(`HTTP(S) proxy support requires Node.js ^22.21.0 || >=24.5.0 (current: ${process.version})\n`);
+  process.exit(1);
+}
+
+if (!enableEnvProxy() && entrypoint) {
   process.exit(await relaunchCli(entrypoint, argv, {
     execArgv: [...envProxyExecArgv, ...process.execArgv],
   }));

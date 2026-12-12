@@ -31,7 +31,7 @@ Backing infrastructure:
 
 ## Local development quick start
 
-Prerequisites: **Node.js ≥ 24** and **pnpm ≥ 12**.
+Prerequisites: **Node.js ≥ 26** and **pnpm ≥ 12**.
 
 ```bash
 pnpm install

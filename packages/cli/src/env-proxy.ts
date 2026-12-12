@@ -18,7 +18,7 @@ export function envProxyAlreadyEnabled(
 export function supportsUseEnvProxy(version: string = process.versions.node): boolean {
   const [major = 0, minor = 0] = version.split(".").map((part) => Number.parseInt(part, 10));
   if (!Number.isFinite(major) || !Number.isFinite(minor)) return false;
-  return major >= 24 || (major === 22 && minor >= 21);
+  return major > 24 || (major === 24 && minor >= 5) || (major === 22 && minor >= 21);
 }
 
 export function shouldRelaunchWithEnvProxy(
@@ -27,6 +27,10 @@ export function shouldRelaunchWithEnvProxy(
   nodeVersion: string = process.versions.node,
 ): boolean {
   return supportsUseEnvProxy(nodeVersion) && proxyEnvPresent(env) && !envProxyAlreadyEnabled(execArgv, env);
+}
+
+export function envProxyUnsupported(): boolean {
+  return proxyEnvPresent() && !envProxyAlreadyEnabled() && !supportsUseEnvProxy();
 }
 
 export const envProxyExecArgv = [USE_ENV_PROXY_FLAG] as const;

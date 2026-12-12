@@ -23,7 +23,7 @@ A Space can have at most **one active Local Runtime connection** at a time. Coll
 
 Requirements on a computer:
 
-- Node.js 22.21 or newer and an authenticated CLI session (`cohub auth login`).
+- Node.js 22.21+ (22.x) or 24+ and an authenticated CLI session (`cohub auth login`).
 - On Windows: Git for Windows (or `COHUB_BASH` pointing to `bash.exe`) and a **non-elevated** terminal. Because Space collaborators execute as your OS user, administrator terminals are refused.
 
 Start a Local Runtime from the directory you want to connect (or pass `[dir]` explicitly):

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 const [major, minor] = process.versions.node.split(".").map(Number);
-if (major < 22 || (major === 22 && minor < 21)) {
-  process.stderr.write(`cohub requires Node.js >=22.21.0 (current: ${process.version})\n`);
+if (!(major >= 24 || (major === 22 && minor >= 21))) {
+  process.stderr.write(`cohub requires Node.js ^22.21.0 || >=24 (current: ${process.version})\n`);
   process.exit(1);
 }
 

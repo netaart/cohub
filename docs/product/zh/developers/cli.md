@@ -6,7 +6,7 @@ seoDescription: 安装 @neta-art/cohub-cli 并登录后，按 -s 或 COHUB_SPACE
 
 这页解决一件事：不打开网页，在终端把 Cohub 里的活干完——让 Chat 做事、往 Space 里传文件、发布 App、读 Board、生成媒体。下面依次是安装、登录、CLI 如何确定目标 Space、每个顶层命令组，以及最容易遇到的报错。完整示例见[在终端里驱动 Space 里的 AI Agent](/zh/guides/ai-agent-cli)。
 
-包名：`@neta-art/cohub-cli`（需要 Node.js 22.21 或更新版本）。
+包名：`@neta-art/cohub-cli`（需要 Node.js 22.21+（22.x）或 24+；在 24.x 上使用 HTTP(S) 代理需要 24.5+）。
 
 ## 安装
 

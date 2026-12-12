@@ -45,7 +45,7 @@ A durable local creation receipt prevents replay after an ambiguous remote respo
 If creation succeeded but its ID was not received, inspect your Spaces and use `--space <id>`;
 do not automatically create a replacement. 原始创建回执会保留，结果未知时不会自动重建。
 
-It supervises the workspace bridge and the Harness connection. Node.js 22.21+ is required.
+It supervises the workspace bridge and the Harness connection. Node.js 22.21+ (22.x) or 24+ is required.
 On Windows, install Git for Windows (or set `COHUB_BASH` to `bash.exe`) and run `runtime up` from a
 non-elevated terminal: collaborators execute as your OS user, so an administrator terminal is refused.
 The Pi extension connects over a private named pipe. Codex's shared app-server listens on an AF_UNIX
