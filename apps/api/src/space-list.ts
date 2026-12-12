@@ -44,6 +44,10 @@ const hasUserLabel = (userUuid: string, systemKey: string, spaceId: SQL) => sql`
   where l.scope_type = 'user' and l.scope_id = ${userUuid} and l.system_key = ${systemKey}
 )`;
 
+export const spaceViewerFlagsSql = (userUuid: string, spaceId: SQL) => sql`
+  ${hasUserLabel(userUuid, PINNED, spaceId)} AS "isPinned",
+  ${hasUserLabel(userUuid, ARCHIVED, spaceId)} AS "isArchived"`;
+
 export function parseSpaceVisits(ids: string[], ats: string[], fallbackAt?: Date): SpaceVisit[] {
   const latest = new Map<string, number>();
   ids.forEach((raw, index) => {
@@ -58,6 +62,14 @@ export function parseSpaceVisits(ids: string[], ats: string[], fallbackAt?: Date
     .map(([spaceId, at]) => ({ spaceId, at: new Date(at) }));
 }
 
+// Matches v2_idx_space_sessions_shared_participant_user_uuids; nulls last keeps the planner off a backward scan.
+export function sharedSessionActivity(userUuid: string) {
+  return sql`select space_id, last_message_at from v2.space_sessions
+    where (meta -> 'participants' -> 'userUuids') ? ${userUuid} and last_message_at is not null
+      and (((meta -> 'participants' -> 'userUuids') -> 1) is not null or ((meta -> 'participants' -> 'userUuids') ->> 0) <> coalesce(user_uuid, ''))
+    order by last_message_at desc nulls last limit ${RECENT_SESSION_WINDOW}`;
+}
+
 function recentPage(userUuid: string, visits: SpaceVisit[], limit: number) {
   const visitRows = visits.length
     ? sql`union all select * from (values ${sql.join(visits.map((visit) => sql`(${visit.spaceId}::uuid, ${visit.at.toISOString()}::timestamptz)`), sql`, `)}) visit(space_id, at)`
@@ -68,12 +80,7 @@ function recentPage(userUuid: string, visits: SpaceVisit[], limit: number) {
         where user_uuid = ${userUuid} and last_message_at is not null
         order by last_message_at desc nulls last, id desc limit ${RECENT_SESSION_WINDOW})
       union all
-      (select space_id, last_message_at from v2.space_sessions
-        where (meta -> 'participants' -> 'userUuids') ? ${userUuid} and last_message_at is not null
-          -- Shared sessions only: the creator's own are the segment above. Matches v2_idx_space_sessions_shared_participant_user_uuids;
-          -- nulls last keeps the planner off a backward last_message_at scan.
-          and (((meta -> 'participants' -> 'userUuids') -> 1) is not null or ((meta -> 'participants' -> 'userUuids') ->> 0) <> coalesce(user_uuid, ''))
-        order by last_message_at desc nulls last limit ${RECENT_SESSION_WINDOW})
+      (${sharedSessionActivity(userUuid)})
       union all
       (select space_id, created_at from v2.space_members
         where user_id = ${userUuid}

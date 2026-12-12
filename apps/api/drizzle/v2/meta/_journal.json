@@ -708,6 +708,13 @@
       "when": 1796990713497,
       "tag": "0100_connection_names",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1797075256898,
+      "tag": "0101_space_sessions_user_space_last_message",
+      "breakpoints": true
     }
   ]
 }

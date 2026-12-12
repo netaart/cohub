@@ -1,0 +1,3 @@
+-- space_sessions is write-hot: pre-create this index before deploy so the migration is a no-op and writes stay open:
+--   CREATE INDEX CONCURRENTLY IF NOT EXISTS "v2_idx_space_sessions_user_space_last_message" ON "v2"."space_sessions" USING btree ("user_uuid","space_id","last_message_at" DESC NULLS LAST,"id" DESC NULLS LAST) WHERE "last_message_at" is not null;
+CREATE INDEX IF NOT EXISTS "v2_idx_space_sessions_user_space_last_message" ON "v2"."space_sessions" USING btree ("user_uuid","space_id","last_message_at" DESC NULLS LAST,"id" DESC NULLS LAST) WHERE "v2"."space_sessions"."last_message_at" is not null;

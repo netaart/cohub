@@ -730,6 +730,9 @@ export const spaceSessions = v2.table(
       table.lastMessageAt.desc().nullsLast(),
       table.id.desc(),
     ),
+    userSpaceLastMessageIdx: index("v2_idx_space_sessions_user_space_last_message")
+      .on(table.userUuid, table.spaceId, table.lastMessageAt.desc().nullsLast(), table.id.desc())
+      .where(sql`${table.lastMessageAt} is not null`),
     // Speeds up participant membership: meta.participants.userUuids ? userUuid.
     participantUserUuidsIdx: index("v2_idx_space_sessions_participant_user_uuids").using(
       "gin",

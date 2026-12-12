@@ -23,11 +23,14 @@ export type SearchCandidate = {
   matchedField: SearchMatchedField;
   href: string;
   updatedAt: string | null;
+  recencyAt: string | null;
   textScore: number;
   typePriorityScore: number;
   membershipPriorityScore: number;
   viewerTier: number;
   viewerRelation: SearchViewerRelation | null;
+  isPinned?: boolean;
+  isArchived?: boolean;
   labelRef?: string | null;
   labelName?: string | null;
   labelResourceType?: string | null;
@@ -118,10 +121,14 @@ export function toIso(value: Date | string | null | undefined) {
   return (value instanceof Date ? value : new Date(value)).toISOString();
 }
 
-function recencyScore(updatedAt: string | null, now: number) {
-  if (!updatedAt) return 0;
-  const ageDays = Math.max(0, now - new Date(updatedAt).getTime()) / 86_400_000;
-  return 1 / (1 + ageDays / 30);
+export const TEXT_WEIGHT = 0.68;
+export const RECENCY_WEIGHT = 0.16;
+export const RECENCY_HALF_LIFE_SECONDS = 30 * 86_400;
+
+function recencyScore(at: string | null, now: number) {
+  if (!at) return 0;
+  const ageSeconds = Math.max(0, now - new Date(at).getTime()) / 1000;
+  return 1 / (1 + ageSeconds / RECENCY_HALF_LIFE_SECONDS);
 }
 
 export function rankSearchCandidates(
@@ -131,14 +138,14 @@ export function rankSearchCandidates(
   const now = options.now ?? Date.now();
   return candidates
     .map((candidate) => {
-      const recency = recencyScore(candidate.updatedAt, now);
+      const recency = recencyScore(candidate.recencyAt, now);
       return {
         ...candidate,
         recencyScore: recency,
         effectiveTier: options.longQuery && candidate.textScore >= 0.9 ? 0 : candidate.viewerTier,
         score:
-          candidate.textScore * 0.68 +
-          recency * 0.16 +
+          candidate.textScore * TEXT_WEIGHT +
+          recency * RECENCY_WEIGHT +
           candidate.typePriorityScore * 0.05 +
           candidate.membershipPriorityScore * 0.11,
       };
@@ -150,6 +157,7 @@ export function rankSearchCandidates(
         b.membershipPriorityScore - a.membershipPriorityScore ||
         b.textScore - a.textScore ||
         b.typePriorityScore - a.typePriorityScore ||
+        (b.recencyAt ?? "").localeCompare(a.recencyAt ?? "") ||
         (b.updatedAt ?? "").localeCompare(a.updatedAt ?? ""),
     )
     .slice(0, options.limit);

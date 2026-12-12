@@ -1225,6 +1225,9 @@ export type GlobalSearchResult = {
   recencyScore: number;
   typePriorityScore: number;
   membershipPriorityScore?: number;
+  /** Spaces only: the viewer's own Pinned / Archived labels. */
+  isPinned?: boolean;
+  isArchived?: boolean;
   labelRef?: string | null;
   labelName?: string | null;
   labelResourceType?: LabelResourceType | null;

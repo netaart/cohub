@@ -182,6 +182,7 @@ export function toChatCandidates(rows: readonly ChatSearchRow[], query: string):
       matchedField: (titleScore ?? 0) >= turnScore ? "title" : "userText",
       href: hit ? `${base}?turn=${hit.sequence}` : base,
       updatedAt: toIso(row.updatedAt),
+      recencyAt: toIso(row.updatedAt),
       textScore: Math.min(1, Math.max(titleScore ?? 0, turnScore) + Math.min(0.05, (matchCount - 1) * 0.01)),
       typePriorityScore: 0.74,
       membershipPriorityScore: row.isMember ? 1 : 0,

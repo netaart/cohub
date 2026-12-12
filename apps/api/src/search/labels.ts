@@ -162,6 +162,7 @@ export function toLabelCandidates(rows: readonly LabelSearchRow[], query: string
       matchedField: query ? "labelItemContent" : "labelName",
       href: labelHref(row),
       updatedAt: toIso(row.updatedAt),
+      recencyAt: toIso(row.updatedAt),
       textScore: Number(row.textScore),
       typePriorityScore: 0.72,
       membershipPriorityScore,
