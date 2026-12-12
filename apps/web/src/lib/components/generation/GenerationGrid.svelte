@@ -124,11 +124,7 @@ function mediaItem(item: MediaGridItem): MediaItem {
 }
 
 /** Media opens in one gallery that follows the grid order and filter. */
-function activate(item: GridItem) {
-	if (!isMedia(item)) {
-		if (canOpenTask(item.task)) onOpenTask(item.task.id);
-		return;
-	}
+function activate(item: MediaGridItem) {
 	const gallery = items.filter(isMedia);
 	mediaLightbox.show(gallery.map(mediaItem), gallery.indexOf(item));
 }
@@ -200,7 +196,7 @@ function trackChunk(index: number) {
 							draggable={draggable && Boolean(onDragStart)}
 							attributes={tileAttributes?.(item.task, item.output)}
 							detail={item.output ? undefined : tileDetail?.(item.task)}
-							onActivate={() => activate(item)}
+							onActivate={() => isMedia(item) && activate(item)}
 							onOpenTask={canOpenTask(item.task) ? () => onOpenTask(item.task.id) : undefined}
 							onRetry={onRetry ? () => onRetry(item.task) : undefined}
 							onDragStart={(event) => onDragStart?.(event, item.task)}

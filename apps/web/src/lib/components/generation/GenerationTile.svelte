@@ -108,16 +108,19 @@ const durationMs = $derived(output?.durationMs ?? probed?.durationMs);
 </script>
 
 <div class="tile group" class:tile--failed={tileKind === "failed"} {...attributes}>
-	<button
-		type="button"
+	<svelte:element
+		this={tileKind === "output" ? "button" : "div"}
+		type={tileKind === "output" ? "button" : undefined}
 		class="tile-surface"
+		class:tile-surface--static={tileKind !== "output"}
 		title={tileKind === "failed" && task.errorMessage
 			? `${task.errorMessage}\n${label}`
 			: label}
-		aria-label={surfaceLabel}
+		aria-label={tileKind === "output" ? surfaceLabel : undefined}
 		draggable={draggable && tileKind === "output"}
 		ondragstart={onDragStart}
-		onclick={tileKind === "output" ? onActivate : onOpenTask}
+		onclick={tileKind === "output" ? onActivate : undefined}
+		role={tileKind === "output" ? undefined : "img"}
 	>
 		{#if tileKind === "active"}
 			<span class="tile-placeholder">
@@ -169,15 +172,16 @@ const durationMs = $derived(output?.durationMs ?? probed?.durationMs);
 				<span class="tile-duration">{formatElapsed(durationMs)}</span>
 			{/if}
 		{/if}
-	</button>
+	</svelte:element>
 
-	{#if (tileKind === "output" && onOpenTask) || (tileKind === "failed" && onRetry)}
+	{#if tileKind !== "output" && (onOpenTask || (tileKind === "failed" && onRetry))}
 		<div class="tile-actions">
 			{#if tileKind === "failed" && onRetry}
 				<button type="button" class="tile-action" title={m.common_retry({}, { locale })} aria-label={m.common_retry({}, { locale })} onclick={onRetry}>
 					<RotateCcw class="h-3 w-3" />
 				</button>
-			{:else if onOpenTask}
+			{/if}
+			{#if onOpenTask}
 				<button type="button" class="tile-action" title={m.generation_task_details({}, { locale })} aria-label={m.generation_task_details({}, { locale })} onclick={onOpenTask}>
 					<Info class="h-3 w-3" />
 				</button>
@@ -206,6 +210,10 @@ const durationMs = $derived(output?.durationMs ?? probed?.durationMs);
 		height: 100%;
 		cursor: pointer;
 		text-align: left;
+	}
+
+	.tile-surface--static {
+		cursor: default;
 	}
 
 	.tile-surface:focus-visible {
