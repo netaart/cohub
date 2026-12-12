@@ -3,8 +3,8 @@ import * as z from "zod";
 import type { ConnectorDefinition } from "./connector.js";
 import { discordConnector } from "./discord.js";
 import { discordBotConnector } from "./discord-bot.js";
-import { feishuConnector } from "./feishu.js";
-import { feishuBotConnector } from "./feishu-bot.js";
+import { feishuConnector } from "./feishu/user.js";
+import { feishuBotConnector } from "./feishu/bot.js";
 import { qqBotConnector } from "./qq-bot.js";
 import { wechatConnector } from "./wechat.js";
 

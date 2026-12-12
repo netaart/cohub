@@ -16,7 +16,7 @@ A connection is a third-party account a user connected, such as Discord or Feish
 
 ## Model
 
-- **Connector**: a service definition in code (`ConnectorDefinition`): its `fields`, how it authenticates (`auth`), scopes, `identify`, `actions` and, for channel connectors, `events`. Each action declares an input schema (zod, published as JSON Schema), the scopes it needs, whether it reads or writes, and whether it takes or returns a file (`file`, below). Each event declares what triggers it and the permissions the service needs before it sends it.
+- **Connector**: a service definition in code (`ConnectorDefinition`): its `fields`, how it authenticates (`auth`), scopes, `identify`, `actions` and, for channel connectors, `events`. Each action declares an input schema (zod, published as JSON Schema), the scopes it needs, whether it reads or writes, and whether it takes or returns a file (`file`, below). Each event declares what triggers it and the permissions the service needs before it sends it. A description's first sentence is the summary `cohub connections actions <connector>` lists, one line per action, so agents read the rest and the input schema only for the action they pick: keep it short, then add limits and defaults.
 - **Fields**: what the user provides, such as the App ID and App Secret of their own Feishu app. Non-secret values are stored in `settings` and returned with the connection; secret values are sealed with the tokens and never returned.
 - **Auth kinds**:
   - `oauth` with the platform's app (Discord): the API's client from configuration.
@@ -126,12 +126,12 @@ Channels used to be separate accounts. `npx tsx scripts/migrate-channels.ts [--d
 
 A Feishu or Lark app the user creates on the Open Platform (`brand` picks the hosts) has two identities, and each is a connector. One app serves both: the same App ID and Secret.
 
-- **Feishu** (`feishu`), the app acting as the person who authorized it: OAuth, v2 token endpoint, PKCE, `user_access_token`. It reaches what that person can: it searches and reads documents, wiki pages, Bases and sheets, writes documents (Markdown) and Base records, reads their calendar and free/busy, and subscribes documents and calendars to events. The app needs the redirect URL in Security Settings and the permissions under **user identity**, including `offline_access`. Actions take Feishu links as well as ids.
+- **Feishu** (`feishu`), the app acting as the person who authorized it: OAuth, v2 token endpoint, PKCE, `user_access_token`. It reaches what that person can: it searches, reads and edits documents (Markdown, single blocks, comments), Bases and sheets, uploads and downloads Drive files, creates and moves wiki pages, manages their calendar events and tasks, reads Minutes, and subscribes documents and calendars to events. `packages/core/src/connections/feishu/` keeps one module per product, assembled in `user.ts` (as the user) and `bot.ts` (as the bot). The app needs the redirect URL in Security Settings and the permissions under **user identity**, including `offline_access`. Actions take Feishu links as well as ids.
 - **Feishu Bot** (`feishu_bot`), the app's own identity: `tenant_access_token`. The app needs the Bot capability and the permissions under **app identity**. The bot lives in chats: it sends, edits, recalls and reacts to messages, sends and downloads files, and its listener hears messages and events for the app.
 
 They stay two connections because their owners and reach differ: a bot answers whole chats, while a user's token reaches that user's private documents, so no one else acts through it.
 
-The Open Platform reports most failures as HTTP 200 with a non-zero `code`; `feishu-api.ts` maps token, permission and rate-limit codes onto 401, 403 and 429.
+The Open Platform reports most failures as HTTP 200 with a non-zero `code`; `feishu/api.ts` maps token, permission and rate-limit codes onto 401, 403 and 429.
 
 ## Verifying Discord membership from another service
 

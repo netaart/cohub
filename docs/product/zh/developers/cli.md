@@ -192,14 +192,14 @@ cohub -s <spaceId> generate "Restyle this image" -m <model> --image input.png
 
 `cohub byok` 用设备码接入你自己的订阅并支持共享；`cohub byok list`、`show <name>`、`share`、`unshare`、`leave`、`rm` 负责日常管理。凭证与共享规则见 [BYOK](/zh/docs/account/byok)。
 
-`cohub connections` 有三种连接方式：在浏览器中连接第三方账号（`connect discord`）；用你自己的应用或机器人的凭证连接（`connect feishu`、`feishu_bot`、`discord_bot` 或 `qq_bot`，例如 `connect feishu_bot --field appId=cli_…`；Secret 以不回显方式读取或从 stdin 读入，不能用 `--field` 传）；扫码连接（`connect wechat` 打印扫码页链接并等待扫码，微信要求校验时会提示输入手机上显示的验证码）。此外可以列出连接和各连接器的动作（`ls`、`actions`），运行动作并输出 JSON 结果（`run <connection> <action> --input '<json>'`），以及断开连接（`rm`；仍被某个 Space 用作渠道的连接，需先在该 Space 中移除渠道）。Agent 也用这些命令代你使用已连接的账号。机器人与微信连接可以通过下文的 `cohub spaces channels` 添加为 Space 的渠道。
+`cohub connections` 有三种连接方式：在浏览器中连接第三方账号（`connect discord`）；用你自己的应用或机器人的凭证连接（`connect feishu`、`feishu_bot`、`discord_bot` 或 `qq_bot`，例如 `connect feishu_bot --field appId=cli_…`；Secret 以不回显方式读取或从 stdin 读入，不能用 `--field` 传）；扫码连接（`connect wechat` 打印扫码页链接并等待扫码，微信要求校验时会提示输入手机上显示的验证码）。此外可以列出连接和各连接器的动作，每个动作一行（`ls`、`actions <connector>`），查看某个动作的输入参数（`actions <connector> <action>`），运行动作并输出 JSON 结果（`run <connection> <action> --input '<json>'`），以及断开连接（`rm`；仍被某个 Space 用作渠道的连接，需先在该 Space 中移除渠道）。Agent 也用这些命令代你使用已连接的账号。机器人与微信连接可以通过下文的 `cohub spaces channels` 添加为 Space 的渠道。
 
 ```bash
 cohub connections run feishu_bot send_file --input '{"receiveId":"oc_x"}' --file report.pdf
 cohub connections run feishu_bot download_resource --input '{"messageId":"om_x","key":"file_v3_x"}' --output ./
 ```
 
-需要传入文件的动作（`actions` 中标为 `takes --file`）从 `--file <path>` 读取文件；返回文件的动作（标为 `saves to --output`）把文件写到 `--output <path>`：可以是新文件，也可以是目录（以 `/` 结尾或已存在），此时沿用原文件名；不会覆盖已有文件。文件上限 50 MB。飞书 · 我的身份（`feishu`）可以搜索和读取云文档、多维表格与电子表格，编辑云文档（Markdown）和多维表格记录，列出云空间文件和知识库节点，读取日历日程与忙闲，并为文档和日历订阅事件；飞书 · 机器人（`feishu_bot`）可以获取、编辑和撤回消息，添加表情回复，列出群成员，发送和下载文件；Discord 机器人（`discord_bot`）可以列出消息和频道，添加表情回复，编辑和删除消息，创建子区，发送和下载文件。完整列表及各连接器的事件以 `cohub connections actions <connector>` 为准。
+需要传入文件的动作（`actions` 中标为 `takes --file`）从 `--file <path>` 读取文件；返回文件的动作（标为 `saves to --output`）把文件写到 `--output <path>`：可以是新文件，也可以是目录（以 `/` 结尾或已存在），此时沿用原文件名；不会覆盖已有文件。文件上限 50 MB。飞书 · 我的身份（`feishu`）可以搜索、读取和编辑云文档（Markdown、单个块、评论）、多维表格与电子表格，上传和下载云空间文件，创建和移动知识库页面，管理日程与任务，读取妙记文字记录，并为文档和日历订阅事件；飞书 · 机器人（`feishu_bot`）可以获取、编辑和撤回消息，添加表情回复，列出群成员，发送和下载文件；Discord 机器人（`discord_bot`）可以列出消息和频道，添加表情回复，编辑和删除消息，创建子区，发送和下载文件。完整列表及各连接器的事件以 `cohub connections actions <connector>` 为准。
 
 ## 文件
 

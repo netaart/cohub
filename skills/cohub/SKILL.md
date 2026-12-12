@@ -312,11 +312,12 @@ cohub rooms events <room> --after <seq> --wait 10m
 
 ## Connections
 
-Third-party accounts the user connected, such as Discord, Feishu (as the user: search, docs, wiki, Bases, sheets, calendar), bots (Feishu Bot, Discord Bot, QQ Bot) and WeChat. Use them when the user asks about those accounts. Actions run as the user who sent the prompt; their tokens never reach the sandbox. Turns started by channel messages, and hooks run for `connection.message` or `connection.event`, cannot use them.
+Third-party accounts the user connected, such as Discord, Feishu (as the user: docs, wiki, Bases, sheets, Drive, calendar, tasks, minutes), bots (Feishu Bot, Discord Bot, QQ Bot) and WeChat. Use them when the user asks about those accounts. Actions run as the user who sent the prompt; their tokens never reach the sandbox. Turns started by channel messages, and hooks run for `connection.message` or `connection.event`, cannot use them.
 
 ```bash
 cohub connections ls --json
-cohub connections actions discord
+cohub connections actions feishu                 # one line per action
+cohub connections actions feishu create_event    # one action's input; check it before running
 cohub connections run discord get_guild_member --input '{"guildId":"<server id>"}'
 cohub connections run feishu read_document --input '{"document":"<docx or wiki link>"}'
 cohub connections run feishu_bot send_message --input '{"receiveId":"<chat id oc_…>","text":"…"}'

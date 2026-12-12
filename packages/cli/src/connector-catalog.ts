@@ -1,0 +1,73 @@
+import type { Connector, ConnectorAction } from "@neta-art/cohub";
+
+type Schema = {
+  type?: string | string[];
+  format?: string;
+  enum?: unknown[];
+  const?: unknown;
+  anyOf?: Schema[];
+  oneOf?: Schema[];
+  items?: Schema;
+  properties?: Record<string, Schema>;
+  required?: string[];
+  description?: string;
+  default?: unknown;
+};
+
+const FILE_MARKS = { upload: "takes --file", download: "saves to --output" } as const;
+
+export function summaryOf(description: string): string {
+  return description.match(/^.*?[.!?。](?=\s|$)/s)?.[0] ?? description;
+}
+
+function typeOf(schema: Schema): string {
+  if (schema.enum) return schema.enum.map((value) => JSON.stringify(value)).join(" | ");
+  if ("const" in schema) return JSON.stringify(schema.const);
+  const union = schema.anyOf ?? schema.oneOf;
+  if (union) return union.map(typeOf).join(" | ");
+  if (schema.type === "array") return `${typeOf(schema.items ?? {})}[]`;
+  if (schema.properties) {
+    const required = schema.required ?? [];
+    return `{ ${Object.entries(schema.properties).map(([key, value]) => `${key}${required.includes(key) ? "" : "?"}: ${typeOf(value)}`).join("; ")} }`;
+  }
+  const type = Array.isArray(schema.type) ? schema.type.join(" | ") : schema.type ?? "any";
+  return schema.format ? `${type} (${schema.format})` : type;
+}
+
+function marks(action: ConnectorAction): string {
+  return [action.effect, action.file ? FILE_MARKS[action.file] : null].filter(Boolean).join(" · ");
+}
+
+export function formatConnectors(connectors: Connector[]): string[] {
+  return connectors.map((item) => {
+    const counts = [`${item.actions.length} actions`, item.events.length ? `${item.events.length} events` : null].filter(Boolean).join(", ");
+    return `  ${item.id} · ${item.name} · ${counts}${item.available ? "" : " · not available on this server"}`;
+  });
+}
+
+export function formatCatalog(connector: Connector): string[] {
+  const width = Math.max(0, ...connector.actions.map((action) => action.name.length));
+  const lines = [`  ${connector.name} (${connector.id})${connector.available ? "" : " · not available on this server"}`];
+  for (const action of connector.actions) {
+    lines.push(`    ${action.name.padEnd(width)}  ${marks(action)} — ${summaryOf(action.description)}`);
+  }
+  if (connector.events.length > 0) {
+    lines.push("", "  Events a Space hears on it:");
+    for (const event of connector.events) lines.push(`    ${event.type} — ${summaryOf(event.description)}`);
+  }
+  return lines;
+}
+
+export function formatAction(connector: Connector, action: ConnectorAction): string[] {
+  const schema = action.input as Schema;
+  const required = schema.required ?? [];
+  const lines = [`  ${connector.id} ${action.name} · ${marks(action)}`, `  ${action.description}`];
+  if (action.scopes.length) lines.push(`  Needs: ${action.scopes.join(", ")}`);
+  const properties = Object.entries(schema.properties ?? {});
+  lines.push("", properties.length ? "  Input:" : "  Input: none");
+  for (const [key, value] of properties) {
+    const extra = [value.description, value.default === undefined ? null : `default ${JSON.stringify(value.default)}`].filter(Boolean).join("; ");
+    lines.push(`    ${key}${required.includes(key) ? "" : "?"}: ${typeOf(value)}${extra ? ` — ${extra}` : ""}`);
+  }
+  return lines;
+}

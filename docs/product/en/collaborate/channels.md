@@ -44,7 +44,7 @@ Reactions reach [hooks](#hooks-and-allowed-actions) with no further setup. Membe
 One Feishu or Lark app has two identities, with the same App ID and App Secret, and Cohub connects each as its own connection:
 
 - **Feishu · Bot** (`feishu_bot`) is the app's own identity. It lives in chats and is what a Space uses as a channel. Its permissions are the ones under **app identity** in the console.
-- **Feishu · As you** (`feishu`) acts as the person who authorized it: it searches and reads their docs, wiki pages, Bases and sheets, writes docs and Base records, and reads their calendar. Its permissions are the ones under **user identity**, and it needs the redirect URL Cohub shows added in **Security Settings**.
+- **Feishu · As you** (`feishu`) acts as the person who authorized it: it searches, reads and edits their docs, wiki pages, Bases and sheets, uploads and downloads Drive files, manages their calendar and tasks, and reads Minutes. Its permissions are the ones under **user identity**, and it needs the redirect URL Cohub shows added in **Security Settings**.
 
 They stay two connections because a bot answers whole chats, while the user identity reaches that person's private documents. You can create one app and connect it both ways.
 
@@ -257,7 +257,7 @@ cohub -s <space> spaces channels run feishu_bot reply_message \
 | `discord_bot` | `send_message`, `edit_message`, `delete_message`, `list_messages`, `add_reaction`, `remove_reaction`, `list_channels`, `get_channel`, `create_thread`, `send_file`, `download_attachment` |
 | `qq_bot`, `wechat` | None |
 
-`cohub connections actions <connector>` prints each action's input and the connector's events. Actions that take or return a file use `--file <path>` and `--output <path>`, as in `cohub connections run`. `spaces channels run` accepts members who can run commands in the Space (`command.execute`) and the Space's own Agent turns, scheduled prompts, and hooks. Apps and Chats opened by channel messages cannot call it.
+`cohub connections actions <connector>` lists the connector's actions and events, one line each; `cohub connections actions <connector> <action>` prints an action's input. Actions that take or return a file use `--file <path>` and `--output <path>`, as in `cohub connections run`. `spaces channels run` accepts members who can run commands in the Space (`command.execute`) and the Space's own Agent turns, scheduled prompts, and hooks. Apps and Chats opened by channel messages cannot call it.
 
 **Hooks only, no Chat:** set `inbound.chat` to `false` in the channel's config and messages no longer open Chats or get an automatic reply; the Space receives them only as `connection.message`. This is set with the CLI, not in the UI. Pass the mention rule in the same `inbound` object if you changed it:
 

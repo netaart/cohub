@@ -1,7 +1,7 @@
 import { CONNECTION_ERROR_CODES as CODES } from "@cohub/protocol";
-import { ServiceResponseError, type ConnectorContext } from "./connector.js";
-import { ConnectionError } from "./errors.js";
-import { feishuData } from "./feishu-api.js";
+import { ServiceResponseError, type ConnectorContext } from "../connector.js";
+import { ConnectionError } from "../errors.js";
+import { feishuData } from "./api.js";
 
 type Block = { block_id: string; block_type: number; children?: string[] } & Record<string, unknown>;
 type Batch = { children_id: string[]; descendants: Block[] };
@@ -36,15 +36,13 @@ export async function markdownBatches(context: ConnectorContext, markdown: strin
   return batches;
 }
 
-export async function appendBlocks(context: ConnectorContext, documentId: string, batches: Batch[]): Promise<number | null> {
-  const id = encodeURIComponent(documentId);
+export async function insertBlocks(context: ConnectorContext, documentId: string, batches: Batch[], parent = documentId, index = -1): Promise<number | null> {
+  const path = `/docx/v1/documents/${encodeURIComponent(documentId)}/blocks/${encodeURIComponent(parent)}/descendant`;
   let revision: number | null = null;
+  let at = index;
   for (const batch of batches) {
-    const data = await feishuData(context, `/docx/v1/documents/${id}/blocks/${id}/descendant`, {
-      method: "POST",
-      query: { document_revision_id: -1 },
-      body: { ...batch, index: -1 },
-    });
+    const data = await feishuData(context, path, { method: "POST", query: { document_revision_id: -1 }, body: { ...batch, index: at } });
+    if (at >= 0) at += batch.children_id.length;
     revision = typeof data.document_revision_id === "number" ? data.document_revision_id : revision;
   }
   return revision;

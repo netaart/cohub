@@ -12,8 +12,8 @@ import {
   type ConnectorEventDefinition,
   type ConnectorUpload,
   type ListedChat,
-} from "./connector.js";
-import { FEISHU_APP_FIELDS, FEISHU_APP_REJECTED, feishuCall, feishuData, feishuFailure, feishuHosts, pageOf } from "./feishu-api.js";
+} from "../connector.js";
+import { FEISHU_APP_FIELDS, FEISHU_APP_REJECTED, feishuCall, feishuData, feishuFile, pageOf } from "./api.js";
 
 type BotInfo = { app_name?: string; avatar_url?: string; open_id?: string };
 
@@ -297,7 +297,7 @@ export const feishuBotConnector: ConnectorDefinition = {
       },
     }),
     edit_message: defineAction({
-      description: "Edit a message the bot sent: text or post in place, or replace an interactive card's content (cards need update_multi or a shared card).",
+      description: "Edit a message the bot sent. Text and post change in place; an interactive card's content is replaced (cards need update_multi or a shared card).",
       effect: "write",
       scopes: ["im:message:update"],
       input: withMessage({ messageId }),
@@ -355,7 +355,7 @@ export const feishuBotConnector: ConnectorDefinition = {
       },
     }),
     send_file: defineAction({
-      description: "Send a file as the bot: images show inline, .opus as voice, .mp4 as video, anything else as a file. Up to 30 MB (images 10 MB). Send to a chat or user, or reply to a message.",
+      description: "Send a file as the bot. Images show inline, .opus as voice, .mp4 as video, anything else as a file. Up to 30 MB (images 10 MB). Send to a chat or user, or reply to a message.",
       effect: "write",
       scopes: ["im:message:send_as_bot", "im:resource"],
       file: "upload",
@@ -382,7 +382,7 @@ export const feishuBotConnector: ConnectorDefinition = {
       },
     }),
     download_resource: defineAction({
-      description: "Download an image, file, voice or video from a message, by its key (image_key or file_key in the message content). Files the bot sent itself cannot be downloaded this way.",
+      description: "Download an image, file, voice or video from a message. Pass its key (image_key or file_key in the message content). Files the bot sent itself cannot be downloaded this way.",
       effect: "read",
       scopes: ["im:resource"],
       file: "download",
@@ -393,11 +393,7 @@ export const feishuBotConnector: ConnectorDefinition = {
       }),
       async run(context, input) {
         const type = input.type ?? (input.key.startsWith("img_") ? "image" : "file");
-        const url = `${feishuHosts(context.settings).open}/im/v1/messages/${encodeURIComponent(input.messageId)}/resources/${encodeURIComponent(input.key)}?type=${type}`;
-        const response = await context.fetch(url, { headers: { Authorization: `Bearer ${context.accessToken}` }, signal: context.signal });
-        // Feishu answers a failure as JSON without a file name; a .json attachment carries one.
-        const failed = !response.ok || (response.headers.get("content-type")?.includes("application/json") && !response.headers.get("content-disposition"));
-        if (failed) throw feishuFailure(response.status, await response.json().catch(() => null));
+        const response = await feishuFile(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}/resources/${encodeURIComponent(input.key)}`, { type });
         return downloadOf(response, input.key);
       },
     }),

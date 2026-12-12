@@ -44,7 +44,7 @@ Cohub 当前支持四个外部消息平台：
 一个飞书或 Lark 应用有两种身份，App ID 和 App Secret 相同，Cohub 把它们分别作为两个连接接入：
 
 - **飞书 · 机器人**（`feishu_bot`）是应用自己的身份，存在于聊天中，Space 把它用作渠道。它的权限是开发者后台中 **应用身份** 下的权限。
-- **飞书 · 我的身份**（`feishu`）以授权人本人的身份操作：搜索和读取他的云文档、知识库、多维表格和电子表格，编辑云文档和多维表格记录，并读取他的日历。它的权限是 **用户身份** 下的权限，还需要在 **安全设置** 中添加 Cohub 显示的重定向 URL。
+- **飞书 · 我的身份**（`feishu`）以授权人本人的身份操作：搜索、读取和编辑其云文档、知识库、多维表格和电子表格，上传和下载云空间文件，管理其日程和任务，并读取妙记。它的权限是 **用户身份** 下的权限，还需要在 **安全设置** 中添加 Cohub 显示的重定向 URL。
 
 之所以是两个连接，是因为机器人应答的是整个聊天，而用户身份能触及这个人的私有文档。你可以只创建一个应用，用两种身份各连接一次。
 
@@ -256,7 +256,7 @@ cohub -s <space> spaces channels run feishu_bot reply_message \
 | `discord_bot` | `send_message`、`edit_message`、`delete_message`、`list_messages`、`add_reaction`、`remove_reaction`、`list_channels`、`get_channel`、`create_thread`、`send_file`、`download_attachment` |
 | `qq_bot`、`wechat` | 无 |
 
-`cohub connections actions <connector>` 会列出每个动作的输入参数以及该连接器的事件。需要传入或返回文件的动作与 `cohub connections run` 一样使用 `--file <path>` 和 `--output <path>`。能调用 `spaces channels run` 的有：在该 Space 中可执行命令（`command.execute`）的成员，以及 Space 自身的 Agent 回合、定时提示与 Hook。App 和由渠道消息创建的 Chat 不能调用。
+`cohub connections actions <connector>` 会逐行列出该连接器的动作和事件；`cohub connections actions <connector> <action>` 会显示某个动作的输入参数。需要传入或返回文件的动作与 `cohub connections run` 一样使用 `--file <path>` 和 `--output <path>`。能调用 `spaces channels run` 的有：在该 Space 中可执行命令（`command.execute`）的成员，以及 Space 自身的 Agent 回合、定时提示与 Hook。App 和由渠道消息创建的 Chat 不能调用。
 
 **只走 Hook、不建 Chat：** 把渠道配置中的 `inbound.chat` 设为 `false` 后，消息不再创建 Chat，也不会自动回复，Space 只会以 `connection.message` 事件收到它们。这一项只能用 CLI 设置，界面中没有对应开关。如果你改过提及规则，请在同一个 `inbound` 对象里一并传入：
 

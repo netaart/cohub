@@ -4,6 +4,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { type Connection, type ConnectionAuthorization, type ConnectionsResponse, type Connector, connectionTitle } from "@neta-art/cohub";
 import type { Command } from "commander";
 import { createClient } from "../client.js";
+import { formatAction, formatCatalog, formatConnectors } from "../connector-catalog.js";
 import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok, table } from "../output.js";
 
 const POLL_MS = 2_000;
@@ -155,7 +156,8 @@ on Cohub's servers.
   cohub connections connect discord
   cohub connections connect feishu_bot --field appId=cli_xxx
   cohub connections connect wechat
-  cohub connections actions discord
+  cohub connections actions feishu
+  cohub connections actions feishu create_document
   cohub connections run discord get_guild_member --input '{"guildId":"<server id>"}'
 `);
 
@@ -208,7 +210,7 @@ on Cohub's servers.
     .option("--json", "Output as JSON")
     .addHelpText("after", `
 Open the printed link, approve, and the page you land on finishes connecting
-while signed in to this account. \`cohub connections actions\` shows the scopes each action needs.
+while signed in to this account. \`cohub connections actions <connector> <action>\` shows the scopes an action needs.
 
 Connectors that use your own app or bot (Feishu, Feishu Bot, Discord Bot, QQ Bot) take
 its fields. Secrets such as appSecret are read without echo, or from stdin. --connection keeps the saved
@@ -251,29 +253,34 @@ Examples:
     });
 
   cmd
-    .command("actions [connector]")
-    .description("List each connector's actions, the scopes they need and their input")
-    .option("--json", "Output as JSON")
-    .action(async (connector: string | undefined, opts: { json?: boolean }) => {
+    .command("actions [connector] [action]")
+    .description("List a connector's actions and events, or show one action's input")
+    .option("--json", "Output as JSON, with full input schemas")
+    .addHelpText("after", `
+Examples:
+  cohub connections actions                       Connectors and how many actions each has
+  cohub connections actions feishu                One line per action
+  cohub connections actions feishu create_event   The action's input, scopes and limits
+`)
+    .action(async (connector: string | undefined, actionName: string | undefined, opts: { json?: boolean }) => {
       try {
         const { connectors } = await createClient().connections.list();
-        const shown = connector ? connectors.filter((item) => item.id === connector) : connectors;
-        if (connector && shown.length === 0) error(`Unknown connector "${connector}"`, `Available: ${connectors.map((item) => item.id).join(", ")}`);
-        if (jsonRequested(opts)) return outJson(shown);
-        for (const item of shown) {
-          console.log(`\n  ${item.name} (${item.id})${item.available ? "" : " · not available on this server"}`);
-          for (const action of item.actions) {
-            const properties = Object.keys((action.input as { properties?: Record<string, unknown> }).properties ?? {});
-            const file = action.file === "upload" ? " · takes --file" : action.file === "download" ? " · saves to --output" : "";
-            console.log(`    ${action.name}${properties.length ? ` {${properties.join(", ")}}` : ""} · ${action.effect}${file}${action.scopes.length ? ` · needs ${action.scopes.join(", ")}` : ""}`);
-            console.log(`      ${action.description}`);
-          }
-          if (item.events.length > 0) {
-            console.log(`    Events a Space hears on it:`);
-            for (const event of item.events) console.log(`      ${event.type} · ${event.description}${event.scopes.length ? ` · needs ${event.scopes.join(", ")}` : ""}`);
-          }
+        if (!connector) {
+          if (jsonRequested(opts)) return outJson(connectors);
+          console.log(["", ...formatConnectors(connectors), "", "  List one: cohub connections actions <connector>", ""].join("\n"));
+          return;
         }
-        console.log(`\n  Run one: cohub connections run <connection> <action> --input '<json>'\n`);
+        const item = connectors.find((entry) => entry.id === connector);
+        if (!item) error(`Unknown connector "${connector}"`, `Available: ${connectors.map((entry) => entry.id).join(", ")}`);
+        if (!actionName) {
+          if (jsonRequested(opts)) return outJson([item]);
+          console.log(["", ...formatCatalog(item), "", `  Show one: cohub connections actions ${item.id} <action>`, ""].join("\n"));
+          return;
+        }
+        const action = item.actions.find((entry) => entry.name === actionName);
+        if (!action) error(`${item.name} has no action "${actionName}"`, `List them: cohub connections actions ${item.id}`);
+        if (jsonRequested(opts)) return outJson(action);
+        console.log(["", ...formatAction(item, action), "", `  Run it: cohub connections run <connection> ${action.name} --input '<json>'`, ""].join("\n"));
       } catch (e: unknown) {
         handleHttp(e);
       }
