@@ -1,5 +1,22 @@
 # @neta-art/cohub-cli
 
+## 10.49.0
+
+### Minor Changes
+
+- 06ab256: `cohub connections actions <connector>` lists one line per action, and `cohub connections actions <connector> <action>` shows one action's input, scopes and limits; without a connector it lists the connectors. Feishu as the user gains calendar event writes and replies, tasks, sheet writes, Drive file upload and download, document comments and partial edits, wiki page creation and moves, and Minutes.
+- a8b5ca2: Connections hear more than messages and move files. Space hooks can listen for `connection.event` (reactions, button and card presses, bots and members joining or leaving, direct chats opened, and subscribed Feishu documents, Bases and calendars changing), filtered by `on.types`. `Connector.events` now lists `{ type, description, scopes }` instead of hook event names, and `ConnectionActivity.received` says when each type was last heard. Actions can take a file (`run(id, action, input, { file })`, CLI `--file`) or return one (`download(id, action, input)`, CLI `--output`), on connections and on Space channels alike. Feishu gains search, document writing, Base record writes, sheets, drive, wiki and calendar actions as the user, and message editing, recall, reactions, members and file send/download as the bot; Discord Bot gains message history, channels, reactions, edits, threads and file send/download.
+- 0eb0bfe: Pin chats to the top of Chats. The SDK adds `user.pins` (`listSessions`, `setSession`, `reorderSessions`) and `user.labels.reorderResources`; the CLI adds `cohub spaces sessions pin|unpin <ids...>` and `cohub me sessions --pinned`.
+
+### Patch Changes
+
+- 11b0498: Lower the required Node.js version from 24 to 22.21+ (22.x) or 24+. Node.js 20 and earlier 22.x releases now exit with a clear version error instead of a module SyntaxError, and an HTTP(S) proxy on Node.js 24.0–24.4, which lacks `--use-env-proxy`, fails with a clear error instead of `bad option`.
+- Updated dependencies [a8b5ca2]
+- Updated dependencies [14b1a2b]
+- Updated dependencies [0eb0bfe]
+- Updated dependencies [cb47991]
+  - @neta-art/cohub@13.43.0
+
 ## 10.48.0
 
 ### Minor Changes
