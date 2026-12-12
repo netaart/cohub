@@ -130,7 +130,12 @@ const imageReady = $derived(
 );
 const zoomed = $derived(imageReady && zoom > 1);
 const caption = $derived(
-	Boolean(current?.title || current?.subtitle || current?.onDetails),
+	Boolean(
+		current?.title ||
+			current?.subtitle ||
+			current?.onDetails ||
+			current?.actions?.length,
+	),
 );
 const trackStyle = $derived(
 	`transform: translate3d(${offset.x}px, ${offset.y}px, 0); transition: ${settling ? `transform ${SETTLE_MS}ms ${EASE_OUT}` : "none"};`,
@@ -244,10 +249,9 @@ function jump(target: number) {
 	mediaLightbox.go(target);
 }
 
-function openDetails(item: MediaItem) {
-	const onDetails = item.onDetails;
+function closeThen(run: (() => void) | undefined) {
 	mediaLightbox.close();
-	onDetails?.();
+	run?.();
 }
 
 // ─── Gestures ───
@@ -640,7 +644,7 @@ $effect(() => {
 		{#if caption || total > 1 || canAsk}
 			<footer class="relative z-10 mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-3 px-4 pt-3 pb-[max(env(safe-area-inset-bottom),16px)]" data-lightbox-content>
 				{#if caption}
-					<div class="flex items-start gap-3">
+					<div class="flex flex-col gap-2 sm:flex-row sm:items-start sm:gap-3">
 						<div class="min-w-0 flex-1 select-text">
 							{#if current.title}
 								<p class="line-clamp-2 text-[13px] leading-5 text-overlay-control-text" title={current.title}>{current.title}</p>
@@ -649,12 +653,20 @@ $effect(() => {
 								<p class="mt-0.5 truncate font-mono text-[11px] leading-4 text-overlay-control-text/60">{current.subtitle}</p>
 							{/if}
 						</div>
-						{#if current.onDetails}
-							<button type="button" class="pill shrink-0" onclick={() => openDetails(current)}>
-								<Info class="h-3.5 w-3.5" />
-								{m.generation_task_details({}, { locale })}
-							</button>
-						{/if}
+						<div class="flex flex-wrap gap-2 sm:shrink-0 sm:justify-end">
+							{#each current.actions ?? [] as action (action.label)}
+								<button type="button" class="pill" onclick={() => closeThen(action.run)}>
+									<action.icon class="h-3.5 w-3.5" />
+									{action.label}
+								</button>
+							{/each}
+							{#if current.onDetails}
+								<button type="button" class="pill" onclick={() => closeThen(current.onDetails)}>
+									<Info class="h-3.5 w-3.5" />
+									{m.generation_task_details({}, { locale })}
+								</button>
+							{/if}
+						</div>
 					</div>
 				{/if}
 				{#if total > 1}

@@ -3,6 +3,7 @@ import {
 	encodeKeyPart,
 	getCacheUserKeyAsync,
 } from "#lib/cache/keys.ts";
+import { parseGenerationDraftParameters } from "#lib/generation/generation-input.ts";
 
 const STORAGE_PREFIX = "cohub:composer-generation-model:v1";
 
@@ -67,6 +68,52 @@ export async function saveGenerationModelPreference(
 				id: normalized,
 				updatedAt: Date.now(),
 			} satisfies GenerationModelPreferenceRecord),
+		);
+	} catch {
+		// Runtime state remains authoritative when storage is unavailable.
+	}
+}
+
+const PARAMETERS_STORAGE_PREFIX = "cohub:composer-generation-parameters:v1";
+
+export type GenerationParametersByModel = Record<
+	string,
+	Record<string, unknown>
+>;
+
+function parametersStorageKey(userKey: string) {
+	return `${PARAMETERS_STORAGE_PREFIX}:${encodeKeyPart(userKey)}`;
+}
+
+export async function readGenerationParametersPreference(): Promise<{
+	userKey: string;
+	parametersByModel: GenerationParametersByModel;
+}> {
+	const userKey = await getCacheUserKeyAsync();
+	const storage = getStorage(userKey);
+	if (!storage) return { userKey, parametersByModel: {} };
+	try {
+		return {
+			userKey,
+			parametersByModel: parseGenerationDraftParameters(
+				JSON.parse(storage.getItem(parametersStorageKey(userKey)) ?? "null"),
+			),
+		};
+	} catch {
+		return { userKey, parametersByModel: {} };
+	}
+}
+
+export function saveGenerationParametersPreference(
+	userKey: string,
+	parametersByModel: GenerationParametersByModel,
+) {
+	const storage = getStorage(userKey);
+	if (!storage) return;
+	try {
+		storage.setItem(
+			parametersStorageKey(userKey),
+			JSON.stringify(parametersByModel),
 		);
 	} catch {
 		// Runtime state remains authoritative when storage is unavailable.

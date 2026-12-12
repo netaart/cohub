@@ -284,10 +284,8 @@ test("buildTurnTimelineItems places waiting status in turn footer at the end", (
 
 test("buildTurnTimelineItems shows the turn footer only while no live content streams", () => {
 	const cases: Array<[Partial<Streaming>, TurnFooterPhase | null]> = [
-		[
-			{ executionKind: "direct_generation", status: "pending" },
-			"starting_generation",
-		],
+		// Generation tiles carry their own status.
+		[{ executionKind: "direct_generation", status: "pending" }, null],
 		[
 			{ contentBlocks: [{ type: "text", text: "hello" }], runtimePhase: null },
 			null,
@@ -326,50 +324,26 @@ test("buildTurnTimelineItems shows the turn footer only while no live content st
 	}
 });
 
-test("buildTurnTimelineItems shows the final message duration, or total duration and cost for direct generation", () => {
-	const completed = {
-		status: "completed",
-		assistantContent: [{ type: "text", text: "final" }],
-		assistantText: "final",
-		startedAt: "2026-01-01T00:00:00.000Z",
-		completedAt: "2026-01-01T00:00:08.000Z",
-		durationMs: 8000,
-		updatedAt: "2026-01-01T00:00:08.000Z",
-	} satisfies Partial<SessionTurnRecord>;
-	const assistantMeta = (record: SessionTurnRecord) => {
-		const assistant = buildTurnTimelineItems({
-			sessionId: "s1",
-			turns: [record],
-		}).find(
-			(item) => item.kind === "message" && item.message.role === "assistant",
-		);
-		return assistant?.kind === "message" ? assistant.message.meta : null;
-	};
-
-	assert.equal(
-		assistantMeta(
+test("buildTurnTimelineItems shows the final message duration", () => {
+	const assistant = buildTurnTimelineItems({
+		sessionId: "s1",
+		turns: [
 			turn({
-				...completed,
+				status: "completed",
+				assistantContent: [{ type: "text", text: "final" }],
+				assistantText: "final",
 				stopReason: "end_turn",
+				durationMs: 8000,
 				meta: { finalMessageDurationMs: 1523 },
 			}),
-		)?.durationMs,
+		],
+	}).find(
+		(item) => item.kind === "message" && item.message.role === "assistant",
+	);
+	assert.equal(
+		assistant?.kind === "message" ? assistant.message.meta?.durationMs : null,
 		1523,
 	);
-	const generation = assistantMeta(
-		turn({
-			...completed,
-			id: "t-create",
-			executionKind: "direct_generation",
-			intent: "followup",
-			provider: "generation",
-			model: "image-model",
-			finalUsage: { cost: { total: 0.012 } },
-			totalUsage: { cost: { total: 0.012 } },
-		}),
-	);
-	assert.equal(generation?.durationMs, 8000);
-	assert.deepEqual(generation?.usage, { cost: { total: 0.012 } });
 });
 
 test("buildTurnTimelineItems never renders a queued follow-up as the streaming turn", () => {

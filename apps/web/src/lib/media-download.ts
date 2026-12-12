@@ -53,3 +53,15 @@ export function mediaFilename(media: DownloadableMedia): string {
 		(mime && EXTENSION_BY_MIME[mime]) ?? DEFAULT_EXTENSION[media.type];
 	return `${base}.${extension}`;
 }
+
+export async function fetchMediaFile(media: DownloadableMedia): Promise<File> {
+	// An <img> may have cached it without CORS; reuse would fail the read.
+	const response = await fetch(media.src, { cache: "no-store" });
+	if (!response.ok)
+		throw new Error(`Media request failed with status ${response.status}.`);
+	const blob = await response.blob();
+	const type = blob.type || media.mimeType || "";
+	return new File([blob], mediaFilename({ ...media, mimeType: type }), {
+		type,
+	});
+}

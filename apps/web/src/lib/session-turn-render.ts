@@ -18,12 +18,14 @@ function getTurnContextWindow(turn: SessionTurnRecord) {
 	return typeof raw === "number" && raw > 0 ? raw : null;
 }
 
-function getTurnClientMessageId(turn: Pick<SessionTurnRecord, "meta">) {
+type TurnIdentity = { id: string; meta?: SessionTurnRecord["meta"] };
+
+function getTurnClientMessageId(turn: Pick<TurnIdentity, "meta">) {
 	const value = turn.meta?.clientMessageId;
 	return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
-function getTurnRenderKey(turn: Pick<SessionTurnRecord, "id" | "meta">) {
+export function getTurnRenderKey(turn: TurnIdentity) {
 	const clientMessageId = getTurnClientMessageId(turn);
 	return clientMessageId ? `client:${clientMessageId}` : `turn:${turn.id}`;
 }
@@ -78,7 +80,6 @@ function dedupeRenderableTurnsByClientMessageId(turns: SessionTurnRecord[]) {
 }
 
 function getFinalMessageDurationMs(turn: SessionTurnRecord) {
-	if (turn.executionKind === "direct_generation") return turn.durationMs;
 	const raw = turn.meta?.finalMessageDurationMs;
 	return typeof raw === "number" && raw > 0 ? raw : null;
 }
@@ -190,12 +191,16 @@ export function buildStreamingPreviewBlocks(
 	});
 }
 
-/** Queued follow-ups and steers live in the queue until they start. */
+/**
+ * Queued follow-ups and steers live in the queue until they start. Generation
+ * turns queue as tasks and show as pending tiles instead.
+ */
 export function isQueuedMessageTurn(
-	turn: Pick<SessionTurnRecord, "status" | "intent">,
+	turn: Pick<SessionTurnRecord, "status" | "intent" | "executionKind">,
 ) {
 	return (
 		turn.status === "queued" &&
+		turn.executionKind !== "direct_generation" &&
 		(turn.intent === "followup" || turn.intent === "steer")
 	);
 }
@@ -222,7 +227,6 @@ function resolveTurnFooterPhase(streaming: {
 	resumed?: boolean;
 	contentBlocks: ContentBlock[];
 	intermediateMessages?: StoredIntermediateMessage[];
-	executionKind?: SessionTurnRecord["executionKind"];
 	runtimePhase?: "llm_call_started" | null;
 }): TurnFooterPhase | null {
 	// Fresh thinking/text is the status itself.
@@ -239,9 +243,7 @@ function resolveTurnFooterPhase(streaming: {
 		!streaming.resumed &&
 		(streaming.intermediateMessages?.length ?? 0) === 0
 	) {
-		return streaming.executionKind === "direct_generation"
-			? "starting_generation"
-			: "starting";
+		return "starting";
 	}
 
 	// Between tool rounds after intermediate archive: process history exists,
@@ -330,6 +332,7 @@ type TurnMessages = {
 type TimelineCache = {
 	orderedTurns: WeakMap<SessionTurnRecord[], SessionTurnRecord[]>;
 	messages: WeakMap<SessionTurnRecord, TurnMessages>;
+	generationRuns: Map<string, SessionTurnRecord[]>;
 };
 
 /** Scoped to a chat host; workspace turns and their arrays are immutable snapshots. */
@@ -337,6 +340,7 @@ export function createTurnTimelineBuilder() {
 	const cache: TimelineCache = {
 		orderedTurns: new WeakMap(),
 		messages: new WeakMap(),
+		generationRuns: new Map(),
 	};
 	let previous: TimelineItem[] = [];
 	return (input: TurnTimelineInput) =>
@@ -469,6 +473,27 @@ function buildProcessItem(input: {
 	};
 }
 
+function stabilizeGenerationRuns(
+	items: TimelineItem[],
+	runs: Map<string, SessionTurnRecord[]>,
+	cache: TimelineCache,
+) {
+	const previous = cache.generationRuns;
+	cache.generationRuns = runs;
+	for (const [index, item] of items.entries()) {
+		if (item.kind !== "generation") continue;
+		const prior = previous.get(item.id);
+		if (
+			prior &&
+			prior.length === item.turns.length &&
+			prior.every((turn, turnIndex) => turn === item.turns[turnIndex])
+		) {
+			items[index] = { ...item, turns: prior };
+			runs.set(item.id, prior);
+		}
+	}
+}
+
 function renderTurnTimelineItems(
 	input: TurnTimelineInput,
 	cache?: TimelineCache,
@@ -496,15 +521,33 @@ function renderTurnTimelineItems(
 	const adoptingTurnId =
 		hasStreamingState && !streamingTurnId
 			? (turns.findLast(
-					(turn) => !isQueuedMessageTurn(turn) && turn.intent !== "compact",
+					(turn) =>
+						!isQueuedMessageTurn(turn) &&
+						turn.intent !== "compact" &&
+						turn.executionKind !== "direct_generation",
 				)?.id ?? null)
 			: null;
+	const generationRuns = new Map<string, SessionTurnRecord[]>();
+	let generationRun: SessionTurnRecord[] | null = null;
+	let lastTurnKey: string | null = null;
 	for (const turn of turns) {
 		const turnRenderKey = getTurnRenderKey(turn);
-		// Keep the active turn visible while the server-side queued record is
-		// reconciling with the local optimistic one. Other queued follow-ups are
-		// rendered by the follow-up queue instead of the main timeline.
+		if (turn.executionKind === "direct_generation") {
+			if (!generationRun) {
+				// Keyed by the turn before the run, so appends keep it mounted.
+				const id = `generation:${lastTurnKey ?? "head"}`;
+				generationRun = [];
+				generationRuns.set(id, generationRun);
+				items.push({ id, kind: "generation", turns: generationRun });
+			}
+			generationRun.push(turn);
+			continue;
+		}
+		// Queued follow-ups render in the follow-up queue; the active one stays
+		// visible while its server record reconciles with the optimistic one.
 		if (isQueuedMessageTurn(turn) && turn.id !== streamingTurnId) continue;
+		generationRun = null;
+		lastTurnKey = turnRenderKey;
 		if (turn.intent === "compact") {
 			items.push({
 				id: `${turnRenderKey}:compact`,
@@ -587,14 +630,19 @@ function renderTurnTimelineItems(
 			else items.push(sentItem(turn));
 		}
 	}
-	if (hasStreamingState && !streamingProcessInserted) {
+	if (cache) stabilizeGenerationRuns(items, generationRuns, cache);
+	const generationStream =
+		input.streaming?.executionKind === "direct_generation";
+	if (hasStreamingState && !streamingProcessInserted && !generationStream) {
 		const fallbackSequence = (input.turns.at(-1)?.sequence ?? 0) + 1;
 		const fallbackTurn = input.turns.at(-1);
 		const sessionId = input.streaming?.sessionId ?? input.sessionId ?? "active";
-		// A queued follow-up is never the streaming turn; never clone it as
-		// running just because the live turn record is not loaded yet.
+		// Neither a queued follow-up nor a generation turn is the agent's live
+		// turn; never clone one as running before that record loads.
 		const turn =
-			fallbackTurn && !isQueuedMessageTurn(fallbackTurn)
+			fallbackTurn &&
+			!isQueuedMessageTurn(fallbackTurn) &&
+			fallbackTurn.executionKind !== "direct_generation"
 				? { ...fallbackTurn, status: "running" as const }
 				: ({
 						id: input.streaming?.turnId ?? `streaming:${sessionId}`,
@@ -635,7 +683,7 @@ function renderTurnTimelineItems(
 	if (streamingSentTurn) items.push(sentItem(streamingSentTurn, true));
 	// Turn footer sits at the very end of the active turn — a tail status for
 	// "still waiting / starting", not a mid-timeline process card.
-	if (hasStreamingState && input.streaming) {
+	if (hasStreamingState && input.streaming && !generationStream) {
 		const footerPhase = resolveTurnFooterPhase(input.streaming);
 		if (footerPhase) {
 			const streamingTurn =

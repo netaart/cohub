@@ -1,7 +1,6 @@
 import type { RealtimeTaskRecord } from "@cohub/protocol";
 import {
 	type GenerationTaskView,
-	generationOutputSource,
 	isActiveGenerationTask,
 	type TaskRunRecord,
 	toGenerationTaskView,
@@ -41,7 +40,6 @@ const views = new WeakMap<TaskRunRecord, GenerationTaskView>();
 const liveFeeds = new Set<GenerationFeed>();
 const pendingHydration = new Map<string, Set<string>>();
 const hydrationTimers = new Map<string, ReturnType<typeof setTimeout>>();
-const resolvingResults = new Map<string, Promise<unknown>>();
 
 function scopeKey(scope: GenerationFeedScope) {
 	return `${getCacheUserKey()}:${scope.spaceId}:${scope.sessionId ?? "*"}`;
@@ -300,22 +298,4 @@ export function ingestGenerationTaskEvent(
 		if (feed.applyRealtime(task, changed)) hydrate = true;
 	}
 	if (hydrate) requestHydration(task.spaceId, task.id);
-}
-
-/** Only in-flight requests are shared; data URLs are too large to keep. */
-export async function resolveGenerationOutputSource(
-	taskRunId: string,
-	outputIndex: number,
-) {
-	// One detail request serves every output of the task (the viewer resolves
-	// neighbours together); only the chosen payload outlives it.
-	let result = resolvingResults.get(taskRunId);
-	if (!result) {
-		result = sdk.tasks
-			.get(taskRunId)
-			.then((detail) => detail.run.result)
-			.finally(() => resolvingResults.delete(taskRunId));
-		resolvingResults.set(taskRunId, result);
-	}
-	return generationOutputSource(await result, outputIndex);
 }

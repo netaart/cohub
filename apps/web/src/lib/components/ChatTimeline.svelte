@@ -9,6 +9,9 @@ import { tick } from "svelte";
 import ChatMessageBubble from "#lib/components/ChatMessageBubble.svelte";
 import CompactionDivider from "#lib/components/CompactionDivider.svelte";
 import GenerationRuntimeStatusRow from "#lib/components/GenerationRuntimeStatusRow.svelte";
+import ChatGenerationGallery, {
+	type ChatGenerationActions,
+} from "#lib/components/generation/ChatGenerationGallery.svelte";
 import ProcessCard from "#lib/components/ProcessCard.svelte";
 import SentTurnsSummary from "#lib/components/SentTurnsSummary.svelte";
 import ToolExecutionCard from "#lib/components/ToolExecutionCard.svelte";
@@ -52,6 +55,7 @@ type Props = {
 	onOpenUrl?: (href: string, event: MouseEvent) => void | Promise<void>;
 	onForkTurn?: (turn: SessionTurnRecord) => void;
 	forkingTurnId?: string | null;
+	generationActions?: ChatGenerationActions;
 };
 
 let {
@@ -72,6 +76,7 @@ let {
 	onOpenUrl,
 	onForkTurn,
 	forkingTurnId = null,
+	generationActions,
 }: Props = $props();
 
 const locale = $derived(getLocale());
@@ -90,12 +95,17 @@ let fillFrame = 0;
 type TimelineScrollAnchor = {
 	itemKey: string;
 	turnSequence: number;
-	kind: "user" | "assistant" | "process" | "compact";
+	kind: "user" | "assistant" | "process" | "compact" | "generation";
 };
+
+function isActiveTurn(turn: SessionTurnRecord) {
+	return turn.status === "queued" || turn.status === "running";
+}
 
 function shouldFollowSessionTail(item: TimelineItem) {
 	if (item.kind === "process" || item.kind === "sent")
 		return item.streaming === true;
+	if (item.kind === "generation") return item.turns.some(isActiveTurn);
 	return item.kind === "turn_footer";
 }
 
@@ -108,6 +118,12 @@ function getTimelineScrollAnchor(
 			turnSequence: item.turn.sequence,
 			kind: item.kind,
 		};
+	}
+	if (item.kind === "generation") {
+		const last = item.turns.at(-1);
+		return last
+			? { itemKey: item.id, turnSequence: last.sequence, kind: "generation" }
+			: null;
 	}
 	if (item.kind !== "message") return null;
 	const turnSequence = item.message.meta?.turn?.sequence;
@@ -130,6 +146,7 @@ function getTimelineScrollAnchor(
 function getItemTurnSequence(item: TimelineItem) {
 	if (item.kind === "process" || item.kind === "compact")
 		return item.turn.sequence;
+	if (item.kind === "generation") return item.turns[0]?.sequence;
 	if (item.kind === "message") return item.message.meta?.turn?.sequence;
 	return undefined;
 }
@@ -151,10 +168,14 @@ const mountFloor = $derived(
 		revealTurnSequence ?? Number.POSITIVE_INFINITY,
 	),
 );
-const mountStart = $derived.by(() => {
-	const index = turnStarts.findIndex((start) => start.sequence >= mountFloor);
-	return index < 0 ? turnStarts.length - 1 : index;
-});
+const mountStart = $derived(
+	turnStarts.length === 0
+		? -1
+		: Math.max(
+				0,
+				turnStarts.findLastIndex((start) => start.sequence <= mountFloor),
+			),
+);
 const oldestTurnSequence = $derived(turnStarts[0]?.sequence);
 const mountedTimeline = $derived(
 	mountStart > 0 ? timeline.slice(turnStarts[mountStart].index) : timeline,
@@ -299,9 +320,7 @@ $effect(() => {
 								: m.chat_waiting_model({}, { locale })
 						: item.phase === 'thinking'
 							? m.chat_thinking({}, { locale })
-						: item.phase === 'starting_generation'
-							? m.chat_starting_generation({}, { locale })
-							: m.chat_starting_agent({}, { locale })}
+						: m.chat_starting_agent({}, { locale })}
 					<div class="py-1">
 						<GenerationRuntimeStatusRow label={footerLabel} since={item.since} compact />
 					</div>
@@ -309,6 +328,8 @@ $effect(() => {
 					<div class="px-[var(--chat-msg-inset)]">
 						<ToolExecutionCard tool={item.tool} {onOpenFile} />
 					</div>
+				{:else if item.kind === 'generation'}
+					<ChatGenerationGallery turns={item.turns} actions={generationActions} />
 				{:else if item.kind === 'compact'}
 					<CompactionDivider turn={item.turn} />
 				{:else if item.kind === 'turn_compaction'}

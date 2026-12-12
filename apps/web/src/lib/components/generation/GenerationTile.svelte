@@ -7,13 +7,13 @@ import {
 	type MediaVariantSize,
 	mediaPreviewCandidates,
 } from "@neta-art/cohub/media";
-import { AlertCircle, Info, Play } from "lucide-svelte";
+import { AlertCircle, Check, Info, Play, RotateCcw } from "lucide-svelte";
 import { clock } from "#lib/clock.svelte.ts";
 import EntityIcon from "#lib/components/EntityIcon.svelte";
+import { formatElapsed } from "#lib/format-duration.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import MediaImage from "#lib/resource-kit/MediaImage.svelte";
-import { formatElapsed } from "./side-panel-data.ts";
 
 type Props = {
 	task: GenerationTaskView;
@@ -21,8 +21,11 @@ type Props = {
 	/** Preview variant for this tile's rendered size. */
 	previewSize: MediaVariantSize;
 	draggable: boolean;
+	attributes?: Record<string, string | undefined>;
+	detail?: string;
 	onActivate: () => void;
-	onOpenTask: () => void;
+	onOpenTask?: () => void;
+	onRetry?: () => void;
 	onDragStart: (event: DragEvent) => void;
 };
 
@@ -31,15 +34,24 @@ const {
 	output,
 	previewSize,
 	draggable,
+	attributes,
+	detail,
 	onActivate,
 	onOpenTask,
+	onRetry,
 	onDragStart,
 }: Props = $props();
 
 const locale = $derived(getLocale());
 
 const tileKind = $derived(
-	output ? "output" : task.status === "failed" ? "failed" : "active",
+	output
+		? "output"
+		: task.status === "failed"
+			? "failed"
+			: task.status === "completed"
+				? "done"
+				: "active",
 );
 const statusLabel = $derived(
 	task.status === "pending"
@@ -95,11 +107,13 @@ const candidates = $derived(
 const durationMs = $derived(output?.durationMs ?? probed?.durationMs);
 </script>
 
-<div class="tile group" class:tile--failed={tileKind === "failed"}>
+<div class="tile group" class:tile--failed={tileKind === "failed"} {...attributes}>
 	<button
 		type="button"
 		class="tile-surface"
-		title={tileKind === "failed" ? (task.errorMessage ?? label) : label}
+		title={tileKind === "failed" && task.errorMessage
+			? `${task.errorMessage}\n${label}`
+			: label}
 		aria-label={surfaceLabel}
 		draggable={draggable && tileKind === "output"}
 		ondragstart={onDragStart}
@@ -123,7 +137,15 @@ const durationMs = $derived(output?.durationMs ?? probed?.durationMs);
 					<AlertCircle class="h-3 w-3 shrink-0" />
 					{m.generation_status_failed({}, { locale })}
 				</span>
-				<span class="mt-1 line-clamp-3 text-[11px] leading-4 text-text-tertiary">{task.prompt ?? task.errorMessage ?? ""}</span>
+				<span class="mt-1 line-clamp-3 text-[11px] leading-4 text-text-tertiary">{task.errorMessage ?? task.prompt ?? ""}</span>
+			</span>
+		{:else if tileKind === "done"}
+			<span class="tile-placeholder">
+				<span class="flex items-center gap-1 text-[10px] font-medium text-text-secondary">
+					<Check class="h-3 w-3 shrink-0" />
+					{m.task_status_completed({}, { locale })}
+				</span>
+				<span class="mt-1 line-clamp-4 text-[11px] leading-4 text-text-tertiary">{detail ?? task.prompt ?? ""}</span>
 			</span>
 		{:else}
 			<MediaImage {candidates} alt={task.prompt ?? ""} class="tile-media">
@@ -149,11 +171,17 @@ const durationMs = $derived(output?.durationMs ?? probed?.durationMs);
 		{/if}
 	</button>
 
-	{#if tileKind === "output"}
+	{#if (tileKind === "output" && onOpenTask) || (tileKind === "failed" && onRetry)}
 		<div class="tile-actions">
-			<button type="button" class="tile-action" title={m.generation_task_details({}, { locale })} aria-label={m.generation_task_details({}, { locale })} onclick={onOpenTask}>
-				<Info class="h-3 w-3" />
-			</button>
+			{#if tileKind === "failed" && onRetry}
+				<button type="button" class="tile-action" title={m.common_retry({}, { locale })} aria-label={m.common_retry({}, { locale })} onclick={onRetry}>
+					<RotateCcw class="h-3 w-3" />
+				</button>
+			{:else if onOpenTask}
+				<button type="button" class="tile-action" title={m.generation_task_details({}, { locale })} aria-label={m.generation_task_details({}, { locale })} onclick={onOpenTask}>
+					<Info class="h-3 w-3" />
+				</button>
+			{/if}
 		</div>
 	{/if}
 </div>

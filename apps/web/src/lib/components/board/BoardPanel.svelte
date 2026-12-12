@@ -83,7 +83,6 @@ import {
 } from "#lib/board/board-clipboard.ts";
 import { readBoardResourceDrop } from "#lib/board/board-drop.ts";
 import {
-	generationPromptFromContent,
 	pendingGenerationTaskSnapshot,
 	pendingTaskPosition,
 	regenerationRequestFromTaskRun,
@@ -161,6 +160,7 @@ import BoardStage from "#lib/components/board/BoardStage.svelte";
 import BoardTextEditor from "#lib/components/board/BoardTextEditor.svelte";
 import BoardZoomMenu from "#lib/components/board/BoardZoomMenu.svelte";
 import Spinner from "#lib/components/Spinner.svelte";
+import { generationPromptFromContent } from "#lib/generation/generation-input.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import "#lib/model3d/decoders.ts";

@@ -13,7 +13,11 @@ import {
 } from "@cohub/protocol";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { SpaceFsChangedPayload } from "@cohub/protocol/fs";
-import type { GenerationContentBlock } from "@cohub/protocol/generation";
+import {
+	buildGenerationRequestMessage,
+	type GenerationContentBlock,
+	type PublicGenerationDeclaration,
+} from "@cohub/protocol/generation";
 import {
 	continuesSessionRequest,
 	isAgentTurn,
@@ -40,11 +44,11 @@ import { shouldRefreshAgentCatalogs } from "#lib/cache/space-fs-invalidation.ts"
 import { minuteClock } from "#lib/clock.svelte.ts";
 import { noteViewerActivity } from "#lib/command-palette/palette-overview.ts";
 import type { ComposerRuntime } from "#lib/components/composer/runtime-picker.ts";
+import type { ChatGenerationActions } from "#lib/components/generation/ChatGenerationGallery.svelte";
 import {
 	buildComposerTextContentBlock,
 	type ComposerFileAttachment,
 	type ComposerImageAttachment,
-	type ComposerTextAttachment,
 	MAX_COMPOSER_ATTACHMENTS,
 } from "#lib/composer-attachments.ts";
 import type { ComposerMode } from "#lib/composer-mode.ts";
@@ -68,9 +72,21 @@ import {
 	refreshRuntimeStatus,
 } from "#lib/features/space/runtime-status.svelte.ts";
 import { isStale } from "#lib/features/space/runtime-status-view.ts";
+import {
+	buildGenerationContent,
+	type GenerationReference,
+	normalizeGenerationReferenceRoles,
+	resolveGenerationOperation,
+	selectCompatibleGenerationOperation,
+	validateGenerationInput,
+	validateGenerationParameters,
+} from "#lib/generation/generation-input.ts";
+import { declaredGenerationParameters } from "#lib/generation/generation-parameters.ts";
+import type { GenerationTurnView } from "#lib/generation/generation-turn.ts";
 import { resolvePreferredGenerationModel } from "#lib/generation-model-catalog.ts";
 import { formatGenerationPolicyLabel } from "#lib/generation-policy-label.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
+import { fetchMediaFile } from "#lib/media-download.ts";
 import { extractSpaceMentionsFromText } from "#lib/mentions/space.ts";
 import {
 	clampThinkingLevel,
@@ -108,6 +124,7 @@ import type { SessionRelations } from "#lib/session-relations-context.ts";
 import type { TimelineItem } from "#lib/session-tree.ts";
 import {
 	createTurnTimelineBuilder,
+	getTurnRenderKey,
 	isQueuedMessageTurn,
 } from "#lib/session-turn-render.ts";
 import type { NewChatComposerApplyPayload } from "#lib/space-config.ts";
@@ -135,8 +152,11 @@ import {
 	saveDraftSessionModel,
 } from "#lib/stores/draft-session-model.ts";
 import {
+	type GenerationParametersByModel,
 	readGenerationModelPreference,
+	readGenerationParametersPreference,
 	saveGenerationModelPreference,
+	saveGenerationParametersPreference,
 } from "#lib/stores/generation-model-preference.ts";
 import { modelsCatalogStore } from "#lib/stores/models-catalog.svelte.ts";
 import {
@@ -544,6 +564,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	);
 	let generationModelId = $state<string | null>(null);
 	let generationModelPreferenceRequest = 0;
+	let generationParametersByModel = $state<GenerationParametersByModel>({});
 	const activeSessionLastGenerationModelId = $derived.by(() => {
 		const turns = mergeComposerTurnSources(
 			activeSessionState?.turns ?? [],
@@ -577,6 +598,35 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				}
 			: null;
 	});
+	const activeGenerationParameters = $derived(
+		(activeGenerationModelDeclaration &&
+			generationParametersByModel[activeGenerationModelDeclaration.model]) ??
+			{},
+	);
+
+	function setGenerationParameters(
+		modelId: string,
+		parameters: Readonly<Record<string, unknown>>,
+	) {
+		const next = { ...generationParametersByModel };
+		const entries = Object.entries(parameters).filter(
+			([, value]) => value !== undefined,
+		);
+		if (entries.length > 0) next[modelId] = Object.fromEntries(entries);
+		else delete next[modelId];
+		generationParametersByModel = next;
+		saveGenerationParametersPreference(getCacheUserKey(), next);
+	}
+
+	function setGenerationParameter(name: string, value: unknown) {
+		const model = activeGenerationModelDeclaration;
+		if (!model) return;
+		setGenerationParameters(model.model, {
+			...activeGenerationParameters,
+			[name]: value,
+		});
+	}
+
 	// Offer and quota facts for the model the composer will submit to; the server decides the charge.
 	const composerPricingMeta = $derived.by(() => {
 		const now = minuteClock.now;
@@ -636,7 +686,9 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	const skillsLoaded = $derived(skillsCtrl.loaded);
 	let showModelSelector = $state(false);
 	let restoredComposerModeKey: string | null = null;
-	let generationDraftSessionId = $state<string | null>(null);
+	let generationDraft = $state<{ spaceId: string; sessionId: string } | null>(
+		null,
+	);
 	let sessionModelById = $state<Record<string, SelectedModel | null>>({});
 	let sessionThinkingLevelById = $state<
 		Record<string, ModelThinkingLevel | null>
@@ -652,15 +704,20 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		untrack(() => {
 			const request = ++generationModelPreferenceRequest;
 			generationModelId = null;
+			generationParametersByModel = {};
 			if (!authIdentity) return;
-			void readGenerationModelPreference()
-				.then((preference) => {
+			void Promise.all([
+				readGenerationModelPreference(),
+				readGenerationParametersPreference(),
+			])
+				.then(([preference, parameters]) => {
 					if (
 						request !== generationModelPreferenceRequest ||
 						preference.userKey !== getCacheUserKey()
 					)
 						return;
 					generationModelId = preference.modelId;
+					generationParametersByModel = parameters.parametersByModel;
 				})
 				.catch(() => undefined);
 		});
@@ -682,7 +739,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			activeSessionState?.turns ?? [],
 			activeTurnIndex,
 		).findLast((turn) => readSessionTurnOrigin(turn.meta)?.kind !== "reply");
-		const modeKey = `${sessionKey}:${latestTurn?.id ?? "none"}:${latestTurn?.executionKind ?? "agent"}`;
+		const modeKey = `${sessionKey}:${latestTurn ? getTurnRenderKey(latestTurn) : "none"}:${latestTurn?.executionKind ?? "agent"}`;
 		if (restoredComposerModeKey === modeKey) return;
 		untrack(() => {
 			restoredComposerModeKey = modeKey;
@@ -3237,71 +3294,144 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		return targetSessionState;
 	}
 
-	async function handleDirectGenerationSend() {
-		const prompt = input.trim();
-		if ((!prompt && attachments.length === 0) || sending || !spaceId) return;
-		const selected = activeGenerationModelDeclaration;
-		if (!selected) {
-			composer.setError("No generation model is available.");
-			return;
-		}
-		const sessionIdAtStart =
+	type GenerationDispatch = {
+		model: PublicGenerationDeclaration;
+		content: GenerationContentBlock[];
+		parameters: Record<string, unknown>;
+	};
+
+	function prepareGenerationRequest(input: {
+		model: PublicGenerationDeclaration;
+		prompt: string;
+		references: GenerationReference[];
+		parameters: Readonly<Record<string, unknown>>;
+	}): GenerationDispatch | { error: string } {
+		const operation = selectCompatibleGenerationOperation(
+			input.model,
+			input.references,
+			input.parameters,
+		);
+		const parameters = declaredGenerationParameters(
+			input.model,
+			operation ? { ...input.parameters, operation } : input.parameters,
+		);
+		const references = normalizeGenerationReferenceRoles(
+			resolveGenerationOperation(input.model, parameters),
+			input.references,
+		);
+		const error =
+			validateGenerationInput({
+				model: input.model,
+				prompt: input.prompt,
+				references,
+				parameters,
+			}) ?? validateGenerationParameters(input.model, parameters);
+		if (error) return { error };
+		return {
+			model: input.model,
+			content: buildGenerationContent(input.prompt, references),
+			parameters,
+		};
+	}
+
+	function insertOptimisticGenerationTurn(
+		sessionId: string,
+		request: GenerationDispatch,
+		clientMessageId: string,
+	) {
+		const state = sessionStateById[sessionId];
+		if (!state?.session) return null;
+		const now = new Date().toISOString();
+		const turn: SessionTurnRecord = {
+			id: crypto.randomUUID(),
+			sessionId,
+			userUuid: authStore.userUuid ?? null,
+			sequence: (state.turns.at(-1)?.sequence ?? 0) + 1,
+			executionKind: "direct_generation",
+			status: "queued",
+			intent: "followup",
+			userContent: buildGenerationRequestMessage({
+				taskId: "",
+				model: request.model.model,
+				parameters: request.parameters,
+				content: request.content,
+			}).content,
+			userText: null,
+			assistantContent: null,
+			assistantText: null,
+			provider: null,
+			model: request.model.model,
+			stopReason: null,
+			errorMessage: null,
+			finalUsage: null,
+			totalUsage: null,
+			summary: null,
+			intermediateIndex: null,
+			intermediateSummary: null,
+			meta: {
+				optimistic: true,
+				executionKind: "direct_generation",
+				userId: authStore.userUuid ?? null,
+				clientMessageId,
+			},
+			authorProfile: authStore.profile,
+			startedAt: null,
+			completedAt: null,
+			durationMs: null,
+			createdAt: now,
+			updatedAt: now,
+		};
+		workspace.sessionStateById = {
+			...sessionStateById,
+			[sessionId]: {
+				...state,
+				turns: mergeTurnsById(state.turns, [turn], { preferIncoming: true }),
+			},
+		};
+		scroll.shouldAutoFollow = true;
+		void tick().then(() => requestBottomFollow({ immediate: true }));
+		return turn;
+	}
+
+	type GenerationTarget = {
+		spaceId: string;
+		sessionId: string | null;
+		fromNewSessionRoute: boolean;
+	};
+
+	function generationTarget(): GenerationTarget | null {
+		if (!spaceId) return null;
+		const draftId =
+			generationDraft?.spaceId === spaceId ? generationDraft.sessionId : null;
+		const sessionId =
 			activeSessionId ??
-			generationDraftSessionId ??
+			draftId ??
 			(isNewSessionRoute ? crypto.randomUUID() : null);
-		if (!activeSessionId && isNewSessionRoute)
-			generationDraftSessionId = sessionIdAtStart;
+		if (!activeSessionId && isNewSessionRoute && sessionId)
+			generationDraft = { spaceId, sessionId };
+		return { spaceId, sessionId, fromNewSessionRoute: isNewSessionRoute };
+	}
+
+	async function dispatchGeneration(
+		request: GenerationDispatch,
+		target: GenerationTarget,
+	) {
+		const { sessionId } = target;
 		const clientMessageId = crypto.randomUUID();
-		composer.sending = true;
-		composer.clearError();
+		const optimistic = sessionId
+			? insertOptimisticGenerationTurn(sessionId, request, clientMessageId)
+			: null;
 		try {
-			const imageAttachments = attachments.filter(
-				(attachment): attachment is ComposerImageAttachment =>
-					attachment.kind === "image",
-			);
-			const fileAttachments = attachments.filter(
-				(attachment): attachment is ComposerFileAttachment =>
-					attachment.kind === "file",
-			);
-			if (fileAttachments.length > 0)
-				throw new Error(
-					"Create mode supports text and image attachments only.",
-				);
-			const imageUpload = await uploadComposerImageDurables(
-				spaceId,
-				sessionIdAtStart,
-				imageAttachments,
-			);
-			const imageUrls = [...imageUpload.urls.values()];
-			if (imageUrls.length !== imageAttachments.length)
-				throw new Error("Failed to upload an image attachment.");
-			const textAttachments = attachments.filter(
-				(attachment): attachment is ComposerTextAttachment =>
-					attachment.kind === "text",
-			);
-			const content: GenerationContentBlock[] = [
-				...(prompt
-					? [{ type: "text", text: prompt } satisfies GenerationContentBlock]
-					: []),
-				...textAttachments.map(
-					(attachment) =>
-						({
-							type: "text",
-							text: attachment.text,
-						}) satisfies GenerationContentBlock,
-				),
-				...imageUrls.map(
-					(url) =>
-						({
-							type: "image",
-							source: { type: "url", url },
-						}) satisfies GenerationContentBlock,
-				),
-			];
-			const result = await sdk.space(spaceId).prompt({
+			const result = await sdk.space(target.spaceId).prompt({
 				mode: "create",
-				...(sessionIdAtStart ? { sessionId: sessionIdAtStart } : {}),
-				generation: { model: selected.model, content },
+				...(sessionId ? { sessionId } : {}),
+				generation: {
+					model: request.model.model,
+					content: request.content,
+					...(Object.keys(request.parameters).length > 0
+						? { parameters: request.parameters }
+						: {}),
+				},
 				clientMessageId,
 				accessMode: "full_access",
 				intent: "followup",
@@ -3310,40 +3440,222 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			if (result.mode !== "immediate")
 				throw new Error("Expected immediate generation response");
 			noteViewerActivity();
-			if (shouldClearComposerDraftAfterSend("generate")) {
-				composer.clearDraft();
-				clearActiveComposerDraft();
+			const acceptedSessionId = result.session?.id ?? sessionId;
+			if (optimistic && acceptedSessionId === optimistic.sessionId) {
+				const state = sessionStateById[acceptedSessionId];
+				if (state)
+					workspace.sessionStateById = {
+						...sessionStateById,
+						[acceptedSessionId]: {
+							...state,
+							turns: normalizeTurnDuplicates(
+								mergeTurnsById(state.turns, [result.turn], {
+									preferIncoming: true,
+								}),
+							),
+						},
+					};
 			}
-			const acceptedSessionId = result.session?.id ?? sessionIdAtStart;
-			composerSelection = {
-				mode: "generate",
-				modelId: result.turn.model ?? selected.model,
-			};
 			if (acceptedSessionId) {
 				startGenerationRequest(acceptedSessionId, {
-					spaceId,
+					spaceId: target.spaceId,
 					turnId: result.turn.id,
 				});
 			}
+			if (acceptedSessionId && generationDraft?.sessionId === sessionId)
+				generationDraft = null;
+			const stillThere =
+				spaceId === target.spaceId &&
+				(isNewSessionRoute || activeSessionId === sessionId);
 			if (
 				acceptedSessionId &&
-				(acceptedSessionId !== sessionIdAtStart || isNewSessionRoute)
+				(acceptedSessionId !== sessionId || target.fromNewSessionRoute)
 			) {
-				generationDraftSessionId = null;
-				await options.router.toSession(acceptedSessionId);
-				preserveComposerInputOnNextDraftKeyChange = true;
-			} else if (acceptedSessionId) {
-				generationDraftSessionId = null;
+				if (stillThere) {
+					await options.router.toSession(acceptedSessionId);
+					preserveComposerInputOnNextDraftKeyChange = true;
+				}
+			} else if (acceptedSessionId && !optimistic) {
 				await syncSessionNewer(acceptedSessionId, null);
 			}
+		} catch (error) {
+			if (optimistic) removeOptimisticTurn(optimistic.sessionId, optimistic.id);
+			composer.setError(
+				error instanceof Error ? error.message : "Generation could not start.",
+			);
+		} finally {
+			// Admission may have drawn quota; refresh the hint from the server.
+			if (request.model.quota) billingQuotasStore.refresh({ force: true });
+		}
+	}
+
+	async function handleDirectGenerationSend() {
+		const prompt = input.trim();
+		if ((!prompt && attachments.length === 0) || sending) return;
+		const model = activeGenerationModelDeclaration;
+		if (!model) {
+			composer.setError("No generation model is available.");
+			return;
+		}
+		if (attachments.some((attachment) => attachment.kind === "file")) {
+			composer.setError(
+				"Create mode supports text and image attachments only.",
+			);
+			return;
+		}
+		const target = generationTarget();
+		if (!target) return;
+		// Everything the send needs is read now; the upload may outlive this view.
+		const parameters = activeGenerationParameters;
+		const imageAttachments = attachments.filter(
+			(attachment): attachment is ComposerImageAttachment =>
+				attachment.kind === "image",
+		);
+		const text = [
+			prompt,
+			...attachments.flatMap((attachment) =>
+				attachment.kind === "text" ? [attachment.text] : [],
+			),
+		]
+			.filter(Boolean)
+			.join("\n\n");
+		const showsRunAtOnce = Boolean(
+			target.sessionId && sessionStateById[target.sessionId]?.session,
+		);
+		composer.sending = true;
+		let holdsLock = true;
+		composer.clearError();
+		try {
+			const { urls } = await uploadComposerImageDurables(
+				target.spaceId,
+				target.sessionId,
+				imageAttachments,
+			);
+			if (urls.size !== imageAttachments.length)
+				throw new Error("Failed to upload an image attachment.");
+			const request = prepareGenerationRequest({
+				model,
+				prompt: text,
+				references: imageAttachments.map((attachment) => ({
+					id: attachment.id,
+					type: "image",
+					url: urls.get(attachment.id) ?? "",
+					label: attachment.name,
+				})),
+				parameters,
+			});
+			if ("error" in request) {
+				composer.setError(request.error);
+				return;
+			}
+			if (showsRunAtOnce) {
+				composer.sending = false;
+				holdsLock = false;
+			}
+			await dispatchGeneration(request, target);
 		} catch (error) {
 			composer.setError(
 				error instanceof Error ? error.message : "Generation could not start.",
 			);
 		} finally {
-			composer.sending = false;
+			if (holdsLock) composer.sending = false;
 		}
 	}
+
+	function generationModel(modelId: string | null) {
+		return modelId
+			? (generationModelsCatalog?.find((model) => model.model === modelId) ??
+					null)
+			: null;
+	}
+
+	const retryingTurnIds = new Set<string>();
+
+	async function retryGeneration(view: GenerationTurnView) {
+		if (retryingTurnIds.has(view.turn.id)) return;
+		const model = generationModel(view.request.model);
+		if (!model) {
+			composer.setError(
+				m.generation_model_unavailable({}, { locale: getLocale() }),
+			);
+			return;
+		}
+		const target = generationTarget();
+		if (!target || view.request.content.length === 0) return;
+		retryingTurnIds.add(view.turn.id);
+		try {
+			await dispatchGeneration(
+				{
+					model,
+					content: view.request.content,
+					parameters: view.request.parameters,
+				},
+				target,
+			);
+		} finally {
+			retryingTurnIds.delete(view.turn.id);
+		}
+	}
+
+	async function attachGenerationReferences(urls: string[]) {
+		const origin = `${spaceId}:${activeSessionId}`;
+		const fetched = await Promise.allSettled(
+			urls.map((src) => fetchMediaFile({ src, type: "image" })),
+		);
+		if (`${spaceId}:${activeSessionId}` !== origin) return;
+		let failed = false;
+		for (const [index, result] of fetched.entries()) {
+			if (result.status === "rejected") {
+				failed = true;
+				continue;
+			}
+			const added = new Set(
+				(await composer.handlePickAttachments([result.value])).map(
+					({ id }) => id,
+				),
+			);
+			composer.setAttachments(
+				composer.attachments.map((attachment) =>
+					attachment.kind === "image" && added.has(attachment.id)
+						? { ...attachment, uploadedUrl: urls[index] }
+						: attachment,
+				),
+			);
+		}
+		if (failed)
+			composer.setError(m.attach_read_failed({}, { locale: getLocale() }));
+	}
+
+	function useGenerationAsReference(url: string) {
+		if (composerMode !== "generate") setComposerMode("generate");
+		focusComposerSoon();
+		void attachGenerationReferences([url]);
+	}
+
+	function reuseGeneration(view: GenerationTurnView) {
+		const model = generationModel(view.request.model);
+		if (model) {
+			handleGenerationModelSelect(model.model);
+			setGenerationParameters(model.model, view.request.parameters);
+		} else if (composerMode !== "generate") setComposerMode("generate");
+		for (const attachment of composer.attachments)
+			revokeComposerAttachmentPreview(attachment);
+		composer.restoreDraft(view.request.prompt, []);
+		composer.clearError();
+		focusComposerSoon();
+		void attachGenerationReferences(
+			view.request.references
+				.filter((reference) => reference.type === "image")
+				.map((reference) => reference.url),
+		);
+	}
+
+	const generationActions: ChatGenerationActions = {
+		reuse: reuseGeneration,
+		useAsReference: useGenerationAsReference,
+		retry: (view) => void retryGeneration(view),
+		openTask: (taskRunId) => void options.router.toTask(taskRunId),
+	};
 
 	function selectComposerRuntime(
 		harness: HarnessKind,
@@ -3460,9 +3772,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	async function handleSend(): Promise<boolean> {
 		if (composerMode === "generate") {
 			await handleDirectGenerationSend();
-			// Admission may have drawn quota; refresh the hint from the server.
-			if (activeGenerationModelDeclaration?.quota)
-				billingQuotasStore.refresh({ force: true });
 			return false;
 		}
 		if (
@@ -5269,6 +5578,14 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		get activeSessionModel() {
 			return activeSessionModel;
 		},
+		get activeGenerationModelDeclaration() {
+			return activeGenerationModelDeclaration;
+		},
+		get activeGenerationParameters() {
+			return activeGenerationParameters;
+		},
+		generationActions,
+		setGenerationParameter,
 		get activeGenerationModel() {
 			return activeGenerationModel;
 		},

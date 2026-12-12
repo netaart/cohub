@@ -51,7 +51,6 @@ import {
 	getDisplayInputTokens,
 	getUsageCostTotal,
 } from "#lib/format-usage.ts";
-import { getGenerationCostPresentation } from "#lib/generation-cost.ts";
 import { useHookLogsHref } from "#lib/hook-logs.ts";
 import { formatDateTime } from "#lib/i18n/format.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
@@ -523,22 +522,6 @@ const hasUsage = $derived.by(() => {
 	);
 });
 
-const isDirectGeneration = $derived(
-	message.meta?.turn?.executionKind === "direct_generation",
-);
-
-const visibleCost = $derived(
-	isDirectGeneration
-		? getGenerationCostPresentation(
-				{
-					usage: message.meta?.usage,
-					generation: turnMeta?.generation,
-				},
-				locale,
-			)
-		: null,
-);
-
 const tokenDisplay = $derived.by(() => {
 	const u = message.meta?.usage;
 	if (!u) return "";
@@ -564,10 +547,8 @@ const tokenDisplay = $derived.by(() => {
 			{ count: formatTokenCount(u.cacheWrite) },
 			{ locale },
 		);
-	if (!isDirectGeneration) {
-		const costTotal = getUsageCostTotal(u);
-		if (costTotal != null) return formatUsageCost(costTotal, locale);
-	}
+	const costTotal = getUsageCostTotal(u);
+	if (costTotal != null) return formatUsageCost(costTotal, locale);
 	return "";
 });
 
@@ -650,7 +631,6 @@ const statsIdentity = $derived.by((): StatsIdentity | null => {
 });
 
 const statsContext = $derived.by((): StatsContext | null => {
-	if (isDirectGeneration) return null;
 	const usage = message.meta?.usage;
 	const tokens =
 		usage?.contextTokens ??
@@ -910,12 +890,6 @@ function handleCopy() {
           {:else}
             {#if hasUsage && tokenDisplay}<span class={getTokenDisplayClass(inputContextPercent)} title={tokenDetailText}>{tokenDisplay}</span>{/if}
             {#if hasDuration}<span class="shrink-0 tabular-nums text-text-placeholder/65" title={durationDetailText}>{durationDisplay}</span>{/if}
-          {/if}
-
-          {#if visibleCost}
-            <span class="shrink-0 tabular-nums cursor-default text-text-placeholder/65" title={visibleCost.detail}>
-              {visibleCost.label}
-            </span>
           {/if}
 
           {#if assistantAbortMessage}

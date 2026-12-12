@@ -169,8 +169,8 @@ export function createSessionComposerController() {
 
 	async function handlePickAttachments(
 		files: FileList | File[] | LocalUploadEntry[] | null,
-	) {
-		if (!files) return;
+	): Promise<ComposerAttachment[]> {
+		if (!files) return [];
 		const locale = getLocale();
 		let pickedEntries: LocalUploadEntry[];
 		try {
@@ -181,9 +181,9 @@ export function createSessionComposerController() {
 					: entriesFromFiles(Array.from(files as FileList | File[]));
 		} catch {
 			setError(m.attach_invalid_path({}, { locale }));
-			return;
+			return [];
 		}
-		if (pickedEntries.length === 0) return;
+		if (pickedEntries.length === 0) return [];
 
 		// Reject files that can never upload before they take an attachment slot.
 		const tooLarge = pickedEntries.filter((entry) =>
@@ -214,7 +214,7 @@ export function createSessionComposerController() {
 		else clearError();
 
 		const acceptedEntries = attachable.slice(0, Math.max(0, remainingSlots));
-		if (acceptedEntries.length === 0) return;
+		if (acceptedEntries.length === 0) return [];
 
 		try {
 			const nextAttachments = await Promise.all(
@@ -265,9 +265,11 @@ export function createSessionComposerController() {
 				}),
 			);
 			attachments = [...attachments, ...nextAttachments];
+			return nextAttachments;
 		} catch (error) {
 			console.warn("[composer] failed to read attachment", error);
 			setError(m.attach_read_failed({}, { locale }));
+			return [];
 		}
 	}
 

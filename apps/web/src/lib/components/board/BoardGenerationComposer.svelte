@@ -21,25 +21,8 @@ import { onDestroy, onMount } from "svelte";
 import type { BoardAssetSource } from "#lib/board/board-asset-source.ts";
 import { referencePortForKind } from "#lib/board/board-content.ts";
 import {
-	type BoardGenerationMediaType,
-	type BoardGenerationReference,
-	buildBoardGenerationContent,
-	generationAspectRatio,
-	generationInputRoles,
-	generationInputSpec,
-	modelAcceptsGenerationReferences,
-	normalizeBoardGenerationReferenceRoles,
-	normalizeGenerationReferenceUrl,
-	parseBoardGenerationDraftParameters,
-	parseBoardGenerationJsonParameter,
-	parseBoardGenerationReferences,
 	pendingGenerationTaskSnapshot,
 	pendingTaskPosition,
-	resolveBoardGenerationOperation,
-	selectCompatibleBoardOperation,
-	supportsBoardGenerationComposer,
-	validateBoardGenerationInput,
-	validateBoardGenerationParameters,
 } from "#lib/board/board-generation.ts";
 import type { BoardEditor } from "#lib/board/editor.svelte.ts";
 import { canUseUserScopedCache, getCacheUserKey } from "#lib/cache/keys.ts";
@@ -49,11 +32,30 @@ import ComposerSurface from "#lib/components/composer/ComposerSurface.svelte";
 import GenerationCategoryIcon from "#lib/components/generation/GenerationCategoryIcon.svelte";
 import GenerationCategoryTabs from "#lib/components/generation/GenerationCategoryTabs.svelte";
 import GenerationModelGroups from "#lib/components/generation/GenerationModelGroups.svelte";
+import GenerationParameterFields from "#lib/components/generation/GenerationParameterFields.svelte";
 import { generationInputSummary } from "#lib/components/generation/generation-labels.ts";
 import {
 	getComposerKeyAction,
 	isMobileComposerInput,
 } from "#lib/composer-keyboard.ts";
+import {
+	buildGenerationContent,
+	type GenerationMediaType,
+	type GenerationReference,
+	generationAspectRatio,
+	generationInputRoles,
+	generationInputSpec,
+	modelAcceptsGenerationReferences,
+	normalizeGenerationReferenceRoles,
+	normalizeGenerationReferenceUrl,
+	parseGenerationDraftParameters,
+	parseGenerationReferences,
+	resolveGenerationOperation,
+	selectCompatibleGenerationOperation,
+	supportsGenerationComposer,
+	validateGenerationInput,
+	validateGenerationParameters,
+} from "#lib/generation/generation-input.ts";
 import {
 	browseGenerationModels,
 	type GenerationCategoryFilter,
@@ -95,7 +97,7 @@ const draftKey = $derived(
 );
 const initialModels = getCachedGenerationModels();
 let prompt = $state("");
-let references = $state<BoardGenerationReference[]>([]);
+let references = $state<GenerationReference[]>([]);
 let models = $state<PublicGenerationDeclaration[]>(initialModels);
 let selectedModelId = $state("");
 let parametersByModel = $state<Record<string, Record<string, unknown>>>({});
@@ -132,7 +134,7 @@ function writeStorage(key: string, value: string | null) {
 }
 
 const supportedModels = $derived(
-	models.filter((model) => supportsBoardGenerationComposer(model, references)),
+	models.filter((model) => supportsGenerationComposer(model, references)),
 );
 const rawModel = $derived(
 	supportedModels.find((item) => item.model === selectedModelId),
@@ -140,7 +142,7 @@ const rawModel = $derived(
 const savedParameters = $derived(parametersByModel[selectedModelId] ?? {});
 const parametersWithAutoOperation = $derived.by(() => {
 	if (!rawModel) return savedParameters;
-	const autoOp = selectCompatibleBoardOperation(
+	const autoOp = selectCompatibleGenerationOperation(
 		rawModel,
 		references,
 		savedParameters,
@@ -151,7 +153,7 @@ const parametersWithAutoOperation = $derived.by(() => {
 });
 const selectedModel = $derived(
 	rawModel
-		? resolveBoardGenerationOperation(rawModel, parametersWithAutoOperation)
+		? resolveGenerationOperation(rawModel, parametersWithAutoOperation)
 		: null,
 );
 const parameters = $derived.by(() => {
@@ -170,8 +172,8 @@ const modelView = $derived(
 	}),
 );
 const validationError = $derived(
-	validateBoardGenerationParameters(selectedModel, parameters) ??
-		validateBoardGenerationInput({
+	validateGenerationParameters(selectedModel, parameters) ??
+		validateGenerationInput({
 			model: selectedModel,
 			prompt,
 			references,
@@ -182,13 +184,13 @@ const parameterEntries = $derived(
 	Object.entries(selectedModel?.parameters ?? {}),
 );
 
-function mediaIcon(type: BoardGenerationMediaType) {
+function mediaIcon(type: GenerationMediaType) {
 	if (type === "video") return Video;
 	if (type === "audio") return AudioLines;
 	return Image;
 }
 
-function itemMediaType(item: BoardSceneItem): BoardGenerationMediaType | null {
+function itemMediaType(item: BoardSceneItem): GenerationMediaType | null {
 	if (item.type === "image" || item.type === "video" || item.type === "audio")
 		return item.type;
 	if (item.type === "file") {
@@ -221,7 +223,7 @@ function itemLabel(item: BoardSceneItem): string {
 
 async function resolveItemReference(
 	item: BoardSceneItem,
-): Promise<BoardGenerationReference | null> {
+): Promise<GenerationReference | null> {
 	const type = itemMediaType(item);
 	if (!type) return null;
 	let rawUrl: string | undefined | null;
@@ -242,7 +244,7 @@ async function resolveItemReference(
 }
 
 function setReferences(
-	next: BoardGenerationReference[],
+	next: GenerationReference[],
 	model: PublicGenerationDeclaration | undefined = rawModel,
 ) {
 	if (!model) {
@@ -250,14 +252,11 @@ function setReferences(
 		return;
 	}
 	const saved = parametersByModel[model.model] ?? {};
-	const operation = selectCompatibleBoardOperation(model, next, saved);
+	const operation = selectCompatibleGenerationOperation(model, next, saved);
 	const resolvedParameters =
 		operation === undefined ? saved : { ...saved, operation };
-	const resolvedModel = resolveBoardGenerationOperation(
-		model,
-		resolvedParameters,
-	);
-	references = normalizeBoardGenerationReferenceRoles(resolvedModel, next);
+	const resolvedModel = resolveGenerationOperation(model, resolvedParameters);
+	references = normalizeGenerationReferenceRoles(resolvedModel, next);
 }
 
 async function addSelectedReferences() {
@@ -271,7 +270,7 @@ async function addSelectedReferences() {
 		if (disposed) return;
 		const resolved = results
 			.filter(
-				(result): result is PromiseFulfilledResult<BoardGenerationReference> =>
+				(result): result is PromiseFulfilledResult<GenerationReference> =>
 					result.status === "fulfilled" && result.value !== null,
 			)
 			.map((result) => result.value);
@@ -345,10 +344,10 @@ function restoreDraft() {
 		};
 		if (typeof parsed.prompt === "string") prompt = parsed.prompt;
 		if (typeof parsed.model === "string") selectedModelId = parsed.model;
-		references = parseBoardGenerationReferences(parsed.references).filter(
+		references = parseGenerationReferences(parsed.references).filter(
 			(reference) => editor.itemById(reference.id) !== null,
 		);
-		parametersByModel = parseBoardGenerationDraftParameters(
+		parametersByModel = parseGenerationDraftParameters(
 			parsed.parametersByModel,
 		);
 	} catch {
@@ -402,10 +401,7 @@ async function submit() {
 	const snapshotPrompt = prompt;
 	const snapshotReferences = references;
 	const snapshotParameters = { ...parameters };
-	const content = buildBoardGenerationContent(
-		snapshotPrompt,
-		snapshotReferences,
-	);
+	const content = buildGenerationContent(snapshotPrompt, snapshotReferences);
 	const sources = snapshotReferences.flatMap((reference) => {
 		const item = editor.itemById(reference.id);
 		if (!item) return [];
@@ -575,7 +571,7 @@ onMount(() => {
 			if (disposed) return;
 			models = loaded;
 			const usable = loaded.filter((model) =>
-				supportsBoardGenerationComposer(model, references),
+				supportsGenerationComposer(model, references),
 			);
 			let current = usable.find((model) => model.model === selectedModelId);
 			if (!current) {
@@ -739,30 +735,7 @@ onDestroy(() => {
 						</button>
 						{#if settingsOpen}
 							<div class="popover settings-popover">
-								{#each parameterEntries as [name, spec] (name)}
-									<label class="parameter-row" title={spec.description}>
-										<span>{name.replaceAll("_", " ")}</span>
-										{#if spec.type === "boolean"}
-											<input type="checkbox" checked={(parameters[name] ?? spec.default) === true} onchange={(event) => updateParameter(name, event.currentTarget.checked)} />
-										{:else if spec.type === "string" && spec.enum}
-											<select value={String(parameters[name] ?? spec.default ?? "")} onchange={(event) => event.currentTarget.value ? updateParameter(name, event.currentTarget.value) : clearParameter(name)}>
-												<option value="">{m.board_auto({}, { locale })}</option>
-												{#each spec.enum as value (value)}<option value={value}>{value}</option>{/each}
-											</select>
-										{:else if spec.type === "number" || spec.type === "integer"}
-											<input type="number" min={spec.min} max={spec.max} step={spec.type === "integer" ? 1 : "any"} value={String(parameters[name] ?? spec.default ?? "")} placeholder={spec.default === undefined ? m.board_auto({}, { locale }) : String(spec.default)} oninput={(event) => event.currentTarget.value ? updateParameter(name, Number(event.currentTarget.value)) : clearParameter(name)} />
-										{:else if spec.type === "array" || spec.type === "object"}
-											{@const raw = parameters[name] ?? spec.default}
-											<input
-												value={typeof raw === "string" ? raw : JSON.stringify(raw) ?? ""}
-												placeholder={JSON.stringify(spec.default) ?? m.board_auto({}, { locale })}
-												oninput={(event) => updateParameter(name, parseBoardGenerationJsonParameter(spec.type, event.currentTarget.value))}
-											/>
-										{:else}
-											<input value={String(parameters[name] ?? spec.default ?? "")} placeholder={spec.default === undefined ? m.board_auto({}, { locale }) : String(spec.default)} oninput={(event) => event.currentTarget.value ? updateParameter(name, event.currentTarget.value) : clearParameter(name)} />
-										{/if}
-									</label>
-								{/each}
+								<GenerationParameterFields entries={parameterEntries} {parameters} onchange={updateParameter} />
 							</div>
 						{/if}
 					</div>
@@ -923,29 +896,6 @@ onDestroy(() => {
 		overflow-y: auto;
 		padding: 5px;
 	}
-	.parameter-row {
-		display: grid;
-		min-height: 34px;
-		grid-template-columns: minmax(0, 1fr) minmax(90px, 140px);
-		align-items: center;
-		gap: 10px;
-		padding: 3px 5px;
-		font-size: 11px;
-		text-transform: capitalize;
-		color: var(--text-secondary);
-	}
-	.parameter-row input:not([type="checkbox"]), .parameter-row select {
-		min-width: 0;
-		height: 26px;
-		border: 1px solid var(--border-subtle);
-		border-radius: 5px;
-		background: var(--bg-input);
-		padding: 0 6px;
-		font-size: 10px;
-		color: var(--text-primary);
-		outline: none;
-	}
-	.parameter-row input[type="checkbox"] { justify-self: end; }
 	@media (pointer: coarse) {
 		.generation-wrap { bottom: calc(64px + env(safe-area-inset-bottom, 0px)); }
 		.icon-btn { width: 36px; height: 36px; }

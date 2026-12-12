@@ -31,6 +31,7 @@ export type SessionChatEnvironment = {
 			opts?: { replace?: boolean },
 		) => Promise<void>;
 		toTurn: (sessionId: string, sequence: number) => Promise<void>;
+		toTask: (taskRunId: string) => Promise<void>;
 		toNewSession: (opts?: { replace?: boolean }) => Promise<void>;
 	};
 };

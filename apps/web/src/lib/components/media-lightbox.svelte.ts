@@ -1,6 +1,13 @@
+import type { Info } from "lucide-svelte";
 import type { MediaRef } from "#lib/media/media-ask.svelte.ts";
 
 export type MediaType = "image" | "video" | "audio";
+
+export interface MediaAction {
+	label: string;
+	icon: typeof Info;
+	run: () => void;
+}
 
 export interface MediaItem {
 	type: MediaType;
@@ -21,6 +28,7 @@ export interface MediaItem {
 	height?: number;
 	/** Opens the source record; the lightbox closes first. */
 	onDetails?: () => void;
+	actions?: MediaAction[];
 	ref?: MediaRef;
 }
 

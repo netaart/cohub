@@ -2,10 +2,11 @@
 import type { GenerationOutputType } from "@neta-art/cohub";
 import { ExternalLink, Loader2 } from "lucide-svelte";
 import { onMount } from "svelte";
+import GenerationGrid from "#lib/components/generation/GenerationGrid.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
-import GenerationGrid from "./GenerationGrid.svelte";
 import type { GenerationFeed } from "./generation-feed.svelte.ts";
+import { generationGridPorts } from "./generation-grid-ports.ts";
 import LoadError from "./LoadError.svelte";
 import LoadMoreButton from "./LoadMoreButton.svelte";
 
@@ -21,6 +22,7 @@ type Props = {
 
 const { feed, draggable, onVisible, onOpenTask, onOpenTaskBrowser }: Props =
 	$props();
+const ports = $derived(generationGridPorts(feed));
 
 const locale = $derived(getLocale());
 let filter = $state<Filter>("all");
@@ -81,7 +83,8 @@ onMount(() => onVisible());
 				{tasks}
 				typeFilter={filter}
 				{draggable}
-				resolveRun={(id) => feed.run(id)}
+				resolveSource={ports.resolveSource}
+				onDragStart={ports.onDragStart}
 				{onOpenTask}
 			/>
 		{/if}

@@ -395,6 +395,7 @@ const sessionChat = createSessionChatHost({
 				reset: false,
 			});
 		},
+		toTask: (taskRunId) => openTask(taskRunId),
 		toTurn: async (sessionId, sequence) => {
 			// Merge turn + current preview; buildSpaceSessionTurnRoute alone drops preview.
 			await goto(

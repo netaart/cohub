@@ -1,20 +1,20 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-	type BoardGenerationReference,
 	defaultGenerationReferenceRole,
+	type GenerationReference,
 	generationInputRoles,
 	generationInputSpec,
 	modelAcceptsGenerationReferences,
-	normalizeBoardGenerationReferenceRoles,
-	parseBoardGenerationDraftParameters,
-	parseBoardGenerationJsonParameter,
-	resolveBoardGenerationOperation,
-	selectCompatibleBoardOperation,
-	supportsBoardGenerationComposer,
-	validateBoardGenerationInput,
-	validateBoardGenerationParameters,
-} from "../lib/board/board-generation.ts";
+	normalizeGenerationReferenceRoles,
+	parseGenerationDraftParameters,
+	parseGenerationJsonParameter,
+	resolveGenerationOperation,
+	selectCompatibleGenerationOperation,
+	supportsGenerationComposer,
+	validateGenerationInput,
+	validateGenerationParameters,
+} from "../lib/generation/generation-input.ts";
 import { isValidCachedGenerationModel } from "../lib/stores/generation-models-validation.ts";
 
 const meshy = {
@@ -43,9 +43,9 @@ function cached(declaration: unknown) {
 }
 
 function reference(
-	type: BoardGenerationReference["type"],
+	type: GenerationReference["type"],
 	role?: string,
-): BoardGenerationReference {
+): GenerationReference {
 	return {
 		id: type,
 		label: type,
@@ -141,7 +141,7 @@ test("an invalid parameter pattern is rejected by the cache and reported by Boar
 	const model = { ...cached(meshy), parameters: { field } };
 	assert.equal(isValidCachedGenerationModel(model), false);
 	assert.equal(
-		validateBoardGenerationParameters(model, { field: "value" }),
+		validateGenerationParameters(model, { field: "value" }),
 		"field has an invalid pattern.",
 	);
 });
@@ -155,7 +155,7 @@ test("dimensions accept declared literals and check numeric sizes", () => {
 	};
 	const model = cached({ ...meshy, parameters: { size: sizeSpec } });
 	for (const size of ["auto", "512x1024", "4096x4096"]) {
-		assert.equal(validateBoardGenerationParameters(model, { size }), null);
+		assert.equal(validateGenerationParameters(model, { size }), null);
 	}
 	for (const size of [
 		"default-size",
@@ -164,7 +164,7 @@ test("dimensions accept declared literals and check numeric sizes", () => {
 		"512x513",
 		"4112x1024",
 	]) {
-		assert.notEqual(validateBoardGenerationParameters(model, { size }), null);
+		assert.notEqual(validateGenerationParameters(model, { size }), null);
 	}
 });
 
@@ -175,7 +175,7 @@ test("Board validates prompt lengths in UTF-16 units and Unicode code points", (
 		model: "qwen-audio-3.1-tts-flash",
 		content: { input: [{ type: "text", required: true }] },
 	});
-	assert.equal(validateBoardGenerationInput({ ...input, model }), null);
+	assert.equal(validateGenerationInput({ ...input, model }), null);
 	const limited = cached({
 		...meshy,
 		content: {
@@ -191,12 +191,12 @@ test("Board validates prompt lengths in UTF-16 units and Unicode code points", (
 		[" 🌍好 ", null],
 	] as const) {
 		assert.equal(
-			validateBoardGenerationInput({ ...input, model: limited, prompt }),
+			validateGenerationInput({ ...input, model: limited, prompt }),
 			expected,
 		);
 	}
 	assert.equal(
-		validateBoardGenerationInput({
+		validateGenerationInput({
 			model: limited,
 			prompt: "  ",
 			references: [reference("audio")],
@@ -216,7 +216,7 @@ test("Board checks array length, uniqueness and the declared item type", () => {
 		[["png"], false],
 	] as const) {
 		assert.equal(
-			validateBoardGenerationParameters(model, { target_formats }) === null,
+			validateGenerationParameters(model, { target_formats }) === null,
 			valid,
 		);
 	}
@@ -229,14 +229,8 @@ test("Board checks array length, uniqueness and the declared item type", () => {
 			...meshy,
 			parameters: { list: { type: "array", items } },
 		});
-		assert.equal(
-			validateBoardGenerationParameters(model, { list: good }),
-			null,
-		);
-		assert.notEqual(
-			validateBoardGenerationParameters(model, { list: bad }),
-			null,
-		);
+		assert.equal(validateGenerationParameters(model, { list: good }), null);
+		assert.notEqual(validateGenerationParameters(model, { list: bad }), null);
 	}
 });
 
@@ -263,12 +257,9 @@ test("Board honors numeric ranges, discrete values, steps and string constraints
 	] as const) {
 		const model = cached({ ...meshy, parameters: { field: spec } });
 		for (const field of good)
-			assert.equal(validateBoardGenerationParameters(model, { field }), null);
+			assert.equal(validateGenerationParameters(model, { field }), null);
 		for (const field of bad)
-			assert.notEqual(
-				validateBoardGenerationParameters(model, { field }),
-				null,
-			);
+			assert.notEqual(validateGenerationParameters(model, { field }), null);
 	}
 });
 
@@ -286,8 +277,8 @@ test("role limits count each media type separately and maxMedia counts all refer
 	});
 	const image = reference("image", "frame");
 	const video = reference("video", "frame");
-	const validate = (...references: BoardGenerationReference[]) =>
-		validateBoardGenerationInput({ model, prompt: "", references });
+	const validate = (...references: GenerationReference[]) =>
+		validateGenerationInput({ model, prompt: "", references });
 	assert.equal(validate(image, video, video), null);
 	assert.equal(validate(video), "Add frame image input.");
 	assert.equal(
@@ -318,13 +309,17 @@ test("preselected media preserve explicit operations and replace incompatible de
 		},
 	});
 	const images = [reference("image")];
-	assert.equal(supportsBoardGenerationComposer(model, images), true);
+	assert.equal(supportsGenerationComposer(model, images), true);
 	assert.equal(modelAcceptsGenerationReferences(model, images), true);
 	const deriveParameters = (
-		references: readonly BoardGenerationReference[],
+		references: readonly GenerationReference[],
 		saved: Readonly<Record<string, unknown>> = {},
 	) => {
-		const autoOp = selectCompatibleBoardOperation(model, references, saved);
+		const autoOp = selectCompatibleGenerationOperation(
+			model,
+			references,
+			saved,
+		);
 		return autoOp === undefined ? saved : { ...saved, operation: autoOp };
 	};
 	assert.deepEqual(deriveParameters(images), { operation: "image-to-3d" });
@@ -335,7 +330,7 @@ test("preselected media preserve explicit operations and replace incompatible de
 		operation: "image-to-3d",
 	});
 	assert.equal(
-		validateBoardGenerationInput({
+		validateGenerationInput({
 			model,
 			prompt: "walk",
 			references: images,
@@ -348,18 +343,22 @@ test("preselected media preserve explicit operations and replace incompatible de
 		parameters: { operation: { ...operation, default: "multi-image-to-3d" } },
 	});
 	assert.equal(
-		selectCompatibleBoardOperation(imageDefault, images),
+		selectCompatibleGenerationOperation(imageDefault, images),
 		"multi-image-to-3d",
 	);
 	assert.equal(
-		selectCompatibleBoardOperation(model, [...images, ...images, ...images]),
+		selectCompatibleGenerationOperation(model, [
+			...images,
+			...images,
+			...images,
+		]),
 		"multi-image-to-3d",
 	);
-	assert.equal(selectCompatibleBoardOperation(model, []), undefined);
+	assert.equal(selectCompatibleGenerationOperation(model, []), undefined);
 	const audio = [reference("audio")];
-	assert.equal(selectCompatibleBoardOperation(model, audio), undefined);
+	assert.equal(selectCompatibleGenerationOperation(model, audio), undefined);
 	assert.equal(modelAcceptsGenerationReferences(model, audio), false);
-	const text = resolveBoardGenerationOperation(model, {
+	const text = resolveGenerationOperation(model, {
 		operation: "text-to-3d",
 	});
 	assert.equal(modelAcceptsGenerationReferences(text, images), false);
@@ -385,7 +384,7 @@ test("roleCounts alone assigns missing frame roles and preserves assigned roles"
 		[undefined, ["first_frame", "last_frame"]],
 		["first_frame", ["last_frame", "first_frame"]],
 	] as const) {
-		const references = normalizeBoardGenerationReferenceRoles(model, [
+		const references = normalizeGenerationReferenceRoles(model, [
 			reference("image"),
 			reference("image", secondRole),
 		]);
@@ -394,12 +393,12 @@ test("roleCounts alone assigns missing frame roles and preserves assigned roles"
 			expected,
 		);
 		assert.equal(
-			validateBoardGenerationInput({ model, references, prompt: "" }),
+			validateGenerationInput({ model, references, prompt: "" }),
 			null,
 		);
 	}
 	assert.equal(
-		validateBoardGenerationInput({
+		validateGenerationInput({
 			model,
 			references: [reference("image", "other")],
 			prompt: "",
@@ -444,11 +443,11 @@ test("media role choices, defaults and validation use the same declaration", () 
 		["frame", "source", "voice"],
 	);
 	assert.equal(
-		validateBoardGenerationInput({ model, references, prompt: "" }),
+		validateGenerationInput({ model, references, prompt: "" }),
 		null,
 	);
 	assert.equal(
-		validateBoardGenerationInput({
+		validateGenerationInput({
 			model,
 			references: [reference("image", "frame"), reference("video", "guide")],
 			prompt: "",
@@ -471,17 +470,14 @@ test("JSON parameters retain unfinished input and submit arrays and objects as v
 			...meshy,
 			parameters: { field: type === "array" ? formats : { type } },
 		});
-		const field = parseBoardGenerationJsonParameter(
-			type,
-			JSON.stringify(value),
-		);
+		const field = parseGenerationJsonParameter(type, JSON.stringify(value));
 		assert.deepEqual(field, value);
-		assert.equal(validateBoardGenerationParameters(model, { field }), null);
-		assert.equal(parseBoardGenerationJsonParameter(type, "  "), undefined);
+		assert.equal(validateGenerationParameters(model, { field }), null);
+		assert.equal(parseGenerationJsonParameter(type, "  "), undefined);
 		for (const text of invalid) {
-			const field = parseBoardGenerationJsonParameter(type, text);
+			const field = parseGenerationJsonParameter(type, text);
 			assert.equal(field, text);
-			assert.equal(validateBoardGenerationParameters(model, { field }), error);
+			assert.equal(validateGenerationParameters(model, { field }), error);
 		}
 	}
 });
@@ -492,7 +488,7 @@ test("drafts restore structured parameters and unfinished JSON text", () => {
 		song2: { harmony: { follow: ["verse"] }, unfinished: "{" },
 	};
 	assert.deepEqual(
-		parseBoardGenerationDraftParameters(JSON.parse(JSON.stringify(saved))),
+		parseGenerationDraftParameters(JSON.parse(JSON.stringify(saved))),
 		saved,
 	);
 });
@@ -519,50 +515,47 @@ test("only the selected or default operation extends the common declaration", ()
 	};
 	const model = cached(declaration);
 	const input = { model, references: [], prompt: "a tree" };
-	assert.equal(validateBoardGenerationInput(input), null);
+	assert.equal(validateGenerationInput(input), null);
 	const editInput = { ...input, parameters: { operation: "edit" } };
-	assert.equal(validateBoardGenerationInput(editInput), "Add image input.");
+	assert.equal(validateGenerationInput(editInput), "Add image input.");
 	assert.equal(
-		validateBoardGenerationInput({
+		validateGenerationInput({
 			...editInput,
 			references: [reference("image")],
 		}),
 		null,
 	);
 	assert.equal(
-		validateBoardGenerationInput({
+		validateGenerationInput({
 			...input,
 			parameters: { operation: "unknown" },
 		}),
 		null,
 	);
-	assert.equal(validateBoardGenerationParameters(model, {}), "Set duration.");
-	assert.equal(validateBoardGenerationParameters(model, { duration: 4 }), null);
+	assert.equal(validateGenerationParameters(model, {}), "Set duration.");
+	assert.equal(validateGenerationParameters(model, { duration: 4 }), null);
 	assert.equal(
-		validateBoardGenerationParameters(model, { operation: "edit" }),
+		validateGenerationParameters(model, { operation: "edit" }),
 		"Set target formats.",
 	);
 	assert.equal(
-		validateBoardGenerationParameters(model, {
+		validateGenerationParameters(model, {
 			operation: "edit",
 			target_formats: ["glb"],
 		}),
 		null,
 	);
 	assert.equal(
-		validateBoardGenerationParameters(model, { operation: "edit", seed: -1 }),
+		validateGenerationParameters(model, { operation: "edit", seed: -1 }),
 		"seed must be at least 0.",
 	);
 	assert.equal(
-		validateBoardGenerationParameters(model, { operation: "unknown" }),
+		validateGenerationParameters(model, { operation: "unknown" }),
 		"Choose a valid operation.",
 	);
 	const required = cached({
 		...declaration,
 		parameters: { operation: { ...operation, default: undefined } },
 	});
-	assert.equal(
-		validateBoardGenerationParameters(required, {}),
-		"Set operation.",
-	);
+	assert.equal(validateGenerationParameters(required, {}), "Set operation.");
 });

@@ -24,6 +24,7 @@ import CenteredLoading from "#lib/components/CenteredLoading.svelte";
 import ChatTimeline from "#lib/components/ChatTimeline.svelte";
 import type { CloudModels } from "#lib/components/composer/runtime-picker.ts";
 import GenerationModelSelectorDialog from "#lib/components/GenerationModelSelectorDialog.svelte";
+import GenerationParameterBar from "#lib/components/generation/GenerationParameterBar.svelte";
 import NewChatBackground from "#lib/components/NewChatBackground.svelte";
 import PricingNotice, {
 	type AnnouncedModel,
@@ -522,6 +523,7 @@ async function handleDraftDrop(event: DragEvent) {
 					onMarkdownRendered={host.handleTimelineMarkdownRendered}
 					onForkTurn={host.handleForkTurn}
 					forkingTurnId={host.forkingTurnId}
+					generationActions={host.generationActions}
 					loading={host.activeSessionInitialLoadingVisible}
 					loadingOlder={activeSessionState?.loadingOlder ?? false}
 					onOpenFile={(target) => {
@@ -677,7 +679,18 @@ async function handleDraftDrop(event: DragEvent) {
 						void host.loadGenerationModelsCatalog();
 						showGenerationModelSelector = true;
 					} : undefined}
+					toolbarExtra={host.composerMode === "generate" && host.activeGenerationModelDeclaration ? generationParameters : undefined}
 				/>
+				{#snippet generationParameters()}
+					{#if host.activeGenerationModelDeclaration}
+						<GenerationParameterBar
+							model={host.activeGenerationModelDeclaration}
+							parameters={host.activeGenerationParameters}
+							disabled={host.sending}
+							onchange={host.setGenerationParameter}
+						/>
+					{/if}
+				{/snippet}
 			</div>
 		</div>
 		<TurnRail

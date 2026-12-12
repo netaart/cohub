@@ -1,8 +1,9 @@
 <script lang="ts">
+import GenerationGrid from "#lib/components/generation/GenerationGrid.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
-import GenerationGrid from "./GenerationGrid.svelte";
 import type { GenerationFeed } from "./generation-feed.svelte.ts";
+import { generationGridPorts } from "./generation-grid-ports.ts";
 import LoadError from "./LoadError.svelte";
 import LoadMoreButton from "./LoadMoreButton.svelte";
 import SessionFileList from "./SessionFileList.svelte";
@@ -35,6 +36,7 @@ const {
 	onInsertReference,
 	onJumpToTurn,
 }: Props = $props();
+const ports = $derived(generationGridPorts(generations));
 
 const locale = $derived(getLocale());
 const sections = createSectionState("cohub:side-panel:session-sections:v1", [
@@ -99,7 +101,8 @@ const showFiles = $derived(fileEntries.length > 0 || filesFailed);
 					<GenerationGrid
 						{tasks}
 						{draggable}
-						resolveRun={(id) => generations?.run(id)}
+						resolveSource={ports.resolveSource}
+						onDragStart={ports.onDragStart}
 						{onOpenTask}
 					/>
 					{#if generations}

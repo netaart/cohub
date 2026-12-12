@@ -60,6 +60,10 @@
         "types": "./dist/media.d.ts",
         "import": "./dist/media.js"
       },
+      "./generation-task": {
+        "types": "./dist/generation-task.d.ts",
+        "import": "./dist/generation-task.js"
+      },
       "./board": {
         "types": "./dist/board/model/index.d.ts",
         "import": "./dist/board/model/index.js"
@@ -139,6 +143,10 @@
     "./media": {
       "types": "./src/media.ts",
       "import": "./src/media.ts"
+    },
+    "./generation-task": {
+      "types": "./src/generation-task.ts",
+      "import": "./src/generation-task.ts"
     },
     "./board": {
       "types": "./src/board/model/index.ts",

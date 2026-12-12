@@ -1,4 +1,5 @@
 export type {
+	MediaAction,
 	MediaItem,
 	MediaSource,
 	MediaType,

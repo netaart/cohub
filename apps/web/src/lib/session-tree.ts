@@ -50,11 +50,7 @@ export type ToolState = {
 	output: string;
 };
 
-export type TurnFooterPhase =
-	| "starting"
-	| "starting_generation"
-	| "waiting_model"
-	| "thinking";
+export type TurnFooterPhase = "starting" | "waiting_model" | "thinking";
 
 export type TimelineItem =
 	| {
@@ -95,6 +91,11 @@ export type TimelineItem =
 			id: string;
 			kind: "compact";
 			turn: SessionTurnRecord;
+	  }
+	| {
+			id: string;
+			kind: "generation";
+			turns: SessionTurnRecord[];
 	  }
 	| {
 			id: string;

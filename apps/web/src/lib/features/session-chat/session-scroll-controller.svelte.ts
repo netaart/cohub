@@ -7,7 +7,8 @@ export type SessionScrollAnchorKind =
 	| "user"
 	| "assistant"
 	| "process"
-	| "compact";
+	| "compact"
+	| "generation";
 
 export type SessionScrollAnchorTarget = {
 	itemKey: string;
@@ -27,7 +28,8 @@ export function isSessionScrollAnchorKind(
 		value === "user" ||
 		value === "assistant" ||
 		value === "process" ||
-		value === "compact"
+		value === "compact" ||
+		value === "generation"
 	);
 }
 

@@ -17,7 +17,7 @@ import {
 	ScrollText,
 	X,
 } from "lucide-svelte";
-import { flushSync, onMount } from "svelte";
+import { flushSync, onMount, type Snippet } from "svelte";
 import ComposerModelTrigger from "#lib/components/composer/ComposerModelTrigger.svelte";
 import ComposerModeMenu from "#lib/components/composer/ComposerModeMenu.svelte";
 import ComposerRuntimePicker from "#lib/components/composer/ComposerRuntimePicker.svelte";
@@ -189,6 +189,7 @@ type Props = {
 	onremoveattachment?: (id: string) => void;
 	onremoveviewport?: (id: string) => void;
 	onModelSelect?: () => void;
+	toolbarExtra?: Snippet;
 	systemPrompt?: ComposerSystemPromptView | null;
 	onpicksystemprompt?: (file: File) => void;
 	ondiscardsystemprompt?: () => void;
@@ -231,6 +232,7 @@ let {
 	onremoveattachment,
 	onremoveviewport,
 	onModelSelect,
+	toolbarExtra,
 	systemPrompt = null,
 	onpicksystemprompt,
 	ondiscardsystemprompt,
@@ -1825,6 +1827,7 @@ const hideQuickActionsForShortViewport = $derived(
 									onclick={() => onModelSelect?.()}
 								/>
 							{/if}
+							{#if toolbarExtra}{@render toolbarExtra()}{/if}
 						</div>
 
 						<div class="flex items-center gap-2">
