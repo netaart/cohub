@@ -6,7 +6,6 @@ import type {
 	PromptTemplateCatalogEntry,
 	SkillCatalogEntry,
 	SpaceMember,
-	VoiceInputClient,
 } from "@neta-art/cohub";
 import {
 	ChevronDown,
@@ -17,7 +16,7 @@ import {
 	ScrollText,
 	X,
 } from "lucide-svelte";
-import { flushSync, onMount, type Snippet } from "svelte";
+import { flushSync, onMount, type Snippet, untrack } from "svelte";
 import ComposerModelTrigger from "#lib/components/composer/ComposerModelTrigger.svelte";
 import ComposerModeMenu from "#lib/components/composer/ComposerModeMenu.svelte";
 import ComposerRuntimePicker from "#lib/components/composer/ComposerRuntimePicker.svelte";
@@ -123,7 +122,6 @@ import {
 	matchMemberMentions,
 } from "#lib/mentions/user.ts";
 import { m } from "#lib/paraglide/messages.js";
-import { sdk } from "#lib/sdk.ts";
 import {
 	buildSlashCommandIndex,
 	type RankedSlashCommand,
@@ -140,6 +138,12 @@ import {
 	entriesFromFiles,
 	type LocalUploadEntry,
 } from "#lib/upload-entries.ts";
+import {
+	getVoiceInputClient,
+	hasUsedVoiceInput,
+	prepareVoiceInput,
+	rememberVoiceInputUse,
+} from "#lib/voice-input.ts";
 
 type SelectedModel = {
 	provider: string;
@@ -180,6 +184,7 @@ type Props = {
 	skills?: SkillCatalogEntry[];
 	skillsLoaded?: boolean;
 	currentSpaceId?: string | null;
+	sessionId?: string | null;
 	mobileAutoFocusOnMount?: boolean;
 	onsubmit: () => void;
 	onabort?: () => void;
@@ -225,6 +230,7 @@ let {
 	skills = [],
 	skillsLoaded = true,
 	currentSpaceId = null,
+	sessionId = null,
 	mobileAutoFocusOnMount = false,
 	onsubmit,
 	onabort,
@@ -295,13 +301,13 @@ const mentionMenuPlacement = $derived<ComposerMenuPlacement>(
 let showModeMenu = $state(false);
 let selectedModeSuggestionIndex = $state(0);
 let dismissedModeSuggestionDraft = $state<string | null>(null);
-let voiceClient: VoiceInputClient | null = null;
+let voiceState = $state<"idle" | "starting" | "listening" | "stopping">("idle");
+let voiceSessionToken = 0;
 let voicePrefix = "";
 let voiceSuffix = "";
 let voiceCommittedText = "";
-let voicePartialText = $state("");
-let isVoiceRecording = $state(false);
-let isVoiceStarting = $state(false);
+let voiceDraft = "";
+let voiceButtonEl = $state<HTMLButtonElement | null>(null);
 let voiceError = $state<string | null>(null);
 let voiceDenied = $state(false);
 const composerInsertRanges = new Map<
@@ -693,7 +699,12 @@ function applyComposerModeCommand(next: ComposerMode) {
 }
 
 function applyVoiceText(partialText = "") {
+	if (value !== voiceDraft) {
+		closeVoiceInput();
+		return;
+	}
 	value = voicePrefix + voiceCommittedText + partialText + voiceSuffix;
+	voiceDraft = value;
 	requestAnimationFrame(() => {
 		const cursor =
 			voicePrefix.length + voiceCommittedText.length + partialText.length;
@@ -703,49 +714,51 @@ function applyVoiceText(partialText = "") {
 	});
 }
 
+$effect(() => {
+	void sessionId;
+	untrack(closeVoiceInput);
+});
+
 async function startVoiceInput() {
-	if (disabled || sending || isVoiceRecording || isVoiceStarting) return;
+	if (disabled || sending || voiceState !== "idle") return;
+	const token = ++voiceSessionToken;
+	const isCurrent = () => token === voiceSessionToken;
 	voiceError = null;
 	voiceDenied = false;
-	isVoiceStarting = true;
+	voiceState = "starting";
 	syncCaretFromDom();
-	const start = caret.start;
-	const end = caret.end;
-	voicePrefix = value.slice(0, start);
-	voiceSuffix = value.slice(end);
+	voicePrefix = value.slice(0, caret.start);
+	voiceSuffix = value.slice(caret.end);
 	voiceCommittedText = "";
-	voicePartialText = "";
-	const client = sdk.voice.createInputClient({
-		onPartial: (text) => {
-			if (voiceClient !== client) return;
-			voicePartialText = text;
-			applyVoiceText(text);
-		},
-		onFinal: (text) => {
-			if (voiceClient !== client) return;
-			voiceCommittedText += text;
-			voicePartialText = "";
-			applyVoiceText();
-		},
-		onError: (message) => {
-			if (voiceClient !== client) return;
-			voiceError = message;
-		},
-		onDone: () => {
-			if (voiceClient !== client) return;
-			isVoiceRecording = false;
-			isVoiceStarting = false;
-			voiceClient = null;
-			client.close();
-		},
-	});
-	voiceClient = client;
+	voiceDraft = value;
+	const client = getVoiceInputClient();
+	client.cancel();
 	try {
-		await client.start();
-		if (voiceClient !== client) return;
-		isVoiceRecording = true;
+		await client.start({
+			onListening: () => {
+				rememberVoiceInputUse();
+				if (isCurrent() && voiceState === "starting") voiceState = "listening";
+			},
+			onLevel: (level) => {
+				if (isCurrent()) setVoiceLevel(level);
+			},
+			onPartial: (text) => {
+				if (isCurrent()) applyVoiceText(text);
+			},
+			onFinal: (text) => {
+				if (!isCurrent()) return;
+				voiceCommittedText += text;
+				applyVoiceText();
+			},
+			onError: (message) => {
+				if (isCurrent()) voiceError = message;
+			},
+			onDone: () => {
+				if (isCurrent()) resetVoiceInput();
+			},
+		});
 	} catch (error) {
-		if (voiceClient !== client) return;
+		if (!isCurrent()) return;
 		voiceDenied =
 			error instanceof DOMException && error.name === "NotAllowedError";
 		voiceError = voiceDenied
@@ -753,35 +766,41 @@ async function startVoiceInput() {
 			: error instanceof Error
 				? error.message
 				: "Voice input failed";
-		isVoiceStarting = false;
-		isVoiceRecording = false;
-		voiceClient = null;
-		client.close();
-	} finally {
-		if (voiceClient === client) isVoiceStarting = false;
+		resetVoiceInput();
 	}
 }
 
 function toggleVoiceInput() {
-	if (isVoiceRecording) {
-		stopVoiceInput();
-		return;
+	if (voiceState === "idle") void startVoiceInput();
+	else if (voiceState === "starting") closeVoiceInput();
+	else if (voiceState === "listening") {
+		voiceState = "stopping";
+		setVoiceLevel(0);
+		getVoiceInputClient().stop();
 	}
-	void startVoiceInput();
 }
 
-function stopVoiceInput() {
-	if (!isVoiceRecording) return;
-	isVoiceRecording = false;
-	voiceClient?.stop();
+function prewarmVoiceInput() {
+	if (!disabled && voiceState === "idle") prepareVoiceInput();
+}
+
+function setVoiceLevel(level: number) {
+	voiceButtonEl?.style.setProperty(
+		"--voice-level",
+		Math.min(1, Math.sqrt(level) * 2.5).toFixed(3),
+	);
+}
+
+function resetVoiceInput() {
+	voiceSessionToken += 1;
+	voiceState = "idle";
+	setVoiceLevel(0);
 }
 
 function closeVoiceInput() {
-	const client = voiceClient;
-	voiceClient = null;
-	isVoiceRecording = false;
-	isVoiceStarting = false;
-	client?.close();
+	if (voiceState === "idle") return;
+	resetVoiceInput();
+	getVoiceInputClient().cancel();
 }
 
 function applyPromptTemplate(item: RankedSlashCommand) {
@@ -922,6 +941,7 @@ function handleComposerFocus() {
 	syncCaretFromDom();
 	refreshMentionState();
 	prewarmSpaceMentionCorpus(authStore.userUuid);
+	if (hasUsedVoiceInput()) prewarmVoiceInput();
 	if (
 		slashCommandActive &&
 		(slashCommandResults.length > 0 || slashCommandLoading)
@@ -1831,10 +1851,10 @@ const hideQuickActionsForShortViewport = $derived(
 						</div>
 
 						<div class="flex items-center gap-2">
-							{#if isVoiceStarting || isVoiceRecording || voiceError}
+							{#if voiceState === "starting" || voiceState === "listening" || voiceError}
 								{#if voiceDenied && canOpenHostPermissionSettings("microphone")}<button type="button" class="shrink-0 text-[11px] leading-none text-brand hover:underline" onclick={() => void openHostPermissionSettings("microphone")}>{m.permission_open_settings({}, { locale })}</button>{/if}
 								<span class={`max-w-[160px] truncate text-[11px] leading-none ${voiceError ? 'text-error-soft' : 'text-text-placeholder'}`}>
-									{voiceError ?? (isVoiceStarting ? 'Starting…' : 'Listening')}
+									{voiceError ?? (voiceState === "starting" ? m.composer_voice_starting({}, { locale }) : m.composer_voice_listening({}, { locale }))}
 								</span>
 							{/if}
 							{#if hasTextareaOverflow || isComposerExpanded}
@@ -1856,12 +1876,16 @@ const hideQuickActionsForShortViewport = $derived(
 							{/if}
 							<button
 								type="button"
-								class={`voice-record-button relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${isVoiceRecording ? 'border-brand/45 bg-brand text-brand-contrast-fg shadow-sm' : isVoiceStarting ? 'border-border-subtle bg-bg-hover-strong text-text-secondary' : 'border-transparent text-text-tertiary hover:bg-bg-hover hover:text-text-primary'}`}
-								disabled={disabled || sending || isVoiceStarting}
-								title={isVoiceRecording ? m.composer_stop_voice({}, { locale }) : m.composer_start_voice({}, { locale })}
-								aria-label={isVoiceRecording ? m.composer_stop_voice({}, { locale }) : m.composer_start_voice({}, { locale })}
-								aria-pressed={isVoiceRecording}
+								bind:this={voiceButtonEl}
+								class={`voice-record-button relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border disabled:cursor-not-allowed disabled:opacity-50 ${voiceState === 'listening' ? 'voice-record-button-live border-brand/45 bg-brand text-brand-contrast-fg' : voiceState === 'idle' ? 'border-transparent text-text-tertiary hover:bg-bg-hover hover:text-text-primary' : 'border-border-subtle bg-bg-hover-strong text-text-secondary'}`}
+								disabled={voiceState === "idle" ? disabled || sending : voiceState === "stopping"}
+								title={voiceState === "idle" ? m.composer_start_voice({}, { locale }) : m.composer_stop_voice({}, { locale })}
+								aria-label={voiceState === "idle" ? m.composer_start_voice({}, { locale }) : m.composer_stop_voice({}, { locale })}
+								aria-pressed={voiceState !== "idle"}
 								oncontextmenu={(event) => event.preventDefault()}
+								onpointerenter={prewarmVoiceInput}
+								onpointerdown={prewarmVoiceInput}
+								onfocus={prewarmVoiceInput}
 								onclick={toggleVoiceInput}
 							>
 								<Mic class="h-4 w-4" />
@@ -1910,6 +1934,22 @@ const hideQuickActionsForShortViewport = $derived(
 		-webkit-user-select: none;
 		user-select: none;
 		-webkit-touch-callout: none;
+		transition:
+			color 150ms,
+			background-color 150ms,
+			border-color 150ms,
+			box-shadow 90ms linear;
+	}
+
+	.voice-record-button-live {
+		box-shadow: 0 0 0 calc(var(--voice-level, 0) * 6px)
+			color-mix(in srgb, var(--brand) 24%, transparent);
+	}
+
+	@media (prefers-reduced-motion: reduce) {
+		.voice-record-button-live {
+			box-shadow: none;
+		}
 	}
 
 	.composer-input-shell textarea,

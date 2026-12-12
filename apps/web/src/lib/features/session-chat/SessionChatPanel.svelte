@@ -659,6 +659,7 @@ async function handleDraftDrop(event: DragEvent) {
 						? m.chat_write_note({}, { locale })
 						: m.chat_send_message({}, { locale })}
 					currentSpaceId={host.spaceId}
+					sessionId={activeSessionId}
 					mobileAutoFocusOnMount={isNewSessionRoute && !activeSessionId}
 					promptTemplates={host.promptTemplates}
 					promptTemplatesLoaded={host.promptTemplatesLoaded}

@@ -637,6 +637,8 @@
 	"composer_collapse": "收起输入框",
 	"composer_start_voice": "开始语音输入",
 	"composer_stop_voice": "停止语音输入",
+	"composer_voice_starting": "正在启动…",
+	"composer_voice_listening": "正在聆听",
 	"composer_generate": "生成",
 	"composer_agent": "Agent",
 	"composer_note": "记录",

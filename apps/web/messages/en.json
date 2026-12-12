@@ -637,6 +637,8 @@
 	"composer_collapse": "Collapse composer",
 	"composer_start_voice": "Start voice input",
 	"composer_stop_voice": "Stop voice input",
+	"composer_voice_starting": "Starting…",
+	"composer_voice_listening": "Listening",
 	"composer_generate": "Generate",
 	"composer_agent": "Agent",
 	"composer_note": "Note",

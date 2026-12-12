@@ -3,10 +3,13 @@ import { resolveVoiceInputWebsocketUrl } from "./environment.js";
 
 export type VoiceInputEvent = {
   type: string;
+  requestId?: string | null;
   payload?: Record<string, unknown>;
 };
 
 export type VoiceInputCallbacks = {
+  onListening?: () => void;
+  onLevel?: (level: number) => void;
   onPartial?: (text: string) => void;
   onFinal?: (text: string) => void;
   onError?: (message: string) => void;
@@ -40,9 +43,63 @@ export type WebSocketConstructor = new (url: string) => WebSocketLike;
 const TARGET_SAMPLE_RATE = 16_000;
 const CHUNK_MS = 200;
 const CHUNK_SAMPLES = (TARGET_SAMPLE_RATE * CHUNK_MS) / 1000;
+const PROCESSOR_BUFFER_SIZE = 2048;
 const DEFAULT_CONNECTION_TIMEOUT_MS = 10_000;
 const DEFAULT_IDLE_CONNECTION_TIMEOUT_MS = 30 * 60_000;
+const PREPARED_IDLE_CONNECTION_TIMEOUT_MS = 2 * 60_000;
+const HEARTBEAT_INTERVAL_MS = 20_000;
+const STALE_CONNECTION_MS = HEARTBEAT_INTERVAL_MS * 2;
+const STOP_TIMEOUT_MS = 5_000;
 const WEBSOCKET_OPEN = 1;
+
+type Timer = ReturnType<typeof globalThis.setTimeout>;
+
+type Deferred = {
+  promise: Promise<void>;
+  resolve: () => void;
+  reject: (error: Error) => void;
+};
+
+type AudioCapture = {
+  audioContext: AudioContext;
+  stream: MediaStream | null;
+  source: MediaStreamAudioSourceNode | null;
+  processor: ScriptProcessorNode | null;
+};
+
+type VoiceSession = {
+  requestId: string;
+  callbacks: VoiceInputCallbacks;
+  capture: AudioCapture | null;
+  pendingSamples: number[];
+  pendingAudio: string[];
+  asrRequested: boolean;
+  asrStarted: boolean;
+  asrStartWaiter: Deferred | null;
+  started: Promise<void> | null;
+  stopRequested: boolean;
+  stopTimer: Timer | null;
+};
+
+class UnauthorizedError extends Error {
+  constructor() {
+    super("Sign in again to use voice input");
+  }
+}
+
+const createDeferred = (): Deferred => {
+  let resolve!: () => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<void>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  promise.catch(() => undefined);
+  return { promise, resolve, reject };
+};
+
+const createRequestId = () =>
+  globalThis.crypto?.randomUUID?.() ?? `voice-${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 
 const getDefaultWebSocket = (): WebSocketConstructor => {
   const WebSocketImpl = globalThis.WebSocket;
@@ -55,6 +112,15 @@ const getDefaultAudioContext = () => {
     webkitAudioContext?: typeof AudioContext;
   };
   return context.AudioContext ?? context.webkitAudioContext;
+};
+
+const isMicrophoneGranted = async () => {
+  try {
+    const status = await globalThis.navigator?.permissions?.query({ name: "microphone" as PermissionName });
+    return status?.state === "granted";
+  } catch {
+    return false;
+  }
 };
 
 const encodeBase64 = (bytes: Uint8Array) => {
@@ -95,6 +161,12 @@ const resampleTo16k = (input: Float32Array, inputSampleRate: number) => {
   return output;
 };
 
+const rootMeanSquare = (samples: Float32Array) => {
+  let sum = 0;
+  for (let i = 0; i < samples.length; i += 1) sum += (samples[i] ?? 0) ** 2;
+  return samples.length > 0 ? Math.sqrt(sum / samples.length) : 0;
+};
+
 const getErrorCode = (event: VoiceInputEvent) => {
   const code = event.payload?.code;
   return typeof code === "string" ? code : null;
@@ -114,29 +186,15 @@ export class VoiceInputClient {
   private readonly callbacks: VoiceInputCallbacks;
 
   private socket: WebSocketLike | null = null;
-  private stream: MediaStream | null = null;
-  private audioContext: AudioContext | null = null;
-  private processor: ScriptProcessorNode | null = null;
-  private source: MediaStreamAudioSourceNode | null = null;
-  private pendingSamples: number[] = [];
-  private pendingAudio: string[] = [];
-  private started = false;
-  private asrStarted = false;
   private authenticated = false;
-  private intentionalClose = false;
-  private startPromise: Promise<void> | null = null;
-  private socketOpenPromise: Promise<void> | null = null;
-  private idleCloseTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
-  private authWaiter: {
-    promise: Promise<void>;
-    resolve: () => void;
-    reject: (error: Error) => void;
-  } | null = null;
-  private asrStartWaiter: {
-    promise: Promise<void>;
-    resolve: () => void;
-    reject: (error: Error) => void;
-  } | null = null;
+  private connectPromise: Promise<void> | null = null;
+  private authWaiter: Deferred | null = null;
+  private heartbeatTimer: ReturnType<typeof globalThis.setInterval> | null = null;
+  private awaitingPong = false;
+  private lastMessageAt = 0;
+  private hasRunSession = false;
+  private idleCloseTimer: Timer | null = null;
+  private session: VoiceSession | null = null;
 
   constructor(options: VoiceInputClientOptions = {}) {
     this.url = resolveVoiceInputWebsocketUrl({ env: options.env, url: options.url });
@@ -147,60 +205,338 @@ export class VoiceInputClient {
     this.callbacks = options.callbacks ?? {};
   }
 
-  async start() {
-    if (this.startPromise) return this.startPromise;
-    if (this.started) return;
-
-    this.startPromise = this.startInternal().finally(() => {
-      this.startPromise = null;
-    });
-    return this.startPromise;
+  prepare() {
+    return this.connect();
   }
 
-  stop() {
-    if (this.pendingSamples.length > 0) this.sendAudio(new Float32Array(this.pendingSamples.splice(0)));
-    this.flushPendingAudio();
-    if (this.asrStarted) this.send({ type: "asr.stop" });
-    this.cleanupAudio();
-    this.started = false;
-    this.scheduleIdleClose();
-  }
-
-  cancel() {
-    if (this.asrStarted) this.send({ type: "asr.cancel" });
-    this.cleanupAudio();
-    this.started = false;
-    this.scheduleIdleClose();
-  }
-
-  close() {
-    this.intentionalClose = true;
+  start(callbacks: VoiceInputCallbacks = this.callbacks): Promise<void> {
+    if (this.session) return this.session.started ?? Promise.resolve();
+    const session: VoiceSession = {
+      requestId: createRequestId(),
+      callbacks,
+      capture: null,
+      pendingSamples: [],
+      pendingAudio: [],
+      asrRequested: false,
+      asrStarted: false,
+      asrStartWaiter: null,
+      started: null,
+      stopRequested: false,
+      stopTimer: null,
+    };
+    this.session = session;
     this.clearIdleCloseTimer();
-    this.cleanupAudio();
-    this.closeSocket();
-    this.started = false;
+    session.started = this.runSession(session);
+    return session.started;
   }
 
-  private async startInternal() {
-    this.clearIdleCloseTimer();
-    this.started = true;
-    this.asrStarted = false;
-    this.pendingAudio = [];
-    this.intentionalClose = false;
-
+  private async runSession(session: VoiceSession) {
     try {
-      await this.withConnectionTimeout(Promise.all([this.setupAudio(), this.ensureAuthenticatedSocket()]));
-      await this.withConnectionTimeout(this.startAsrSession());
+      const microphone = this.startCapture(session);
+      await Promise.all([microphone, this.startAsr(session, microphone)]);
     } catch (error) {
-      this.cleanupAudio();
-      this.started = false;
-      this.scheduleIdleClose();
+      if (this.session !== session) return;
+      this.endSession(session, { cancel: true, notify: false });
       throw error;
     }
   }
 
+  stop() {
+    const session = this.session;
+    if (!session || session.stopRequested) return;
+    session.stopRequested = true;
+    if (session.pendingSamples.length > 0) this.sendAudio(session, new Float32Array(session.pendingSamples.splice(0)));
+    this.releaseCapture(session);
+    if (session.asrStarted) this.sendStop(session);
+  }
+
+  cancel() {
+    if (this.session) this.endSession(this.session, { cancel: true });
+  }
+
+  close() {
+    this.cancel();
+    this.clearIdleCloseTimer();
+    this.closeSocket();
+  }
+
+  private async startCapture(session: VoiceSession) {
+    const mediaDevices = globalThis.navigator?.mediaDevices;
+    if (!mediaDevices?.getUserMedia) throw new Error("Microphone input is not available in this environment");
+    const AudioContextImpl = getDefaultAudioContext();
+    if (!AudioContextImpl) throw new Error("AudioContext is not available in this environment");
+
+    // Create and resume the context before any await so it stays inside the user gesture.
+    const capture: AudioCapture = { audioContext: new AudioContextImpl(), stream: null, source: null, processor: null };
+    session.capture = capture;
+    const resumed = capture.audioContext.resume().catch(() => undefined);
+
+    capture.stream = await mediaDevices.getUserMedia({ audio: { channelCount: 1 } }).catch((error: unknown) => {
+      this.releaseCapture(session);
+      throw error;
+    });
+    await resumed;
+    if (session.capture !== capture || session.stopRequested || this.session !== session) {
+      this.stopCapture(capture);
+      return;
+    }
+
+    const { audioContext } = capture;
+    capture.source = audioContext.createMediaStreamSource(capture.stream);
+    capture.processor = audioContext.createScriptProcessor(PROCESSOR_BUFFER_SIZE, 1, 1);
+    capture.processor.onaudioprocess = (event) => {
+      this.handleAudio(session, event.inputBuffer.getChannelData(0), audioContext.sampleRate);
+    };
+    capture.source.connect(capture.processor);
+    capture.processor.connect(audioContext.destination);
+    session.callbacks.onListening?.();
+  }
+
+  private async startAsr(session: VoiceSession, microphone: Promise<void>) {
+    const [granted] = await Promise.all([isMicrophoneGranted(), this.connect()]);
+    if (!granted) {
+      await microphone;
+      await this.connect();
+    }
+    if (this.session !== session) return;
+    if (this.socket?.readyState !== WEBSOCKET_OPEN) throw new Error("Voice connection closed. Try again.");
+
+    const waiter = createDeferred();
+    session.asrStartWaiter = waiter;
+    session.asrRequested = true;
+    this.send({ type: "asr.start", requestId: session.requestId });
+    await this.withConnectionTimeout(waiter.promise);
+  }
+
+  private handleAudio(session: VoiceSession, samples: Float32Array, sampleRate: number) {
+    if (this.session !== session || session.stopRequested) return;
+    session.callbacks.onLevel?.(rootMeanSquare(samples));
+    const resampled = resampleTo16k(samples, sampleRate);
+    for (const sample of resampled) session.pendingSamples.push(sample);
+    while (session.pendingSamples.length >= CHUNK_SAMPLES) {
+      this.sendAudio(session, new Float32Array(session.pendingSamples.splice(0, CHUNK_SAMPLES)));
+    }
+  }
+
+  private sendAudio(session: VoiceSession, samples: Float32Array) {
+    const audio = encodeBase64(floatToPcm16(samples));
+    if (!session.asrStarted) {
+      session.pendingAudio.push(audio);
+      return;
+    }
+    this.send({ type: "asr.audio", requestId: session.requestId, payload: { audio } });
+  }
+
+  private flushPendingAudio(session: VoiceSession) {
+    for (const audio of session.pendingAudio.splice(0)) {
+      this.send({ type: "asr.audio", requestId: session.requestId, payload: { audio } });
+    }
+  }
+
+  private sendStop(session: VoiceSession) {
+    this.flushPendingAudio(session);
+    this.send({ type: "asr.stop", requestId: session.requestId });
+    session.stopTimer = globalThis.setTimeout(
+      () => this.endSession(session, { cancel: true, error: "Voice input timed out. Try again." }),
+      STOP_TIMEOUT_MS,
+    );
+  }
+
+  private endSession(session: VoiceSession, options: { cancel?: boolean; error?: string; notify?: boolean } = {}) {
+    if (this.session !== session) return;
+    this.session = null;
+    if (session.stopTimer) globalThis.clearTimeout(session.stopTimer);
+    session.asrStartWaiter?.reject(new Error("Voice input ended"));
+    session.asrStartWaiter = null;
+    if (options.cancel && session.asrRequested) this.send({ type: "asr.cancel", requestId: session.requestId });
+    this.releaseCapture(session);
+    session.pendingSamples = [];
+    session.pendingAudio = [];
+    if (options.error) session.callbacks.onError?.(options.error);
+    if (options.notify !== false) session.callbacks.onDone?.();
+    if (this.socket) this.scheduleIdleClose();
+  }
+
+  private releaseCapture(session: VoiceSession) {
+    const capture = session.capture;
+    session.capture = null;
+    if (capture) this.stopCapture(capture);
+  }
+
+  private stopCapture(capture: AudioCapture) {
+    if (capture.processor) capture.processor.onaudioprocess = null;
+    capture.processor?.disconnect();
+    capture.source?.disconnect();
+    capture.stream?.getTracks().forEach((track) => {
+      track.stop();
+    });
+    void capture.audioContext.close().catch(() => undefined);
+  }
+
+  private connect(): Promise<void> {
+    if (this.connectPromise) return this.connectPromise;
+    if (this.socket?.readyState === WEBSOCKET_OPEN && this.authenticated) {
+      if (this.session?.asrRequested || Date.now() - this.lastMessageAt < STALE_CONNECTION_MS) return Promise.resolve();
+      this.closeSocket();
+    }
+    this.connectPromise = this.withConnectionTimeout(this.openAndAuthenticate())
+      .catch((error: unknown) => {
+        this.closeSocket();
+        throw error;
+      })
+      .finally(() => {
+        this.connectPromise = null;
+      });
+    return this.connectPromise;
+  }
+
+  private async openAndAuthenticate() {
+    const [socket, token] = await Promise.all([this.openSocket(), this.readAccessToken(false)]);
+    try {
+      await this.authenticate(socket, token);
+    } catch (error) {
+      if (!(error instanceof UnauthorizedError)) throw error;
+      await this.authenticate(socket, await this.readAccessToken(true));
+    }
+    this.startHeartbeat();
+    if (!this.session) this.scheduleIdleClose();
+  }
+
+  private async readAccessToken(forceRefresh: boolean) {
+    const token = await this.getAccessToken?.({ forceRefresh });
+    if (!token) throw new Error("Sign in to use voice input");
+    return token;
+  }
+
+  private async authenticate(socket: WebSocketLike, token: string) {
+    if (this.socket !== socket) throw new Error("Voice connection closed");
+    this.authWaiter?.reject(new Error("Voice authentication superseded"));
+    const waiter = createDeferred();
+    this.authWaiter = waiter;
+    this.send({ type: "auth", payload: { token } });
+    await waiter.promise;
+  }
+
+  private openSocket() {
+    this.closeSocket();
+    const socket = new this.WebSocketImpl(this.url);
+    this.socket = socket;
+    this.hasRunSession = false;
+
+    return new Promise<WebSocketLike>((resolve, reject) => {
+      socket.onopen = () => resolve(socket);
+      socket.onerror = () => reject(new Error("Voice service unavailable"));
+      socket.onclose = (event) => {
+        reject(new Error(event.reason || "Voice connection closed"));
+        this.handleConnectionLost(socket);
+      };
+      socket.onmessage = (event) => {
+        if (this.socket !== socket) return;
+        this.awaitingPong = false;
+        this.lastMessageAt = Date.now();
+        let message: VoiceInputEvent;
+        try {
+          message = JSON.parse(String(event.data)) as VoiceInputEvent;
+        } catch {
+          this.handleConnectionLost(socket, "Voice service sent invalid data. Try again.");
+          socket.close();
+          return;
+        }
+        this.handleMessage(message);
+      };
+    });
+  }
+
+  private handleMessage(message: VoiceInputEvent) {
+    if (message.type === "system.auth.ok") {
+      this.authenticated = true;
+      this.authWaiter?.resolve();
+      this.authWaiter = null;
+      return;
+    }
+
+    if (message.type === "asr.error" && !this.authenticated && getErrorCode(message) === "UNAUTHORIZED") {
+      this.authWaiter?.reject(new UnauthorizedError());
+      this.authWaiter = null;
+      return;
+    }
+
+    const session = this.session;
+    const requestId = typeof message.requestId === "string" ? message.requestId : null;
+    if (!session || (requestId && requestId !== session.requestId)) return;
+    const text = typeof message.payload?.text === "string" ? message.payload.text : "";
+
+    switch (message.type) {
+      case "asr.started":
+        session.asrStarted = true;
+        this.hasRunSession = true;
+        if (session.stopRequested) this.sendStop(session);
+        else this.flushPendingAudio(session);
+        session.asrStartWaiter?.resolve();
+        session.asrStartWaiter = null;
+        return;
+      case "asr.partial":
+        session.callbacks.onPartial?.(text);
+        return;
+      case "asr.final":
+        session.callbacks.onFinal?.(text);
+        return;
+      case "asr.error":
+        if (session.asrStartWaiter) {
+          session.asrStartWaiter.reject(new Error(getErrorMessage(message)));
+          session.asrStartWaiter = null;
+          return;
+        }
+        session.callbacks.onError?.(getErrorMessage(message));
+        return;
+      case "asr.done":
+        this.endSession(session);
+        return;
+    }
+  }
+
+  private handleConnectionLost(socket: WebSocketLike, error = "Voice connection closed. Try again.") {
+    if (this.socket !== socket) return;
+    this.socket = null;
+    this.authenticated = false;
+    this.stopHeartbeat();
+    this.clearIdleCloseTimer();
+    this.authWaiter?.reject(new Error("Voice connection closed"));
+    this.authWaiter = null;
+
+    const session = this.session;
+    if (!session) return;
+    if (session.asrStartWaiter) {
+      session.asrStartWaiter.reject(new Error(error));
+      session.asrStartWaiter = null;
+    } else if (session.asrStarted) {
+      this.endSession(session, { error });
+    }
+  }
+
+  private startHeartbeat() {
+    this.stopHeartbeat();
+    this.awaitingPong = false;
+    this.heartbeatTimer = globalThis.setInterval(() => {
+      const socket = this.socket;
+      if (!socket) return;
+      if (this.awaitingPong) {
+        this.handleConnectionLost(socket);
+        socket.close();
+        return;
+      }
+      this.awaitingPong = true;
+      this.send({ type: "ping" });
+    }, HEARTBEAT_INTERVAL_MS);
+  }
+
+  private stopHeartbeat() {
+    if (this.heartbeatTimer) globalThis.clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
+  }
+
   private async withConnectionTimeout<T>(promise: Promise<T>) {
-    let timeout: ReturnType<typeof globalThis.setTimeout> | null = null;
+    let timeout: Timer | null = null;
     try {
       return await Promise.race([
         promise,
@@ -216,256 +552,34 @@ export class VoiceInputClient {
     }
   }
 
-  private async ensureAuthenticatedSocket() {
-    if (this.socket?.readyState === WEBSOCKET_OPEN && this.authenticated) return;
-
-    await this.ensureSocketOpen();
-    if (this.authenticated) return;
-
-    try {
-      await this.authenticate(false);
-    } catch (error) {
-      if (!(error instanceof Error) || error.message !== "UNAUTHORIZED") throw error;
-      await this.authenticate(true);
-    }
-  }
-
-  private async ensureSocketOpen() {
-    if (this.socket?.readyState === WEBSOCKET_OPEN) return;
-    if (this.socketOpenPromise) return this.socketOpenPromise;
-
-    this.authenticated = false;
-    this.intentionalClose = false;
-    this.socket = new this.WebSocketImpl(this.url);
-
-    this.socketOpenPromise = new Promise<void>((resolve, reject) => {
-      const socket = this.socket;
-      if (!socket) return reject(new Error("Voice service unavailable"));
-
-      socket.onopen = () => resolve();
-      socket.onerror = () => reject(new Error("Voice service unavailable"));
-      socket.onclose = (event) => {
-        this.authenticated = false;
-        this.socketOpenPromise = null;
-        this.rejectAuthWaiter(new Error("Voice connection closed"));
-        this.rejectAsrStartWaiter(new Error("Voice connection closed"));
-        if (this.socket === socket) this.socket = null;
-        if (!this.intentionalClose && this.started) {
-          this.cleanupAudio();
-          this.started = false;
-          this.callbacks.onError?.("Voice connection closed. Try again.");
-          this.callbacks.onDone?.();
-        }
-        if (socket.readyState !== WEBSOCKET_OPEN) {
-          reject(new Error(event.reason || "Voice connection closed"));
-        }
-      };
-      socket.onmessage = (event) => {
-        try {
-          this.handleMessage(event);
-        } catch {
-          this.closeWithError("Voice service sent invalid data. Try again.");
-        }
-      };
-    }).finally(() => {
-      this.socketOpenPromise = null;
-    });
-
-    return this.socketOpenPromise;
-  }
-
-  private async authenticate(forceRefresh: boolean) {
-    const token = await this.getAccessToken?.({ forceRefresh });
-    if (!token) throw new Error("Sign in to use voice input");
-
-    const waiter = this.createAuthWaiter();
-    this.send({ type: "auth", payload: { token } });
-    await waiter.promise;
-  }
-
-  private async startAsrSession() {
-    const waiter = this.createAsrStartWaiter();
-    this.send({ type: "asr.start" });
-    await waiter.promise;
-  }
-
-  private createAuthWaiter() {
-    this.rejectAuthWaiter(new Error("superseded auth waiter"));
-    let resolve!: () => void;
-    let reject!: (error: Error) => void;
-    const promise = new Promise<void>((res, rej) => {
-      resolve = res;
-      reject = rej;
-    });
-    this.authWaiter = { promise, resolve, reject };
-    return this.authWaiter;
-  }
-
-  private resolveAuthWaiter() {
-    if (!this.authWaiter) return;
-    this.authWaiter.resolve();
-    this.authWaiter = null;
-  }
-
-  private rejectAuthWaiter(error: Error) {
-    if (!this.authWaiter) return;
-    this.authWaiter.reject(error);
-    this.authWaiter = null;
-  }
-
-  private createAsrStartWaiter() {
-    this.rejectAsrStartWaiter(new Error("superseded asr start waiter"));
-    let resolve!: () => void;
-    let reject!: (error: Error) => void;
-    const promise = new Promise<void>((res, rej) => {
-      resolve = res;
-      reject = rej;
-    });
-    this.asrStartWaiter = { promise, resolve, reject };
-    return this.asrStartWaiter;
-  }
-
-  private resolveAsrStartWaiter() {
-    if (!this.asrStartWaiter) return;
-    this.asrStartWaiter.resolve();
-    this.asrStartWaiter = null;
-  }
-
-  private rejectAsrStartWaiter(error: Error) {
-    if (!this.asrStartWaiter) return;
-    this.asrStartWaiter.reject(error);
-    this.asrStartWaiter = null;
-  }
-
-  private closeWithError(message: string) {
-    this.callbacks.onError?.(message);
-    this.close();
-    this.callbacks.onDone?.();
-  }
-
-  private async setupAudio() {
-    const mediaDevices = globalThis.navigator?.mediaDevices;
-    if (!mediaDevices) throw new Error("Microphone input is not available in this environment");
-    const AudioContextImpl = getDefaultAudioContext();
-    if (!AudioContextImpl) throw new Error("AudioContext is not available in this environment");
-
-    this.stream = await mediaDevices.getUserMedia({ audio: true });
-    this.audioContext = new AudioContextImpl();
-    await this.audioContext.resume().catch(() => undefined);
-    this.source = this.audioContext.createMediaStreamSource(this.stream);
-    this.processor = this.audioContext.createScriptProcessor(4096, 1, 1);
-    this.processor.onaudioprocess = (event) => {
-      const samples = event.inputBuffer.getChannelData(0);
-      const resampled = resampleTo16k(samples, this.audioContext?.sampleRate ?? TARGET_SAMPLE_RATE);
-      for (const sample of resampled) this.pendingSamples.push(sample);
-      while (this.pendingSamples.length >= CHUNK_SAMPLES) {
-        const chunk = this.pendingSamples.splice(0, CHUNK_SAMPLES);
-        this.sendAudio(new Float32Array(chunk));
-      }
-    };
-    this.source.connect(this.processor);
-    this.processor.connect(this.audioContext.destination);
-  }
-
-  private sendAudio(samples: Float32Array) {
-    const audio = encodeBase64(floatToPcm16(samples));
-    if (!this.asrStarted) {
-      this.pendingAudio.push(audio);
-      return;
-    }
-    this.send({ type: "asr.audio", payload: { audio } });
-  }
-
-  private flushPendingAudio() {
-    if (!this.asrStarted) return;
-    for (const audio of this.pendingAudio.splice(0)) {
-      this.send({ type: "asr.audio", payload: { audio } });
-    }
-  }
-
   private send(message: Record<string, unknown>) {
     if (this.socket?.readyState === WEBSOCKET_OPEN) this.socket.send(JSON.stringify(message));
-  }
-
-  private handleMessage(event: MessageEvent) {
-    const data = JSON.parse(String(event.data)) as VoiceInputEvent;
-    const text = typeof data.payload?.text === "string" ? data.payload.text : "";
-
-    if (data.type === "system.auth.ok") {
-      this.authenticated = true;
-      this.resolveAuthWaiter();
-      return data;
-    }
-
-    if (data.type === "asr.started") {
-      this.asrStarted = true;
-      this.flushPendingAudio();
-      this.resolveAsrStartWaiter();
-      return data;
-    }
-
-    if (data.type === "asr.error") {
-      const message = getErrorMessage(data);
-      const code = getErrorCode(data);
-      if (code === "UNAUTHORIZED") {
-        this.authenticated = false;
-        this.rejectAuthWaiter(new Error("UNAUTHORIZED"));
-      }
-      this.rejectAsrStartWaiter(new Error(message));
-      this.callbacks.onError?.(message);
-      return data;
-    }
-
-    if (data.type === "asr.partial") this.callbacks.onPartial?.(text);
-    if (data.type === "asr.final") this.callbacks.onFinal?.(text);
-    if (data.type === "asr.done") {
-      this.asrStarted = false;
-      this.started = false;
-      this.scheduleIdleClose();
-      this.callbacks.onDone?.();
-    }
-    return data;
-  }
-
-  private cleanupAudio() {
-    this.processor?.disconnect();
-    if (this.processor) this.processor.onaudioprocess = null;
-    this.source?.disconnect();
-    this.stream?.getTracks().forEach((track) => {
-      track.stop();
-    });
-    void this.audioContext?.close().catch(() => undefined);
-    this.processor = null;
-    this.source = null;
-    this.stream = null;
-    this.audioContext = null;
-    this.pendingSamples = [];
-    this.pendingAudio = [];
-    this.asrStarted = false;
   }
 
   private scheduleIdleClose() {
     this.clearIdleCloseTimer();
     if (!this.socket || this.idleConnectionTimeoutMs <= 0) return;
+    const timeout = this.hasRunSession
+      ? this.idleConnectionTimeoutMs
+      : Math.min(this.idleConnectionTimeoutMs, PREPARED_IDLE_CONNECTION_TIMEOUT_MS);
     this.idleCloseTimer = globalThis.setTimeout(() => {
-      this.intentionalClose = true;
-      this.closeSocket();
-    }, this.idleConnectionTimeoutMs);
+      if (!this.session) this.closeSocket();
+    }, timeout);
   }
 
   private clearIdleCloseTimer() {
-    if (!this.idleCloseTimer) return;
-    globalThis.clearTimeout(this.idleCloseTimer);
+    if (this.idleCloseTimer) globalThis.clearTimeout(this.idleCloseTimer);
     this.idleCloseTimer = null;
   }
 
   private closeSocket() {
-    this.rejectAuthWaiter(new Error("Voice connection closed"));
-    this.rejectAsrStartWaiter(new Error("Voice connection closed"));
-    this.authenticated = false;
-    this.socketOpenPromise = null;
-    this.socket?.close();
+    const socket = this.socket;
     this.socket = null;
+    this.authenticated = false;
+    this.stopHeartbeat();
+    this.authWaiter?.reject(new Error("Voice connection closed"));
+    this.authWaiter = null;
+    socket?.close();
   }
 }
 
