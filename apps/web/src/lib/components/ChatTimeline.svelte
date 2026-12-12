@@ -5,19 +5,27 @@ import type {
 	SessionTurnRecord,
 	StoredIntermediateMessage,
 } from "@cohub/protocol/model";
+import type { GenerationTaskOutput } from "@neta-art/cohub";
 import { Loader2 } from "lucide-svelte";
 import { tick } from "svelte";
 import ChatMessageBubble from "#lib/components/ChatMessageBubble.svelte";
 import CompactionDivider from "#lib/components/CompactionDivider.svelte";
 import GenerationRuntimeStatusRow from "#lib/components/GenerationRuntimeStatusRow.svelte";
 import GenerationTurnResult from "#lib/components/generation/GenerationTurnResult.svelte";
+import {
+	generationTileOutputs,
+	generationTurnMediaItems,
+} from "#lib/components/generation/generation-media.ts";
+import {
+	type MediaItem,
+	mediaLightbox,
+} from "#lib/components/media-lightbox.ts";
 import ProcessCard from "#lib/components/ProcessCard.svelte";
 import SentTurnsSummary from "#lib/components/SentTurnsSummary.svelte";
 import ToolExecutionCard from "#lib/components/ToolExecutionCard.svelte";
 import TurnCompactionNotice from "#lib/components/TurnCompactionNotice.svelte";
 import {
 	type ChatGenerationActions,
-	generationRequestSummary,
 	generationTurnView,
 } from "#lib/generation/generation-turn.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
@@ -107,6 +115,35 @@ type TimelineScrollAnchor = {
 function generationModel(turn: SessionTurnRecord) {
 	const id = generationTurnView(turn).request.model;
 	return generationModels?.find((item) => item.model === id) ?? null;
+}
+
+function openGenerationMedia(
+	turn: SessionTurnRecord,
+	output: GenerationTaskOutput,
+) {
+	const items: MediaItem[] = [];
+	let index = 0;
+	for (const item of timeline) {
+		if (item.kind !== "generation") continue;
+		if (item.turn === turn)
+			index =
+				items.length +
+				Math.max(
+					0,
+					generationTileOutputs(generationTurnView(turn).task).findIndex(
+						(candidate) => candidate.index === output.index,
+					),
+				);
+		items.push(
+			...generationTurnMediaItems(
+				item.turn,
+				generationModel(item.turn),
+				generationActions,
+				locale,
+			),
+		);
+	}
+	mediaLightbox.show(items, index);
 }
 
 function isActiveTurn(turn: SessionTurnRecord) {
@@ -313,8 +350,6 @@ $effect(() => {
 						{#snippet beforeMeta()}
 							{#if item.message.role === 'assistant' && forkTurn && getTurnCompactionCount(forkTurn) > 0}
 								<TurnCompactionNotice turn={forkTurn} {onLoadIntermediate} />
-							{:else if item.message.role === 'user' && forkTurn?.executionKind === 'direct_generation'}
-								<p class="mt-1 max-w-full justify-self-end truncate px-[var(--chat-msg-inset)] text-[11px] leading-4 text-text-placeholder">{generationRequestSummary(generationTurnView(forkTurn).request, generationModel(forkTurn))}</p>
 							{/if}
 						{/snippet}
 					</ChatMessageBubble>
@@ -343,7 +378,16 @@ $effect(() => {
 						<ToolExecutionCard tool={item.tool} {onOpenFile} />
 					</div>
 				{:else if item.kind === 'generation'}
-					<GenerationTurnResult turn={item.turn} model={generationModel(item.turn)} actions={generationActions} />
+					{@const generationTurn = item.turn}
+					<GenerationTurnResult
+						turn={generationTurn}
+						model={generationModel(generationTurn)}
+						actions={generationActions}
+						onOpenMedia={(output) => openGenerationMedia(generationTurn, output)}
+						onFork={onForkTurn ? () => onForkTurn(generationTurn) : undefined}
+						forkDisabled={Boolean(forkingTurnId)}
+						forking={forkingTurnId === generationTurn.id}
+					/>
 				{:else if item.kind === 'compact'}
 					<CompactionDivider turn={item.turn} />
 				{:else if item.kind === 'turn_compaction'}

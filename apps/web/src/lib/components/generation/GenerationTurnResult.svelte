@@ -1,46 +1,65 @@
 <script lang="ts">
 import type { PublicGenerationDeclaration } from "@cohub/protocol/generation";
-import type { SessionTurnRecord } from "@cohub/protocol/model";
+import { canForkTurn, type SessionTurnRecord } from "@cohub/protocol/model";
 import type { GenerationTaskOutput } from "@neta-art/cohub";
 import {
 	AlertCircle,
+	GitFork,
 	ImagePlus,
-	Info,
+	Loader2,
 	PencilLine,
 	Repeat2,
 	RotateCcw,
 } from "lucide-svelte";
 import { clock } from "#lib/clock.svelte.ts";
 import AudioPlayer from "#lib/components/AudioPlayer.svelte";
-import {
-	type MediaAction,
-	mediaLightbox,
-} from "#lib/components/media-lightbox.ts";
+import StatsPopover from "#lib/components/StatsPopover.svelte";
 import { saveFile } from "#lib/downloads.svelte.ts";
-import { formatDurationMs, formatElapsed } from "#lib/format-duration.ts";
+import { formatElapsed } from "#lib/format-duration.ts";
 import { generationAspectRatio } from "#lib/generation/generation-input.ts";
-import { resolveGenerationOutputSource } from "#lib/generation/generation-output-source.ts";
+import {
+	featuredGenerationParameters,
+	formatGenerationParameterValue,
+} from "#lib/generation/generation-parameters.ts";
 import {
 	type ChatGenerationActions,
+	generationRequestSummary,
 	generationTurnView,
 } from "#lib/generation/generation-turn.ts";
-import { getGenerationCostPresentation } from "#lib/generation-cost.ts";
 import { generationCategoryKey } from "#lib/generation-model-catalog.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { screenVariantSize } from "#lib/media/media-info.ts";
 import { mediaFilename } from "#lib/media-download.ts";
 import { m } from "#lib/paraglide/messages.js";
+import {
+	formatCompactAbsoluteTime,
+	formatFullAbsoluteTime,
+} from "#lib/time-format.ts";
 import GenerationTile from "./GenerationTile.svelte";
-import { generationMediaItem } from "./generation-media.ts";
+import { generationParameterLabel } from "./generation-labels.ts";
+import {
+	generationTileOutputs,
+	generationTurnFacts,
+	generationTurnUsage,
+	isInlineAudio,
+} from "./generation-media.ts";
 
 const {
 	turn,
 	model = null,
 	actions,
+	onOpenMedia,
+	onFork,
+	forkDisabled = false,
+	forking = false,
 }: {
 	turn: SessionTurnRecord;
 	model?: PublicGenerationDeclaration | null;
 	actions?: ChatGenerationActions;
+	onOpenMedia: (output: GenerationTaskOutput) => void;
+	onFork?: () => void;
+	forkDisabled?: boolean;
+	forking?: boolean;
 } = $props();
 
 const GAP_PX = 4;
@@ -83,9 +102,7 @@ type Slot = {
 };
 
 const audioOutputs = $derived(
-	task.status === "completed"
-		? task.outputs.filter((output) => output.type === "audio" && output.url)
-		: [],
+	task.status === "completed" ? task.outputs.filter(isInlineAudio) : [],
 );
 const pendingAudio = $derived(terminal || !audioModel ? 0 : requestedCount());
 const elapsed = $derived.by(() => {
@@ -97,13 +114,11 @@ const elapsed = $derived.by(() => {
 const slots = $derived.by((): Slot[] => {
 	if (task.status === "failed" || pendingAudio > 0) return [];
 	if (task.status === "completed")
-		return task.outputs
-			.filter((output) => !audioOutputs.includes(output))
-			.map((output) => ({
-				key: String(output.index),
-				output,
-				aspect: outputAspect(output),
-			}));
+		return generationTileOutputs(task).map((output) => ({
+			key: String(output.index),
+			output,
+			aspect: outputAspect(output),
+		}));
 	return Array.from({ length: requestedCount() }, (_, index) => ({
 		key: `pending:${index}`,
 		output: null,
@@ -131,41 +146,57 @@ const imageUrls = $derived(
 		output.type === "image" && output.url ? [output.url] : [],
 	),
 );
-const facts = $derived(
-	[
-		turn.durationMs ? formatDurationMs(turn.durationMs, locale) : null,
-		getGenerationCostPresentation(
-			{ usage: turn.finalUsage, generation: turn.meta?.generation },
-			locale,
-		)?.label,
-	]
-		.filter(Boolean)
-		.join(" · "),
+const summary = $derived(generationRequestSummary(view.request, model));
+const facts = $derived(terminal ? generationTurnFacts(turn, locale) : "");
+const completedAt = $derived(
+	terminal ? (turn.completedAt ?? turn.updatedAt) : null,
 );
-const openTask = $derived(
-	actions && view.taskId
-		? () => actions.openTask(view.taskId as string)
-		: undefined,
-);
+const canFork = $derived(Boolean(onFork && canForkTurn(turn)));
 
-function outputActions(output: GenerationTaskOutput): MediaAction[] {
-	if (!actions) return [];
-	const list: MediaAction[] = [
+const details = $derived.by(() => {
+	const featured = model
+		? featuredGenerationParameters(model, view.request.parameters)
+		: [];
+	const rows = [
 		{
-			label: m.generation_edit_rerun({}, { locale }),
-			icon: PencilLine,
-			run: () => actions.reuse(view),
+			key: "model",
+			label: m.composer_model({}, { locale }),
+			value: model?.title?.trim() || view.request.model,
 		},
+		...Object.entries(view.request.parameters).flatMap(([name, value]) => {
+			if (value === undefined || value === null || value === "") return [];
+			const choice = featured
+				.find((parameter) => parameter.name === name)
+				?.choices.find((item) => item.value === String(value));
+			return [
+				{
+					key: `param:${name}`,
+					label: generationParameterLabel(name, locale),
+					value:
+						choice?.label ??
+						(typeof value === "object"
+							? JSON.stringify(value)
+							: formatGenerationParameterValue(name, value)),
+				},
+			];
+		}),
 	];
-	const url = output.url;
-	if (output.type === "image" && url)
-		list.push({
-			label: m.generation_use_reference({}, { locale }),
-			icon: ImagePlus,
-			run: () => actions.useAsReference([url]),
+	if (!terminal) return rows;
+	const { duration, cost } = generationTurnUsage(turn, locale);
+	if (duration)
+		rows.push({
+			key: "duration",
+			label: m.stats_elapsed({}, { locale }),
+			value: duration,
 		});
-	return list;
-}
+	if (cost)
+		rows.push({
+			key: "cost",
+			label: m.stats_cost({}, { locale }),
+			value: cost,
+		});
+	return rows;
+});
 
 function downloadAudio(output: GenerationTaskOutput) {
 	const url = output.url;
@@ -177,26 +208,6 @@ function downloadAudio(output: GenerationTaskOutput) {
 		mimeType,
 		source: () => ({ kind: "url", url }),
 	});
-}
-
-function activate(output: GenerationTaskOutput) {
-	const subtitle = [model?.title ?? task.model, facts]
-		.filter(Boolean)
-		.join(" · ");
-	const taskId = view.taskId;
-	mediaLightbox.show(
-		task.outputs.map((item) =>
-			generationMediaItem(task, item, {
-				resolveSource: taskId
-					? () => resolveGenerationOutputSource(taskId, item.index)
-					: undefined,
-				subtitle,
-				actions: outputActions(item),
-				onDetails: openTask,
-			}),
-		),
-		task.outputs.indexOf(output),
-	);
 }
 </script>
 
@@ -238,8 +249,7 @@ function activate(output: GenerationTaskOutput) {
 					{previewSize}
 					detail=""
 					quiet={index > 0}
-					onActivate={() => slot.output && activate(slot.output)}
-					onOpenTask={slot.output || index > 0 ? undefined : openTask}
+					onActivate={() => slot.output && onOpenMedia(slot.output)}
 				/>
 			{/each}
 		</div>
@@ -248,49 +258,74 @@ function activate(output: GenerationTaskOutput) {
 	{/if}
 	{/if}
 
-	{#if terminal && (actions || facts)}
-		<div class="flex max-w-full items-center gap-0.5 text-[11px] text-text-tertiary" style:min-width={slots.length > 0 ? width : audioOutputs.length > 0 ? AUDIO_WIDTH : undefined}>
-			{#if actions}
-				{#if task.status === "failed"}
-					<button type="button" class="action" onclick={() => actions.retry(view)}>
-						<RotateCcw class="h-3.5 w-3.5" />{m.common_retry({}, { locale })}
-					</button>
-				{:else}
-					<button type="button" class="action" onclick={() => actions.retry(view)}>
-						<Repeat2 class="h-3.5 w-3.5" />{m.generation_run_again({}, { locale })}
-					</button>
-				{/if}
-				<button type="button" class="action" onclick={() => actions.reuse(view)}>
-					<PencilLine class="h-3.5 w-3.5" />{m.generation_edit_rerun({}, { locale })}
+	<div class="flex w-full min-w-0 items-center gap-1 text-[11px] text-text-placeholder/50 select-none">
+		{#if terminal && actions}
+			<button
+				type="button"
+				class="icon-action"
+				title={task.status === "failed" ? m.common_retry({}, { locale }) : m.generation_run_again({}, { locale })}
+				aria-label={task.status === "failed" ? m.common_retry({}, { locale }) : m.generation_run_again({}, { locale })}
+				onclick={() => actions.retry(view)}
+			>
+				{#if task.status === "failed"}<RotateCcw class="h-3.5 w-3.5" />{:else}<Repeat2 class="h-3.5 w-3.5" />{/if}
+			</button>
+			<button
+				type="button"
+				class="icon-action"
+				title={m.generation_edit_rerun({}, { locale })}
+				aria-label={m.generation_edit_rerun({}, { locale })}
+				onclick={() => actions.reuse(view)}
+			>
+				<PencilLine class="h-3.5 w-3.5" />
+			</button>
+			{#if imageUrls.length > 0}
+				<button
+					type="button"
+					class="icon-action"
+					title={m.generation_use_reference({}, { locale })}
+					aria-label={m.generation_use_reference({}, { locale })}
+					onclick={() => actions.useAsReference(imageUrls)}
+				>
+					<ImagePlus class="h-3.5 w-3.5" />
 				</button>
-				{#if imageUrls.length > 0}
-					<button
-						type="button"
-						class="action"
-						title={m.generation_use_reference({}, { locale })}
-						aria-label={m.generation_use_reference({}, { locale })}
-						onclick={() => actions.useAsReference(imageUrls)}
-					>
-						<ImagePlus class="h-3.5 w-3.5" />
-					</button>
-				{/if}
-				{#if openTask}
-					<button
-						type="button"
-						class="action"
-						title={m.generation_task_details({}, { locale })}
-						aria-label={m.generation_task_details({}, { locale })}
-						onclick={openTask}
-					>
-						<Info class="h-3.5 w-3.5" />
-					</button>
-				{/if}
 			{/if}
-			{#if facts}
-				<span class="ml-auto shrink-0 pl-2 tabular-nums text-text-placeholder">{facts}</span>
+		{/if}
+		{#if canFork}
+			<button
+				type="button"
+				class="icon-action disabled:cursor-default disabled:opacity-50"
+				title={m.chat_fork_here({}, { locale })}
+				aria-label={m.chat_fork_here({}, { locale })}
+				disabled={forkDisabled}
+				onclick={() => onFork?.()}
+			>
+				{#if forking}<Loader2 class="h-3.5 w-3.5 animate-spin" />{:else}<GitFork class="h-3.5 w-3.5" />{/if}
+			</button>
+		{/if}
+		<StatsPopover title={m.stats_turn({}, { locale })} triggerClass="min-w-0">
+			{#snippet trigger()}
+				<span class="min-w-0 truncate">{summary}</span>
+				{#if facts}<span class="shrink-0 whitespace-nowrap tabular-nums text-text-placeholder/65">{facts}</span>{/if}
+			{/snippet}
+			<dl class="details">
+				{#each details as row (row.key)}
+					<dt>{row.label}</dt>
+					<dd>{row.value}</dd>
+				{/each}
+			</dl>
+			{#if actions && view.taskId}
+				{@const taskId = view.taskId}
+				<button type="button" class="mt-3 block w-full border-t border-border-subtle pt-2.5 text-right text-[11px] text-text-tertiary transition-colors hover:text-text-primary" onclick={() => actions.openTask(taskId)}>
+					{m.generation_task_details({}, { locale })} ›
+				</button>
 			{/if}
-		</div>
-	{/if}
+		</StatsPopover>
+		{#if completedAt}
+			<time datetime={completedAt} class="ml-auto shrink-0 cursor-default pl-2 tabular-nums" title={formatFullAbsoluteTime(completedAt, { seconds: true })}>
+				{formatCompactAbsoluteTime(completedAt)}
+			</time>
+		{/if}
+	</div>
 </div>
 
 <style>
@@ -345,24 +380,40 @@ function activate(output: GenerationTaskOutput) {
 		color: var(--text-secondary);
 	}
 
-	.action {
+	.icon-action {
 		display: inline-flex;
-		height: 26px;
 		flex-shrink: 0;
 		align-items: center;
-		gap: 4px;
-		border-radius: 7px;
-		padding: 0 7px;
-		transition: color 100ms ease, background-color 100ms ease;
+		border-radius: 4px;
+		padding: 4px;
+		opacity: 0.6;
+		transition: opacity 150ms ease;
 	}
 
-	.action:hover {
-		background: var(--bg-hover);
-		color: var(--text-primary);
+	.icon-action:hover:not(:disabled) {
+		opacity: 1;
 	}
 
-	.action:focus-visible {
+	.icon-action:focus-visible {
 		outline: none;
 		box-shadow: 0 0 0 1px color-mix(in srgb, var(--brand) 40%, transparent);
+	}
+
+	.details {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr);
+		gap: 6px 16px;
+	}
+
+	.details dt {
+		color: var(--text-tertiary);
+	}
+
+	.details dd {
+		min-width: 0;
+		overflow-wrap: anywhere;
+		text-align: right;
+		font-variant-numeric: tabular-nums;
+		color: var(--text-primary);
 	}
 </style>

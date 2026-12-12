@@ -1,9 +1,22 @@
+import type { PublicGenerationDeclaration } from "@cohub/protocol/generation";
+import type { SessionTurnRecord } from "@cohub/protocol/model";
 import type { GenerationTaskOutput, GenerationTaskView } from "@neta-art/cohub";
+import { ImagePlus, PencilLine } from "lucide-svelte";
 import type { MediaAction, MediaItem } from "#lib/components/media-lightbox.ts";
+import { formatDurationMs } from "#lib/format-duration.ts";
+import { resolveGenerationOutputSource } from "#lib/generation/generation-output-source.ts";
+import {
+	type ChatGenerationActions,
+	type GenerationTurnView,
+	generationTurnView,
+} from "#lib/generation/generation-turn.ts";
+import { getGenerationCostPresentation } from "#lib/generation-cost.ts";
+import type { Locale } from "#lib/i18n/locale.ts";
 import {
 	clipMediaTitle,
 	durableMediaUrl,
 } from "#lib/media/media-ask.svelte.ts";
+import { m } from "#lib/paraglide/messages.js";
 
 export type GenerationMediaOptions = {
 	resolveSource?: () => Promise<string | null>;
@@ -35,4 +48,78 @@ export function generationMediaItem(
 		...(options.actions?.length ? { actions: options.actions } : {}),
 		...(url ? { ref: { url, ...(title ? { title } : {}) } } : {}),
 	};
+}
+
+export function isInlineAudio(output: GenerationTaskOutput) {
+	return output.type === "audio" && Boolean(output.url);
+}
+
+export function generationTileOutputs(task: GenerationTaskView) {
+	return task.status === "completed"
+		? task.outputs.filter((output) => !isInlineAudio(output))
+		: [];
+}
+
+export function generationTurnUsage(turn: SessionTurnRecord, locale: Locale) {
+	return {
+		duration: turn.durationMs ? formatDurationMs(turn.durationMs, locale) : "",
+		cost:
+			getGenerationCostPresentation(
+				{ usage: turn.finalUsage, generation: turn.meta?.generation },
+				locale,
+			)?.label ?? "",
+	};
+}
+
+export function generationTurnFacts(turn: SessionTurnRecord, locale: Locale) {
+	const { duration, cost } = generationTurnUsage(turn, locale);
+	return [duration, cost].filter(Boolean).join(" · ");
+}
+
+function outputActions(
+	view: GenerationTurnView,
+	output: GenerationTaskOutput,
+	actions: ChatGenerationActions,
+	locale: Locale,
+): MediaAction[] {
+	const list: MediaAction[] = [
+		{
+			label: m.generation_edit_rerun({}, { locale }),
+			icon: PencilLine,
+			run: () => actions.reuse(view),
+		},
+	];
+	const url = output.url;
+	if (output.type === "image" && url)
+		list.push({
+			label: m.generation_use_reference({}, { locale }),
+			icon: ImagePlus,
+			run: () => actions.useAsReference([url]),
+		});
+	return list;
+}
+
+export function generationTurnMediaItems(
+	turn: SessionTurnRecord,
+	model: PublicGenerationDeclaration | null,
+	actions: ChatGenerationActions | undefined,
+	locale: Locale,
+): MediaItem[] {
+	const view = generationTurnView(turn);
+	const { task, taskId } = view;
+	const subtitle = [
+		model?.title?.trim() || task.model,
+		generationTurnFacts(turn, locale),
+	]
+		.filter(Boolean)
+		.join(" · ");
+	return generationTileOutputs(task).map((output) =>
+		generationMediaItem(task, output, {
+			resolveSource: taskId
+				? () => resolveGenerationOutputSource(taskId, output.index)
+				: undefined,
+			subtitle,
+			actions: actions ? outputActions(view, output, actions, locale) : [],
+		}),
+	);
 }
