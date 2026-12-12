@@ -175,6 +175,10 @@ export function scrollToTop() {
 	scrollListToTop(scroller);
 }
 
+export function isAtTop() {
+	return !scroller || scroller.scrollTop <= 0;
+}
+
 function hrefFor(session: UserSessionListItem) {
 	return chatHref(session, variant);
 }

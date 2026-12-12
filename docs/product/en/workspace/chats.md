@@ -124,7 +124,7 @@ Pinned Chats sit at the top of the Chats list, above the Space filters, and stay
 
 - **Pin or unpin:** Use **Pin chat** in a Chat's menu (right-click, or long-press on touch) in Chats or a Space's Chat list, or in the **More** menu at the top of an open Chat.
 - **Reorder:** Drag a pinned Chat to a new spot. On touch, long-press until the menu opens, then keep your finger down and drag.
-- **More pins:** Up to three rows show by default; tap **+N** to show the rest, which scroll inside the pinned area.
+- **More pins:** When they don't all fit, tap **+N** to show the rest, which scroll inside the pinned area.
 - **Only for you:** Pins use your personal system label `user:pinned`, so other members never see them and every device you use shows the same pins in the same order. Archiving a Chat doesn't unpin it.
 
 ```bash

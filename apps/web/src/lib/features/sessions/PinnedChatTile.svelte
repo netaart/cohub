@@ -18,13 +18,13 @@ const {
 	session,
 	href,
 	active,
-	compact,
+	avatar,
 	onOpen,
 }: {
 	session: UserSessionListItem;
 	href: string;
 	active: boolean;
-	compact: boolean;
+	avatar: "md" | "lg";
 	onOpen: (session: UserSessionListItem) => void;
 } = $props();
 
@@ -71,8 +71,8 @@ function onclick(event: MouseEvent) {
 	{onclick}
 	{@attach contextMenuTrigger(menu)}
 >
-	<span class="relative shrink-0">
-		<SpaceAvatar name={spaceName} profile={session.space?.publicProfile ?? null} seed={session.spaceId} size={compact ? "md" : "lg"} />
+	<span class="tile-avatar">
+		<SpaceAvatar name={spaceName} profile={session.space?.publicProfile ?? null} seed={session.spaceId} size={avatar} />
 		{#if glyph}
 			<span class="badge" data-tone={glyph.tone}><StatusGlyph {...glyph} class="[--status-glyph-size:6px]" /></span>
 		{:else if status.kind === "unread"}
@@ -91,25 +91,41 @@ function onclick(event: MouseEvent) {
 		align-items: center;
 		justify-content: center;
 		gap: 4px;
-		border-radius: 10px;
-		padding: 0 2px;
-		color: var(--color-text-secondary);
-		transition: background-color 100ms;
+		color: var(--color-text-tertiary);
 		-webkit-user-drag: none;
 	}
 
-	.tile:hover {
-		background: var(--list-row-hover-bg);
+	.tile-avatar {
+		position: relative;
+		flex-shrink: 0;
+		border-radius: var(--avatar-radius, 10px);
+		transition: box-shadow 120ms, transform 120ms, filter 120ms, outline-color 120ms;
 	}
 
-	.tile[data-active] {
-		background: var(--list-row-active-bg);
+	.tile:hover .tile-avatar {
+		filter: brightness(1.08);
+	}
+
+	.tile:hover .name {
+		color: var(--color-text-secondary);
+	}
+
+	.tile[data-active] .tile-avatar {
+		outline: 1.5px solid color-mix(in oklab, var(--color-text-primary) 70%, transparent);
+		outline-offset: 2px;
+	}
+
+	.tile[data-active] .name {
 		color: var(--color-text-primary);
 	}
 
 	.tile:focus-visible {
 		outline: none;
-		box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--color-brand) 35%, transparent);
+	}
+
+	.tile:focus-visible .tile-avatar {
+		outline: 2px solid color-mix(in oklab, var(--color-brand) 45%, transparent);
+		outline-offset: 2px;
 	}
 
 	.name {
@@ -119,6 +135,7 @@ function onclick(event: MouseEvent) {
 		white-space: nowrap;
 		font-size: 11px;
 		line-height: 14px;
+		transition: color 100ms;
 	}
 
 	.badge {

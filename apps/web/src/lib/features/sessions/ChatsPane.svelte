@@ -10,10 +10,13 @@ import ListHeader from "#lib/components/list-page/ListHeader.svelte";
 import SwipePager from "#lib/components/list-page/SwipePager.svelte";
 import { SwipeTabs } from "#lib/components/list-page/swipe-tabs.svelte.ts";
 import SpaceAvatar from "#lib/components/SpaceAvatar.svelte";
+import { contextMenu } from "#lib/context-menu/context-menu.svelte.ts";
 import ChatsKindPicker from "#lib/features/sessions/ChatsKindPicker.svelte";
 import ChatsList from "#lib/features/sessions/ChatsList.svelte";
 import { chatsInbox } from "#lib/features/sessions/chats-inbox.svelte.ts";
 import PinnedChats from "#lib/features/sessions/PinnedChats.svelte";
+import { isTextEditingTarget } from "#lib/gestures/pager-yield.ts";
+import { attachPullReveal } from "#lib/gestures/pull-reveal.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { onListScrollTop } from "#lib/layout/list-scroll-top.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -45,6 +48,38 @@ const pageIndex = $derived(
 );
 const tabs = new SwipeTabs(() => ({ index: pageIndex, enabled: isPage }));
 
+let pinnedExpanded = $state(false);
+let pinnedExpandable = $state(false);
+let pinnedPull = $state(0);
+
+function pullBlocked(target: EventTarget | null) {
+	if (contextMenu.current || isTextEditingTarget(target)) return true;
+	const grid =
+		target instanceof Element ? target.closest("[data-pinned-grid]") : null;
+	return Boolean(
+		grid && (pinnedExpanded || grid.hasAttribute("data-reorder-active")),
+	);
+}
+
+function pinnedPullReveal(node: HTMLElement) {
+	if (!isPage) return;
+	return attachPullReveal(node, {
+		enabled: () => pinnedExpandable || pinnedExpanded,
+		expanded: () => pinnedExpanded,
+		atTop: () => tabs.isAtTop(),
+		blocked: pullBlocked,
+		onPull: (distance) => {
+			pinnedPull = distance;
+		},
+		onExpand: () => {
+			pinnedExpanded = true;
+		},
+		onCollapse: () => {
+			pinnedExpanded = false;
+		},
+	});
+}
+
 function select(index: number) {
 	if (index === 0 && pageIndex === 0) {
 		tabs.scrollToTop();
@@ -74,7 +109,7 @@ onMount(() => {
 });
 </script>
 
-<section class="flex h-full min-h-0 flex-col {isPage ? 'bg-bg-primary' : 'list-compact'}">
+<section class="flex h-full min-h-0 flex-col {isPage ? 'bg-bg-primary' : 'list-compact'}" {@attach pinnedPullReveal}>
 	<div class="shrink-0 border-b border-border-subtle">
 		<ListHeader title={m.nav_tab_chats({}, { locale })} brand={isPage}>
 			{#snippet actions()}
@@ -99,7 +134,7 @@ onMount(() => {
 				/>
 			{/snippet}
 		</ListHeader>
-		<PinnedChats {variant} {activeSessionId} {onNavigate} />
+		<PinnedChats {variant} {activeSessionId} {onNavigate} bind:expanded={pinnedExpanded} bind:expandable={pinnedExpandable} pull={pinnedPull} />
 		<FilterBar
 			label={m.chats_filter_label({}, { locale })}
 			role="tablist"
