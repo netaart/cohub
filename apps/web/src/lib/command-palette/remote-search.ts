@@ -33,7 +33,7 @@ export async function searchRemoteCommandItems(
 	},
 ) {
 	const q = query.trim();
-	if (q.length < 2 && !options?.labelRef) return [];
+	if (q.length < 2 && !options?.labelRef) return { items: [], degraded: false };
 	const fetcher: typeof fetch = (input, init) =>
 		fetch(input, { ...init, signal: options?.signal });
 	const result = await sdk.search.query(
@@ -47,5 +47,5 @@ export async function searchRemoteCommandItems(
 		fetcher,
 	);
 	for (const item of result.items) cacheRemoteSpaceResult(item);
-	return result.items;
+	return { items: result.items, degraded: Boolean(result.degraded) };
 }

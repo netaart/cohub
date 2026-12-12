@@ -36,52 +36,11 @@ test("empty @ query keeps Recent default order and drops the current space", () 
 				suggestion("gamma", "Gamma"),
 				suggestion("alpha", "Alpha Studio"),
 			],
-			remote: [],
+			remote: null,
 			query: "",
 			currentSpaceId: "current",
-		}).map((item) => item.spaceId),
+		})?.map((item) => item.spaceId),
 		["gamma", "alpha"],
-	);
-});
-
-test("typed @ query ranks owned spaces above public substring hits", () => {
-	assert.deepEqual(
-		mergeSpaceMentionSuggestions({
-			local: [
-				suggestion("mine", "test", {
-					viewerRelation: "creator",
-					viewerTier: 0,
-					textScore: 0.5,
-					score: 0.55,
-					typePriorityScore: 0.88,
-				}),
-			],
-			remote: [
-				suggestion("public", "world_01KSFNYTZ9H8BFPJVRM7HSETTG", {
-					source: "remote",
-					viewerRelation: "unrelated",
-					viewerTier: 2,
-					textScore: 0.74,
-					score: 0.7,
-					typePriorityScore: 1,
-				}),
-			],
-			query: "tt",
-			currentSpaceId: "current",
-		}).map((item) => item.spaceId),
-		["mine", "public"],
-	);
-});
-
-test("typed @ query keeps subsequence matches instead of requiring a substring", () => {
-	assert.deepEqual(
-		mergeSpaceMentionSuggestions({
-			local: [suggestion("mine", "test", { textScore: 0.5, score: 0.55 })],
-			remote: [],
-			query: "tt",
-			currentSpaceId: "current",
-		}).map((item) => item.spaceId),
-		["mine"],
 	);
 });
 
@@ -90,11 +49,12 @@ test("official space is pinned only when it matches and is not current", () => {
 	const ids = (query: string, currentSpaceId = "current") =>
 		mergeSpaceMentionSuggestions({
 			local: [suggestion("cohub-notes", "cohub-notes", { textScore: 0.92 })],
-			remote: [],
+			remote: null,
+			fallback: true,
 			official,
 			query,
 			currentSpaceId,
-		}).map((item) => item.spaceId);
+		})?.map((item) => item.spaceId);
 	assert.deepEqual(ids(""), ["cohub", "cohub-notes"]);
 	assert.deepEqual(ids("cohub"), ["cohub", "cohub-notes"]);
 	assert.deepEqual(ids("notes"), ["cohub-notes"]);

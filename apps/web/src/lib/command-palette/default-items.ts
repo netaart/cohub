@@ -178,6 +178,21 @@ export async function loadLocalSpaceSignals(options?: {
 	return { spaces, viewerActivityBySpace, viewerUserUuid };
 }
 
+export function personalSpaceActivity(
+	viewerActivityBySpace: ReadonlyMap<string, string>,
+): Map<string, string> {
+	const activity = new Map(viewerActivityBySpace);
+	for (const visit of getRecentSpaces(getCacheUserKey())) {
+		const at = isoFromTimestamp(visit.timestamp);
+		if (
+			at &&
+			isoTimestampValue(at) > isoTimestampValue(activity.get(visit.spaceId))
+		)
+			activity.set(visit.spaceId, at);
+	}
+	return activity;
+}
+
 /** Overview-shaped synthesis from local caches, used before the server payload lands. */
 export async function getLocalPaletteOverview(options?: {
 	signal?: AbortSignal;

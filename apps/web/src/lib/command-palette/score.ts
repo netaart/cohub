@@ -54,10 +54,10 @@ export function textMatchScore(text: string | null | undefined, query: string) {
 	return subsequenceScore(haystack, needle);
 }
 
-export function recencyScore(value: string | null | undefined) {
-	if (!value) return 0.2;
+export function recencyScore(value: string | null | undefined, missing = 0.2) {
+	if (!value) return missing;
 	const time = new Date(value).getTime();
-	if (!Number.isFinite(time)) return 0.2;
+	if (!Number.isFinite(time)) return missing;
 	const ageDays = Math.max(0, Date.now() - time) / 86_400_000;
 	return 1 / (1 + ageDays / 30);
 }
@@ -69,6 +69,7 @@ export function scoreCommandItem(input: {
 	secondary?: string | null;
 	matchedField: CommandPaletteItem["matchedField"];
 	updatedAt?: string | null;
+	missingRecency?: number;
 }) {
 	const primaryScore = textMatchScore(input.primary, input.query);
 	const secondaryScore = input.secondary
@@ -84,8 +85,9 @@ export function blendCommandScore(input: {
 	type: CommandPaletteItemType;
 	textScore: number;
 	updatedAt?: string | null;
+	missingRecency?: number;
 }) {
-	const fresh = recencyScore(input.updatedAt);
+	const fresh = recencyScore(input.updatedAt, input.missingRecency);
 	const typePriorityScore = TYPE_PRIORITY[input.type];
 	return {
 		score: input.textScore * 0.76 + fresh * 0.18 + typePriorityScore * 0.06,
@@ -95,8 +97,9 @@ export function blendCommandScore(input: {
 	};
 }
 
-export function sortCommandItems(
-	items: CommandPaletteItem[],
+export function compareCommandItems(
+	a: CommandPaletteItem,
+	b: CommandPaletteItem,
 	longQuery = false,
 ) {
 	const tierOf = (item: CommandPaletteItem) => {
@@ -111,18 +114,22 @@ export function sortCommandItems(
 		if (item.viewerRelation === "unrelated") return 2;
 		return 1;
 	};
-	return [...items].sort((a, b) => {
-		const tierDelta = tierOf(a) - tierOf(b);
-		if (tierDelta !== 0) return tierDelta;
-		const scoreDelta = b.score - a.score;
-		if (Math.abs(scoreDelta) > 0.0001) return scoreDelta;
-		const textDelta = b.textScore - a.textScore;
-		if (Math.abs(textDelta) > 0.0001) return textDelta;
-		const typeDelta = b.typePriorityScore - a.typePriorityScore;
-		if (Math.abs(typeDelta) > 0.0001) return typeDelta;
-		return (
-			new Date(b.updatedAt ?? 0).getTime() -
-			new Date(a.updatedAt ?? 0).getTime()
-		);
-	});
+	const tierDelta = tierOf(a) - tierOf(b);
+	if (tierDelta !== 0) return tierDelta;
+	const scoreDelta = b.score - a.score;
+	if (Math.abs(scoreDelta) > 0.0001) return scoreDelta;
+	const textDelta = b.textScore - a.textScore;
+	if (Math.abs(textDelta) > 0.0001) return textDelta;
+	const typeDelta = b.typePriorityScore - a.typePriorityScore;
+	if (Math.abs(typeDelta) > 0.0001) return typeDelta;
+	return (
+		new Date(b.updatedAt ?? 0).getTime() - new Date(a.updatedAt ?? 0).getTime()
+	);
+}
+
+export function sortCommandItems(
+	items: CommandPaletteItem[],
+	longQuery = false,
+) {
+	return [...items].sort((a, b) => compareCommandItems(a, b, longQuery));
 }

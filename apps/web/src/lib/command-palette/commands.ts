@@ -5,7 +5,11 @@ import {
 } from "#lib/settings-nav.ts";
 import { commandItemKey } from "./merge-results.ts";
 import { allowsResourceType, type CommandPaletteSearchPlan } from "./scope.ts";
-import { sortCommandItems, textMatchScore } from "./score.ts";
+import {
+	compareCommandItems,
+	sortCommandItems,
+	textMatchScore,
+} from "./score.ts";
 import type { CommandPaletteItem } from "./types.ts";
 
 const COMMANDS: CommandPaletteItem[] = [
@@ -277,6 +281,27 @@ export function withLocalCommands(
 		return [...commands, ...topRest].slice(0, limit);
 	}
 	return sortCommandItems([...commands, ...topRest], longQuery).slice(0, limit);
+}
+
+export function insertLocalCommands(
+	ranked: readonly CommandPaletteItem[],
+	commands: CommandPaletteItem[],
+	limit = 30,
+	longQuery = false,
+): CommandPaletteItem[] {
+	const commandKeys = new Set(commands.map((item) => commandItemKey(item)));
+	const rest = ranked
+		.filter((item) => !commandKeys.has(commandItemKey(item)))
+		.slice(0, Math.max(0, limit - commands.length));
+	if (isNewSpaceFirst(commands)) return [...commands, ...rest].slice(0, limit);
+	const pending = sortCommandItems(commands, longQuery);
+	const merged: CommandPaletteItem[] = [];
+	for (const item of rest) {
+		while (pending[0] && compareCommandItems(pending[0], item, longQuery) < 0)
+			merged.push(pending.shift() as CommandPaletteItem);
+		merged.push(item);
+	}
+	return [...merged, ...pending].slice(0, limit);
 }
 
 function isNewSpaceFirst(commands: CommandPaletteItem[]) {

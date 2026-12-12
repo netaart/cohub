@@ -1,6 +1,10 @@
 <script lang="ts">
 import type { ContentBlock } from "@cohub/protocol/core";
-import type { PaletteOverviewResponse, SpaceRecord } from "@neta-art/cohub";
+import type {
+	GlobalSearchResult,
+	PaletteOverviewResponse,
+	SpaceRecord,
+} from "@neta-art/cohub";
 import {
 	CornerDownRight,
 	Loader2,
@@ -18,6 +22,7 @@ import {
 	setCachedSpacePage,
 } from "#lib/cache/space-list-page-cache.ts";
 import {
+	insertLocalCommands,
 	resolveLocalCommandItems,
 	settingsCommandSection,
 	withLocalCommands,
@@ -41,8 +46,7 @@ import {
 import { searchLocalCommandItems } from "#lib/command-palette/local-search.ts";
 import {
 	commandItemKey,
-	mergeCommandResults,
-	sameCommandItemSequence,
+	remoteToItem,
 } from "#lib/command-palette/merge-results.ts";
 import {
 	type CommandPaletteHistoryEntry,
@@ -70,6 +74,10 @@ import {
 } from "#lib/command-palette/recent-queries.ts";
 import { searchRemoteCommandItems } from "#lib/command-palette/remote-search.ts";
 import { getRemoteResourceTypes } from "#lib/command-palette/scope.ts";
+import {
+	sortCommandItems,
+	textMatchScore,
+} from "#lib/command-palette/score.ts";
 import type { CommandPaletteItem } from "#lib/command-palette/types.ts";
 import CommandPaletteLensBar from "#lib/components/command-palette/CommandPaletteLensBar.svelte";
 import CommandPaletteRecentQueries from "#lib/components/command-palette/CommandPaletteRecentQueries.svelte";
@@ -87,6 +95,8 @@ import { isComposingKeyboardEvent, isKeyboardClaimed } from "#lib/keyboard.ts";
 import { isSpaceIdSegment } from "#lib/library-routes.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
+import { StableResults } from "#lib/search/result-frame.svelte.ts";
+import { pickTypedResults } from "#lib/search/result-frame.ts";
 import { filterSpacePickerItems } from "#lib/space-picker-model.ts";
 import { buildUserNewSessionRoute } from "#lib/space-routes.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
@@ -104,14 +114,21 @@ import { page } from "$app/state";
 
 /** Immediately reflect pin state on rendered items after a toggle. */
 function syncPinStateInItems(spaceId: string, isPinned: boolean) {
-	const patch = (items: CommandPaletteItem[]) =>
-		items.map((item) =>
-			item.type === "space" && item.spaceId === spaceId
-				? { ...item, isPinned }
-				: item,
-		);
-	defaultItems = patch(defaultItems);
-	localItems = patch(localItems);
+	const patch = <T extends { type: string; spaceId: string }>(
+		result: { key: string; items: T[] } | null,
+	) =>
+		result && {
+			...result,
+			items: result.items.map((item) =>
+				item.type === "space" && item.spaceId === spaceId
+					? { ...item, isPinned }
+					: item,
+			),
+		};
+	defaultResult = patch(defaultResult);
+	localResult = patch(localResult);
+	remoteResult = patch(remoteResult);
+	if (defaultResult) landingCache.set(defaultResult.key, defaultResult.items);
 }
 
 function togglePin(item: CommandPaletteItem) {
@@ -127,27 +144,17 @@ const MIN_QUERY_LENGTH = 2;
 const locale = $derived(getLocale());
 const RESULT_LIMIT = 30;
 const DEBOUNCE_MS = 180;
+const REMOTE_GRACE_MS = 500;
 const POINTER_HOVER_ARM_MS = 220;
 const fullScreen = new MediaQuery("max-width: 640px");
 const rowDensity = $derived<FixedListRowDensity>(
 	fullScreen.current ? "comfortable" : "compact",
 );
 
-/**
- * Land a rebuilt default list without a redundant render. The result list is
- * keyed by item identity, so an identical ordered sequence would not move any
- * DOM node anyway — skipping the assignment keeps a background revalidation
- * (which usually predicts the same order via the local merge) invisible.
- */
-function applyDefaultItems(next: CommandPaletteItem[]) {
-	if (sameCommandItemSequence(defaultItems, next)) return;
-	defaultItems = next;
-}
+type KeyedItems = { key: string; items: CommandPaletteItem[] };
 
 let open = $state(false);
 let lens = $state<CommandPaletteLens>("all");
-/** What the landing page showed mid-swipe, held until its own results arrive. */
-let seed = $state<CommandPaletteItem[] | null>(null);
 const lensSnapshots = new SvelteMap<string, CommandPaletteItem[]>();
 let query = $state("");
 let openIntent = $state<CommandPaletteIntent>("navigate");
@@ -156,23 +163,26 @@ let recentQueries = $state<RecentQuery[]>([]);
 let inputEl = $state<HTMLInputElement | null>(null);
 let resultsEl = $state<HTMLDivElement | null>(null);
 let activeIndex = $state(0);
-let settledItems = $state<CommandPaletteItem[]>([]);
 let suppressPointerHover = $state(false);
 let pointerHoverTimer: number | null = null;
-let localItems = $state<CommandPaletteItem[]>([]);
-let remoteItems = $state<import("@neta-art/cohub").GlobalSearchResult[]>([]);
-let defaultItems = $state<CommandPaletteItem[]>([]);
-/** Pre-overview local default list — backs the "All" tab in space picker mode. */
-let legacyDefaultItems = $state<CommandPaletteItem[]>([]);
-let localDone = $state(true);
-let remoteDone = $state(true);
-let defaultDone = $state(true);
-let legacyDefaultDone = $state(true);
+let defaultResult = $state.raw<KeyedItems | null>(null);
+let localResult = $state.raw<KeyedItems | null>(null);
+let remoteResult = $state.raw<{
+	key: string;
+	items: GlobalSearchResult[];
+} | null>(null);
+let fallbackKey = $state<string | null>(null);
 let remoteError = $state<string | null>(null);
-let archivedItems = $state<CommandPaletteItem[]>([]);
+let archivedResult = $state.raw<{
+	query: string;
+	items: CommandPaletteItem[];
+} | null>(null);
 let archivedDone = $state(true);
 let archivedToken = 0;
+const results = new StableResults<CommandPaletteItem>(commandItemKey);
+const landingCache = new Map<string, CommandPaletteItem[]>();
 let debounceTimer: number | null = null;
+let graceTimer: number | null = null;
 let localController: AbortController | null = null;
 let remoteController: AbortController | null = null;
 let searchToken = 0;
@@ -187,6 +197,11 @@ let runStatus = $state<"idle" | "queued" | "running" | "done" | "failed">(
 let runError = $state("");
 let runPollTimer: number | null = null;
 let scheduledSearchKey: string | null = null;
+let lastLandingScope: LandingScope | null = null;
+let warmScheduled = false;
+let queuedEnter = $state.raw<{ key: string; event: KeyboardEvent } | null>(
+	null,
+);
 
 type SpaceFilter = SpaceFilterPref | "archived";
 let spaceFilter = $state<SpaceFilter>("all");
@@ -202,10 +217,7 @@ function handleResultsScroll(event: Event) {
 	if (!target) return;
 	// When scrolled within 100px of bottom, reveal next page
 	if (target.scrollTop + target.clientHeight >= target.scrollHeight - 100) {
-		const totalAvailable = filteredSpaceItems
-			? filteredSpaceItems(mergedItemsRaw).length
-			: mergedItemsRaw.length;
-		if (spaceDisplayLimit < totalAvailable) {
+		if (spaceDisplayLimit < results.items.length) {
 			spaceDisplayLimit += SPACE_PAGE_SIZE;
 		}
 	}
@@ -262,12 +274,11 @@ const hasRecentQueries = $derived(
 const resultLimit = $derived(
 	isSpacePickerMode ? SPACE_PAGE_SIZE : RESULT_LIMIT,
 );
-const recentItems = $derived.by(() => {
+function recentItemsFor(plan: typeof searchPlan) {
 	const items = getRecentCommandItems();
-	if (!searchPlan.resourceTypes) return items;
-	return items.filter((item) => searchPlan.resourceTypes?.includes(item.type));
-});
-// Local commands are always resolved synchronously — never blocked by network/IDB.
+	if (!plan.resourceTypes) return items;
+	return items.filter((item) => plan.resourceTypes?.includes(item.type));
+}
 function localizedCommandTitle(item: CommandPaletteItem) {
 	if (item.id === "manage-spaces") return m.spaces_manage({}, { locale });
 	if (item.id === "connections") return m.library_connections({}, { locale });
@@ -325,74 +336,81 @@ const filteredSpaceItems = $derived.by(() => {
 				).length > 0,
 		);
 });
-const mergedItemsRaw = $derived.by(() => {
-	if (isSpacePickerMode && spaceFilter === "archived") return archivedItems;
-	// Long, specific queries let strong matches bypass the personal-relevance tier.
-	const isLongQuery = trimmedQuery.length >= 12;
-	// Only the space picker "Recent" tab uses the overview-backed list.
-	const useOverviewDefaults = isSpacePickerMode && spaceFilter === "recent";
-	const defaultSource = useOverviewDefaults
-		? defaultItems.length > 0
-			? defaultItems
-			: legacyDefaultItems.length > 0
-				? legacyDefaultItems
-				: recentItems
-		: legacyDefaultItems.length > 0
-			? legacyDefaultItems
-			: defaultItems.length > 0
-				? defaultItems
-				: recentItems;
-	let raw =
-		trimmedQuery.length < MIN_QUERY_LENGTH && !hasLabelScope
-			? withLocalCommands(defaultSource, localCommands, resultLimit)
-			: withLocalCommands(
-					mergeCommandResults({
-						local: localItems,
-						remote: remoteItems,
-						limit: resultLimit * 2,
-						longQuery: isLongQuery,
-					}),
-					localCommands,
-					resultLimit,
-					isLongQuery,
-				);
+const isLongQuery = $derived(trimmedQuery.length >= 12);
+const landingMode = $derived(
+	trimmedQuery.length < MIN_QUERY_LENGTH && !hasLabelScope,
+);
+const archivedView = $derived(isSpacePickerMode && spaceFilter === "archived");
+const remoteApplicable = $derived.by(() => {
+	const types = getRemoteResourceTypes(searchPlan);
+	return !types || types.length > 0;
+});
+const searchKey = $derived(
+	searchKeyFor(openIntent, spaceFilter, searchPlan, currentSpaceId),
+);
+const frameKey = $derived(
+	`${archivedView ? "archived" : searchKey}\n${trimmedQuery}`,
+);
+const remoteLanded = $derived(remoteResult?.key === searchKey);
+
+function matchesLandingQuery(item: CommandPaletteItem, query: string) {
+	return (
+		textMatchScore(item.title, query) > 0 ||
+		textMatchScore(item.spaceName, query) > 0
+	);
+}
+
+function landingItems() {
+	const list = defaultResult?.key === searchKey ? defaultResult.items : null;
+	if (!list) return null;
+	const narrowed = trimmedQuery
+		? list.filter((item) => matchesLandingQuery(item, trimmedQuery))
+		: list;
+	return withLocalCommands(narrowed, localCommands, resultLimit);
+}
+
+function typedItems() {
+	const local =
+		localResult?.key === searchKey
+			? sortCommandItems(localResult.items, isLongQuery)
+			: null;
+	const remote = remoteLanded ? remoteResult?.items.map(remoteToItem) : null;
+	const picked = pickTypedResults({
+		local,
+		remote: remote ?? null,
+		remoteApplicable,
+		fallback: fallbackKey === searchKey,
+		idOf: commandItemKey,
+	});
+	if (!picked) return null;
+	const limit = fallbackKey === searchKey ? resultLimit * 2 : resultLimit;
+	return insertLocalCommands(picked, localCommands, limit, isLongQuery);
+}
+
+const sourceItems = $derived.by((): CommandPaletteItem[] | null => {
+	if (archivedView)
+		return archivedResult?.query === trimmedQuery ? archivedResult.items : null;
+	let items = landingMode ? landingItems() : typedItems();
+	if (!items) return null;
 	// New-chat intent is space-only: keep spaces + New Space, drop the rest.
 	if (openIntent === "new-chat") {
-		raw = raw.filter(
+		items = items.filter(
 			(item) =>
 				item.type === "space" ||
 				(item.type === "command" && item.id === "new-space"),
 		);
 	}
-	// Apply Mine / Pinned filter in space picker mode
-	if (filteredSpaceItems) raw = filteredSpaceItems(raw);
-	return raw;
+	return filteredSpaceItems ? filteredSpaceItems(items) : items;
 });
-const mergedItems = $derived.by(() => {
-	if (isSpacePickerMode) {
-		return mergedItemsRaw.slice(0, spaceDisplayLimit);
-	}
-	return mergedItemsRaw;
-});
-const isSearching = $derived(
-	!localDone ||
-		!remoteDone ||
-		!defaultDone ||
-		!legacyDefaultDone ||
-		!archivedDone,
-);
-const lensSettled = $derived(
-	trimmedQuery.length < MIN_QUERY_LENGTH && !hasLabelScope
-		? defaultDone && legacyDefaultDone
-		: localDone,
-);
-const pending = $derived(seed !== null && !lensSettled);
 const renderedItems = $derived(
-	pending && seed
-		? seed
-		: mergedItems.length > 0 || !isSearching
-			? mergedItems
-			: settledItems,
+	isSpacePickerMode ? results.items.slice(0, spaceDisplayLimit) : results.items,
+);
+const holding = $derived(!results.settledFor(frameKey));
+const isSearching = $derived(
+	holding ||
+		(archivedView
+			? !archivedDone
+			: !landingMode && remoteApplicable && !remoteLanded && !remoteError),
 );
 const swipeable = $derived(
 	fullScreen.current && showLensBar && activeLens !== null,
@@ -405,13 +423,10 @@ const lensTabs = new SwipeTabs(() => ({
 	enabled: swipeable,
 }));
 const lensPosition = $derived(activeLens ? lensTabs.position : null);
-const showingSettledItems = $derived(
-	isSearching && mergedItems.length === 0 && settledItems.length > 0,
-);
 const runBlocks = $derived(runResult ?? runProgress ?? []);
 const statusText = $derived.by(() => {
 	const label = typeLabel ?? m.command_type_default({}, { locale });
-	if (trimmedQuery.length < MIN_QUERY_LENGTH && !hasLabelScope) {
+	if (landingMode) {
 		return renderedItems.length > 0
 			? m.command_status_filter({ label }, { locale })
 			: m.command_status_search_initial(
@@ -419,16 +434,14 @@ const statusText = $derived.by(() => {
 					{ locale },
 				);
 	}
-	if (showingSettledItems)
-		return m.command_status_searching({ label }, { locale });
+	if (holding) return m.command_status_searching({ label }, { locale });
 	if (remoteError)
 		return m.command_status_local({ label, error: remoteError }, { locale });
-	if (!remoteDone)
+	if (isSearching)
 		return m.command_status_server(
-			{ label, count: localItems.length + localCommands.length },
+			{ label, count: renderedItems.length },
 			{ locale },
 		);
-	if (!localDone) return m.command_status_cache({ label }, { locale });
 	const count = renderedItems.length;
 	return count === 1
 		? m.command_status_done({ label, count }, { locale })
@@ -494,13 +507,9 @@ function selectLens(next: CommandPaletteLens) {
 	if (parsed.explicitTypeFilter) query = parsed.query;
 	if (next === "space" && lens !== "space")
 		spaceFilter = getCachedSpaceFilterPref();
-	if (next !== activeLens) {
-		seed = previewFor(next) ?? [];
-		settledItems = seed;
-		localDone = false;
-		legacyDefaultDone = false;
-	}
+	const preview = next === activeLens ? null : (previewFor(next) ?? []);
 	lens = next;
+	if (preview) results.preview(frameKey, preview);
 	activeIndex = 0;
 	refocusInput();
 }
@@ -593,7 +602,7 @@ function loadArchivedSpaces(searchQuery: string) {
 	void getCachedSpacePage("archived", q)
 		.then((cached) => {
 			if (token === archivedToken && cached)
-				archivedItems = toItems(cached.items);
+				archivedResult = { query: q, items: toItems(cached.items) };
 		})
 		.catch(() => undefined);
 	const timer = window.setTimeout(
@@ -603,12 +612,14 @@ function loadArchivedSpaces(searchQuery: string) {
 				.list({ limit: SPACE_PAGE_SIZE, filter: "archived", query: q })
 				.then((page) => {
 					if (token !== archivedToken) return;
-					archivedItems = toItems(page.items);
+					archivedResult = { query: q, items: toItems(page.items) };
 					void setCachedSpacePage("archived", q, page).catch(() => undefined);
 				})
 				.catch((error) => {
-					if (token === archivedToken)
-						console.warn("[command-palette] archived spaces failed", error);
+					if (token !== archivedToken) return;
+					console.warn("[command-palette] archived spaces failed", error);
+					if (archivedResult?.query !== q)
+						archivedResult = { query: q, items: [] };
 				})
 				.finally(() => {
 					if (token === archivedToken) archivedDone = true;
@@ -723,10 +734,15 @@ function teardownPalette() {
 	openIntent = "navigate";
 	spaceFilter = getCachedSpaceFilterPref();
 	activeIndex = 0;
-	settledItems = [];
-	archivedItems = [];
-	seed = null;
+	results.reset();
+	queuedEnter = null;
+	defaultResult = null;
+	localResult = null;
+	remoteResult = null;
+	fallbackKey = null;
+	archivedResult = null;
 	lensSnapshots.clear();
+	warmWhenIdle();
 	searchToken += 1;
 	scheduledSearchKey = null;
 	localController?.abort();
@@ -749,148 +765,164 @@ function openSpacesManager(event: MouseEvent) {
 	void leavePalette(() => goto("/spaces"));
 }
 
-function resetSearch(options?: { clearDefaultLists?: boolean }) {
+function resetSearch() {
 	localController?.abort();
 	remoteController?.abort();
 	if (debounceTimer != null) window.clearTimeout(debounceTimer);
-	localItems = [];
-	remoteItems = [];
-	// Tab switches pass `clearDefaultLists: false` so each tab keeps its last
-	// list as the instant first frame while the rebuild runs. Dropping to the
-	// localStorage recent-commands list mid-switch is what made the palette
-	// visibly flash between two unrelated datasets on every tab toggle.
-	if (options?.clearDefaultLists !== false) {
-		defaultItems = [];
-		legacyDefaultItems = [];
-	}
-	localDone = true;
-	remoteDone = true;
-	defaultDone = true;
-	legacyDefaultDone = true;
+	if (graceTimer != null) window.clearTimeout(graceTimer);
 	remoteError = null;
 	activeIndex = 0;
 }
 
-function searchScheduleKey(plan: typeof searchPlan, spaceId: string | null) {
-	return `${openIntent}:${spaceId ?? ""}:${spaceFilter}:${plan.resourceTypes?.join(",") ?? ""}:${plan.labelRef ?? ""}:${plan.query}`;
+function searchKeyFor(
+	intent: CommandPaletteIntent,
+	filter: SpaceFilter,
+	plan: typeof searchPlan,
+	spaceId: string | null,
+) {
+	const picker =
+		intent === "new-chat" ||
+		(plan.resourceTypes?.length === 1 && plan.resourceTypes[0] === "space");
+	const q = plan.query.trim();
+	const typed =
+		q.length >= MIN_QUERY_LENGTH ||
+		Boolean(plan.labelRef && plan.resourceTypes?.includes("label"));
+	return [
+		getCacheUserKey(),
+		intent,
+		picker ? filter : "",
+		plan.resourceTypes?.join(",") ?? "",
+		plan.labelRef ?? "",
+		typed ? `${spaceId ?? ""}:${q}` : "",
+	].join("|");
+}
+
+type LandingScope = {
+	key: string;
+	plan: typeof searchPlan;
+	overview: boolean;
+};
+
+function landingScope(
+	intent: CommandPaletteIntent,
+	filter: SpaceFilter,
+	plan: typeof searchPlan,
+): LandingScope {
+	const picker =
+		intent === "new-chat" ||
+		(plan.resourceTypes?.length === 1 && plan.resourceTypes[0] === "space");
+	return {
+		key: searchKeyFor(intent, filter, plan, null),
+		plan,
+		overview: picker && filter === "recent",
+	};
+}
+
+function buildLandingItems(
+	scope: LandingScope,
+	overview: PaletteOverviewResponse | null,
+	signal?: AbortSignal,
+) {
+	return getCommandPaletteDefaultItems({
+		...scope.plan,
+		currentSpaceId,
+		signal,
+		viewerUserUuid: myUserUuid,
+		paletteOverview: overview,
+	});
+}
+
+async function buildLanding(scope: LandingScope, signal?: AbortSignal) {
+	if (!scope.overview) return buildLandingItems(scope, null, signal);
+	const snapshot = getPaletteOverviewSnapshot().data;
+	const local = await getLocalPaletteOverview({
+		signal,
+		viewerUserUuid: myUserUuid,
+	});
+	return buildLandingItems(
+		scope,
+		snapshot?.spaces.length
+			? mergeLocalOverviewIntoSnapshot(snapshot, local)
+			: local,
+		signal,
+	);
+}
+
+function loadLandingList(scope: LandingScope, token: number) {
+	const { key } = scope;
+	lastLandingScope = scope;
+	const cached = landingCache.get(key);
+	if (cached) defaultResult = { key, items: cached };
+	localController = new AbortController();
+	const signal = localController.signal;
+	const land = (items: CommandPaletteItem[]) => {
+		landingCache.set(key, items);
+		if (token === searchToken) defaultResult = { key, items };
+	};
+	void buildLanding(scope, signal).then(land, (error: unknown) => {
+		if ((error as Error)?.name === "AbortError") return;
+		console.warn("[command-palette] landing list failed", error);
+		if (token === searchToken && defaultResult?.key !== key)
+			defaultResult = { key, items: recentItemsFor(scope.plan) };
+	});
+	if (!scope.overview) return;
+	// Detached from the search signal so the refetch survives tab changes.
+	void revalidatePaletteOverview()
+		.then((fresh) =>
+			fresh && token === searchToken
+				? buildLandingItems(scope, fresh, signal)
+				: null,
+		)
+		.then((items) => items && land(items))
+		.catch(() => undefined);
 }
 
 function scheduleSearch(plan: typeof searchPlan, spaceId: string | null) {
-	const scheduleKey = searchScheduleKey(plan, spaceId);
-	if (scheduledSearchKey === scheduleKey) return;
-	scheduledSearchKey = scheduleKey;
+	const key = searchKeyFor(openIntent, spaceFilter, plan, spaceId);
+	if (scheduledSearchKey === key) return;
+	scheduledSearchKey = key;
+	resetSearch();
+	const token = ++searchToken;
 	const q = plan.query.trim();
 	const isLabelScope = Boolean(
 		plan.labelRef && plan.resourceTypes?.includes("label"),
 	);
-	const token = ++searchToken;
 	if (q.length < MIN_QUERY_LENGTH && !isLabelScope) {
-		// Keep previous default/resource items while reloading so the list does not
-		// flash empty. Both tab lists survive the switch (see resetSearch): the
-		// active tab renders its own last list until the rebuild lands, and only
-		// the very first activation falls back through the other tab's list.
-		resetSearch({ clearDefaultLists: false });
-		defaultDone = false;
-		legacyDefaultDone = false;
-		localController = new AbortController();
-		const defaultSignal = localController.signal;
-		const buildDefaults = (overview: PaletteOverviewResponse | null) =>
-			getCommandPaletteDefaultItems({
-				...plan,
-				currentSpaceId: spaceId,
-				signal: defaultSignal,
-				viewerUserUuid: myUserUuid,
-				paletteOverview: overview,
-			});
-		const useOverviewDefaults = isSpacePickerMode && spaceFilter === "recent";
-		if (useOverviewDefaults) {
-			// First frame: the cached snapshot folded with local caches, so the
-			// refetched response swaps in without re-sorting.
-			const snapshot = getPaletteOverviewSnapshot();
-			const snapshotData = snapshot.data;
-			void getLocalPaletteOverview({
-				signal: defaultSignal,
-				viewerUserUuid: myUserUuid,
-			})
-				.then((local) =>
-					snapshotData?.spaces.length
-						? mergeLocalOverviewIntoSnapshot(snapshotData, local)
-						: local,
-				)
-				.then(buildDefaults)
-				.then((items) => {
-					if (token !== searchToken) return;
-					applyDefaultItems(items);
-				})
-				.catch((error) => {
-					if (error?.name === "AbortError") return;
-					console.warn("[command-palette] local overview failed", error);
-				})
-				.finally(() => {
-					if (token === searchToken) defaultDone = true;
-				});
-			// Detached from the search signal so the refetch survives tab changes.
-			void revalidatePaletteOverview().then((fresh) => {
-				if (!fresh || token !== searchToken) return;
-				return buildDefaults(fresh)
-					.then((items) => {
-						if (token === searchToken) applyDefaultItems(items);
-					})
-					.catch(() => {
-						// Keep the merged frame on refresh failures.
-					});
-			});
-			legacyDefaultDone = true;
-		} else {
-			// Pre-overview behavior: the local default list is the source of truth
-			// for the plain palette and the All / Mine / Pinned tabs.
-			void buildDefaults(null)
-				.then((items) => {
-					if (token !== searchToken) return;
-					legacyDefaultItems = items;
-				})
-				.catch((error) => {
-					console.warn("[command-palette] legacy default items failed", error);
-				})
-				.finally(() => {
-					if (token === searchToken) legacyDefaultDone = true;
-				});
-			defaultDone = true;
-		}
+		loadLandingList(landingScope(openIntent, spaceFilter, plan), token);
 		return;
 	}
 
-	resetSearch();
-	localDone = false;
-	remoteDone = false;
 	localController = new AbortController();
-	remoteController = new AbortController();
-
-	void searchLocalCommandItems(q, {
-		signal: localController.signal,
-		resourceTypes: plan.resourceTypes,
-		labelRef: plan.labelRef,
-		viewerUserUuid: myUserUuid,
-	})
-		.then((items) => {
-			if (token !== searchToken) return;
-			localItems = items;
+	const localSignal = localController.signal;
+	let standingIn = false;
+	const standIn = () => {
+		if (token !== searchToken || standingIn) return;
+		standingIn = true;
+		fallbackKey = key;
+		void searchLocalCommandItems(q, {
+			signal: localSignal,
+			resourceTypes: plan.resourceTypes,
+			labelRef: plan.labelRef,
+			viewerUserUuid: myUserUuid,
 		})
-		.catch((error) => {
-			if (error?.name !== "AbortError")
+			.then((items) => {
+				if (token === searchToken) localResult = { key, items };
+			})
+			.catch((error) => {
+				if (error?.name === "AbortError") return;
 				console.warn("[command-palette] local search failed", error);
-		})
-		.finally(() => {
-			if (token === searchToken) localDone = true;
-		});
+				if (token === searchToken) localResult = { key, items: [] };
+			});
+	};
 
 	const remoteResourceTypes = getRemoteResourceTypes(plan);
 	if (remoteResourceTypes && remoteResourceTypes.length === 0) {
-		remoteDone = true;
+		localResult = { key, items: [] };
 		return;
 	}
-
+	remoteController = new AbortController();
 	debounceTimer = window.setTimeout(() => {
+		graceTimer = window.setTimeout(standIn, REMOTE_GRACE_MS);
 		void searchRemoteCommandItems(q, {
 			signal: remoteController?.signal,
 			limit: RESULT_LIMIT,
@@ -898,18 +930,21 @@ function scheduleSearch(plan: typeof searchPlan, spaceId: string | null) {
 			spaceId: remoteSearchSpaceId(spaceId, remoteResourceTypes),
 			labelRef: plan.labelRef,
 		})
-			.then((items) => {
+			.then(({ items, degraded }) => {
 				if (token !== searchToken) return;
-				remoteItems = items;
+				remoteResult = { key, items };
 				remoteError = null;
+				if (degraded) standIn();
 			})
 			.catch((error) => {
 				if (token !== searchToken || error?.name === "AbortError") return;
 				remoteError =
 					error instanceof Error ? error.message : "server unavailable";
+				standIn();
 			})
 			.finally(() => {
-				if (token === searchToken) remoteDone = true;
+				if (token === searchToken && graceTimer != null)
+					window.clearTimeout(graceTimer);
 			});
 	}, DEBOUNCE_MS);
 }
@@ -1099,7 +1134,8 @@ function handlePaletteKeydown(event: KeyboardEvent) {
 	}
 	if (event.key === "Enter") {
 		event.preventDefault();
-		void activate(renderedItems[activeIndex], event);
+		if (holding) queuedEnter = { key: frameKey, event };
+		else void activate(renderedItems[activeIndex], event);
 	}
 }
 
@@ -1124,11 +1160,7 @@ function handleOpenPaletteEvent(event: Event) {
 
 $effect(() => {
 	if (!open || runMode) return;
-	if (isSpacePickerMode && spaceFilter === "archived") {
-		if (archivedItems.length > 0) archivedItems = [];
-		if (!archivedDone) archivedDone = true;
-		return;
-	}
+	if (archivedView) return;
 	scheduleSearch(searchPlan, currentSpaceId);
 });
 
@@ -1141,17 +1173,21 @@ $effect(() => {
 	return loadArchivedSpaces(searchPlan.query);
 });
 
-$effect(() => {
-	if (mergedItems.length > 0 || !isSearching) settledItems = mergedItems;
+$effect.pre(() => {
+	if (!open || runMode) return;
+	results.present(frameKey, sourceItems);
 });
 
 $effect(() => {
-	if (seed && lensSettled) seed = null;
+	if (!queuedEnter || holding) return;
+	const { key, event } = queuedEnter;
+	queuedEnter = null;
+	if (key === frameKey) void activate(renderedItems[activeIndex], event);
 });
 
 $effect(() => {
-	if (!open || runMode || !activeLens || seed || isSearching) return;
-	lensSnapshots.set(snapshotKey(activeLens), mergedItems);
+	if (!open || runMode || !activeLens || isSearching) return;
+	lensSnapshots.set(snapshotKey(activeLens), [...results.items]);
 });
 
 $effect(() => {
@@ -1176,7 +1212,31 @@ $effect(() => {
 afterNavigate(({ type }) => {
 	if (type === "popstate" && open && !page.state.commandPalette)
 		teardownPalette();
+	warmWhenIdle();
 });
+
+function warmLandingLists() {
+	warmScheduled = false;
+	if (open) return;
+	const scopes = [
+		landingScope("navigate", spaceFilter, buildSearchPlan("all", "")),
+	];
+	if (lastLandingScope && lastLandingScope.key !== scopes[0]?.key)
+		scopes.push(lastLandingScope);
+	for (const scope of scopes) {
+		void buildLanding(scope)
+			.then((items) => landingCache.set(scope.key, items))
+			.catch(() => undefined);
+	}
+}
+
+function warmWhenIdle() {
+	if (warmScheduled) return;
+	warmScheduled = true;
+	if (typeof requestIdleCallback === "function")
+		requestIdleCallback(warmLandingLists, { timeout: 2000 });
+	else window.setTimeout(warmLandingLists, 200);
+}
 
 onMount(() => {
 	window.addEventListener("keydown", handleGlobalKeydown, { capture: true });
@@ -1185,10 +1245,15 @@ onMount(() => {
 	// tab opens from cache instead of fetching. Cross-device activity is the
 	// one signal the local caches cannot fold in at render time.
 	const onVisibility = () => {
-		if (document.visibilityState === "visible")
-			schedulePaletteOverviewRevalidate();
+		if (document.visibilityState !== "visible") return;
+		schedulePaletteOverviewRevalidate();
+		warmWhenIdle();
 	};
-	const onFocus = () => schedulePaletteOverviewRevalidate();
+	const onFocus = () => {
+		schedulePaletteOverviewRevalidate();
+		warmWhenIdle();
+	};
+	warmWhenIdle();
 	document.addEventListener("visibilitychange", onVisibility);
 	window.addEventListener("focus", onFocus);
 	return () => {
@@ -1365,7 +1430,7 @@ onMount(() => {
 								</div>
 							{/if}
 							<div
-								class:searching={active && (pending || showingSettledItems)}
+								class:searching={active && holding}
 								class="command-list"
 								id={active ? "command-palette-results" : undefined}
 								role="listbox"
@@ -1389,9 +1454,9 @@ onMount(() => {
 											onTogglePin={() => togglePin(item)}
 										/>
 									{/each}
-									{#if active && isSpacePickerMode && mergedItemsRaw.length > spaceDisplayLimit}
+									{#if active && isSpacePickerMode && results.items.length > spaceDisplayLimit}
 										<div class="flex items-center justify-center py-2 text-[11px] text-text-tertiary">
-											<span>{m.command_showing({ shown: spaceDisplayLimit, total: mergedItemsRaw.length }, { locale })}</span>
+											<span>{m.command_showing({ shown: spaceDisplayLimit, total: results.items.length }, { locale })}</span>
 										</div>
 									{/if}
 								{/if}

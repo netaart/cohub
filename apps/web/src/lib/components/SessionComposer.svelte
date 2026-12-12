@@ -121,6 +121,7 @@ import {
 	matchMemberMentions,
 } from "#lib/mentions/user.ts";
 import { m } from "#lib/paraglide/messages.js";
+import { StableResults } from "#lib/search/result-frame.svelte.ts";
 import {
 	buildSlashCommandIndex,
 	type RankedSlashCommand,
@@ -272,12 +273,20 @@ let showSpaceMentions = $state(false);
 let selectedSpaceMentionIndex = $state(0);
 let selectedSpaceMentionId = $state<string | null>(null);
 let spaceMentionCorpus = $state.raw<SpaceMentionCorpus | null>(null);
-let remoteSpaceMentionItems = $state<SpaceMentionSuggestion[]>([]);
+let remoteSpaceMentionResult = $state.raw<{
+	key: string;
+	items: SpaceMentionSuggestion[];
+} | null>(null);
+let spaceMentionFallbackKey = $state<string | null>(null);
+let spaceMentionGraceTimer: number | null = null;
+let queuedMentionAccept = $state<string | null>(null);
+const mentionResults = new StableResults<MentionSuggestion>(
+	(item) => `${item.type}:${item.id}`,
+);
 let officialSpaceMention = $state<SpaceMentionSuggestion | null>(null);
 let mentionMembers = $state<SpaceMember[]>([]);
 let spaceMentionHoldExpired = $state(false);
 let spaceMentionHoldTimer: number | null = null;
-let spaceMentionRemoteDone = $state(true);
 let spaceMentionRemoteError = $state<string | null>(null);
 let spaceMentionSearchToken = 0;
 let activeSpaceMentionSearchKey: string | null = null;
@@ -325,6 +334,7 @@ const COMPOSER_MENTION_MIRROR_TEXT_LIMIT = 50_000;
 const BLUR_MENU_CLOSE_MS = 120;
 const LOCAL_MENTION_SEARCH_RETRY_MS = 80;
 const LOCAL_MENTION_HOLD_MS = 150;
+const REMOTE_MENTION_GRACE_MS = 500;
 
 let isTextareaFocused = $state(false);
 let resizeFrame: number | null = null;
@@ -447,10 +457,29 @@ const localSpaceMentionItems = $derived(
 			)
 		: [],
 );
+const spaceMentionKey = $derived(
+	spaceMentionTrigger
+		? mentionSearchKey(spaceMentionTrigger, currentSpaceId)
+		: null,
+);
+const spaceMentionTyped = $derived(
+	(spaceMentionTrigger?.query.trim().length ?? 0) >= 2,
+);
+const spaceMentionRemoteLanded = $derived(
+	remoteSpaceMentionResult?.key === spaceMentionKey,
+);
+const spaceMentionLocalReady = $derived(
+	Boolean(spaceMentionCorpus?.loaded) ||
+		localSpaceMentionItems.length > 0 ||
+		spaceMentionHoldExpired,
+);
 const spaceMentionItems = $derived(
 	mergeSpaceMentionSuggestions({
-		local: localSpaceMentionItems,
-		remote: remoteSpaceMentionItems,
+		local: spaceMentionLocalReady ? localSpaceMentionItems : null,
+		remote: spaceMentionRemoteLanded
+			? (remoteSpaceMentionResult?.items ?? null)
+			: null,
+		fallback: spaceMentionFallbackKey === spaceMentionKey,
 		official: officialSpaceMention,
 		query: spaceMentionTrigger?.query ?? "",
 		currentSpaceId,
@@ -466,25 +495,44 @@ const peopleMentionItems = $derived(
 			)
 		: [],
 );
-const spaceMentionLocalReady = $derived(
-	Boolean(spaceMentionCorpus?.loaded) ||
-		localSpaceMentionItems.length > 0 ||
-		spaceMentionHoldExpired,
+$effect.pre(() => {
+	if (!spaceMentionKey) {
+		mentionResults.reset();
+		return;
+	}
+	mentionResults.present(
+		spaceMentionKey,
+		spaceMentionItems && [...spaceMentionItems, ...peopleMentionItems],
+	);
+});
+const mentionItems = $derived(mentionResults.items as MentionSuggestion[]);
+const spaceMentionHolding = $derived(
+	!spaceMentionKey || !mentionResults.settledFor(spaceMentionKey),
 );
-const mentionItems = $derived<MentionSuggestion[]>(
-	spaceMentionLocalReady ? [...spaceMentionItems, ...peopleMentionItems] : [],
-);
+$effect(() => {
+	if (!queuedMentionAccept || spaceMentionHolding) return;
+	const key = queuedMentionAccept;
+	queuedMentionAccept = null;
+	const selected = mentionItems[selectedSpaceMentionIndex];
+	if (key === spaceMentionKey && showSpaceMentions && selected)
+		applySpaceMention(selected);
+});
 const spaceMentionLoading = $derived(
-	!spaceMentionLocalReady || !spaceMentionRemoteDone,
+	spaceMentionHolding ||
+		(spaceMentionTyped &&
+			!spaceMentionRemoteLanded &&
+			!spaceMentionRemoteError),
 );
 const spaceMentionStatus = $derived.by(() => {
 	const query = spaceMentionTrigger?.query.trim() ?? "";
 	if (!query) return "Mention another space";
+	if (spaceMentionHolding) return m.mention_searching_spaces({}, { locale });
 	if (spaceMentionRemoteError)
 		return `Local results only · ${spaceMentionRemoteError}`;
-	if (!spaceMentionRemoteDone)
-		return `Local ${localSpaceMentionItems.length} · syncing server…`;
-	return `${spaceMentionItems.length} space${spaceMentionItems.length === 1 ? "" : "s"}`;
+	if (spaceMentionLoading)
+		return `Local ${mentionItems.length} · syncing server…`;
+	const count = spaceMentionItems?.length ?? 0;
+	return `${count} space${count === 1 ? "" : "s"}`;
 });
 const shouldPrepareComposerMentionMirror = $derived(
 	!isTextareaFocused &&
@@ -1002,15 +1050,27 @@ function abortSpaceMentionSearch() {
 		window.clearTimeout(spaceMentionDebounceTimer);
 		spaceMentionDebounceTimer = null;
 	}
+	if (spaceMentionGraceTimer != null) {
+		window.clearTimeout(spaceMentionGraceTimer);
+		spaceMentionGraceTimer = null;
+	}
+}
+
+function mentionSearchKey(
+	trigger: { start: number; query: string },
+	spaceId: string | null,
+) {
+	return `${trigger.start}:${spaceId ?? ""}:${trigger.query.trim()}`;
 }
 
 function resetSpaceMentionSearch() {
 	abortSpaceMentionSearch();
 	activeSpaceMentionSearchKey = null;
 	spaceMentionCorpus = null;
-	remoteSpaceMentionItems = [];
+	remoteSpaceMentionResult = null;
+	spaceMentionFallbackKey = null;
+	queuedMentionAccept = null;
 	clearSpaceMentionHold();
-	spaceMentionRemoteDone = true;
 	spaceMentionRemoteError = null;
 	selectedSpaceMentionIndex = 0;
 	selectedSpaceMentionId = null;
@@ -1093,39 +1153,45 @@ function scheduleSpaceMentionSearch(
 	}
 
 	const q = trigger.query.trim();
-	const searchKey = `${trigger.start}:${currentSpaceId ?? ""}:${q}`;
+	const searchKey = mentionSearchKey(trigger, currentSpaceId);
 	if (searchKey === activeSpaceMentionSearchKey) return;
 	const opening = activeSpaceMentionSearchKey == null;
 
 	abortSpaceMentionSearch();
 	activeSpaceMentionSearchKey = searchKey;
 	if (opening) openSpaceMentionSearch();
-	spaceMentionRemoteDone = q.length < 2;
 	spaceMentionRemoteError = null;
+	if (q.length < 2) return;
 	const token = spaceMentionSearchToken;
-	if (q.length < 2) {
-		remoteSpaceMentionItems = [];
-		return;
-	}
+	const fallBack = () => {
+		if (token === spaceMentionSearchToken) spaceMentionFallbackKey = searchKey;
+	};
 	spaceMentionRemoteController = new AbortController();
 	spaceMentionDebounceTimer = window.setTimeout(() => {
+		spaceMentionGraceTimer = window.setTimeout(
+			fallBack,
+			REMOTE_MENTION_GRACE_MS,
+		);
 		void searchRemoteSpaceMentions(q, {
 			signal: spaceMentionRemoteController?.signal,
 			currentSpaceId,
 		})
-			.then((items) => {
+			.then(({ items, degraded }) => {
 				if (token !== spaceMentionSearchToken) return;
-				remoteSpaceMentionItems = items;
+				remoteSpaceMentionResult = { key: searchKey, items };
 				spaceMentionRemoteError = null;
+				if (degraded) fallBack();
 			})
 			.catch((error) => {
 				if (token !== spaceMentionSearchToken || error?.name === "AbortError")
 					return;
 				spaceMentionRemoteError =
 					error instanceof Error ? error.message : "server unavailable";
+				fallBack();
 			})
 			.finally(() => {
-				if (token === spaceMentionSearchToken) spaceMentionRemoteDone = true;
+				if (token === spaceMentionSearchToken && spaceMentionGraceTimer != null)
+					window.clearTimeout(spaceMentionGraceTimer);
 			});
 	}, 180);
 }
@@ -1236,7 +1302,8 @@ function handlePaste(event: ClipboardEvent) {
 		const spaceLabels = new Map<string, string>();
 		const appLabels = new Map<string, string>();
 		const knownSpaces = new Map<string, SpaceMentionSuggestion>();
-		for (const item of spaceMentionItems) knownSpaces.set(item.spaceId, item);
+		for (const item of spaceMentionItems ?? [])
+			knownSpaces.set(item.spaceId, item);
 		for (const link of pastedSpaceLinks) {
 			const label = link.sessionId ? null : knownSpaces.get(link.spaceId)?.name;
 			if (label) spaceLabels.set(getCohubLinkMentionKey(link), label);
@@ -1672,7 +1739,12 @@ const hideQuickActionsForShortViewport = $derived(
 
 							if (showSpaceMentions) {
 								const action = getMenuNavAction(event);
-								if (action === 'accept' && (mentionItems.length > 0 || !spaceMentionLocalReady)) {
+								if (action === 'accept' && spaceMentionHolding && (localSpaceMentionItems.length > 0 || peopleMentionItems.length > 0)) {
+									event.preventDefault();
+									queuedMentionAccept = spaceMentionKey;
+									return;
+								}
+								if (action === 'accept' && !spaceMentionHolding && mentionItems.length > 0) {
 									event.preventDefault();
 									const selected = mentionItems[selectedSpaceMentionIndex];
 									if (selected) applySpaceMention(selected);

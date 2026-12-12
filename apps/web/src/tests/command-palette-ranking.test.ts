@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { GlobalSearchResult } from "@neta-art/cohub";
 import { withLocalCommands } from "../lib/command-palette/commands.ts";
-import { mergeCommandResults } from "../lib/command-palette/merge-results.ts";
 import { getViewerTurnActivityBySpace } from "../lib/command-palette/personal-activity.ts";
 import { sortCommandItems } from "../lib/command-palette/score.ts";
 import type {
@@ -96,35 +94,6 @@ test("long queries let strong exact matches bypass the tier", () => {
 	// Long query: strong text match surfaces to tier 0 and outscores mine.
 	const longSorted = sortCommandItems([mineWeak, foreignExact], true);
 	assert.equal(longSorted[0]?.title, foreignExact.title);
-});
-
-test("merge keeps remote viewer tier over local derivation", () => {
-	const localItem = makeItem({
-		type: "chat",
-		title: "视频",
-		score: 0.6,
-	});
-	const remote: GlobalSearchResult = {
-		type: "chat",
-		id: localItem.id,
-		spaceId: localItem.spaceId,
-		sessionId: localItem.sessionId,
-		title: localItem.title,
-		matchedField: "title",
-		href: "#",
-		viewerRelation: "creator",
-		effectiveTier: 0,
-		score: 0.6,
-		textScore: 0.6,
-		recencyScore: 0.5,
-		typePriorityScore: 0.74,
-		updatedAt: null,
-		source: "remote",
-	};
-	const merged = mergeCommandResults({ local: [localItem], remote: [remote] });
-	assert.equal(merged.length, 1);
-	assert.equal(merged[0]?.viewerRelation, "creator");
-	assert.equal(merged[0]?.viewerTier, 0);
 });
 
 test("local Recent activity counts only the viewer's own valid turns", () => {

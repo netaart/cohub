@@ -27,7 +27,10 @@ import {
 	buildSpaceSessionRoute,
 } from "#lib/space-routes.ts";
 import { chatHref, chatTitle } from "./chat-items.ts";
-import { getLocalSpaces } from "./default-items.ts";
+import {
+	loadLocalSpaceSignals,
+	personalSpaceActivity,
+} from "./default-items.ts";
 import { commandItemKey } from "./merge-results.ts";
 import { allowsResourceType, type CommandPaletteSearchPlan } from "./scope.ts";
 import {
@@ -97,7 +100,8 @@ function spaceActivityAt(space: SpaceRecord) {
 function spaceToItem(
 	space: SpaceRecord,
 	query: string,
-	viewerUserUuid?: string | null,
+	viewerUserUuid: string | null,
+	personalActivityAt: string | null,
 ): CommandPaletteItem | null {
 	const nameScore = textMatchScore(space.name, query);
 	const descriptionScore = textMatchScore(space.description, query);
@@ -110,7 +114,8 @@ function spaceToItem(
 		primary: matchedField === "name" ? space.name : space.description,
 		secondary: matchedField === "name" ? space.description : space.name,
 		matchedField,
-		updatedAt: activityAt,
+		updatedAt: personalActivityAt,
+		missingRecency: 0,
 	});
 	const viewerRelation: CommandPaletteViewerRelation | null = viewerUserUuid
 		? space.userUuid === viewerUserUuid
@@ -349,10 +354,16 @@ export function searchLocalSpaceItems(
 	spaces: Iterable<SpaceRecord>,
 	query: string,
 	viewerUserUuid: string | null,
+	personalActivity: ReadonlyMap<string, string>,
 ): CommandPaletteItem[] {
 	const items: CommandPaletteItem[] = [];
 	for (const space of spaces) {
-		const item = spaceToItem(space, query, viewerUserUuid);
+		const item = spaceToItem(
+			space,
+			query,
+			viewerUserUuid,
+			personalActivity.get(space.id) ?? null,
+		);
 		if (item) items.push(item);
 	}
 	return sortCommandItems(items).slice(0, LOCAL_LIMIT);
@@ -384,11 +395,19 @@ export async function searchLocalCommandItems(
 	const spacesById = new Map<string, SpaceRecord>();
 	const items: CommandPaletteItem[] = [];
 
-	for (const space of await getLocalSpaces(userKey, options))
-		spacesById.set(space.id, space);
+	const signals = await loadLocalSpaceSignals({
+		signal: options?.signal,
+		viewerUserUuid,
+	});
+	for (const space of signals.spaces) spacesById.set(space.id, space);
 	if (includeSpaces) {
 		items.push(
-			...searchLocalSpaceItems(spacesById.values(), normalized, viewerUserUuid),
+			...searchLocalSpaceItems(
+				spacesById.values(),
+				normalized,
+				viewerUserUuid,
+				personalSpaceActivity(signals.viewerActivityBySpace),
+			),
 		);
 	}
 
