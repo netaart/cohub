@@ -39,6 +39,7 @@ import { sessionTurnsRepo } from "#lib/cache/repositories/session-turns-repo.ts"
 import { shouldRefreshAgentCatalogs } from "#lib/cache/space-fs-invalidation.ts";
 import { minuteClock } from "#lib/clock.svelte.ts";
 import { noteViewerActivity } from "#lib/command-palette/palette-overview.ts";
+import type { ComposerGeneration } from "#lib/components/composer/composer-generation.ts";
 import type { ComposerRuntime } from "#lib/components/composer/runtime-picker.ts";
 import {
 	buildComposerTextContentBlock,
@@ -3594,6 +3595,33 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		setApproval: setApprovalMode,
 	};
 
+	const composerGeneration: ComposerGeneration = {
+		get model() {
+			return activeGenerationModelDeclaration;
+		},
+		get models() {
+			return generationModelsCatalog ?? [];
+		},
+		get parameters() {
+			return activeGenerationParameters;
+		},
+		get loading() {
+			return generationPolicy.modelsCatalogLoading;
+		},
+		get loaded() {
+			return generationPolicy.modelsCatalogLoaded;
+		},
+		get error() {
+			return generationPolicy.modelsCatalogFailed
+				? m.generation_model_load_failed({}, { locale: getLocale() })
+				: null;
+		},
+		load: () => void loadGenerationModelsCatalog(),
+		select: selectGenerationModel,
+		setParameter: setGenerationParameter,
+		reset: resetGenerationParameters,
+	};
+
 	function canUseHarness(harness: HarnessKind) {
 		if (harness === "cohub") return true;
 		return Boolean(
@@ -3612,19 +3640,22 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				: mode === "note"
 					? { mode }
 					: { mode, model: restoredSessionModel };
-		showModelSelector = false;
 		clearComposerError();
 		if (mode === "agent" || mode === "chat") void loadModelsCatalog();
 	}
 
-	function handleGenerationModelSelect(modelId: string) {
+	function selectGenerationModel(modelId: string) {
 		const selected = generationModelsCatalog?.find(
 			(model) => model.model === modelId,
 		);
-		if (!selected) return;
+		if (!selected) return false;
 		composerSelection = { mode: "generate", modelId: selected.model };
 		generationSettings.selectModel(selected.model);
-		focusComposerSoon();
+		return true;
+	}
+
+	function handleGenerationModelSelect(modelId: string) {
+		if (selectGenerationModel(modelId)) focusComposerSoon();
 	}
 
 	/**
@@ -5453,18 +5484,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		get activeSessionModel() {
 			return activeSessionModel;
 		},
-		get activeGenerationModelDeclaration() {
-			return activeGenerationModelDeclaration;
-		},
-		get activeGenerationParameters() {
-			return activeGenerationParameters;
-		},
 		generationActions,
-		setGenerationParameter,
-		resetGenerationParameters,
-		get generationModelId() {
-			return activeGenerationModelDeclaration?.model ?? null;
-		},
 		/** Model recorded on the session from server turns (no draft/override). */
 		get activeSessionTurnModel() {
 			return activeSessionLastTurnModel;
@@ -5489,6 +5509,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			return composerHarness;
 		},
 		composerRuntime,
+		composerGeneration,
 		get composerSystemPrompt() {
 			return composerSystemPrompt;
 		},
@@ -5497,17 +5518,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		},
 		get generationModelsCatalog() {
 			return generationModelsCatalog;
-		},
-		get generationModelsLoading() {
-			return generationPolicy.modelsCatalogLoading;
-		},
-		get generationModelsLoaded() {
-			return generationPolicy.modelsCatalogLoaded;
-		},
-		get generationModelsError() {
-			return generationPolicy.modelsCatalogFailed
-				? m.generation_model_load_failed({}, { locale: getLocale() })
-				: null;
 		},
 		get generationPolicyMode() {
 			return generationPolicyMode;

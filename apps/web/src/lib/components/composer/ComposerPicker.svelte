@@ -1,0 +1,193 @@
+<script lang="ts">
+import {
+	type Icon as LucideIcon,
+	MessageCircle,
+	PenLine,
+	Sparkles,
+	X,
+} from "lucide-svelte";
+import Dialog from "#lib/components/Dialog.svelte";
+import { COMPOSER_MODES, type ComposerMode } from "#lib/composer-mode.ts";
+import { getLocale } from "#lib/i18n/locale.svelte.ts";
+import { isComposingKeyboardEvent } from "#lib/keyboard.ts";
+import { useNarrowShell } from "#lib/layout/compact-shell.svelte.ts";
+import { m } from "#lib/paraglide/messages.js";
+import ComposerGenerationPanel from "./ComposerGenerationPanel.svelte";
+import ComposerGenerationTrigger from "./ComposerGenerationTrigger.svelte";
+import ComposerModelTrigger from "./ComposerModelTrigger.svelte";
+import ComposerRuntimePanel from "./ComposerRuntimePanel.svelte";
+import ComposerRuntimeTrigger from "./ComposerRuntimeTrigger.svelte";
+import type { ComposerGeneration } from "./composer-generation.ts";
+import type { CloudModels, ComposerRuntime } from "./runtime-picker.ts";
+
+let {
+	mode,
+	modeLabel,
+	onmodechange,
+	runtime,
+	cloud,
+	generation,
+	disabled = false,
+	open = $bindable(false),
+}: {
+	mode: ComposerMode;
+	modeLabel: (mode: ComposerMode) => string;
+	onmodechange?: (mode: ComposerMode) => void;
+	runtime?: ComposerRuntime;
+	cloud?: CloudModels;
+	generation?: ComposerGeneration;
+	disabled?: boolean;
+	open?: boolean;
+} = $props();
+
+const MODE_ICONS: Partial<Record<ComposerMode, typeof LucideIcon>> = {
+	chat: MessageCircle,
+	generate: Sparkles,
+	note: PenLine,
+};
+
+const locale = $derived(getLocale());
+const narrow = $derived(useNarrowShell());
+const icon = $derived(MODE_ICONS[mode]);
+const llm = $derived(mode === "agent" || mode === "chat");
+const hasPanel = $derived(
+	(llm && runtime && cloud) || (mode === "generate" && generation),
+);
+
+let trigger = $state<HTMLButtonElement | null>(null);
+let panel = $state<HTMLDivElement | null>(null);
+
+$effect(() => {
+	if (disabled || (!hasPanel && !onmodechange)) open = false;
+});
+
+$effect(() => {
+	if (!open) return;
+	const onKeydown = (event: KeyboardEvent) => {
+		if (event.key !== "Escape" || event.defaultPrevented) return;
+		if (isComposingKeyboardEvent(event)) return;
+		if (panel?.contains(event.target as Node)) return;
+		event.preventDefault();
+		close();
+	};
+	window.addEventListener("keydown", onKeydown, true);
+	return () => window.removeEventListener("keydown", onKeydown, true);
+});
+
+function close() {
+	open = false;
+	trigger?.focus();
+}
+
+function toggle() {
+	open = !open;
+}
+
+function chooseMode(next: ComposerMode) {
+	if (next !== mode) onmodechange?.(next);
+	if (next === "note") close();
+}
+
+function onPanelKeydown(event: KeyboardEvent) {
+	if (event.key !== "Escape" || event.defaultPrevented) return;
+	if (isComposingKeyboardEvent(event)) return;
+	event.preventDefault();
+	event.stopPropagation();
+	close();
+}
+</script>
+
+{#if llm && runtime && cloud}
+	<ComposerRuntimeTrigger bind:element={trigger} {runtime} {cloud} {icon} {disabled} expanded={open} onclick={toggle} />
+{:else if mode === "generate" && generation}
+	<ComposerGenerationTrigger bind:element={trigger} {generation} {icon} {disabled} expanded={open} onclick={toggle} />
+{:else if onmodechange}
+	<ComposerModelTrigger bind:element={trigger} {icon} label={modeLabel(mode)} ariaLabel={m.composer_mode_current({ mode: modeLabel(mode) }, { locale })} {disabled} expanded={open} onclick={toggle} />
+{/if}
+
+<Dialog {open} onClose={close} scrollable={false} maxWidth={hasPanel ? "540px" : "360px"} height={hasPanel ? "min(70vh, 520px)" : undefined}>
+	<!-- svelte-ignore a11y_no_static_element_interactions -->
+	<div bind:this={panel} class="flex h-full min-h-0 flex-col" onkeydown={onPanelKeydown}>
+		<div class="header" class:roomy={narrow}>
+			{#if onmodechange}
+				<div class="modes" role="group" aria-label={m.composer_mode({}, { locale })}>
+					{#each COMPOSER_MODES as item (item)}
+						<button type="button" class="mode" aria-pressed={item === mode} onclick={() => chooseMode(item)}>{modeLabel(item)}</button>
+					{/each}
+				</div>
+			{/if}
+			<button type="button" class="close" title={m.dialog_close({}, { locale })} aria-label={m.dialog_close({}, { locale })} onclick={close}>
+				<X class="h-3.5 w-3.5" />
+			</button>
+		</div>
+		{#if llm && runtime && cloud}
+			{#key mode}<ComposerRuntimePanel {runtime} {cloud} generationLimits={mode === "agent"} onclose={close} />{/key}
+		{:else if mode === "generate" && generation}
+			<ComposerGenerationPanel {generation} />
+		{/if}
+	</div>
+</Dialog>
+
+<style>
+	.header {
+		display: flex;
+		flex-shrink: 0;
+		align-items: center;
+		gap: 8px;
+		padding: 6px 8px 6px 10px;
+		border-bottom: 1px solid var(--border-subtle);
+	}
+	.modes {
+		display: flex;
+		min-width: 0;
+		flex: 1;
+		align-items: center;
+		gap: 4px;
+	}
+	.mode {
+		height: 26px;
+		border-radius: 6px;
+		padding: 0 4px;
+		font-size: 12px;
+		color: var(--text-placeholder);
+		transition: color 150ms;
+	}
+	.mode:hover {
+		color: var(--text-secondary);
+	}
+	.mode[aria-pressed="true"] {
+		color: var(--text-primary);
+		font-weight: 500;
+	}
+	.mode:focus-visible,
+	.close:focus-visible {
+		outline: 2px solid var(--brand);
+		outline-offset: -2px;
+	}
+	.close {
+		display: flex;
+		width: 24px;
+		height: 24px;
+		flex-shrink: 0;
+		align-items: center;
+		justify-content: center;
+		margin-left: auto;
+		border-radius: 4px;
+		color: var(--text-tertiary);
+		transition: background-color 100ms, color 100ms;
+	}
+	.close:hover {
+		background: var(--bg-hover);
+		color: var(--text-secondary);
+	}
+	.roomy {
+		padding: 4px 12px;
+	}
+	.roomy .modes {
+		gap: 12px;
+	}
+	.roomy .mode {
+		height: 40px;
+		font-size: 14px;
+	}
+</style>

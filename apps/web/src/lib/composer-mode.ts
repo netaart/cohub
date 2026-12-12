@@ -9,7 +9,7 @@ export const COMPOSER_MODES: readonly ComposerMode[] = [
 
 type ModeLabels = Readonly<Record<ComposerMode, string>>;
 
-const MODE_COMMAND_PATTERN = /^\s*:(\S{0,32})$/;
+const MODE_COMMAND_PATTERN = /^\s*[:：](\S{0,32})$/;
 
 function modeCommandQuery(value: string): string | null {
 	const match = MODE_COMMAND_PATTERN.exec(value);

@@ -1,9 +1,8 @@
 <script lang="ts">
 import type { PublicGenerationDeclaration } from "@cohub/protocol/generation";
 import { Check, LoaderCircle, RotateCcw, Search } from "lucide-svelte";
-import { untrack } from "svelte";
+import { onMount } from "svelte";
 import { minuteClock } from "#lib/clock.svelte.ts";
-import Dialog from "#lib/components/Dialog.svelte";
 import GenerationCategoryIcon from "#lib/components/generation/GenerationCategoryIcon.svelte";
 import GenerationCategoryTabs from "#lib/components/generation/GenerationCategoryTabs.svelte";
 import GenerationModelGroups from "#lib/components/generation/GenerationModelGroups.svelte";
@@ -25,25 +24,21 @@ import { m } from "#lib/paraglide/messages.js";
 import { billingQuotasStore } from "#lib/stores/billing-quotas.svelte.ts";
 
 const {
-	open,
 	models,
 	currentModelId = null,
 	loading = false,
 	loaded = false,
 	error = null,
 	unavailableReason,
-	onClose,
 	onSelect,
 	onRetry,
 }: {
-	open: boolean;
-	models: PublicGenerationDeclaration[];
+	models: readonly PublicGenerationDeclaration[];
 	currentModelId?: string | null;
 	loading?: boolean;
 	loaded?: boolean;
 	error?: string | null;
 	unavailableReason?: (model: PublicGenerationDeclaration) => string | null;
-	onClose: () => void;
 	onSelect: (modelId: string) => void;
 	onRetry: () => void;
 } = $props();
@@ -71,31 +66,13 @@ function quotaLeft(model: PublicGenerationDeclaration): string {
 		: "";
 }
 
-$effect(() => {
-	if (!open) return;
-	untrack(() => {
-		billingQuotasStore.refresh();
-		query = "";
-		const current = models.find((model) => model.model === currentModelId);
-		filter = current ? generationCategoryKey(current) : "all";
-	});
+onMount(() => {
+	billingQuotasStore.refresh();
+	const current = models.find((model) => model.model === currentModelId);
+	if (current) filter = generationCategoryKey(current);
 });
-
-function select(modelId: string) {
-	onSelect(modelId);
-	onClose();
-}
-
-function handleKeydown(event: KeyboardEvent) {
-	if (!open || event.key !== "Escape") return;
-	event.preventDefault();
-	onClose();
-}
 </script>
 
-<svelte:window onkeydown={handleKeydown} />
-
-<Dialog {open} {onClose} title={m.generation_model_title({}, { locale })} maxWidth="440px">
 	<div class="space-y-2 border-b border-border-subtle/70 p-3">
 		<label class="flex h-9 items-center gap-2 rounded-md bg-bg-input px-3 ring-1 ring-border-subtle focus-within:ring-brand/45">
 			<Search class="h-3.5 w-3.5 shrink-0 text-text-placeholder" />
@@ -160,7 +137,7 @@ function handleKeydown(event: KeyboardEvent) {
 						aria-pressed={selected}
 						disabled={unavailable !== null}
 						title={unavailable ?? undefined}
-						onclick={() => select(model.model)}
+						onclick={() => onSelect(model.model)}
 					>
 						{#if selected}<span class="absolute left-0 h-5 w-0.5 rounded-r bg-brand"></span>{/if}
 						<span class="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-bg-subtle text-text-tertiary group-hover:text-text-secondary">
@@ -190,4 +167,3 @@ function handleKeydown(event: KeyboardEvent) {
 			</GenerationModelGroups>
 		{/if}
 	</div>
-</Dialog>

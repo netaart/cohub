@@ -18,8 +18,7 @@ import {
 } from "#lib/board/board-generation.ts";
 import type { BoardEditor } from "#lib/board/editor.svelte.ts";
 import { canUseUserScopedCache, getCacheUserKey } from "#lib/cache/keys.ts";
-import GenerationModelSelectorDialog from "#lib/components/GenerationModelSelectorDialog.svelte";
-import GenerationSettingsControl from "#lib/components/generation/GenerationSettingsControl.svelte";
+import type { ComposerGeneration } from "#lib/components/composer/composer-generation.ts";
 import SessionComposer from "#lib/components/SessionComposer.svelte";
 import {
 	type GenerationMediaType,
@@ -78,7 +77,6 @@ let references = $state<GenerationReference[]>([]);
 let models = $state.raw<PublicGenerationDeclaration[]>(initialModels);
 let loadingModels = $state(initialModels.length === 0);
 let modelsError = $state<string | null>(null);
-let modelDialogOpen = $state(false);
 let resolvingSelection = $state(false);
 let submitting = $state(false);
 let error = $state<string | null>(null);
@@ -247,6 +245,40 @@ function resetParameters() {
 	if (model) generationSettings.setParameters(model.model, {});
 }
 
+const generation: ComposerGeneration = {
+	get model() {
+		return model;
+	},
+	get models() {
+		return supportedModels;
+	},
+	get parameters() {
+		return effectiveParameters;
+	},
+	get customized() {
+		return Object.keys(parameters).length > 0;
+	},
+	get loading() {
+		return loadingModels;
+	},
+	get loaded() {
+		return !loadingModels;
+	},
+	get error() {
+		return modelsError;
+	},
+	unavailableReason: (item) =>
+		modelAcceptsGenerationReferences(item, references)
+			? null
+			: m.board_incompatible_refs({}, { locale }),
+	load: () => {
+		if (models.length === 0 && !loadingModels) loadModels();
+	},
+	select: selectModel,
+	setParameter,
+	reset: resetParameters,
+};
+
 function loadModels() {
 	loadingModels = true;
 	modelsError = null;
@@ -393,7 +425,6 @@ function handleKeydown(event: KeyboardEvent) {
 	if (
 		event.key !== "Escape" ||
 		event.defaultPrevented ||
-		modelDialogOpen ||
 		isComposingKeyboardEvent(event)
 	)
 		return;
@@ -449,7 +480,7 @@ onDestroy(() => {
 		headerHasDraft={references.length > 0}
 		onsubmit={() => void submit()}
 		{header}
-		toolbarExtra={settings}
+		{generation}
 	/>
 </div>
 
@@ -483,33 +514,6 @@ onDestroy(() => {
 		</div>
 	{/if}
 {/snippet}
-
-{#snippet settings()}
-	<GenerationSettingsControl
-		{model}
-		loading={loadingModels}
-		parameters={effectiveParameters}
-		customized={Object.keys(parameters).length > 0}
-		disabled={submitting}
-		onchange={setParameter}
-		onreset={resetParameters}
-		onchangemodel={() => (modelDialogOpen = true)}
-	/>
-{/snippet}
-
-<GenerationModelSelectorDialog
-	open={modelDialogOpen}
-	models={supportedModels}
-	currentModelId={model?.model ?? null}
-	loading={loadingModels}
-	loaded={!loadingModels}
-	error={modelsError}
-	unavailableReason={(item) =>
-		modelAcceptsGenerationReferences(item, references) ? null : m.board_incompatible_refs({}, { locale })}
-	onClose={() => (modelDialogOpen = false)}
-	onSelect={selectModel}
-	onRetry={loadModels}
-/>
 
 <style>
 	.generation-wrap {

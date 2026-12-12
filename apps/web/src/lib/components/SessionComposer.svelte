@@ -7,20 +7,13 @@ import type {
 	SkillCatalogEntry,
 	SpaceMember,
 } from "@neta-art/cohub";
-import {
-	ChevronDown,
-	Maximize2,
-	Mic,
-	Minimize2,
-	Plus,
-	ScrollText,
-	X,
-} from "lucide-svelte";
+import { Maximize2, Mic, Minimize2, Plus, ScrollText, X } from "lucide-svelte";
 import { flushSync, onMount, type Snippet, untrack } from "svelte";
 import ComposerModeMenu from "#lib/components/composer/ComposerModeMenu.svelte";
-import ComposerRuntimePicker from "#lib/components/composer/ComposerRuntimePicker.svelte";
+import ComposerPicker from "#lib/components/composer/ComposerPicker.svelte";
 import ComposerSubmitButton from "#lib/components/composer/ComposerSubmitButton.svelte";
 import ComposerSurface from "#lib/components/composer/ComposerSurface.svelte";
+import type { ComposerGeneration } from "#lib/components/composer/composer-generation.ts";
 import type {
 	CloudModels,
 	ComposerRuntime,
@@ -57,7 +50,6 @@ import {
 	moveMenuIndex,
 } from "#lib/composer-keyboard.ts";
 import {
-	COMPOSER_MODES,
 	type ComposerMode,
 	matchComposerModeCommand,
 	parseComposerModeCommand,
@@ -169,6 +161,7 @@ type Props = {
 	currentModel?: SelectedModel | null;
 	runtime?: ComposerRuntime;
 	cloud?: Pick<CloudModels, "list" | "onOpen">;
+	generation?: ComposerGeneration;
 	modelOpen?: boolean;
 	/** Compact thinking level suffix; null/empty hides. */
 	thinkingLevelLabel?: string | null;
@@ -193,7 +186,6 @@ type Props = {
 	) => void;
 	onremoveattachment?: (id: string) => void;
 	onremoveviewport?: (id: string) => void;
-	toolbarExtra?: Snippet;
 	header?: Snippet;
 	headerHasDraft?: boolean;
 	embedded?: boolean;
@@ -221,6 +213,7 @@ let {
 	currentModel = null,
 	runtime,
 	cloud,
+	generation,
 	modelOpen = $bindable(false),
 	thinkingLevelLabel = null,
 	generationPolicyLabel = null,
@@ -239,7 +232,6 @@ let {
 	onpickattachment,
 	onremoveattachment,
 	onremoveviewport,
-	toolbarExtra,
 	header,
 	headerHasDraft = false,
 	embedded = false,
@@ -310,7 +302,6 @@ const slashMenuPlacement = $derived<ComposerMenuPlacement>(
 const mentionMenuPlacement = $derived<ComposerMenuPlacement>(
 	isComposerExpanded ? "inside-top" : "above",
 );
-let showModeMenu = $state(false);
 let selectedModeSuggestionIndex = $state(0);
 let dismissedModeSuggestionDraft = $state<string | null>(null);
 type VoiceSegment = { text: string; partial: string; done: boolean };
@@ -742,7 +733,6 @@ function submitDraft() {
 function applyComposerModeCommand(next: ComposerMode) {
 	closeVoiceInput();
 	value = "";
-	showModeMenu = false;
 	selectedModeSuggestionIndex = 0;
 	if (next !== mode) onmodechange?.(next);
 	requestAnimationFrame(() => {
@@ -1836,7 +1826,6 @@ const hideQuickActionsForShortViewport = $derived(
 					{#if showModeSuggestions}
 						<ComposerModeMenu
 							class={`absolute left-2 ${isComposerExpanded ? 'top-9' : 'bottom-[calc(100%+0.5rem)]'}`}
-							variant="suggest"
 							items={modeSuggestions}
 							current={mode}
 							label={modeLabel}
@@ -1878,64 +1867,26 @@ const hideQuickActionsForShortViewport = $derived(
 								</button>
 							{/if}
 
-							{#if onmodechange && mode !== "agent"}
-								<div class="relative shrink-0">
-									<button
-										type="button"
-										class="flex h-7 w-full items-center gap-1 rounded-full border border-border-subtle px-2 text-[11px] leading-none text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/40"
-										disabled={disabled || sending}
-										aria-label={m.composer_mode_current({ mode: modeLabel(mode) }, { locale })}
-										aria-expanded={showModeMenu}
-										aria-haspopup="menu"
-										onclick={() => {
-											showModeMenu = !showModeMenu;
-										}}
-										onkeydown={(event) => {
-											if (event.key === "Escape") showModeMenu = false;
-										}}
-									>
-										<span class="min-w-0 truncate">{modeLabel(mode)}</span>
-										<ChevronDown class="h-3 w-3 shrink-0 opacity-45" />
-									</button>
-									{#if showModeMenu}
-										<button type="button" class="fixed inset-0 z-30 cursor-default" aria-hidden="true" tabindex="-1" onclick={() => { showModeMenu = false; }}></button>
-										<ComposerModeMenu
-											class="absolute bottom-full left-0 mb-1.5"
-											items={COMPOSER_MODES}
-											current={mode}
-											label={modeLabel}
-											ariaLabel={m.composer_mode({}, { locale })}
-											onselect={(item) => {
-												onmodechange?.(item);
-												showModeMenu = false;
-											}}
-											onescape={() => {
-												showModeMenu = false;
-											}}
-										/>
-									{/if}
-								</div>
-							{/if}
-
-							{#if runtime && cloud && (mode === "agent" || mode === "chat")}
-								<ComposerRuntimePicker
-									bind:open={modelOpen}
-									{runtime}
-									cloud={{
-										...cloud,
-										label: modelControlLabel,
-										ariaLabel: modelControlAriaLabel,
-										meta: [
-											...pricingMeta,
-											...[thinkingLevelLabel, generationPolicyLabel].filter(
-												(value): value is string => Boolean(value),
-											),
-										],
-									}}
-									disabled={disabled || sending}
-								/>
-							{/if}
-							{#if toolbarExtra}{@render toolbarExtra()}{/if}
+							<ComposerPicker
+								bind:open={modelOpen}
+								{mode}
+								{modeLabel}
+								{onmodechange}
+								{runtime}
+								cloud={cloud && {
+									...cloud,
+									label: modelControlLabel,
+									ariaLabel: modelControlAriaLabel,
+									meta: [
+										...pricingMeta,
+										...[thinkingLevelLabel, generationPolicyLabel].filter(
+											(value): value is string => Boolean(value),
+										),
+									],
+								}}
+								{generation}
+								disabled={disabled || sending}
+							/>
 						</div>
 
 						<div class="flex items-center gap-2">

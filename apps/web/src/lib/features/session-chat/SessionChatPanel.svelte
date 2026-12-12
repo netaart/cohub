@@ -23,8 +23,6 @@ import AccessStateView from "#lib/components/AccessStateView.svelte";
 import CenteredLoading from "#lib/components/CenteredLoading.svelte";
 import ChatTimeline from "#lib/components/ChatTimeline.svelte";
 import type { CloudModels } from "#lib/components/composer/runtime-picker.ts";
-import GenerationModelSelectorDialog from "#lib/components/GenerationModelSelectorDialog.svelte";
-import GenerationSettingsControl from "#lib/components/generation/GenerationSettingsControl.svelte";
 import NewChatBackground from "#lib/components/NewChatBackground.svelte";
 import PricingNotice, {
 	type AnnouncedModel,
@@ -146,7 +144,6 @@ let composerInput = $state("");
 let shouldAutoFollow = $state(true);
 let showTurnBottomSheet = $state(false);
 let showModelSelector = $state(false);
-let showGenerationModelSelector = $state(false);
 let draftDropKind = $state<ChatDraftDropKind | null>(null);
 let draftDropCounter = 0;
 const modelsCatalog = $derived(modelsCatalogStore.items);
@@ -180,7 +177,7 @@ const cloudCatalog = $derived<Pick<CloudModels, "list" | "onOpen">>({
 		generationEnumSelections,
 		generationNumericConstraints,
 		generationBooleanConstraints,
-		onGenerationTabOpen: () => {
+		onGenerationOpen: () => {
 			void host.loadGenerationModelsCatalog();
 		},
 		onGenerationPolicyModeChange: host.setGenerationPolicyMode,
@@ -677,22 +674,8 @@ async function handleDraftDrop(event: DragEvent) {
 					onabort={host.handleAbort}
 					bind:modelOpen={showModelSelector}
 					cloud={cloudCatalog}
-					toolbarExtra={host.composerMode === "generate" ? generationSettings : undefined}
+					generation={host.composerGeneration}
 				/>
-				{#snippet generationSettings()}
-					<GenerationSettingsControl
-						model={host.activeGenerationModelDeclaration}
-						loading={host.generationModelsLoading}
-						parameters={host.activeGenerationParameters}
-						disabled={host.sending}
-						onchange={host.setGenerationParameter}
-						onreset={host.resetGenerationParameters}
-						onchangemodel={() => {
-							void host.loadGenerationModelsCatalog();
-							showGenerationModelSelector = true;
-						}}
-					/>
-				{/snippet}
 			</div>
 		</div>
 		<TurnRail
@@ -793,21 +776,6 @@ async function handleDraftDrop(event: DragEvent) {
 			}}
 			onJump={(sequence) => {
 				void host.jumpToTurnAndUpdateUrl(sequence);
-			}}
-		/>
-		<GenerationModelSelectorDialog
-			open={showGenerationModelSelector}
-			models={generationModelsCatalog ?? []}
-			currentModelId={host.generationModelId}
-			loading={host.generationModelsLoading}
-			loaded={host.generationModelsLoaded}
-			error={host.generationModelsError}
-			onClose={() => {
-				showGenerationModelSelector = false;
-			}}
-			onSelect={host.handleGenerationModelSelect}
-			onRetry={() => {
-				void host.loadGenerationModelsCatalog();
 			}}
 		/>
 	</div>

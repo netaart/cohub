@@ -1,17 +1,20 @@
 <script lang="ts">
 // Local-only browser fixture. Mounted temporarily by scripts/preview-runtime-ui.mjs.
 import "../../app.css";
+import type { PublicGenerationDeclaration } from "@cohub/protocol/generation";
 import {
 	APPROVAL_MODES,
 	type ApprovalMode,
 	type HarnessKind,
 	type RuntimeStatus,
 } from "@neta-art/cohub";
+import type { ComposerGeneration } from "#lib/components/composer/composer-generation.ts";
 import type {
 	CloudModels,
 	ComposerRuntime,
 } from "#lib/components/composer/runtime-picker.ts";
 import SessionComposer from "#lib/components/SessionComposer.svelte";
+import type { ComposerMode } from "#lib/composer-mode.ts";
 import SessionApprovals from "#lib/features/session-chat/SessionApprovals.svelte";
 import SpaceWorkspaceHeader, {
 	type SpaceWorkspaceHeaderContext,
@@ -286,9 +289,6 @@ let cloudOnly = $state(false);
 let cloudModel = $state<{ provider: string; id: string; name?: string } | null>(
 	cloudModels[0],
 );
-const cloud = $derived<Pick<CloudModels, "list" | "onOpen">>({
-	list: { models: cloudModels, currentModel: cloudModel, generationModels: [] },
-});
 const runtime: ComposerRuntime = {
 	get harness() {
 		return harness;
@@ -335,6 +335,100 @@ const runtime: ComposerRuntime = {
 		approvalModes = { ...approvalModes, [next]: mode };
 	},
 };
+
+let mode = $state<ComposerMode>("agent");
+const imageContent = {
+	input: [{ type: "text" }, { type: "image", max: 4 }],
+	output: [{ type: "image" }],
+};
+const ratios = {
+	type: "string",
+	enum: ["1:1", "3:4", "4:3", "9:16", "16:9"],
+	default: "1:1",
+};
+const generationModels = [
+	{
+		model: "seedream-4",
+		title: "Seedream 4",
+		category: "image",
+		content: imageContent,
+		parameters: {
+			aspect_ratio: ratios,
+			n: { type: "integer", min: 1, max: 4, default: 1 },
+			resolution: { type: "string", enum: ["1K", "2K", "4K"], default: "2K" },
+			seed: { type: "integer" },
+		},
+	},
+	{
+		model: "gpt-image-2",
+		title: "GPT Image 2",
+		category: "image",
+		content: imageContent,
+		parameters: { aspect_ratio: ratios },
+	},
+	{
+		model: "veo-4",
+		title: "Veo 4",
+		category: "video",
+		content: { input: [{ type: "text" }], output: [{ type: "video" }] },
+		parameters: {
+			aspect_ratio: ratios,
+			duration: { type: "integer", enum: [4, 8], default: 8 },
+		},
+	},
+] as unknown as PublicGenerationDeclaration[];
+let generationModelId = $state("seedream-4");
+let generationParameters = $state<Record<string, Record<string, unknown>>>({});
+const generation: ComposerGeneration = {
+	get model() {
+		return (
+			generationModels.find((item) => item.model === generationModelId) ?? null
+		);
+	},
+	models: generationModels,
+	get parameters() {
+		return generationParameters[generationModelId] ?? {};
+	},
+	loading: false,
+	loaded: true,
+	error: null,
+	load: noop,
+	select: (id) => {
+		generationModelId = id;
+	},
+	setParameter: (name, value) => {
+		generationParameters = {
+			...generationParameters,
+			[generationModelId]: {
+				...generationParameters[generationModelId],
+				[name]: value,
+			},
+		};
+	},
+	reset: () => {
+		generationParameters = { ...generationParameters, [generationModelId]: {} };
+	},
+};
+let policyMode = $state<"auto" | "limited">("auto");
+let policyModels = $state(new Set<string>());
+const cloud = $derived<Pick<CloudModels, "list" | "onOpen">>({
+	list: {
+		models: cloudModels,
+		currentModel: cloudModel,
+		generationModels,
+		generationPolicyMode: policyMode,
+		selectedGenerationModels: policyModels,
+		onGenerationPolicyModeChange: (next) => {
+			policyMode = next;
+		},
+		onGenerationModelToggle: (id, selected) => {
+			const next = new Set(policyModels);
+			if (selected) next.add(id);
+			else next.delete(id);
+			policyModels = next;
+		},
+	},
+});
 </script>
 
 <svelte:head><title>Runtime UI verification</title></svelte:head>
@@ -353,6 +447,6 @@ const runtime: ComposerRuntime = {
 		<output aria-label="Approval selection">{approvalMode ?? "unset"}</output>
 		<output aria-label="Model selection">{JSON.stringify(localModel)}</output>
 		<SessionApprovals {spaceId} sessionId="55555555-5555-4555-8555-555555555555" harnessOf={() => (harness === "cohub" ? "codex" : harness)} />
-		<SessionComposer bind:value={input} bind:modelOpen={showPicker} {runtime} {cloud} currentModel={cloudModel} onsubmit={noop} onpickattachment={noop} />
+		<SessionComposer bind:value={input} bind:modelOpen={showPicker} {mode} onmodechange={(next) => (mode = next)} {runtime} {cloud} {generation} currentModel={cloudModel} onsubmit={noop} onpickattachment={noop} />
 	</main>
 </div>

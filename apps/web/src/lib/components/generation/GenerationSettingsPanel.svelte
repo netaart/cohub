@@ -58,15 +58,6 @@ const resettable = $derived(
 </script>
 
 <div class="settings">
-	<header class="flex h-8 items-center justify-between gap-3">
-		<h3 class="text-[14px] font-semibold text-text-primary">{m.generation_settings({}, { locale })}</h3>
-		{#if resettable}
-			<button type="button" class="text-[12px] text-text-tertiary transition-colors hover:text-text-primary" onclick={onreset}>
-				{m.generation_settings_reset({}, { locale })}
-			</button>
-		{/if}
-	</header>
-
 	<button type="button" class="model-card group" onclick={onchangemodel}>
 		<span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-bg-subtle text-text-secondary">
 			<GenerationCategoryIcon category={generationCategoryKey(model)} class="h-4 w-4" />
@@ -123,6 +114,12 @@ const resettable = $derived(
 		<div class="border-t border-border-subtle/70 pt-2">
 			<GenerationParameterFields entries={advanced} {parameters} {onchange} />
 		</div>
+	{/if}
+
+	{#if resettable}
+		<button type="button" class="self-end text-[12px] text-text-tertiary transition-colors hover:text-text-primary" onclick={onreset}>
+			{m.generation_settings_reset({}, { locale })}
+		</button>
 	{/if}
 </div>
 
