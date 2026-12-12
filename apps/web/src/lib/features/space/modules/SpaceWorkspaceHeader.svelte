@@ -18,6 +18,8 @@ import {
 	MoreHorizontal,
 	PanelRightClose,
 	PanelRightOpen,
+	Pin,
+	PinOff,
 	Share2,
 	TextCursorInput,
 	X,
@@ -28,6 +30,8 @@ import SessionStatsDetails from "#lib/components/SessionStatsDetails.svelte";
 import SpaceAvatar from "#lib/components/SpaceAvatar.svelte";
 import StatsPopover from "#lib/components/StatsPopover.svelte";
 import { getSessionTitle } from "#lib/features/session-chat/index.ts";
+import { spaceSummaryOf } from "#lib/features/sessions/chats-inbox.svelte.ts";
+import { sessionPins } from "#lib/features/sessions/session-pins.svelte.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { isComposingKeyboardEvent } from "#lib/keyboard.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -286,7 +290,22 @@ function handleSessionRenameKeydown(event: KeyboardEvent) {
 						<span>{m.space_header_insert_reference({}, { locale })}</span>
 					</button>
 					{#if context.routeView === "session" && context.activeSession}
+						{@const session = context.activeSession}
+						{@const pinned = sessionPins.isPinned(session.id)}
 						{@const archived = context.activeSessionArchived}
+						<button
+							type="button"
+							class="menu-item"
+							role="menuitem"
+							onclick={() => {
+								actions.closeResourceActionMenu();
+								const space = context.space?.id === session.spaceId ? spaceSummaryOf(context.space) : null;
+								void sessionPins.setPinned({ ...session, space }, !pinned);
+							}}
+						>
+							{#if pinned}<PinOff class="h-3.5 w-3.5" />{:else}<Pin class="h-3.5 w-3.5" />{/if}
+							<span class="truncate">{pinned ? m.session_unpin({}, { locale }) : m.session_pin({}, { locale })}</span>
+						</button>
 						<button
 							type="button"
 							class="menu-item"
@@ -419,6 +438,10 @@ function handleSessionRenameKeydown(event: KeyboardEvent) {
 	{:else if context.sessionArchiveFailed}
 		<div class="border-b border-border-subtle px-3 py-1.5 text-[12px] text-error-soft" role="alert">
 			{m.session_archive_failed({}, { locale })}
+		</div>
+	{:else if sessionPins.failed && context.routeView === "session"}
+		<div class="border-b border-border-subtle px-3 py-1.5 text-[12px] text-error-soft" role="alert">
+			{m.session_pin_failed({}, { locale })}
 		</div>
 	{/if}
 

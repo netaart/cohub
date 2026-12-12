@@ -40,11 +40,16 @@ export function registerMe(program: Command): void {
     .option("--source <kinds>", "Only sessions from these sources, comma-separated, e.g. web,desktop,cli")
     .option("--archived", "List only archived sessions")
     .option("--all", "Include archived sessions")
+    .option("--pinned", "List only your pinned sessions, in pin order")
     .option("--json", "Output as JSON")
-    .action(async (opts: { limit?: string; cursor?: string; initiator?: string; source?: string; archived?: boolean; all?: boolean; json?: boolean }) => {
+    .action(async (opts: { limit?: string; cursor?: string; initiator?: string; source?: string; archived?: boolean; all?: boolean; pinned?: boolean; json?: boolean }) => {
+      if (opts.pinned && (opts.limit || opts.cursor || opts.initiator || opts.source || opts.archived || opts.all)) {
+        process.stderr.write("\n  ✗ --pinned cannot be combined with other filters or pagination\n\n");
+        process.exit(1);
+      }
       const client = createClient();
       try {
-        const result = await client.user.listSessions({
+        const result = opts.pinned ? await client.user.pins.listSessions() : await client.user.listSessions({
           limit: opts.limit ? parseInteger(opts.limit, "limit", 1) : undefined,
           cursor: opts.cursor ?? null,
           initiator: parseKinds(opts.initiator, "initiator", SESSION_INITIATORS, isSessionInitiator),

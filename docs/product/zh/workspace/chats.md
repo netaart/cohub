@@ -117,6 +117,21 @@ cohub -s <space> spaces sessions turns speak <sessionId> <turnId> --no-wait --js
 
 默认等待全部音频段完成并输出 URL；传入 `--no-wait` 会立即返回。除非所有分段均成功完成，否则退出码为 `1`。
 
+## 置顶对话
+
+置顶的对话显示在 Chats 列表顶部、Space 筛选胶囊的上方，不受当前筛选影响。每个置顶显示所属 Space 的头像和名称，头像右上角显示未读或运行状态。
+
+- **置顶与取消：** 在 Chats 或 Space 对话列表里打开对话的菜单（右键，触屏上长按），选择 **置顶对话**；打开的对话也可以在顶部的 **更多** 菜单里置顶。
+- **调整顺序：** 直接拖动置顶的对话。触屏上长按到菜单出现后，手指不松开继续拖动即可。
+- **置顶较多时：** 默认最多显示三行，点 **+N** 展开其余的，展开后在置顶区域内上下滚动。
+- **只对自己生效：** 置顶使用你个人的系统标签 `user:pinned`，其他成员看不到；你的每台设备上置顶的内容和顺序都一致。归档对话不会取消置顶。
+
+```bash
+cohub spaces sessions pin <sessionId>
+cohub spaces sessions unpin <sessionId>
+cohub me sessions --pinned
+```
+
 ## 归档、标签与访问控制
 
 - **归档对话：** 归档会为对话打上 Space 级系统标签 `session:archived`（`Archived`），对**该 Space 的所有成员生效**，将其从默认活跃列表中隐藏。向已归档对话发送任意新消息会自动恢复该对话。运行中的对话不能直接归档，须先停止。

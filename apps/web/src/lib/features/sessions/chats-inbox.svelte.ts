@@ -89,7 +89,7 @@ function sameInboxRow(row: UserSessionListItem, session: SessionRecord) {
 	);
 }
 
-function sessionOf({ space: _space, ...session }: UserSessionListItem) {
+export function sessionOf({ space: _space, ...session }: UserSessionListItem) {
 	return session as SessionRecord;
 }
 
@@ -98,7 +98,7 @@ const liveRows = new WeakMap<
 	{ session: SessionRecord; row: UserSessionListItem }
 >();
 
-function liveRow(row: UserSessionListItem): UserSessionListItem {
+export function liveRow(row: UserSessionListItem): UserSessionListItem {
 	const session = sessionStore.get(row.id);
 	if (!session) return row;
 	const cached = liveRows.get(row);

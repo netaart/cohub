@@ -1,7 +1,7 @@
-import { LIKED_LABEL_NAME, LIKED_LABEL_SYSTEM_KEY, type LikeResourceType } from "@cohub/protocol";
+import { LIKED_LABEL_NAME, LIKED_LABEL_SYSTEM_KEY, PINNED_LABEL_NAME, PINNED_LABEL_SYSTEM_KEY, type LikeResourceType } from "@cohub/protocol";
 import { HttpError, type HttpTransport, type Fetch } from "../transport.js";
 import type { UserAppFilter, UserCronJobFilter } from "@cohub/protocol";
-import type { LabelAssignmentRecord, UserAppListItem, UserCronJobListItem, UserListOptions, UserListPage, LabelListItem, LabelResourceType, MeResponse, SessionArchiveFilter, SessionRecord, SpaceRecord, UserActivityQuery, UserActivityResponse, UserProfile, UserRulesResponse, UserSessionsResponse, UserSessionSourceKey } from "../types.js";
+import type { LabelAssignmentRecord, UserAppListItem, UserCronJobListItem, UserListOptions, UserListPage, LabelListItem, LabelResourceType, MeResponse, SessionArchiveFilter, SessionRecord, SpaceRecord, UserActivityQuery, UserActivityResponse, UserProfile, UserRulesResponse, UserSessionListItem, UserSessionsResponse, UserSessionSourceKey } from "../types.js";
 import type { SessionInitiator } from "@cohub/protocol/model";
 
 function userListQuery(options: UserListOptions<string>) {
@@ -18,6 +18,7 @@ const usageDate = (value: string | Date) => value instanceof Date ? value.toISOS
 export class UserApi {
   readonly labels: UserLabelsApi;
   readonly likes: UserLikesApi;
+  readonly pins: UserPinsApi;
 
   constructor(
     private readonly transport: HttpTransport,
@@ -27,6 +28,7 @@ export class UserApi {
   ) {
     this.labels = new UserLabelsApi(transport);
     this.likes = new UserLikesApi(this.labels);
+    this.pins = new UserPinsApi(transport, this.labels);
   }
 
   getMe(
@@ -171,6 +173,14 @@ export class UserLabelsApi {
     );
   }
 
+  reorderResources(labelRef: string, resourceType: LabelResourceType, resourceRefs: string[]) {
+    return this.transport.request<{ resourceRefs: string[] }>("/api/me/labels/by-ref/resources/order", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ labelRef, resourceType, resourceRefs }),
+    });
+  }
+
   patchResourceLabels(resourceType: LabelResourceType, resourceRef: string, input: { addLabelRefs?: string[]; removeLabelRefs?: string[] }) {
     const params = new URLSearchParams({ resourceRef });
     return this.transport.request<{ assignments: LabelAssignmentRecord[] }>(
@@ -197,5 +207,23 @@ export class UserLikesApi {
   async set(resourceType: LikeResourceType, resourceId: string, liked: boolean): Promise<boolean> {
     const patch = liked ? { addLabelRefs: [LIKED_LABEL_NAME] } : { removeLabelRefs: [LIKED_LABEL_NAME] };
     return hasLike(await this.labels.patchResourceLabels(resourceType, resourceId, patch));
+  }
+}
+
+export class UserPinsApi {
+  constructor(private readonly transport: HttpTransport, private readonly labels: UserLabelsApi) {}
+
+  listSessions(customFetch?: Fetch) {
+    return this.transport.request<{ sessions: UserSessionListItem[] }>("/api/me/sessions/pinned", { fetch: customFetch });
+  }
+
+  async setSession(sessionId: string, pinned: boolean): Promise<boolean> {
+    const patch = pinned ? { addLabelRefs: [PINNED_LABEL_NAME] } : { removeLabelRefs: [PINNED_LABEL_NAME] };
+    const { assignments } = await this.labels.patchResourceLabels("session", sessionId, patch);
+    return assignments.some((assignment) => assignment.labelSystemKey === PINNED_LABEL_SYSTEM_KEY);
+  }
+
+  async reorderSessions(sessionIds: string[]): Promise<string[]> {
+    return (await this.labels.reorderResources(PINNED_LABEL_NAME, "session", sessionIds)).resourceRefs;
   }
 }

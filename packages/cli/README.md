@@ -276,6 +276,8 @@ cohub -s <spaceId> spaces sessions files <sessionId> --json
 cohub -s <spaceId> spaces sessions rename <sessionId> "<new title>"
 cohub -s <spaceId> spaces sessions archive <sessionId...>
 cohub -s <spaceId> spaces sessions unarchive <sessionId...>
+cohub spaces sessions pin <sessionId...>           # only for you; unpin to remove
+cohub me sessions --pinned
 cohub -s <spaceId> spaces sessions ls --archived   # --all includes archived Chats
 ```
 

@@ -243,6 +243,8 @@ export {
   listUserLabels,
   patchUserResourceLabels,
   patchUserResourcesLabels,
+  listUserSystemLabelResourceRefs,
+  reorderUserLabelResources,
   resolveUserLabelRef,
   resolveOrCreateUserLabelRefs,
   PINNED_LABEL_NAME,

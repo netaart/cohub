@@ -1844,7 +1844,10 @@ function registerSessions(spacesCmd: Command): void {
   const sessionsCmd = spacesCmd
     .command("sessions")
     .description("Browse sessions and turns")
-    .hook("preAction", async () => { await resolveSpace(spacesCmd); });
+    .hook("preAction", async (_command, action) => {
+      if (action.name() === "pin" || action.name() === "unpin") return;
+      await resolveSpace(spacesCmd);
+    });
 
   sessionsCmd
     .command("ls")
@@ -2032,6 +2035,28 @@ function registerSessions(spacesCmd: Command): void {
         }
         if (jsonRequested(opts)) return outJson({ sessions });
         ok(ids.length === 1 ? `Session ${done}` : `${ids.length} sessions ${done}`);
+      });
+  }
+
+  for (const pinned of [true, false]) {
+    sessionsCmd
+      .command(`${pinned ? "pin" : "unpin"} <ids...>`)
+      .description(pinned
+        ? "Pin sessions to the top of your Chats (only for you)"
+        : "Unpin sessions from the top of your Chats")
+      .action(async (ids: string[]) => {
+        const client = createClient();
+        let done = 0;
+        for (const id of ids) {
+          try {
+            await client.user.pins.setSession(id.trim(), pinned);
+            done += 1;
+          } catch (e: unknown) {
+            if (done > 0) process.stderr.write(`\n  ${done} of ${ids.length} sessions ${pinned ? "pinned" : "unpinned"} before ${id}\n`);
+            handleHttp(e);
+          }
+        }
+        ok(ids.length === 1 ? `Session ${pinned ? "pinned" : "unpinned"}` : `${ids.length} sessions ${pinned ? "pinned" : "unpinned"}`);
       });
   }
 

@@ -1,15 +1,14 @@
 import { and, asc, eq, inArray, max, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { labelAssignments, labels } from "@cohub/db";
-import { LIKED_LABEL_SYSTEM_KEY } from "@cohub/protocol";
+import { LIKED_LABEL_SYSTEM_KEY, PINNED_LABEL_NAME, PINNED_LABEL_SYSTEM_KEY } from "@cohub/protocol";
 import { parseLabelRef, parseLabelRefs, resolveLabelPaths, resolveOrCreateLabelPaths } from "./index.js";
 import type { LabelResourceType } from "./resource-events.js";
 import { applySystemLabelEffects, assertSystemLabelsApplicable, loadSystemLabelEffects } from "./system-effects.js";
 
 type LabelsDb = PostgresJsDatabase<Record<string, unknown>>;
 export const USER_LABEL_SCOPE_TYPE = "user";
-export const PINNED_LABEL_NAME = "Pinned";
-export const PINNED_LABEL_SYSTEM_KEY = "user:pinned";
+export { PINNED_LABEL_NAME, PINNED_LABEL_SYSTEM_KEY };
 export const ARCHIVED_LABEL_SYSTEM_KEY = "user:archived";
 export const USER_SYSTEM_LABELS = { pinned: PINNED_LABEL_SYSTEM_KEY, archived: ARCHIVED_LABEL_SYSTEM_KEY, liked: LIKED_LABEL_SYSTEM_KEY } as const;
 export type UserLabelAssignment = typeof labelAssignments.$inferSelect & {
@@ -121,17 +120,59 @@ export async function patchUserResourcesLabels(db: LabelsDb, userUuid: string, r
     })))).onConflictDoNothing().returning(changed);
   }
   await applySystemLabelEffects(db, effects, resourceType, { added, removed });
-  const rows = await db.select({ resourceRef: labelAssignments.resourceRef, labelSystemKey: labels.systemKey, labelName: labels.name, labelId: labelAssignments.labelId, rank: labelAssignments.rank, createdAt: labelAssignments.createdAt })
-    .from(labelAssignments).innerJoin(labels, eq(labels.id, labelAssignments.labelId))
-    .where(and(eq(labelAssignments.scopeType, "user"), eq(labelAssignments.scopeId, userUuid), eq(labelAssignments.resourceType, resourceType), inArray(labelAssignments.resourceRef, refs)))
-    .orderBy(asc(labelAssignments.resourceRef), sql`${labelAssignments.rank} asc nulls last`, asc(labelAssignments.createdAt));
+  const assignmentsByRef = await loadUserAssignmentsByRef(db, userUuid, resourceType, refs);
+  return { resourceRefs: refs, affectedLabelIds: [...new Set([...addIds, ...removeIds])], assignmentsByRef };
+}
+
+async function loadUserAssignmentsByRef(db: LabelsDb, userUuid: string, resourceType: LabelResourceType, refs: string[]) {
+  const rows = refs.length
+    ? await db.select({ resourceRef: labelAssignments.resourceRef, labelSystemKey: labels.systemKey, labelName: labels.name, labelId: labelAssignments.labelId, rank: labelAssignments.rank, createdAt: labelAssignments.createdAt })
+      .from(labelAssignments).innerJoin(labels, eq(labels.id, labelAssignments.labelId))
+      .where(and(eq(labelAssignments.scopeType, "user"), eq(labelAssignments.scopeId, userUuid), eq(labelAssignments.resourceType, resourceType), inArray(labelAssignments.resourceRef, refs)))
+      .orderBy(asc(labelAssignments.resourceRef), sql`${labelAssignments.rank} asc nulls last`, asc(labelAssignments.createdAt))
+    : [];
   const grouped = new Map<string, typeof rows>();
   for (const row of rows) grouped.set(row.resourceRef, [...(grouped.get(row.resourceRef) ?? []), row]);
-  const assignmentsByRef = refs.map((resourceRef) => ({
+  return refs.map((resourceRef) => ({
     resourceRef,
     assignments: (grouped.get(resourceRef) ?? []).map(({ resourceRef: _resourceRef, ...assignment }) => assignment),
   }));
-  return { resourceRefs: refs, affectedLabelIds: [...new Set([...addIds, ...removeIds])], assignmentsByRef };
+}
+
+async function listLabelResourceRefs(db: LabelsDb, labelId: string, resourceType: LabelResourceType) {
+  const rows = await db.select({ resourceRef: labelAssignments.resourceRef }).from(labelAssignments)
+    .where(and(eq(labelAssignments.labelId, labelId), eq(labelAssignments.resourceType, resourceType)))
+    .orderBy(sql`${labelAssignments.rank} asc nulls last`, asc(labelAssignments.createdAt), asc(labelAssignments.id));
+  return rows.map((row) => row.resourceRef);
+}
+
+export async function listUserSystemLabelResourceRefs(db: LabelsDb, userUuid: string, systemKey: string, resourceType: LabelResourceType) {
+  const [label] = await db.select({ id: labels.id }).from(labels).where(and(userLabelScope(userUuid), eq(labels.systemKey, systemKey))).limit(1);
+  return label ? listLabelResourceRefs(db, label.id, resourceType) : [];
+}
+
+export async function reorderUserLabelResources(db: LabelsDb, userUuid: string, labelRef: string, resourceType: LabelResourceType, resourceRefs: string[]) {
+  await db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`user-labels:${userUuid}`}, 0))`);
+  const label = await resolveUserLabelRef(db, userUuid, labelRef);
+  if (!label) throw new Error("label not found");
+  const current = await listLabelResourceRefs(db, label.id, resourceType);
+  const known = new Set(current);
+  const leading = [...new Set(resourceRefs)].filter((ref) => known.has(ref));
+  const listed = new Set(leading);
+  const order = [...leading, ...current.filter((ref) => !listed.has(ref))];
+  if (order.length) {
+    const ranks = sql.join(order.map((ref, index) => sql`(${ref}::text, ${(index + 1) * 10}::integer)`), sql`, `);
+    await db.execute(sql`
+      update ${labelAssignments} set rank = v.rank, updated_at = now()
+      from (values ${ranks}) as v(ref, rank)
+      where ${labelAssignments.labelId} = ${label.id}
+        and ${labelAssignments.resourceType} = ${resourceType}
+        and ${labelAssignments.resourceRef} = v.ref
+        and ${labelAssignments.rank} is distinct from v.rank
+    `);
+  }
+  const assignmentsByRef = await loadUserAssignmentsByRef(db, userUuid, resourceType, order);
+  return { resourceRefs: order, affectedLabelIds: [label.id], assignmentsByRef };
 }
 
 export async function patchUserResourceLabels(db: LabelsDb, userUuid: string, resourceType: LabelResourceType, resourceRef: string, input: UserLabelPatch) {

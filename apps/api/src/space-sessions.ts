@@ -426,6 +426,13 @@ export const listSpaceSessionsByIds = async (spaceId: string, ids: string[]) => 
   return attachActiveTurns(rows);
 };
 
+export const listSessionsByIds = async (ids: string[]) => {
+  if (ids.length === 0) return [];
+  const rows = await db.select().from(spaceSessions).where(inArray(spaceSessions.id, ids));
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return attachActiveTurns(ids.flatMap((id) => byId.get(id) ?? []));
+};
+
 export type UserSessionSpaceSummary = {
   id: string;
   name: string;

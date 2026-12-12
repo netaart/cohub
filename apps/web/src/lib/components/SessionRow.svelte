@@ -14,11 +14,7 @@ import { clock, minuteClock } from "#lib/clock.svelte.ts";
 import ListRow from "#lib/components/list-page/ListRow.svelte";
 import ListRowText from "#lib/components/list-page/ListRowText.svelte";
 import type { ListRowDensity } from "#lib/components/list-page/list-row.ts";
-import StatusGlyph, {
-	type StatusGlyphMotion,
-	type StatusGlyphShape,
-	type StatusGlyphTone,
-} from "#lib/components/StatusGlyph.svelte";
+import StatusGlyph from "#lib/components/StatusGlyph.svelte";
 import SidebarActionButton from "#lib/components/sidebar/SidebarActionButton.svelte";
 import UserAvatar from "#lib/components/UserAvatar.svelte";
 import type { ContextMenuContent } from "#lib/context-menu/context-menu.svelte.ts";
@@ -28,6 +24,7 @@ import {
 	removeLabelEntry,
 } from "#lib/context-menu/menu.ts";
 import { contextMenuTrigger } from "#lib/context-menu/trigger.ts";
+import { sessionPinEntry } from "#lib/features/sessions/session-pins.svelte.ts";
 import type { SessionRename } from "#lib/features/sessions/session-rename.svelte.ts";
 import { formatElapsedMs } from "#lib/format-duration.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
@@ -36,7 +33,6 @@ import { m } from "#lib/paraglide/messages.js";
 import {
 	getSessionRowStatus,
 	getSessionStoppedLabel,
-	type SessionRowStatusKind,
 } from "#lib/session-activity.ts";
 import type { SessionRowTree } from "#lib/session-fork-tree.ts";
 import {
@@ -44,6 +40,7 @@ import {
 	getSessionPreviewText,
 } from "#lib/session-preview.ts";
 import { getSessionActivityAt } from "#lib/session-sort.ts";
+import { sessionStatusGlyph } from "#lib/session-status-glyph.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import { sessionAttributionName } from "#lib/stores/chats-filter.ts";
 import { unreadTracker } from "#lib/stores/session-state.svelte.ts";
@@ -105,25 +102,6 @@ type Participant = {
 	avatarUrl: string | null;
 };
 
-type Glyph = {
-	shape: StatusGlyphShape;
-	tone: StatusGlyphTone;
-	motion?: StatusGlyphMotion;
-	soft?: boolean;
-};
-
-const GLYPHS: Record<
-	Exclude<SessionRowStatusKind, "idle" | "unread">,
-	Glyph
-> = {
-	approval: { shape: "dot", tone: "warning", motion: "slow" },
-	running: { shape: "dots", tone: "activity", motion: "active" },
-	queued: { shape: "dots", tone: "muted", soft: true },
-	stopping: { shape: "dots", tone: "muted", motion: "slow" },
-	failed: { shape: "ring", tone: "error" },
-	lost: { shape: "ring", tone: "warning", soft: true },
-};
-
 const locale = $derived(getLocale());
 let rowElement = $state<HTMLElement | null>(null);
 let renameInput = $state<HTMLInputElement | null>(null);
@@ -145,11 +123,7 @@ const status = $derived(
 		session.pendingApproval ? minuteClock.now : undefined,
 	),
 );
-const glyph = $derived(
-	status.kind === "idle" || status.kind === "unread"
-		? null
-		: GLYPHS[status.kind],
-);
+const glyph = $derived(sessionStatusGlyph(status.kind));
 const startedAtMs = $derived(
 	status.startedAt ? Date.parse(status.startedAt) : Number.NaN,
 );
@@ -294,6 +268,7 @@ function menu(): ContextMenuContent {
 				icon: Pencil,
 				run: startRename,
 			},
+			sessionPinEntry(session),
 			canToggleArchive &&
 				onArchive && {
 					id: "archive",

@@ -143,7 +143,7 @@ cohub referrals rotate --yes
   cohub me activity --from 2026-01-01 --to 2026-02-01
   cohub me sessions --all
   ```
-  `cohub me activity` 默认统计最近 30 天；`cohub me sessions` 列出你在各 Space 中创建的对话（默认隐藏已归档对话，加 `--archived` 或 `--all` 可查看）。
+  `cohub me activity` 默认统计最近 30 天；`cohub me sessions` 列出你在各 Space 中创建的对话（默认隐藏已归档对话，加 `--archived` 或 `--all` 可查看）；加 `--pinned` 按置顶顺序列出你置顶的对话。
 - **Trending 榜单**（`/trending`）：公开排行页，包含 **LLM**（按 token 排行）和 **Generation**（按生成请求数排行）两个榜单，均可按 **Spaces**、**Users**、**Models** 三个维度切换。
 - **更新日志**（`/changelog`）：公开的 Cohub 平台更新记录。
 

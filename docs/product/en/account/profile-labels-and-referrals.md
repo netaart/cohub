@@ -143,7 +143,7 @@ Choosing **Replace link** in Settings or running `cohub referrals rotate` genera
   cohub me activity --from 2026-01-01 --to 2026-02-01
   cohub me sessions --all
   ```
-  `cohub me activity` defaults to the last 30 days. `cohub me sessions` lists Chats you created across all Spaces (archived Chats are hidden unless you pass `--archived` or `--all`).
+  `cohub me activity` defaults to the last 30 days. `cohub me sessions` lists Chats you created across all Spaces (archived Chats are hidden unless you pass `--archived` or `--all`); `--pinned` lists your pinned Chats in pin order.
 - **Trending** (`/trending`): public leaderboard with two boards — **LLM** (ranked by tokens) and **Generation** (ranked by generation requests) — each filterable by **Spaces**, **Users**, and **Models**.
 - **Changelog** (`/changelog`): public release history of Cohub platform updates.
 

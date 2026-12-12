@@ -67,6 +67,10 @@ export function userSessionListKey(userKey: string, scope: string) {
 		.join(":");
 }
 
+export function pinnedSessionsKey(userKey: string) {
+	return [userKey, "user", "sessions", "pinned"].map(encodeKeyPart).join(":");
+}
+
 export function sessionListIndexKey(userKey: string, spaceId: string) {
 	return [userKey, spaceId, "recent", "index"].map(encodeKeyPart).join(":");
 }

@@ -2,10 +2,10 @@ import { Hono } from "hono";
 import { and, count, eq, inArray, ne, sql } from "drizzle-orm";
 import { checkpoints, labelAssignments, labels, spaceSessions } from "@cohub/db";
 import { listUserLabels, parseLabelRef, parseLabelRefs, resolveLabelPaths, resolveOrCreateLabelPaths } from "@cohub/core/labels";
-import { USER_LABEL_SCOPE_TYPE, USER_SYSTEM_LABELS, getUserResourceLabelAssignments, patchUserResourcesLabels } from "@cohub/core/labels";
+import { USER_LABEL_SCOPE_TYPE, USER_SYSTEM_LABELS, getUserResourceLabelAssignments, patchUserResourcesLabels, reorderUserLabelResources } from "@cohub/core/labels";
 import { db } from "../db/index.js";
 import { getPostgresErrorConstraint, isPostgresUniqueViolation } from "../db/postgres-error.js";
-import { useAuth, requireValidId } from "../lib/middleware.js";
+import { useAccountPrincipal, useAuth, requireValidId } from "../lib/middleware.js";
 import type { AuthUser } from "../lib/middleware.js";
 import { hasPermission, filterSpaceIdsByPermission } from "../permissions.js";
 import { getRealtimeUserRoom } from "@cohub/protocol/realtime";
@@ -14,6 +14,7 @@ import { canViewPublishedApp } from "../app-access.js";
 
 const router = new Hono();
 const MAX_BATCH = 200;
+const MAX_ORDER_REFS = 1000;
 
 function labelTree(rows: Array<typeof labels.$inferSelect>) {
   const nodes = new Map(rows.map((row) => [row.id, { ...row, children: [] as Array<typeof row> }]));
@@ -167,6 +168,28 @@ router.post("/labels/reorder", async (c) => {
   }
 });
 
+router.put("/labels/by-ref/resources/order", async (c) => {
+  const user = useAccountPrincipal(c);
+  if (user instanceof Response) return user;
+  const body = await c.req.json().catch(() => null) as { labelRef?: unknown; resourceType?: unknown; resourceRefs?: unknown } | null;
+  const resourceType = typeof body?.resourceType === "string" ? parseResourceType(body.resourceType) : null;
+  if (typeof body?.labelRef !== "string" || !body.labelRef.trim()) return c.json({ message: "labelRef is required" }, 400);
+  if (!resourceType) return c.json({ message: `resourceType must be one of: ${[...USER_LABEL_RESOURCE_TYPES].join(", ")}` }, 400);
+  if (!Array.isArray(body.resourceRefs) || body.resourceRefs.length > MAX_ORDER_REFS || !body.resourceRefs.every((ref) => typeof ref === "string")) {
+    return c.json({ message: `resourceRefs must be an array of at most ${MAX_ORDER_REFS} strings` }, 400);
+  }
+  const labelRef = body.labelRef;
+  const resourceRefs = body.resourceRefs.map((ref: string) => parseResourceRef(resourceType, ref));
+  try {
+    const result = await db.transaction((tx) => reorderUserLabelResources(tx, user.uuid, labelRef, resourceType, resourceRefs));
+    await dispatchUserLabelsChanged(user.uuid, resourceType, result.resourceRefs, result);
+    return c.json({ resourceRefs: result.resourceRefs });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "invalid order";
+    return c.json({ message }, message === "label not found" ? 404 : 400);
+  }
+});
+
 router.get("/resources/:resourceType/labels", async (c) => {
   const user = useAuth(c);
   if (user instanceof Response) return user;
@@ -221,7 +244,7 @@ function parseResourceType(value: string): UserLabelResourceType | null {
 
 function parseResourceRef(resourceType: UserLabelResourceType, value: string | undefined) {
   const ref = value?.trim() ?? "";
-  if (resourceType !== "app" || !requireValidId(ref)) return ref;
+  if ((resourceType !== "app" && resourceType !== "session") || !requireValidId(ref)) return ref;
   const hex = ref.replaceAll("-", "").toLowerCase();
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
@@ -233,7 +256,7 @@ async function canLabelResource(user: AuthUser, resourceType: UserLabelResourceT
   if (resourceType === "app") return canViewPublishedApp(user, resourceRef);
   if (resourceType === "session") {
     const [session] = await db.select({ spaceId: spaceSessions.spaceId }).from(spaceSessions).where(eq(spaceSessions.id, resourceRef)).limit(1);
-    return Boolean(session && await hasPermission(user, "session.view", { spaceId: session.spaceId }));
+    return Boolean(session && await hasPermission(user, "session.view", { spaceId: session.spaceId, sessionId: resourceRef }));
   }
   const [checkpoint] = await db.select({ spaceId: checkpoints.spaceId }).from(checkpoints).where(eq(checkpoints.id, resourceRef)).limit(1);
   return Boolean(checkpoint && await hasPermission(user, "checkpoint.view", { spaceId: checkpoint.spaceId }));

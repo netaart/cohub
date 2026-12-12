@@ -13,6 +13,7 @@ import SpaceAvatar from "#lib/components/SpaceAvatar.svelte";
 import ChatsKindPicker from "#lib/features/sessions/ChatsKindPicker.svelte";
 import ChatsList from "#lib/features/sessions/ChatsList.svelte";
 import { chatsInbox } from "#lib/features/sessions/chats-inbox.svelte.ts";
+import PinnedChats from "#lib/features/sessions/PinnedChats.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { onListScrollTop } from "#lib/layout/list-scroll-top.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -98,6 +99,7 @@ onMount(() => {
 				/>
 			{/snippet}
 		</ListHeader>
+		<PinnedChats {variant} {activeSessionId} {onNavigate} />
 		<FilterBar
 			label={m.chats_filter_label({}, { locale })}
 			role="tablist"

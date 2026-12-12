@@ -10,14 +10,13 @@ import {
 } from "#lib/components/list-page/list-row.ts";
 import SessionRow from "#lib/components/SessionRow.svelte";
 import SpaceAvatar from "#lib/components/SpaceAvatar.svelte";
+import { chatHref, openChat } from "#lib/features/sessions/chat-navigation.ts";
 import {
 	type ChatsView,
 	chatsInbox,
 } from "#lib/features/sessions/chats-inbox.svelte.ts";
-import { chatsWorkspaceScope } from "#lib/features/sessions/chats-workspace-scope.ts";
 import { setSessionArchived } from "#lib/features/sessions/session-archive.ts";
 import { SessionRename } from "#lib/features/sessions/session-rename.svelte.ts";
-import { withSidebarMainWindow } from "#lib/features/space/modules/window-route.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { useCompactShell } from "#lib/layout/compact-shell.svelte.ts";
 import { scrollListToTop } from "#lib/layout/list-scroll-top.ts";
@@ -28,16 +27,11 @@ import {
 	getSessionTreeTitle,
 } from "#lib/session-fork-tree.ts";
 import {
-	buildSpaceSessionRoute,
-	buildUserSessionRoute,
-} from "#lib/space-routes.ts";
-import {
 	type ChatsFilter,
 	chatsFilterScope,
 	DEFAULT_CHATS_FILTER,
 	showsAttribution,
 } from "#lib/stores/chats-filter.ts";
-import { goto } from "$app/navigation";
 
 const {
 	view,
@@ -182,9 +176,7 @@ export function scrollToTop() {
 }
 
 function hrefFor(session: UserSessionListItem) {
-	return isPage
-		? buildSpaceSessionRoute(session.spaceId, session.id)
-		: buildUserSessionRoute(session.id);
+	return chatHref(session, variant);
 }
 
 function spaceName(session: UserSessionListItem) {
@@ -210,17 +202,7 @@ function open(event: MouseEvent, session: UserSessionListItem) {
 
 function navigate(session: UserSessionListItem) {
 	onNavigate?.();
-	if (isPage) {
-		void goto(hrefFor(session));
-		return;
-	}
-	const href = hrefFor(session);
-	const sameSpace =
-		chatsWorkspaceScope.spaceAt(new URL(window.location.href)) ===
-		session.spaceId;
-	void goto(sameSpace ? withSidebarMainWindow(href, { isMobile }) : href, {
-		reset: false,
-	});
+	void openChat(session, variant, isMobile);
 }
 
 async function toggleArchive(session: SessionRecord) {

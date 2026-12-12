@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { and, desc, eq, gte, lt, sql, type SQL } from "drizzle-orm";
 import * as schema from "@cohub/db";
 import { db } from "../db/index.js";
-import { parseSessionArchiveFilter } from "@cohub/core/labels";
+import { listUserSystemLabelResourceRefs, parseSessionArchiveFilter, PINNED_LABEL_SYSTEM_KEY } from "@cohub/core/labels";
 import type { SessionArchiveFilter } from "@cohub/protocol/model";
 import { config } from "../config.js";
 import { requireValidId, useAuth, useAccountPrincipal, authzDenied, getExecutionPrincipal } from "../lib/middleware.js";
@@ -25,6 +25,7 @@ import {
   hydrateSessionParticipantProfiles,
   InvalidSessionListCursorError,
   InvalidSessionFilterError,
+  listSessionsByIds,
   listUserSessions,
   parseSessionAttributionFilter,
   type SessionAttributionFilter,
@@ -211,6 +212,48 @@ router.get("/rules", async (c) => {
   }
 });
 
+type AccountIdentity = NonNullable<ReturnType<typeof asAccountIdentity>>;
+type UserSessionRow = Awaited<ReturnType<typeof listUserSessions>>["sessions"][number];
+
+function createSessionVisibility(identity: AccountIdentity) {
+  const memberViewBySpace = new Map<string, boolean>();
+
+  const canViewAllInSpace = async (spaceId: string) => {
+    const cached = memberViewBySpace.get(spaceId);
+    if (cached !== undefined) return cached;
+    const isMember = (await getSpaceMemberRole(spaceId, identity.uuid)) !== null;
+    const allowed = isMember
+      ? await hasPermission(identity, "session.view", { spaceId })
+      : false;
+    memberViewBySpace.set(spaceId, allowed);
+    return allowed;
+  };
+
+  return {
+    async filter(sessions: UserSessionRow[]) {
+      const bySpace = new Map<string, UserSessionRow[]>();
+      for (const session of sessions) {
+        const list = bySpace.get(session.spaceId) ?? [];
+        list.push(session);
+        bySpace.set(session.spaceId, list);
+      }
+      const visibleIds = new Set<string>();
+      for (const [spaceId, rows] of bySpace) {
+        if (await canViewAllInSpace(spaceId)) {
+          for (const session of rows) visibleIds.add(session.id);
+          continue;
+        }
+        const filtered = await filterSessionsByPermission(identity, "session.view", spaceId, rows);
+        for (const session of filtered) visibleIds.add(session.id);
+      }
+      return pickSessionsPreservingOrder(sessions, visibleIds);
+    },
+    fullViewSpaceIds() {
+      return new Set([...memberViewBySpace].filter(([, allowed]) => allowed).map(([spaceId]) => spaceId));
+    },
+  };
+}
+
 /**
  * Cross-space recent sessions for the account identity.
  * Gate: `user.session.list`. Visibility: viewer's own membership / access policy
@@ -226,24 +269,11 @@ async function listVisibleUserSessions(
   }
 
   const limit = options.limit;
-  const visible: Awaited<ReturnType<typeof listUserSessions>>["sessions"] = [];
+  const visibility = createSessionVisibility(identity);
+  const visible: UserSessionRow[] = [];
   let cursor = options.cursor;
   let hasMore = true;
   let guard = 0;
-
-  // Cache space membership + space-level view for this request.
-  const memberViewBySpace = new Map<string, boolean>();
-
-  const canViewAllInSpace = async (spaceId: string) => {
-    const cached = memberViewBySpace.get(spaceId);
-    if (cached !== undefined) return cached;
-    const isMember = (await getSpaceMemberRole(spaceId, identity.uuid)) !== null;
-    const allowed = isMember
-      ? await hasPermission(identity, "session.view", { spaceId })
-      : false;
-    memberViewBySpace.set(spaceId, allowed);
-    return allowed;
-  };
 
   while (visible.length < limit && hasMore && guard < 8) {
     guard += 1;
@@ -253,31 +283,7 @@ async function listVisibleUserSessions(
     cursor = batch.pageInfo.nextCursor;
 
     if (batch.sessions.length === 0) break;
-
-    // Group by space only for permission checks. Re-emit in batch activity order
-    // so cross-space recency is not scrambled by Map iteration / space buckets.
-    const bySpace = new Map<string, typeof batch.sessions>();
-    for (const session of batch.sessions) {
-      const list = bySpace.get(session.spaceId) ?? [];
-      list.push(session);
-      bySpace.set(session.spaceId, list);
-    }
-
-    const visibleIds = new Set<string>();
-    for (const [spaceId, sessions] of bySpace) {
-      if (await canViewAllInSpace(spaceId)) {
-        for (const session of sessions) visibleIds.add(session.id);
-        continue;
-      }
-      const filtered = await filterSessionsByPermission(
-        identity,
-        "session.view",
-        spaceId,
-        sessions,
-      );
-      for (const session of filtered) visibleIds.add(session.id);
-    }
-    visible.push(...pickSessionsPreservingOrder(batch.sessions, visibleIds));
+    visible.push(...await visibility.filter(batch.sessions));
 
     if (!hasMore) break;
   }
@@ -292,19 +298,35 @@ async function listVisibleUserSessions(
       ? encodeSessionListCursor(lastVisible)
       : null);
 
-  const fullViewSpaceIds = new Set(
-    [...memberViewBySpace].filter(([, allowed]) => allowed).map(([spaceId]) => spaceId),
-  );
-
   return {
     sessions,
-    fullViewSpaceIds,
+    fullViewSpaceIds: visibility.fullViewSpaceIds(),
     pageInfo: {
       hasMore: Boolean(nextCursor),
       nextCursor,
     },
   };
 }
+
+async function listPinnedUserSessions(identity: AccountIdentity) {
+  const refs = await listUserSystemLabelResourceRefs(db, identity.uuid, PINNED_LABEL_SYSTEM_KEY, "session");
+  const rows = await listSessionsByIds(refs.filter((ref) => requireValidId(ref)));
+  return createSessionVisibility(identity).filter(rows);
+}
+
+router.get("/sessions/pinned", async (c) => {
+  const user = useAuth(c);
+  if (user instanceof Response) return user;
+  if (!(await hasPermission(user, "user.session.list", { spaceId: "" }))) return authzDenied(c);
+  const identity = asAccountIdentity(user);
+  try {
+    const sessions = identity ? await listPinnedUserSessions(identity) : [];
+    return c.json({ sessions: await hydrateSessionParticipantProfiles(sessions).then(attachSpaceSummaries) });
+  } catch (error) {
+    logger.error("[me/sessions/pinned] query failed", error);
+    return c.json({ message: "failed to load pinned sessions" }, 500);
+  }
+});
 
 router.get("/sessions", async (c) => {
   const user = useAuth(c);
