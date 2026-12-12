@@ -38,9 +38,9 @@ function auto(name: string) {
 }
 </script>
 
-<div class="flex min-w-0 shrink-[100] items-center gap-1">
+<div class="contents">
 	{#if featured.length > 0}
-		<div class="parameter-strip flex min-w-0 items-center gap-1 overflow-x-auto">
+		<div class="parameter-strip flex min-w-0 shrink-[100] items-center gap-1 overflow-x-auto">
 			{#each featured as parameter (parameter.name)}
 				<ComposerSelect
 					value={parameter.value}

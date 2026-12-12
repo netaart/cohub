@@ -1798,10 +1798,10 @@ const hideQuickActionsForShortViewport = $derived(
 							{/if}
 
 							{#if onmodechange && mode !== "agent"}
-								<div class="relative shrink-0">
+								<div class="relative min-w-8.5 shrink-[1000]">
 									<button
 										type="button"
-										class="flex h-7 items-center gap-1 rounded-full border border-border-subtle px-2 text-[11px] leading-none text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/40"
+										class="flex h-7 w-full items-center gap-1 rounded-full border border-border-subtle px-2 text-[11px] leading-none text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/40"
 										disabled={disabled || sending}
 										aria-label={m.composer_mode_current({ mode: modeLabel(mode) }, { locale })}
 										aria-expanded={showModeMenu}
@@ -1813,8 +1813,8 @@ const hideQuickActionsForShortViewport = $derived(
 											if (event.key === "Escape") showModeMenu = false;
 										}}
 									>
-										<span>{modeLabel(mode)}</span>
-										<ChevronDown class="h-3 w-3 opacity-45" />
+										<span class="min-w-0 truncate">{modeLabel(mode)}</span>
+										<ChevronDown class="h-3 w-3 shrink-0 opacity-45" />
 									</button>
 									{#if showModeMenu}
 										<button type="button" class="fixed inset-0 z-30 cursor-default" aria-hidden="true" tabindex="-1" onclick={() => { showModeMenu = false; }}></button>
