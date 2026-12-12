@@ -101,7 +101,7 @@ cohub -s <space> spaces wallet activity --json
 
 | 发送方式 | 结果 |
 | --- | --- |
-| **生成链接** | 生成礼品卡链接（`/gift/<id>#<code>`）。最先打开并登录的人可以把它领进自己的余额。被领取之前，你可以在**设置 → 账单 → 礼品卡**里再次复制链接，或**撤回**：金额按原路退回，保留原有的有效期。礼品卡不会过期。 |
+| **生成链接** | 生成礼品卡链接（`/gifts/<id>#<code>`）。最先打开并登录的人可以把它领进自己的余额。被领取之前，你可以在**设置 → 账单 → 礼品卡**里再次复制链接，或**撤回**：金额按原路退回，保留原有的有效期。礼品卡不会过期。 |
 | **直接给某个用户** | 按用户名把金额直接打进对方的余额，对方会按自己的设置收到收件箱、推送和邮件通知。 |
 
 规则：
@@ -116,7 +116,7 @@ cohub gifts tiers                              # 可选金额与可送出的余�
 cohub gifts send 20 --message "生日快乐"        # 生成礼品卡链接
 cohub gifts send 20 --to alice                 # 直接送给 @alice
 cohub gifts ls                                 # 你送出的礼物，以及还在等待领取的链接
-cohub gifts claim "https://cohub.live/gift/<id>#<code>"
+cohub gifts claim "https://cohub.live/gifts/<id>#<code>"
 cohub gifts reclaim <id>
 ```
 

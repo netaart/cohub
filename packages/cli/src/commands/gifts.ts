@@ -15,11 +15,11 @@ const who = (user: Gift["sender"]) => (user ? (user.username ? `@${user.username
 function parseLink(link: string): { id: string; code: string } {
   try {
     const url = new URL(link);
-    const id = decodeURIComponent(url.pathname.match(/^\/gift\/([^/]+)\/?$/)?.[1] ?? "");
+    const id = decodeURIComponent(url.pathname.match(/^\/gifts?\/([^/]+)\/?$/)?.[1] ?? "");
     const code = decodeURIComponent(url.hash.slice(1));
     if (id && code) return { id, code };
   } catch {}
-  return error("Invalid gift link", "Pass the full link, e.g. https://cohub.live/gift/<id>#<code>");
+  return error("Invalid gift link", "Pass the full link, e.g. https://cohub.live/gifts/<id>#<code>");
 }
 
 function describe(gift: Gift) {

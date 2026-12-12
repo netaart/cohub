@@ -74,7 +74,7 @@ async function claim() {
 	if (!gift || !code || action !== "idle") return;
 	if (!signedIn) {
 		stashClaimCode(id, code);
-		await ensureAuth({ redirectPath: `/gift/${encodeURIComponent(id)}` });
+		await ensureAuth({ redirectPath: `/gifts/${encodeURIComponent(id)}` });
 		return;
 	}
 	action = "claiming";

@@ -1,7 +1,7 @@
 import { PUBLIC_APP_PAGES_INDEXABLE } from "../seo.ts";
 
 const UNINDEXED_PATH =
-	/^\/(?:sessions(?:\/|$)|spaces\/|referrals\/|gift\/|trending$)/;
+	/^\/(?:sessions(?:\/|$)|spaces\/|referrals\/|gifts?\/|trending$)/;
 const PUBLIC_APP_PAGE_ROUTE = "/(public)/[username]/[spaceSlug]/w/[appSlug]";
 
 const PRODUCTION_ROBOTS_TXT = `# Site summary for AI agents: https://cohub.live/llms.txt (Chinese: https://cohub.live/zh/llms.txt)
@@ -11,6 +11,7 @@ Disallow: /sessions/
 Disallow: /spaces/
 Disallow: /referrals/
 Disallow: /gift/
+Disallow: /gifts/
 Disallow: /trending$
 
 Sitemap: https://cohub.live/sitemap.xml

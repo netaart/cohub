@@ -44,7 +44,7 @@ let guestAppFailed = $state(false);
 const invitePath = $derived(
 	detail
 		? buildSpaceInvitePath({ ...detail, inviteCode: detail.token })
-		: `/invite/${encodeURIComponent(token)}`,
+		: `/invites/${encodeURIComponent(token)}`,
 );
 const spacePath = $derived(detail ? buildSpacePath(detail) : "/");
 const isMember = $derived(

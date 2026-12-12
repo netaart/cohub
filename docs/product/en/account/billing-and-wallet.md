@@ -101,7 +101,7 @@ Give purchased balance to someone else from **Gifts** (`/gifts`), also linked fr
 
 | Send as | What happens |
 | --- | --- |
-| **A link** | Creates a gift card link (`/gift/<id>#<code>`). Whoever opens it first and signs in can add it to their balance. Until then you can copy the link again or **Take back** the gift from **Settings → Billing → Gifts**; the credit returns to where it came from, with its original expiry. Gift cards do not expire. |
+| **A link** | Creates a gift card link (`/gifts/<id>#<code>`). Whoever opens it first and signs in can add it to their balance. Until then you can copy the link again or **Take back** the gift from **Settings → Billing → Gifts**; the credit returns to where it came from, with its original expiry. Gift cards do not expire. |
 | **A Cohub user** | Puts the amount straight into that user's balance by username. They are notified in their inbox, by push and by email (per their settings). |
 
 Rules:
@@ -116,7 +116,7 @@ cohub gifts tiers                              # amounts and your givable balanc
 cohub gifts send 20 --message "Happy birthday" # create a gift card link
 cohub gifts send 20 --to alice                 # send straight to @alice
 cohub gifts ls                                 # gifts you sent, with links still waiting
-cohub gifts claim "https://cohub.live/gift/<id>#<code>"
+cohub gifts claim "https://cohub.live/gifts/<id>#<code>"
 cohub gifts reclaim <id>
 ```
 

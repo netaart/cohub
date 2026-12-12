@@ -35,7 +35,7 @@ test("app routes, internal paths and public App pages are noindex", () => {
 		["/spaces/x/sessions/new", "/(app)/spaces/[id]/sessions/new"],
 		["/spaces/x/fund", "/(public)/spaces/[id]/fund"],
 		["/referrals/abc", "/(public)/referrals/[code]"],
-		["/gift/abc", "/(public)/gift/[id]"],
+		["/gifts/abc", "/(public)/gifts/[id]"],
 		["/trending", "/(public)/trending"],
 		["/u/s/w/app", "/(public)/[username]/[spaceSlug]/w/[appSlug]"],
 	] as const;

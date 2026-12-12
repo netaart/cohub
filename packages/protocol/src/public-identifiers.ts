@@ -35,6 +35,7 @@ export const RESERVED_PLATFORM_PATH_SEGMENTS = Object.freeze([
   "gifts",
   "guides",
   "invite",
+  "invites",
   "landing",
   "legal",
   "login",

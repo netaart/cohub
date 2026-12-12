@@ -58,4 +58,4 @@ export type GiftRecoverJobData = {
   trace?: Record<string, unknown>;
 };
 
-export const giftClaimPath = (id: string, code: string) => `/gift/${encodeURIComponent(id)}#${encodeURIComponent(code)}`;
+export const giftClaimPath = (id: string, code: string) => `/gifts/${encodeURIComponent(id)}#${encodeURIComponent(code)}`;
