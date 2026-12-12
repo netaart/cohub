@@ -349,7 +349,6 @@ $effect(() => {
 	.chat-timeline-scroll {
 		/* overflow-y alone computes overflow-x to auto; iOS then rubber-bands sideways. */
 		overflow-x: hidden;
-		overscroll-behavior-x: none;
 		scrollbar-width: none;
 		-ms-overflow-style: none;
 		/*
@@ -359,6 +358,13 @@ $effect(() => {
 		 */
 		-webkit-mask-image: linear-gradient(#000 0 0);
 		mask-image: linear-gradient(#000 0 0);
+	}
+
+	/* Touch only: on desktop this would swallow trackpad back/forward swipes over the chat. */
+	@media (pointer: coarse) {
+		.chat-timeline-scroll {
+			overscroll-behavior-x: none;
+		}
 	}
 
 	.chat-timeline-scroll::-webkit-scrollbar {
