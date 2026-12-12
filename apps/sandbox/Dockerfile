@@ -27,7 +27,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
     apt-get update && apt-get install -y --no-install-recommends \
     tini \
-    curl git wget ca-certificates openssh-client \
+    curl git wget ca-certificates openssh-client gnupg \
     iputils-ping iproute2 bind9-dnsutils \
     file unzip zip \
     python3 python3-pip python3-venv python3-dev python3-numpy \
@@ -37,7 +37,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     vim tree tmux htop xz-utils less \
     build-essential cmake ninja-build pkg-config \
     strace lsof \
-    fonts-noto-cjk fonts-noto-color-emoji fonts-freefont-ttf \
+    fonts-noto-cjk fonts-noto-color-emoji fonts-freefont-ttf fonts-dejavu \
     bash procps \
     libxcb-shm0 libx11-xcb1 libx11-6 libxcb1 libxext6 libxrandr2 \
     libxcomposite1 libxcursor1 libxdamage1 libxfixes3 libxi6 \
@@ -59,6 +59,9 @@ RUN --mount=type=bind,source=scripts/fetch-verified.sh,target=/run/fetch-verifie
     mkdir /opt/blender; \
     tar -xJf /tmp/blender.tar.xz --no-same-owner --strip-components=1 -C /opt/blender; \
     rm /tmp/blender.tar.xz; \
+    rm -r /opt/blender/*/scripts/addons_core/cycles/lib; \
+    find /opt/blender \( -name 'libpython*.a' -o -name 'libOpenImageDenoise_device_cuda.so*' \
+      -o -name 'libOpenImageDenoise_device_hip.so*' -o -name 'libOpenImageDenoise_device_sycl.so*' \) -delete; \
     ln -s /opt/blender/blender /usr/local/bin/blender
 
 ARG GODOT_VERSION=4.8
