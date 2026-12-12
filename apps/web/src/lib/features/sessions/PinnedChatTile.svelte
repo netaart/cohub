@@ -71,7 +71,7 @@ function onclick(event: MouseEvent) {
 	{onclick}
 	{@attach contextMenuTrigger(menu)}
 >
-	<span class="tile-avatar">
+	<span class="tile-avatar list-row-leading">
 		<SpaceAvatar name={spaceName} profile={session.space?.publicProfile ?? null} seed={session.spaceId} size={avatar} />
 		{#if glyph}
 			<span class="badge" data-tone={glyph.tone}><StatusGlyph {...glyph} class="[--status-glyph-size:6px]" /></span>
@@ -113,8 +113,9 @@ function onclick(event: MouseEvent) {
 
 	.tile-avatar {
 		position: relative;
+		display: flex;
 		flex-shrink: 0;
-		border-radius: var(--avatar-radius, 10px);
+		border-radius: calc(var(--list-avatar-size) * 0.28);
 		transition: box-shadow 120ms, transform 120ms;
 	}
 

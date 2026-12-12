@@ -2,6 +2,7 @@
 import type { UserSessionListItem } from "@neta-art/cohub";
 import { ChevronUp } from "lucide-svelte";
 import { flip } from "svelte/animate";
+import { LIST_ROW_AVATAR } from "#lib/components/list-page/list-row.ts";
 import { gridReorder } from "#lib/drag/grid-reorder.ts";
 import {
 	type ChatsVariant,
@@ -31,15 +32,8 @@ let {
 } = $props();
 
 const LAYOUT = {
-	page: { rows: 1, avatar: "lg", avatarPx: 48, radius: 14, tile: 60, row: 70 },
-	sidebar: {
-		rows: 3,
-		avatar: "md",
-		avatarPx: 36,
-		radius: 10,
-		tile: 56,
-		row: 58,
-	},
+	page: { rows: 1, density: "comfortable", tile: 60, row: 64 },
+	sidebar: { rows: 3, density: "compact", tile: 56, row: 58 },
 } as const;
 const EXPANDED_ROWS = 6;
 const MIN_COLUMN_GAP = 6;
@@ -100,7 +94,7 @@ function onEnd(ids: string[] | null) {
 </script>
 
 {#if sessions.length > 0}
-	<nav aria-label={m.chats_pinned_label({}, { locale })} class="pinned-nav" style:--tile-width={`${layout.tile}px`} style:--avatar={`${layout.avatarPx}px`} style:--avatar-radius={`${layout.radius}px`}>
+	<nav aria-label={m.chats_pinned_label({}, { locale })} class="pinned-nav" data-density={layout.density} style:--tile-width={`${layout.tile}px`}>
 		<ul
 			bind:clientWidth={width}
 			class="pinned-grid scrollbar-quiet"
@@ -124,7 +118,7 @@ function onEnd(ids: string[] | null) {
 		>
 			{#each visible as session (session.id)}
 				<li data-reorder-id={session.id} animate:flip={{ duration: dragging === session.id ? 0 : 180 }}>
-					<PinnedChatTile {session} href={chatHref(session, variant)} active={activeSessionId === session.id} avatar={layout.avatar} onOpen={open} />
+					<PinnedChatTile {session} href={chatHref(session, variant)} active={activeSessionId === session.id} avatar={LIST_ROW_AVATAR[layout.density]} onOpen={open} />
 				</li>
 			{/each}
 			{#if hidden > 0}
@@ -151,7 +145,7 @@ function onEnd(ids: string[] | null) {
 
 <style>
 	.pinned-nav {
-		padding: 2px calc(var(--list-content-x) - (var(--tile-width) - var(--avatar)) / 2) 8px;
+		padding: 2px calc(var(--list-content-x) - (var(--tile-width) - var(--list-avatar-size)) / 2) 8px;
 	}
 
 	.pinned-grid {
@@ -234,11 +228,11 @@ function onEnd(ids: string[] | null) {
 
 	.more-mark {
 		display: inline-flex;
-		height: var(--avatar);
-		width: var(--avatar);
+		height: var(--list-avatar-size);
+		width: var(--list-avatar-size);
 		align-items: center;
 		justify-content: center;
-		border-radius: var(--avatar-radius);
+		border-radius: calc(var(--list-avatar-size) * 0.28);
 		background: var(--list-row-hover-bg);
 		font-size: 12px;
 		font-weight: 500;
