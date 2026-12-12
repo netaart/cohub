@@ -20,9 +20,37 @@ export type ChannelConnectorId = keyof typeof CONNECTOR_CHANNELS;
 export const isChannelConnectorId = (value: unknown): value is ChannelConnectorId =>
   typeof value === "string" && Object.hasOwn(CONNECTOR_CHANNELS, value);
 
+/**
+ * What a Space can hear on each channel connector. `message` is a `connection.message` hook event; every other
+ * type arrives as `connection.event`. Types mean the same thing on every connector that has them.
+ */
+export const CONNECTION_EVENT_TYPES = {
+  discord_bot: ["message", "message.deleted", "reaction.added", "reaction.removed", "interaction", "bot.added", "bot.removed", "member.joined", "member.left"],
+  feishu_bot: [
+    "message",
+    "message.deleted",
+    "reaction.added",
+    "reaction.removed",
+    "interaction",
+    "bot.added",
+    "bot.removed",
+    "member.joined",
+    "member.left",
+    "direct.opened",
+    "document.edited",
+    "base.records_changed",
+    "calendar.changed",
+  ],
+  qq_bot: ["message"],
+  wechat: ["message"],
+} as const satisfies Record<ChannelConnectorId, readonly string[]>;
+export type ConnectionEventType<C extends ChannelConnectorId = ChannelConnectorId> = (typeof CONNECTION_EVENT_TYPES)[C][number];
+
 export type ConnectionStatus = "active" | "needs_reauth";
 
 export type ConnectorActionEffect = "read" | "write";
+
+export type ConnectorActionFile = "upload" | "download";
 
 export type ConnectorAction = {
   name: string;
@@ -30,6 +58,13 @@ export type ConnectorAction = {
   effect: ConnectorActionEffect;
   scopes: string[];
   input: Record<string, unknown>;
+  file: ConnectorActionFile | null;
+};
+
+export type ConnectorEvent = {
+  type: string;
+  description: string;
+  scopes: string[];
 };
 
 export type ConnectorField = {
@@ -52,8 +87,7 @@ export type Connector = {
     supported: string[];
   };
   actions: ConnectorAction[];
-  /** Space hook events a Space receives while it listens on a connection of this connector. */
-  events: string[];
+  events: ConnectorEvent[];
 };
 
 export const CONNECTION_NAME_MAX_LENGTH = 64;
@@ -115,6 +149,7 @@ export type ConnectionSession = {
 export type ConnectionActivity = {
   events: ConnectionHealthEvent[];
   sessions: ConnectionSession[];
+  received: Array<{ type: string; at: string }>;
 };
 
 export type ConnectionsResponse = {
@@ -157,6 +192,11 @@ export const CONNECTION_ERROR_PARAM = "cohub_connection_error";
 
 export type ConnectionActionResponse<T = unknown> = { result: T };
 
+export type ConnectionActionFile = { name: string; type: string; blob: Blob };
+
+export const CONNECTION_ACTION_FILE_MAX_BYTES = 50 * 1024 * 1024;
+export const CONNECTION_ACTION_FILE_NAME_HEADER = "x-cohub-file-name";
+
 export const CONNECTION_ERROR_CODES = {
   connectorUnavailable: "connector_unavailable",
   notFound: "connection_not_found",
@@ -173,6 +213,7 @@ export const CONNECTION_ERROR_CODES = {
   credentialsRejected: "connection_credentials_rejected",
   inUse: "connection_in_use",
   accountMismatch: "connection_account_mismatch",
+  listenerMissing: "connection_listener_missing",
 } as const;
 const CHANNEL_TURN_SOURCES: ReadonlySet<string> = new Set(["discord", "feishu", "wechat", "qq", "telegram", "slack"] satisfies Exclude<ChannelProvider, "web">[]);
 

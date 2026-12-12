@@ -3,7 +3,7 @@ import type { Command } from "commander";
 import { createClient } from "../client.js";
 import { error, handleHttp, json as outJson, jsonRequested, ok, table } from "../output.js";
 import { resolveSpace } from "../space.js";
-import { findConnection, parseInput } from "./connections.js";
+import { type ActionFileOptions, findConnection, parseInput, runAction } from "./connections.js";
 
 type ChannelOptions = { json?: boolean; chat?: string[]; allChats?: boolean; config?: string; action?: string[]; actions?: boolean };
 
@@ -142,16 +142,22 @@ prompts and agents may do with the bot is the list of connector actions its owne
     .command("run <connection> <action>")
     .description("Run a connector action the channel allows and print its JSON result")
     .option("--input <json>", "Action input as a JSON object")
+    .option("--file <path>", "The file an upload action takes")
+    .option("--output <path>", "Where a download action's file goes: a new file, or a directory to keep its name")
     .addHelpText("after", `
 Runs as the connection's owner, whoever calls it: a member, an agent, a scheduled prompt or
 a hook. Only actions the owner allowed on this channel run (cohub spaces channels ls).
-In a connection.message hook, $COHUB_HOOK_CONNECTION_ID is the connection the message came in on.
+In a connection.message or connection.event hook, $COHUB_HOOK_CONNECTION_ID is the connection it came in on.
 `)
-    .action(async (ref: string, action: string, opts: { input?: string }) => {
+    .action(async (ref: string, action: string, opts: { input?: string } & ActionFileOptions) => {
       try {
         const input = parseInput(opts.input);
         const { channels, channel } = await bound(ref);
-        outJson((await channels.run(channel.connectionId, action, input)).result);
+        await runAction(
+          opts,
+          (file) => channels.run(channel.connectionId, action, input, file),
+          () => channels.download(channel.connectionId, action, input),
+        );
       } catch (e: unknown) {
         handleHttp(e);
       }

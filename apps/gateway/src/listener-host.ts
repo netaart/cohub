@@ -3,6 +3,7 @@ import {
   gatewayListenerChannelsKey,
   gatewayListenerChatInfoKey,
   gatewayListenerChatsKey,
+  gatewayListenerReceivedKey,
   type GatewayListenerChatInfo,
   routeListenerChannel,
   type GatewayListenerChannel,
@@ -13,7 +14,7 @@ import { createLogger } from "@cohub/infra/logging";
 import { reportListenerRefused } from "./api-client.js";
 import { publishInboundEvent } from "./bus.js";
 import { touchChannelInbound } from "./channel-health.js";
-import { answers, connectionMessageEvent, outboundChannel } from "./listener-rules.js";
+import { answers, connectionEvent, connectionMessageEvent, outboundChannel } from "./listener-rules.js";
 import type { Admission, InboundFacts, ListenerContext } from "./providers/base.js";
 import { redisCommandClient } from "./redis.js";
 import { enqueueSpaceHookFromEvent } from "./space-hooks.js";
@@ -71,6 +72,21 @@ function rememberChats(connectionId: string, facts: InboundFacts) {
   })().catch((error) => logger.warn(`[Listeners] Failed to remember the chats of connection ${connectionId}:`, error));
 }
 
+const RECEIVED_RESOLUTION_MS = 60_000;
+const RECEIVED_TTL_SECONDS = 60 * 60 * 24 * 30;
+const receivedAt = new Map<string, number>();
+
+function rememberReceived(connectionId: string, type: string) {
+  const now = Date.now();
+  const key = `${connectionId}\0${type}`;
+  if ((receivedAt.get(key) ?? 0) > now - RECEIVED_RESOLUTION_MS) return;
+  if (receivedAt.size > 10_000) receivedAt.clear();
+  receivedAt.set(key, now);
+  const hash = gatewayListenerReceivedKey(connectionId);
+  void redisCommandClient.multi().hset(hash, type, String(now)).expire(hash, RECEIVED_TTL_SECONDS).exec()
+    .catch((error) => logger.warn(`[Listeners] Failed to note a ${type} event on connection ${connectionId}:`, error));
+}
+
 const admissionOf = (channel: GatewayListenerChannel | null | undefined): Admission | null =>
   channel ? { channelId: channel.id, config: channel.config, chat: channel.config?.inbound?.chat !== false } : null;
 
@@ -100,11 +116,19 @@ export function createListenerContext(id: string, task: GatewayListenerTask, cre
       return admission && answers(admission.config, facts) ? admission : null;
     },
     async emit(event) {
-      if (event.eventType === "message_create") void touchChannelInbound(id).catch(() => undefined);
+      if (event.eventType === "message_create") {
+        void touchChannelInbound(id).catch(() => undefined);
+        rememberReceived(id, "message");
+      }
       const channel = (await channels()).find((candidate) => candidate.id === event.channelId);
       if (channel && event.eventType === "message_create") void enqueueSpaceHookFromEvent(connectionMessageEvent({ id, connector }, channel.spaceId, event));
       if (admissionOf(channel)?.chat === false) return;
       await publishInboundEvent(event);
+    },
+    async event(event) {
+      rememberReceived(id, event.type);
+      const channel = routeListenerChannel(await channels(), event.scope);
+      if (channel) void enqueueSpaceHookFromEvent(connectionEvent({ id, connector }, channel.spaceId, event));
     },
     refused(reason) {
       if (refused) return;

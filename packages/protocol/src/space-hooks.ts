@@ -23,6 +23,7 @@ export const SPACE_HOOKABLE_EVENTS = [
   "webhook",
   "session.prompt.submit",
   "connection.message",
+  "connection.event",
 ] as const;
 
 export type SpaceHookableEvent = (typeof SPACE_HOOKABLE_EVENTS)[number];
@@ -52,6 +53,21 @@ export type ConnectionMessagePayload = {
   sender: { id: string; name: string | null };
   text: string;
 };
+
+export const CONNECTION_EVENT = "connection.event" satisfies SpaceHookableEvent;
+export const CONNECTION_EVENT_DATA_MAX_CHARS = 16_000;
+
+export type ConnectionEventPayload = {
+  connectionId: string;
+  connector: string;
+  type: string;
+  chatId: string | null;
+  messageId: string | null;
+  actor: { id: string; name: string | null } | null;
+  data: Record<string, unknown>;
+};
+
+export const isConnectionHookEvent = (type: string) => type === CONNECTION_MESSAGE_EVENT || type === CONNECTION_EVENT;
 export const SPACE_HOOK_WEBHOOK_SECRET_HEADER = "x-cohub-webhook-secret";
 
 const SPACE_HOOK_NAME_RE = /^[a-z0-9][a-z0-9_-]{0,63}$/;

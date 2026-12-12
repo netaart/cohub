@@ -146,15 +146,18 @@ function submit(event: SubmitEvent) {
 		<ol class="space-y-3 text-[12px] leading-[18px] text-text-secondary">
 			<li class="flex gap-2">
 				<span class="step">1</span>
-				<p class="min-w-0">
-					{m.connections_setup_app({}, { locale })}
-					<a
-						href={feishu.app}
-						target="_blank"
-						rel="noopener noreferrer"
-						class="inline-flex items-center gap-0.5 text-brand hover:underline"
-					>{brandName(brand, locale)} {m.connections_setup_open_platform({}, { locale })}<ExternalLink class="h-3 w-3" /></a>
-				</p>
+				<div class="min-w-0">
+					<p>
+						{m.connections_setup_app({}, { locale })}
+						<a
+							href={feishu.app}
+							target="_blank"
+							rel="noopener noreferrer"
+							class="inline-flex items-center gap-0.5 text-brand hover:underline"
+						>{brandName(brand, locale)} {m.connections_setup_open_platform({}, { locale })}<ExternalLink class="h-3 w-3" /></a>
+					</p>
+					<p class="mt-0.5 text-text-tertiary">{m.connections_setup_same_app({ brand: brandName(brand, locale) }, { locale })}</p>
+				</div>
 			</li>
 			{#if oauth}
 				<li class="flex gap-2">

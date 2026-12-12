@@ -37,13 +37,40 @@ Until a bot hears its first message, its page shows the remaining setup steps, w
 3. In Cohub, choose **Discord Bot**, paste the **Bot Token**, and connect.
 4. On the connection's page, use the **Invite link** to add the bot to a server. The page also says when Message Content Intent is off; after turning it on, click **Check again**.
 
+Reactions reach [hooks](#hooks-and-allowed-actions) with no further setup. Members joining and leaving a server need the privileged **Server Members Intent** on the same **Bot** page; Cohub only asks for it when it is on, so click **Check again** after turning it on.
+
 ### Feishu / Lark
+
+One Feishu or Lark app has two identities, with the same App ID and App Secret, and Cohub connects each as its own connection:
+
+- **Feishu · Bot** (`feishu_bot`) is the app's own identity. It lives in chats and is what a Space uses as a channel. Its permissions are the ones under **app identity** in the console.
+- **Feishu · As you** (`feishu`) acts as the person who authorized it: it searches and reads their docs, wiki pages, Bases and sheets, writes docs and Base records, and reads their calendar. Its permissions are the ones under **user identity**, and it needs the redirect URL Cohub shows added in **Security Settings**.
+
+They stay two connections because a bot answers whole chats, while the user identity reaches that person's private documents. You can create one app and connect it both ways.
 
 1. In the Feishu or Lark Developer Console, create an **Enterprise Self-built** app and open **Credentials & Basic Info**.
 2. Copy the **App ID** (format `cli_...`) and **App Secret**. Once the App ID is entered, the form's links open that app's own pages, and **Enable in one click** opens its permission page with the bot's permissions selected.
-3. Enable the **Bot** capability and the permissions, then publish a version.
-4. In Cohub, choose **Feishu Bot**, select the **Platform** (Feishu or Lark), paste **App ID** and **App Secret**, and connect.
+3. Enable the **Bot** capability and the permissions, then publish a version. The bot needs `im:message.p2p_msg:readonly` (direct messages), `im:message.group_at_msg:readonly` (group `@mentions`), `im:resource` (files) and `im:message.reactions:read`. Add the sensitive `im:message.group_msg` only if the bot should hear every group message.
+4. In Cohub, choose **Feishu · Bot**, select the **Platform** (Feishu or Lark), paste **App ID** and **App Secret**, and connect.
 5. Add the bot to a Space (below). Then, in **Events & Callbacks**, choose to receive events through a **persistent connection**, add **Receive message** (`im.message.receive_v1`), and publish again. Feishu only saves this setting while the bot is connected, which starts when a Space uses it.
+6. Add the other events you want hooks to hear in the same place, and publish again:
+   - `im.message.recalled_v1`
+   - `im.message.reaction.created_v1`, `im.message.reaction.deleted_v1`
+   - `im.chat.member.bot.added_v1`, `im.chat.member.bot.deleted_v1`
+   - `im.chat.member.user.added_v1`, `im.chat.member.user.deleted_v1`, `im.chat.member.user.withdrawn_v1`
+   - `im.chat.access_event.bot_p2p_chat_entered_v1`
+   - `drive.file.edit_v1`, `drive.file.title_updated_v1`, `drive.file.bitable_record_changed_v1`, `calendar.calendar.event.changed_v4`
+   - The callback `card.action.trigger`, for buttons on the bot's cards
+
+   The connection's page lists each event with when it was last received, so one that never arrives points at this setting.
+
+Document and calendar events also need a subscription for each document or calendar, made as you with **Feishu · As you** connected to the same app:
+
+```bash
+cohub connections run feishu subscribe_document_events --input '{"document":"<link>"}'
+```
+
+`subscribe_calendar_events` does the same for a calendar. Events arrive only while a Space uses that app's bot as a channel for all chats (empty chat list), where events outside chats go; otherwise these actions fail with `connection_listener_missing`.
 
 ### WeChat
 
@@ -174,7 +201,7 @@ Remove the channel in **Space Settings → Channels**, or run `cohub spaces chan
 When an external message arrives on a channel, Cohub maps that conversation to a dedicated Space Chat:
 
 - **Discord:** Each server channel, thread, or DM maps to its own Space Chat. New Discord threads (`ThreadCreate`) can pre-create a Chat automatically.
-- **Feishu / Lark:** Each chat (`chat_id`) maps to a Space Chat; messages inside an explicit thread (`thread_id`) map to a separate Space Chat, and outbound replies stay in that thread.
+- **Feishu / Lark:** Each chat (`chat_id`) maps to a Space Chat; messages inside an explicit thread (`thread_id`) map to a separate Space Chat, and outbound replies stay in that thread. Images, files, voice and video come into the Chat, merged forwards are expanded, and a reply quotes the message it answers.
 - **WeChat:** Each sender's direct conversation maps to its own Space Chat.
 - **QQ Bot:** Each C2C user conversation or QQ group maps to its own Space Chat.
 
@@ -211,6 +238,8 @@ Users messaging the bot from an external platform can send built-in slash comman
 
 Every message a channel admits (a direct message, or a group message that passes the mention rule) is also a `connection.message` event for the Space's hooks. A hook can log it, route it, or answer it with its own logic. See [Space Hooks & Webhooks](/docs/extend/hooks-and-webhooks#connection-messages) for the filters, variables, and an example.
 
+Everything else the bot hears (a reaction, a button press, a member joining, a document edited) is a `connection.event`, for hooks only: it never opens a Chat. An event in a chat reaches the Space whose channel answers that chat; one outside any chat reaches only the Space whose channel has no chat list (it answers everything the others don't). See [Connection events](/docs/extend/hooks-and-webhooks#connection-events) for the types on each platform.
+
 What a hook, a scheduled prompt, or an Agent in the Space may do with the bot is the channel's **allowed actions**: a list of the connector's actions, empty by default, that only the connection's owner can change.
 
 ```bash
@@ -224,11 +253,11 @@ cohub -s <space> spaces channels run feishu_bot reply_message \
 
 | Connector | Actions |
 | --- | --- |
-| `feishu_bot` | `send_message`, `reply_message`, `list_chats`, `get_chat`, `list_messages` |
-| `discord_bot` | `send_message` |
+| `feishu_bot` | `send_message`, `reply_message`, `get_message`, `edit_message`, `recall_message`, `list_messages`, `add_reaction`, `remove_reaction`, `list_chats`, `get_chat`, `list_chat_members`, `send_file`, `download_resource` |
+| `discord_bot` | `send_message`, `edit_message`, `delete_message`, `list_messages`, `add_reaction`, `remove_reaction`, `list_channels`, `get_channel`, `create_thread`, `send_file`, `download_attachment` |
 | `qq_bot`, `wechat` | None |
 
-`cohub connections actions <connector>` prints each action's input. `spaces channels run` accepts members who can run commands in the Space (`command.execute`) and the Space's own Agent turns, scheduled prompts, and hooks. Apps and Chats opened by channel messages cannot call it.
+`cohub connections actions <connector>` prints each action's input and the connector's events. Actions that take or return a file use `--file <path>` and `--output <path>`, as in `cohub connections run`. `spaces channels run` accepts members who can run commands in the Space (`command.execute`) and the Space's own Agent turns, scheduled prompts, and hooks. Apps and Chats opened by channel messages cannot call it.
 
 **Hooks only, no Chat:** set `inbound.chat` to `false` in the channel's config and messages no longer open Chats or get an automatic reply; the Space receives them only as `connection.message`. This is set with the CLI, not in the UI. Pass the mention rule in the same `inbound` object if you changed it:
 
@@ -250,13 +279,13 @@ cohub -s <space> spaces channels set feishu_bot --config '{"inbound":{"chat":fal
 - **Owner permission or billing blocks:** If the connection's owner no longer has `session.prompt.fullaccess` on the Space, inbound messages are dropped. If execution is blocked by billing, Cohub sends a billing-blocked notice back to the external chat.
 - **WeChat scan expiry and code limits:** The QR code expires after **10 minutes**; start again to get a new one. Too many wrong codes end the attempt, and you must wait before connecting again.
 - **Provider configuration pitfalls:**
-  - **Discord:** Missing **Message Content Intent** or server permissions causes missing message text or failed replies; without an `@mention` in a server channel while the mention rule is on, the message is silently skipped.
-  - **Feishu / Lark:** Choosing Feishu for an international Lark app (or vice versa), not enabling Bot capability, not using **Long Connection** event subscriptions, or leaving the app unpublished causes rejected credentials, `auth_failed`, or missing events.
+  - **Discord:** Missing **Message Content Intent** or server permissions causes missing message text or failed replies; without an `@mention` in a server channel while the mention rule is on, the message is silently skipped. Without **Server Members Intent**, `member.joined` and `member.left` never arrive.
+  - **Feishu / Lark:** Choosing Feishu for an international Lark app (or vice versa), not enabling Bot capability, not using **Long Connection** event subscriptions, or leaving the app unpublished causes rejected credentials, `auth_failed`, or missing events. An event not added under **Events & Callbacks** never arrives.
   - **QQ Bot:** Bots without QQ Open Platform WebSocket gateway access or without C2C/group message events enabled fail to connect or receive events.
 
 ## Next steps
 
-- [Space Hooks & Webhooks](/docs/extend/hooks-and-webhooks) — Handle `connection.message` events and run allowed actions from hooks
+- [Space Hooks & Webhooks](/docs/extend/hooks-and-webhooks) — Handle `connection.message` and `connection.event` and run allowed actions from hooks
 - [Members, invites & access](/docs/collaborate/members-and-access) — Understand `host` / `builder` / `guest` permissions, including `channel.manage` and automatic channel removal on demotion
 - [CLI](/docs/developers/cli) — `cohub connections` and `cohub spaces channels`
 - [Spaces](/docs/workspace/spaces) — Manage Space settings, environment variables, and Sandbox configuration

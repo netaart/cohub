@@ -1,4 +1,3 @@
-import { ConnectionError } from "@cohub/core/connections";
 import { spaceChannels, userConnections } from "@cohub/db";
 import { CONNECTION_ERROR_CODES as CODES, CONNECTOR_CHANNELS, isChannelConnectorId, SPACE_CHANNEL_ERROR_CODES, type SpaceChannel } from "@cohub/protocol";
 import type { ChannelConfig } from "@cohub/protocol/gateway";
@@ -8,6 +7,7 @@ import { fallbackBoundChannelHealth, getChannelHealthMap } from "../../channel-h
 import { connections } from "../../connections.js";
 import { db } from "../../db/index.js";
 import { mergeChannelConfig, parseChannelConfigPatch, validateChannelModelConfig } from "../../lib/channel-model-config.js";
+import { connectionActionBodyLimit, connectionActionResponse, readConnectionActionRequest } from "../../lib/connection-actions.js";
 import { mayRunChannelActions, mayUseConnections } from "../../lib/connection-authority.js";
 import { authzDenied, getExecutionPrincipal, getOptionalAuth, requireValidId, useAuth, type RequestPrincipal } from "../../lib/middleware.js";
 import { getRoleForSpaceUser, hasPermission } from "../../permissions.js";
@@ -145,7 +145,7 @@ router.delete("/:id/channels/:connectionId", async (c) => {
  * Runs a connector action the channel allows, as the connection's owner. This is how the Space's hooks, scheduled
  * prompts and agents act on a bot that is not theirs: the owner's allowlist is the whole of what they can do with it.
  */
-router.post("/:id/channels/:connectionId/actions/:action", async (c) => {
+router.post("/:id/channels/:connectionId/actions/:action", connectionActionBodyLimit, async (c) => {
   const spaceId = c.req.param("id");
   const connectionId = c.req.param("connectionId");
   const action = c.req.param("action");
@@ -173,20 +173,9 @@ router.post("/:id/channels/:connectionId/actions/:action", async (c) => {
       code: CODES.accessDenied,
     }, 403);
   }
-  const text = await c.req.text();
-  let body: { input?: unknown } | null = null;
-  try {
-    body = text.trim() ? JSON.parse(text) : null;
-  } catch {
-    return c.json({ message: "Request body must be JSON: { \"input\": { ... } }", code: CODES.inputInvalid }, 400);
-  }
-  try {
-    return c.json({ result: await connections.run({ userId: channel.ownerId, id: connectionId, action, input: body?.input ?? {} }) });
-  } catch (error) {
-    if (!(error instanceof ConnectionError)) throw error;
-    if (error.retryAfterSec) c.header("Retry-After", String(error.retryAfterSec));
-    return c.json({ message: error.message, code: error.code }, error.status);
-  }
+  const request = await readConnectionActionRequest(c);
+  if (request instanceof Response) return request;
+  return connectionActionResponse(c, () => connections.run({ userId: channel.ownerId, id: connectionId, action, ...request }));
 });
 
 export default router;

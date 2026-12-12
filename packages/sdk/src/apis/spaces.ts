@@ -4,7 +4,8 @@ import { readSessionStats, type SessionStats } from "@cohub/protocol/model";
 import type { SpacePublicEndpoints } from "@cohub/protocol/ports";
 import type { SandboxSetupInfo } from "@cohub/protocol/sandbox";
 import type { ContentBlock } from "@cohub/protocol/core";
-import { SESSION_TURN_SIGNED_URL_LIMIT, SPACE_HOOK_WEBHOOK_SECRET_HEADER, type ConnectionActionResponse } from "@cohub/protocol";
+import { SESSION_TURN_SIGNED_URL_LIMIT, SPACE_HOOK_WEBHOOK_SECRET_HEADER, type ConnectionActionFile, type ConnectionActionResponse } from "@cohub/protocol";
+import { connectionActionInit, downloadConnectionAction, type ConnectionActionOptions } from "./connection-action.js";
 import type {
   PublicFileCreateUploadInput,
   PublicFileCreateUploadResponse,
@@ -1542,16 +1543,18 @@ export class SpaceChannelsApi {
     );
   }
 
-  /** Runs a connector action the channel allows (`actions`), as the connection's owner. */
-  run<T = unknown>(connectionId: string, action: string, input: Record<string, unknown> = {}) {
-    return this.transport.request<ConnectionActionResponse<T>>(
-      `/api/spaces/${this.spaceId}/channels/${connectionId}/actions/${encodeURIComponent(action)}`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ input }),
-      },
-    );
+  /** Runs a connector action the channel allows (`actions`), as the connection's owner. Pass `file` for an `upload` action. */
+  run<T = unknown>(connectionId: string, action: string, input: Record<string, unknown> = {}, options?: ConnectionActionOptions) {
+    return this.transport.request<ConnectionActionResponse<T>>(this.actionPath(connectionId, action), connectionActionInit(input, options));
+  }
+
+  /** Runs a `download` action the channel allows and returns the file it answered with. */
+  download(connectionId: string, action: string, input: Record<string, unknown> = {}): Promise<ConnectionActionFile> {
+    return downloadConnectionAction(this.transport, this.actionPath(connectionId, action), input);
+  }
+
+  private actionPath(connectionId: string, action: string) {
+    return `/api/spaces/${this.spaceId}/channels/${connectionId}/actions/${encodeURIComponent(action)}`;
   }
 
   unbind(connectionId: string) {

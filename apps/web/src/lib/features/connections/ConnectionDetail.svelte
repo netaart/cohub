@@ -18,8 +18,10 @@ import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import { buildSpaceSettingsRoute } from "#lib/space-routes.ts";
 import { formatCompactAbsoluteTime } from "#lib/time-format.ts";
+import { ActivityFeed } from "./activity-feed.svelte.ts";
 import ConnectionAccess from "./ConnectionAccess.svelte";
 import ConnectionActivity from "./ConnectionActivity.svelte";
+import ConnectionEvents from "./ConnectionEvents.svelte";
 import ConnectionSetup from "./ConnectionSetup.svelte";
 import ConnectorMark from "./ConnectorMark.svelte";
 import ConnectPanel from "./ConnectPanel.svelte";
@@ -34,6 +36,7 @@ import { upsertConnection } from "./connections-sync.ts";
 import {
 	connectionErrorText,
 	connectionName,
+	connectionService,
 	connectorName,
 } from "./connector-copy.ts";
 
@@ -56,6 +59,8 @@ const {
 } = $props();
 
 const bot = $derived(isChannelConnectorId(connection.connector));
+const feed = new ActivityFeed(() => (bot ? connection : null));
+const events = $derived(bot ? (connector?.events ?? []) : []);
 const status = $derived(connectionStatus(connection, locale));
 const title = $derived(connectionTitle(connection));
 const health = $derived(connection.health);
@@ -201,7 +206,7 @@ $effect(() => {
 
 	{#if connection.status !== "active"}
 		<div class="mb-5 flex flex-wrap items-center gap-3 rounded-md border border-warning/30 bg-warning-bg px-3 py-2.5 text-[12px] leading-5 text-warning-soft" role="alert">
-			<span class="min-w-0 flex-1">{m.connections_reauth_hint({ connector: connectionName(connection, locale) }, { locale })}</span>
+			<span class="min-w-0 flex-1">{m.connections_reauth_hint({ connector: connectionService(connection, locale) }, { locale })}</span>
 			<button type="button" class="primary-key h-8 shrink-0 px-3 text-[12px]" disabled={flow.pending} onclick={() => reconnect({ edit: connector?.connect === "credentials" })}>
 				{#if flow.pending}<Spinner class="text-[12px]" />{/if}{m.connections_reconnect({}, { locale })}
 			</button>
@@ -283,8 +288,13 @@ $effect(() => {
 		{@render section(m.connections_section_access({}, { locale }), access)}
 	{/if}
 
+	{#if events.length > 0}
+		{#snippet heard()}<ConnectionEvents {connection} {events} activity={feed.activity} {locale} />{/snippet}
+		{@render section(m.connections_section_events({}, { locale }), heard)}
+	{/if}
+
 	{#if bot}
-		{#snippet activity()}<ConnectionActivity {connection} {locale} />{/snippet}
+		{#snippet activity()}<ConnectionActivity activity={feed.activity} failed={feed.failed} {locale} />{/snippet}
 		{@render section(m.connections_section_activity({}, { locale }), activity)}
 	{/if}
 

@@ -1,11 +1,14 @@
 import {
+  CONNECTION_EVENT,
+  CONNECTION_EVENT_DATA_MAX_CHARS,
   CONNECTION_MESSAGE_EVENT,
   CONNECTION_MESSAGE_TEXT_MAX_CHARS,
   type ChannelConnectorId,
+  type ConnectionEventPayload,
   type ConnectionMessagePayload,
 } from "@cohub/protocol";
 import type { ChannelConfig, GatewayListenerChannel, GatewayMessageCreateEvent } from "@cohub/protocol/gateway";
-import type { InboundFacts } from "./providers/base.js";
+import type { InboundFacts, ListenerEvent } from "./providers/base.js";
 
 type MentionPolicy = { inbound?: { requireMentionInGuild?: boolean; requireMentionInGroup?: boolean } };
 
@@ -38,5 +41,33 @@ export function connectionMessageEvent(connection: { id: string; connector: Chan
       sender: { id: event.sender.id, name: event.sender.name ?? null },
       text: text.slice(0, CONNECTION_MESSAGE_TEXT_MAX_CHARS),
     } satisfies ConnectionMessagePayload,
+  };
+}
+
+export function boundedEventData(data: Record<string, unknown>): Record<string, unknown> {
+  if (JSON.stringify(data).length <= CONNECTION_EVENT_DATA_MAX_CHARS) return data;
+  const kept: Record<string, unknown> = { truncated: true };
+  for (const [key, value] of Object.entries(data)) {
+    if (value === null || typeof value === "number" || typeof value === "boolean") kept[key] = value;
+    else if (typeof value === "string") kept[key] = value.slice(0, 1000);
+  }
+  return kept;
+}
+
+export function connectionEvent(connection: { id: string; connector: ChannelConnectorId }, spaceId: string, event: ListenerEvent, timestamp = Date.now()) {
+  return {
+    id: `${connection.id}:${event.id}`,
+    type: CONNECTION_EVENT,
+    timestamp,
+    spaceId,
+    payload: {
+      connectionId: connection.id,
+      connector: connection.connector,
+      type: event.type,
+      chatId: event.scope[0] ?? null,
+      messageId: event.messageId ?? null,
+      actor: event.actor ? { id: event.actor.id, name: event.actor.name ?? null } : null,
+      data: boundedEventData(event.data),
+    } satisfies ConnectionEventPayload,
   };
 }

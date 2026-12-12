@@ -4,6 +4,7 @@ import {
   gatewayListenerChatInfoKey,
   gatewayListenerChatsKey,
   gatewayListenerHealthLogKey,
+  gatewayListenerReceivedKey,
   type ChannelHealthReasonCode,
   type ChannelRuntimeState,
   type GatewayListenerChatInfo,
@@ -95,9 +96,18 @@ async function recentSessions(connectionId: string): Promise<ConnectionSession[]
 
 export async function connectionActivity(userId: string, id: string): Promise<ConnectionActivity> {
   await connections.get(userId, id);
-  const [entries, sessions] = await Promise.all([
+  const [entries, sessions, received] = await Promise.all([
     redis.xrevrange(gatewayListenerHealthLogKey(id), "+", "-", "COUNT", EVENTS_SHOWN),
     recentSessions(id),
+    redis.hgetall(gatewayListenerReceivedKey(id)),
   ]);
-  return { events: entries.flatMap(([, fields]) => healthEventOf(fields) ?? []), sessions };
+  return {
+    events: entries.flatMap(([, fields]) => healthEventOf(fields) ?? []),
+    sessions,
+    received: Object.entries(received)
+      .map(([type, at]) => ({ type, at: Number(at) }))
+      .filter((entry) => Number.isFinite(entry.at))
+      .sort((a, b) => b.at - a.at)
+      .map((entry) => ({ type: entry.type, at: new Date(entry.at).toISOString() })),
+  };
 }

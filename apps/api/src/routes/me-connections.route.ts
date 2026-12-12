@@ -21,6 +21,7 @@ import {
   startConnectionAuthorization,
   submitConnectionAuthorizationCode,
 } from "../connections.js";
+import { connectionActionBodyLimit, connectionActionResponse, readConnectionActionRequest } from "../lib/connection-actions.js";
 import { mayUseConnections } from "../lib/connection-authority.js";
 import { requireValidId, type RequestPrincipal } from "../lib/middleware.js";
 import { announceChannels } from "../channel-events.js";
@@ -165,19 +166,12 @@ router.get("/connections/:id/activity", async (c) => {
   return respond(c, () => connectionActivity(userId, c.req.param("id")));
 });
 
-router.post("/connections/:id/actions/:action", async (c) => {
+router.post("/connections/:id/actions/:action", connectionActionBodyLimit, async (c) => {
   const userId = actor(c, { agent: true });
   if (userId instanceof Response) return userId;
-  const text = await c.req.text();
-  let body: { input?: unknown } | null = null;
-  try {
-    body = text.trim() ? JSON.parse(text) : null;
-  } catch {
-    return c.json({ message: "Request body must be JSON: { \"input\": { ... } }", code: CODES.inputInvalid }, 400);
-  }
-  return respond(c, async () => ({
-    result: await connections.run({ userId, id: c.req.param("id"), action: c.req.param("action"), input: body?.input ?? {} }),
-  }));
+  const request = await readConnectionActionRequest(c);
+  if (request instanceof Response) return request;
+  return connectionActionResponse(c, () => connections.run({ userId, id: c.req.param("id"), action: c.req.param("action"), ...request }));
 });
 
 export const connectionsCallbackRouter = new Hono();

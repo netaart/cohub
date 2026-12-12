@@ -2,7 +2,7 @@ import "dotenv/config";
 import "./tracing.js";
 import { assertBillingProviderAvailable, configureBillingRuntime } from "@cohub/billing";
 import { createLogger } from "@cohub/infra/logging";
-import { SPACE_HOOK_WEBHOOK_SECRET_HEADER } from "@cohub/protocol";
+import { CONNECTION_ACTION_FILE_NAME_HEADER, SPACE_HOOK_WEBHOOK_SECRET_HEADER } from "@cohub/protocol";
 import { COHUB_SOURCE_HEADER_NAMES } from "@cohub/protocol/provenance";
 
 import { serve } from "@hono/node-server";
@@ -82,7 +82,7 @@ app.use(
       "Baggage",
       "Sentry-Trace",
     ],
-    exposeHeaders: ["X-Request-Id", "X-Trace-Id", "X-Span-Id", "Traceparent", "Tracestate", "Baggage", "Sentry-Trace"],
+    exposeHeaders: ["X-Request-Id", "X-Trace-Id", "X-Span-Id", "Traceparent", "Tracestate", "Baggage", "Sentry-Trace", CONNECTION_ACTION_FILE_NAME_HEADER],
     credentials: true,
   }),
 );

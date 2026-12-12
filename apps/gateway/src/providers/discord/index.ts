@@ -1,9 +1,26 @@
-import { Client, GatewayIntentBits, Partials, type AllowedMentionsTypes, type AnyThreadChannel, type CommandInteraction, type Message, Events, type MessageCreateOptions, type TextBasedChannel } from "discord.js";
+import {
+  Client,
+  Events,
+  type AllowedMentionsTypes,
+  type AnyThreadChannel,
+  type CommandInteraction,
+  type GuildMember,
+  type Message,
+  type MessageComponentInteraction,
+  type MessageCreateOptions,
+  type MessageReaction,
+  type PartialGuildMember,
+  type PartialMessageReaction,
+  type PartialUser,
+  type TextBasedChannel,
+  type User,
+} from "discord.js";
 import { randomUUID } from "node:crypto";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { DiscordChannelConfig, GatewayInboundEvent } from "@cohub/protocol/gateway";
 import type { PlannedGatewayOutboundCommand } from "@cohub/protocol/gateway";
-import type { Admission, ConnectorListener, ListenerContext } from "../base.js";
+import type { Admission, ConnectorListener, ListenerContext, ListenerEvent } from "../base.js";
+import { clientOptionsOf, reactionEvent, scopeOf } from "./rules.js";
 import { GATEWAY_CHANNEL_COMMAND_SPECS } from "@cohub/protocol/gateway";
 import { conversationCreateEvent } from "../../bus.js";
 import { resolveChannelCommand } from "../../channel-commands.js";
@@ -129,9 +146,6 @@ const resolveMentions = (message: Message): string => {
   return content.replace(/\s{2,}/g, " ").trim();
 };
 
-const scopeOf = (channelId: string, parentId: string | null | undefined, guildId: string | null | undefined) =>
-  [channelId, parentId, guildId].filter((id): id is string => Boolean(id));
-
 const buildThreadConversationMeta = async (thread: AnyThreadChannel) => {
   const fetchableThread = thread as AnyThreadChannel & { fetchStarterMessage?: () => Promise<Message | null> };
   const starter = await fetchableThread.fetchStarterMessage?.().catch(() => null);
@@ -154,24 +168,27 @@ export class DiscordListener implements ConnectorListener {
     this.id = context.id;
     logger.info(`[Discord:${this.id}] Creating Discord client...`);
 
-    this.client = new Client({
-      intents: [
-        GatewayIntentBits.Guilds,
-        GatewayIntentBits.GuildMessages,
-        GatewayIntentBits.MessageContent,
-        GatewayIntentBits.DirectMessages,
-      ],
-      // DM 场景下 Channel 往往需要 partial，避免事件被吞掉或对象不完整
-      partials: [Partials.Channel],
-    });
+    this.client = this.signIn(context.credentials);
+  }
 
+  /** Server Members may have been turned off in the portal since sign-in: Discord then refuses the login, so log in without it. */
+  private signIn(credentials: Record<string, unknown>): Client {
+    const client = new Client(clientOptionsOf(credentials));
+    this.client = client;
     this.setupListeners();
     logger.info(`[Discord:${this.id}] Logging in with token...`);
-    this.client.login(context.credentials.token as string).catch((err) => {
+    client.login(credentials.token as string).catch((err) => {
+      if ((err as { code?: unknown }).code === "DisallowedIntents" && credentials.guildMembers !== "disabled") {
+        logger.warn(`[Discord:${this.id}] Server Members intent is off in the portal; listening without member events`);
+        void client.destroy();
+        this.signIn({ ...credentials, guildMembers: "disabled" });
+        return;
+      }
       logger.error(`[Discord:${this.id}] Login failed:`, err);
       void markChannelError(this.id, err).catch(() => undefined);
-      if (refusesCredentials(err)) context.refused("Discord does not recognize this bot token");
+      if (refusesCredentials(err)) this.context.refused("Discord does not recognize this bot token");
     });
+    return client;
   }
 
   private readonly rawInboundEvents = new Map<string, unknown>();
@@ -327,9 +344,33 @@ export class DiscordListener implements ConnectorListener {
 
     this.client.on(Events.InteractionCreate, async (interaction) => {
       const providerEvent = this.takeRawInboundEvent(interaction.id);
+      if (interaction.isMessageComponent()) return this.reportComponentInteraction(interaction);
       if (!interaction.isChatInputCommand()) return;
       await this.handleCommandInteraction(interaction, providerEvent);
     });
+
+    const onReaction = (type: "reaction.added" | "reaction.removed") => (reaction: MessageReaction | PartialMessageReaction, user: User | PartialUser) => {
+      if (user.id === this.client.user?.id) return;
+      const { message, emoji } = reaction;
+      this.report(reactionEvent(type, { scope: this.scopeAt(message.channelId, message.guildId), messageId: message.id, emoji, user }));
+    };
+    this.client.on(Events.MessageReactionAdd, onReaction("reaction.added"));
+    this.client.on(Events.MessageReactionRemove, onReaction("reaction.removed"));
+
+    this.client.on(Events.MessageDelete, (message) => {
+      if (message.author && message.author.id === this.client.user?.id) return;
+      this.report({ id: `message.deleted:${message.id}`, type: "message.deleted", scope: this.scopeAt(message.channelId, message.guildId), messageId: message.id, data: {} });
+    });
+
+    this.client.on(Events.GuildCreate, (guild) => {
+      this.report({ id: `bot.added:${guild.id}:${guild.joinedTimestamp}`, type: "bot.added", scope: [guild.id], data: { guildName: guild.name } });
+    });
+    this.client.on(Events.GuildDelete, (guild) => {
+      this.report({ id: `bot.removed:${guild.id}:${Date.now()}`, type: "bot.removed", scope: [guild.id], data: { guildName: guild.name } });
+    });
+
+    this.client.on(Events.GuildMemberAdd, (member) => this.reportMember("member.joined", member, member.joinedTimestamp ?? Date.now()));
+    this.client.on(Events.GuildMemberRemove, (member) => this.reportMember("member.left", member, Date.now()));
 
     this.client.on(Events.MessageCreate, async (message: Message) => {
       const providerEvent = this.takeRawInboundEvent(message.id);
@@ -511,6 +552,43 @@ export class DiscordListener implements ConnectorListener {
       });
       await this.context.emit(inboundEvent);
       logger.info(`[Discord:${this.id}] ✓ Inbound event published ${inboundEvent.eventId.slice(0, 8)}`);
+    });
+  }
+
+  private report(event: ListenerEvent) {
+    void this.context.event(event).catch((error) => logger.warn(`[Discord:${this.id}] Failed to report ${event.type}:`, error));
+  }
+
+  private scopeAt(channelId: string, guildId: string | null) {
+    const channel = this.client.channels.cache.get(channelId);
+    return scopeOf(channelId, channel?.isThread() ? channel.parentId : null, guildId);
+  }
+
+  /** Discord fails the click unless answered within 3 seconds, so it is acknowledged before anything else. */
+  private async reportComponentInteraction(interaction: MessageComponentInteraction) {
+    await interaction.deferUpdate().catch((error) => logger.warn(`[Discord:${this.id}] Failed to acknowledge component interaction:`, error));
+    this.report({
+      id: `interaction:${interaction.id}`,
+      type: "interaction",
+      scope: this.scopeAt(interaction.channelId, interaction.guildId),
+      messageId: interaction.message.id,
+      actor: { id: interaction.user.id, name: interaction.user.username },
+      data: {
+        customId: interaction.customId,
+        componentType: interaction.isButton() ? "button" : "select",
+        values: interaction.isAnySelectMenu() ? interaction.values : [],
+      },
+    });
+  }
+
+  private reportMember(type: "member.joined" | "member.left", member: GuildMember | PartialGuildMember, at: number) {
+    if (member.id === this.client.user?.id) return;
+    this.report({
+      id: `${type}:${member.guild.id}:${member.id}:${at}`,
+      type,
+      scope: [member.guild.id],
+      actor: { id: member.id, name: member.user.username },
+      data: { bot: member.user.bot },
     });
   }
 

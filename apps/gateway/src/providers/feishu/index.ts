@@ -2,6 +2,7 @@ import { createLogger } from "@cohub/infra/logging";
 import * as Lark from "@larksuiteoapi/node-sdk";
 import { randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
+import { Readable } from "node:stream";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { FeishuChannelConfig, GatewayInboundEvent, GatewayMediaItem } from "@cohub/protocol/gateway";
 import type { PlannedGatewayOutboundCommand } from "@cohub/protocol/gateway";
@@ -16,17 +17,23 @@ import {
   filterFeishuProviderEvent,
   resolveFeishuMessageRelations,
 } from "./utils.js";
-import { parseFeishuMessageContent, type FeishuParsedMessageBlock } from "./parse.js";
+import { FEISHU_EVENT_MAPPERS, feishuListenerEvent } from "./events.js";
+import { parseFeishuMessageContent, type FeishuParsedMessageBlock, type FeishuInboundResource } from "./parse.js";
 import {
+  FEISHU_INBOUND_FILE_MAX_BYTES,
+  FEISHU_INBOUND_FILE_MAX_COUNT,
+  FEISHU_INBOUND_FILE_TIMEOUT_MS,
   FEISHU_INBOUND_IMAGE_MAX_BYTES,
   FEISHU_INBOUND_IMAGE_MAX_COUNT,
+  feishuResourceStream,
   readFeishuResourceBuffer,
 } from "./media.js";
 import { safeFetch } from "@cohub/infra/safe-fetch";
-import { base64ToTempMediaFile, responseToTempMediaFile } from "../../media/temp-media-file.js";
+import { base64ToTempMediaFile, responseToTempMediaFile, type TempMediaFile } from "../../media/temp-media-file.js";
 import {
   ensureImageMediaType,
   ingestInboundMedia,
+  type InboundDownloadedFile,
   type InboundDownloadedImage,
 } from "../../media/inbound-attachments.js";
 import { imageExtensionFromMimeType, sanitizeFilename } from "../../media/mime.js";
@@ -65,6 +72,27 @@ const FEISHU_DOC_FETCH_TIMEOUT_MS = 10_000;
 const FEISHU_WIKI_CHILD_MAX_COUNT = 5;
 const FEISHU_WIKI_CHILD_MAX_CHARS = 4_000;
 const FEISHU_TYPING_REACTION_EMOJI_TYPE = "Typing";
+const FEISHU_MESSAGE_CHATS_MAX = 2_000;
+const FEISHU_QUOTE_MAX_CHARS = 500;
+const FEISHU_FORWARD_MAX_MESSAGES = 50;
+const FEISHU_FORWARD_MAX_CHARS = 8_000;
+
+type FeishuMessageItem = {
+  message_id?: string;
+  msg_type?: string;
+  chat_id?: string;
+  upper_message_id?: string;
+  sender?: { id?: string; sender_type?: string };
+  body?: { content?: string };
+};
+
+function messageItemText(item: FeishuMessageItem): string {
+  if (!item.msg_type || typeof item.body?.content !== "string") return "";
+  return parseFeishuMessageContent({ message_type: item.msg_type, content: item.body.content }).blocks
+    .map((block) => block.type === "text" ? block.text : block.fallbackText)
+    .join("")
+    .trim();
+}
 
 type FeishuDocumentRef = {
   url: string;
@@ -155,6 +183,7 @@ export class FeishuListener implements ConnectorListener {
   private appId: string;
   private botOpenId?: string;
   private typingReactions = new Map<string, string>();
+  private messageChats = new Map<string, string>();
 
   constructor(private readonly context: ListenerContext) {
     const credentials = context.credentials as { appId: string; appSecret: string; brand?: "feishu" | "lark" };
@@ -223,13 +252,89 @@ export class FeishuListener implements ConnectorListener {
   }
 
   private setupListeners() {
-    this.dispatcher.register({
+    const handlers: Record<string, (data: unknown) => unknown> = {
       "im.message.receive_v1": (data: unknown) => {
         this.handleMessageEvent(data).catch((err) => {
           logger.error(`[Feishu:${this.id}] Handle message error:`, err);
         });
       },
-    });
+    };
+    for (const type of Object.keys(FEISHU_EVENT_MAPPERS)) {
+      handlers[type] = (data: unknown) => {
+        this.handleEvent(type, data).catch((err) => {
+          logger.error(`[Feishu:${this.id}] Handle ${type} error:`, err);
+        });
+        // A card callback is answered within 3 seconds; an empty answer leaves the card as it is.
+        return type === "card.action.trigger" ? {} : undefined;
+      };
+    }
+    (this.dispatcher as unknown as { register(handles: Record<string, (data: unknown) => unknown>): void }).register(handlers);
+  }
+
+  private async handleEvent(type: string, data: unknown) {
+    const appId = (data as { app_id?: unknown } | null)?.app_id;
+    if (typeof appId === "string" && appId !== this.appId) return;
+    const event = feishuListenerEvent(type, data);
+    if (!event || !dedupAndPurge(`${type}:${event.id}`)) return;
+    const { chatFromMessage, ...reported } = event;
+    if (chatFromMessage) {
+      const chatId = reported.messageId ? await this.chatOf(reported.messageId) : null;
+      if (!chatId) {
+        logger.info(`[Feishu:${this.id}] ${type} on a message whose chat is unknown, skipping`);
+        return;
+      }
+      reported.scope = [chatId];
+    }
+    await this.context.event(reported);
+  }
+
+  private rememberChat(messageId: string | undefined, chatId: string | undefined) {
+    if (!messageId || !chatId) return;
+    if (this.messageChats.size >= FEISHU_MESSAGE_CHATS_MAX) {
+      const oldest = this.messageChats.keys().next().value;
+      if (oldest) this.messageChats.delete(oldest);
+    }
+    this.messageChats.set(messageId, chatId);
+  }
+
+  private async chatOf(messageId: string): Promise<string | null> {
+    const known = this.messageChats.get(messageId);
+    if (known) return known;
+    const [message] = await this.fetchMessage(messageId);
+    this.rememberChat(messageId, message?.chat_id);
+    return message?.chat_id ?? null;
+  }
+
+  private async fetchMessage(messageId: string): Promise<FeishuMessageItem[]> {
+    try {
+      const res = await this.client.im.message.get({ path: { message_id: messageId } });
+      return (res?.data?.items ?? []) as FeishuMessageItem[];
+    } catch (err) {
+      logger.warn(`[Feishu:${this.id}] Failed to fetch message ${messageId}:`, err instanceof Error ? err.message : String(err));
+      return [];
+    }
+  }
+
+  private async quoteOf(parentMessageId: string): Promise<ContentBlock | null> {
+    const [parent] = await this.fetchMessage(parentMessageId);
+    if (!parent || parent.sender?.sender_type === "app") return null;
+    const text = messageItemText(parent);
+    if (!text) return null;
+    const quoted = text.length > FEISHU_QUOTE_MAX_CHARS ? `${text.slice(0, FEISHU_QUOTE_MAX_CHARS)}…` : text;
+    return { type: "text", text: `[Replying to ${parent.sender?.id ?? "a message"}]\n${quoted.replace(/^/gm, "> ")}` };
+  }
+
+  private async forwardedText(messageId: string): Promise<ContentBlock | null> {
+    const items = await this.fetchMessage(messageId);
+    const lines: string[] = [];
+    let length = 0;
+    for (const item of items.filter((candidate) => candidate.upper_message_id === messageId).slice(0, FEISHU_FORWARD_MAX_MESSAGES)) {
+      const line = `${item.sender?.id ?? "someone"}: ${messageItemText(item) || `[${item.msg_type ?? "message"}]`}`;
+      if (length + line.length > FEISHU_FORWARD_MAX_CHARS) break;
+      lines.push(line);
+      length += line.length + 1;
+    }
+    return lines.length > 0 ? { type: "text", text: `[Forwarded messages]\n${lines.join("\n")}` } : null;
   }
 
   private async handleMessageEvent(data: unknown) {
@@ -267,6 +372,7 @@ export class FeishuListener implements ConnectorListener {
 
     const msg = event.message;
     if (!msg) return;
+    this.rememberChat(msg.message_id, msg.chat_id);
     // What an app wrote, this bot included, is never an inbound message: answering it would loop.
     if (event.sender?.sender_type === "app") return;
 
@@ -365,10 +471,15 @@ export class FeishuListener implements ConnectorListener {
     const draftEvent = channelCommand
       ? { ...inboundEventBase, eventType: "channel_command" as const, command: channelCommand }
       : { ...inboundEventBase, eventType: "message_create" as const };
-    const contentBlocks = admission.chat && parsedContent.resources.length > 0
-      ? await this.resolveParsedBlocks(parsedContent.blocks, msg.message_id, FEISHU_INBOUND_IMAGE_MAX_COUNT, draftEvent)
-      : textOnlyBlocks;
-    const enrichedContentBlocks = admission.chat ? await this.expandFeishuDocumentLinks(contentBlocks) : contentBlocks;
+    const [contentBlocks, quote, forwarded] = admission.chat
+      ? await Promise.all([
+        parsedContent.resources.length > 0 ? this.resolveParsedBlocks(parsedContent.blocks, msg.message_id, draftEvent) : textOnlyBlocks,
+        parentMessageId ? this.quoteOf(parentMessageId) : null,
+        msg.message_type === "merge_forward" ? this.forwardedText(msg.message_id) : null,
+      ])
+      : [textOnlyBlocks, null, null];
+    const expanded = admission.chat ? await this.expandFeishuDocumentLinks(forwarded ? [forwarded] : contentBlocks) : contentBlocks;
+    const enrichedContentBlocks = quote ? [quote, ...expanded] : expanded;
     const inboundEvent: GatewayInboundEvent = {
       ...draftEvent,
       content: enrichedContentBlocks,
@@ -525,74 +636,65 @@ export class FeishuListener implements ConnectorListener {
     }
   }
 
-  private async downloadInboundImage(imageKey: string, messageId: string): Promise<{ buffer: Buffer; mediaType: string } | null> {
-    try {
-      const res = await this.client.im.messageResource.get({
-        path: { message_id: messageId, file_key: imageKey },
-        params: { type: "image" },
-      });
-      const buffer = await readFeishuResourceBuffer(res, { maxBytes: FEISHU_INBOUND_IMAGE_MAX_BYTES });
-      if (!buffer || buffer.length === 0) {
-        logger.warn(`[Feishu:${this.id}] Image download returned empty: ${imageKey}`);
-        return null;
-      }
-      return {
-        buffer,
-        mediaType: ensureImageMediaType(buffer, detectMimeType(buffer) ?? "image/png"),
-      };
-    } catch (err) {
-      logger.warn(`[Feishu:${this.id}] Failed to download image ${imageKey}:`, err instanceof Error ? err.message : String(err));
-      return null;
-    }
-  }
-
   private async resolveParsedBlocks(
     blocks: FeishuParsedMessageBlock[],
     messageId: string,
-    maxResources: number,
     eventBase: Omit<GatewayInboundEvent, "eventType" | "command" | "content"> & { eventType?: GatewayInboundEvent["eventType"]; command?: GatewayInboundEvent["command"] },
   ): Promise<ContentBlock[]> {
-    type PendingImage = { slot: number; image: InboundDownloadedImage };
     const resolved: Array<ContentBlock | null> = [];
-    const pendingImages: PendingImage[] = [];
-    let resourceCount = 0;
+    const pendingImages: Array<{ slot: number; image: InboundDownloadedImage }> = [];
+    const files: InboundDownloadedFile[] = [];
+    let imageCount = 0;
+    let fileCount = 0;
 
-    for (const block of blocks) {
-      if (block.type === "text") {
-        resolved.push({ type: "text", text: block.text });
-        continue;
+    const temps: TempMediaFile[] = [];
+    try {
+      const results: Array<Awaited<ReturnType<typeof this.downloadResource>> | "skipped" | null> = [];
+      for (const block of blocks) {
+        if (block.type === "text") {
+          results.push(null);
+          continue;
+        }
+        const within = block.resource.type === "image" ? ++imageCount <= FEISHU_INBOUND_IMAGE_MAX_COUNT : ++fileCount <= FEISHU_INBOUND_FILE_MAX_COUNT;
+        const result = within ? await this.downloadResource(block.resource, messageId) : "skipped";
+        if (result && result !== "skipped" && "file" in result) temps.push(result.file);
+        results.push(result);
       }
 
-      resourceCount += 1;
-      if (resourceCount > maxResources) {
-        resolved.push({ type: "text", text: `[image: ${block.resource.fileKey} skipped: too many images]` });
-        continue;
-      }
+      blocks.forEach((block, index) => {
+        if (block.type === "text") {
+          resolved.push({ type: "text", text: block.text });
+          return;
+        }
+        const result = results[index];
+        if (result === "skipped" || !result) {
+          resolved.push({
+            type: "text",
+            text: result === "skipped" ? `${block.fallbackText} (skipped: too many attachments)` : block.fallbackText,
+            _meta: { source: "feishu", fileKey: block.resource.fileKey, reason: result === "skipped" ? "too_many" : "download_failed" },
+          });
+          return;
+        }
+        if ("buffer" in result) {
+          pendingImages.push({
+            slot: resolved.length,
+            image: {
+              id: `image-${pendingImages.length}`,
+              buffer: result.buffer,
+              mediaType: result.mediaType,
+              filename: sanitizeFilename(`feishu-image-${pendingImages.length + 1}.${imageExtensionFromMimeType(result.mediaType)}`),
+              originalUrl: block.resource.fileKey,
+            },
+          });
+          resolved.push(null);
+          return;
+        }
+        const kind = block.resource.type === "file" ? block.resource.kind : "file";
+        const name = sanitizeFilename(block.resource.type === "file" ? block.resource.name : null, `feishu-${kind}-${files.length + 1}${kind === "audio" ? ".opus" : kind === "media" ? ".mp4" : ""}`);
+        files.push({ id: `file-${files.length}`, filePath: result.file.path, size: result.file.size, mediaType: result.mediaType, name, relativePath: name, originalUrl: block.resource.fileKey });
+      });
 
-      if (block.resource.type !== "image") {
-        resolved.push({ type: "text", text: block.fallbackText });
-        continue;
-      }
-
-      const downloaded = await this.downloadInboundImage(block.resource.fileKey, messageId);
-      if (!downloaded) {
-        resolved.push({ type: "text", text: block.fallbackText, _meta: { source: "feishu", imageKey: block.resource.fileKey, reason: "download_failed" } });
-        continue;
-      }
-
-      const image: InboundDownloadedImage = {
-        id: `image-${pendingImages.length}`,
-        buffer: downloaded.buffer,
-        mediaType: downloaded.mediaType,
-        filename: sanitizeFilename(`feishu-image-${pendingImages.length + 1}.${imageExtensionFromMimeType(downloaded.mediaType)}`),
-        originalUrl: block.resource.fileKey,
-      };
-      pendingImages.push({ slot: resolved.length, image });
-      resolved.push(null); // placeholder preserves original order
-    }
-
-    const trailing: ContentBlock[] = [];
-    if (pendingImages.length > 0) {
+      if (pendingImages.length === 0 && files.length === 0) return resolved.filter((block): block is ContentBlock => block !== null);
       const event = {
         ...eventBase,
         eventType: eventBase.eventType ?? "message_create",
@@ -602,33 +704,44 @@ export class FeishuListener implements ConnectorListener {
         event,
         source: "feishu",
         images: pendingImages.map((item) => item.image),
+        files,
         label: `feishu:${this.id}`,
       });
-
       for (const item of pendingImages) {
-        const imageBlock = ingested.imageBlocksById[item.image.id];
-        resolved[item.slot] = imageBlock ?? {
+        resolved[item.slot] = ingested.imageBlocksById[item.image.id] ?? {
           type: "text",
           text: "[Image upload failed]",
           _meta: { source: "feishu", originalUrl: item.image.originalUrl ?? null, reason: "upload_failed" },
         };
       }
-
-      // Keep attachment reference text after ordered content (Images: and Files:).
-      // Files: matters when durable image specialization demotes to sandbox path.
-      for (const block of ingested.blocks) {
-        if (
-          block.type === "text" &&
-          typeof block.text === "string" &&
-          (block.text.startsWith("Images:") || block.text.startsWith("Files:"))
-        ) {
-          trailing.push(block);
-        }
-      }
+      const trailing = ingested.blocks.filter((block) => block.type === "text" && typeof block.text === "string" && (block.text.startsWith("Images:") || block.text.startsWith("Files:")));
+      return [...resolved.filter((block): block is ContentBlock => block !== null), ...trailing];
+    } finally {
+      await Promise.all(temps.map((temp) => temp.cleanup().catch(() => undefined)));
     }
-
-    return [...resolved.filter((block): block is ContentBlock => block !== null), ...trailing];
   }
+
+  private async downloadResource(resource: FeishuInboundResource, messageId: string): Promise<{ buffer: Buffer; mediaType: string } | { file: TempMediaFile; mediaType: string } | null> {
+    try {
+      const res = await this.client.im.messageResource.get({
+        path: { message_id: messageId, file_key: resource.fileKey },
+        params: { type: resource.type === "image" ? "image" : "file" },
+      });
+      if (resource.type === "image") {
+        const buffer = await readFeishuResourceBuffer(res, { maxBytes: FEISHU_INBOUND_IMAGE_MAX_BYTES });
+        return buffer.length > 0 ? { buffer, mediaType: ensureImageMediaType(buffer, detectMimeType(buffer) ?? "image/png") } : null;
+      }
+      const body = Readable.toWeb(feishuResourceStream(res)) as ReadableStream<Uint8Array>;
+      const file = await responseToTempMediaFile(new Response(body), FEISHU_INBOUND_FILE_MAX_BYTES, `feishu-${resource.kind}`, { timeoutMs: FEISHU_INBOUND_FILE_TIMEOUT_MS });
+      if (file.size > 0) return { file, mediaType: resource.kind === "audio" ? "audio/ogg" : resource.kind === "media" ? "video/mp4" : "application/octet-stream" };
+      await file.cleanup();
+      return null;
+    } catch (err) {
+      logger.warn(`[Feishu:${this.id}] Failed to download ${resource.type} ${resource.fileKey}:`, err instanceof Error ? err.message : String(err));
+      return null;
+    }
+  }
+
 
   private findDocumentRefs(blocks: ContentBlock[]): FeishuDocumentRef[] {
     const refs: FeishuDocumentRef[] = [];
@@ -869,6 +982,7 @@ export class FeishuListener implements ConnectorListener {
           },
         });
         const messageId = replyResult?.data?.message_id;
+        this.rememberChat(messageId, replyResult?.data?.chat_id);
         if (turnAnchorMessageId && messageId) {
           await setTurnMessageExternalRef(this.id, turnAnchorMessageId, messageId).catch(() => {});
         }
@@ -886,6 +1000,7 @@ export class FeishuListener implements ConnectorListener {
         },
       });
       const messageId = createResult?.data?.message_id;
+      this.rememberChat(messageId, createResult?.data?.chat_id);
       if (turnAnchorMessageId && messageId) {
         await setTurnMessageExternalRef(this.id, turnAnchorMessageId, messageId).catch(() => {});
       }

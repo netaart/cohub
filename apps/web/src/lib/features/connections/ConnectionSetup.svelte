@@ -17,6 +17,7 @@ type Step = {
 
 const heard = $derived(Boolean(connection.health?.lastInboundAt));
 const inSpace = $derived(connection.channels.length > 0);
+const feishu = $derived(feishuConsole(connection.settings));
 
 const steps = $derived.by((): Step[] => {
 	const addToSpace: Step = {
@@ -41,7 +42,7 @@ const steps = $derived.by((): Step[] => {
 					title: m.connections_setup_step_events({}, { locale }),
 					detail: m.connections_setup_step_events_detail({}, { locale }),
 					link: {
-						href: feishuConsole(connection.settings).app,
+						href: feishu.events ?? feishu.app,
 						label: m.connections_open_console({}, { locale }),
 					},
 				},

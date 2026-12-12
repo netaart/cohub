@@ -194,6 +194,13 @@ cohub -s <spaceId> generate "Restyle this image" -m <model> --image input.png
 
 `cohub connections` 有三种连接方式：在浏览器中连接第三方账号（`connect discord`）；用你自己的应用或机器人的凭证连接（`connect feishu`、`feishu_bot`、`discord_bot` 或 `qq_bot`，例如 `connect feishu_bot --field appId=cli_…`；Secret 以不回显方式读取或从 stdin 读入，不能用 `--field` 传）；扫码连接（`connect wechat` 打印扫码页链接并等待扫码，微信要求校验时会提示输入手机上显示的验证码）。此外可以列出连接和各连接器的动作（`ls`、`actions`），运行动作并输出 JSON 结果（`run <connection> <action> --input '<json>'`），以及断开连接（`rm`；仍被某个 Space 用作渠道的连接，需先在该 Space 中移除渠道）。Agent 也用这些命令代你使用已连接的账号。机器人与微信连接可以通过下文的 `cohub spaces channels` 添加为 Space 的渠道。
 
+```bash
+cohub connections run feishu_bot send_file --input '{"receiveId":"oc_x"}' --file report.pdf
+cohub connections run feishu_bot download_resource --input '{"messageId":"om_x","key":"file_v3_x"}' --output ./
+```
+
+需要传入文件的动作（`actions` 中标为 `takes --file`）从 `--file <path>` 读取文件；返回文件的动作（标为 `saves to --output`）把文件写到 `--output <path>`：可以是新文件，也可以是目录（以 `/` 结尾或已存在），此时沿用原文件名；不会覆盖已有文件。文件上限 50 MB。飞书 · 我的身份（`feishu`）可以搜索和读取云文档、多维表格与电子表格，编辑云文档（Markdown）和多维表格记录，列出云空间文件和知识库节点，读取日历日程与忙闲，并为文档和日历订阅事件；飞书 · 机器人（`feishu_bot`）可以获取、编辑和撤回消息，添加表情回复，列出群成员，发送和下载文件；Discord 机器人（`discord_bot`）可以列出消息和频道，添加表情回复，编辑和删除消息，创建子区，发送和下载文件。完整列表及各连接器的事件以 `cohub connections actions <connector>` 为准。
+
 ## 文件
 
 ```bash
@@ -264,7 +271,7 @@ cohub -s <spaceId> spaces channels run feishu_bot reply_message --input '{"messa
 cohub -s <spaceId> spaces channels unbind feishu_bot
 ```
 
-`<connection>` 是 `cohub connections ls` 中你自己的连接：写连接 ID，同类连接器只有一个连接时也可以写连接器名称。`bind` 把它添加为 Space 的渠道，默认应答全部外部会话（群聊、单聊等），加 `--chat <id...>` 则只应答指定的外部会话，因此一个连接可以服务多个 Space。`set` 修改应答范围（`--chat`、`--all-chats`）、合并配置字段（`--config <json>`，传 `null` 清空），并替换 Space 可以对机器人运行的动作（`--action <name...>`、`--no-actions`）。`run` 以连接所有者的身份运行一个已允许的动作并输出 JSON 结果；`unbind`（别名 `rm`）移除渠道。只有连接的所有者才能绑定它或修改它的应答范围与动作。详见 [外部消息渠道](/zh/docs/collaborate/channels)。
+`<connection>` 是 `cohub connections ls` 中你自己的连接：写连接 ID，同类连接器只有一个连接时也可以写连接器名称。`bind` 把它添加为 Space 的渠道，默认应答全部外部会话（群聊、单聊等），加 `--chat <id...>` 则只应答指定的外部会话，因此一个连接可以服务多个 Space。`set` 修改应答范围（`--chat`、`--all-chats`）、合并配置字段（`--config <json>`，传 `null` 清空），并替换 Space 可以对机器人运行的动作（`--action <name...>`、`--no-actions`）。`run` 以连接所有者的身份运行一个已允许的动作并输出 JSON 结果，与 `cohub connections run` 一样支持 `--file` 和 `--output`；`unbind`（别名 `rm`）移除渠道。只有连接的所有者才能绑定它或修改它的应答范围与动作。详见 [外部消息渠道](/zh/docs/collaborate/channels)。
 
 ## Apps
 

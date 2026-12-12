@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { Connection, ConnectionActivity } from "@neta-art/cohub";
+import type { ConnectionActivity } from "@neta-art/cohub";
 import { MessagesSquare } from "lucide-svelte";
 import {
 	channelHealthClass,
@@ -8,40 +8,15 @@ import {
 } from "#lib/channel-health.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
-import { sdk } from "#lib/sdk.ts";
 import { buildSpaceSessionRoute } from "#lib/space-routes.ts";
 import { formatCompactAbsoluteTime } from "#lib/time-format.ts";
 
-const { connection, locale }: { connection: Connection; locale: Locale } =
+const {
+	activity,
+	failed,
+	locale,
+}: { activity: ConnectionActivity | null; failed: boolean; locale: Locale } =
 	$props();
-
-const cache = new Map<string, ConnectionActivity>();
-let activity = $state.raw<ConnectionActivity | null>(null);
-let failed = $state(false);
-
-const version = $derived(
-	`${connection.id}:${connection.health?.state ?? ""}:${connection.health?.lastInboundAt ? 1 : 0}:${connection.channels.length}`,
-);
-
-$effect(() => {
-	const id = connection.id;
-	void version;
-	activity = cache.get(id) ?? null;
-	failed = false;
-	let current = true;
-	sdk.connections
-		.activity(id)
-		.then((next) => {
-			cache.set(id, next);
-			if (current) activity = next;
-		})
-		.catch(() => {
-			if (current && !activity) failed = true;
-		});
-	return () => {
-		current = false;
-	};
-});
 </script>
 
 {#if failed}

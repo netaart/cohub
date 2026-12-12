@@ -103,4 +103,7 @@ export const wechatConnector: ConnectorDefinition = {
     return { accountId, label: accountId.replace(/@im\.bot$/, ""), avatarUrl: null };
   },
   actions: {},
+  events: {
+    message: { description: "A message someone sent the account.", scopes: [] },
+  },
 };

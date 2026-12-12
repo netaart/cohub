@@ -36,4 +36,7 @@ export const qqBotConnector: ConnectorDefinition = {
     return { accountId: appId, label: bot.username || appId, avatarUrl: bot.avatar || null };
   },
   actions: {},
+  events: {
+    message: { description: "A message someone sent the bot: a direct message, or one that mentions it in a group or channel.", scopes: [] },
+  },
 };

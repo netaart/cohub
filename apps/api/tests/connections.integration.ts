@@ -90,6 +90,15 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
         return ok({ bot: { app_name: "Cohub Bot", avatar_url: "https://img.test/bot.png", open_id: "ou_bot" } });
       case "/im/v1/messages":
         return ok({ data: { message_id: "om_1", chat_id: "oc_1", create_time: "1700000000000" } });
+      case "/im/v1/files": {
+        const form = init?.body as FormData;
+        const file = form.get("file") as File;
+        const recorded = feishuCalls.at(-1);
+        if (recorded) recorded.body = { file_type: form.get("file_type"), file_name: form.get("file_name"), size: file.size };
+        return ok({ data: { file_key: "file_v3_up" } });
+      }
+      case "/im/v1/messages/om_1/resources/file_v3_up":
+        return new Response("report bytes", { headers: { "content-type": "application/pdf", "content-disposition": "attachment; filename=\"q3 report.pdf\"" } });
       case "/authen/v2/oauth/token":
         if (body?.client_id !== APP_ID || body?.client_secret !== APP_SECRET) return json({ code: 20002, error: "invalid_client", error_description: "client secret invalid" }, 400);
         if (body.grant_type === "authorization_code") {
@@ -294,6 +303,40 @@ test("a Feishu bot connects from its app's credentials, which stay on the server
   feishu.tenantOutage = false;
 });
 
+test("actions take a file as multipart and hand one back to callers that accept it", async () => {
+  const bot = await (await call(asUser("user-u"), "POST", "/api/me/connections", { connector: "feishu_bot", fields: { appId: APP_ID, appSecret: APP_SECRET } })).json() as { id: string };
+  const form = new FormData();
+  form.set("input", JSON.stringify({ receiveId: "oc_1" }));
+  form.set("file", new File(["%PDF-1.7"], "q3.pdf", { type: "application/pdf" }));
+  const sent = await app.request(`/api/me/connections/${bot.id}/actions/send_file`, { method: "POST", headers: { "x-principal": JSON.stringify(asUser("user-u")) }, body: form });
+  assert.deepEqual(await sent.json(), { result: { messageId: "om_1", chatId: "oc_1", createTime: "1700000000000" } });
+  assert.deepEqual(feishuCalls.at(-2)?.body, { file_type: "pdf", file_name: "q3.pdf", size: 8 });
+  assert.deepEqual(feishuCalls.at(-1)?.body, { receive_id: "oc_1", msg_type: "file", content: "{\"file_key\":\"file_v3_up\"}" });
+
+  const missing = await call(asUser("user-u"), "POST", `/api/me/connections/${bot.id}/actions/send_file`, { input: { receiveId: "oc_1" } });
+  assert.equal(missing.status, 400);
+
+  const download = (accept: string) => app.request(`/api/me/connections/${bot.id}/actions/download_resource`, {
+    method: "POST",
+    headers: { "x-principal": JSON.stringify(asUser("user-u")), "content-type": "application/json", accept },
+    body: JSON.stringify({ input: { messageId: "om_1", key: "file_v3_up" } }),
+  });
+  const file = await download("*/*");
+  assert.equal(file.headers.get("content-type"), "application/pdf");
+  assert.equal(decodeURIComponent(file.headers.get("x-cohub-file-name") ?? ""), "q3 report.pdf");
+  assert.equal(await file.text(), "report bytes");
+  assert.equal((await download("application/json")).status, 400);
+
+  const before = feishuCalls.length;
+  const misdirected = await app.request(`/api/me/connections/${bot.id}/actions/send_message`, {
+    method: "POST",
+    headers: { "x-principal": JSON.stringify(asUser("user-u")), "content-type": "application/json", accept: "application/octet-stream" },
+    body: JSON.stringify({ input: { receiveId: "oc_1", text: "not sent" } }),
+  });
+  assert.equal(misdirected.status, 400);
+  assert.equal(feishuCalls.length, before);
+});
+
 test("a Space runs on a bot only the actions its owner allows, as hooks for its messages do", async () => {
   const bot = await (await call(asUser("user-s"), "POST", "/api/me/connections", { connector: "feishu_bot", fields: { appId: APP_ID, appSecret: APP_SECRET } })).json() as { id: string };
   const spaceId = (await client.query<{ id: string }>("insert into v2.spaces (user_uuid, name) values ('user-s', 'Support') returning id")).rows[0]?.id as string;
@@ -339,7 +382,7 @@ test("bots connect from their credentials, and a refused credential says so", as
   assert.equal(await rejected(await create("qq_bot", { appId: "102012345", clientSecret: "wrongwrongwrong" })), "connection_credentials_rejected");
 
   const discord = await (await create("discord_bot", { token: BOT_TOKEN })).json() as { accountId: string; label: string; settings: Record<string, string> };
-  assert.deepEqual([discord.accountId, discord.label, discord.settings], [DISCORD_USER.id, "Carol", { applicationId: DISCORD_USER.id, messageContent: "unknown" }]);
+  assert.deepEqual([discord.accountId, discord.label, discord.settings], [DISCORD_USER.id, "Carol", { applicationId: DISCORD_USER.id, messageContent: "unknown", guildMembers: "unknown" }]);
   const qq = await (await create("qq_bot", { appId: "102012345", clientSecret: QQ_SECRET })).json() as { accountId: string; label: string };
   assert.deepEqual([qq.accountId, qq.label], ["102012345", "Cohub QQ"]);
 });

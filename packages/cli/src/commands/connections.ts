@@ -1,3 +1,5 @@
+import { readFile, stat, writeFile } from "node:fs/promises";
+import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type Connection, type ConnectionAuthorization, type ConnectionsResponse, type Connector, connectionTitle } from "@neta-art/cohub";
 import type { Command } from "commander";
@@ -16,6 +18,36 @@ export function findConnection(result: ConnectionsResponse, ref: string): Connec
   const yours = result.connections.map((item) => `${item.id} (${item.connector} · ${connectionTitle(item)})`).join(", ") || "none";
   if (matches.length > 1) error(`${matches.length} of your connections match "${ref}"; pass an id`, `Yours: ${yours}`);
   error(`Connection "${ref}" not found`, `Yours: ${yours}. Connect one: cohub connections connect <connector>`);
+}
+
+export type ActionFileOptions = { file?: string; output?: string };
+
+export async function readActionFile(path: string | undefined) {
+  if (!path) return undefined;
+  try {
+    return { file: new Blob([await readFile(path)]), fileName: basename(path) };
+  } catch (e: unknown) {
+    error(`Could not read ${path}: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+export async function runAction(
+  opts: ActionFileOptions,
+  run: (file: Awaited<ReturnType<typeof readActionFile>>) => Promise<{ result: unknown }>,
+  download: () => Promise<{ name: string; blob: Blob }>,
+) {
+  if (opts.file && opts.output) error("Pass --file or --output, not both", "--file sends a file to an upload action; --output saves what a download action returns");
+  if (!opts.output) return outJson((await run(await readActionFile(opts.file))).result);
+  const { name, blob } = await download();
+  const directory = opts.output.endsWith("/") || (await stat(opts.output).catch(() => null))?.isDirectory();
+  const target = resolve(directory ? join(opts.output, basename(name) || "file") : opts.output);
+  try {
+    await writeFile(target, Buffer.from(await blob.arrayBuffer()), { flag: "wx" });
+  } catch (e: unknown) {
+    if ((e as NodeJS.ErrnoException).code === "EEXIST") error(`${target} already exists`, "Pass an --output path that does not exist yet");
+    throw e;
+  }
+  outJson({ path: target, name, size: blob.size, type: blob.type || null });
 }
 
 const statusLabel = (connection: Connection) => connection.status === "active" ? "active" : "connect again";
@@ -232,8 +264,13 @@ Examples:
           console.log(`\n  ${item.name} (${item.id})${item.available ? "" : " · not available on this server"}`);
           for (const action of item.actions) {
             const properties = Object.keys((action.input as { properties?: Record<string, unknown> }).properties ?? {});
-            console.log(`    ${action.name}${properties.length ? ` {${properties.join(", ")}}` : ""} · ${action.effect}${action.scopes.length ? ` · needs ${action.scopes.join(", ")}` : ""}`);
+            const file = action.file === "upload" ? " · takes --file" : action.file === "download" ? " · saves to --output" : "";
+            console.log(`    ${action.name}${properties.length ? ` {${properties.join(", ")}}` : ""} · ${action.effect}${file}${action.scopes.length ? ` · needs ${action.scopes.join(", ")}` : ""}`);
             console.log(`      ${action.description}`);
+          }
+          if (item.events.length > 0) {
+            console.log(`    Events a Space hears on it:`);
+            for (const event of item.events) console.log(`      ${event.type} · ${event.description}${event.scopes.length ? ` · needs ${event.scopes.join(", ")}` : ""}`);
           }
         }
         console.log(`\n  Run one: cohub connections run <connection> <action> --input '<json>'\n`);
@@ -246,20 +283,27 @@ Examples:
     .command("run <connection> <action>")
     .description("Run a connector action and print its JSON result")
     .option("--input <json>", "Action input as a JSON object")
+    .option("--file <path>", "The file an upload action takes")
+    .option("--output <path>", "Where a download action's file goes: a new file, or a directory to keep its name")
     .addHelpText("after", `
 <connection> is a connection id, or a connector name when you have one connection of it.
 
 Examples:
   cohub connections run discord get_me
   cohub connections run discord get_guild_member --input '{"guildId":"1234567890123456789"}'
+  cohub connections run feishu_bot send_file --input '{"receiveId":"oc_x"}' --file report.pdf
+  cohub connections run feishu_bot download_resource --input '{"messageId":"om_x","key":"file_v3_x"}' --output ./
 `)
-    .action(async (ref: string, action: string, opts: { input?: string }) => {
+    .action(async (ref: string, action: string, opts: { input?: string } & ActionFileOptions) => {
       const client = createClient();
       try {
         const input = parseInput(opts.input);
         const connection = findConnection(await client.connections.list(), ref);
-        const { result } = await client.connections.run(connection.id, action, input);
-        outJson(result);
+        await runAction(
+          opts,
+          (file) => client.connections.run(connection.id, action, input, file),
+          () => client.connections.download(connection.id, action, input),
+        );
       } catch (e: unknown) {
         handleHttp(e);
       }

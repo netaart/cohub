@@ -46,7 +46,13 @@ export async function feishuCall(
     throw new ServiceResponseError(response.ok ? 502 : response.status, `Unexpected response (HTTP ${response.status})`, body);
   }
   if (response.ok && envelope.code === 0) return envelope;
-  throw new ServiceResponseError(statusOf(response.status, envelope.code), `${envelope.msg || "request failed"} (code ${envelope.code})`, body);
+  throw feishuFailure(response.status, envelope);
+}
+
+export function feishuFailure(httpStatus: number, body: unknown): ServiceResponseError {
+  const envelope = body as Partial<FeishuEnvelope> | null;
+  if (!envelope || typeof envelope.code !== "number") return new ServiceResponseError(httpStatus >= 400 ? httpStatus : 502, `Unexpected response (HTTP ${httpStatus})`, body);
+  return new ServiceResponseError(statusOf(httpStatus, envelope.code), `${envelope.msg || "request failed"} (code ${envelope.code})`, body);
 }
 
 export async function feishuData(context: ConnectorContext, path: string, init?: Parameters<typeof feishuCall>[2]) {

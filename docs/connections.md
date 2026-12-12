@@ -16,15 +16,19 @@ A connection is a third-party account a user connected, such as Discord or Feish
 
 ## Model
 
-- **Connector**: a service definition in code (`ConnectorDefinition`): its `fields`, how it authenticates (`auth`), scopes, `identify`, and `actions`. Each action declares an input schema (zod, published as JSON Schema), the scopes it needs and whether it reads or writes.
+- **Connector**: a service definition in code (`ConnectorDefinition`): its `fields`, how it authenticates (`auth`), scopes, `identify`, `actions` and, for channel connectors, `events`. Each action declares an input schema (zod, published as JSON Schema), the scopes it needs, whether it reads or writes, and whether it takes or returns a file (`file`, below). Each event declares what triggers it and the permissions the service needs before it sends it.
 - **Fields**: what the user provides, such as the App ID and App Secret of their own Feishu app. Non-secret values are stored in `settings` and returned with the connection; secret values are sealed with the tokens and never returned.
 - **Auth kinds**:
   - `oauth` with the platform's app (Discord): the API's client from configuration.
   - `oauth` with the user's app (Feishu): the client comes from the fields, so nothing needs configuring and any tenant works.
   - `credentials` (Feishu Bot, Discord Bot, QQ Bot): the fields are exchanged for an access token (`issue`) whenever it nears expiry, and on a 401 once.
   - `qr` (WeChat): the user scans a code. `authorize` returns the scan page as `url`; each `GET .../authorizations/<id>` advances the scan (`pending`, `consented`, `code_required`, `completed`, `failed`), and `POST .../authorizations/<id>/code` sends the code WeChat shows on the phone.
-- **Connection**: one row per user and account. `secret` holds the sealed tokens and secret fields (AES-256-GCM, key derived for `cohub/user-connections/v1`, bound to user, connector and account). Tokens and secrets stay on Cohub's servers: the API and the worker use them, nothing returns them. `label` is the account's own name and follows the service on every sign-in; `name` is what its owner calls it (`PATCH /api/me/connections/<id> { name }`, null clears it); clients show `connectionTitle()`, the name before the label. A returned connection also carries `channels`, the Spaces that use it with their scope, and its listener's `health` while any does. A connector may report more about the account at sign-in (`ConnectedAccount.settings`), kept with its settings: Discord Bot stores `applicationId` and `messageContent` (`enabled`, `limited`, `disabled`).
+- **Connection**: one row per user and account. `secret` holds the sealed tokens and secret fields (AES-256-GCM, key derived for `cohub/user-connections/v1`, bound to user, connector and account). Tokens and secrets stay on Cohub's servers: the API and the worker use them, nothing returns them. `label` is the account's own name and follows the service on every sign-in; `name` is what its owner calls it (`PATCH /api/me/connections/<id> { name }`, null clears it); clients show `connectionTitle()`, the name before the label. A returned connection also carries `channels`, the Spaces that use it with their scope, and its listener's `health` while any does. A connector may report more about the account at sign-in (`ConnectedAccount.settings`), kept with its settings: Discord Bot stores `applicationId`, `messageContent` and `guildMembers` (`enabled`, `limited`, `disabled`, `unknown`); its listener asks Discord for the privileged Server Members intent only when `guildMembers` allows it, and drops it again if Discord refuses the login for it.
 - **Exclusive connectors** (Discord): `exclusive_key` is unique, so an account belongs to one Cohub user. Connecting it from another user fails with `connection_already_linked`; connecting it again from the same user replaces its tokens and scopes.
+
+## Files
+
+An action with `file: "upload"` takes one file: send `multipart/form-data` with an `input` part (JSON) and a `file` part. One with `file: "download"` answers with the file itself (its type, `Content-Disposition` and `x-cohub-file-name`), streamed from the service. The caller says which it expects with `Accept`, checked before the action runs: `application/json` alone for `{ result }`, a non-JSON type alone (the SDK sends `application/octet-stream`) for a file; asking a download action for JSON, or any other action for a file, fails with 400 and does nothing. Files are capped at 50 MB either way (413). SDK: `run(id, action, input, { file })` and `download(id, action, input)`; CLI: `--file <path>` and `--output <path>`. The same holds for a channel's actions.
 
 ## Renewal
 
@@ -55,7 +59,7 @@ The web app returns to its own origin. A preview or local origin must match `WEB
 
 `GET /api/me/connections`, `POST /api/me/connections { connector, fields }`, `PATCH /api/me/connections/<id> { name }`, `POST .../authorizations`, `POST /api/me/connections/<id>/actions/<action> { input }`, `DELETE /api/me/connections/<id>[?unbindChannels=true]`, `DELETE /api/me/connections/<id>/channels/<space>`, `GET /api/me/connections/<id>/chats` and `GET /api/me/connections/<id>/activity` accept the user's token or an agent turn's execution token for that user. Tokens from Apps, App viewers, delegated prompts, turns started by channel messages and what hooks run for `connection.message` (whoever messages the bot writes those) get 403 `connection_access_denied`. Completing an authorization needs the user's own token, in the browser the service redirected.
 
-Action failures keep their causes apart: `connection_reauth_required` (409), `connection_scope_missing` and `connection_access_denied` (403), `connection_rate_limited` (429, with `Retry-After`), `connection_provider_error` (502). A Discord `get_guild_member` answers `{ member: null }` only when Discord says the user is not in the server. Scopes are checked before OAuth actions; apps connected with credentials grant permissions in the service's console, so the service's own permission error comes back as `connection_access_denied`.
+Action failures keep their causes apart: `connection_reauth_required` (409), `connection_scope_missing` and `connection_access_denied` (403), `connection_rate_limited` (429, with `Retry-After`), `connection_provider_error` (502), `connection_listener_missing` (409, below). A Discord `get_guild_member` answers `{ member: null }` only when Discord says the user is not in the server. Scopes are checked before OAuth actions; apps connected with credentials grant permissions in the service's console, so the service's own permission error comes back as `connection_access_denied`.
 
 ## Channels: a Space listens on a connection
 
@@ -65,12 +69,31 @@ Four pieces, each usable on its own:
 |---|---|
 | **Connection** | The account and its sealed credentials. |
 | **Action** | A call the connector offers (`send_message`), run with the connection. |
-| **Event** | A message someone sent to the account: `connection.message`, raised by its listener. |
+| **Event** | What the listener heard: a message (`connection.message`), or anything else the connector lists in `events` (`connection.event`). |
 | **Grant** | A `v2.space_channels` row: this Space listens on this connection, for these chats (`scope`), with this `config`, and may run these `actions`. |
 
-The chat bridge (a message opens a Chat, the reply goes back) and [Space hooks](./space-hooks.md) on `connection.message` are both built from these. Nothing else composes them: agents write hook files.
+The chat bridge (a message opens a Chat, the reply goes back) and [Space hooks](./space-hooks.md) on `connection.message` and `connection.event` are both built from these. Nothing else composes them: agents write hook files.
 
 **Channel connectors** are the ones in `CONNECTOR_CHANNELS` (`discord_bot`, `feishu_bot`, `qq_bot`, `wechat`); the catalog publishes each one's `channel` and `events`.
+
+### Events
+
+`CONNECTION_EVENT_TYPES` (`packages/protocol/src/connections.ts`) lists what each channel connector hears. A type means the same on every connector that has it, so a hook works on both Discord and Feishu:
+
+| Type | Discord Bot | Feishu Bot |
+|---|---|---|
+| `message` | ✓ (raised as `connection.message`) | ✓ |
+| `message.deleted` | message deleted | message recalled |
+| `reaction.added`, `reaction.removed` | ✓ | ✓ |
+| `interaction` | button or select menu on the bot's message | button, select or form on the bot's card |
+| `bot.added`, `bot.removed` | server joined or left | group joined or left |
+| `member.joined`, `member.left` | server members, with the Server Members intent | group members |
+| `direct.opened` | | someone opened a direct chat |
+| `document.edited`, `base.records_changed`, `calendar.changed` | | a subscribed document, Base or calendar changed |
+
+A listener reports each one to `context.event({ id, type, scope, messageId, actor, data })`; the host raises `connection.event` under `<connection>:<service event id>` (so a redelivery fires once) for the Space a message in its chat would reach: the channel that names the chat, else the one without a scope. An event with no chat (documents, calendars) goes only to that unscoped channel, so a Space that answers a few chats never hears about the owner's documents. What the bot did itself never fires. Events are hook-only: they open no Chat. `data` past 16,000 characters keeps its short top-level values and `truncated: true`. The listener notes when it last heard each type (`gateway:listener:<connection>:received`), which `GET .../activity` returns as `received`, so an event never heard points at the service's console.
+
+Feishu delivers every event to the app, over the bot's long connection: an event arrives only while a Space listens on that app's `feishu_bot` connection, and only after the app adds it under **Events & Callbacks** (each event's description names the Feishu event). Document and calendar events also need a subscription per document or calendar, made with the user's identity (`feishu` actions `subscribe_document_events`, `subscribe_calendar_events`). Those actions declare `heardBy: "feishu_bot"`: they fail with `connection_listener_missing` (409) unless the same user has a `feishu_bot` connection of the same app (`ConnectorDefinition.app`) that a Space listens on for all chats (no scope), since that is where events outside chats go.
 
 **One listener per connection.** The API writes to Redis which node listens on which connection and the Space channels of each (`packages/protocol/src/gateway/listeners.ts`); gateway nodes follow that, and ask the API for the sign-in when they start a listener (`POST /internal/gateway/listener-sign-in`), so credentials are never in Redis. A connection that is signed in again restarts its listener (renewed tokens do not); one whose sign-in the service refuses is marked `needs_reauth`.
 
@@ -78,7 +101,7 @@ The chat bridge (a message opens a Chat, the reply goes back) and [Space hooks](
 
 **Rules.** Only a connection's owner adds it to a Space, changes its `scope` or its `actions`; members with `channel.manage` change `config` and remove it. The owner can also take it out of any Space (`DELETE /api/me/connections/<id>/channels/<space>`), whatever their role there. A bot account is listened on by one Cohub account. Disconnecting a connection a Space still uses fails with `connection_in_use`, naming the Spaces, unless `?unbindChannels=true` removes it from them in the same transaction. Managing channels counts as using the connection: an execution that cannot use its user's connections (below) cannot add or change channels either.
 
-**Who a message acts as.** A channel Chat runs as the connection's owner, on text someone outside Cohub wrote. So it cannot use the owner's connections (below), and neither can what a hook runs for `connection.message`; those act on the bot only through the channel's `actions`. Turns queued in one Chat can merge into one run; a run that includes such a turn is held to its limits, whichever turn owns it. The limit is on the run, not the Chat: text a hook prompt leaves in an existing Chat is read by later turns there, so connection hooks are best left to open their own.
+**Who a message acts as.** A channel Chat runs as the connection's owner, on text someone outside Cohub wrote. So it cannot use the owner's connections (below), and neither can what a hook runs for `connection.message` or `connection.event`; those act on the bot only through the channel's `actions`. Turns queued in one Chat can merge into one run; a run that includes such a turn is held to its limits, whichever turn owns it. The limit is on the run, not the Chat: text a hook prompt leaves in an existing Chat is read by later turns there, so connection hooks are best left to open their own.
 
 `POST /api/spaces/<space>/channels/<connection>/actions/<action> { input }` runs an allowed action as the connection's owner. It accepts members who can run commands in the Space and the Space's own executions (agent turns, scheduled prompts, hooks); not Apps, App viewers, delegated prompts or channel Chats. `actions` is empty until the owner allows some.
 
@@ -101,10 +124,12 @@ Channels used to be separate accounts. `npx tsx scripts/migrate-channels.ts [--d
 
 ## Feishu and Lark
 
-Both connectors use an app the user creates on the Feishu or Lark Open Platform (`brand` picks the hosts):
+A Feishu or Lark app the user creates on the Open Platform (`brand` picks the hosts) has two identities, and each is a connector. One app serves both: the same App ID and Secret.
 
-- **Feishu** (`feishu`): OAuth with the app as the user, v2 token endpoint, PKCE. The app needs the redirect URL in Security Settings and the connector's scopes enabled, including `offline_access`. Actions read documents, wiki pages and Bases, and take Feishu links as well as ids.
-- **Feishu Bot** (`feishu_bot`): the app's `tenant_access_token`. The app needs the Bot capability and the actions' permissions. The bot sends and reads messages only in chats it is in.
+- **Feishu** (`feishu`), the app acting as the person who authorized it: OAuth, v2 token endpoint, PKCE, `user_access_token`. It reaches what that person can: it searches and reads documents, wiki pages, Bases and sheets, writes documents (Markdown) and Base records, reads their calendar and free/busy, and subscribes documents and calendars to events. The app needs the redirect URL in Security Settings and the permissions under **user identity**, including `offline_access`. Actions take Feishu links as well as ids.
+- **Feishu Bot** (`feishu_bot`), the app's own identity: `tenant_access_token`. The app needs the Bot capability and the permissions under **app identity**. The bot lives in chats: it sends, edits, recalls and reacts to messages, sends and downloads files, and its listener hears messages and events for the app.
+
+They stay two connections because their owners and reach differ: a bot answers whole chats, while a user's token reaches that user's private documents, so no one else acts through it.
 
 The Open Platform reports most failures as HTTP 200 with a non-zero `code`; `feishu-api.ts` maps token, permission and rate-limit codes onto 401, 403 and 429.
 

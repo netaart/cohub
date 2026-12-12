@@ -45,10 +45,12 @@ export type SpaceHookDefinition = {
   sources?: string[];
   /** Session label ref filters for `session.turn.finalized`. */
   labels?: SpaceHookLabelFilter;
-  /** Connection ids or connector names for `connection.message`. Omit = every connection the Space listens on. */
+  /** Connection ids or connector names for `connection.message` and `connection.event`. Omit = every connection the Space listens on. */
   connections?: string[];
-  /** Chat ids for `connection.message`. Omit = every chat. */
+  /** Chat ids for `connection.message` and `connection.event`. Omit = every chat. */
   chats?: string[];
+  /** Event types for `connection.event`, such as `reaction.added`. Omit = every type. */
+  types?: string[];
   /** Optional shared secret for `webhook`; omit to accept any caller. */
   secret?: string;
   action: SpaceHookAction;

@@ -121,6 +121,7 @@ Supported events:
 - `task.updated` — fires on task run state transitions (`pending`→`running`→`completed`/`failed`); payload carries the task record and `changed` fields. `space_hook` tasks and the `run_command` children they spawn are filtered out to prevent re-entrant loops.
 - `webhook` — an inbound HTTP trigger addressed by file name, see below.
 - `connection.message` — a message someone sent to a bot the Space listens on, see [Connection messages](#connection-messages). Optional `connections` / `chats` filters.
+- `connection.event` — anything else a connection's listener heard: a reaction, a button press, a member joining, a document edited, see [Connection events](#connection-events). Optional `connections` / `chats` / `types` filters.
 - `session.prompt.submit` — runs **before** a prompt becomes a Turn and may change or block it, see [Prompt hooks](#prompt-hooks).
 
 ## Webhook triggers
@@ -178,6 +179,26 @@ The sender is not a Cohub user, so what the hook runs is held to what the channe
 - It acts on the bot with `cohub spaces channels run <connection> <action>`, and only the actions the connection's owner allowed on this channel (`cohub spaces channels set <connection> --action send_message`). None are allowed by default.
 
 The channel still opens a Chat for the message and answers it. Set `inbound.chat` to `false` in the channel's config for a Space that only handles messages in hooks. A message the service delivers twice fires once, and what the bot itself sends never fires.
+
+## Connection events
+
+```yaml
+schema: cohub.space-hook.v1
+
+on:
+  event: connection.event
+  # Optional. Omit = every type the Space's channels hear.
+  types: [interaction]
+  connections: [feishu_bot]
+
+run: |
+  value=$(jq -c .data.value <<<"$COHUB_HOOK_CONNECTION_EVENT")
+  chat=$(jq -r .chatId <<<"$COHUB_HOOK_CONNECTION_EVENT")
+  cohub spaces channels run "$COHUB_HOOK_CONNECTION_ID" send_message \
+    --input "$(jq -n --arg chat "$chat" --arg text "Approved: $value" '{receiveId:$chat,text:$text}')"
+```
+
+`COHUB_HOOK_CONNECTION_EVENT` is JSON: `{ connectionId, connector, type, chatId, messageId, actor: { id, name }, data }`; `COHUB_HOOK_CONNECTION_EVENT_TYPE` is its `type`. Types are listed in [Connections → Events](./connections.md#events); `on.types` rejects unknown ones. An event in a chat reaches the Space whose channel answers that chat; one outside any chat (a document or calendar change) reaches the Space whose channel covers the rest (the one without a chat list), if any. Like messages, events are written outside Cohub: what a hook runs for them acts on the bot only through the channel's allowed actions, and a `prompt` hook gets the event quoted and marked as such.
 
 ## Trigger
 

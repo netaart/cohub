@@ -1,6 +1,7 @@
 import {
 	CONNECTION_ERROR_CODES,
 	type Connection,
+	type ConnectionEventType,
 	type Connector,
 	type ConnectorId,
 	isHttpErrorCode,
@@ -54,6 +55,11 @@ export function connectorName(
 export const connectionName = (connection: Connection, locale: Locale) =>
 	connectorName(connection.connector, locale, connection.settings.brand);
 
+export const connectionService = (connection: Connection, locale: Locale) =>
+	connection.connector === "feishu" || connection.connector === "feishu_bot"
+		? brandName(connection.settings.brand ?? "feishu", locale)
+		: connectionName(connection, locale);
+
 export function connectionCaption(connection: Connection, locale: Locale) {
 	const service = connectionName(connection, locale);
 	return connection.name && connection.name !== connection.label
@@ -74,9 +80,38 @@ export const connectorKindLabel = (kind: ConnectorKind, locale: Locale) =>
 
 export function brandName(brand: string, locale: Locale) {
 	return brand === "lark"
-		? m.connections_name_lark({}, { locale })
-		: m.connections_name_feishu({}, { locale });
+		? m.connections_brand_lark({}, { locale })
+		: m.connections_brand_feishu({}, { locale });
 }
+
+const EVENT_LABELS: Record<ConnectionEventType, (locale: Locale) => string> = {
+	message: (locale) => m.connections_event_message({}, { locale }),
+	"message.deleted": (locale) =>
+		m.connections_event_message_deleted({}, { locale }),
+	"reaction.added": (locale) =>
+		m.connections_event_reaction_added({}, { locale }),
+	"reaction.removed": (locale) =>
+		m.connections_event_reaction_removed({}, { locale }),
+	interaction: (locale) => m.connections_event_interaction({}, { locale }),
+	"bot.added": (locale) => m.connections_event_bot_added({}, { locale }),
+	"bot.removed": (locale) => m.connections_event_bot_removed({}, { locale }),
+	"member.joined": (locale) =>
+		m.connections_event_member_joined({}, { locale }),
+	"member.left": (locale) => m.connections_event_member_left({}, { locale }),
+	"direct.opened": (locale) =>
+		m.connections_event_direct_opened({}, { locale }),
+	"document.edited": (locale) =>
+		m.connections_event_document_edited({}, { locale }),
+	"base.records_changed": (locale) =>
+		m.connections_event_base_records_changed({}, { locale }),
+	"calendar.changed": (locale) =>
+		m.connections_event_calendar_changed({}, { locale }),
+};
+
+export const eventLabel = (type: string, locale: Locale) =>
+	Object.hasOwn(EVENT_LABELS, type)
+		? EVENT_LABELS[type as ConnectionEventType](locale)
+		: type;
 
 /** Where a connector's fields come from, for connectors whose setup is one step. */
 export function connectorSetup(connector: ConnectorId, locale: Locale) {

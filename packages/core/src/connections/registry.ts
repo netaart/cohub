@@ -1,4 +1,4 @@
-import { CONNECTION_MESSAGE_EVENT, CONNECTOR_CHANNELS, isChannelConnectorId, type Connector, type ConnectorId } from "@cohub/protocol";
+import { CONNECTOR_CHANNELS, isChannelConnectorId, type Connector, type ConnectorId } from "@cohub/protocol";
 import * as z from "zod";
 import type { ConnectorDefinition } from "./connector.js";
 import { discordConnector } from "./discord.js";
@@ -37,7 +37,8 @@ export function describeConnector(connector: ConnectorDefinition, available: boo
       effect: action.effect,
       scopes: [...action.scopes],
       input: z.toJSONSchema(action.input, { io: "input" }) as Record<string, unknown>,
+      file: action.file ?? null,
     })),
-    events: isChannelConnectorId(connector.id) ? [CONNECTION_MESSAGE_EVENT] : [],
+    events: Object.entries(connector.events ?? {}).map(([type, event]) => ({ type, description: event.description, scopes: [...event.scopes] })),
   };
 }

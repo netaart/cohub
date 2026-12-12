@@ -1,5 +1,6 @@
 import {
   gatewayListenerChatInfoKey,
+  gatewayListenerReceivedKey,
   gatewayListenerChatsKey,
   gatewayListenerHealthKey as healthKey,
   gatewayListenerHealthLogKey,
@@ -34,6 +35,6 @@ export async function clearChannelHealth(connectionId: string) {
 }
 
 export async function forgetConnectionListening(connectionId: string) {
-  await redisCommandClient.del(healthKey(connectionId), gatewayListenerHealthLogKey(connectionId), gatewayListenerChatsKey(connectionId), gatewayListenerChatInfoKey(connectionId))
+  await redisCommandClient.del(healthKey(connectionId), gatewayListenerHealthLogKey(connectionId), gatewayListenerChatsKey(connectionId), gatewayListenerChatInfoKey(connectionId), gatewayListenerReceivedKey(connectionId))
     .catch(() => undefined);
 }

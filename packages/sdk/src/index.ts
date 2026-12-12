@@ -71,8 +71,10 @@ export type {
 } from "@cohub/protocol";
 export type { ByokProvidersChangedEvent } from "@cohub/protocol/realtime";
 export { CONNECTION_AUTHORIZATION_PARAM, CONNECTION_ERROR_CODES, CONNECTION_ERROR_PARAM, CONNECTION_NAME_MAX_LENGTH, CONNECTOR_CHANNELS, CONNECTOR_IDS, connectionTitle, isChannelConnectorId, isConnectorId, SPACE_CHANNEL_ERROR_CODES } from "@cohub/protocol";
+export type { ConnectionActionOptions } from "./apis/connection-action.js";
 export type {
   Connection,
+  ConnectionActionFile,
   ConnectionActionResponse,
   ConnectionActivity,
   ConnectionAuthorization,
@@ -88,8 +90,13 @@ export type {
   ConnectionStatus,
   ConnectionUpdateInput,
   Connector,
+  ConnectionEventPayload,
+  ConnectionEventType,
+  ConnectionMessagePayload,
   ConnectorAction,
   ConnectorActionEffect,
+  ConnectorActionFile,
+  ConnectorEvent,
   ConnectorField,
   ConnectorId,
   ChannelConnectorId,

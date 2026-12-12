@@ -37,12 +37,39 @@ Cohub 当前支持四个外部消息平台：
 3. 回到 Cohub 选择 **Discord Bot**，粘贴 **Bot Token** 并连接。
 4. 在连接页面使用 **邀请链接** 把机器人拉进服务器。Message Content Intent 未开启时页面也会提示；开启后点击 **重新检查**。
 
+表情回复无需额外配置即可触发 [Hook](#hook-与允许的动作)。要收到服务器成员加入和离开的事件，需要在同一个 **Bot** 页面开启特权 **Server Members Intent**；Cohub 只在它开启时才会申请，所以开启后请点击 **重新检查**。
+
 ### 飞书 / Lark
 
+一个飞书或 Lark 应用有两种身份，App ID 和 App Secret 相同，Cohub 把它们分别作为两个连接接入：
+
+- **飞书 · 机器人**（`feishu_bot`）是应用自己的身份，存在于聊天中，Space 把它用作渠道。它的权限是开发者后台中 **应用身份** 下的权限。
+- **飞书 · 我的身份**（`feishu`）以授权人本人的身份操作：搜索和读取他的云文档、知识库、多维表格和电子表格，编辑云文档和多维表格记录，并读取他的日历。它的权限是 **用户身份** 下的权限，还需要在 **安全设置** 中添加 Cohub 显示的重定向 URL。
+
+之所以是两个连接，是因为机器人应答的是整个聊天，而用户身份能触及这个人的私有文档。你可以只创建一个应用，用两种身份各连接一次。
+
 1. 前往飞书或 Lark 开放平台创建**企业自建应用**，在 **凭证与基础信息** 页面复制 **App ID**（格式如 `cli_...`）和 **App Secret**。填入 App ID 后，表单里的链接会直接打开这个应用的页面，**一键开通** 会打开它的权限页并选好机器人需要的权限。
-2. 开启应用的 **Bot** 能力和这些权限，然后发布版本。
-3. 回到 Cohub 选择 **飞书机器人**，在 **平台** 中选择飞书或 Lark，粘贴 **App ID** 和 **App Secret** 并连接。
+2. 开启应用的 **Bot** 能力和这些权限，然后发布版本。机器人需要 `im:message.p2p_msg:readonly`（单聊消息）、`im:message.group_at_msg:readonly`（群里 `@提及` 机器人的消息）、`im:resource`（文件）和 `im:message.reactions:read`。只有需要机器人收到群里的所有消息时，才添加敏感权限 `im:message.group_msg`。
+3. 回到 Cohub 选择 **飞书 · 机器人**，在 **平台** 中选择飞书或 Lark，粘贴 **App ID** 和 **App Secret** 并连接。
 4. 把机器人添加到 Space（见下文）。然后在 **事件与回调** 中选择**使用长连接接收事件**，添加 **接收消息**（`im.message.receive_v1`），再发布一次。飞书只在机器人在线时才能保存这项设置，而机器人在被 Space 使用后才会上线。
+5. 在同一处添加你希望 Hook 收到的其他事件，再发布一次：
+   - `im.message.recalled_v1`
+   - `im.message.reaction.created_v1`、`im.message.reaction.deleted_v1`
+   - `im.chat.member.bot.added_v1`、`im.chat.member.bot.deleted_v1`
+   - `im.chat.member.user.added_v1`、`im.chat.member.user.deleted_v1`、`im.chat.member.user.withdrawn_v1`
+   - `im.chat.access_event.bot_p2p_chat_entered_v1`
+   - `drive.file.edit_v1`、`drive.file.title_updated_v1`、`drive.file.bitable_record_changed_v1`、`calendar.calendar.event.changed_v4`
+   - 回调 `card.action.trigger`，用于机器人卡片上的按钮
+
+   连接页面会列出每个事件以及最近一次收到的时间，一直收不到的事件通常是这里没有添加。
+
+文档和日历事件还需要为每个文档或日历单独订阅，订阅以你本人的身份进行，需要用同一个应用连接 **飞书 · 我的身份**：
+
+```bash
+cohub connections run feishu subscribe_document_events --input '{"document":"<link>"}'
+```
+
+`subscribe_calendar_events` 用于订阅日历。只有在某个 Space 把该应用的机器人用作应答所有外部会话（外部会话列表留空）的渠道时，这些事件才会送达；否则这两个动作会失败并返回 `connection_listener_missing`。
 
 ### 微信
 
@@ -173,7 +200,7 @@ cohub -s support spaces channels set feishu_bot --all-chats
 外部消息抵达渠道后，Cohub 会将每段外部会话稳定映射到一条独立的 Space Chat：
 
 - **Discord：** 每个服务器频道、子区（Thread）或私信各自对应一条 Space Chat；新建 Thread（`ThreadCreate`）时可自动预创建对应的 Chat。
-- **飞书 / Lark：** 每个群聊或单聊（`chat_id`）对应一条 Space Chat；带显式话题线程（`thread_id`）的消息映射到独立的 Space Chat，且回复会自动发回原话题内。
+- **飞书 / Lark：** 每个群聊或单聊（`chat_id`）对应一条 Space Chat；带显式话题线程（`thread_id`）的消息映射到独立的 Space Chat，且回复会自动发回原话题内。图片、文件、语音和视频都会带入 Chat，合并转发的消息会展开，回复某条消息时会引用被回复的那条。
 - **微信：** 每位联系人的单聊对应一条 Space Chat。
 - **QQ Bot：** 每个 C2C 私聊用户或 QQ 群各自对应一条 Space Chat。
 
@@ -210,6 +237,8 @@ cohub -s support spaces channels set feishu_bot --all-chats
 
 渠道接收的每条消息（私聊消息，或通过提及规则的群消息）同时也是 Space Hook 的 `connection.message` 事件。Hook 可以记录、分流消息，或按自己的逻辑回复。过滤字段、环境变量与示例见 [Space Hooks 与 Webhooks](/zh/docs/extend/hooks-and-webhooks#渠道消息)。
 
+机器人收到的其他动静（表情回复、按钮点击、成员加入、文档被编辑等）是 `connection.event` 事件，只交给 Hook，不会创建 Chat。发生在某个外部会话里的事件交给应答该外部会话的 Space；不属于任何外部会话的事件只交给外部会话列表留空的那个渠道所在的 Space。各平台支持的事件类型见 [渠道事件](/zh/docs/extend/hooks-and-webhooks#渠道事件)。
+
 Space 里的 Hook、定时提示或 Agent 能对机器人做什么，取决于该渠道**允许的动作**：一份连接器动作的白名单，默认为空，只有连接的所有者可以修改。
 
 ```bash
@@ -223,11 +252,11 @@ cohub -s <space> spaces channels run feishu_bot reply_message \
 
 | 连接器 | 动作 |
 | --- | --- |
-| `feishu_bot` | `send_message`、`reply_message`、`list_chats`、`get_chat`、`list_messages` |
-| `discord_bot` | `send_message` |
+| `feishu_bot` | `send_message`、`reply_message`、`get_message`、`edit_message`、`recall_message`、`list_messages`、`add_reaction`、`remove_reaction`、`list_chats`、`get_chat`、`list_chat_members`、`send_file`、`download_resource` |
+| `discord_bot` | `send_message`、`edit_message`、`delete_message`、`list_messages`、`add_reaction`、`remove_reaction`、`list_channels`、`get_channel`、`create_thread`、`send_file`、`download_attachment` |
 | `qq_bot`、`wechat` | 无 |
 
-`cohub connections actions <connector>` 会列出每个动作的输入参数。能调用 `spaces channels run` 的有：在该 Space 中可执行命令（`command.execute`）的成员，以及 Space 自身的 Agent 回合、定时提示与 Hook。App 和由渠道消息创建的 Chat 不能调用。
+`cohub connections actions <connector>` 会列出每个动作的输入参数以及该连接器的事件。需要传入或返回文件的动作与 `cohub connections run` 一样使用 `--file <path>` 和 `--output <path>`。能调用 `spaces channels run` 的有：在该 Space 中可执行命令（`command.execute`）的成员，以及 Space 自身的 Agent 回合、定时提示与 Hook。App 和由渠道消息创建的 Chat 不能调用。
 
 **只走 Hook、不建 Chat：** 把渠道配置中的 `inbound.chat` 设为 `false` 后，消息不再创建 Chat，也不会自动回复，Space 只会以 `connection.message` 事件收到它们。这一项只能用 CLI 设置，界面中没有对应开关。如果你改过提及规则，请在同一个 `inbound` 对象里一并传入：
 
@@ -249,13 +278,13 @@ cohub -s <space> spaces channels set feishu_bot --config '{"inbound":{"chat":fal
 - **所有者失去写权限或计费拦截：** 若连接所有者不再拥有该 Space 的 `session.prompt.fullaccess` 权限，入站消息会被忽略；若触发计费拦截，Cohub 会直接向外部会话回复计费提示消息。
 - **微信扫码超时与验证码限制：** 二维码 **10 分钟**后过期，需重新开始以获取新的二维码；验证码输错次数过多会终止本次连接，需稍后再重新连接。
 - **常见平台配置遗漏：**
-  - **Discord：** 未开启 **Message Content Intent** 或缺少服务器权限会导致读不到消息或回复失败；提及规则开启时，服务器频道内未 `@Bot` 的消息会被忽略。
-  - **飞书 / Lark：** 国际版 Lark 错选成飞书（或反之）、未开启 Bot 能力、未使用**长连接**事件订阅或应用未发布，均会导致凭据被拒绝、`auth_failed` 或收不到消息。
+  - **Discord：** 未开启 **Message Content Intent** 或缺少服务器权限会导致读不到消息或回复失败；提及规则开启时，服务器频道内未 `@Bot` 的消息会被忽略。未开启 **Server Members Intent** 时收不到 `member.joined` 和 `member.left`。
+  - **飞书 / Lark：** 国际版 Lark 错选成飞书（或反之）、未开启 Bot 能力、未使用**长连接**事件订阅或应用未发布，均会导致凭据被拒绝、`auth_failed` 或收不到消息。没有在 **事件与回调** 中添加的事件不会送达。
   - **QQ Bot：** 未开通 QQ 开放平台 WebSocket 网关权限或未开启 C2C / 群聊消息事件会导致无法连上网关或无消息触发。
 
 ## 下一步
 
-- [Space Hooks 与 Webhooks](/zh/docs/extend/hooks-and-webhooks) — 处理 `connection.message` 事件，并在 Hook 中运行允许的动作
+- [Space Hooks 与 Webhooks](/zh/docs/extend/hooks-and-webhooks) — 处理 `connection.message` 与 `connection.event` 事件，并在 Hook 中运行允许的动作
 - [成员、邀请与权限](/zh/docs/collaborate/members-and-access) — 了解 `host` / `builder` / `guest` 权限边界，包括 `channel.manage` 与成员降级时自动移除渠道的规则
 - [CLI](/zh/docs/developers/cli) — `cohub connections` 与 `cohub spaces channels`
 - [Spaces](/zh/docs/workspace/spaces) — 管理 Space 设置、环境变量与 Sandbox 配置

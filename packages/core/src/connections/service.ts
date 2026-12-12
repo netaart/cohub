@@ -3,6 +3,7 @@ import { and, asc, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { spaceChannels, spaces, userConnections } from "@cohub/db";
 import {
+  CONNECTION_ACTION_FILE_MAX_BYTES,
   CONNECTION_ERROR_CODES as CODES,
   CONNECTION_NAME_MAX_LENGTH,
   isChannelConnectorId,
@@ -23,6 +24,7 @@ import {
   type ConnectorContext,
   type ConnectorDefinition,
   type ConnectorFields,
+  type ConnectorUpload,
   type IssuedToken,
   type ListedChat,
   type OAuthClientCredentials,
@@ -66,6 +68,7 @@ const RENEW_LEAD_MS = 2 * 24 * 60 * 60 * 1000;
 const REFRESH_CLAIM_STALE_MS = 60 * 1000;
 const CLAIM_POLL_MS = 250;
 const REQUEST_TIMEOUT_MS = 15_000;
+const FILE_TIMEOUT_MS = 120_000;
 const LAST_USED_RESOLUTION_MS = 60 * 1000;
 const RENEW_BATCH = 100;
 const RENEW_CONCURRENCY = 8;
@@ -79,7 +82,7 @@ export const CONNECTIONS_RENEW_INTERVAL_MS = 60 * 60 * 1000;
 export const createConnectionsSecretBox = (key: string) => createSecretBox(key, "cohub/user-connections/v1");
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const timeout = () => AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+const timeout = (ms = REQUEST_TIMEOUT_MS) => AbortSignal.timeout(ms);
 const secretContext = (key: Key) => `${key.userId}\0${key.connector}\0${key.accountId}`;
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -238,6 +241,21 @@ export function createConnections(options: ConnectionsOptions) {
     return fields;
   }
 
+  async function requireListener(row: Row, connector: ConnectorDefinition, heardBy: ConnectorId) {
+    const listening = connectorOf(heardBy);
+    const app = connector.app?.(row.settings) ?? null;
+    const candidates = app === null ? [] : await db.selectDistinct({ settings: userConnections.settings })
+      .from(userConnections)
+      .innerJoin(spaceChannels, eq(spaceChannels.connectionId, userConnections.id))
+      .where(and(eq(userConnections.userId, row.userId), eq(userConnections.connector, heardBy), eq(userConnections.status, "active"), isNull(spaceChannels.scope)));
+    if (candidates.some((candidate) => listening.app?.(candidate.settings) === app)) return;
+    throw new ConnectionError(
+      409,
+      CODES.listenerMissing,
+      `${connector.name} sends these events to its app${app ? ` ${app}` : ""}, and no Space hears them: connect the app as ${listening.name} and add it to a Space as a channel for all chats (events outside chats go there), then run this again.`,
+    );
+  }
+
   async function requireReauth(row: Row, error: string) {
     const updated = await db
       .update(userConnections)
@@ -318,12 +336,12 @@ export function createConnections(options: ConnectionsOptions) {
 
   const expiring = (row: Row) => row.expiresAt !== null && row.expiresAt.getTime() - Date.now() <= REFRESH_LEAD_MS;
 
-  async function call<T>(row: Row, connector: ConnectorDefinition, run: (context: ConnectorContext) => Promise<T>): Promise<T> {
+  async function call<T>(row: Row, connector: ConnectorDefinition, run: (context: ConnectorContext) => Promise<T>, timeoutMs?: number): Promise<T> {
     let current = row;
     try {
       let tokens = await currentTokens(row, connector, expiring);
       current = tokens.row;
-      const execute = () => run({ accessToken: tokens.sealed.accessToken, settings: tokens.row.settings, fetch: fetcher, signal: timeout() });
+      const execute = () => run({ accessToken: tokens.sealed.accessToken, settings: tokens.row.settings, fetch: fetcher, signal: timeout(timeoutMs) });
       try {
         return await execute();
       } catch (error) {
@@ -552,7 +570,7 @@ export function createConnections(options: ConnectionsOptions) {
       return { spaceIds };
     },
 
-    async run(input: { userId: string; id: string; action: string; input: unknown }): Promise<unknown> {
+    async run(input: { userId: string; id: string; action: string; input: unknown; file?: ConnectorUpload | null; answer?: "result" | "file" }): Promise<unknown> {
       const row = await findOwned(input.userId, input.id);
       const connector = connectorOf(row.connector);
       const action = Object.hasOwn(connector.actions, input.action) ? connector.actions[input.action] : undefined;
@@ -565,7 +583,20 @@ export function createConnections(options: ConnectionsOptions) {
       if (missing.length > 0) {
         throw new ConnectionError(403, CODES.scopeMissing, `${input.action} needs the ${missing.join(", ")} scope. Connect ${connector.name} again and grant it.`);
       }
-      const result = await call(row, connector, (context) => action.run(context, parsed.data));
+      if (input.answer === "file" && action.file !== "download") {
+        throw new ConnectionError(400, CODES.inputInvalid, `${input.action} does not answer with a file: run it without asking for one (no --output, no download())`);
+      }
+      if (input.answer === "result" && action.file === "download") {
+        throw new ConnectionError(400, CODES.inputInvalid, `${input.action} answers with a file: ask for it with --output <path> or download()`);
+      }
+      const file = input.file ?? null;
+      if (action.file === "upload" && !file) throw new ConnectionError(400, CODES.inputInvalid, `${input.action} takes a file: send it as multipart "file"`);
+      if (action.file !== "upload" && file) throw new ConnectionError(400, CODES.inputInvalid, `${input.action} takes no file`);
+      if (file && file.bytes.byteLength > CONNECTION_ACTION_FILE_MAX_BYTES) {
+        throw new ConnectionError(413, CODES.inputInvalid, `The file is larger than ${CONNECTION_ACTION_FILE_MAX_BYTES / 1024 / 1024} MB`);
+      }
+      if (action.heardBy) await requireListener(row, connector, action.heardBy);
+      const result = await call(row, connector, (context) => action.run(context, parsed.data, file), action.file ? FILE_TIMEOUT_MS : undefined);
       void db.update(userConnections).set({ lastUsedAt: sql`now()` })
         .where(and(eq(userConnections.id, row.id), or(isNull(userConnections.lastUsedAt), lt(userConnections.lastUsedAt, new Date(Date.now() - LAST_USED_RESOLUTION_MS)))))
         .catch(() => undefined);

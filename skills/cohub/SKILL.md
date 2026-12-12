@@ -312,7 +312,7 @@ cohub rooms events <room> --after <seq> --wait 10m
 
 ## Connections
 
-Third-party accounts the user connected, such as Discord, Feishu (their docs, wiki and Bases), bots (Feishu Bot, Discord Bot, QQ Bot) and WeChat. Use them when the user asks about those accounts. Actions run as the user who sent the prompt; their tokens never reach the sandbox. Turns started by channel messages, and hooks run for `connection.message`, cannot use them.
+Third-party accounts the user connected, such as Discord, Feishu (as the user: search, docs, wiki, Bases, sheets, calendar), bots (Feishu Bot, Discord Bot, QQ Bot) and WeChat. Use them when the user asks about those accounts. Actions run as the user who sent the prompt; their tokens never reach the sandbox. Turns started by channel messages, and hooks run for `connection.message` or `connection.event`, cannot use them.
 
 ```bash
 cohub connections ls --json
@@ -320,11 +320,13 @@ cohub connections actions discord
 cohub connections run discord get_guild_member --input '{"guildId":"<server id>"}'
 cohub connections run feishu read_document --input '{"document":"<docx or wiki link>"}'
 cohub connections run feishu_bot send_message --input '{"receiveId":"<chat id oc_…>","text":"…"}'
+cohub connections run feishu_bot send_file --input '{"receiveId":"<chat id oc_…>"}' --file report.pdf   # actions marked "takes --file"
+cohub connections run feishu_bot download_resource --input '{"messageId":"<om_…>","key":"<file_v3_…>"}' --output ./   # "saves to --output"
 cohub connections connect discord --no-wait   # prints a link for the user to open; never open it yourself
 printf %s "$APP_SECRET" | cohub connections connect feishu_bot --field appId=cli_xxx   # brand=lark for Lark
 ```
 
-A bot connection becomes a channel of a Space when its owner binds it: its chats open Chats in the Space, and hooks receive each message as `connection.message` (`$COHUB_HOOK_CONNECTION_ID`, `$COHUB_HOOK_CONNECTION_MESSAGE`). In such a Space, act on the bot with the actions its owner allowed on the channel, whoever you run as:
+A bot connection becomes a channel of a Space when its owner binds it: its chats open Chats in the Space, and hooks receive each message as `connection.message` (`$COHUB_HOOK_CONNECTION_ID`, `$COHUB_HOOK_CONNECTION_MESSAGE`) and every other event it hears (reactions, card or button presses, members joining, subscribed documents changing; `cohub connections actions <connector>` lists them) as `connection.event` (`$COHUB_HOOK_CONNECTION_EVENT`, filter with `on.types`). In such a Space, act on the bot with the actions its owner allowed on the channel, whoever you run as:
 
 ```bash
 cohub spaces channels ls                                   # connections, their chats and allowed actions

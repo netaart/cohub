@@ -1,5 +1,6 @@
 import type {
   Connection,
+  ConnectionActionFile,
   ConnectionActionResponse,
   ConnectionActivity,
   ConnectionAuthorization,
@@ -11,6 +12,9 @@ import type {
   ConnectionUpdateInput,
 } from "@cohub/protocol";
 import type { HttpTransport } from "../transport.js";
+import { connectionActionInit, downloadConnectionAction, type ConnectionActionOptions } from "./connection-action.js";
+
+const actionPath = (id: string, action: string) => `/api/me/connections/${encodeURIComponent(id)}/actions/${encodeURIComponent(action)}`;
 
 const json = (body: unknown) => ({
   method: "POST",
@@ -77,10 +81,13 @@ export class ConnectionsApi {
     return this.transport.request<ConnectionActivity>(`/api/me/connections/${encodeURIComponent(id)}/activity`);
   }
 
-  run<T = unknown>(id: string, action: string, input: Record<string, unknown> = {}) {
-    return this.transport.request<ConnectionActionResponse<T>>(
-      `/api/me/connections/${encodeURIComponent(id)}/actions/${encodeURIComponent(action)}`,
-      json({ input }),
-    );
+  /** Runs an action and returns its JSON result. Pass `file` for an `upload` action. */
+  run<T = unknown>(id: string, action: string, input: Record<string, unknown> = {}, options?: ConnectionActionOptions) {
+    return this.transport.request<ConnectionActionResponse<T>>(actionPath(id, action), connectionActionInit(input, options));
+  }
+
+  /** Runs a `download` action and returns the file it answered with. */
+  download(id: string, action: string, input: Record<string, unknown> = {}): Promise<ConnectionActionFile> {
+    return downloadConnectionAction(this.transport, actionPath(id, action), input);
   }
 }

@@ -194,6 +194,13 @@ cohub -s <spaceId> generate "Restyle this image" -m <model> --image input.png
 
 `cohub connections` connects a third-party account in your browser (`connect discord`), with your own app's or bot's credentials (`connect feishu`, `feishu_bot`, `discord_bot` or `qq_bot`, for example `connect feishu_bot --field appId=cli_…`; secrets are read without echo or from stdin, never from `--field`), or by scanning a QR code (`connect wechat` prints a link to the scan page, waits for the scan and asks for the code WeChat shows on the phone when one is required). It lists connections and the actions each connector offers (`ls`, `actions`), runs an action with its JSON result (`run <connection> <action> --input '<json>'`) and disconnects (`rm`; a connection that a Space still uses as a channel must be removed from that Space first). Agents use the same commands to act with your connected accounts. A bot or WeChat connection becomes a Space channel with `cohub spaces channels`, below.
 
+```bash
+cohub connections run feishu_bot send_file --input '{"receiveId":"oc_x"}' --file report.pdf
+cohub connections run feishu_bot download_resource --input '{"messageId":"om_x","key":"file_v3_x"}' --output ./
+```
+
+An action that takes a file (`takes --file` in `actions`) reads it from `--file <path>`; one that returns a file (`saves to --output`) writes it to `--output <path>`: a new file, or a directory (ending with `/` or already there) to keep its name; an existing file is never overwritten. Files are capped at 50 MB. Feishu · As you (`feishu`) searches and reads docs, Bases and sheets, writes docs (Markdown) and Base records, lists Drive files and wiki nodes, reads calendar events and free/busy, and subscribes documents and calendars to events; Feishu · Bot (`feishu_bot`) gets, edits and recalls messages, reacts, lists chat members, and sends and downloads files; Discord Bot (`discord_bot`) lists messages and channels, reacts, edits and deletes messages, starts threads, and sends and downloads files. `cohub connections actions <connector>` is the full list, with each connector's events.
+
 ## Files
 
 ```bash
@@ -264,7 +271,7 @@ cohub -s <spaceId> spaces channels run feishu_bot reply_message --input '{"messa
 cohub -s <spaceId> spaces channels unbind feishu_bot
 ```
 
-`<connection>` is one of your connections from `cohub connections ls`: its id, or the connector name when there is only one of it. `bind` makes it a channel of the Space, for every chat or only the ones named with `--chat <id...>`, so one connection can serve several Spaces. `set` changes the chats (`--chat`, `--all-chats`), merges config keys (`--config <json>`, or `null` to clear) and replaces the actions the Space may run on the bot (`--action <name...>`, `--no-actions`). `run` runs an allowed action as the connection's owner and prints its JSON result; `unbind` (alias `rm`) removes the channel. Only the connection's owner can bind it or change its chats and actions. See [Channels](/docs/collaborate/channels).
+`<connection>` is one of your connections from `cohub connections ls`: its id, or the connector name when there is only one of it. `bind` makes it a channel of the Space, for every chat or only the ones named with `--chat <id...>`, so one connection can serve several Spaces. `set` changes the chats (`--chat`, `--all-chats`), merges config keys (`--config <json>`, or `null` to clear) and replaces the actions the Space may run on the bot (`--action <name...>`, `--no-actions`). `run` runs an allowed action as the connection's owner and prints its JSON result, taking `--file` and `--output` like `cohub connections run`; `unbind` (alias `rm`) removes the channel. Only the connection's owner can bind it or change its chats and actions. See [Channels](/docs/collaborate/channels).
 
 ## Apps
 

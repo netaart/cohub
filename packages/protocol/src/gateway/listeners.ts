@@ -11,6 +11,7 @@ export const gatewayListenerHealthLogKey = (connectionId: string) => `gateway:li
 export const gatewayListenerChatsKey = (connectionId: string) => `gateway:listener:${connectionId}:chats`;
 export const gatewayListenerChatInfoKey = (connectionId: string) => `gateway:listener:${connectionId}:chats:info`;
 export const GATEWAY_LISTENER_CHATS_MAX = 50;
+export const gatewayListenerReceivedKey = (connectionId: string) => `gateway:listener:${connectionId}:received`;
 
 export type GatewayListenerChatInfo = { name?: string; direct?: boolean };
 

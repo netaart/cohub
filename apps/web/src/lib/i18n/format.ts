@@ -203,6 +203,19 @@ export function formatResetTime(iso: string, locale: Locale) {
 	}).format(new Date(iso));
 }
 
+export function formatTimeAgo(iso: string, locale: Locale, now = Date.now()) {
+	const minutes = Math.max(0, Math.round((now - Date.parse(iso)) / 60_000));
+	const format = new Intl.RelativeTimeFormat(toIntlTag(locale), {
+		numeric: "auto",
+	});
+	if (minutes < 1) return format.format(0, "second");
+	if (minutes < 60) return format.format(-minutes, "minute");
+	if (minutes < 2880) return format.format(-Math.round(minutes / 60), "hour");
+	if (minutes < 86_400)
+		return format.format(-Math.round(minutes / 1440), "day");
+	return format.format(-Math.round(minutes / 43_200), "month");
+}
+
 export function formatTimeUntil(iso: string, locale: Locale, now = Date.now()) {
 	const minutes = Math.max(1, Math.round((Date.parse(iso) - now) / 60_000));
 	const format = new Intl.RelativeTimeFormat(toIntlTag(locale));

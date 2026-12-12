@@ -1,3 +1,4 @@
+import type { ConnectionEventType } from "@cohub/protocol";
 import type { ChannelConfig, GatewayInboundEvent, PlannedGatewayOutboundCommand } from "@cohub/protocol/gateway";
 
 export class OutboundDeliveryUnknownError extends Error {
@@ -34,6 +35,15 @@ export type Admission = {
   chat: boolean;
 };
 
+export type ListenerEvent = {
+  id: string;
+  type: Exclude<ConnectionEventType, "message">;
+  scope: string[];
+  messageId?: string | null;
+  actor?: { id: string; name?: string | null } | null;
+  data: Record<string, unknown>;
+};
+
 export type ListenerContext = {
   /** The connection it listens on; names its health and stored state. */
   id: string;
@@ -43,6 +53,7 @@ export type ListenerContext = {
   /** The Space channel that answers this message, or null when nobody does: ask before doing any work for it. */
   admit(facts: InboundFacts): Promise<Admission | null>;
   emit(event: GatewayInboundEvent): Promise<void>;
+  event(event: ListenerEvent): Promise<void>;
   /** The service refused this sign-in for good: the user has to connect the account again. */
   refused(reason: string): void;
 };

@@ -1,4 +1,4 @@
-import type { ConnectorActionEffect, ConnectorId } from "@cohub/protocol";
+import type { ConnectorActionEffect, ConnectorActionFile, ConnectorId } from "@cohub/protocol";
 import type * as z from "zod";
 
 export type ConnectorFields = Record<string, string>;
@@ -10,12 +10,34 @@ export type ConnectorContext = {
   signal: AbortSignal;
 };
 
+export type ConnectorUpload = {
+  name: string;
+  mediaType: string;
+  bytes: Uint8Array;
+};
+
+export class ConnectorDownload {
+  constructor(
+    readonly name: string,
+    readonly mediaType: string,
+    readonly body: ReadableStream<Uint8Array> | Uint8Array,
+    readonly size: number | null = null,
+  ) {}
+}
+
 export type ConnectorActionDefinition<Input extends z.ZodType = z.ZodType> = {
   description: string;
   effect: ConnectorActionEffect;
   scopes: readonly string[];
   input: Input;
-  run(context: ConnectorContext, input: z.output<Input>): Promise<unknown>;
+  file?: ConnectorActionFile;
+  heardBy?: ConnectorId;
+  run(context: ConnectorContext, input: z.output<Input>, file: ConnectorUpload | null): Promise<unknown>;
+};
+
+export type ConnectorEventDefinition = {
+  description: string;
+  scopes: readonly string[];
 };
 
 export type ConnectedAccount = {
@@ -93,13 +115,44 @@ export type ConnectorDefinition = {
     supported: readonly string[];
   };
   exclusive: boolean;
+  app?(settings: ConnectorFields): string | null;
   identify(context: ConnectorContext): Promise<ConnectedAccount>;
   actions: Record<string, ConnectorActionDefinition>;
+  events?: Record<string, ConnectorEventDefinition>;
   chats?(context: ConnectorContext): Promise<ListedChat[]>;
 };
 
 export const defineAction = <Input extends z.ZodType>(action: ConnectorActionDefinition<Input>) =>
   action as unknown as ConnectorActionDefinition;
+
+export const uploadBlob = (file: ConnectorUpload) => new Blob([file.bytes as Uint8Array<ArrayBuffer>], { type: file.mediaType });
+
+export function requireUpload(file: ConnectorUpload | null): ConnectorUpload {
+  if (!file) throw new Error("This action needs a file");
+  return file;
+}
+
+export function downloadOf(response: Response, fallbackName: string): ConnectorDownload {
+  if (!response.body) throw new ServiceResponseError(502, "The service sent no file", null);
+  const length = Number(response.headers.get("content-length"));
+  return new ConnectorDownload(
+    fileNameOf(response.headers.get("content-disposition")) ?? fallbackName,
+    response.headers.get("content-type")?.split(";")[0]?.trim() || "application/octet-stream",
+    response.body,
+    Number.isFinite(length) && length > 0 ? length : null,
+  );
+}
+
+function fileNameOf(disposition: string | null): string | null {
+  if (!disposition) return null;
+  const encoded = /filename\*=(?:UTF-8'')?([^;]+)/i.exec(disposition)?.[1];
+  if (encoded) {
+    try {
+      return decodeURIComponent(encoded.trim().replace(/^"|"$/g, ""));
+    } catch {}
+  }
+  return /filename="?([^";]+)"?/i.exec(disposition)?.[1]?.trim() || null;
+}
 
 export class ServiceResponseError extends Error {
   constructor(
@@ -133,22 +186,25 @@ export async function fetchJson(context: Pick<ConnectorContext, "fetch" | "signa
   body?: unknown;
   token?: string;
   scheme?: string;
+  headers?: Record<string, string>;
 } = {}): Promise<JsonResponse> {
+  const form = init.body instanceof FormData;
   const response = await context.fetch(url, {
     method: init.method ?? "GET",
     headers: {
       ...(init.token ? { Authorization: `${init.scheme ?? "Bearer"} ${init.token}` } : {}),
       Accept: "application/json",
-      ...(init.body === undefined ? {} : { "Content-Type": "application/json; charset=utf-8" }),
+      ...(init.body === undefined || form ? {} : { "Content-Type": "application/json; charset=utf-8" }),
+      ...init.headers,
     },
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    body: init.body === undefined ? undefined : form ? init.body as FormData : JSON.stringify(init.body),
     signal: context.signal,
   });
   const text = await response.text();
   return { response, body: text ? safeJson(text) : null };
 }
 
-export async function requestJson<T>(context: ConnectorContext, url: string, init: { method?: string; body?: unknown; scheme?: string } = {}): Promise<T> {
+export async function requestJson<T>(context: ConnectorContext, url: string, init: { method?: string; body?: unknown; scheme?: string; headers?: Record<string, string> } = {}): Promise<T> {
   const { response, body } = await fetchJson(context, url, { ...init, token: context.accessToken });
   if (!response.ok) {
     const message = (body as { message?: unknown } | null)?.message;

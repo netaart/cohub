@@ -1,7 +1,9 @@
 import { parse as parseYaml } from "yaml";
 import {
-  CONNECTION_MESSAGE_EVENT,
+  CONNECTION_EVENT,
+  CONNECTION_EVENT_TYPES,
   PLATFORM_HOOKS_DIR,
+  isConnectionHookEvent,
   PROMPT_HOOK_DEFAULT_TIMEOUT_SECS,
   PROMPT_HOOK_EVENT,
   PROMPT_HOOK_MAX_TIMEOUT_SECS,
@@ -19,6 +21,9 @@ import { parsePromptEnv } from "../sessions/prompt-env.js";
 import type { SpaceHookDefinition, SpaceHookUsesDefinition } from "./types.js";
 
 const HOOK_FILE_EXTENSIONS = new Set([".yml", ".yaml", ".json"]);
+const CONNECTION_EVENT_HOOK_TYPES: ReadonlySet<string> = new Set(
+  Object.values(CONNECTION_EVENT_TYPES).flat().filter((type) => type !== "message"),
+);
 const MAX_RUN_LENGTH = 64 * 1024;
 const MAX_SECRET_LENGTH = 256;
 const MAX_WITH_BYTES = 16 * 1024;
@@ -146,10 +151,18 @@ export function parseSpaceHookDefinition(raw: string, path: string, options: { d
     labels: normalizeLabelFilter(on?.labels),
     connections: normalizeStringList(on?.connections),
     chats: normalizeStringList(on?.chats),
+    types: normalizeStringList(on?.types),
     secret: parseWebhookSecret(on?.secret, normalizedPath),
   };
-  if ((triggerFilters.connections || triggerFilters.chats) && eventValue !== CONNECTION_MESSAGE_EVENT) {
-    throw new Error(`on.connections and on.chats are only supported for ${CONNECTION_MESSAGE_EVENT} in ${normalizedPath}`);
+  if ((triggerFilters.connections || triggerFilters.chats) && !isConnectionHookEvent(eventValue)) {
+    throw new Error(`on.connections and on.chats are only supported for connection.message and ${CONNECTION_EVENT} in ${normalizedPath}`);
+  }
+  if (triggerFilters.types) {
+    if (eventValue !== CONNECTION_EVENT) throw new Error(`on.types is only supported for ${CONNECTION_EVENT} in ${normalizedPath}`);
+    const unknown = triggerFilters.types.filter((type) => !CONNECTION_EVENT_HOOK_TYPES.has(type));
+    if (unknown.length > 0) {
+      throw new Error(`unknown on.types ${unknown.join(", ")} in ${normalizedPath}; known: ${[...CONNECTION_EVENT_HOOK_TYPES].join(", ")}`);
+    }
   }
   if (triggerFilters.labels && eventValue !== "session.turn.finalized") {
     throw new Error(`on.labels is only supported for session.turn.finalized in ${normalizedPath}`);
