@@ -214,7 +214,18 @@ function onEnd(ids: string[] | null) {
 		align-items: center;
 		justify-content: center;
 		gap: 4px;
-		color: var(--color-text-tertiary);
+		border-radius: var(--list-row-radius);
+		color: var(--color-text-secondary);
+		transition: background-color 100ms;
+	}
+
+	.more:hover {
+		background: var(--list-row-hover-bg);
+	}
+
+	.more:focus-visible {
+		outline: none;
+		box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--color-brand) 35%, transparent);
 	}
 
 	.more-spacer {
@@ -231,19 +242,5 @@ function onEnd(ids: string[] | null) {
 		background: var(--list-row-hover-bg);
 		font-size: 12px;
 		font-weight: 500;
-		transition: color 100ms, background-color 100ms;
-	}
-
-	.more:hover .more-mark {
-		background: var(--list-row-active-bg);
-		color: var(--color-text-primary);
-	}
-
-	.more:focus-visible {
-		outline: none;
-	}
-
-	.more:focus-visible .more-mark {
-		box-shadow: 0 0 0 2px color-mix(in oklab, var(--color-brand) 45%, transparent);
 	}
 </style>

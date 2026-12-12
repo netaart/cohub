@@ -91,41 +91,31 @@ function onclick(event: MouseEvent) {
 		align-items: center;
 		justify-content: center;
 		gap: 4px;
+		border-radius: var(--list-row-radius);
 		color: var(--color-text-tertiary);
+		transition: background-color 100ms;
 		-webkit-user-drag: none;
+	}
+
+	.tile:hover {
+		background: var(--list-row-hover-bg);
+	}
+
+	.tile[data-active] {
+		background: var(--list-row-active-bg);
+		color: var(--color-text-primary);
+	}
+
+	.tile:focus-visible {
+		outline: none;
+		box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--color-brand) 35%, transparent);
 	}
 
 	.tile-avatar {
 		position: relative;
 		flex-shrink: 0;
 		border-radius: var(--avatar-radius, 10px);
-		transition: box-shadow 120ms, transform 120ms, filter 120ms, outline-color 120ms;
-	}
-
-	.tile:hover .tile-avatar {
-		filter: brightness(1.08);
-	}
-
-	.tile:hover .name {
-		color: var(--color-text-secondary);
-	}
-
-	.tile[data-active] .tile-avatar {
-		outline: 1.5px solid color-mix(in oklab, var(--color-text-primary) 70%, transparent);
-		outline-offset: 2px;
-	}
-
-	.tile[data-active] .name {
-		color: var(--color-text-primary);
-	}
-
-	.tile:focus-visible {
-		outline: none;
-	}
-
-	.tile:focus-visible .tile-avatar {
-		outline: 2px solid color-mix(in oklab, var(--color-brand) 45%, transparent);
-		outline-offset: 2px;
+		transition: box-shadow 120ms, transform 120ms;
 	}
 
 	.name {
@@ -135,7 +125,6 @@ function onclick(event: MouseEvent) {
 		white-space: nowrap;
 		font-size: 11px;
 		line-height: 14px;
-		transition: color 100ms;
 	}
 
 	.badge {
