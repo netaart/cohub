@@ -4,6 +4,20 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.130 — 2026-12-12
+
+- **Unified composer picker**: Agent, Chat, Generate and Note modes, harness tabs and model selection now live behind one borderless trigger that opens a centered dialog (sheet on phones); switching modes applies instantly, keeps the draft, and leaves the composer height stable.
+- **Sandbox toolchain upgrade**: Blender 5.3.1 now comes from the official build with Cycles denoising restored, alongside Godot 4.8, Chrome for Testing 159, Go 1.27.5, Bun 1.4.5, pnpm 12.29.0, fd 10.5.2 and ripgrep 16.0.0, with build-time checksum verification and per-layer version ARGs that stop a bump from invalidating the apt cache.
+- **Sandbox build reliability**: a pull-request workflow now builds the sandbox image and runs a smoke test that prints every tool version, while the Blender layer drops unused CUDA/HIP/SYCL kernels and static Python archives for a ~109 MiB smaller image.
+- **Plural public routes**: gift and invite pages moved to `/gifts/:id` and `/invites/:token` with permanent redirects from the old paths, and `cohub gifts claim` accepts both link forms so previously shared links keep working.
+- **Model list refactor**: the ~1,500-line model selector was split into reusable list, runtime and generation components shared by the session, channel, scheduled-task and Board composers, removing empty tabs and the duplicate generation settings dialog.
+
+### Bug Fixes
+
+- Pinned chat avatars now reuse chat list density sizing, matching 40px list avatars and keeping names from clipping on iOS.
+- Switching between Agent and Chat no longer shifts the surrounding session layout, since the Chat system prompt moved into the composer toolbar.
+- The sandbox image restores DejaVu fonts and gpg after the move to the official Blender build, fixing FreeSans fallback and ImageMagick font resolution.
+
 ## v2.129 — 2026-12-12
 
 - **Unified generation composer**: Generation runs now render as chat turns — each prompt carries its own result gallery with real aspect ratios, inline audio, and a footer showing model, requested parameters, run and completion time, with retry, edit-and-rerun, reuse and use-as-reference actions. The parameter strip becomes a settings chip opening a popover (a bottom sheet on narrow screens) with the model card, featured choices and advanced fields, parameters are remembered per model, sends are snapshotted as optimistic turns so the composer frees up immediately, and the Board generation composer reuses the same `SessionComposer` and shared generation store.
