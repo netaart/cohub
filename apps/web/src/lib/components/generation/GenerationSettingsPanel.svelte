@@ -1,0 +1,199 @@
+<script lang="ts">
+import type { PublicGenerationDeclaration } from "@cohub/protocol/generation";
+import { ChevronRight } from "lucide-svelte";
+import { minuteClock } from "#lib/clock.svelte.ts";
+import OfferBadge from "#lib/components/pricing/OfferBadge.svelte";
+import {
+	advancedGenerationParameters,
+	featuredGenerationParameters,
+	parseGenerationParameterChoice,
+} from "#lib/generation/generation-parameters.ts";
+import { generationCategoryKey } from "#lib/generation-model-catalog.ts";
+import { getLocale } from "#lib/i18n/locale.svelte.ts";
+import { formatQuotaAmount, liveOffer } from "#lib/model-pricing.ts";
+import { m } from "#lib/paraglide/messages.js";
+import { billingQuotasStore } from "#lib/stores/billing-quotas.svelte.ts";
+import AspectRatioIcon from "./AspectRatioIcon.svelte";
+import GenerationCategoryIcon from "./GenerationCategoryIcon.svelte";
+import GenerationParameterFields from "./GenerationParameterFields.svelte";
+import {
+	generationInputSummary,
+	generationParameterLabel,
+	generationRatioValue,
+} from "./generation-labels.ts";
+
+const {
+	model,
+	parameters,
+	customized,
+	onchange,
+	onreset,
+	onchangemodel,
+}: {
+	model: PublicGenerationDeclaration;
+	parameters: Readonly<Record<string, unknown>>;
+	customized?: boolean;
+	onchange: (name: string, value: unknown) => void;
+	onreset: () => void;
+	onchangemodel: () => void;
+} = $props();
+
+const locale = $derived(getLocale());
+const featured = $derived(featuredGenerationParameters(model, parameters));
+const advanced = $derived(advancedGenerationParameters(model, parameters));
+const offer = $derived(liveOffer(model.offer, minuteClock.now));
+const quota = $derived.by(() => {
+	if (!model.quota) return "";
+	const balance = billingQuotasStore.balance(model.quota.tokenType);
+	return balance === null
+		? ""
+		: m.pricing_quota_left(
+				{ amount: formatQuotaAmount(balance, model.quota.parameter, locale) },
+				{ locale },
+			);
+});
+const resettable = $derived(
+	customized ?? Object.values(parameters).some((value) => value !== undefined),
+);
+</script>
+
+<div class="settings">
+	<header class="flex h-8 items-center justify-between gap-3">
+		<h3 class="text-[14px] font-semibold text-text-primary">{m.generation_settings({}, { locale })}</h3>
+		{#if resettable}
+			<button type="button" class="text-[12px] text-text-tertiary transition-colors hover:text-text-primary" onclick={onreset}>
+				{m.generation_settings_reset({}, { locale })}
+			</button>
+		{/if}
+	</header>
+
+	<button type="button" class="model-card group" onclick={onchangemodel}>
+		<span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-bg-subtle text-text-secondary">
+			<GenerationCategoryIcon category={generationCategoryKey(model)} class="h-4 w-4" />
+		</span>
+		<span class="min-w-0 flex-1 text-left">
+			<span class="flex min-w-0 items-center gap-1.5">
+				<span class="truncate text-[13px] font-medium text-text-primary">{model.title?.trim() || model.model}</span>
+				{#if offer}<OfferBadge {offer} />{/if}
+			</span>
+			<span class="block truncate text-[11px] tabular-nums text-text-tertiary">
+				{[generationInputSummary(model, locale), quota].filter(Boolean).join(" · ")}
+			</span>
+		</span>
+		<span class="flex shrink-0 items-center gap-0.5 text-[12px] text-text-tertiary transition-colors group-hover:text-text-primary">
+			{m.generation_settings_change_model({}, { locale })}
+			<ChevronRight class="h-3.5 w-3.5" />
+		</span>
+	</button>
+
+	{#each featured as parameter (parameter.name)}
+		{@const options = [
+			...(parameter.spec.default === undefined ? [{ value: "", label: m.board_auto({}, { locale }) }] : []),
+			...parameter.choices,
+		]}
+		{@const label = generationParameterLabel(parameter.name, locale)}
+		{@const shaped = options.some((option) => generationRatioValue(parameter.name, option.value) !== null)}
+		<section>
+			<div class="mb-1.5 text-[12px] text-text-tertiary" title={parameter.spec.description}>{label}</div>
+			<div class="choices" class:choices--shaped={shaped} role="radiogroup" aria-label={label}>
+				{#each options as option (option.value)}
+					{@const ratio = generationRatioValue(parameter.name, option.value)}
+					<button
+						type="button"
+						class="choice"
+						role="radio"
+						aria-checked={option.value === parameter.value}
+						onclick={() => onchange(parameter.name, parseGenerationParameterChoice(parameter.spec, option.value))}
+					>
+						{#if shaped}
+							{#if ratio !== null}
+								<AspectRatioIcon {ratio} size={16} />
+							{:else}
+								<span class="h-4 w-4 rounded-[3px] border-[1.5px] border-dashed border-current opacity-70" aria-hidden="true"></span>
+							{/if}
+						{/if}
+						<span class="truncate">{option.label}</span>
+					</button>
+				{/each}
+			</div>
+		</section>
+	{/each}
+
+	{#if advanced.length > 0}
+		<div class="border-t border-border-subtle/70 pt-2">
+			<GenerationParameterFields entries={advanced} {parameters} {onchange} />
+		</div>
+	{/if}
+</div>
+
+<style>
+	.settings {
+		display: flex;
+		flex-direction: column;
+		gap: 14px;
+	}
+	.model-card {
+		display: flex;
+		align-items: center;
+		gap: 10px;
+		border-radius: 14px;
+		background: var(--bg-surface);
+		padding: 9px 12px 9px 9px;
+		transition: background-color 150ms;
+	}
+	.model-card:hover {
+		background: var(--bg-surface-hover);
+	}
+	.choices {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 4px;
+	}
+	.choice {
+		display: flex;
+		min-width: 44px;
+		height: 32px;
+		flex: 1 0 auto;
+		max-width: 100%;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		border-radius: 9px;
+		background: var(--bg-surface);
+		padding: 0 10px;
+		font-size: 12px;
+		font-variant-numeric: tabular-nums;
+		color: var(--text-tertiary);
+		box-shadow: inset 0 0 0 1px transparent;
+		transition:
+			color 150ms,
+			background-color 150ms,
+			box-shadow 150ms;
+	}
+	.choice:hover {
+		color: var(--text-primary);
+	}
+	.choice[aria-checked="true"] {
+		background: var(--bg-surface-hover);
+		color: var(--text-primary);
+		box-shadow: inset 0 0 0 1.5px var(--text-secondary);
+	}
+	.choice:focus-visible {
+		outline: none;
+		box-shadow: inset 0 0 0 1.5px var(--brand);
+	}
+	.choices--shaped .choice {
+		height: 54px;
+		min-width: 50px;
+		flex: 0 0 auto;
+		flex-direction: column;
+		gap: 4px;
+		font-size: 11.5px;
+	}
+	@media (pointer: coarse) {
+		.choice {
+			height: 38px;
+			font-size: 13px;
+		}
+	}
+</style>

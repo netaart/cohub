@@ -40,3 +40,50 @@ export function generationInputSummary(
 		})
 		.join(" · ");
 }
+
+export function generationParameterLabel(name: string, locale: Locale): string {
+	const options = { locale };
+	switch (name) {
+		case "operation":
+			return m.generation_param_operation({}, options);
+		case "aspect_ratio":
+		case "ratio":
+			return m.generation_param_aspect_ratio({}, options);
+		case "size":
+		case "image_size":
+			return m.generation_param_size({}, options);
+		case "resolution":
+			return m.generation_param_resolution({}, options);
+		case "quality":
+			return m.generation_param_quality({}, options);
+		case "duration":
+			return m.generation_param_duration({}, options);
+		case "n":
+		case "num_images":
+		case "num_outputs":
+			return m.generation_param_count({}, options);
+		case "voice":
+			return m.generation_param_voice({}, options);
+		case "seed":
+			return m.generation_param_seed({}, options);
+		case "negative_prompt":
+			return m.generation_param_negative_prompt({}, options);
+		default: {
+			const words = name.replaceAll("_", " ").trim();
+			return words.charAt(0).toUpperCase() + words.slice(1);
+		}
+	}
+}
+
+const RATIO_PATTERN = /^(\d+(?:\.\d+)?)\s*[:x×]\s*(\d+(?:\.\d+)?)$/i;
+
+export function generationRatioValue(
+	name: string,
+	value: string,
+): number | null {
+	if (name !== "aspect_ratio" && name !== "ratio") return null;
+	const match = RATIO_PATTERN.exec(value);
+	if (!match) return null;
+	const ratio = Number(match[1]) / Number(match[2]);
+	return Number.isFinite(ratio) && ratio > 0 ? ratio : null;
+}

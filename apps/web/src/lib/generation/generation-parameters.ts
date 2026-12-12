@@ -110,6 +110,22 @@ export function featuredGenerationParameters(
 	});
 }
 
+export function requestedGenerationParameterLabels(
+	parameters: Readonly<Record<string, unknown>>,
+	model: PublicGenerationDeclaration | null,
+): string[] {
+	const featured = model ? featuredGenerationParameters(model, parameters) : [];
+	return FEATURED_NAMES.flatMap((name) => {
+		const value = parameters[name];
+		if (name === "operation" || value === undefined || value === null)
+			return [];
+		const choice = featured
+			.find((parameter) => parameter.name === name)
+			?.choices.find((item) => item.value === String(value));
+		return [choice?.label ?? formatGenerationParameterValue(name, value)];
+	});
+}
+
 export function advancedGenerationParameters(
 	model: PublicGenerationDeclaration,
 	parameters: Readonly<Record<string, unknown>>,

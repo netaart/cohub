@@ -13,11 +13,7 @@ import {
 } from "@cohub/protocol";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { SpaceFsChangedPayload } from "@cohub/protocol/fs";
-import {
-	buildGenerationRequestMessage,
-	type GenerationContentBlock,
-	type PublicGenerationDeclaration,
-} from "@cohub/protocol/generation";
+import { buildGenerationRequestMessage } from "@cohub/protocol/generation";
 import {
 	continuesSessionRequest,
 	isAgentTurn,
@@ -44,7 +40,6 @@ import { shouldRefreshAgentCatalogs } from "#lib/cache/space-fs-invalidation.ts"
 import { minuteClock } from "#lib/clock.svelte.ts";
 import { noteViewerActivity } from "#lib/command-palette/palette-overview.ts";
 import type { ComposerRuntime } from "#lib/components/composer/runtime-picker.ts";
-import type { ChatGenerationActions } from "#lib/components/generation/ChatGenerationGallery.svelte";
 import {
 	buildComposerTextContentBlock,
 	type ComposerFileAttachment,
@@ -73,16 +68,13 @@ import {
 } from "#lib/features/space/runtime-status.svelte.ts";
 import { isStale } from "#lib/features/space/runtime-status-view.ts";
 import {
-	buildGenerationContent,
-	type GenerationReference,
-	normalizeGenerationReferenceRoles,
-	resolveGenerationOperation,
-	selectCompatibleGenerationOperation,
-	validateGenerationInput,
-	validateGenerationParameters,
-} from "#lib/generation/generation-input.ts";
-import { declaredGenerationParameters } from "#lib/generation/generation-parameters.ts";
-import type { GenerationTurnView } from "#lib/generation/generation-turn.ts";
+	type GenerationRequest,
+	prepareGenerationRequest,
+} from "#lib/generation/generation-request.ts";
+import type {
+	ChatGenerationActions,
+	GenerationTurnView,
+} from "#lib/generation/generation-turn.ts";
 import { resolvePreferredGenerationModel } from "#lib/generation-model-catalog.ts";
 import { formatGenerationPolicyLabel } from "#lib/generation-policy-label.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
@@ -98,11 +90,7 @@ import {
 	type ModelThinkingLevel,
 	resolveLocalModel,
 } from "#lib/model-catalog.ts";
-import {
-	formatQuotaAmount,
-	liveOffer,
-	multiplierLabel,
-} from "#lib/model-pricing.ts";
+import { liveOffer, multiplierLabel } from "#lib/model-pricing.ts";
 import { m } from "#lib/paraglide/messages.js";
 import {
 	uploadChatAttachmentFile,
@@ -151,13 +139,7 @@ import {
 	readDraftSessionModel,
 	saveDraftSessionModel,
 } from "#lib/stores/draft-session-model.ts";
-import {
-	type GenerationParametersByModel,
-	readGenerationModelPreference,
-	readGenerationParametersPreference,
-	saveGenerationModelPreference,
-	saveGenerationParametersPreference,
-} from "#lib/stores/generation-model-preference.ts";
+import { generationSettings } from "#lib/stores/generation-settings.svelte.ts";
 import { modelsCatalogStore } from "#lib/stores/models-catalog.svelte.ts";
 import {
 	readSessionComposerDraftText,
@@ -562,9 +544,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	const turnHarness = $derived<HarnessKind>(
 		composerMode === "chat" ? "cohub" : composerHarness,
 	);
-	let generationModelId = $state<string | null>(null);
-	let generationModelPreferenceRequest = 0;
-	let generationParametersByModel = $state<GenerationParametersByModel>({});
+	generationSettings.track();
 	const activeSessionLastGenerationModelId = $derived.by(() => {
 		const turns = mergeComposerTurnSources(
 			activeSessionState?.turns ?? [],
@@ -582,57 +562,27 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	const activeGenerationModelId = $derived(
 		composerSelection.mode === "generate" && composerSelection.modelId
 			? composerSelection.modelId
-			: (activeSessionLastGenerationModelId ?? generationModelId),
+			: (activeSessionLastGenerationModelId ?? generationSettings.modelId),
 	);
 	const activeGenerationModelDeclaration = $derived.by(() => {
 		const catalog = generationModelsCatalog ?? [];
 		return resolvePreferredGenerationModel(catalog, activeGenerationModelId);
 	});
-	const activeGenerationModel = $derived.by(() => {
-		const model = activeGenerationModelDeclaration;
-		return model
-			? {
-					provider: "generation",
-					id: model.model,
-					name: model.title?.trim() || model.model,
-				}
-			: null;
-	});
 	const activeGenerationParameters = $derived(
-		(activeGenerationModelDeclaration &&
-			generationParametersByModel[activeGenerationModelDeclaration.model]) ??
-			{},
+		generationSettings.parameters(activeGenerationModelDeclaration?.model),
 	);
-
-	function setGenerationParameters(
-		modelId: string,
-		parameters: Readonly<Record<string, unknown>>,
-	) {
-		const next = { ...generationParametersByModel };
-		const entries = Object.entries(parameters).filter(
-			([, value]) => value !== undefined,
-		);
-		if (entries.length > 0) next[modelId] = Object.fromEntries(entries);
-		else delete next[modelId];
-		generationParametersByModel = next;
-		saveGenerationParametersPreference(getCacheUserKey(), next);
-	}
 
 	function setGenerationParameter(name: string, value: unknown) {
 		const model = activeGenerationModelDeclaration;
-		if (!model) return;
-		setGenerationParameters(model.model, {
-			...activeGenerationParameters,
-			[name]: value,
-		});
+		if (model) generationSettings.setParameter(model.model, name, value);
 	}
 
-	// Offer and quota facts for the model the composer will submit to; the server decides the charge.
+	function resetGenerationParameters() {
+		const model = activeGenerationModelDeclaration;
+		if (model) generationSettings.setParameters(model.model, {});
+	}
+
 	const composerPricingMeta = $derived.by(() => {
-		const now = minuteClock.now;
-		const items: Array<{ text: string; brand?: boolean }> = [];
-		const generation =
-			composerMode === "generate" ? activeGenerationModelDeclaration : null;
 		const llm =
 			composerRunsLlm && turnHarness === "cohub" && activeSessionModel
 				? modelsCatalog?.find(
@@ -641,27 +591,10 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 							item.id === activeSessionModel.id,
 					)
 				: null;
-		const offer = liveOffer(generation ? generation.offer : llm?.offer, now);
-		if (offer)
-			items.push({
-				text: multiplierLabel(offer.multiplier, getLocale()),
-				brand: true,
-			});
-		const balance = billingQuotasStore.balance(generation?.quota?.tokenType);
-		if (generation?.quota && balance !== null)
-			items.push({
-				text: m.pricing_quota_left(
-					{
-						amount: formatQuotaAmount(
-							balance,
-							generation.quota.parameter,
-							getLocale(),
-						),
-					},
-					{ locale: getLocale() },
-				),
-			});
-		return items;
+		const offer = liveOffer(llm?.offer, minuteClock.now);
+		return offer
+			? [{ text: multiplierLabel(offer.multiplier, getLocale()), brand: true }]
+			: [];
 	});
 	const generationPolicyMode = $derived(generationPolicy.mode);
 	const selectedGenerationModels = $derived(generationPolicy.selectedModels);
@@ -698,32 +631,10 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	let draftThinkingLevel = $state<ModelThinkingLevel | null>(null);
 
 	$effect(() => {
-		const authIdentity = authStore.loaded
-			? `${authStore.isAuthenticated}:${authStore.userUuid ?? authStore.claims?.sub ?? "guest"}`
-			: null;
-		untrack(() => {
-			const request = ++generationModelPreferenceRequest;
-			generationModelId = null;
-			generationParametersByModel = {};
-			if (!authIdentity) return;
-			void Promise.all([
-				readGenerationModelPreference(),
-				readGenerationParametersPreference(),
-			])
-				.then(([preference, parameters]) => {
-					if (
-						request !== generationModelPreferenceRequest ||
-						preference.userKey !== getCacheUserKey()
-					)
-						return;
-					generationModelId = preference.modelId;
-					generationParametersByModel = parameters.parametersByModel;
-				})
-				.catch(() => undefined);
-		});
-	});
-	$effect(() => {
-		const shouldLoad = authStore.loaded && composerMode === "generate";
+		const shouldLoad =
+			authStore.loaded &&
+			(composerMode === "generate" ||
+				activeSessionLastGenerationModelId !== null);
 		const authIdentity = authStore.userUuid ?? authStore.claims?.sub ?? "guest";
 		untrack(() => {
 			if (shouldLoad && authIdentity) void loadGenerationModelsCatalog();
@@ -3294,45 +3205,10 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		return targetSessionState;
 	}
 
-	type GenerationDispatch = {
-		model: PublicGenerationDeclaration;
-		content: GenerationContentBlock[];
-		parameters: Record<string, unknown>;
-	};
-
-	function prepareGenerationRequest(input: {
-		model: PublicGenerationDeclaration;
-		prompt: string;
-		references: GenerationReference[];
-		parameters: Readonly<Record<string, unknown>>;
-	}): GenerationDispatch | { error: string } {
-		const operation = selectCompatibleGenerationOperation(
-			input.model,
-			input.references,
-			input.parameters,
-		);
-		const parameters = declaredGenerationParameters(
-			input.model,
-			operation ? { ...input.parameters, operation } : input.parameters,
-		);
-		const references = normalizeGenerationReferenceRoles(
-			resolveGenerationOperation(input.model, parameters),
-			input.references,
-		);
-		const error =
-			validateGenerationInput({
-				model: input.model,
-				prompt: input.prompt,
-				references,
-				parameters,
-			}) ?? validateGenerationParameters(input.model, parameters);
-		if (error) return { error };
-		return {
-			model: input.model,
-			content: buildGenerationContent(input.prompt, references),
-			parameters,
-		};
-	}
+	type GenerationDispatch = Pick<
+		GenerationRequest,
+		"model" | "content" | "parameters"
+	>;
 
 	function insertOptimisticGenerationTurn(
 		sessionId: string,
@@ -3626,17 +3502,17 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			composer.setError(m.attach_read_failed({}, { locale: getLocale() }));
 	}
 
-	function useGenerationAsReference(url: string) {
+	function useGenerationAsReference(urls: string[]) {
 		if (composerMode !== "generate") setComposerMode("generate");
 		focusComposerSoon();
-		void attachGenerationReferences([url]);
+		void attachGenerationReferences(urls);
 	}
 
 	function reuseGeneration(view: GenerationTurnView) {
 		const model = generationModel(view.request.model);
 		if (model) {
 			handleGenerationModelSelect(model.model);
-			setGenerationParameters(model.model, view.request.parameters);
+			generationSettings.setParameters(model.model, view.request.parameters);
 		} else if (composerMode !== "generate") setComposerMode("generate");
 		for (const attachment of composer.attachments)
 			revokeComposerAttachmentPreview(attachment);
@@ -3747,8 +3623,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		);
 		if (!selected) return;
 		composerSelection = { mode: "generate", modelId: selected.model };
-		generationModelId = selected.model;
-		void saveGenerationModelPreference(selected.model, getCacheUserKey());
+		generationSettings.selectModel(selected.model);
 		focusComposerSoon();
 	}
 
@@ -5586,9 +5461,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		},
 		generationActions,
 		setGenerationParameter,
-		get activeGenerationModel() {
-			return activeGenerationModel;
-		},
+		resetGenerationParameters,
 		get generationModelId() {
 			return activeGenerationModelDeclaration?.model ?? null;
 		},

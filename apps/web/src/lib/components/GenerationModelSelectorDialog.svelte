@@ -31,6 +31,7 @@ const {
 	loading = false,
 	loaded = false,
 	error = null,
+	unavailableReason,
 	onClose,
 	onSelect,
 	onRetry,
@@ -41,6 +42,7 @@ const {
 	loading?: boolean;
 	loaded?: boolean;
 	error?: string | null;
+	unavailableReason?: (model: PublicGenerationDeclaration) => string | null;
 	onClose: () => void;
 	onSelect: (modelId: string) => void;
 	onRetry: () => void;
@@ -151,10 +153,13 @@ function handleKeydown(event: KeyboardEvent) {
 					{@const listPrice = offer ? formatGenerationPrice(model.pricing, locale) : ""}
 					{@const offerPrice = offer ? formatGenerationPrice(model.pricing, locale, offer.multiplier) : ""}
 					{@const extras = [offer ? offerDeadline(offer, locale, minuteClock.now) : "", quotaLeft(model)].filter(Boolean)}
+					{@const unavailable = unavailableReason?.(model) ?? null}
 					<button
 						type="button"
-						class={`group relative flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-bg-hover ${selected ? "bg-bg-hover/70" : ""}`}
+						class={`group relative flex min-h-12 w-full items-center gap-3 px-4 py-2 text-left transition-colors hover:bg-bg-hover disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent ${selected ? "bg-bg-hover/70" : ""}`}
 						aria-pressed={selected}
+						disabled={unavailable !== null}
+						title={unavailable ?? undefined}
 						onclick={() => select(model.model)}
 					>
 						{#if selected}<span class="absolute left-0 h-5 w-0.5 rounded-r bg-brand"></span>{/if}

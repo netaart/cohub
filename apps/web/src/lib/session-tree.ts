@@ -95,7 +95,7 @@ export type TimelineItem =
 	| {
 			id: string;
 			kind: "generation";
-			turns: SessionTurnRecord[];
+			turn: SessionTurnRecord;
 	  }
 	| {
 			id: string;

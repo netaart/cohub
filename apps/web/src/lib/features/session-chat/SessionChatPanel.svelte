@@ -24,7 +24,7 @@ import CenteredLoading from "#lib/components/CenteredLoading.svelte";
 import ChatTimeline from "#lib/components/ChatTimeline.svelte";
 import type { CloudModels } from "#lib/components/composer/runtime-picker.ts";
 import GenerationModelSelectorDialog from "#lib/components/GenerationModelSelectorDialog.svelte";
-import GenerationParameterBar from "#lib/components/generation/GenerationParameterBar.svelte";
+import GenerationSettingsControl from "#lib/components/generation/GenerationSettingsControl.svelte";
 import NewChatBackground from "#lib/components/NewChatBackground.svelte";
 import PricingNotice, {
 	type AnnouncedModel,
@@ -524,6 +524,7 @@ async function handleDraftDrop(event: DragEvent) {
 					onForkTurn={host.handleForkTurn}
 					forkingTurnId={host.forkingTurnId}
 					generationActions={host.generationActions}
+					generationModels={generationModelsCatalog}
 					loading={host.activeSessionInitialLoadingVisible}
 					loadingOlder={activeSessionState?.loadingOlder ?? false}
 					onOpenFile={(target) => {
@@ -644,7 +645,7 @@ async function handleDraftDrop(event: DragEvent) {
 					mode={host.composerMode}
 					onmodechange={host.setComposerMode}
 					viewportContexts={host.viewportContexts}
-					currentModel={host.composerMode === "generate" ? host.activeGenerationModel : host.activeSessionModel}
+					currentModel={host.activeSessionModel}
 					runtime={host.composerRuntime}
 					thinkingLevelLabel={host.composerMode === "agent" || host.composerMode === "chat" ? host.activeSessionThinkingLevelLabel : null}
 					generationPolicyLabel={host.composerMode === "agent" ? host.generationPolicyLabel : null}
@@ -676,21 +677,21 @@ async function handleDraftDrop(event: DragEvent) {
 					onabort={host.handleAbort}
 					bind:modelOpen={showModelSelector}
 					cloud={cloudCatalog}
-					onModelSelect={host.composerMode === "generate" ? () => {
-						void host.loadGenerationModelsCatalog();
-						showGenerationModelSelector = true;
-					} : undefined}
-					toolbarExtra={host.composerMode === "generate" && host.activeGenerationModelDeclaration ? generationParameters : undefined}
+					toolbarExtra={host.composerMode === "generate" ? generationSettings : undefined}
 				/>
-				{#snippet generationParameters()}
-					{#if host.activeGenerationModelDeclaration}
-						<GenerationParameterBar
-							model={host.activeGenerationModelDeclaration}
-							parameters={host.activeGenerationParameters}
-							disabled={host.sending}
-							onchange={host.setGenerationParameter}
-						/>
-					{/if}
+				{#snippet generationSettings()}
+					<GenerationSettingsControl
+						model={host.activeGenerationModelDeclaration}
+						loading={host.generationModelsLoading}
+						parameters={host.activeGenerationParameters}
+						disabled={host.sending}
+						onchange={host.setGenerationParameter}
+						onreset={host.resetGenerationParameters}
+						onchangemodel={() => {
+							void host.loadGenerationModelsCatalog();
+							showGenerationModelSelector = true;
+						}}
+					/>
 				{/snippet}
 			</div>
 		</div>

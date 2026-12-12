@@ -20,22 +20,24 @@ type Props = {
 	output: GenerationTaskOutput | null;
 	/** Preview variant for this tile's rendered size. */
 	previewSize: MediaVariantSize;
-	draggable: boolean;
-	attributes?: Record<string, string | undefined>;
+	aspect?: number;
+	draggable?: boolean;
 	detail?: string;
+	quiet?: boolean;
 	onActivate: () => void;
 	onOpenTask?: () => void;
 	onRetry?: () => void;
-	onDragStart: (event: DragEvent) => void;
+	onDragStart?: (event: DragEvent) => void;
 };
 
 const {
 	task,
 	output,
 	previewSize,
-	draggable,
-	attributes,
+	aspect,
+	draggable = false,
 	detail,
+	quiet = false,
 	onActivate,
 	onOpenTask,
 	onRetry,
@@ -107,7 +109,7 @@ const candidates = $derived(
 const durationMs = $derived(output?.durationMs ?? probed?.durationMs);
 </script>
 
-<div class="tile group" class:tile--failed={tileKind === "failed"} {...attributes}>
+<div class="tile group" class:tile--failed={tileKind === "failed"} style:aspect-ratio={aspect}>
 	<svelte:element
 		this={tileKind === "output" ? "button" : "div"}
 		type={tileKind === "output" ? "button" : undefined}
@@ -124,12 +126,14 @@ const durationMs = $derived(output?.durationMs ?? probed?.durationMs);
 	>
 		{#if tileKind === "active"}
 			<span class="tile-placeholder">
-				<span class="line-clamp-2 text-[11px] leading-4 text-text-tertiary">{task.prompt ?? task.model ?? ""}</span>
-				<span class="mt-auto flex items-center gap-1.5 text-[10px] leading-4 text-text-secondary">
-					<span class="status-dot" class:status-dot--running={task.status === "running"}></span>
-					<span class="truncate">{statusLabel}</span>
-				</span>
-				<span class="font-mono text-[10px] leading-4 tabular-nums text-text-placeholder">{elapsed}</span>
+				<span class="line-clamp-2 text-[11px] leading-4 text-text-tertiary">{detail ?? task.prompt ?? task.model ?? ""}</span>
+				{#if !quiet}
+					<span class="mt-auto flex items-center gap-1.5 text-[10px] leading-4 text-text-secondary">
+						<span class="status-dot" class:status-dot--running={task.status === "running"}></span>
+						<span class="truncate">{statusLabel}</span>
+					</span>
+					<span class="font-mono text-[10px] leading-4 tabular-nums text-text-placeholder">{elapsed}</span>
+				{/if}
 				{#if task.status === "running"}
 					<span class="progress-track" aria-hidden="true"><span class="progress-bar"></span></span>
 				{/if}

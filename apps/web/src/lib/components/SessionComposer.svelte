@@ -17,7 +17,6 @@ import {
 	X,
 } from "lucide-svelte";
 import { flushSync, onMount, type Snippet, untrack } from "svelte";
-import ComposerModelTrigger from "#lib/components/composer/ComposerModelTrigger.svelte";
 import ComposerModeMenu from "#lib/components/composer/ComposerModeMenu.svelte";
 import ComposerRuntimePicker from "#lib/components/composer/ComposerRuntimePicker.svelte";
 import ComposerSubmitButton from "#lib/components/composer/ComposerSubmitButton.svelte";
@@ -193,8 +192,10 @@ type Props = {
 	) => void;
 	onremoveattachment?: (id: string) => void;
 	onremoveviewport?: (id: string) => void;
-	onModelSelect?: () => void;
 	toolbarExtra?: Snippet;
+	header?: Snippet;
+	headerHasDraft?: boolean;
+	embedded?: boolean;
 	systemPrompt?: ComposerSystemPromptView | null;
 	onpicksystemprompt?: (file: File) => void;
 	ondiscardsystemprompt?: () => void;
@@ -237,8 +238,10 @@ let {
 	onpickattachment,
 	onremoveattachment,
 	onremoveviewport,
-	onModelSelect,
 	toolbarExtra,
+	header,
+	headerHasDraft = false,
+	embedded = false,
 	systemPrompt = null,
 	onpicksystemprompt,
 	ondiscardsystemprompt,
@@ -327,7 +330,9 @@ let isTextareaFocused = $state(false);
 let resizeFrame: number | null = null;
 let textareaHeight = 0;
 
-const hasDraft = $derived(hasVisibleDraftText(value) || attachments.length > 0);
+const hasDraft = $derived(
+	hasVisibleDraftText(value) || attachments.length > 0 || headerHasDraft,
+);
 const showAbort = $derived(Boolean(isRunning && !hasDraft));
 const submitDisabled = $derived(
 	disabled || sending || (!hasDraft && !showAbort),
@@ -1349,12 +1354,14 @@ onMount(() => {
 		onpickattachment?.(files);
 		focusComposer();
 	};
-	window.addEventListener("cohub:composer-focus", handleFocusComposer);
-	window.addEventListener("cohub:composer-insert", handleComposerInsert);
-	window.addEventListener(
-		"cohub:composer-attach-files",
-		handleComposerAttachFiles,
-	);
+	if (!embedded) {
+		window.addEventListener("cohub:composer-focus", handleFocusComposer);
+		window.addEventListener("cohub:composer-insert", handleComposerInsert);
+		window.addEventListener(
+			"cohub:composer-attach-files",
+			handleComposerAttachFiles,
+		);
+	}
 	window.addEventListener("resize", handleViewportResize);
 	window.visualViewport?.addEventListener("resize", handleViewportResize);
 	return () => {
@@ -1447,8 +1454,8 @@ const hideQuickActionsForShortViewport = $derived(
 );
 </script>
 
-<div bind:this={rootEl} class="session-composer-root chat-gutter-x pb-[calc(0.75rem+var(--safe-area-bottom))] pt-2 sm:pb-4">
-	<div class="relative mx-auto max-w-[var(--chat-content-max-width)]">
+<div bind:this={rootEl} class={embedded ? "session-composer-root" : "session-composer-root chat-gutter-x pb-[calc(0.75rem+var(--safe-area-bottom))] pt-2 sm:pb-4"}>
+	<div class={embedded ? "relative" : "relative mx-auto max-w-[var(--chat-content-max-width)]"}>
 		{#if quickActions.length > 0 && !hideQuickActionsForShortViewport}
 			<div class="session-composer-quick-actions mb-2">
 				<SessionChatQuickActions
@@ -1543,6 +1550,8 @@ const hideQuickActionsForShortViewport = $derived(
 					{/if}
 				</div>
 			{/if}
+
+			{#if header}{@render header()}{/if}
 
 			{#if attachments.length > 0}
 				<div
@@ -1798,7 +1807,7 @@ const hideQuickActionsForShortViewport = $derived(
 							{/if}
 
 							{#if onmodechange && mode !== "agent"}
-								<div class="relative min-w-8.5 shrink-[1000]">
+								<div class="relative shrink-0">
 									<button
 										type="button"
 										class="flex h-7 w-full items-center gap-1 rounded-full border border-border-subtle px-2 text-[11px] leading-none text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/40"
@@ -1852,19 +1861,6 @@ const hideQuickActionsForShortViewport = $derived(
 										],
 									}}
 									disabled={disabled || sending}
-								/>
-							{:else if onModelSelect}
-								<ComposerModelTrigger
-									label={modelControlLabel}
-									meta={[
-										...pricingMeta,
-										...[thinkingLevelLabel, generationPolicyLabel].filter(
-											(value): value is string => Boolean(value),
-										),
-									]}
-									ariaLabel={modelControlAriaLabel}
-									disabled={disabled || sending}
-									onclick={() => onModelSelect?.()}
 								/>
 							{/if}
 							{#if toolbarExtra}{@render toolbarExtra()}{/if}

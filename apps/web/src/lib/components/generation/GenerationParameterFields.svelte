@@ -3,6 +3,7 @@ import type { GenerationParameterSpec } from "@cohub/protocol/generation";
 import { parseGenerationJsonParameter } from "#lib/generation/generation-input.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
+import { generationParameterLabel } from "./generation-labels.ts";
 
 const {
 	entries,
@@ -24,7 +25,7 @@ function text(value: unknown) {
 
 {#each entries as [name, spec] (name)}
 	<label class="parameter-row" title={spec.description}>
-		<span>{name.replaceAll("_", " ")}</span>
+		<span>{generationParameterLabel(name, locale)}</span>
 		{#if spec.type === "boolean"}
 			<input type="checkbox" checked={(parameters[name] ?? spec.default) === true} onchange={(event) => onchange(name, event.currentTarget.checked)} />
 		{:else if spec.type === "string" && spec.enum}
@@ -55,8 +56,7 @@ function text(value: unknown) {
 		align-items: center;
 		gap: 10px;
 		padding: 3px 5px;
-		font-size: 11px;
-		text-transform: capitalize;
+		font-size: 12px;
 		color: var(--text-secondary);
 	}
 	.parameter-row input:not([type="checkbox"]),

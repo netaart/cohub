@@ -1,5 +1,8 @@
 import type { ContentBlock } from "@cohub/protocol/core";
-import type { GenerationContentBlock } from "@cohub/protocol/generation";
+import type {
+	GenerationContentBlock,
+	PublicGenerationDeclaration,
+} from "@cohub/protocol/generation";
 import type { SessionTurnRecord } from "@cohub/protocol/model";
 import type { TaskRunRecord } from "@neta-art/cohub";
 import {
@@ -7,6 +10,7 @@ import {
 	toGenerationTaskView,
 } from "@neta-art/cohub/generation-task";
 import type { GenerationReference } from "./generation-input.ts";
+import { requestedGenerationParameterLabels } from "./generation-parameters.ts";
 
 export type GenerationTurnRequest = {
 	model: string | null;
@@ -14,6 +18,13 @@ export type GenerationTurnRequest = {
 	prompt: string;
 	references: GenerationReference[];
 	parameters: Record<string, unknown>;
+};
+
+export type ChatGenerationActions = {
+	reuse: (view: GenerationTurnView) => void;
+	useAsReference: (urls: string[]) => void;
+	retry: (view: GenerationTurnView) => void;
+	openTask: (taskRunId: string) => void;
 };
 
 export type GenerationTurnView = {
@@ -206,4 +217,16 @@ export function generationTurnOfTask(
 	task: GenerationTaskView,
 ): GenerationTurnView | undefined {
 	return viewsByTask.get(task);
+}
+
+export function generationRequestSummary(
+	request: GenerationTurnRequest,
+	model: PublicGenerationDeclaration | null,
+): string {
+	return [
+		model?.title?.trim() || request.model,
+		...requestedGenerationParameterLabels(request.parameters, model),
+	]
+		.filter(Boolean)
+		.join(" · ");
 }

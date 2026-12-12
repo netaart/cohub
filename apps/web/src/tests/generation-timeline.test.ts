@@ -84,34 +84,27 @@ function completed(id: string, sequence: number) {
 	});
 }
 
-test("consecutive generation turns render as one gallery between other turns", () => {
+test("each generation turn renders as its own request and result between other turns", () => {
 	const build = createTurnTimelineBuilder();
 	const agent = turn({ id: "a1", sequence: 1 });
 	const queued = generation("g2", 3, null, { status: "queued" });
-	const items = build({
-		sessionId: "s1",
-		turns: [
-			agent,
-			completed("g1", 2),
-			queued,
-			turn({ id: "a2", sequence: 4 }),
-			completed("g3", 5),
-		],
-	});
-	const galleries = items.filter((item) => item.kind === "generation");
+	const turns = [
+		agent,
+		completed("g1", 2),
+		queued,
+		turn({ id: "a2", sequence: 4 }),
+	];
+	const items = build({ sessionId: "s1", turns });
 	assert.deepEqual(
-		galleries.map((item) => [item.id, item.turns.map((t) => t.id)]),
+		items.map((item) => item.id),
 		[
-			["generation:turn:a1", ["g1", "g2"]],
-			["generation:turn:a2", ["g3"]],
+			"turn:a1:user",
+			"turn:g1:user",
+			"turn:g1:generation",
+			"turn:g2:user",
+			"turn:g2:generation",
+			"turn:a2:user",
 		],
-	);
-	assert.ok(
-		!items.some(
-			(item) =>
-				item.kind === "message" &&
-				item.message.meta?.turn?.executionKind === "direct_generation",
-		),
 	);
 });
 

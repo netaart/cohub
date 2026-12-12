@@ -4,6 +4,7 @@ import type {
 	SessionTurnRecord,
 	StoredIntermediateMessage,
 } from "@cohub/protocol/model";
+import { generationTurnView } from "./generation/generation-turn.ts";
 import { hasSentTurns } from "./sent-turns.ts";
 import { createStreamingIntermediateMessage } from "./session-streaming-message.ts";
 import type {
@@ -120,6 +121,26 @@ export function turnToUserMessage(turn: SessionTurnRecord): ChatMessage {
 			turnId: turn.id,
 			turn,
 		},
+	};
+}
+
+export function generationTurnToUserMessage(
+	turn: SessionTurnRecord,
+): ChatMessage {
+	const { prompt, references } = generationTurnView(turn).request;
+	const content: ContentBlock[] = [
+		...(prompt ? [{ type: "text", text: prompt } satisfies ContentBlock] : []),
+		...references.flatMap((reference): ContentBlock[] =>
+			reference.type === "image"
+				? [{ type: "image", source: { type: "url", url: reference.url } }]
+				: [],
+		),
+	];
+	return {
+		...turnToUserMessage(turn),
+		content,
+		text: prompt,
+		blocks: [...content],
 	};
 }
 
@@ -332,7 +353,6 @@ type TurnMessages = {
 type TimelineCache = {
 	orderedTurns: WeakMap<SessionTurnRecord[], SessionTurnRecord[]>;
 	messages: WeakMap<SessionTurnRecord, TurnMessages>;
-	generationRuns: Map<string, SessionTurnRecord[]>;
 };
 
 /** Scoped to a chat host; workspace turns and their arrays are immutable snapshots. */
@@ -340,7 +360,6 @@ export function createTurnTimelineBuilder() {
 	const cache: TimelineCache = {
 		orderedTurns: new WeakMap(),
 		messages: new WeakMap(),
-		generationRuns: new Map(),
 	};
 	let previous: TimelineItem[] = [];
 	return (input: TurnTimelineInput) =>
@@ -473,27 +492,6 @@ function buildProcessItem(input: {
 	};
 }
 
-function stabilizeGenerationRuns(
-	items: TimelineItem[],
-	runs: Map<string, SessionTurnRecord[]>,
-	cache: TimelineCache,
-) {
-	const previous = cache.generationRuns;
-	cache.generationRuns = runs;
-	for (const [index, item] of items.entries()) {
-		if (item.kind !== "generation") continue;
-		const prior = previous.get(item.id);
-		if (
-			prior &&
-			prior.length === item.turns.length &&
-			prior.every((turn, turnIndex) => turn === item.turns[turnIndex])
-		) {
-			items[index] = { ...item, turns: prior };
-			runs.set(item.id, prior);
-		}
-	}
-}
-
 function renderTurnTimelineItems(
 	input: TurnTimelineInput,
 	cache?: TimelineCache,
@@ -527,27 +525,27 @@ function renderTurnTimelineItems(
 						turn.executionKind !== "direct_generation",
 				)?.id ?? null)
 			: null;
-	const generationRuns = new Map<string, SessionTurnRecord[]>();
-	let generationRun: SessionTurnRecord[] | null = null;
-	let lastTurnKey: string | null = null;
 	for (const turn of turns) {
 		const turnRenderKey = getTurnRenderKey(turn);
 		if (turn.executionKind === "direct_generation") {
-			if (!generationRun) {
-				// Keyed by the turn before the run, so appends keep it mounted.
-				const id = `generation:${lastTurnKey ?? "head"}`;
-				generationRun = [];
-				generationRuns.set(id, generationRun);
-				items.push({ id, kind: "generation", turns: generationRun });
+			let messages = cache?.messages.get(turn);
+			if (!messages) {
+				messages = { user: generationTurnToUserMessage(turn), assistant: null };
+				cache?.messages.set(turn, messages);
 			}
-			generationRun.push(turn);
+			items.push(
+				{
+					id: `${turnRenderKey}:user`,
+					kind: "message",
+					message: messages.user,
+				},
+				{ id: `${turnRenderKey}:generation`, kind: "generation", turn },
+			);
 			continue;
 		}
 		// Queued follow-ups render in the follow-up queue; the active one stays
 		// visible while its server record reconciles with the optimistic one.
 		if (isQueuedMessageTurn(turn) && turn.id !== streamingTurnId) continue;
-		generationRun = null;
-		lastTurnKey = turnRenderKey;
 		if (turn.intent === "compact") {
 			items.push({
 				id: `${turnRenderKey}:compact`,
@@ -630,7 +628,6 @@ function renderTurnTimelineItems(
 			else items.push(sentItem(turn));
 		}
 	}
-	if (cache) stabilizeGenerationRuns(items, generationRuns, cache);
 	const generationStream =
 		input.streaming?.executionKind === "direct_generation";
 	if (hasStreamingState && !streamingProcessInserted && !generationStream) {

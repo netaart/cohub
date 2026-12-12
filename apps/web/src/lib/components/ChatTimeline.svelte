@@ -1,4 +1,5 @@
 <script lang="ts">
+import type { PublicGenerationDeclaration } from "@cohub/protocol/generation";
 import type {
 	MessageToolCallsFile,
 	SessionTurnRecord,
@@ -9,13 +10,16 @@ import { tick } from "svelte";
 import ChatMessageBubble from "#lib/components/ChatMessageBubble.svelte";
 import CompactionDivider from "#lib/components/CompactionDivider.svelte";
 import GenerationRuntimeStatusRow from "#lib/components/GenerationRuntimeStatusRow.svelte";
-import ChatGenerationGallery, {
-	type ChatGenerationActions,
-} from "#lib/components/generation/ChatGenerationGallery.svelte";
+import GenerationTurnResult from "#lib/components/generation/GenerationTurnResult.svelte";
 import ProcessCard from "#lib/components/ProcessCard.svelte";
 import SentTurnsSummary from "#lib/components/SentTurnsSummary.svelte";
 import ToolExecutionCard from "#lib/components/ToolExecutionCard.svelte";
 import TurnCompactionNotice from "#lib/components/TurnCompactionNotice.svelte";
+import {
+	type ChatGenerationActions,
+	generationRequestSummary,
+	generationTurnView,
+} from "#lib/generation/generation-turn.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import {
 	getModelDisplayName,
@@ -56,6 +60,7 @@ type Props = {
 	onForkTurn?: (turn: SessionTurnRecord) => void;
 	forkingTurnId?: string | null;
 	generationActions?: ChatGenerationActions;
+	generationModels?: readonly PublicGenerationDeclaration[] | null;
 };
 
 let {
@@ -77,6 +82,7 @@ let {
 	onForkTurn,
 	forkingTurnId = null,
 	generationActions,
+	generationModels = null,
 }: Props = $props();
 
 const locale = $derived(getLocale());
@@ -98,6 +104,11 @@ type TimelineScrollAnchor = {
 	kind: "user" | "assistant" | "process" | "compact" | "generation";
 };
 
+function generationModel(turn: SessionTurnRecord) {
+	const id = generationTurnView(turn).request.model;
+	return generationModels?.find((item) => item.model === id) ?? null;
+}
+
 function isActiveTurn(turn: SessionTurnRecord) {
 	return turn.status === "queued" || turn.status === "running";
 }
@@ -105,25 +116,23 @@ function isActiveTurn(turn: SessionTurnRecord) {
 function shouldFollowSessionTail(item: TimelineItem) {
 	if (item.kind === "process" || item.kind === "sent")
 		return item.streaming === true;
-	if (item.kind === "generation") return item.turns.some(isActiveTurn);
+	if (item.kind === "generation") return isActiveTurn(item.turn);
 	return item.kind === "turn_footer";
 }
 
 function getTimelineScrollAnchor(
 	item: TimelineItem,
 ): TimelineScrollAnchor | null {
-	if (item.kind === "process" || item.kind === "compact") {
+	if (
+		item.kind === "process" ||
+		item.kind === "compact" ||
+		item.kind === "generation"
+	) {
 		return {
 			itemKey: item.id,
 			turnSequence: item.turn.sequence,
 			kind: item.kind,
 		};
-	}
-	if (item.kind === "generation") {
-		const last = item.turns.at(-1);
-		return last
-			? { itemKey: item.id, turnSequence: last.sequence, kind: "generation" }
-			: null;
 	}
 	if (item.kind !== "message") return null;
 	const turnSequence = item.message.meta?.turn?.sequence;
@@ -144,9 +153,12 @@ function getTimelineScrollAnchor(
 }
 
 function getItemTurnSequence(item: TimelineItem) {
-	if (item.kind === "process" || item.kind === "compact")
+	if (
+		item.kind === "process" ||
+		item.kind === "compact" ||
+		item.kind === "generation"
+	)
 		return item.turn.sequence;
-	if (item.kind === "generation") return item.turns[0]?.sequence;
 	if (item.kind === "message") return item.message.meta?.turn?.sequence;
 	return undefined;
 }
@@ -301,6 +313,8 @@ $effect(() => {
 						{#snippet beforeMeta()}
 							{#if item.message.role === 'assistant' && forkTurn && getTurnCompactionCount(forkTurn) > 0}
 								<TurnCompactionNotice turn={forkTurn} {onLoadIntermediate} />
+							{:else if item.message.role === 'user' && forkTurn?.executionKind === 'direct_generation'}
+								<p class="mt-1 max-w-full justify-self-end truncate px-[var(--chat-msg-inset)] text-[11px] leading-4 text-text-placeholder">{generationRequestSummary(generationTurnView(forkTurn).request, generationModel(forkTurn))}</p>
 							{/if}
 						{/snippet}
 					</ChatMessageBubble>
@@ -329,7 +343,7 @@ $effect(() => {
 						<ToolExecutionCard tool={item.tool} {onOpenFile} />
 					</div>
 				{:else if item.kind === 'generation'}
-					<ChatGenerationGallery turns={item.turns} actions={generationActions} />
+					<GenerationTurnResult turn={item.turn} model={generationModel(item.turn)} actions={generationActions} />
 				{:else if item.kind === 'compact'}
 					<CompactionDivider turn={item.turn} />
 				{:else if item.kind === 'turn_compaction'}
