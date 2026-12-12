@@ -80,11 +80,11 @@ Select an image under **Space settings → Sandbox → Image** or via `cohub spa
 
 | Image | UI label | Included tools |
 | --- | --- | --- |
-| `default` | General development | Standard language runtimes, NumPy, Chrome, Xvfb, FFmpeg, build tools, OpenGL/EGL loader libraries, Godot 4.5.2, Blender, Mesa software rendering, Vulkan diagnostics, SDL dev libraries, CMake, Ninja |
+| `default` | General development | Standard language runtimes, NumPy, Chrome, Xvfb, FFmpeg, build tools, OpenGL/EGL loader libraries, Godot 4.8, Blender 5.3, Mesa software rendering, Vulkan diagnostics, SDL dev libraries, CMake, Ninja |
 | `game` | Game development · CPU | Same as `default` |
 
 - Every Sandbox gets a 256 MiB memory-backed `/dev/shm` (counted against container memory).
-- Neither image attaches a GPU. Prefer Godot's Compatibility renderer, and for Blender Cycles CPU rendering set `scene.cycles.device = 'CPU'` and `scene.cycles.use_denoising = False` (OpenImageDenoise is not bundled).
+- Neither image attaches a GPU. Prefer Godot's Compatibility renderer, and Blender Cycles renders on the CPU with OpenImageDenoise available.
 - Godot export templates, Android SDK, .NET, Unity, and Unreal are not bundled; install project dependencies into persistent `/workspace` directories.
 - Switching images requires a Sandbox restart; workspace and asset volumes are preserved.
 

@@ -1,0 +1,45 @@
+name: Sandbox Image CI
+
+on:
+  pull_request:
+    paths:
+      - 'apps/sandbox/Dockerfile'
+      - 'apps/sandbox/docker-bake.hcl'
+      - 'apps/sandbox/go.mod'
+      - 'apps/sandbox/scripts/**'
+      - '.github/workflows/sandbox-image-ci.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  image:
+    name: Build and smoke-test image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build image
+        uses: docker/bake-action@v7
+        with:
+          source: .
+          files: apps/sandbox/docker-bake.hcl
+          targets: runtime
+          load: true
+          set: |
+            runtime.tags=cohub-sandbox:pr
+            runtime.cache-from=type=gha,scope=sandbox-runtime
+
+      - name: Smoke test
+        run: |
+          docker run --rm --entrypoint bash --shm-size=256m \
+            -v "$PWD/apps/sandbox/scripts:/smoke:ro" \
+            cohub-sandbox:pr /smoke/smoke-image.sh

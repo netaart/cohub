@@ -6,12 +6,12 @@ The existing `SANDBOX_IMAGE` remains the default. No new configuration is requir
 
 | Image | Contents |
 | --- | --- |
-| `default` | Language runtimes, NumPy, Chrome, Xvfb, FFmpeg and build tools; OpenGL/EGL loader libraries; Godot 4.5.2, Blender, Mesa software rendering, Vulkan diagnostics, SDL development libraries, CMake and Ninja |
+| `default` | Language runtimes, NumPy, Chrome, Xvfb, FFmpeg and build tools; OpenGL/EGL loader libraries; Godot 4.8, Blender 5.3, Mesa software rendering, Vulkan diagnostics, SDL development libraries, CMake and Ninja |
 | `game` | Same contents as `default` |
 
 Both images use the same runtime, UID, entrypoint and persistent storage mounts. Every sandbox pod gets a 256 MiB memory-backed `/dev/shm`, charged against container memory. Images do not request a GPU. Prefer Godot's Compatibility renderer; software rendering is not suitable for demanding real-time 3D workloads. Game images are available to all plans when configured; compute remains subject to the space owner's entitlement.
 
-The current Blender build does not include OpenImageDenoise. For Cycles CPU rendering, explicitly set `scene.cycles.device = 'CPU'` and `scene.cycles.use_denoising = False`; no global Blender defaults are changed.
+Blender is the official Linux build with its own Python, NumPy and OpenImageDenoise. Cycles renders on the CPU; no global Blender defaults are changed.
 
 Godot export templates, Android SDK, .NET, Unity and Unreal are not bundled. Install project dependencies and any required export tools in persistent workspace directories. Files installed in the container writable layer are temporary and disappear on replacement.
 
@@ -79,7 +79,13 @@ docker run --rm --entrypoint bash --shm-size=256m \
 
 CI builds and smoke-tests both targets on the same builder before publishing. Sharing the `base` build allows the images to reuse its layer digests on the registry and on nodes that use both profiles; actual savings depend on the resulting layers and node cache. A shared source revision produces `cohub-sandbox` and `cohub-sandbox-game` tags. Deployment only advances after the build job succeeds, updating both image configuration keys in one ConfigMap patch. Manual workflows refresh the CLI layer in both images. Default builds remain compatible without `--target`.
 
-`apps/sandbox/docker-bake.ci.hcl` adds cache settings on top of the local Bake file, so local builds never require registry or Actions cache credentials. CI imports the inline cache from the published `:latest` images first, so unchanged layers keep their digests across releases and nodes only pull what changed (usually the `cohub-sandbox` binary). The `node` base image is pinned by digest for the same reason; bump it deliberately. Tool versions in the Dockerfile (Go, Chrome for Testing, Bun, pnpm) are pinned and bumped deliberately; `@neta-art/cohub-cli` intentionally tracks npm `latest` and is refreshed with `COHUB_CLI_REFRESH`.
+`apps/sandbox/docker-bake.ci.hcl` adds cache settings on top of the local Bake file, so local builds never require registry or Actions cache credentials. CI imports the inline cache from the published `:latest` images first, so unchanged layers keep their digests across releases and nodes only pull what changed (usually the `cohub-sandbox` binary). The `node` base image is pinned by digest for the same reason; bump it deliberately. Tool versions are Dockerfile ARGs declared directly above the layer that installs them, because a changed ARG invalidates every later layer. Large, rarely bumped tools (Blender, Godot) sit below small, frequently bumped ones, so a routine Chrome or pnpm bump does not make nodes pull Blender again. `@neta-art/cohub-cli` intentionally tracks npm `latest` and is refreshed with `COHUB_CLI_REFRESH`.
+
+Downloads whose upstream publishes checksums (Blender, Godot, Go, ripgrep, jq) are verified at build time against digests pinned next to their versions. After bumping one of those versions, refresh the digests and commit them with the bump:
+
+```bash
+apps/sandbox/scripts/pin-checksums.sh
+```
 
 ### Release-time image prewarming
 
@@ -95,7 +101,7 @@ Settings must come from ConfigMaps or literal env values; an empty node selector
 
 ### Verification and rollout
 
-Smoke tests verify sandbox health, installed runtimes, NumPy, Godot import and software-rendered editor startup, OpenGL availability, Blender CPU rendering and GLB export. Record compressed image size and cold-start timings in the deployment environment before production rollout; these depend on registry and node cache state.
+Smoke tests verify sandbox health, installed runtimes, NumPy, Godot import and software-rendered editor startup, OpenGL availability, Blender CPU rendering with OpenImageDenoise and GLB export, and print every bundled tool's version. Record compressed image size and cold-start timings in the deployment environment before production rollout; these depend on registry and node cache state.
 
 ```bash
 pnpm rollout:sandbox:dev --dry-run
