@@ -1,5 +1,24 @@
 [
 	{
+		"version": "2.129",
+		"date": "2026-12-12",
+		"tags": ["v2.129.0"],
+		"highlights": [
+			"**Unified generation composer**: Generation runs now render as chat turns — each prompt carries its own result gallery with real aspect ratios, inline audio, and a footer showing model, requested parameters, run and completion time, with retry, edit-and-rerun, reuse and use-as-reference actions. The parameter strip becomes a settings chip opening a popover (a bottom sheet on narrow screens) with the model card, featured choices and advanced fields, parameters are remembered per model, sends are snapshotted as optimistic turns so the composer frees up immediately, and the Board generation composer reuses the same `SessionComposer` and shared generation store.",
+			"**Pinned chats**: Pin any chat to the top of Chats as a grid of Space avatars and names that sits above the Space filters and ignores them, reorderable by drag (long-press on touch) and pinnable from every chat menu and header. Phones fold pins to one row and pull down to reveal all, while desktop keeps three. Pins build on the personal `user:pinned` system label, add `GET /api/me/sessions/pinned` and a generic label resource-order endpoint, with `user.pins` in the SDK and `spaces sessions pin/unpin` plus `me sessions --pinned` in the CLI.",
+			"**Connector events and file actions**: Space hooks gain a `connection.event` event — reactions, card and button presses, members and bots joining or leaving, direct chats opening, and subscribed Feishu documents, Bases and calendars changing — with types shared across connectors and filtered through `on.types` under the same outside-Cohub limits. Connector actions can take a file (multipart) or return one (streamed, up to 50 MB), with the caller's `Accept` checked before the action runs, exposed as `run()` and `download()` in the SDK and `--file`/`--output` in the CLI.",
+			"**Feishu connector expansion**: The Feishu connector is split into one module per product and its action catalog now covers calendar events and replies, tasks, sheets, Drive upload and download, document edits and comments, wiki page creation and moves, and Minutes, alongside bot features like editing and recalling messages, reactions, chat members, and downloading incoming files, voice and video. `cohub connections actions <connector> [action]` prints one line per action and shows a single action's input, scopes and limits on demand.",
+			"**Instant voice input**: Voice input no longer opens a gateway socket and re-authenticates on every mic click — the SDK keeps one authenticated connection with heartbeat and stale-socket reconnect, adds `prepare()` for prewarming, fetches the token while the socket opens, buffers audio until the session starts, reports `onListening` and `onLevel`, and tags sessions by `requestId`. The gateway scopes stop, cancel and audio to each request, and the composer prewarms on hover, press and focus, drives a level ring, cancels on session switch, and restarts the mic immediately after stop."
+		],
+		"fixes": [
+			"Space search now ranks by the viewer's own latest session in each Space (created or shared with them), with Space-wide activity only breaking ties; a new `(user_uuid, space_id, last_message_at)` index keeps the per-Space lookup to a single probe, and results carry `isPinned`/`isArchived`.",
+			"The command palette and `@` menu keep the previous results on screen while a query loads, refresh and append rows within a query but never reorder them, and apply Enter once the result lands, so the list no longer jumps as caches and the server answer arrive.",
+			"Trackpad back/forward swipes work over chat messages again by scoping `overscroll-behavior-x` to coarse pointers, keeping the iOS sideways-bounce fix.",
+			"The generation settings button no longer overflows onto the mic on narrow screens; only the featured parameter strip shrinks and the mode pill gives up space first, and the gifts page stays within the viewport on mobile by using a `minmax(0, 1fr)` column.",
+			"The CLI supports Node.js 22.21+ with a clear version error instead of a module `SyntaxError`, keeps 24.x self-updates working, and exits with a version error rather than `bad option: --use-env-proxy` when a proxy is configured; the workspace dev toolchain moves to Node 26 and the sandbox default image bundles Godot, Blender, Mesa, Vulkan, SDL, CMake and Ninja with a 256 MiB `/dev/shm`."
+		]
+	},
+	{
 		"version": "2.128",
 		"date": "2026-12-11",
 		"tags": ["v2.128.0"],
