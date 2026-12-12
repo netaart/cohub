@@ -71,6 +71,25 @@ RUN curl -fsSL https://github.com/sharkdp/fd/releases/download/v10.5.0/fd-v10.5.
 
 RUN curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-amd64.tar.gz" | tar xz -C /usr/local
 
+ARG GODOT_VERSION=4.5.2
+ARG GODOT_SHA512=e3ce6194b6d4d2dcef5e5b5136752c084d9d8b9071c10bc2d2011b947ec7439a257c8d23c541cb30699f16d9edea6dff36e6e84d2bec14a8fe9b4e9aacbe5a8d
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends \
+    blender cmake ninja-build pkg-config \
+    libgl1-mesa-dri mesa-utils \
+    libvulkan1 mesa-vulkan-drivers vulkan-tools \
+    libsdl2-dev libgl-dev libegl-dev
+
+RUN set -eux; \
+    archive="Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"; \
+    url="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"; \
+    curl -fsSL "$url/$archive" -o "/tmp/$archive"; \
+    printf '%s  %s\n' "$GODOT_SHA512" "/tmp/$archive" | sha512sum --check --strict -; \
+    unzip "/tmp/$archive" -d /opt/godot; \
+    ln -s "/opt/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot; \
+    rm "/tmp/$archive"
+
 ENV HOME=/home/node
 ENV BUN_INSTALL=/home/node/.bun
 ENV NPM_CONFIG_PREFIX=/home/node/.npm-global
@@ -105,27 +124,6 @@ ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["/opt/cohub/internal/cohub-sandbox"]
 
 FROM base AS game
-USER root
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-ARG GODOT_VERSION=4.5.2
-ARG GODOT_SHA512=e3ce6194b6d4d2dcef5e5b5136752c084d9d8b9071c10bc2d2011b947ec7439a257c8d23c541cb30699f16d9edea6dff36e6e84d2bec14a8fe9b4e9aacbe5a8d
-RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
-    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
-    apt-get update && apt-get install -y --no-install-recommends \
-    blender cmake ninja-build pkg-config \
-    libgl1-mesa-dri mesa-utils \
-    libvulkan1 mesa-vulkan-drivers vulkan-tools \
-    libsdl2-dev libgl-dev libegl-dev
-RUN set -eux; \
-    archive="Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip"; \
-    url="https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable"; \
-    curl -fsSL "$url/$archive" -o "/tmp/$archive"; \
-    printf '%s  %s\n' "$GODOT_SHA512" "/tmp/$archive" | sha512sum --check --strict -; \
-    unzip "/tmp/$archive" -d /opt/godot; \
-    ln -s "/opt/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64" /usr/local/bin/godot; \
-    rm "/tmp/$archive"
-USER node
-# The binary changes every release; keep it last so game layers stay cached.
 COPY LICENSE NOTICE /opt/cohub/
 COPY --from=builder /out/cohub-sandbox /opt/cohub/internal/cohub-sandbox
 

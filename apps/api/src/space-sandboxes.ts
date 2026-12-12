@@ -602,10 +602,8 @@ async function reconcileSpaceSandboxLocked(
 
   if (pod.spec?.containers?.[0]) {
     const container = pod.spec.containers[0];
-    if (resolved.effective.image === "game") {
-      pod.spec.volumes = [...(pod.spec.volumes ?? []), { name: "game-shm", emptyDir: { medium: "Memory", sizeLimit: "256Mi" } }];
-      container.volumeMounts = [...(container.volumeMounts ?? []), { name: "game-shm", mountPath: "/dev/shm" }];
-    }
+    pod.spec.volumes = [...(pod.spec.volumes ?? []), { name: "shm", emptyDir: { medium: "Memory", sizeLimit: "256Mi" } }];
+    container.volumeMounts = [...(container.volumeMounts ?? []), { name: "shm", mountPath: "/dev/shm" }];
     container.volumeMounts = [
       ...(container.volumeMounts ?? []),
       ...enabledMods.map((mod) => ({

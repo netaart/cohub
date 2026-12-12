@@ -80,10 +80,11 @@ Sandbox 生命周期状态包括 `pending`、`provisioning`、`ready`、`running
 
 | 镜像 | 界面名称 | 内置工具 |
 | --- | --- | --- |
-| `default` | 通用开发 | 常规语言运行时、NumPy、Chrome、Xvfb、FFmpeg、构建工具、OpenGL/EGL 加载库 |
-| `game` | 游戏开发 · CPU | 包含 `default` 全部工具，外加 Godot 4.5.2、Blender、Mesa 软件渲染、Vulkan 诊断工具、SDL 开发库、CMake、Ninja，以及 256 MiB 内存挂载 `/dev/shm`（计入容器内存） |
+| `default` | 通用开发 | 常规语言运行时、NumPy、Chrome、Xvfb、FFmpeg、构建工具、OpenGL/EGL 加载库，以及 Godot 4.5.2、Blender、Mesa 软件渲染、Vulkan 诊断工具、SDL 开发库、CMake、Ninja |
+| `game` | 游戏开发 · CPU | 与 `default` 相同 |
 
-- 两种镜像均不挂载 GPU。使用 `game` 镜像时，Godot 建议使用 Compatibility 渲染器；Blender Cycles CPU 渲染需显式设置 `scene.cycles.device = 'CPU'` 与 `scene.cycles.use_denoising = False`（未内置 OpenImageDenoise）。
+- 所有 Sandbox 都带 256 MiB 内存挂载的 `/dev/shm`（计入容器内存）。
+- 两种镜像均不挂载 GPU。Godot 建议使用 Compatibility 渲染器；Blender Cycles CPU 渲染需显式设置 `scene.cycles.device = 'CPU'` 与 `scene.cycles.use_denoising = False`（未内置 OpenImageDenoise）。
 - 未内置 Godot 导出模板、Android SDK、.NET、Unity 与 Unreal；项目依赖与导出工具请安装在 `/workspace` 持久目录内。
 - 切换镜像需要重启 Sandbox 生效，不会清空工作区与资产卷。
 

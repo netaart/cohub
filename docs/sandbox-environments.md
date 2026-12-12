@@ -6,10 +6,10 @@ The existing `SANDBOX_IMAGE` remains the default. No new configuration is requir
 
 | Image | Contents |
 | --- | --- |
-| `default` | Existing language runtimes, NumPy, Chrome, Xvfb, FFmpeg and build tools; OpenGL/EGL loader libraries |
-| `game` | All default tools plus Godot 4.5.2, Blender, Mesa software rendering, Vulkan diagnostics, SDL development libraries, CMake and Ninja |
+| `default` | Language runtimes, NumPy, Chrome, Xvfb, FFmpeg and build tools; OpenGL/EGL loader libraries; Godot 4.5.2, Blender, Mesa software rendering, Vulkan diagnostics, SDL development libraries, CMake and Ninja |
+| `game` | Same contents as `default` |
 
-Both images use the same runtime, UID, entrypoint and persistent storage mounts. The game profile adds a 256 MiB memory-backed `/dev/shm`, charged against container memory. Images do not request a GPU. Prefer Godot's Compatibility renderer; software rendering is not suitable for demanding real-time 3D workloads. Game images are available to all plans when configured; compute remains subject to the space owner's entitlement.
+Both images use the same runtime, UID, entrypoint and persistent storage mounts. Every sandbox pod gets a 256 MiB memory-backed `/dev/shm`, charged against container memory. Images do not request a GPU. Prefer Godot's Compatibility renderer; software rendering is not suitable for demanding real-time 3D workloads. Game images are available to all plans when configured; compute remains subject to the space owner's entitlement.
 
 The current Blender build does not include OpenImageDenoise. For Cycles CPU rendering, explicitly set `scene.cycles.device = 'CPU'` and `scene.cycles.use_denoising = False`; no global Blender defaults are changed.
 
@@ -74,7 +74,7 @@ docker build apps/sandbox -t sandbox-default
 docker build apps/sandbox --target game -t sandbox-game
 
 docker run --rm --entrypoint bash --shm-size=256m \
-  -v "$PWD/apps/sandbox/scripts:/smoke:ro" sandbox-game /smoke/smoke-image.sh game
+  -v "$PWD/apps/sandbox/scripts:/smoke:ro" sandbox-game /smoke/smoke-image.sh
 ```
 
 CI builds and smoke-tests both targets on the same builder before publishing. Sharing the `base` build allows the images to reuse its layer digests on the registry and on nodes that use both profiles; actual savings depend on the resulting layers and node cache. A shared source revision produces `cohub-sandbox` and `cohub-sandbox-game` tags. Deployment only advances after the build job succeeds, updating both image configuration keys in one ConfigMap patch. Manual workflows refresh the CLI layer in both images. Default builds remain compatible without `--target`.
