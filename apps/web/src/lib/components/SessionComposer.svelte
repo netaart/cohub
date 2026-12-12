@@ -1550,64 +1550,6 @@ const hideQuickActionsForShortViewport = $derived(
 				</div>
 			{/if}
 
-			{#if mode === "chat" && onpicksystemprompt}
-				<div class="mb-1.5 flex min-w-0 px-3">
-					<input
-						bind:this={systemPromptInputEl}
-						type="file"
-						accept={SYSTEM_PROMPT_ACCEPT}
-						class="hidden"
-						onchange={(event) => {
-							const input = event.currentTarget as HTMLInputElement;
-							const file = input.files?.[0];
-							if (file) onpicksystemprompt?.(file);
-							input.value = "";
-						}}
-					/>
-					{#if systemPrompt}
-						<div class={`flex h-7 min-w-0 max-w-full items-center rounded-full border pr-0.5 text-[11px] leading-none text-text-tertiary ${systemPrompt.draft ? 'border-brand/35' : 'border-border-subtle'}`}>
-							<button
-								type="button"
-								class="flex h-full min-w-0 items-center gap-1.5 rounded-full pl-2.5 pr-1 transition-colors hover:text-text-secondary"
-								disabled={disabled || sending}
-								title={systemPrompt.name ?? m.system_prompt({}, { locale })}
-								onclick={() => systemPromptInputEl?.click()}
-							>
-								<ScrollText class="h-3.5 w-3.5 shrink-0" />
-								<span class="shrink-0 text-text-secondary">{m.system_prompt({}, { locale })}</span>
-								{#if systemPrompt.name}
-									<span class="shrink-0" aria-hidden="true">·</span>
-									<span class="min-w-0 truncate">{systemPrompt.name}</span>
-								{/if}
-							</button>
-{#if systemPrompt.draft}
-							<button
-								type="button"
-								class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-bg-hover hover:text-text-primary"
-								disabled={disabled || sending}
-								title={m.system_prompt_discard({}, { locale })}
-								aria-label={m.system_prompt_discard({}, { locale })}
-								onclick={() => ondiscardsystemprompt?.()}
-							>
-								<X class="h-3 w-3" />
-							</button>
-							{/if}
-						</div>
-					{:else}
-						<button
-							type="button"
-							class="flex h-7 items-center gap-1.5 rounded-full px-2 text-[11px] leading-none text-text-placeholder transition-colors hover:bg-bg-hover hover:text-text-secondary"
-							disabled={disabled || sending}
-							aria-label={m.system_prompt_add({}, { locale })}
-							onclick={() => systemPromptInputEl?.click()}
-						>
-							<Plus class="h-3.5 w-3.5" />
-							<span>{m.system_prompt({}, { locale })}</span>
-						</button>
-					{/if}
-				</div>
-			{/if}
-
 			{#if header}{@render header()}{/if}
 
 			{#if attachments.length > 0}
@@ -1887,6 +1829,57 @@ const hideQuickActionsForShortViewport = $derived(
 								{generation}
 								disabled={disabled || sending}
 							/>
+							{#if mode === "chat" && onpicksystemprompt}
+								<input
+									bind:this={systemPromptInputEl}
+									type="file"
+									accept={SYSTEM_PROMPT_ACCEPT}
+									class="hidden"
+									onchange={(event) => {
+										const input = event.currentTarget as HTMLInputElement;
+										const file = input.files?.[0];
+										if (file) onpicksystemprompt?.(file);
+										input.value = "";
+									}}
+								/>
+								{#if systemPrompt}
+									<div class={`flex h-7 min-w-0 shrink items-center rounded-full border pr-0.5 text-[11px] leading-none text-text-tertiary ${systemPrompt.draft ? 'border-brand/35' : 'border-border-subtle'}`}>
+										<button
+											type="button"
+											class="flex h-full min-w-0 items-center gap-1.5 rounded-full pl-2.5 pr-1 transition-colors hover:text-text-secondary"
+											disabled={disabled || sending}
+											title={systemPrompt.name ?? m.system_prompt({}, { locale })}
+											onclick={() => systemPromptInputEl?.click()}
+										>
+											<ScrollText class="h-3.5 w-3.5 shrink-0" />
+											<span class="min-w-0 truncate">{systemPrompt.name ?? m.system_prompt({}, { locale })}</span>
+										</button>
+										{#if systemPrompt.draft}
+											<button
+												type="button"
+												class="flex h-6 w-6 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-bg-hover hover:text-text-primary"
+												disabled={disabled || sending}
+												title={m.system_prompt_discard({}, { locale })}
+												aria-label={m.system_prompt_discard({}, { locale })}
+												onclick={() => ondiscardsystemprompt?.()}
+											>
+												<X class="h-3 w-3" />
+											</button>
+										{/if}
+									</div>
+								{:else}
+									<button
+										type="button"
+										class="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary"
+										disabled={disabled || sending}
+										title={m.system_prompt_add({}, { locale })}
+										aria-label={m.system_prompt_add({}, { locale })}
+										onclick={() => systemPromptInputEl?.click()}
+									>
+										<ScrollText class="h-3.5 w-3.5" />
+									</button>
+								{/if}
+							{/if}
 						</div>
 
 						<div class="flex items-center gap-2">

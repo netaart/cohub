@@ -36,12 +36,12 @@ import {
 const {
 	runtime,
 	cloud,
-	generationLimits = false,
+	agent = false,
 	onclose,
 }: {
 	runtime: ComposerRuntime;
 	cloud: Pick<CloudModels, "list" | "onOpen">;
-	generationLimits?: boolean;
+	agent?: boolean;
 	onclose: () => void;
 } = $props();
 
@@ -55,7 +55,7 @@ const harness = $derived(runtime.harness);
 const options = $derived(
 	localHarnessOptions(runtime.harnesses, runtime.online),
 );
-const showTabs = $derived(runtime.local || harness !== "cohub");
+const showTabs = $derived(agent && (runtime.local || harness !== "cohub"));
 
 let tabList = $state<HTMLDivElement | null>(null);
 let preview = $state<HarnessKind>("cohub");
@@ -104,7 +104,7 @@ const previewLimits = $derived(
 );
 const selectedApproval = $derived(previewApproval?.mode ?? "inherit");
 const showLimits = $derived(
-	generationLimits &&
+	agent &&
 		preview === "cohub" &&
 		Boolean(cloud.list.onGenerationPolicyModeChange),
 );

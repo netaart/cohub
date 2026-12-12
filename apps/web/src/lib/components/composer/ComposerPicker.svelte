@@ -121,7 +121,7 @@ function onPanelKeydown(event: KeyboardEvent) {
 			</button>
 		</div>
 		{#if llm && runtime && cloud}
-			{#key mode}<ComposerRuntimePanel {runtime} {cloud} generationLimits={mode === "agent"} onclose={close} />{/key}
+			{#key mode}<ComposerRuntimePanel {runtime} {cloud} agent={mode === "agent"} onclose={close} />{/key}
 		{:else if mode === "generate" && generation}
 			<ComposerGenerationPanel {generation} />
 		{/if}

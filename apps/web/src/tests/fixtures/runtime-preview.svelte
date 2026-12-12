@@ -291,7 +291,7 @@ let cloudModel = $state<{ provider: string; id: string; name?: string } | null>(
 );
 const runtime: ComposerRuntime = {
 	get harness() {
-		return harness;
+		return mode === "chat" ? "cohub" : harness;
 	},
 	get model() {
 		return localModel;
@@ -306,7 +306,9 @@ const runtime: ComposerRuntime = {
 		return !cloudOnly && status.online;
 	},
 	get harnesses() {
-		return cloudOnly ? [] : (status.capabilities?.harnesses ?? []);
+		return cloudOnly || mode === "chat"
+			? []
+			: (status.capabilities?.harnesses ?? []);
 	},
 	get models() {
 		return status.capabilities?.models ?? [];
@@ -447,6 +449,6 @@ const cloud = $derived<Pick<CloudModels, "list" | "onOpen">>({
 		<output aria-label="Approval selection">{approvalMode ?? "unset"}</output>
 		<output aria-label="Model selection">{JSON.stringify(localModel)}</output>
 		<SessionApprovals {spaceId} sessionId="55555555-5555-4555-8555-555555555555" harnessOf={() => (harness === "cohub" ? "codex" : harness)} />
-		<SessionComposer bind:value={input} bind:modelOpen={showPicker} {mode} onmodechange={(next) => (mode = next)} {runtime} {cloud} {generation} currentModel={cloudModel} onsubmit={noop} onpickattachment={noop} />
+		<SessionComposer bind:value={input} bind:modelOpen={showPicker} {mode} onmodechange={(next) => (mode = next)} {runtime} {cloud} {generation} currentModel={cloudModel} onsubmit={noop} onpickattachment={noop} onpicksystemprompt={noop} />
 	</main>
 </div>
