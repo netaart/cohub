@@ -1,5 +1,11 @@
 # @neta-art/cohub
 
+## 13.43.1
+
+### Patch Changes
+
+- 8cd8b62: Gift card links now use `/gifts/<id>#<code>`. `cohub gifts claim` accepts both the new links and earlier `/gift/<id>#<code>` links, which keep working on the web.
+
 ## 13.43.0
 
 ### Minor Changes

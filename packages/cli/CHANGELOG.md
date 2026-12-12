@@ -1,5 +1,14 @@
 # @neta-art/cohub-cli
 
+## 10.49.1
+
+### Patch Changes
+
+- f5cf482: Board scripts download Chrome 159 for rendering, matching the Chrome in cloud sandboxes.
+- 8cd8b62: Gift card links now use `/gifts/<id>#<code>`. `cohub gifts claim` accepts both the new links and earlier `/gift/<id>#<code>` links, which keep working on the web.
+- Updated dependencies [8cd8b62]
+  - @neta-art/cohub@13.43.1
+
 ## 10.49.0
 
 ### Minor Changes
