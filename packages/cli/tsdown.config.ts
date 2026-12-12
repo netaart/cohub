@@ -23,7 +23,7 @@ export default defineConfig([{
   ...shared,
   entry: { bootstrap: "src/bootstrap.ts", "runtime/worker": "src/runtime/worker.ts" },
   platform: "node",
-  target: "node24",
+  target: "node22",
   outputOptions: { chunkFileNames: "chunks/[name].js" },
   copy: BOARD_EXPORT_FONTS.map(({ pkg, file }) => ({ from: fontPath(pkg, file), to: "dist/fonts" })),
   deps: {
@@ -37,7 +37,7 @@ export default defineConfig([{
   ...shared,
   entry: { "runtime/native/pi-extension": "src/runtime/native/pi-extension.ts" },
   platform: "node",
-  target: "node24",
+  target: "node22",
   outputOptions: { codeSplitting: false },
 }, {
   ...shared,

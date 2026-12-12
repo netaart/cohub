@@ -23,7 +23,7 @@ seoDescription: 用 cohub runtime up 将本机目录与 Pi、Codex、Claude Code
 
 在电脑上运行前需要：
 
-- Node.js 24 或更新版本，且已登录 CLI（`cohub auth login`）。
+- Node.js 22.21 或更新版本，且已登录 CLI（`cohub auth login`）。
 - Windows 上还需安装 Git for Windows（或把 `COHUB_BASH` 指向 `bash.exe`），并从**非管理员终端**启动。Space 协作者会以当前系统用户身份执行命令，因此管理员终端会被拒绝。
 
 进入要连接的目录（或显式传入 `[dir]`）运行：
