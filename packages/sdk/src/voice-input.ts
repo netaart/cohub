@@ -77,6 +77,8 @@ type VoiceSession = {
   asrStarted: boolean;
   asrStartWaiter: Deferred | null;
   started: Promise<void> | null;
+  previous: Promise<void> | null;
+  ended: Deferred;
   stopRequested: boolean;
   stopTimer: Timer | null;
 };
@@ -195,6 +197,7 @@ export class VoiceInputClient {
   private hasRunSession = false;
   private idleCloseTimer: Timer | null = null;
   private session: VoiceSession | null = null;
+  private readonly sessions = new Set<VoiceSession>();
 
   constructor(options: VoiceInputClientOptions = {}) {
     this.url = resolveVoiceInputWebsocketUrl({ env: options.env, url: options.url });
@@ -210,7 +213,8 @@ export class VoiceInputClient {
   }
 
   start(callbacks: VoiceInputCallbacks = this.callbacks): Promise<void> {
-    if (this.session) return this.session.started ?? Promise.resolve();
+    const current = this.session;
+    if (current && !current.stopRequested) return current.started ?? Promise.resolve();
     const session: VoiceSession = {
       requestId: createRequestId(),
       callbacks,
@@ -221,10 +225,13 @@ export class VoiceInputClient {
       asrStarted: false,
       asrStartWaiter: null,
       started: null,
+      previous: current?.ended.promise ?? null,
+      ended: createDeferred(),
       stopRequested: false,
       stopTimer: null,
     };
     this.session = session;
+    this.sessions.add(session);
     this.clearIdleCloseTimer();
     session.started = this.runSession(session);
     return session.started;
@@ -235,7 +242,7 @@ export class VoiceInputClient {
       const microphone = this.startCapture(session);
       await Promise.all([microphone, this.startAsr(session, microphone)]);
     } catch (error) {
-      if (this.session !== session) return;
+      if (!this.sessions.has(session)) return;
       this.endSession(session, { cancel: true, notify: false });
       throw error;
     }
@@ -251,7 +258,7 @@ export class VoiceInputClient {
   }
 
   cancel() {
-    if (this.session) this.endSession(this.session, { cancel: true });
+    for (const session of [...this.sessions]) this.endSession(session, { cancel: true });
   }
 
   close() {
@@ -276,7 +283,7 @@ export class VoiceInputClient {
       throw error;
     });
     await resumed;
-    if (session.capture !== capture || session.stopRequested || this.session !== session) {
+    if (session.capture !== capture || session.stopRequested || !this.sessions.has(session)) {
       this.stopCapture(capture);
       return;
     }
@@ -294,11 +301,11 @@ export class VoiceInputClient {
 
   private async startAsr(session: VoiceSession, microphone: Promise<void>) {
     const [granted] = await Promise.all([isMicrophoneGranted(), this.connect()]);
-    if (!granted) {
-      await microphone;
-      await this.connect();
-    }
-    if (this.session !== session) return;
+    if (!granted) await microphone;
+    await session.previous;
+    if (!this.sessions.has(session)) return;
+    await this.connect();
+    if (!this.sessions.has(session)) return;
     if (this.socket?.readyState !== WEBSOCKET_OPEN) throw new Error("Voice connection closed. Try again.");
 
     const waiter = createDeferred();
@@ -309,7 +316,7 @@ export class VoiceInputClient {
   }
 
   private handleAudio(session: VoiceSession, samples: Float32Array, sampleRate: number) {
-    if (this.session !== session || session.stopRequested) return;
+    if (!this.sessions.has(session) || session.stopRequested) return;
     session.callbacks.onLevel?.(rootMeanSquare(samples));
     const resampled = resampleTo16k(samples, sampleRate);
     for (const sample of resampled) session.pendingSamples.push(sample);
@@ -343,8 +350,10 @@ export class VoiceInputClient {
   }
 
   private endSession(session: VoiceSession, options: { cancel?: boolean; error?: string; notify?: boolean } = {}) {
-    if (this.session !== session) return;
-    this.session = null;
+    if (!this.sessions.has(session)) return;
+    this.sessions.delete(session);
+    if (this.session === session) this.session = null;
+    session.ended.resolve();
     if (session.stopTimer) globalThis.clearTimeout(session.stopTimer);
     session.asrStartWaiter?.reject(new Error("Voice input ended"));
     session.asrStartWaiter = null;
@@ -354,7 +363,7 @@ export class VoiceInputClient {
     session.pendingAudio = [];
     if (options.error) session.callbacks.onError?.(options.error);
     if (options.notify !== false) session.callbacks.onDone?.();
-    if (this.socket) this.scheduleIdleClose();
+    if (this.socket && this.sessions.size === 0) this.scheduleIdleClose();
   }
 
   private releaseCapture(session: VoiceSession) {
@@ -376,7 +385,7 @@ export class VoiceInputClient {
   private connect(): Promise<void> {
     if (this.connectPromise) return this.connectPromise;
     if (this.socket?.readyState === WEBSOCKET_OPEN && this.authenticated) {
-      if (this.session?.asrRequested || Date.now() - this.lastMessageAt < STALE_CONNECTION_MS) return Promise.resolve();
+      if ([...this.sessions].some((session) => session.asrRequested) || Date.now() - this.lastMessageAt < STALE_CONNECTION_MS) return Promise.resolve();
       this.closeSocket();
     }
     this.connectPromise = this.withConnectionTimeout(this.openAndAuthenticate())
@@ -399,7 +408,7 @@ export class VoiceInputClient {
       await this.authenticate(socket, await this.readAccessToken(true));
     }
     this.startHeartbeat();
-    if (!this.session) this.scheduleIdleClose();
+    if (this.sessions.size === 0) this.scheduleIdleClose();
   }
 
   private async readAccessToken(forceRefresh: boolean) {
@@ -461,9 +470,11 @@ export class VoiceInputClient {
       return;
     }
 
-    const session = this.session;
     const requestId = typeof message.requestId === "string" ? message.requestId : null;
-    if (!session || (requestId && requestId !== session.requestId)) return;
+    const session = requestId
+      ? [...this.sessions].find((candidate) => candidate.requestId === requestId)
+      : this.session;
+    if (!session) return;
     const text = typeof message.payload?.text === "string" ? message.payload.text : "";
 
     switch (message.type) {
@@ -504,13 +515,13 @@ export class VoiceInputClient {
     this.authWaiter?.reject(new Error("Voice connection closed"));
     this.authWaiter = null;
 
-    const session = this.session;
-    if (!session) return;
-    if (session.asrStartWaiter) {
-      session.asrStartWaiter.reject(new Error(error));
-      session.asrStartWaiter = null;
-    } else if (session.asrStarted) {
-      this.endSession(session, { error });
+    for (const session of [...this.sessions]) {
+      if (session.asrStartWaiter) {
+        session.asrStartWaiter.reject(new Error(error));
+        session.asrStartWaiter = null;
+      } else if (session.asrStarted) {
+        this.endSession(session, { error });
+      }
     }
   }
 
@@ -563,7 +574,7 @@ export class VoiceInputClient {
       ? this.idleConnectionTimeoutMs
       : Math.min(this.idleConnectionTimeoutMs, PREPARED_IDLE_CONNECTION_TIMEOUT_MS);
     this.idleCloseTimer = globalThis.setTimeout(() => {
-      if (!this.session) this.closeSocket();
+      if (this.sessions.size === 0) this.closeSocket();
     }, timeout);
   }
 

@@ -301,11 +301,13 @@ const mentionMenuPlacement = $derived<ComposerMenuPlacement>(
 let showModeMenu = $state(false);
 let selectedModeSuggestionIndex = $state(0);
 let dismissedModeSuggestionDraft = $state<string | null>(null);
-let voiceState = $state<"idle" | "starting" | "listening" | "stopping">("idle");
-let voiceSessionToken = 0;
+type VoiceSegment = { text: string; partial: string; done: boolean };
+let voiceState = $state<"idle" | "starting" | "listening">("idle");
+let voiceEpoch = 0;
+let voiceSegments: VoiceSegment[] = [];
+let voiceLatest: VoiceSegment | null = null;
 let voicePrefix = "";
 let voiceSuffix = "";
-let voiceCommittedText = "";
 let voiceDraft = "";
 let voiceButtonEl = $state<HTMLButtonElement | null>(null);
 let voiceError = $state<string | null>(null);
@@ -698,17 +700,18 @@ function applyComposerModeCommand(next: ComposerMode) {
 	});
 }
 
-function applyVoiceText(partialText = "") {
+function renderVoiceText() {
 	if (value !== voiceDraft) {
 		closeVoiceInput();
 		return;
 	}
-	value = voicePrefix + voiceCommittedText + partialText + voiceSuffix;
+	const text = voiceSegments
+		.map((segment) => segment.text + segment.partial)
+		.join("");
+	value = voicePrefix + text + voiceSuffix;
 	voiceDraft = value;
 	requestAnimationFrame(() => {
-		const cursor =
-			voicePrefix.length + voiceCommittedText.length + partialText.length;
-		setTextareaSelection(cursor);
+		setTextareaSelection(voicePrefix.length + text.length);
 		resizeTextarea();
 		refreshMentionState();
 	});
@@ -721,44 +724,54 @@ $effect(() => {
 
 async function startVoiceInput() {
 	if (disabled || sending || voiceState !== "idle") return;
-	const token = ++voiceSessionToken;
-	const isCurrent = () => token === voiceSessionToken;
+	const client = getVoiceInputClient();
+	const continuing = voiceSegments.length > 0 && value === voiceDraft;
+	if (!continuing) {
+		closeVoiceInput();
+		client.cancel();
+		syncCaretFromDom();
+		voicePrefix = value.slice(0, caret.start);
+		voiceSuffix = value.slice(caret.end);
+		voiceDraft = value;
+	}
+	const epoch = voiceEpoch;
+	const segment: VoiceSegment = { text: "", partial: "", done: false };
+	voiceSegments.push(segment);
+	voiceLatest = segment;
+	const live = () => epoch === voiceEpoch;
+	const latest = () => live() && voiceLatest === segment;
 	voiceError = null;
 	voiceDenied = false;
 	voiceState = "starting";
-	syncCaretFromDom();
-	voicePrefix = value.slice(0, caret.start);
-	voiceSuffix = value.slice(caret.end);
-	voiceCommittedText = "";
-	voiceDraft = value;
-	const client = getVoiceInputClient();
-	client.cancel();
 	try {
 		await client.start({
 			onListening: () => {
 				rememberVoiceInputUse();
-				if (isCurrent() && voiceState === "starting") voiceState = "listening";
+				if (latest() && voiceState === "starting") voiceState = "listening";
 			},
 			onLevel: (level) => {
-				if (isCurrent()) setVoiceLevel(level);
+				if (latest() && voiceState === "listening") setVoiceLevel(level);
 			},
 			onPartial: (text) => {
-				if (isCurrent()) applyVoiceText(text);
+				if (!live()) return;
+				segment.partial = text;
+				renderVoiceText();
 			},
 			onFinal: (text) => {
-				if (!isCurrent()) return;
-				voiceCommittedText += text;
-				applyVoiceText();
+				if (!live()) return;
+				segment.text += text;
+				segment.partial = "";
+				renderVoiceText();
 			},
 			onError: (message) => {
-				if (isCurrent()) voiceError = message;
+				if (live()) voiceError = message;
 			},
 			onDone: () => {
-				if (isCurrent()) resetVoiceInput();
+				if (live()) finishVoiceSegment(segment);
 			},
 		});
 	} catch (error) {
-		if (!isCurrent()) return;
+		if (!live()) return;
 		voiceDenied =
 			error instanceof DOMException && error.name === "NotAllowedError";
 		voiceError = voiceDenied
@@ -766,18 +779,23 @@ async function startVoiceInput() {
 			: error instanceof Error
 				? error.message
 				: "Voice input failed";
-		resetVoiceInput();
+		finishVoiceSegment(segment);
 	}
 }
 
+function finishVoiceSegment(segment: VoiceSegment) {
+	segment.done = true;
+	if (voiceLatest === segment) stopVoiceIndicator();
+	if (voiceSegments.every((item) => item.done)) voiceSegments = [];
+}
+
 function toggleVoiceInput() {
-	if (voiceState === "idle") void startVoiceInput();
-	else if (voiceState === "starting") closeVoiceInput();
-	else if (voiceState === "listening") {
-		voiceState = "stopping";
-		setVoiceLevel(0);
-		getVoiceInputClient().stop();
+	if (voiceState === "idle") {
+		void startVoiceInput();
+		return;
 	}
+	stopVoiceIndicator();
+	getVoiceInputClient().stop();
 }
 
 function prewarmVoiceInput() {
@@ -791,15 +809,17 @@ function setVoiceLevel(level: number) {
 	);
 }
 
-function resetVoiceInput() {
-	voiceSessionToken += 1;
+function stopVoiceIndicator() {
+	voiceLatest = null;
 	voiceState = "idle";
 	setVoiceLevel(0);
 }
 
 function closeVoiceInput() {
-	if (voiceState === "idle") return;
-	resetVoiceInput();
+	if (voiceSegments.length === 0) return;
+	voiceEpoch += 1;
+	voiceSegments = [];
+	stopVoiceIndicator();
 	getVoiceInputClient().cancel();
 }
 
@@ -1878,7 +1898,7 @@ const hideQuickActionsForShortViewport = $derived(
 								type="button"
 								bind:this={voiceButtonEl}
 								class={`voice-record-button relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border disabled:cursor-not-allowed disabled:opacity-50 ${voiceState === 'listening' ? 'voice-record-button-live border-brand/45 bg-brand text-brand-contrast-fg' : voiceState === 'idle' ? 'border-transparent text-text-tertiary hover:bg-bg-hover hover:text-text-primary' : 'border-border-subtle bg-bg-hover-strong text-text-secondary'}`}
-								disabled={voiceState === "idle" ? disabled || sending : voiceState === "stopping"}
+								disabled={voiceState === "idle" && (disabled || sending)}
 								title={voiceState === "idle" ? m.composer_start_voice({}, { locale }) : m.composer_stop_voice({}, { locale })}
 								aria-label={voiceState === "idle" ? m.composer_start_voice({}, { locale }) : m.composer_stop_voice({}, { locale })}
 								aria-pressed={voiceState !== "idle"}

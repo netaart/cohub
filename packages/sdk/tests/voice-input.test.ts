@@ -67,43 +67,55 @@ const installFakeAudio = (t: TestContext) => {
   });
 };
 
-const nextStart = async (socket: () => FakeSocket | undefined, count: number) => {
-  for (let i = 0; i < 50; i += 1) {
-    const starts = socket()?.sent.filter((message) => message.type === "asr.start") ?? [];
-    if (starts.length > count) return starts.at(-1)?.requestId;
-    await new Promise((resolve) => setTimeout(resolve));
-  }
-  throw new Error("asr.start was not sent");
-};
+const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
+const speak = () => processor?.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(3200) } });
 
-test("sessions reuse one connection and keep audio spoken before the service is ready", async (t) => {
+test("a new recording starts while the previous one finishes, on the same connection", async (t) => {
   installFakeAudio(t);
   const client = new VoiceInputClient({
     url: "wss://voice.test/asr/ws",
     getAccessToken: () => "token",
     WebSocketImpl: FakeSocket,
   });
+  const sent = () => sockets[0]?.sent.map((message) => [message.type, message.requestId]) ?? [];
+  const reply = (type: string, requestId: string | undefined, text?: string) =>
+    sockets[0]?.reply({ type, requestId, payload: { text } });
 
-  for (let i = 0; i < 2; i += 1) {
-    const started = client.start();
-    const requestId = await nextStart(() => sockets[0], i);
-    const socket = sockets[0] as FakeSocket;
-    const before = socket.sent.length;
+  const finals: string[] = [];
+  const first = client.start({ onFinal: (text) => finals.push(text) });
+  await tick();
+  const firstId = sockets[0]?.sent.at(-1)?.requestId;
+  reply("asr.started", firstId);
+  await first;
+  speak();
+  client.stop();
 
-    processor?.onaudioprocess?.({ inputBuffer: { getChannelData: () => new Float32Array(3200) } });
-    client.stop();
-    assert.equal(socket.sent.length, before);
+  let listening = false;
+  const second = client.start({ onListening: () => { listening = true; } });
+  await tick();
+  assert.ok(listening);
+  speak();
+  client.stop();
+  assert.equal(sent().filter(([type]) => type === "asr.start").length, 1);
 
-    socket.reply({ type: "asr.started", requestId });
-    await started;
-    assert.deepEqual(
-      socket.sent.slice(before).map((message) => [message.type, message.requestId]),
-      [["asr.audio", requestId], ["asr.stop", requestId]],
-    );
-    socket.reply({ type: "asr.done", requestId });
-  }
+  reply("asr.final", firstId, "one");
+  reply("asr.done", firstId);
+  await tick();
+  const secondId = sockets[0]?.sent.at(-1)?.requestId;
+  assert.notEqual(secondId, firstId);
+  reply("asr.started", secondId);
+  await second;
 
+  assert.deepEqual(finals, ["one"]);
+  assert.deepEqual(sent(), [
+    ["auth", undefined],
+    ["asr.start", firstId],
+    ["asr.audio", firstId],
+    ["asr.stop", firstId],
+    ["asr.start", secondId],
+    ["asr.audio", secondId],
+    ["asr.stop", secondId],
+  ]);
   assert.equal(sockets.length, 1);
-  assert.equal(sockets[0]?.sent.filter((message) => message.type === "auth").length, 1);
   client.close();
 });
