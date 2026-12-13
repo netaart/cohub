@@ -6,6 +6,7 @@ import {
 	type ParsedCohubAppLink,
 	parseAppMentionUri,
 } from "./app.ts";
+import { parseConnectionMentionUri } from "./connection.ts";
 import { applyLinkReplacements } from "./link-replace.ts";
 import {
 	buildSpaceMentionHref,
@@ -35,6 +36,13 @@ export type ResourceMentionTextToken =
 			uri: string;
 	  }
 	| {
+			type: "connectionMention";
+			label: string;
+			connectionId: string;
+			raw: string;
+			uri: string;
+	  }
+	| {
 			type: "appMention";
 			label: string;
 			username: string;
@@ -47,7 +55,7 @@ export type ResourceMentionTextToken =
 	  };
 
 const RESOURCE_MENTION_PATTERN =
-	/@\[([^\]\n]+)\]\((cohub:\/\/(?:spaces|apps|users)\/[^\s)]+)\)/g;
+	/@\[([^\]\n]+)\]\((cohub:\/\/(?:spaces|apps|users|connections)\/[^\s)]+)\)/g;
 const VALID_MENTION_PREFIX_PATTERN = /[\s([{<:,;!?，。！？、；：]/;
 
 function isMentionBoundary(text: string, index: number) {
@@ -72,7 +80,8 @@ export function tokenizeResourceMentionText(
 		const space = parseSpaceMentionUri(uri);
 		const app = parseAppMentionUri(uri);
 		const userUuid = parseUserMentionUri(uri);
-		if (!raw || !label || (!space && !app && !userUuid)) {
+		const connectionId = parseConnectionMentionUri(uri);
+		if (!raw || !label || (!space && !app && !userUuid && !connectionId)) {
 			tokens.push({ type: "text", text: raw });
 		} else if (space) {
 			tokens.push({
@@ -86,6 +95,8 @@ export function tokenizeResourceMentionText(
 			});
 		} else if (userUuid) {
 			tokens.push({ type: "userMention", label, userUuid, raw, uri });
+		} else if (connectionId) {
+			tokens.push({ type: "connectionMention", label, connectionId, raw, uri });
 		} else if (app) {
 			tokens.push({
 				type: "appMention",

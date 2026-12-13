@@ -123,8 +123,10 @@ export const notificationPath = (notice: Pick<Notice, "spaceId" | "sessionId" | 
 export const notificationTag = (notice: Pick<Notice, "groupKey">) => `notification:${notice.groupKey}`;
 
 export const USER_MENTION_URI_PREFIX = "cohub://users/";
+export const mentionLabel = (label: string, fallback: string) =>
+  label.replace(/[[\]\\]/g, "").replace(/\s+/g, " ").trim() || fallback;
 export const buildUserMentionMarkdown = (input: { userUuid: string; label: string }) =>
-  `@[${input.label.replace(/[[\]\\]/g, "").replace(/\s+/g, " ").trim() || "user"}](${USER_MENTION_URI_PREFIX}${input.userUuid})`;
+  `@[${mentionLabel(input.label, "user")}](${USER_MENTION_URI_PREFIX}${input.userUuid})`;
 
 export const NOTIFICATION_TURN_JOB = "notifications.turn";
 export type NotificationTurnJobData = {

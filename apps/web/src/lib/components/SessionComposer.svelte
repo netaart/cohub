@@ -3,6 +3,7 @@ import type { ViewportContext } from "@cohub/protocol";
 import { harnessLabel } from "@cohub/protocol/runtime";
 import type {
 	BillingConversionIntent,
+	Connection,
 	PromptTemplateCatalogEntry,
 	SkillCatalogEntry,
 	SpaceMember,
@@ -18,10 +19,10 @@ import type {
 	CloudModels,
 	ComposerRuntime,
 } from "#lib/components/composer/runtime-picker.ts";
+import MentionMenu from "#lib/components/MentionMenu.svelte";
 import { mediaLightbox } from "#lib/components/media-lightbox.svelte.ts";
 import SessionChatQuickActions from "#lib/components/SessionChatQuickActions.svelte";
 import SlashCommandMenu from "#lib/components/SlashCommandMenu.svelte";
-import SpaceMentionMenu from "#lib/components/SpaceMentionMenu.svelte";
 import UploadProgress from "#lib/components/UploadProgress.svelte";
 import ViewportContextBlocks from "#lib/components/ViewportContextBlocks.svelte";
 import {
@@ -59,6 +60,8 @@ import {
 	isSystemPromptFileName,
 	SYSTEM_PROMPT_ACCEPT,
 } from "#lib/composer-system-prompt.ts";
+import { connectionService } from "#lib/features/connections/connector-copy.ts";
+import * as account from "#lib/features/settings/account-data.ts";
 import type { PromptQuickAction } from "#lib/features/space/modules/prompt-template-controller.svelte.ts";
 import {
 	canOpenHostPermissionSettings,
@@ -69,6 +72,16 @@ import { isComposingKeyboardEvent } from "#lib/keyboard.ts";
 import { useShortViewport } from "#lib/layout/compact-shell.svelte.ts";
 import { getCohubAppLinkKey, parseCohubAppUrls } from "#lib/mentions/app.ts";
 import { resolveCohubAppLinkMentionLabels } from "#lib/mentions/app-link-resolve.ts";
+import {
+	buildConnectionMentionSnippet,
+	matchConnectionMentions,
+} from "#lib/mentions/connection.ts";
+import {
+	buildMentionView,
+	type MentionSuggestion,
+	type MentionTab,
+	nextMentionTab,
+} from "#lib/mentions/mention-view.ts";
 import {
 	loadOfficialSpaceMention,
 	peekOfficialSpaceMention,
@@ -109,7 +122,6 @@ import {
 } from "#lib/mentions/space-trigger.ts";
 import {
 	buildUserMentionSnippet,
-	type MentionSuggestion,
 	matchMemberMentions,
 } from "#lib/mentions/user.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -277,6 +289,7 @@ const mentionResults = new StableResults<MentionSuggestion>(
 );
 let officialSpaceMention = $state<SpaceMentionSuggestion | null>(null);
 let mentionMembers = $state<SpaceMember[]>([]);
+let mentionConnections = $state.raw<readonly Connection[]>([]);
 let spaceMentionHoldExpired = $state(false);
 let spaceMentionHoldTimer: number | null = null;
 let spaceMentionRemoteError = $state<string | null>(null);
@@ -289,6 +302,8 @@ let pastedAppResolveController: AbortController | null = null;
 let spaceMentionTrigger = $state<SpaceMentionTrigger | null>(null);
 /** Dismissed trigger key; stays closed until the active @token changes. */
 let dismissedSpaceMentionKey: string | null = null;
+let mentionTab = $state<MentionTab>("all");
+let mentionTabTriggerKey: string | null = null;
 /** Reactive caret — never read DOM selection inside effects. */
 let caret = $state<TextCaret>({ start: 0, end: 0 });
 let caretSyncFrame: number | null = null;
@@ -486,6 +501,15 @@ const peopleMentionItems = $derived(
 			)
 		: [],
 );
+const connectionMentionItems = $derived(
+	spaceMentionTrigger
+		? matchConnectionMentions(
+				mentionConnections,
+				spaceMentionTrigger.query,
+				(connection) => connectionService(connection, locale),
+			)
+		: [],
+);
 $effect.pre(() => {
 	if (!spaceMentionKey) {
 		mentionResults.reset();
@@ -493,10 +517,17 @@ $effect.pre(() => {
 	}
 	mentionResults.present(
 		spaceMentionKey,
-		spaceMentionItems && [...spaceMentionItems, ...peopleMentionItems],
+		spaceMentionItems && [
+			...spaceMentionItems,
+			...connectionMentionItems,
+			...peopleMentionItems,
+		],
 	);
 });
-const mentionItems = $derived(mentionResults.items as MentionSuggestion[]);
+const mentionView = $derived(
+	buildMentionView(mentionResults.items as MentionSuggestion[], mentionTab),
+);
+const mentionItems = $derived(mentionView.items);
 const spaceMentionHolding = $derived(
 	!spaceMentionKey || !mentionResults.settledFor(spaceMentionKey),
 );
@@ -514,24 +545,14 @@ const spaceMentionLoading = $derived(
 			!spaceMentionRemoteLanded &&
 			!spaceMentionRemoteError),
 );
-const spaceMentionStatus = $derived.by(() => {
-	const query = spaceMentionTrigger?.query.trim() ?? "";
-	if (!query) return "Mention another space";
-	if (spaceMentionHolding) return m.mention_searching_spaces({}, { locale });
-	if (spaceMentionRemoteError)
-		return `Local results only · ${spaceMentionRemoteError}`;
-	if (spaceMentionLoading)
-		return `Local ${mentionItems.length} · syncing server…`;
-	const count = spaceMentionItems?.length ?? 0;
-	return `${count} space${count === 1 ? "" : "s"}`;
-});
 const shouldPrepareComposerMentionMirror = $derived(
 	!isTextareaFocused &&
 		value.length <= COMPOSER_MENTION_MIRROR_TEXT_LIMIT &&
 		value.includes("@[") &&
 		(value.includes("](cohub://spaces/") ||
 			value.includes("](cohub://apps/") ||
-			value.includes("](cohub://users/")),
+			value.includes("](cohub://users/") ||
+			value.includes("](cohub://connections/")),
 );
 const composerMentionTokens = $derived.by<ResourceMentionTextToken[]>(() =>
 	shouldPrepareComposerMentionMirror ? tokenizeResourceMentionText(value) : [],
@@ -919,6 +940,7 @@ function refreshMentionState(options?: { forceOpen?: boolean }) {
 
 	if (!activeTrigger) {
 		dismissedSpaceMentionKey = null;
+		mentionTabTriggerKey = null;
 		if (showSpaceMentions) showSpaceMentions = false;
 		scheduleSpaceMentionSearch(null);
 		return;
@@ -926,6 +948,10 @@ function refreshMentionState(options?: { forceOpen?: boolean }) {
 
 	const key = spaceMentionTriggerKey(activeTrigger);
 	if (options?.forceOpen) dismissedSpaceMentionKey = null;
+	if (mentionTabTriggerKey !== key) {
+		mentionTabTriggerKey = key;
+		if (mentionTab !== "all") selectMentionTab("all");
+	}
 
 	const shouldOpen = isTextareaFocused && dismissedSpaceMentionKey !== key;
 	if (showSpaceMentions !== shouldOpen) showSpaceMentions = shouldOpen;
@@ -1004,6 +1030,7 @@ function handleComposerFocus() {
 	syncCaretFromDom();
 	refreshMentionState();
 	prewarmSpaceMentionCorpus(authStore.userUuid);
+	if (authStore.userUuid) void account.connections.load();
 	if (hasUsedVoiceInput()) prewarmVoiceInput();
 	if (
 		slashCommandActive &&
@@ -1071,6 +1098,12 @@ function selectSpaceMentionIndex(index: number) {
 	selectedSpaceMentionId = mentionItems[index]?.id ?? null;
 }
 
+function selectMentionTab(tab: MentionTab) {
+	mentionTab = tab;
+	selectedSpaceMentionIndex = 0;
+	selectedSpaceMentionId = null;
+}
+
 function refreshMentionMembers() {
 	const spaceId = currentSpaceId;
 	if (!spaceId) {
@@ -1121,6 +1154,7 @@ function refreshSpaceMentionCorpus(retry = true) {
 function openSpaceMentionSearch() {
 	refreshOfficialSpaceMention();
 	refreshMentionMembers();
+	mentionConnections = account.connections.data?.connections ?? [];
 	spaceMentionCorpus = peekSpaceMentionCorpus(authStore.userUuid);
 	if (!spaceMentionCorpus.loaded) {
 		spaceMentionHoldTimer = window.setTimeout(() => {
@@ -1192,7 +1226,9 @@ function applySpaceMention(item: MentionSuggestion) {
 	const snippet =
 		item.type === "user"
 			? buildUserMentionSnippet(item)
-			: `${buildSpaceMentionMarkdown({ spaceId: item.spaceId, label: item.name })} `;
+			: item.type === "connection"
+				? buildConnectionMentionSnippet(item)
+				: `${buildSpaceMentionMarkdown({ spaceId: item.spaceId, label: item.name })} `;
 	value = value.slice(0, trigger.start) + snippet + value.slice(trigger.end);
 	showSpaceMentions = false;
 	spaceMentionTrigger = null;
@@ -1670,8 +1706,13 @@ const hideQuickActionsForShortViewport = $derived(
 							}
 
 							if (showSpaceMentions) {
+								if (event.key === 'Tab' && event.shiftKey) {
+									event.preventDefault();
+									selectMentionTab(nextMentionTab(mentionTab, mentionView.filled));
+									return;
+								}
 								const action = getMenuNavAction(event);
-								if (action === 'accept' && spaceMentionHolding && (localSpaceMentionItems.length > 0 || peopleMentionItems.length > 0)) {
+								if (action === 'accept' && spaceMentionHolding && (localSpaceMentionItems.length > 0 || connectionMentionItems.length > 0 || peopleMentionItems.length > 0)) {
 									event.preventDefault();
 									queuedMentionAccept = spaceMentionKey;
 									return;
@@ -1780,14 +1821,17 @@ const hideQuickActionsForShortViewport = $derived(
 						/>
 					{/if}
 
-					<SpaceMentionMenu
+					<MentionMenu
 						open={showSpaceMentions}
 						placement={mentionMenuPlacement}
 						items={mentionItems}
+						tab={mentionTab}
+						filled={mentionView.filled}
 						query={spaceMentionTrigger?.query ?? ""}
 						selectedIndex={selectedSpaceMentionIndex}
 						loading={spaceMentionLoading}
-						status={spaceMentionStatus}
+						failed={spaceMentionRemoteError !== null}
+						ontab={selectMentionTab}
 						onhighlight={(index) => {
 							selectSpaceMentionIndex(index);
 						}}

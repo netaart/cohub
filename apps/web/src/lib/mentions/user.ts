@@ -1,6 +1,5 @@
 import { buildUserMentionMarkdown } from "@cohub/protocol";
 import type { SpaceMember } from "@neta-art/cohub";
-import type { SpaceMentionSuggestion } from "./space.ts";
 
 export type UserMentionSuggestion = {
 	type: "user";
@@ -11,9 +10,7 @@ export type UserMentionSuggestion = {
 	avatarUrl: string | null;
 };
 
-export type MentionSuggestion = SpaceMentionSuggestion | UserMentionSuggestion;
-
-const MAX_PEOPLE = 5;
+const MAX_PEOPLE = 50;
 
 export function matchMemberMentions(
 	members: readonly SpaceMember[],

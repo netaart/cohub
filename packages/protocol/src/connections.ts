@@ -1,5 +1,6 @@
 import type { ChannelProvider } from "./gateway/index.js";
 import type { ChannelConfig, ChannelHealth, ChannelHealthReasonCode, ChannelRuntimeState } from "./gateway/types.js";
+import { mentionLabel } from "./notifications.js";
 import { CONNECTION_HOOK_SOURCE } from "./space-hooks.js";
 
 export const CONNECTOR_IDS = ["discord", "discord_bot", "feishu", "feishu_bot", "qq_bot", "wechat"] as const;
@@ -118,6 +119,10 @@ export type Connection = {
 };
 
 export const connectionTitle = (connection: Pick<Connection, "name" | "label">) => connection.name || connection.label;
+
+export const CONNECTION_MENTION_URI_PREFIX = "cohub://connections/";
+export const buildConnectionMentionMarkdown = (input: { connectionId: string; label: string }) =>
+  `@[${mentionLabel(input.label, "connection")}](${CONNECTION_MENTION_URI_PREFIX}${input.connectionId})`;
 
 export type ConnectionUpdateInput = {
   name?: string | null;

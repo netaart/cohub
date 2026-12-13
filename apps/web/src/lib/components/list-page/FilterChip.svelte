@@ -9,6 +9,7 @@ import {
 let {
 	label,
 	active = false,
+	disabled = false,
 	href,
 	onclick,
 	kind = "tab",
@@ -21,6 +22,7 @@ let {
 }: {
 	label: string;
 	active?: boolean;
+	disabled?: boolean;
 	href?: string;
 	onclick?: (event: MouseEvent) => void;
 	kind?: "tab" | "toggle" | "action";
@@ -49,7 +51,9 @@ const className = $derived(
 	`relative inline-flex h-8 max-w-[200px] shrink-0 select-none items-center gap-1.5 rounded-[7px] px-[var(--list-row-pad-x)] text-[12px] font-medium transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 lg:h-7 lg:rounded-[6px] ${
 		active
 			? activeClass
-			: "text-text-tertiary hover:bg-bg-hover hover:text-text-secondary"
+			: disabled
+				? "text-text-placeholder opacity-60"
+				: "text-text-tertiary hover:bg-bg-hover hover:text-text-secondary"
 	}`,
 );
 </script>
@@ -77,6 +81,7 @@ const className = $derived(
 		{...rest}
 		bind:this={ref}
 		type="button"
+		{disabled}
 		class={className}
 		data-filter-chip
 		data-active={active}
