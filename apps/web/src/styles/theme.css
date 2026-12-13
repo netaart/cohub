@@ -189,6 +189,11 @@
 	--spacing-workspace: 2rem;
 
 	/* Motion; mirrored in #lib/motion.ts */
+	--motion-touch: 100ms;
+	--motion-fast: 120ms;
+	--motion-standard: 160ms;
+	--default-transition-duration: var(--motion-fast);
+	--default-transition-timing-function: var(--ease-out);
 	--ease-out: cubic-bezier(0.16, 1, 0.3, 1);
 	--ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
 

@@ -3665,22 +3665,6 @@ const headerActions = {
 {/if}
 
 <style>
-  @keyframes cohub-scroll-to-bottom-in {
-    from {
-      opacity: 0;
-      transform: translate(-50%, 8px);
-    }
-    to {
-      opacity: 1;
-      transform: translate(-50%, 0);
-    }
-  }
-  @media (prefers-reduced-motion: reduce) {
-    :global(button[aria-label="Scroll to bottom"]) {
-      animation: none !important;
-    }
-  }
-
   /*
    * Files column shell: clip the whole (preview + tree) unit when the header
    * hides files. 0fr / 1fr grid is width-accurate without measuring the
@@ -3749,8 +3733,7 @@ const headerActions = {
       pointer-events: none;
       transition:
         flex var(--motion-panel-duration) var(--ease-out),
-        opacity var(--motion-panel-fade-collapse-duration)
-          var(--motion-panel-collapse-ease);
+        opacity var(--motion-panel-fade-collapse-duration) var(--ease-out);
     }
   }
 
@@ -3806,7 +3789,7 @@ const headerActions = {
     font-size: 12px;
     font-weight: 500;
     pointer-events: none;
-    animation: main-collapse-hint-in 140ms ease-out;
+    animation: main-collapse-hint-in var(--motion-fast) var(--ease-out);
   }
 
   .main-collapse-hint > span {
@@ -3839,6 +3822,7 @@ const headerActions = {
   }
 
   :global(.port-ready-toast) {
+    --toast-offset: -4px;
     position: fixed;
     left: 50%;
     top: calc(58px + env(safe-area-inset-top, 0px));
@@ -3866,7 +3850,7 @@ const headerActions = {
     font-size: 12px;
     font-weight: 500;
     text-decoration: none;
-    transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+    transition: background var(--motion-fast) var(--ease-out), border-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
   }
   :global(.port-ready-action:hover) {
     border-color: var(--border-strong);
@@ -3893,7 +3877,7 @@ const headerActions = {
     background: transparent;
     color: var(--text-tertiary);
     cursor: pointer;
-    transition: background 120ms ease, color 120ms ease;
+    transition: background var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
   }
   :global(.port-ready-close:hover) {
     background: var(--bg-hover);
@@ -3910,33 +3894,6 @@ const headerActions = {
       align-items: stretch;
       flex-direction: column;
       gap: 8px;
-    }
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    :global(.port-ready-toast) {
-      animation: port-ready-toast-enter 140ms ease-out;
-    }
-  }
-  @keyframes port-ready-toast-enter {
-    from {
-      opacity: 0;
-      transform: translate(-50%, -4px);
-    }
-    to {
-      opacity: 1;
-      transform: translate(-50%, 0);
-    }
-  }
-  @media (max-width: 640px) and (prefers-reduced-motion: no-preference) {
-    @keyframes port-ready-toast-enter {
-      from {
-        opacity: 0;
-        transform: translateY(-4px);
-      }
-      to {
-        opacity: 1;
-        transform: translateY(0);
-      }
     }
   }
   /* File viewer */
@@ -4038,9 +3995,9 @@ const headerActions = {
     font-weight: 500;
     cursor: pointer;
     transition:
-      background-color 120ms ease,
-      color 120ms ease,
-      box-shadow 120ms ease;
+      background-color var(--motion-fast) var(--ease-out),
+      color var(--motion-fast) var(--ease-out),
+      box-shadow var(--motion-fast) var(--ease-out);
     white-space: nowrap;
   }
   :global(.segmented-btn:hover) { color: var(--text-secondary); }

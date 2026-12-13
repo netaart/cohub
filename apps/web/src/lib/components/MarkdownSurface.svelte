@@ -7,6 +7,7 @@ import {
 	untrack,
 } from "svelte";
 import { mediaLightbox } from "#lib/components/media-lightbox.svelte.ts";
+import { copyWithFeedback } from "#lib/copy-feedback.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { createLazyModuleLoader } from "#lib/lazy-module.ts";
 import { createMarkdownRegion } from "#lib/markdown-dom.ts";
@@ -54,7 +55,6 @@ let region: {
 	element: HTMLElement;
 	dom: ReturnType<typeof createMarkdownRegion>;
 } | null = null;
-let copyResetTimer: ReturnType<typeof setTimeout> | null = null;
 let workspaceAssets: {
 	load: ReturnType<typeof createWorkspaceAssetLoader>;
 	signal: AbortSignal;
@@ -507,58 +507,39 @@ function renderDiagrams() {
 		});
 }
 
+const copyLabel = $derived(m.copy({}, { locale: getLocale() }));
+
+function wrapCodeBlock(pre: HTMLPreElement) {
+	const wrapper = document.createElement("div");
+	wrapper.className = "markdown-code-block";
+	pre.parentNode?.insertBefore(wrapper, pre);
+	const button = document.createElement("button");
+	button.type = "button";
+	button.className = "markdown-code-copy copy-feedback";
+	button.dataset.codeCopy = "";
+	button.innerHTML = COPY_ICON + CHECK_ICON;
+	wrapper.append(pre, button);
+	return button;
+}
+
 function enhanceCodeBlocks(
 	root: HTMLElement,
 	include: (pre: HTMLPreElement) => boolean,
 ) {
 	for (const pre of root.querySelectorAll("pre")) {
 		if (!include(pre)) continue;
-		if (pre.parentElement?.classList.contains("markdown-code-block")) continue;
-
-		const wrapper = document.createElement("div");
-		wrapper.className = "markdown-code-block";
-		pre.parentNode?.insertBefore(wrapper, pre);
-		wrapper.appendChild(pre);
-
-		const button = document.createElement("button");
-		button.type = "button";
-		button.className = "markdown-code-copy";
-		button.dataset.codeCopy = "";
-		button.innerHTML = COPY_ICON;
-		button.setAttribute("aria-label", "Copy code");
-		button.title = "Copy code";
-		wrapper.appendChild(button);
+		const button = pre.parentElement?.classList.contains("markdown-code-block")
+			? pre.nextElementSibling
+			: wrapCodeBlock(pre);
+		if (
+			!(button instanceof HTMLButtonElement) ||
+			button.dataset.copyLabel === copyLabel
+		)
+			continue;
+		button.dataset.copyLabel = copyLabel;
+		button.title = copyLabel;
+		button.setAttribute("aria-label", copyLabel);
 	}
-}
-
-async function copyText(text: string) {
-	if (navigator.clipboard?.writeText) {
-		await navigator.clipboard.writeText(text);
-		return;
-	}
-
-	const textArea = document.createElement("textarea");
-	textArea.value = text;
-	textArea.style.position = "fixed";
-	textArea.style.opacity = "0";
-	document.body.appendChild(textArea);
-	textArea.select();
-	document.execCommand("copy");
-	textArea.remove();
-}
-
-function markCopied(button: HTMLButtonElement) {
-	button.innerHTML = CHECK_ICON;
-	button.classList.add("copied");
-	button.setAttribute("aria-label", "Code copied");
-	button.title = "Code copied";
-	if (copyResetTimer) clearTimeout(copyResetTimer);
-	copyResetTimer = setTimeout(() => {
-		button.innerHTML = COPY_ICON;
-		button.classList.remove("copied");
-		button.setAttribute("aria-label", "Copy code");
-		button.title = "Copy code";
-	}, 1400);
 }
 
 onMount(() => {
@@ -681,7 +662,7 @@ onMount(() => {
 			e.preventDefault();
 			e.stopPropagation();
 			const code = copyButton.parentElement?.querySelector("pre code");
-			void copyText(code?.textContent ?? "").then(() => markCopied(copyButton));
+			void copyWithFeedback(copyButton, code?.textContent ?? "");
 			return;
 		}
 
@@ -714,7 +695,6 @@ onMount(() => {
 
 onDestroy(() => {
 	region?.dom.dispose();
-	if (copyResetTimer) clearTimeout(copyResetTimer);
 	for (const { instance } of mountedAudioPlayers) {
 		unmountComponent(instance);
 	}

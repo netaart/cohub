@@ -76,10 +76,9 @@ export function floatNear(
 		node.style.bottom = "auto";
 		if (width) node.style.width = `${width}px`;
 
-		// Measure after width is applied.
-		const panelRect = node.getBoundingClientRect();
-		const panelW = width ?? (panelRect.width || 280);
-		const panelH = panelRect.height || 200;
+		// The pop animation scales the visual rect, not the layout box.
+		const panelW = node.offsetWidth || width || 280;
+		const panelH = node.offsetHeight || 200;
 
 		let top = rect.top;
 		let left = rect.right + gap;
@@ -128,6 +127,9 @@ export function floatNear(
 			Math.max(pad, window.innerWidth - panelW - pad),
 		);
 
+		const x = Math.max(0, Math.min(panelW, rect.left + rect.width / 2 - left));
+		const y = Math.max(0, Math.min(panelH, rect.top + rect.height / 2 - top));
+		node.style.transformOrigin = `${x}px ${y}px`;
 		node.style.top = `${Math.round(top)}px`;
 		node.style.left = `${Math.round(left)}px`;
 	}

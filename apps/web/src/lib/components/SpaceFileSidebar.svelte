@@ -9,6 +9,7 @@ import {
 	Upload,
 } from "lucide-svelte";
 import { tick } from "svelte";
+import { prefersReducedMotion } from "svelte/motion";
 import { floatNear } from "#lib/actions/portal.ts";
 import ColumnHeader from "#lib/components/ColumnHeader.svelte";
 import FsTreeItem from "#lib/components/FsTreeItem.svelte";
@@ -297,7 +298,7 @@ $effect(() => {
 		selectedItem?.scrollIntoView({
 			block: "center",
 			inline: "nearest",
-			behavior: "smooth",
+			behavior: prefersReducedMotion.current ? "instant" : "smooth",
 		});
 	});
 });

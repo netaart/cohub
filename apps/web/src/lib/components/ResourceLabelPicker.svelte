@@ -6,6 +6,7 @@ import type {
 } from "@neta-art/cohub";
 import { Check, Loader2, Plus, X } from "lucide-svelte";
 import { floatNear, portal } from "#lib/actions/portal.ts";
+import { dismissOnBack } from "#lib/back-layers.svelte.ts";
 import LabelCreateForm from "#lib/components/LabelCreateForm.svelte";
 import UserAvatar from "#lib/components/UserAvatar.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
@@ -59,6 +60,10 @@ let loading = $state(false);
 let loadVersion = 0;
 let userLabelProfileVersion = $state(0);
 const isCompact = $derived(useCompactShell());
+dismissOnBack(
+	() => true,
+	() => onClose(),
+);
 
 const flatLabels = $derived(flattenLabels(labels));
 const labelOptions = $derived(flattenLabelsWithRefs(labels));
@@ -365,7 +370,6 @@ $effect(() => {
 				width: 360,
 				zIndex: 121,
 			}}
-			style:transform-origin="top right"
 			transition:overlay|global={{ kind: "pop" }}
 		>
 			{@render pickerHeader()}
@@ -491,7 +495,7 @@ $effect(() => {
 		color: var(--text-secondary);
 		font-size: 13px;
 		cursor: pointer;
-		transition: background-color 120ms ease, color 120ms ease;
+		transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 	}
 
 	.label-row:hover { background: var(--bg-hover); color: var(--text-primary); }
@@ -514,7 +518,7 @@ $effect(() => {
 		border-radius: 6px;
 		font-size: 12px;
 		line-height: 1;
-		transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+		transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out), opacity var(--motion-fast) var(--ease-out);
 	}
 
 	.close-button {

@@ -43,6 +43,7 @@ import {
 	X,
 } from "lucide-svelte";
 import { onDestroy, onMount, tick, untrack } from "svelte";
+import { prefersReducedMotion } from "svelte/motion";
 import { openAbout } from "#lib/about.ts";
 import { floatNear } from "#lib/actions/portal.ts";
 import { appHomeHref } from "#lib/app-entry.ts";
@@ -1528,7 +1529,10 @@ function scrollSidebarLabelIntoView(labelId: string, attempt = 0) {
 		}
 		return;
 	}
-	scoped.scrollIntoView({ block: "nearest", behavior: "smooth" });
+	scoped.scrollIntoView({
+		block: "nearest",
+		behavior: prefersReducedMotion.current ? "instant" : "smooth",
+	});
 	try {
 		scoped.focus({ preventScroll: true });
 	} catch {
@@ -3976,7 +3980,7 @@ $effect(() => {
 		color: var(--text-tertiary);
 		font-size: 13px;
 		text-align: left;
-		transition: background-color 100ms ease, color 100ms ease;
+		transition: background-color var(--motion-touch) var(--ease-out), color var(--motion-touch) var(--ease-out);
 	}
 
 	.label-tree-row:hover,
@@ -3993,7 +3997,7 @@ $effect(() => {
 		gap: 2px;
 		opacity: 0;
 		pointer-events: none;
-		transition: opacity 100ms ease;
+		transition: opacity var(--motion-touch) var(--ease-out);
 	}
 
 	.label-tree-row:hover .label-row-actions,
@@ -4071,8 +4075,8 @@ $effect(() => {
 		justify-content: center;
 		border-radius: 0.375rem;
 		transition:
-			background-color 100ms ease,
-			color 100ms ease;
+			background-color var(--motion-touch) var(--ease-out),
+			color var(--motion-touch) var(--ease-out);
 	}
 
 	.rail-button:hover {
@@ -4088,8 +4092,8 @@ $effect(() => {
 		font-size: 0.75rem;
 		color: var(--color-text-tertiary);
 		transition:
-			background-color 100ms ease,
-			color 100ms ease;
+			background-color var(--motion-touch) var(--ease-out),
+			color var(--motion-touch) var(--ease-out);
 	}
 
 	.rail-menu-item:hover {

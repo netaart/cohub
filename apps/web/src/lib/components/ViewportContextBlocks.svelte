@@ -129,9 +129,8 @@ function metaFor(context: ViewportContext) {
 					{/if}
 				</div>
 				<div
-					class="pointer-events-none absolute bottom-[calc(100%+0.375rem)] left-0 z-50 w-max max-w-[min(22rem,calc(100vw-1.5rem))] translate-y-1 rounded-md border border-border-subtle bg-bg-elevated px-3 py-2 opacity-0 shadow-lg shadow-bg-primary/10 transition-[opacity,transform] duration-100 group-hover/context:pointer-events-auto group-hover/context:translate-y-0 group-hover/context:opacity-100 group-focus-within/context:pointer-events-auto group-focus-within/context:translate-y-0 group-focus-within/context:opacity-100"
+					class="pointer-events-none absolute bottom-[calc(100%+0.375rem)] left-0 z-50 w-max max-w-[min(22rem,calc(100vw-1.5rem))] rounded-md border border-border-subtle bg-bg-elevated px-3 py-2 opacity-0 shadow-lg shadow-bg-primary/10 transition-opacity duration-100 group-hover/context:pointer-events-auto group-hover/context:opacity-100 group-focus-within/context:pointer-events-auto group-focus-within/context:opacity-100"
 					class:pointer-events-auto={openId === id}
-					class:translate-y-0={openId === id}
 					class:opacity-100={openId === id}
 					role="tooltip"
 				>

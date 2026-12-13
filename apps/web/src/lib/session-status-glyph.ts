@@ -16,7 +16,7 @@ const GLYPHS: Record<
 	Exclude<SessionRowStatusKind, "idle" | "unread">,
 	SessionStatusGlyph
 > = {
-	approval: { shape: "dot", tone: "warning", motion: "slow" },
+	approval: { shape: "dot", tone: "warning" },
 	running: { shape: "dots", tone: "activity", motion: "active" },
 	queued: { shape: "dots", tone: "muted", soft: true },
 	stopping: { shape: "dots", tone: "muted", motion: "slow" },

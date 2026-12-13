@@ -60,6 +60,10 @@ const stateClass = $derived(
 		height: var(--list-row-height);
 	}
 
+	.list-row:is(:active, :focus-visible, [data-active]) {
+		transition: none;
+	}
+
 	.list-row[data-density="dense"] {
 		min-height: 28px;
 		padding-block: 6px;

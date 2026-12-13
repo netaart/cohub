@@ -104,7 +104,6 @@ $effect(() => {
 	<div
 		bind:this={panel}
 		class="menu-surface flex max-h-[min(420px,70vh)] flex-col overflow-y-auto p-1 {width === null ? 'min-w-[180px] max-w-[280px]' : ''}"
-		style:transform-origin={floatPlacement === "bottom-end" ? "top right" : floatPlacement === "top-start" ? "bottom left" : "top left"}
 		use:floatNear={{
 			getAnchor: () => (point ? new DOMRect(point.x, point.y, 0, 0) : anchor),
 			placement: floatPlacement,

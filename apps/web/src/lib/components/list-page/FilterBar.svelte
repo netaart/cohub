@@ -3,7 +3,7 @@ import type { Snippet } from "svelte";
 import { prefersReducedMotion } from "svelte/motion";
 import { setFilterBarPill } from "#lib/components/list-page/filter-bar.ts";
 import type { PagerGlide } from "#lib/gestures/pager.ts";
-import { EASE_OUT } from "#lib/motion.ts";
+import { DURATION_STANDARD, EASE_OUT } from "#lib/motion.ts";
 
 const {
 	label,
@@ -28,7 +28,10 @@ const {
 const EDGE_PX = 20;
 const KEEP_IN_VIEW_PX = 24;
 const PIN_LEADING_MIN_PX = 320;
-const PILL_GLIDE: PagerGlide = { duration: 240, easing: EASE_OUT };
+const PILL_GLIDE: PagerGlide = {
+	duration: DURATION_STANDARD,
+	easing: EASE_OUT,
+};
 
 let scroller = $state<HTMLDivElement | null>(null);
 let group = $state<HTMLDivElement | null>(null);

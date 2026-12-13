@@ -19,13 +19,14 @@
 		font-weight: 500;
 		cursor: pointer;
 		transition:
-			background-color 120ms ease,
-			opacity 120ms ease,
-			scale 120ms var(--ease-out);
+			background-color var(--motion-fast) var(--ease-out),
+			opacity var(--motion-fast) var(--ease-out),
+			scale var(--motion-fast) var(--ease-out);
 
 		@media (prefers-reduced-motion: no-preference) {
-			&:active:not(:disabled) {
+			&:active:not(:disabled, :focus-visible, [aria-disabled="true"]) {
 				scale: 0.97;
+				transition-duration: var(--motion-touch);
 			}
 		}
 
@@ -94,8 +95,8 @@
 		text-align: left;
 		cursor: pointer;
 		transition:
-			background-color 90ms ease,
-			color 90ms ease;
+			background-color var(--motion-touch) var(--ease-out),
+			color var(--motion-touch) var(--ease-out);
 
 		& > svg {
 			width: 14px;
@@ -303,8 +304,8 @@
 		font-weight: 500;
 		white-space: nowrap;
 		transition:
-			background-color 100ms ease,
-			color 100ms ease;
+			background-color var(--motion-touch) var(--ease-out),
+			color var(--motion-touch) var(--ease-out);
 
 		@media (hover: hover) {
 			&:hover {
@@ -345,7 +346,7 @@
 		background: var(--bg-input);
 		box-shadow: 0 1px 2px oklch(0% 0 0 / 0.08);
 		translate: calc(100% * var(--segmented-index)) 0;
-		transition: translate 240ms var(--ease-out);
+		transition: translate var(--motion-standard) var(--ease-out);
 	}
 
 	.segmented-item {
@@ -359,7 +360,7 @@
 		color: var(--text-tertiary);
 		white-space: nowrap;
 		cursor: pointer;
-		transition: color 150ms ease;
+		transition: color var(--motion-standard) var(--ease-out);
 
 		@media (hover: hover) {
 			&:hover:not(:disabled) {
@@ -435,9 +436,9 @@
 		color: var(--text-secondary);
 		cursor: pointer;
 		transition:
-			background-color 100ms ease,
-			border-color 100ms ease,
-			color 100ms ease;
+			background-color var(--motion-touch) var(--ease-out),
+			border-color var(--motion-touch) var(--ease-out),
+			color var(--motion-touch) var(--ease-out);
 
 		@media (hover: hover) {
 			&:hover:not(:disabled) {
@@ -452,7 +453,8 @@
 		}
 
 		&:active:not(:disabled) {
-			background: var(--bg-hover);
+			background: var(--bg-hover-strong);
+			transition-duration: 0s;
 		}
 
 		&[aria-pressed="true"],
@@ -484,9 +486,9 @@
 		background: var(--chip-color, transparent);
 		cursor: pointer;
 		transition:
-			scale 100ms var(--ease-out),
-			border-color 100ms ease,
-			box-shadow 100ms ease;
+			scale var(--motion-touch) var(--ease-out),
+			border-color var(--motion-touch) var(--ease-out),
+			box-shadow var(--motion-touch) var(--ease-out);
 
 		@media (prefers-reduced-motion: no-preference) {
 			@media (hover: hover) {
@@ -523,7 +525,7 @@
 		height: 16px;
 		border-radius: 999px;
 		background: var(--border-strong);
-		transition: background-color 150ms ease;
+		transition: background-color var(--motion-standard) var(--ease-out);
 
 		:where([role="switch"][aria-checked="true"]) & {
 			background: var(--brand);
@@ -543,7 +545,7 @@
 		border-radius: 999px;
 		background: var(--brand-contrast-fg);
 		box-shadow: 0 1px 2px var(--shadow-medium);
-		transition: transform 150ms ease;
+		transition: transform var(--motion-standard) var(--ease-out);
 
 		:where([role="switch"][aria-checked="true"]) & {
 			transform: translateX(12px);
@@ -565,6 +567,36 @@
 	}
 }
 
+.segmented:has(:focus-visible) .segmented-thumb,
+[role="switch"]:focus-visible .toggle-thumb {
+	transition: none;
+}
+
+@keyframes feedback-in {
+	from { opacity: 0; }
+}
+
+.copy-feedback {
+	&:not(.copied) > svg:last-child,
+	&.copied > svg:first-child {
+		display: none;
+	}
+
+	&.copied,
+	&.copy-failed {
+		opacity: 1;
+	}
+
+	&.copy-failed {
+		color: var(--color-status-error);
+	}
+}
+
+.feedback-in,
+.copy-feedback.copied > svg:last-child {
+	animation: feedback-in var(--motion-fast) var(--ease-out);
+}
+
 @keyframes spinner-turn {
 	to {
 		rotate: 1turn;
@@ -577,8 +609,6 @@
 	}
 
 	.segmented-thumb,
-	.tool-key,
-	.toggle-track,
 	.toggle-thumb {
 		transition: none;
 	}

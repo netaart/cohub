@@ -477,7 +477,7 @@ function visibleParticipants(list: Participant[], viewer: string | null) {
 		/>
 		{#snippet trailing()}
 			{#if actionCount > 0}
-				<span class="pointer-events-none absolute right-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100">
+				<span class="pointer-events-none absolute right-1.5 top-1/2 inline-flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity duration-100 group-hover/row:pointer-events-auto group-hover/row:opacity-100 group-focus-within/row:pointer-events-auto group-focus-within/row:opacity-100">
 					{#if showInsert && onInsert}
 						<SidebarActionButton icon={TextCursorInput} title={m.common_insert({}, { locale })} onClick={() => onInsert(`/sessions/${session.id}.jsonl`)} />
 					{/if}
@@ -512,6 +512,7 @@ function visibleParticipants(list: Participant[], viewer: string | null) {
 		padding-inline: 6px;
 		border-radius: var(--indicator-radius);
 		background: color-mix(in oklab, var(--status-tone) 10%, transparent);
+		transition: background-color var(--motion-fast) var(--ease-out), color var(--motion-fast) var(--ease-out);
 		color: var(--color-text-tertiary);
 		font-size: var(--list-meta-size);
 		font-weight: 500;

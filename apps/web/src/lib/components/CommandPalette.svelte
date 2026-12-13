@@ -1628,10 +1628,11 @@ onMount(() => {
 	}
 
 	.command-list {
-		transition: opacity 120ms var(--ease-out);
+		transition: opacity var(--motion-fast) var(--ease-out);
 	}
 
 	.command-list.searching {
+		transition-delay: var(--motion-fast);
 		opacity: 0.72;
 	}
 
@@ -1720,7 +1721,6 @@ onMount(() => {
 			border: 0;
 			border-radius: 0;
 			box-shadow: none;
-			animation: command-screen-enter 160ms var(--ease-out);
 		}
 
 		.command-header {
@@ -1788,19 +1788,6 @@ onMount(() => {
 
 		.command-keys {
 			display: none;
-		}
-	}
-
-	@keyframes command-screen-enter {
-		from { opacity: 0; transform: translateY(8px); }
-		to { opacity: 1; transform: translateY(0); }
-	}
-
-	@media (prefers-reduced-motion: reduce) {
-		.command-palette,
-		.command-list {
-			animation: none;
-			transition: none;
 		}
 	}
 </style>

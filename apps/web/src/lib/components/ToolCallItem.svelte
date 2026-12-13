@@ -1,7 +1,7 @@
 <script lang="ts">
 import type { HarnessKind } from "@cohub/protocol/runtime";
 import type { ToolVerb } from "@cohub/protocol/tools";
-import { ChevronDown, ChevronRight, Loader2, Play } from "lucide-svelte";
+import { ChevronRight, Loader2, Play } from "lucide-svelte";
 import { useBackgroundCommands } from "#lib/background-commands-context.svelte.ts";
 import BackgroundCommandStop from "#lib/components/BackgroundCommandStop.svelte";
 import ImageBlocks from "#lib/components/ImageBlocks.svelte";
@@ -230,6 +230,7 @@ function handleFileClick(e: MouseEvent | KeyboardEvent) {
 		<button
 			type="button"
 			class="relative flex min-h-7 min-w-0 flex-1 items-center gap-2 rounded-md py-1 px-0 text-left transition-colors duration-150 hover:bg-bg-hover/50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/35"
+			aria-expanded={expanded}
 			onclick={toggle}
 		>
 			<StatusGlyph tone={commandStatus?.tone ?? statusTone[tool.status]} motion={isRunning || commandActive ? "active" : "none"} soft={!commandStatus && tool.status === "done"} class="[--status-glyph-size:6px]" />
@@ -260,13 +261,11 @@ function handleFileClick(e: MouseEvent | KeyboardEvent) {
 					{statusLabel}
 				</span>
 			{/if}
-			<span class="shrink-0 text-text-tertiary">
+			<span class="grid size-3.5 shrink-0 place-items-center text-text-tertiary">
 				{#if loading && expanded}
 					<Loader2 class="h-3.5 w-3.5 animate-spin text-text-placeholder" />
-				{:else if expanded}
-					<ChevronDown class="h-3.5 w-3.5" />
 				{:else}
-					<ChevronRight class="h-3.5 w-3.5" />
+					<ChevronRight class="size-3.5 motion-safe:transition-transform {expanded ? 'rotate-90' : ''}" />
 				{/if}
 			</span>
 		</button>

@@ -107,7 +107,7 @@ function submit(event: SubmitEvent) {
 			class="pointer-events-none absolute right-0 bottom-full mb-1 rounded-[4px] bg-bg-elevated px-1.5 py-0.5 text-[11px] whitespace-nowrap text-text-secondary shadow-sm transition-opacity {state ? 'opacity-100' : 'opacity-0'}"
 			role="status"
 		>
-			{state ? (state.ok ? m.connections_copied({}, { locale }) : m.connections_copy_failed({}, { locale })) : ""}
+			{state ? (state.ok ? m.connections_copied({}, { locale }) : m.copy_failed({}, { locale })) : ""}
 		</span>
 	</span>
 {/snippet}

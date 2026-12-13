@@ -1,6 +1,6 @@
 <script lang="ts">
 import { Check, ChevronDown, Copy } from "lucide-svelte";
-import { onDestroy } from "svelte";
+import { copyWithFeedback } from "#lib/copy-feedback.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import type { MarkdownFrontmatterEntry } from "#lib/markdown-frontmatter.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -15,38 +15,10 @@ const { raw, entries = [] }: Props = $props();
 const locale = $derived(getLocale());
 
 let expanded = $state(false);
-let copied = $state(false);
-let copyTimer: ReturnType<typeof setTimeout> | null = null;
-
 const visibleEntries = $derived(expanded ? entries : entries.slice(0, 6));
 const hiddenCount = $derived(
 	Math.max(entries.length - visibleEntries.length, 0),
 );
-
-async function copyRaw() {
-	if (!raw) return;
-	if (navigator.clipboard?.writeText) {
-		await navigator.clipboard.writeText(raw);
-	} else {
-		const textArea = document.createElement("textarea");
-		textArea.value = raw;
-		textArea.style.position = "fixed";
-		textArea.style.opacity = "0";
-		document.body.appendChild(textArea);
-		textArea.select();
-		document.execCommand("copy");
-		textArea.remove();
-	}
-	copied = true;
-	if (copyTimer) clearTimeout(copyTimer);
-	copyTimer = setTimeout(() => {
-		copied = false;
-	}, 1400);
-}
-
-onDestroy(() => {
-	if (copyTimer) clearTimeout(copyTimer);
-});
 </script>
 
 <section class="frontmatter-panel" aria-label={m.md_frontmatter_aria({}, { locale })}>
@@ -66,16 +38,14 @@ onDestroy(() => {
 			{/if}
 			<button
 				type="button"
-				class="frontmatter-action frontmatter-copy"
-				onclick={() => void copyRaw()}
+				class="frontmatter-action frontmatter-copy copy-feedback"
+				onclick={(event) => void copyWithFeedback(event.currentTarget, raw)}
+				data-copy-label={m.md_frontmatter_copy({}, { locale })}
 				aria-label={m.md_frontmatter_copy({}, { locale })}
-				title="Copy frontmatter"
+				title={m.md_frontmatter_copy({}, { locale })}
 			>
-				{#if copied}
-					<Check class="size-3.5" />
-				{:else}
-					<Copy class="size-3.5" />
-				{/if}
+				<Copy class="size-3.5" />
+				<Check class="size-3.5" />
 			</button>
 		</div>
 	</div>
@@ -142,10 +112,9 @@ onDestroy(() => {
 	color: var(--text-tertiary);
 	cursor: pointer;
 	transition:
-		background-color 140ms ease,
-		border-color 140ms ease,
-		color 140ms ease,
-		transform 140ms ease;
+		background-color var(--motion-fast) var(--ease-out),
+		border-color var(--motion-fast) var(--ease-out),
+		color var(--motion-fast) var(--ease-out);
 }
 
 .frontmatter-copy {
@@ -161,7 +130,7 @@ onDestroy(() => {
 }
 
 .frontmatter-toggle :global(svg) {
-	transition: transform 140ms ease;
+	transition: transform var(--motion-fast) var(--ease-out);
 }
 
 .frontmatter-action:hover,
@@ -173,7 +142,7 @@ onDestroy(() => {
 }
 
 .frontmatter-action:active {
-	transform: translateY(1px);
+	background: var(--bg-hover-strong);
 }
 
 .frontmatter-grid {

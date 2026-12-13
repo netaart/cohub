@@ -1,4 +1,5 @@
 <script lang="ts">
+import { dismissOnBack } from "#lib/back-layers.svelte.ts";
 import { useNarrowShell } from "#lib/layout/compact-shell.svelte.ts";
 import { overlay } from "#lib/motion.ts";
 
@@ -26,6 +27,10 @@ const {
 	children: import("svelte").Snippet;
 } = $props();
 
+dismissOnBack(
+	() => open,
+	() => onClose(),
+);
 const sheet = $derived(mobile && useNarrowShell());
 
 function onKeydown(event: KeyboardEvent) {

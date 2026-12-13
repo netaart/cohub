@@ -37,6 +37,7 @@ import StatsContent, {
 import StatsPopover from "#lib/components/StatsPopover.svelte";
 import TurnSpeechButton from "#lib/components/TurnSpeechButton.svelte";
 import UserIdentity from "#lib/components/UserIdentity.svelte";
+import { copyWithFeedback } from "#lib/copy-feedback.ts";
 import {
 	formatDurationDetail,
 	formatDurationMs,
@@ -649,11 +650,7 @@ function getTokenDisplayClass(percent: number | null) {
 	return `${base} text-error-soft/90`;
 }
 
-// Copy
-let copied = $state(false);
-let copyTimer: ReturnType<typeof setTimeout> | null = null;
-
-function handleCopy() {
+function handleCopy(button: HTMLButtonElement) {
 	const text =
 		(reply?.body ?? displayContent)
 			?.flatMap((block) => {
@@ -664,13 +661,7 @@ function handleCopy() {
 			.join("\n\n")
 			.trim() || message.text;
 
-	navigator.clipboard.writeText(text).then(() => {
-		copied = true;
-		if (copyTimer) clearTimeout(copyTimer);
-		copyTimer = setTimeout(() => {
-			copied = false;
-		}, 1800);
-	});
+	void copyWithFeedback(button, text);
 }
 </script>
 
@@ -769,15 +760,13 @@ function handleCopy() {
         <!-- Copy button -->
         <button
           type="button"
-          class="shrink-0 inline-flex items-center p-1 rounded cursor-pointer opacity-60 hover:opacity-100 transition-opacity"
-          onclick={(e) => { e.stopPropagation(); handleCopy(); }}
+          class="copy-feedback shrink-0 inline-flex items-center p-1 rounded cursor-pointer opacity-60 hover:opacity-100 transition-opacity"
+          onclick={(e) => { e.stopPropagation(); handleCopy(e.currentTarget); }}
+          data-copy-label={m.chat_copy_message({}, { locale })}
           title={m.chat_copy_message({}, { locale })}
         >
-          {#if copied}
-            <Check class="w-3.5 h-3.5 text-status-running" />
-          {:else}
-            <Copy class="w-3.5 h-3.5" />
-          {/if}
+          <Copy class="w-3.5 h-3.5" />
+          <Check class="w-3.5 h-3.5 text-status-running" />
         </button>
 
         {#if hookOriginal}

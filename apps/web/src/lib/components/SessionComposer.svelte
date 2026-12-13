@@ -1567,7 +1567,7 @@ const hideQuickActionsForShortViewport = $derived(
 									title={m.composer_preview_image({}, { locale })}
 									aria-label={m.composer_preview_named_image({ name: attachment.name }, { locale })}
 								>
-									<img src={attachment.previewUrl} alt={attachment.name} class="h-full w-full object-contain transition-transform duration-200 group-hover:scale-[1.02]" />
+									<img src={attachment.previewUrl} alt={attachment.name} class="h-full w-full object-contain" />
 								</button>
 							{:else}
 								<div class="min-w-0 flex-1 pr-4">
@@ -1925,6 +1925,7 @@ const hideQuickActionsForShortViewport = $derived(
 							<ComposerSubmitButton
 								label={showAbort ? "Stop generation" : "Send"}
 								stop={showAbort}
+								loading={showAbort ? aborting : sending}
 								disabled={showAbort ? disabled || aborting : submitDisabled}
 								onclick={showAbort ? () => onabort?.() : undefined}
 							/>
@@ -1946,7 +1947,7 @@ const hideQuickActionsForShortViewport = $derived(
 	}
 
 	:global(::view-transition-group(session-composer)) {
-		animation-duration: 140ms;
+		animation-duration: var(--motion-standard);
 		animation-timing-function: var(--ease-out);
 	}
 
@@ -1958,7 +1959,7 @@ const hideQuickActionsForShortViewport = $derived(
 	:global(::view-transition-old(session-composer)),
 	:global(::view-transition-new(session-composer)) {
 		inset-block: auto 0;
-		animation-duration: 100ms;
+		animation-duration: var(--motion-touch);
 	}
 
 	.voice-record-button {
@@ -1967,9 +1968,9 @@ const hideQuickActionsForShortViewport = $derived(
 		user-select: none;
 		-webkit-touch-callout: none;
 		transition:
-			color 150ms,
-			background-color 150ms,
-			border-color 150ms,
+			color var(--motion-fast) var(--ease-out),
+			background-color var(--motion-fast) var(--ease-out),
+			border-color var(--motion-fast) var(--ease-out),
 			box-shadow 90ms linear;
 	}
 

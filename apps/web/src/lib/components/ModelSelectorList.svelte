@@ -1338,7 +1338,7 @@ const hoverCardPos = $derived.by(() => {
 	<div
 		bind:this={hoverCardEl}
 		use:portal
-		class="model-avail-card"
+		class="model-avail-card feedback-in"
 		style={`left:${hoverCardPos.left}px;top:${hoverCardPos.top}px`}
 		onmouseenter={onCardMouseEnter}
 		onmouseleave={onCardMouseLeave}
@@ -1466,7 +1466,6 @@ const hoverCardPos = $derived.by(() => {
 		padding: 10px 12px;
 		font-size: 12px;
 		color: var(--text-secondary);
-		transition: opacity 0.12s ease, transform 0.12s ease;
 	}
 	.avail-rate--available { color: var(--success-500); }
 	.avail-rate--degraded { color: var(--warning-500); }

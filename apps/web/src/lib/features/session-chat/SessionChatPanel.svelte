@@ -718,9 +718,8 @@ async function handleDraftDrop(event: DragEvent) {
 		{/if}
 		{#if host.hasUnread || !shouldAutoFollow || activeTurnRailItems.length > 1}
 			<div
-				class={`pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 ${!host.hasUnread && host.shouldAutoFollow ? "lg:hidden" : ""}`}
+				class={`feedback-in pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 ${!host.hasUnread && host.shouldAutoFollow ? "lg:hidden" : ""}`}
 				style:bottom={`${Math.max(host.chatChromeHeight + 12, 96)}px`}
-				style="animation: cohub-scroll-to-bottom-in 180ms var(--ease-out);"
 			>
 				<div
 					class="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border-subtle/80 bg-bg-primary/95 p-1 shadow-[0_4px_18px_rgba(0,0,0,0.16)] backdrop-blur-sm"
@@ -729,7 +728,7 @@ async function handleDraftDrop(event: DragEvent) {
 						<button
 							type="button"
 							aria-label={m.chat_jump_new({}, { locale })}
-							class="flex h-7 items-center justify-center rounded-full bg-brand px-2.5 text-[11px] font-semibold leading-none text-brand-contrast-fg transition-colors duration-150 hover:bg-brand-hover active:scale-95"
+							class="flex h-7 items-center justify-center rounded-full bg-brand px-2.5 text-[11px] font-semibold leading-none text-brand-contrast-fg transition-colors duration-150 hover:bg-brand-hover active:bg-brand-hover"
 							onclick={() => {
 								shouldAutoFollow = true;
 								void host.forceScrollToBottom();
@@ -742,7 +741,7 @@ async function handleDraftDrop(event: DragEvent) {
 						<button
 							type="button"
 							aria-label={m.chat_jump_bottom({}, { locale })}
-							class="flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary active:scale-95"
+							class="flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary active:bg-bg-hover-strong"
 							onclick={() => {
 								shouldAutoFollow = true;
 								void host.forceScrollToBottom();
@@ -755,7 +754,7 @@ async function handleDraftDrop(event: DragEvent) {
 						<button
 							type="button"
 							aria-label={m.chat_open_turn_list({}, { locale })}
-							class="flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary active:scale-95 lg:hidden"
+							class="flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary active:bg-bg-hover-strong lg:hidden"
 							onclick={() => {
 								showTurnBottomSheet = true;
 								if (activeSessionId) void host.loadTurnIndex(activeSessionId, true);

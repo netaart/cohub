@@ -47,9 +47,8 @@ body {
 
 :root {
 	--motion-panel-duration: 280ms;
-	--motion-panel-fade-duration: 160ms;
-	--motion-panel-fade-collapse-duration: 120ms;
-	--motion-panel-collapse-ease: cubic-bezier(0.4, 0, 0.6, 1);
+	--motion-panel-fade-duration: var(--motion-standard);
+	--motion-panel-fade-collapse-duration: var(--motion-fast);
 
 	/* ============================================================
 	   Z-index scale
@@ -166,7 +165,7 @@ body.panel-resizing iframe {
 	opacity: 0;
 	/* Fade first on collapse so the empty rail then shrinks. */
 	transition-duration: var(--motion-panel-fade-collapse-duration);
-	transition-timing-function: var(--motion-panel-collapse-ease);
+	transition-timing-function: var(--ease-out);
 	transition-delay: 0ms;
 }
 
@@ -231,7 +230,8 @@ body.panel-resizing iframe {
 			color, background-color, border-color, outline-color, box-shadow, opacity;
 	}
 
-	.animate-ping {
+	.animate-ping,
+	.animate-pulse {
 		animation: none;
 	}
 
@@ -800,7 +800,7 @@ body.pointer-dragging {
 
 .streaming-tail,
 .streaming-live-markdown [data-markdown-fade] {
-	animation: streaming-tail-enter 180ms var(--ease-out) backwards;
+	animation: streaming-tail-enter var(--motion-fast) var(--ease-out) backwards;
 }
 
 .streaming-tail-muted {
@@ -815,7 +815,7 @@ body.pointer-dragging {
 
 @keyframes streaming-tail-enter {
 	from {
-		opacity: 0;
+		opacity: 0.45;
 	}
 }
 
@@ -1606,10 +1606,10 @@ body.pointer-dragging {
 	cursor: pointer;
 	opacity: 0;
 	transition:
-		opacity 140ms ease,
-		background-color 140ms ease,
-		border-color 140ms ease,
-		color 140ms ease;
+		opacity var(--motion-fast) var(--ease-out),
+		background-color var(--motion-fast) var(--ease-out),
+		border-color var(--motion-fast) var(--ease-out),
+		color var(--motion-fast) var(--ease-out);
 }
 
 .streaming-live-markdown .markdown-code-copy {
