@@ -1824,9 +1824,8 @@ const hideQuickActionsForShortViewport = $derived(
 					<MentionMenu
 						open={showSpaceMentions}
 						placement={mentionMenuPlacement}
-						items={mentionItems}
+						frame={mentionResults.items}
 						tab={mentionTab}
-						filled={mentionView.filled}
 						query={spaceMentionTrigger?.query ?? ""}
 						selectedIndex={selectedSpaceMentionIndex}
 						loading={spaceMentionLoading}

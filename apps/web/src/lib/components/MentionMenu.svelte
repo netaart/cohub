@@ -4,6 +4,8 @@ import FilterBar from "#lib/components/list-page/FilterBar.svelte";
 import FilterChip from "#lib/components/list-page/FilterChip.svelte";
 import ListRowText from "#lib/components/list-page/ListRowText.svelte";
 import { LIST_ROW_AVATAR } from "#lib/components/list-page/list-row.ts";
+import SwipePager from "#lib/components/list-page/SwipePager.svelte";
+import { SwipeTabs } from "#lib/components/list-page/swipe-tabs.svelte.ts";
 import SpaceAvatar from "#lib/components/SpaceAvatar.svelte";
 import UserAvatar from "#lib/components/UserAvatar.svelte";
 import {
@@ -13,6 +15,7 @@ import {
 import ConnectorMark from "#lib/features/connections/ConnectorMark.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import {
+	buildMentionView,
 	MENTION_TABS,
 	type MentionKind,
 	type MentionSuggestion,
@@ -24,9 +27,8 @@ import { m } from "#lib/paraglide/messages.js";
 type Props = {
 	open?: boolean;
 	placement?: ComposerMenuPlacement;
-	items?: MentionSuggestion[];
+	frame?: readonly MentionSuggestion[];
 	tab?: MentionTab;
-	filled?: ReadonlySet<MentionKind>;
 	query?: string;
 	selectedIndex?: number;
 	loading?: boolean;
@@ -41,9 +43,8 @@ const locale = $derived(getLocale());
 let {
 	open = false,
 	placement = "above",
-	items = [],
+	frame = [],
 	tab = "all",
-	filled = new Set(),
 	query = "",
 	selectedIndex = 0,
 	loading = false,
@@ -55,18 +56,24 @@ let {
 
 const layer = $derived(COMPOSER_MENU_LAYER[placement]);
 let desktopListEl = $state<HTMLDivElement | null>(null);
-let mobileListEl = $state<HTMLDivElement | null>(null);
 
+const view = $derived(buildMentionView(frame, tab));
+const items = $derived(view.items);
+const tabIndex = $derived(MENTION_TABS.indexOf(tab));
+const swipe = new SwipeTabs(() => ({ index: tabIndex, enabled: true }));
 const normalizedQuery = $derived(query.trim().toLowerCase());
 const selectedItem = $derived(items[selectedIndex]);
-const showsSpaces = $derived(tab === "all" || tab === "space");
-const searchFailed = $derived(failed && showsSpaces);
-const emptyTitle = $derived(
-	searchFailed
+
+const showsSpaces = (value: MentionTab) => value === "all" || value === "space";
+const searchFailed = (value: MentionTab) => failed && showsSpaces(value);
+const emptyTitle = (value: MentionTab) =>
+	searchFailed(value)
 		? m.mention_search_failed({}, { locale })
-		: m.mention_empty({}, { locale }),
-);
-const searchingSpaces = $derived(loading && items.length === 0 && showsSpaces);
+		: m.mention_empty({}, { locale });
+const emptyHint = (value: MentionTab) =>
+	showsSpaces(value) && !searchFailed(value);
+const searching = (value: MentionTab, rows: readonly MentionSuggestion[]) =>
+	loading && rows.length === 0 && showsSpaces(value);
 
 function tabLabel(value: MentionTab) {
 	if (value === "all") return m.mention_tab_all({}, { locale });
@@ -79,8 +86,12 @@ function kindLabel(kind: MentionKind) {
 	return m.mention_kind_user({}, { locale });
 }
 
-function startsSection(index: number) {
-	return tab === "all" && items[index]?.type !== items[index - 1]?.type;
+function startsSection(
+	value: MentionTab,
+	rows: readonly MentionSuggestion[],
+	index: number,
+) {
+	return value === "all" && rows[index]?.type !== rows[index - 1]?.type;
 }
 
 function holdHeight(node: HTMLElement) {
@@ -95,8 +106,8 @@ function holdHeight(node: HTMLElement) {
 	return () => observer.disconnect();
 }
 
-function itemId(index: number, surface: "desktop" | "mobile" = "desktop") {
-	return `mention-option-${surface}-${index}`;
+function itemId(index: number) {
+	return `mention-option-${index}`;
 }
 
 function highlightParts(text: string): Array<{ text: string; match: boolean }> {
@@ -117,23 +128,15 @@ function ownerLabel(item: SpaceMentionSuggestion) {
 		: m.mention_creator_unavailable({}, { locale });
 }
 
-function scrollSelectedIntoView(
-	container: HTMLDivElement | null,
-	surface: "desktop" | "mobile",
-) {
-	if (!container || !open) return;
-	container
-		.querySelector<HTMLElement>(`#${itemId(selectedIndex, surface)}`)
-		?.scrollIntoView({ block: "nearest" });
-}
-
 $effect(() => {
 	selectedIndex;
 	items.length;
 	open;
 	requestAnimationFrame(() => {
-		scrollSelectedIntoView(desktopListEl, "desktop");
-		scrollSelectedIntoView(mobileListEl, "mobile");
+		if (!open) return;
+		desktopListEl
+			?.querySelector<HTMLElement>(`#${itemId(selectedIndex)}`)
+			?.scrollIntoView({ block: "nearest" });
 	});
 });
 </script>
@@ -164,9 +167,9 @@ $effect(() => {
 	{/if}
 {/snippet}
 
-{#snippet sectionHeader(index: number, inset: string)}
-	{#if startsSection(index)}
-		{@const item = items[index]}
+{#snippet sectionHeader(value: MentionTab, rows: readonly MentionSuggestion[], index: number, inset: string)}
+	{#if startsSection(value, rows, index)}
+		{@const item = rows[index]}
 		{#if item}<div class={`${inset} pb-1 text-[11px] font-medium text-text-placeholder ${index === 0 ? 'pt-1' : 'pt-2.5'}`}>{kindLabel(item.type)}</div>{/if}
 	{/if}
 {/snippet}
@@ -174,14 +177,14 @@ $effect(() => {
 {#snippet tabs()}
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="mention-tabs border-b border-border-subtle/70 px-1.5" onpointerdown={(event) => event.preventDefault()}>
-		<FilterBar label={m.mention_aria({}, { locale })} role="tablist" activeKey={tab}>
+		<FilterBar label={m.mention_aria({}, { locale })} role="tablist" activeKey={tab} position={swipe.position} glide={swipe.glide}>
 			{#each MENTION_TABS as value (value)}
 				<FilterChip
 					kind="tab"
 					label={tabLabel(value)}
 					title={m.mention_tab_hint({}, { locale })}
 					active={tab === value}
-					disabled={value !== "all" && value !== tab && !filled.has(value)}
+					disabled={value !== "all" && value !== tab && !view.filled.has(value)}
 					tabindex={-1}
 					onclick={() => ontab?.(value)}
 				/>
@@ -198,19 +201,19 @@ $effect(() => {
 		<div class={`pointer-events-auto mx-1 w-[min(580px,calc(100vw-3rem))] ${layer.card} overflow-hidden rounded-[18px] border border-border-subtle/90 bg-bg-content shadow-[0_18px_60px_rgba(15,23,42,0.18)] outline-none`}>
 			{@render tabs()}
 			<div bind:this={desktopListEl} class="max-h-[min(50dvh,384px)] min-h-0 overflow-y-auto py-1.5" role="listbox" aria-label={m.mention_aria({}, { locale })} aria-activedescendant={selectedItem ? itemId(selectedIndex) : undefined} tabindex="-1" data-drawer-swipe-ignore {@attach holdHeight}>
-				{#if searchingSpaces}
+				{#if searching(tab, items)}
 					<div class="flex items-center gap-2 px-3 py-3 text-[12px] text-text-tertiary"><Loader2 class="h-3.5 w-3.5 animate-spin text-brand" /><span>{m.mention_searching_spaces({}, { locale })}</span></div>
 				{:else if items.length === 0}
 					<div class="px-4 py-7 text-center">
 						<div class="mx-auto flex h-9 w-9 items-center justify-center rounded-full border border-border-subtle bg-bg-primary text-text-tertiary"><SearchSlash class="h-4 w-4" /></div>
-						<div class="mt-3 text-[12px] font-medium text-text-primary">{emptyTitle}</div>
-						{#if showsSpaces && !searchFailed}<div class="mt-1 text-[11px] text-text-tertiary">{m.mention_hint_public({}, { locale })}</div>{/if}
+						<div class="mt-3 text-[12px] font-medium text-text-primary">{emptyTitle(tab)}</div>
+						{#if emptyHint(tab)}<div class="mt-1 text-[11px] text-text-tertiary">{m.mention_hint_public({}, { locale })}</div>{/if}
 					</div>
 				{:else}
 					<div class="space-y-0.5 px-2">
 						{#each items as item, index (`${item.type}:${item.id}`)}
 							{@const active = index === selectedIndex}
-							{@render sectionHeader(index, "px-2.5")}
+							{@render sectionHeader(tab, items, index, "px-2.5")}
 							<button id={itemId(index)} type="button" role="option" aria-selected={active} data-density="compact" class={`group relative flex h-[var(--list-row-height)] w-full items-center gap-[var(--list-row-gap)] rounded-[11px] px-2.5 text-left transition-colors duration-100 ${active ? 'bg-brand/7' : 'hover:bg-bg-hover'}`} onpointerenter={() => onhighlight?.(index)} onpointerdown={(event) => event.preventDefault()} onclick={() => onselect?.(item)}>
 								<span class={`absolute left-0 top-2 bottom-2 w-0.5 rounded-full transition-opacity ${active ? 'bg-brand opacity-100' : 'opacity-0'}`}></span>
 								{@render body(item)}
@@ -226,20 +229,27 @@ $effect(() => {
 	<div class={`absolute inset-x-0 z-40 md:hidden ${layer.mobile}`}>
 		<div class={`pointer-events-auto mx-1 ${layer.card} overflow-hidden rounded-[22px] border border-border-subtle bg-bg-content shadow-[0_18px_50px_rgba(15,23,42,0.24)]`}>
 			{@render tabs()}
-			<div bind:this={mobileListEl} class="max-h-[min(42dvh,360px)] min-h-0 overflow-y-auto py-1" data-drawer-swipe-ignore {@attach holdHeight}>
-				{#if searchingSpaces}
-					<div class="flex items-center gap-2 px-4 py-4 text-[12px] text-text-tertiary"><Loader2 class="h-3.5 w-3.5 animate-spin text-brand" /><span>{m.mention_searching_spaces({}, { locale })}</span></div>
-				{:else if items.length === 0}
-					<div class="px-4 py-6 text-center"><div class="text-[12px] font-medium text-text-primary">{emptyTitle}</div>{#if showsSpaces && !searchFailed}<div class="mt-1 text-[11px] text-text-tertiary">{m.mention_hint_typing({}, { locale })}</div>{/if}</div>
-				{:else}
-					{#each items as item, index (`${item.type}:${item.id}`)}
-						{@const active = index === selectedIndex}
-						{@render sectionHeader(index, "px-4")}
-						<button id={itemId(index, "mobile")} type="button" data-density="compact" class={`flex h-[var(--list-row-height)] w-full items-center gap-[var(--list-row-gap)] px-4 text-left transition-colors active:bg-bg-hover ${active ? 'bg-brand/7' : ''}`} onpointerdown={(event) => event.preventDefault()} onclick={() => onselect?.(item)}>
-							{@render body(item)}
-						</button>
-					{/each}
-				{/if}
+			<div class="flex min-h-0 flex-col" {@attach holdHeight}>
+				<SwipePager keys={MENTION_TABS} index={tabIndex} onChange={(index) => ontab?.(MENTION_TABS[index] ?? "all")} onPosition={swipe.track}>
+					{#snippet page(index, current)}
+						{@const pageTab = MENTION_TABS[index] ?? "all"}
+						{@const rows = current ? items : buildMentionView(frame, pageTab).items}
+						<div class="max-h-[min(42dvh,360px)] min-h-0 overflow-y-auto py-1" data-drawer-swipe-ignore>
+							{#if searching(pageTab, rows)}
+								<div class="flex items-center gap-2 px-4 py-4 text-[12px] text-text-tertiary"><Loader2 class="h-3.5 w-3.5 animate-spin text-brand" /><span>{m.mention_searching_spaces({}, { locale })}</span></div>
+							{:else if rows.length === 0}
+								<div class="px-4 py-6 text-center"><div class="text-[12px] font-medium text-text-primary">{emptyTitle(pageTab)}</div>{#if emptyHint(pageTab)}<div class="mt-1 text-[11px] text-text-tertiary">{m.mention_hint_typing({}, { locale })}</div>{/if}</div>
+							{:else}
+								{#each rows as item, row (`${item.type}:${item.id}`)}
+									{@render sectionHeader(pageTab, rows, row, "px-4")}
+									<button type="button" data-density="compact" class={`flex h-[var(--list-row-height)] w-full items-center gap-[var(--list-row-gap)] px-4 text-left transition-colors active:bg-bg-hover ${current && row === selectedIndex ? 'bg-brand/7' : ''}`} onpointerdown={(event) => event.preventDefault()} onclick={() => onselect?.(item)}>
+										{@render body(item)}
+									</button>
+								{/each}
+							{/if}
+						</div>
+					{/snippet}
+				</SwipePager>
 			</div>
 		</div>
 	</div>
