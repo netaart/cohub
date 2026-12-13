@@ -32,11 +32,11 @@ let {
 } = $props();
 
 const LAYOUT = {
-	page: { rows: 1, density: "comfortable", tile: 60, row: 64 },
-	sidebar: { rows: 3, density: "compact", tile: 56, row: 58 },
+	page: { rows: 1, density: "comfortable", tile: 52, row: 64 },
+	sidebar: { rows: 3, density: "compact", tile: 48, row: 58 },
 } as const;
 const EXPANDED_ROWS = 6;
-const MIN_COLUMN_GAP = 6;
+const MIN_COLUMN_GAP = 4;
 const ROW_GAP = 4;
 
 const locale = $derived(getLocale());
@@ -117,7 +117,7 @@ function onEnd(ids: string[] | null) {
 			}))}
 		>
 			{#each visible as session (session.id)}
-				<li data-reorder-id={session.id} animate:flip={{ duration: dragging === session.id ? 0 : 180 }}>
+				<li data-reorder-id={session.id} animate:flip={{ duration: dragging && dragging !== session.id ? 180 : 0 }}>
 					<PinnedChatTile {session} href={chatHref(session, variant)} active={activeSessionId === session.id} avatar={LIST_ROW_AVATAR[layout.density]} onOpen={open} />
 				</li>
 			{/each}
