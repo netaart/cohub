@@ -4,6 +4,7 @@ import { sessionTurnSegments, sessionTurns, spaceSessions, taskRuns } from "@coh
 import { emptyExecutionStats, isSettledStatsTurn, mergeExecutionStats, metricsRecord, readSessionStats, readStatsUsage, readTurnStats, sumStatsUsage, TURN_STATS_VERSION, type ExecutionStats, type SessionStats, type TurnStatsRecord } from "@cohub/protocol/model";
 import type { Usage } from "@cohub/protocol/core";
 import { SPACE_HOOK_TASK_TYPE } from "@cohub/protocol";
+import { generationTurnTaskIds } from "./generation-turn.js";
 
 type Database = PostgresJsDatabase<Record<string, unknown>>;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -26,7 +27,7 @@ export async function refreshSessionStats(db: Database, sessionId: string, fromS
     const turns = await tx.select({
       id: sessionTurns.id, sessionId: sessionTurns.sessionId, sequence: sessionTurns.sequence,
       status: sessionTurns.status, stats: sessionTurns.stats,
-      generationTaskId: sql<string | null>`case when ${sessionTurns.executionKind} = 'direct_generation' then ${sessionTurns.meta}->>'generationTaskId' end`,
+      generationTasks: sql<unknown>`case when ${sessionTurns.executionKind} = 'direct_generation' then jsonb_build_object('generationTaskId', ${sessionTurns.meta}->'generationTaskId', 'generationTaskIds', ${sessionTurns.meta}->'generationTaskIds') end`,
     }).from(sessionTurns).where(visible);
     const settled = turns.filter(isSettledStatsTurn);
     const stale = settled.filter((turn) => turn.stats?.version !== TURN_STATS_VERSION
@@ -41,8 +42,8 @@ export async function refreshSessionStats(db: Database, sessionId: string, fromS
       stats[key] = mergeExecutionStats(stats[key], own);
     }
     // Tool/CLI generation tasks need not have their own Turn. Count each task once;
-    // a direct-generation Turn already represents its task's costs and duration.
-    const representedTasks = new Set(turns.map((turn) => turn.generationTaskId).filter(Boolean));
+    // a direct-generation Turn already represents the costs and duration of all its tasks.
+    const representedTasks = new Set(turns.flatMap((turn) => generationTurnTaskIds(turn.generationTasks)));
     const generations = await tx.select({ id: taskRuns.id, sessionId: taskRuns.sessionId, status: taskRuns.status,
       cost: sql<unknown>`${taskRuns.result}->'cost'`,
     }).from(taskRuns).leftJoin(sessionTurns, and(
@@ -98,7 +99,7 @@ async function deriveTurnStats(tx: Transaction, turnIds: string[]) {
       finalUsage: sql<Usage | null>`case when ${sessionTurns.executionKind} = 'direct_generation' then null else ${sessionTurns.finalUsage} end`,
       durationMs: sessionTurns.durationMs, createdAt: sessionTurns.createdAt, completedAt: sessionTurns.completedAt,
       intermediateSummary: sessionTurns.intermediateSummary,
-      meta: sql<Record<string, unknown>>`jsonb_build_object('llm', ${sessionTurns.meta}->'llm', 'metrics', ${sessionTurns.meta}->'metrics', 'generation', jsonb_build_object('officialCostUsd', ${sessionTurns.meta}->'generation'->'officialCostUsd'), 'generationTaskId', ${sessionTurns.meta}->'generationTaskId', 'imageToText', ${sessionTurns.meta}->'imageToText', 'hooks', jsonb_build_object('durationMs', ${sessionTurns.meta}->'hooks'->'durationMs', 'runs', ${sessionTurns.meta}->'hooks'->'runs'))`,
+      meta: sql<Record<string, unknown>>`jsonb_build_object('llm', ${sessionTurns.meta}->'llm', 'metrics', ${sessionTurns.meta}->'metrics', 'generation', jsonb_build_object('officialCostUsd', ${sessionTurns.meta}->'generation'->'officialCostUsd'), 'generationTaskId', ${sessionTurns.meta}->'generationTaskId', 'generationTaskIds', ${sessionTurns.meta}->'generationTaskIds', 'imageToText', ${sessionTurns.meta}->'imageToText', 'hooks', jsonb_build_object('durationMs', ${sessionTurns.meta}->'hooks'->'durationMs', 'runs', ${sessionTurns.meta}->'hooks'->'runs'))`,
     }).from(sessionTurns).where(inArray(sessionTurns.id, turnIds.slice(offset, offset + WRITE_CHUNK))).orderBy(asc(sessionTurns.id));
     if (rows.length === 0) continue;
     const records = rows.map((row) => {

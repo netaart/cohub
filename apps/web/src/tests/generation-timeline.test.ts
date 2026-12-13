@@ -135,6 +135,7 @@ test("generation turns project to task views with the request to reuse", () => {
 			},
 		],
 		parameters: { aspect_ratio: "16:9" },
+		count: 1,
 	});
 
 	const placeholder = generationTurnView(

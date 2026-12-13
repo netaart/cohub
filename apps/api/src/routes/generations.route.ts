@@ -4,7 +4,7 @@ import { GENERATION_TASK_TYPE, type CreateGenerationTaskResponse } from "@cohub/
 import { useAuth, authzDenied, getAppSessionAppId } from "../lib/middleware.js";
 import { billingBlockedResponse } from "../lib/billing-blocked.js";
 import { hasPermission } from "../permissions.js";
-import { enqueueGeneration, GenerationRequestError } from "../generations/enqueue.js";
+import { enqueueGenerations, GenerationRequestError } from "../generations/enqueue.js";
 import { createGenerationTaskRequestSchema } from "../generations/schema.js";
 import { getSpaceSessionById } from "../space-sessions.js";
 import { getSessionTurnById } from "../session-turns.js";
@@ -57,7 +57,7 @@ router.post("/", async (c) => {
   }
 
   try {
-    const { taskRunId, billing, hold } = await enqueueGeneration({
+    const { taskRunIds, billing, holds } = await enqueueGenerations({
       userId: user.uuid,
       spaceId: request.spaceId,
       sessionId,
@@ -67,15 +67,18 @@ router.post("/", async (c) => {
       content: request.content,
       parameters: request.parameters,
       meta: request.meta,
+      count: request.count,
       requestSource: getRequestSource(c),
       attribution: getRequestAttribution(c),
     });
+    const reserved = Number(holds.reduce((total, hold) => total + hold.amountUsd, 0).toFixed(6));
     return c.json({
-      taskRunId,
+      taskRunId: taskRunIds[0] as string,
+      taskRunIds,
       taskType: GENERATION_TASK_TYPE,
       status: "pending",
       billing: serializeBillingWarning(billing),
-      ...(hold ? { reservation: { amountUsd: hold.amountUsd, status: "held" as const } } : {}),
+      ...(holds.length > 0 ? { reservation: { amountUsd: reserved, status: "held" as const } } : {}),
     } satisfies CreateGenerationTaskResponse, 202);
   } catch (error) {
     if (error instanceof BillingAccessBlockedError) return billingBlockedResponse(c, error);

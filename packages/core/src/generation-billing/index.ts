@@ -60,6 +60,7 @@ export type GenerationReserveReleaseReason =
   | "task_failed"
   | "turn_cancelled"
   | "enqueue_failed"
+  | "batch_rejected"
   | "session_creation_failed"
   | "duplicate_client_message";
 

@@ -26,6 +26,8 @@ export const TURN_SPEECH_TASK_TYPE = "generation.speech" as const;
 export const isGenerationTaskType = (taskType: string) =>
   taskType === GENERATION_TASK_TYPE || taskType === TURN_SPEECH_TASK_TYPE;
 
+export const GENERATION_COUNT_MAX = 16;
+
 export type CreateGenerationTaskRequest = {
   spaceId: string;
   sessionId?: string | null;
@@ -34,10 +36,13 @@ export type CreateGenerationTaskRequest = {
   content: GenerationContentBlock[];
   parameters?: Record<string, unknown>;
   meta?: Record<string, unknown>;
+  /** Independent tasks to run, each billed on its own. Defaults to 1. */
+  count?: number;
 };
 
 export type CreateGenerationTaskResponse = {
   taskRunId: string;
+  taskRunIds?: string[];
   taskType: typeof GENERATION_TASK_TYPE;
   status: "pending";
   billing?: BillingPayload | null;

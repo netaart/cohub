@@ -54,13 +54,18 @@ const summary = $derived.by(() => {
 		}));
 });
 const offer = $derived(model ? liveOffer(model.offer, minuteClock.now) : null);
+const count = $derived(
+	generation.count > 1
+		? m.generation_count_short({ count: generation.count }, { locale })
+		: "",
+);
 </script>
 
 <ComposerModelTrigger
 	bind:element
 	{icon}
 	label={title}
-	ariaLabel={[m.generation_settings({}, { locale }), title, ...summary.map((item) => item.label)].join(" · ")}
+	ariaLabel={[m.generation_settings({}, { locale }), title, ...summary.map((item) => item.label), count].filter(Boolean).join(" · ")}
 	loading={generation.loading && !model}
 	{disabled}
 	{expanded}
@@ -75,5 +80,11 @@ const offer = $derived(model ? liveOffer(model.offer, minuteClock.now) : null);
 				<span>{item.label}</span>
 			</span>
 		{/each}
+		{#if count}
+			<span class="flex shrink-0 items-center gap-0.5 text-[10px] leading-none tabular-nums text-text-placeholder/80 transition-colors group-hover:text-text-placeholder" aria-hidden="true">
+				<span class="opacity-40">·</span>
+				<span>{count}</span>
+			</span>
+		{/if}
 	{/snippet}
 </ComposerModelTrigger>

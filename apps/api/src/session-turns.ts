@@ -603,13 +603,11 @@ export const setGenerationTurnAssistantProjection = async (input: {
   content: ContentBlock[];
   text: string | null;
   model: string | null;
-  taskId: string;
 }) => {
   const [row] = await db.update(sessionTurns).set({
     assistantContent: sanitizeContentBlocksForPostgresJson(input.content),
     assistantText: input.text,
     model: input.model,
-    meta: sql`coalesce(${sessionTurns.meta}, '{}'::jsonb) || ${JSON.stringify({ generationTaskId: input.taskId })}::jsonb`,
     updatedAt: new Date(),
   }).where(and(eq(sessionTurns.id, input.turnId), eq(sessionTurns.sessionId, input.sessionId), eq(sessionTurns.executionKind, "direct_generation"), inArray(sessionTurns.status, ["queued", "running"]))).returning();
   return row ? toTurnRecord(row) : null;

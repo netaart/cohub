@@ -1,7 +1,7 @@
 import { resolveWalletMessageEligibility } from "@cohub/core/space-wallet";
 import { createLogger } from "@cohub/infra/logging";
 import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
-import type { Usage } from "@cohub/protocol/core";
+import type { ContentBlock, Usage } from "@cohub/protocol/core";
 import { sanitizeSessionRecordStats, type SessionArchiveFilter } from "@cohub/protocol/model";
 import type { PersistMessageInput, RegisterSessionInput, SessionTurnRecord, UpdateSessionInfoInput } from "@cohub/protocol/model";
 import { isModelThinkingLevel, type ModelThinkingLevel } from "@cohub/protocol";
@@ -548,6 +548,38 @@ const updateSessionAfterAppend = async (session: Pick<typeof spaceSessions.$infe
       logger.warn("[Realtime] failed to dispatch session.updated after message append", error);
     });
   }
+};
+
+export const appendGenerationResultPlaceholders = async (input: {
+  sessionId: string;
+  turnId: string;
+  userId: string;
+  messages: Array<{ idempotencyKey: string; content: ContentBlock[]; text: string | null; model: string; meta: Record<string, unknown> }>;
+}) => {
+  if (input.messages.length === 0) return;
+  const createdAt = new Date();
+  await withNextSessionMessageSequence(db, input.sessionId, (sequence) => db.insert(sessionMessages).values(input.messages.map((message, index) => ({
+    sessionId: input.sessionId,
+    turnId: input.turnId,
+    role: "assistant",
+    content: sanitizeContentBlocksForPostgresJson(message.content),
+    text: message.text,
+    model: message.model,
+    meta: sanitizePostgresJsonValue({
+      ...message.meta,
+      turnId: input.turnId,
+      messageKind: "generation_result",
+      anchorUserMessageId: null,
+      actorUserId: input.userId,
+      walletBillingEligible: resolveWalletMessageEligibility(),
+      providerResponseId: null,
+    }),
+    idempotencyKey: message.idempotencyKey,
+    sequence: sequence + index,
+    startedAt: createdAt,
+    completedAt: createdAt,
+    durationMs: 0,
+  }))));
 };
 
 const findMessageByIdempotencyKey = async (sessionId: string, idempotencyKey: string) =>

@@ -56,8 +56,10 @@ function select(modelId: string) {
 		<GenerationSettingsPanel
 			{model}
 			parameters={generation.parameters}
+			count={generation.count}
 			customized={generation.customized}
 			onchange={generation.setParameter}
+			oncount={generation.setCount}
 			onreset={generation.reset}
 			onchangemodel={browse}
 		/>

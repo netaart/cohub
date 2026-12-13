@@ -25,18 +25,24 @@ import {
 const {
 	model,
 	parameters,
+	count,
 	customized,
 	onchange,
+	oncount,
 	onreset,
 	onchangemodel,
 }: {
 	model: PublicGenerationDeclaration;
 	parameters: Readonly<Record<string, unknown>>;
+	count: number;
 	customized?: boolean;
 	onchange: (name: string, value: unknown) => void;
+	oncount: (count: number) => void;
 	onreset: () => void;
 	onchangemodel: () => void;
 } = $props();
+
+const COUNT_CHOICES = [1, 2, 4, 6, 8];
 
 const locale = $derived(getLocale());
 const featured = $derived(featuredGenerationParameters(model, parameters));
@@ -53,8 +59,11 @@ const quota = $derived.by(() => {
 			);
 });
 const resettable = $derived(
-	customized ?? Object.values(parameters).some((value) => value !== undefined),
+	count > 1 ||
+		(customized ??
+			Object.values(parameters).some((value) => value !== undefined)),
 );
+const countLabel = $derived(m.generation_settings_count({}, { locale }));
 </script>
 
 <div class="settings">
@@ -109,6 +118,17 @@ const resettable = $derived(
 			</div>
 		</section>
 	{/each}
+
+	<section>
+		<div class="mb-1.5 text-[12px] text-text-tertiary">{countLabel}</div>
+		<div class="choices" role="radiogroup" aria-label={countLabel}>
+			{#each COUNT_CHOICES as choice (choice)}
+				<button type="button" class="choice" role="radio" aria-checked={choice === count} onclick={() => oncount(choice)}>
+					{choice}
+				</button>
+			{/each}
+		</div>
+	</section>
 
 	{#if advanced.length > 0}
 		<div class="border-t border-border-subtle/70 pt-2">

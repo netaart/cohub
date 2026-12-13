@@ -119,3 +119,53 @@ export function saveGenerationParametersPreference(
 		// Runtime state remains authoritative when storage is unavailable.
 	}
 }
+
+const COUNT_STORAGE_PREFIX = "cohub:composer-generation-count:v1";
+
+export type GenerationCountByModel = Record<string, number>;
+
+function countStorageKey(userKey: string) {
+	return `${COUNT_STORAGE_PREFIX}:${encodeKeyPart(userKey)}`;
+}
+
+function parseGenerationCounts(value: unknown): GenerationCountByModel {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return {};
+	return Object.fromEntries(
+		Object.entries(value).filter(
+			(entry): entry is [string, number] =>
+				Number.isSafeInteger(entry[1]) && (entry[1] as number) > 1,
+		),
+	);
+}
+
+export async function readGenerationCountPreference(): Promise<{
+	userKey: string;
+	countByModel: GenerationCountByModel;
+}> {
+	const userKey = await getCacheUserKeyAsync();
+	const storage = getStorage(userKey);
+	if (!storage) return { userKey, countByModel: {} };
+	try {
+		return {
+			userKey,
+			countByModel: parseGenerationCounts(
+				JSON.parse(storage.getItem(countStorageKey(userKey)) ?? "null"),
+			),
+		};
+	} catch {
+		return { userKey, countByModel: {} };
+	}
+}
+
+export function saveGenerationCountPreference(
+	userKey: string,
+	countByModel: GenerationCountByModel,
+) {
+	const storage = getStorage(userKey);
+	if (!storage) return;
+	try {
+		storage.setItem(countStorageKey(userKey), JSON.stringify(countByModel));
+	} catch {
+		// Runtime state remains authoritative when storage is unavailable.
+	}
+}

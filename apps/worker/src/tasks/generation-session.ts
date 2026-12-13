@@ -1,10 +1,9 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
-import { sessionMessages, sessionTurns, spaceSessions, taskRuns } from "@cohub/db";
-import { buildGenerationResultMessage } from "@cohub/protocol/generation";
-import type { GenerationContentBlock, GenerationTaskResult, GenerationUsageBilling } from "@cohub/protocol/generation";
+import { and, eq, sql } from "drizzle-orm";
+import { sessionTurns, taskRuns } from "@cohub/db";
+import type { GenerationTaskResult, GenerationUsageBilling } from "@cohub/protocol/generation";
 import type { TaskPayload } from "@cohub/protocol/task";
 import type { SessionTurnRecord } from "@cohub/protocol/model";
-import { sanitizeContentBlocksForPostgresJson } from "@cohub/core/content/sanitize";
+import { recordGenerationTurnTaskBilling, settleGenerationTurnTask, type GenerationTaskOutcome } from "@cohub/core/sessions";
 import { db } from "../db.js";
 import { wakeAgentSession } from "../session-services.js";
 import { dispatchTurnUpdated } from "../realtime-events.js";
@@ -29,13 +28,6 @@ export function toTurnRecord(row: typeof sessionTurns.$inferSelect): SessionTurn
   };
 }
 
-function textFromContent(content: Array<{ type: string; text?: string }>) {
-  return content
-    .flatMap((block) => (block.type === "text" && typeof block.text === "string" ? [block.text] : []))
-    .join("\n")
-    .trim() || null;
-}
-
 function generationInput(payload: TaskPayload) {
   const data = payload.data ?? {};
   return {
@@ -43,7 +35,6 @@ function generationInput(payload: TaskPayload) {
     parameters: data.parameters && typeof data.parameters === "object" && !Array.isArray(data.parameters)
       ? data.parameters as Record<string, unknown>
       : {},
-    content: Array.isArray(data.content) ? data.content as GenerationContentBlock[] : [],
   };
 }
 
@@ -55,78 +46,42 @@ export async function markGenerationSessionRunning(taskRunId: string): Promise<b
   const [task] = await db.select({ spaceId: taskRuns.spaceId, sessionId: taskRuns.sessionId, turnId: taskRuns.turnId }).from(taskRuns).where(eq(taskRuns.id, taskRunId)).limit(1);
   if (!task) return false;
   if (!task.spaceId || !task.sessionId || !task.turnId) return true;
-  const [turn] = await db.update(sessionTurns).set({ status: "running", startedAt: new Date(), updatedAt: new Date() }).where(and(eq(sessionTurns.id, task.turnId), eq(sessionTurns.sessionId, task.sessionId), eq(sessionTurns.executionKind, "direct_generation"), inArray(sessionTurns.status, ["queued", "running"]))).returning();
+  const [turn] = await db.update(sessionTurns).set({ status: "running", startedAt: new Date(), updatedAt: new Date() }).where(and(eq(sessionTurns.id, task.turnId), eq(sessionTurns.sessionId, task.sessionId), eq(sessionTurns.executionKind, "direct_generation"), eq(sessionTurns.status, "queued"))).returning();
   if (turn) {
     await dispatchTurnUpdated({ spaceId: task.spaceId, turn: toTurnRecord(turn) }).catch((error) => {
       console.warn("[GenerationSession] failed to dispatch running turn", error);
     });
     return true;
   }
-  const [current] = await db.select({ executionKind: sessionTurns.executionKind }).from(sessionTurns).where(and(eq(sessionTurns.id, task.turnId), eq(sessionTurns.sessionId, task.sessionId))).limit(1);
-  return !!current && current.executionKind !== "direct_generation";
+  const [current] = await db.select({ executionKind: sessionTurns.executionKind, status: sessionTurns.status }).from(sessionTurns).where(and(eq(sessionTurns.id, task.turnId), eq(sessionTurns.sessionId, task.sessionId))).limit(1);
+  return !!current && (current.executionKind !== "direct_generation" || current.status === "running");
+}
+
+async function settleTask(payload: TaskPayload, outcome: GenerationTaskOutcome, wakeReason: "generation_complete" | "generation_failed") {
+  const { sessionId, turnId, spaceId } = payload;
+  if (!sessionId || !turnId) return;
+  const settled = await settleGenerationTurnTask(db, { sessionId, turnId, outcome });
+  if (settled?.settled) void onTurnSettled(settled.turn);
+  if (settled && spaceId) await dispatchTurnUpdated({ spaceId, turn: toTurnRecord(settled.turn) }).catch(() => undefined);
+  if (!settled || settled.settled) await wakeAgentSession(spaceId ?? "", sessionId, wakeReason).catch(() => undefined);
 }
 
 export async function finalizeGenerationSession(input: { taskRunId: string; payload: TaskPayload; result: GenerationTaskResult }) {
-  const sessionId = input.payload.sessionId;
-  const turnId = input.payload.turnId;
-  if (!sessionId || !turnId) return;
   const request = generationInput(input.payload);
-  const output = buildGenerationResultMessage({
-    taskId: input.taskRunId,
-    model: input.result.model || request.model,
-    provider: input.result.provider ?? null,
-    parameters: request.parameters,
+  const { result } = input;
+  await settleTask(input.payload, {
+    taskRunId: input.taskRunId,
     status: "completed",
-    result: input.result.output,
-  });
-  const content = sanitizeContentBlocksForPostgresJson(output.content);
-  const text = textFromContent(content);
-  const completedAt = new Date();
-  const completedAtIso = completedAt.toISOString();
-  const generationMeta = {
-    generationTaskId: input.taskRunId,
-    generation: {
-      ...(input.result.requestId ? { requestId: input.result.requestId } : {}),
-      ...(typeof input.result.cost === "number" ? { officialCostUsd: input.result.cost } : {}),
-      ...(input.result.billing ? { billing: input.result.billing } : {}),
+    model: result.model || request.model,
+    provider: result.provider ?? null,
+    parameters: request.parameters,
+    output: result.output,
+    facts: {
+      ...(result.requestId ? { requestId: result.requestId } : {}),
+      ...(typeof result.cost === "number" ? { officialCostUsd: result.cost } : {}),
+      ...(result.billing ? { billing: result.billing } : {}),
     },
-  };
-  const billingRecorded = input.result.billing?.status === "recorded" || input.result.billing?.status === "overage";
-  const chargedCost = billingRecorded ? input.result.billing?.amountUsd : null;
-  const usage = typeof chargedCost === "number"
-    ? { cost: { total: chargedCost } }
-    : null;
-
-  const updatedTurn = await db.transaction(async (tx) => {
-    const [turn] = await tx.update(sessionTurns).set({
-      status: "completed",
-      assistantContent: content,
-      assistantText: text,
-      provider: input.result.provider ?? null,
-      model: input.result.model || request.model,
-      finalUsage: usage,
-      totalUsage: usage,
-      summary: { text, finishReason: "completed" },
-      completedAt,
-      durationMs: sql<number>`greatest(0, floor(extract(epoch from (${completedAtIso}::timestamptz - ${sessionTurns.startedAt})) * 1000)::int)`,
-      updatedAt: completedAt,
-      meta: sql`coalesce(${sessionTurns.meta}, '{}'::jsonb) || ${JSON.stringify(generationMeta)}::jsonb`,
-    }).where(and(eq(sessionTurns.id, turnId), eq(sessionTurns.sessionId, sessionId), eq(sessionTurns.executionKind, "direct_generation"), inArray(sessionTurns.status, ["queued", "running"]))).returning();
-    if (!turn) return null;
-
-    const [existing] = await tx.select({ id: sessionMessages.id }).from(sessionMessages).where(and(eq(sessionMessages.sessionId, sessionId), eq(sessionMessages.idempotencyKey, `generation:${input.taskRunId}:result`))).limit(1);
-    if (existing) {
-      await tx.update(sessionMessages).set({ content, text, model: input.result.model || request.model, meta: { ...output.meta, messageKind: "generation_result", turnId, generationTaskId: input.taskRunId, generationStatus: "completed" }, completedAt }).where(eq(sessionMessages.id, existing.id));
-    } else {
-      const [sequence] = await tx.select({ max: sql<number>`coalesce(max(${sessionMessages.sequence}), 0)::int` }).from(sessionMessages).where(eq(sessionMessages.sessionId, sessionId));
-      await tx.insert(sessionMessages).values({ sessionId, turnId, role: "assistant", content, text, model: input.result.model || request.model, sequence: (sequence?.max ?? 0) + 1, idempotencyKey: `generation:${input.taskRunId}:result`, meta: { ...output.meta, messageKind: "generation_result", turnId, generationTaskId: input.taskRunId, generationStatus: "completed" }, completedAt });
-    }
-    await tx.update(spaceSessions).set({ latestMessageText: text, lastMessageAt: completedAt, updatedAt: completedAt }).where(eq(spaceSessions.id, sessionId));
-    return turn;
-  });
-  if (updatedTurn) void onTurnSettled(updatedTurn);
-  if (updatedTurn && input.payload.spaceId) await dispatchTurnUpdated({ spaceId: input.payload.spaceId, turn: toTurnRecord(updatedTurn) }).catch(() => undefined);
-  await wakeAgentSession(input.payload.spaceId ?? "", sessionId, "generation_complete").catch(() => undefined);
+  }, "generation_complete");
 }
 
 export async function updateGenerationTurnBilling(taskRunId: string, billing: GenerationUsageBilling) {
@@ -135,20 +90,9 @@ export async function updateGenerationTurnBilling(taskRunId: string, billing: Ge
     .where(eq(taskRuns.id, taskRunId))
     .limit(1);
   if (!task?.spaceId || !task.sessionId || !task.turnId) return null;
-  const billingRecorded = billing.status === "recorded" || billing.status === "overage";
-  const usage = billingRecorded ? { cost: { total: billing.amountUsd } } : null;
-  const [turn] = await db.update(sessionTurns).set({
-    finalUsage: usage,
-    totalUsage: usage,
-    meta: sql`coalesce(${sessionTurns.meta}, '{}'::jsonb) || jsonb_build_object('generation', coalesce(${sessionTurns.meta}->'generation', '{}'::jsonb) || jsonb_build_object('billing', ${JSON.stringify(billing)}::jsonb))`,
-    updatedAt: new Date(),
-  }).where(and(
-    eq(sessionTurns.id, task.turnId),
-    eq(sessionTurns.sessionId, task.sessionId),
-    eq(sessionTurns.executionKind, "direct_generation"),
-  )).returning();
+  const turn = await recordGenerationTurnTaskBilling(db, { sessionId: task.sessionId, turnId: task.turnId, taskRunId, billing });
   if (turn) await dispatchTurnUpdated({ spaceId: task.spaceId, turn: toTurnRecord(turn) });
-  return turn ?? null;
+  return turn;
 }
 
 /** Writes a held task's retried billing to both the turn and the task result. */
@@ -161,37 +105,12 @@ export async function recordGenerationTaskBilling(taskRunId: string, billing: Ge
 }
 
 export async function failGenerationSession(input: { taskRunId: string; payload: TaskPayload; error: unknown }) {
-  const sessionId = input.payload.sessionId;
-  const turnId = input.payload.turnId;
-  if (!sessionId || !turnId) return;
   const request = generationInput(input.payload);
-  const message = input.error instanceof Error ? input.error.message : String(input.error);
-  const output = buildGenerationResultMessage({
-    taskId: input.taskRunId,
+  await settleTask(input.payload, {
+    taskRunId: input.taskRunId,
+    status: "failed",
     model: request.model,
     parameters: request.parameters,
-    status: "failed",
-    error: { message },
-  });
-  const content = sanitizeContentBlocksForPostgresJson(output.content);
-  const completedAt = new Date();
-  const completedAtIso = completedAt.toISOString();
-  const text = textFromContent(content);
-  const updatedTurn = await db.transaction(async (tx) => {
-    const [turn] = await tx.update(sessionTurns).set({ status: "failed", assistantContent: content, assistantText: text, model: request.model, errorMessage: message, summary: { text, finishReason: "failed" }, completedAt, durationMs: sql<number>`greatest(0, floor(extract(epoch from (${completedAtIso}::timestamptz - ${sessionTurns.startedAt})) * 1000)::int)`, updatedAt: completedAt }).where(and(eq(sessionTurns.id, turnId), eq(sessionTurns.sessionId, sessionId), eq(sessionTurns.executionKind, "direct_generation"), inArray(sessionTurns.status, ["queued", "running"]))).returning();
-    if (!turn) return null;
-
-    const [existing] = await tx.select({ id: sessionMessages.id }).from(sessionMessages).where(and(eq(sessionMessages.sessionId, sessionId), eq(sessionMessages.idempotencyKey, `generation:${input.taskRunId}:result`))).limit(1);
-    if (existing) {
-      await tx.update(sessionMessages).set({ content, text, model: request.model, meta: { ...output.meta, messageKind: "generation_result", turnId, generationTaskId: input.taskRunId, generationStatus: "failed" }, completedAt }).where(eq(sessionMessages.id, existing.id));
-    } else {
-      const [sequence] = await tx.select({ max: sql<number>`coalesce(max(${sessionMessages.sequence}), 0)::int` }).from(sessionMessages).where(eq(sessionMessages.sessionId, sessionId));
-      await tx.insert(sessionMessages).values({ sessionId, turnId, role: "assistant", content, text, model: request.model, sequence: (sequence?.max ?? 0) + 1, idempotencyKey: `generation:${input.taskRunId}:result`, meta: { ...output.meta, messageKind: "generation_result", turnId, generationTaskId: input.taskRunId, generationStatus: "failed" }, completedAt });
-    }
-    await tx.update(spaceSessions).set({ latestMessageText: text, lastMessageAt: completedAt, updatedAt: completedAt }).where(eq(spaceSessions.id, sessionId));
-    return turn;
-  });
-  if (updatedTurn) void onTurnSettled(updatedTurn);
-  if (updatedTurn && input.payload.spaceId) await dispatchTurnUpdated({ spaceId: input.payload.spaceId, turn: toTurnRecord(updatedTurn) }).catch(() => undefined);
-  await wakeAgentSession(input.payload.spaceId ?? "", sessionId, "generation_failed").catch(() => undefined);
+    error: input.error instanceof Error ? input.error.message : String(input.error),
+  }, "generation_failed");
 }

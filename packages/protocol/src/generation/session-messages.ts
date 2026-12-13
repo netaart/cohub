@@ -38,6 +38,7 @@ export function buildGenerationRequestMessage(input: {
   provider?: string | null;
   parameters?: Record<string, unknown>;
   content: GenerationContentBlock[];
+  count?: number;
 }): { content: ContentBlock[]; meta: GenerationMessageMeta } {
   const parameters = input.parameters ?? {};
   const message = {
@@ -47,6 +48,7 @@ export function buildGenerationRequestMessage(input: {
     model: input.model,
     ...(input.provider ? { provider: input.provider } : {}),
     parameters,
+    ...(input.count && input.count > 1 ? { count: input.count } : {}),
     content: input.content,
   };
   return {

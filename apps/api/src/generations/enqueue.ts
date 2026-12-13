@@ -10,7 +10,7 @@ import {
 } from "@cohub/protocol/generation";
 import { GenerationValidationError } from "@neta-art/generation";
 import {
-  admitGeneration,
+  admitGenerations,
   GenerationBillingUnavailableError,
   GenerationPricingUnavailableError,
   releaseGenerationAdmission,
@@ -49,26 +49,37 @@ export async function validateGenerationRequest(input: GenerationRequestInput) {
   }
 }
 
-export async function enqueueGeneration(input: GenerationRequestInput & {
+type EnqueueGenerationInput = GenerationRequestInput & {
   spaceId: string;
   sessionId?: string | null;
   turnId?: string | null;
-  taskRunId?: string;
-} & Pick<GenerationTaskData, "requestSource" | "speech" | "appId" | "attribution">): Promise<{
+} & Pick<GenerationTaskData, "requestSource" | "speech" | "appId" | "attribution">;
+
+export async function enqueueGeneration(input: EnqueueGenerationInput & { taskRunId?: string }): Promise<{
   taskRunId: string;
   billing: BillingAccessDecision;
   hold: GenerationReserveHold | null;
+}> {
+  const { taskRunIds: [taskRunId], billing, holds: [hold] } = await enqueueGenerations({ ...input, taskRunIds: input.taskRunId ? [input.taskRunId] : undefined });
+  if (!taskRunId) throw new GenerationRequestError(503, "generation_queue_unavailable", "Generation queue is temporarily unavailable. Please try again later.");
+  return { taskRunId, billing, hold: hold ?? null };
+}
+
+export async function enqueueGenerations(input: EnqueueGenerationInput & { count?: number; taskRunIds?: string[] }): Promise<{
+  taskRunIds: string[];
+  billing: BillingAccessDecision;
+  holds: GenerationReserveHold[];
 }> {
   input = { ...input, content: await resolveOutputReferences(input.userId, input.content) };
   const { declaration, parameters } = await validateGenerationRequest(input);
   const usageType = resolveGenerationUsageType(declaration.category);
   const context = { userId: input.userId, spaceId: input.spaceId, model: input.model };
 
-  const taskRunId = input.taskRunId ?? crypto.randomUUID();
-  let admission: GenerationAdmission;
+  const requestedIds = input.taskRunIds ?? Array.from({ length: input.count ?? 1 }, () => crypto.randomUUID());
+  let admissions: GenerationAdmission[];
   try {
-    admission = await admitGeneration({
-      taskRunId,
+    admissions = await admitGenerations({
+      taskRunIds: requestedIds,
       userId: input.userId,
       spaceId: input.spaceId,
       sessionId: input.sessionId ?? null,
@@ -84,33 +95,45 @@ export async function enqueueGeneration(input: GenerationRequestInput & {
     if (error instanceof GenerationBillingUnavailableError) throw new GenerationRequestError(503, "generation_balance_unavailable", error.message);
     throw error;
   }
-  const { decision, hold, pricing } = admission;
 
-  const data: GenerationTaskData = {
-    model: input.model,
-    content: input.content,
-    parameters,
-    meta: input.meta,
-    requestSource: input.requestSource ?? null,
-    ...(input.attribution ? { attribution: input.attribution } : {}),
-    pricing,
-    ...(hold ? { reserveHold: hold } : {}),
-    ...(input.appId ? { appId: input.appId } : {}),
-    ...(input.speech ? { speech: input.speech } : {}),
-  };
-  try {
-    const enqueued = await enqueueTask({
-      type: input.speech ? TURN_SPEECH_TASK_TYPE : GENERATION_TASK_TYPE,
-      spaceId: input.spaceId,
-      sessionId: input.sessionId ?? undefined,
-      turnId: input.turnId ?? undefined,
-      userId: input.userId,
-      data,
-    }, { attempts: 1, ...defaultJobRetention, taskRunId });
-    return { taskRunId: enqueued.taskRunId, billing: decision, hold };
-  } catch (error) {
-    await releaseGenerationAdmission({ taskRunId, userId: input.userId, admission }, "enqueue_failed");
-    logger.error("[generations] failed to enqueue generation task", { ...context, error });
+  const queued = await Promise.all(requestedIds.map(async (taskRunId, index) => {
+    const admission = admissions[index] as GenerationAdmission;
+    const { hold, pricing } = admission;
+    const data: GenerationTaskData = {
+      model: input.model,
+      content: input.content,
+      parameters,
+      meta: input.meta,
+      requestSource: input.requestSource ?? null,
+      ...(input.attribution ? { attribution: input.attribution } : {}),
+      pricing,
+      ...(hold ? { reserveHold: hold } : {}),
+      ...(input.appId ? { appId: input.appId } : {}),
+      ...(input.speech ? { speech: input.speech } : {}),
+    };
+    try {
+      const enqueued = await enqueueTask({
+        type: input.speech ? TURN_SPEECH_TASK_TYPE : GENERATION_TASK_TYPE,
+        spaceId: input.spaceId,
+        sessionId: input.sessionId ?? undefined,
+        turnId: input.turnId ?? undefined,
+        userId: input.userId,
+        data,
+      }, { attempts: 1, ...defaultJobRetention, taskRunId });
+      return { taskRunId: enqueued.taskRunId, hold };
+    } catch (error) {
+      await releaseGenerationAdmission({ taskRunId, userId: input.userId, admission }, "enqueue_failed");
+      logger.error("[generations] failed to enqueue generation task", { ...context, taskRunId, error });
+      return null;
+    }
+  }));
+  const tasks = queued.filter((task) => task !== null);
+  if (tasks.length === 0) {
     throw new GenerationRequestError(503, "generation_queue_unavailable", "Generation queue is temporarily unavailable. Please try again later.");
   }
+  return {
+    taskRunIds: tasks.map((task) => task.taskRunId),
+    billing: (admissions[0] as GenerationAdmission).decision,
+    holds: tasks.flatMap((task) => (task.hold ? [task.hold] : [])),
+  };
 }

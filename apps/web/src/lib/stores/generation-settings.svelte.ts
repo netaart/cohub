@@ -2,9 +2,12 @@ import { untrack } from "svelte";
 import { getCacheUserKey } from "#lib/cache/keys.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import {
+	type GenerationCountByModel,
 	type GenerationParametersByModel,
+	readGenerationCountPreference,
 	readGenerationModelPreference,
 	readGenerationParametersPreference,
+	saveGenerationCountPreference,
 	saveGenerationModelPreference,
 	saveGenerationParametersPreference,
 } from "#lib/stores/generation-model-preference.ts";
@@ -14,6 +17,7 @@ const NO_PARAMETERS: Readonly<Record<string, unknown>> = Object.freeze({});
 class GenerationSettingsStore {
 	modelId = $state<string | null>(null);
 	parametersByModel = $state<GenerationParametersByModel>({});
+	countByModel = $state<GenerationCountByModel>({});
 	#identity: string | null = null;
 	#request = 0;
 
@@ -23,16 +27,19 @@ class GenerationSettingsStore {
 		const request = ++this.#request;
 		this.modelId = null;
 		this.parametersByModel = {};
+		this.countByModel = {};
 		if (!identity) return;
 		void Promise.all([
 			readGenerationModelPreference(),
 			readGenerationParametersPreference(),
+			readGenerationCountPreference(),
 		])
-			.then(([model, parameters]) => {
+			.then(([model, parameters, counts]) => {
 				if (request !== this.#request || model.userKey !== getCacheUserKey())
 					return;
 				this.modelId = model.modelId;
 				this.parametersByModel = parameters.parametersByModel;
+				this.countByModel = counts.countByModel;
 			})
 			.catch(() => undefined);
 	}
@@ -67,6 +74,18 @@ class GenerationSettingsStore {
 		else delete next[modelId];
 		this.parametersByModel = next;
 		saveGenerationParametersPreference(getCacheUserKey(), next);
+	}
+
+	count(modelId: string | null | undefined) {
+		return (modelId && this.countByModel[modelId]) || 1;
+	}
+
+	setCount(modelId: string, count: number) {
+		const next = { ...this.countByModel };
+		if (count > 1) next[modelId] = count;
+		else delete next[modelId];
+		this.countByModel = next;
+		saveGenerationCountPreference(getCacheUserKey(), next);
 	}
 
 	setParameter(modelId: string, name: string, value: unknown) {

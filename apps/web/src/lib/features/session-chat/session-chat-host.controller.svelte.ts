@@ -572,6 +572,9 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	const activeGenerationParameters = $derived(
 		generationSettings.parameters(activeGenerationModelDeclaration?.model),
 	);
+	const activeGenerationCount = $derived(
+		generationSettings.count(activeGenerationModelDeclaration?.model),
+	);
 
 	function setGenerationParameter(name: string, value: unknown) {
 		const model = activeGenerationModelDeclaration;
@@ -580,7 +583,14 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 
 	function resetGenerationParameters() {
 		const model = activeGenerationModelDeclaration;
-		if (model) generationSettings.setParameters(model.model, {});
+		if (!model) return;
+		generationSettings.setParameters(model.model, {});
+		generationSettings.setCount(model.model, 1);
+	}
+
+	function setGenerationCount(count: number) {
+		const model = activeGenerationModelDeclaration;
+		if (model) generationSettings.setCount(model.model, count);
 	}
 
 	const composerPricingMeta = $derived.by(() => {
@@ -3209,7 +3219,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	type GenerationDispatch = Pick<
 		GenerationRequest,
 		"model" | "content" | "parameters"
-	>;
+	> & { count: number };
 
 	function insertOptimisticGenerationTurn(
 		sessionId: string,
@@ -3232,6 +3242,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				model: request.model.model,
 				parameters: request.parameters,
 				content: request.content,
+				count: request.count,
 			}).content,
 			userText: null,
 			assistantContent: null,
@@ -3308,6 +3319,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 					...(Object.keys(request.parameters).length > 0
 						? { parameters: request.parameters }
 						: {}),
+					...(request.count > 1 ? { count: request.count } : {}),
 				},
 				clientMessageId,
 				accessMode: "full_access",
@@ -3384,6 +3396,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		if (!target) return;
 		// Everything the send needs is read now; the upload may outlive this view.
 		const parameters = activeGenerationParameters;
+		const count = activeGenerationCount;
 		const imageAttachments = attachments.filter(
 			(attachment): attachment is ComposerImageAttachment =>
 				attachment.kind === "image",
@@ -3429,7 +3442,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				composer.sending = false;
 				holdsLock = false;
 			}
-			await dispatchGeneration(request, target);
+			await dispatchGeneration({ ...request, count }, target);
 		} catch (error) {
 			composer.setError(
 				error instanceof Error ? error.message : "Generation could not start.",
@@ -3448,7 +3461,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 
 	const retryingTurnIds = new Set<string>();
 
-	async function retryGeneration(view: GenerationTurnView) {
+	async function retryGeneration(view: GenerationTurnView, count?: number) {
 		if (retryingTurnIds.has(view.turn.id)) return;
 		const model = generationModel(view.request.model);
 		if (!model) {
@@ -3466,6 +3479,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 					model,
 					content: view.request.content,
 					parameters: view.request.parameters,
+					count: count ?? view.request.count,
 				},
 				target,
 			);
@@ -3514,6 +3528,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		if (model) {
 			handleGenerationModelSelect(model.model);
 			generationSettings.setParameters(model.model, view.request.parameters);
+			generationSettings.setCount(model.model, view.request.count);
 		} else if (composerMode !== "generate") setComposerMode("generate");
 		for (const attachment of composer.attachments)
 			revokeComposerAttachmentPreview(attachment);
@@ -3530,7 +3545,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	const generationActions: ChatGenerationActions = {
 		reuse: reuseGeneration,
 		useAsReference: useGenerationAsReference,
-		retry: (view) => void retryGeneration(view),
+		retry: (view, count) => void retryGeneration(view, count),
 		openTask: (taskRunId) => void options.router.toTask(taskRunId),
 	};
 
@@ -3605,6 +3620,9 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		get parameters() {
 			return activeGenerationParameters;
 		},
+		get count() {
+			return activeGenerationCount;
+		},
 		get loading() {
 			return generationPolicy.modelsCatalogLoading;
 		},
@@ -3619,6 +3637,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		load: () => void loadGenerationModelsCatalog(),
 		select: selectGenerationModel,
 		setParameter: setGenerationParameter,
+		setCount: setGenerationCount,
 		reset: resetGenerationParameters,
 	};
 

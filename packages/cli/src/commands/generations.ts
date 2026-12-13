@@ -7,12 +7,14 @@ import {
   assertGenerationRequestAllowedByPolicy,
   mimeTypeForPath,
   parseGenerationPolicyFromEnv,
+  type CreateGenerationTaskResponse,
   type GenerationContentBlock,
+  type GenerationTaskResult,
 } from "@neta-art/cohub";
 import { probeMediaInfo, type MediaInfo } from "@neta-art/cohub/media";
 import { createClient } from "../client.js";
 import { resolveSpace } from "../space.js";
-import { json as outJson, jsonRequested, ok, error, handleHttp, spinner } from "../output.js";
+import { json as outJson, jsonRequested, ok, error, handleHttp, reportError, spinner } from "../output.js";
 
 type GenerationSource =
   | { type: "url"; url: string }
@@ -280,6 +282,29 @@ function formatElapsed(ms: number): string {
   return restSeconds > 0 ? `${minutes}m ${restSeconds}s` : `${minutes}m`;
 }
 
+function parseCount(value?: string): number {
+  if (value === undefined) return 1;
+  const count = /^\d+$/.test(value.trim()) ? Number.parseInt(value, 10) : Number.NaN;
+  if (!Number.isSafeInteger(count) || count < 1) return error("Invalid count", "--count must be a positive integer");
+  return count;
+}
+
+function billingDetails(result: GenerationTaskResult): string {
+  return [
+    result.requestId ? `request ID: ${result.requestId}` : null,
+    result.cost !== undefined ? `official cost: ${result.cost}` : null,
+    result.billing ? `billing: ${result.billing.status}` : null,
+    result.billing ? `effective amount: ${result.billing.amountUsd}` : null,
+    result.billing?.discountMultiplier !== undefined
+      ? `multiplier: ${result.billing.discountMultiplier}`
+      : null,
+    result.billing?.quota?.covered
+      ? `quota: ${result.billing.quota.covered}/${result.billing.quota.requested} ${result.billing.quota.tokenType}`
+      : null,
+    result.billing?.reason ? `billing reason: ${result.billing.reason}` : null,
+  ].filter(Boolean).join(", ");
+}
+
 function parseTimeoutMs(value?: string): number | undefined {
   if (!value) return undefined;
   if (!/^\d+$/.test(value.trim())) return error("Invalid timeout", "--timeout-ms must be a positive integer");
@@ -349,6 +374,7 @@ export function registerGenerations(program: Command): void {
     .option("-o, --output <path>", "Save generated output to a file or directory")
     .option("--inline", "Send local input files inline instead of uploading them to an unlisted public URL")
     .option("--async", "Queue the generation task and return immediately")
+    .option("-n, --count <n>", "Run the request as this many independent generations, each billed on its own")
     .option("--timeout-ms <ms>", "Maximum time to wait in synchronous mode")
     .option("--json", "Output as JSON")
     .addHelpText("after", `
@@ -367,6 +393,7 @@ Examples:
   cohub -s <space-id> generate "Lip-sync to the reference take" -m seedance-2-0-fast --image reference_image=https://example.com/portrait.png --audio reference_audio=https://example.com/speech.mp3
   cohub -s <space-id> generate -m meshy --param operation=animation --3d <rigging-output-url> --param action_id=92
   cohub -s <space-id> generate -m song2 --text "prompt=upbeat synthwave" --text "lyrics=[Verse] Neon lights" --param seed=42
+  cohub -s <space-id> generate "A calm lake" -m <model> --count 4 -o lakes/
   cohub -s <space-id> generate "A calm lake" -m <model> --async
 `)
     .action(async (prompt: string | undefined, opts: {
@@ -382,6 +409,7 @@ Examples:
       output?: string;
       async?: boolean;
       inline?: boolean;
+      count?: string;
       timeoutMs?: string;
       json?: boolean;
     }) => {
@@ -406,6 +434,10 @@ Examples:
         }
 
         const parameters = parseParams(opts.param, opts.parameters);
+        const count = parseCount(opts.count);
+        if (count > 1 && parameters?.seed !== undefined) {
+          return error("Fixed seed", "A fixed seed makes every generation identical; drop --param seed or use --count 1.");
+        }
         try {
           assertGenerationRequestAllowedByPolicy({
             policy: parseGenerationPolicyFromEnv(process.env),
@@ -452,7 +484,12 @@ Examples:
           content,
           parameters,
           meta,
+          ...(count > 1 ? { count } : {}),
         });
+
+        if (count > 1) {
+          return await waitForGenerations(client, created, count, opts);
+        }
 
         if (opts.async) {
           if (jsonRequested(opts)) return outJson(created);
@@ -490,27 +527,87 @@ Examples:
           });
         }
         printGeneration(result.output, outputMedia);
-        if (result.requestId || result.cost !== undefined || result.billing) {
-          const details = [
-            result.requestId ? `request ID: ${result.requestId}` : null,
-            result.cost !== undefined ? `official cost: ${result.cost}` : null,
-            result.billing ? `billing: ${result.billing.status}` : null,
-            result.billing ? `effective amount: ${result.billing.amountUsd}` : null,
-            result.billing?.discountMultiplier !== undefined
-              ? `multiplier: ${result.billing.discountMultiplier}`
-              : null,
-            result.billing?.quota?.covered
-              ? `quota: ${result.billing.quota.covered}/${result.billing.quota.requested} ${result.billing.quota.tokenType}`
-              : null,
-            result.billing?.reason ? `billing reason: ${result.billing.reason}` : null,
-          ].filter(Boolean).join(", ");
-          if (details) process.stderr.write(`  ${details}\n`);
-        }
+        const details = billingDetails(result);
+        if (details) process.stderr.write(`  ${details}\n`);
         if (savedPaths.length > 0) ok(`Saved to ${savedPaths.join(", ")}`);
       } catch (e: unknown) {
         handleHttp(e);
       }
     });
+}
+
+const DEFAULT_WAIT_MS = 30 * 60 * 1000;
+
+type GenerationOutcome =
+  | ({ taskRunId: string; outputMedia?: OutputMedia[] } & GenerationTaskResult)
+  | { taskRunId: string; error: string };
+
+async function waitForGenerations(
+  client: ReturnType<typeof createClient>,
+  created: CreateGenerationTaskResponse,
+  count: number,
+  opts: { async?: boolean; json?: boolean; output?: string; timeoutMs?: string },
+): Promise<void> {
+  const taskRunIds = created.taskRunIds ?? [created.taskRunId];
+  const total = taskRunIds.length;
+  if (total < count) process.stderr.write(`  Queued ${total} of ${count} generations.\n`);
+  if (opts.async) {
+    if (jsonRequested(opts)) outJson(created);
+    else {
+      const reserved = created.reservation ? `\n    reserved: ${created.reservation.amountUsd} USD` : "";
+      ok(`${total} generations queued — task IDs:\n    ${taskRunIds.join("\n    ")}${reserved}\n    Use \`cohub tasks get <task-id> --json\` to inspect them later.`);
+    }
+    if (total < count) reportError(`${count - total} of ${count} generations could not be queued`);
+    return;
+  }
+
+  const spin = spinner();
+  const startedAt = Date.now();
+  const deadline = startedAt + (parseTimeoutMs(opts.timeoutMs) ?? DEFAULT_WAIT_MS);
+  let finished = 0;
+  const progress = () => `Generating ${finished}/${total}... ${formatElapsed(Date.now() - startedAt)}`;
+  if (!jsonRequested(opts)) {
+    process.stderr.write(`  ${total} generations queued — task IDs: ${taskRunIds.join(", ")}\n`);
+    spin.start(progress());
+  }
+  const outcomes: GenerationOutcome[] = [];
+  for (const taskRunId of taskRunIds) {
+    try {
+      const result = await client.generations.wait(taskRunId, {
+        timeoutMs: Math.max(1, deadline - Date.now()),
+        onPoll: () => spin.update(progress()),
+      });
+      outcomes.push({ taskRunId, ...result });
+    } catch (waitError) {
+      outcomes.push({ taskRunId, error: waitError instanceof Error ? waitError.message.split("\n")[0] ?? "" : String(waitError) });
+    }
+    finished += 1;
+    spin.update(progress());
+  }
+  const failed = outcomes.filter((outcome) => "error" in outcome).length + count - total;
+  if (!jsonRequested(opts)) spin.stop(`${count - failed} of ${count} generations completed, ${formatElapsed(Date.now() - startedAt)}`);
+
+  const succeeded = outcomes.flatMap((outcome) => ("error" in outcome ? [] : [outcome]));
+  const [savedPaths] = await Promise.all([
+    opts.output ? saveOutputs(succeeded.flatMap((outcome) => outcome.output), opts.output) : Promise.resolve([]),
+    Promise.all(succeeded.map(async (outcome) => {
+      const media = await probeOutputs(outcome.output);
+      if (media.length > 0) outcome.outputMedia = media;
+    })),
+  ]);
+  if (jsonRequested(opts)) {
+    outJson({ results: outcomes, ...(savedPaths.length > 0 ? { savedPaths } : {}) });
+  } else {
+    for (const [index, outcome] of outcomes.entries()) {
+      console.log(`[${index + 1}/${total}] task ${outcome.taskRunId}${"error" in outcome ? ` failed: ${outcome.error}` : ""}`);
+      if ("error" in outcome) continue;
+      printGeneration(outcome.output, outcome.outputMedia ?? []);
+      const details = billingDetails(outcome);
+      if (details) process.stderr.write(`  ${details}\n`);
+    }
+    if (savedPaths.length > 0) ok(`Saved to ${savedPaths.join(", ")}`);
+  }
+  if (failed > 0) reportError(`${failed} of ${count} generations failed`);
 }
 
 function collect(value: string, previous: string[]): string[] {

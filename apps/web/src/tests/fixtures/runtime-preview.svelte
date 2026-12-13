@@ -381,6 +381,7 @@ const generationModels = [
 ] as unknown as PublicGenerationDeclaration[];
 let generationModelId = $state("seedream-4");
 let generationParameters = $state<Record<string, Record<string, unknown>>>({});
+let generationCount = $state(1);
 const generation: ComposerGeneration = {
 	get model() {
 		return (
@@ -390,6 +391,9 @@ const generation: ComposerGeneration = {
 	models: generationModels,
 	get parameters() {
 		return generationParameters[generationModelId] ?? {};
+	},
+	get count() {
+		return generationCount;
 	},
 	loading: false,
 	loaded: true,
@@ -407,8 +411,12 @@ const generation: ComposerGeneration = {
 			},
 		};
 	},
+	setCount: (count) => {
+		generationCount = count;
+	},
 	reset: () => {
 		generationParameters = { ...generationParameters, [generationModelId]: {} };
+		generationCount = 1;
 	},
 };
 let policyMode = $state<"auto" | "limited">("auto");

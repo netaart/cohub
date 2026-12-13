@@ -2736,6 +2736,8 @@
 	"generation_edit_rerun": "改改再生成",
 	"generation_use_reference": "用作参考",
 	"generation_settings": "生成设置",
+	"generation_settings_count": "数量",
+	"generation_count_short": "×{count}",
 	"generation_settings_reset": "恢复默认",
 	"generation_settings_change_model": "更换",
 	"generation_param_operation": "模式",

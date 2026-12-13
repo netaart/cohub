@@ -330,12 +330,14 @@ export {
   parseGenerationPolicyFromEnv,
 } from "@cohub/protocol/generation";
 export type {
+  CreateGenerationTaskResponse,
   GenerationCategory,
   GenerationCategoryGroup,
   GenerationModelPolicy,
   GenerationModelVisibility,
   GenerationParameterConstraint,
   GenerationPolicy,
+  GenerationTaskResult,
   GenerationUsageBilling,
 } from "@cohub/protocol/generation";
 export type { RawHttpResponse } from "./transport.js";

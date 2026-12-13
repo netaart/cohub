@@ -13,8 +13,8 @@ import CompactionDivider from "#lib/components/CompactionDivider.svelte";
 import GenerationRuntimeStatusRow from "#lib/components/GenerationRuntimeStatusRow.svelte";
 import GenerationTurnResult from "#lib/components/generation/GenerationTurnResult.svelte";
 import {
-	generationTileOutputs,
 	generationTurnMediaItems,
+	generationTurnTileOutputs,
 } from "#lib/components/generation/generation-media.ts";
 import {
 	type MediaItem,
@@ -130,9 +130,7 @@ function openGenerationMedia(
 				items.length +
 				Math.max(
 					0,
-					generationTileOutputs(generationTurnView(turn).task).findIndex(
-						(candidate) => candidate.index === output.index,
-					),
+					generationTurnTileOutputs(generationTurnView(turn)).indexOf(output),
 				);
 		items.push(
 			...generationTurnMediaItems(

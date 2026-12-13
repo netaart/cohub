@@ -55,6 +55,14 @@ cohub generate "restyle this image" \
   --param size=1024x1024
 ```
 
+For several variations of one request, add `--count <n>` instead of running the command repeatedly. Each variation is its own task, billed on its own; `--json` returns `{ results: [...] }` with one entry per task, and a failed task does not stop the others. Leave out `--param seed`, which would make every variation identical.
+
+```bash
+cohub generate "a calm lake at sunrise" \
+  --model <model> \
+  --count 4
+```
+
 Supported inputs: `--image`, `--video`, `--audio`, and `--3d`, each repeatable. Pass a URL or a local path; local files upload to an unlisted public URL first, so tasks store a reference instead of inline data. For files that must stay private, add `--inline` to keep them inside the task.
 
 When a model requires input roles, prefix the path or URL:

@@ -1,4 +1,5 @@
 import { createGenerationClient, type GenerateRequest, type GenerationModelDeclaration } from "@neta-art/generation";
+import { GENERATION_COUNT_MAX } from "@cohub/protocol/generation";
 import * as z from "zod";
 
 const metaSchema = z.record(z.string(), z.unknown());
@@ -17,6 +18,8 @@ export const generationContentBlockSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("3d"), source: generationSourceSchema, meta: metaSchema.optional() }),
 ]);
 
+export const generationCountSchema = z.number().int().min(1).max(GENERATION_COUNT_MAX);
+
 export const createGenerationTaskRequestSchema = z.object({
   spaceId: z.string().uuid(),
   sessionId: z.string().uuid().optional().nullable(),
@@ -25,6 +28,7 @@ export const createGenerationTaskRequestSchema = z.object({
   content: z.array(generationContentBlockSchema).min(1),
   parameters: z.record(z.string(), z.unknown()).optional(),
   meta: z.record(z.string(), z.unknown()).optional(),
+  count: generationCountSchema.optional(),
 });
 
 export type CreateGenerationTaskRequestInput = z.infer<typeof createGenerationTaskRequestSchema>;

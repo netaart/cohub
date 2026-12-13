@@ -1345,6 +1345,8 @@ export type CreateSpacePromptInput = {
     content: GenerationContentBlock[];
     parameters?: Record<string, unknown>;
     meta?: Record<string, unknown>;
+    /** Independent tasks under this one Turn, each billed on its own. Defaults to 1. */
+    count?: number;
   } | null;
   sessionId?: string | null;
   title?: string | null;
@@ -1382,7 +1384,7 @@ export type CreateSpacePromptInput = {
 export type CreateSpacePromptResponse =
   | (SessionTurnResponse & {
       mode: "immediate";
-      execution?: { kind: "direct_generation"; taskRunId: string };
+      execution?: { kind: "direct_generation"; taskRunId: string; taskRunIds?: string[] };
       /** Chat only: the System prompt Turn written just before `turn`, or `null` when it was unchanged. */
       systemPromptTurnId?: string | null;
     })

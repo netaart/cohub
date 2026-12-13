@@ -5,7 +5,8 @@ import { getCurrentRequestId } from "@cohub/infra/tracing";
 import { Hono, type Context } from "hono";
 import type { ContentBlock } from "@cohub/protocol/core";
 import { isModelThinkingLevel, MODEL_THINKING_LEVELS, PROMPT_HOOK_EXECUTION_SOURCE, harnessSchema, isLocalHarness, isSessionTurnReplyMode, isPromptCacheControl, parseChatSystemMessage, type ApprovalMode, type HarnessKind, type SystemPrompt } from "@cohub/protocol";
-import { normalizeGenerationPolicy, type GenerationContentBlock } from "@cohub/protocol/generation";
+import { GENERATION_COUNT_MAX, normalizeGenerationPolicy, type GenerationContentBlock } from "@cohub/protocol/generation";
+import { generationCountSchema } from "../../generations/schema.js";
 import * as cronParser from "cron-parser";
 import { rotateQueuedTurnSequences } from "../../queued-steer.js";
 import { db } from "../../db/index.js";
@@ -29,7 +30,7 @@ import type { AuthUser } from "../../lib/middleware.js";
 import { submitSessionPrompt } from "../../session-prompts.js";
 import { recordSessionNote } from "../../session-notes.js";
 import { onTurnSettled } from "../../turn-settled.js";
-import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, parsePromptEnv, PromptBlockedError, PromptEnvValidationError, resolveSessionTurnOrigin, steerStopsTurnAtOnce } from "@cohub/core/sessions";
+import { generationTurnTaskIds, HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, parsePromptEnv, PromptBlockedError, PromptEnvValidationError, resolveSessionTurnOrigin, steerStopsTurnAtOnce } from "@cohub/core/sessions";
 import { delegatedPromptAuthFromAppSession, promptAuthContextFromAppSession } from "../../prompt-auth-context.js";
 import { buildSessionTurnResponse } from "../../session-turn-response.js";
 import { getSessionTurnById, hydrateTurnAuthorProfiles } from "../../session-turns.js";
@@ -307,12 +308,11 @@ async function cancelQueuedTurn(input: {
     }).where(eq(sessionTurns.id, input.turnId)).returning();
   });
   if (!updated) throw new Error("turn not found");
-  const generationTaskId = updated.executionKind === "direct_generation" ? readMetaRecord(updated.meta).generationTaskId : null;
-  if (typeof generationTaskId === "string") {
+  if (updated.executionKind === "direct_generation") {
     // The worker refuses cancelled turns that hold a reserve or drew quota, so both are freed without waiting for the queue.
-    await releaseCancelledGeneration(generationTaskId).catch((error) => {
-      logger.warn("[Billing] failed to release cancelled generation billing", { taskRunId: generationTaskId, error });
-    });
+    await Promise.all(generationTurnTaskIds(updated.meta).map((taskRunId) => releaseCancelledGeneration(taskRunId).catch((error) => {
+      logger.warn("[Billing] failed to release cancelled generation billing", { taskRunId, error });
+    })));
   }
   const turn = await getSessionTurnById(input.sessionId, input.turnId);
   if (!turn) throw new Error("turn not found");
@@ -333,6 +333,7 @@ type SpacePromptInput = {
     content?: GenerationContentBlock[];
     parameters?: Record<string, unknown>;
     meta?: Record<string, unknown>;
+    count?: unknown;
   } | null;
   sessionId?: string | null;
   title?: string | null;
@@ -463,6 +464,8 @@ router.post("/:id/prompt", async (c) => {
     if (!generation?.model || !Array.isArray(generation.content) || generation.content.length === 0) {
       return c.json({ message: "generation.model and generation.content are required" }, 400);
     }
+    const count = generation.count == null ? undefined : generationCountSchema.safeParse(generation.count);
+    if (count && !count.success) return c.json({ message: `generation.count must be an integer from 1 to ${GENERATION_COUNT_MAX}` }, 400);
     if (!(await hasPermission(user, "generation.create", { spaceId }))) return authzDenied(c);
     if (!(await hasPermission(user, "session.prompt.readonly", { spaceId }))) return authzDenied(c);
     if (body.sessionId) {
@@ -480,6 +483,7 @@ router.post("/:id/prompt", async (c) => {
         content: generation.content,
         parameters: generation.parameters,
         meta: generation.meta,
+        count: count?.data,
         source: resolveSessionSourceFromRequest(c, body.source),
         requestSource: getRequestSource(c),
         appId: getAppSessionAppId(c, spaceId),
@@ -490,7 +494,7 @@ router.post("/:id/prompt", async (c) => {
         getSessionTurnById(execution.sessionId, execution.turnId),
       ]);
       if (!session || !turn) return c.json({ message: "generation session projection unavailable" }, 500);
-      return c.json({ mode: "immediate", session, turn, execution: { kind: "direct_generation", taskRunId: execution.taskRunId } }, 202);
+      return c.json({ mode: "immediate", session, turn, execution: { kind: "direct_generation", taskRunId: execution.taskRunId, taskRunIds: execution.taskRunIds } }, 202);
     } catch (error) {
       if (error instanceof BillingAccessBlockedError) return billingBlockedResponse(c, error);
       if (error instanceof GenerationSessionExecutionError) return c.json({ code: error.code, message: error.message }, error.status);

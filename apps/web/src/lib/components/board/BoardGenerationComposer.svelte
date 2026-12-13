@@ -14,6 +14,7 @@ import type { BoardAssetSource } from "#lib/board/board-asset-source.ts";
 import { referencePortForKind } from "#lib/board/board-content.ts";
 import {
 	pendingGenerationTaskSnapshot,
+	pendingTaskGridPositions,
 	pendingTaskPosition,
 } from "#lib/board/board-generation.ts";
 import type { BoardEditor } from "#lib/board/editor.svelte.ts";
@@ -242,7 +243,13 @@ function setParameter(name: string, value: unknown) {
 }
 
 function resetParameters() {
-	if (model) generationSettings.setParameters(model.model, {});
+	if (!model) return;
+	generationSettings.setParameters(model.model, {});
+	generationSettings.setCount(model.model, 1);
+}
+
+function setCount(count: number) {
+	if (model) generationSettings.setCount(model.model, count);
 }
 
 const generation: ComposerGeneration = {
@@ -254,6 +261,9 @@ const generation: ComposerGeneration = {
 	},
 	get parameters() {
 		return effectiveParameters;
+	},
+	get count() {
+		return generationSettings.count(model?.model);
 	},
 	get customized() {
 		return Object.keys(parameters).length > 0;
@@ -276,6 +286,7 @@ const generation: ComposerGeneration = {
 	},
 	select: selectModel,
 	setParameter,
+	setCount,
 	reset: resetParameters,
 };
 
@@ -321,11 +332,14 @@ function persistDraft() {
 	);
 }
 
-function taskPosition(card: { width: number }) {
+function taskPositions(card: { width: number; height: number }, count: number) {
 	const bounds = editor.bounds;
-	if (!bounds) return editor.viewCenter();
-	const { x, y } = pendingTaskPosition(bounds, card);
-	return worldPoint(x, y);
+	const first = bounds
+		? pendingTaskPosition(bounds, card)
+		: editor.viewCenter();
+	return pendingTaskGridPositions(first, card, count).map(({ x, y }) =>
+		worldPoint(x, y),
+	);
 }
 
 async function submit() {
@@ -366,7 +380,8 @@ async function submit() {
 			},
 		];
 	});
-	let taskRunId: string;
+	const count = generation.count;
+	let taskRunIds: string[];
 	try {
 		const created = await sdk.generations.create({
 			spaceId,
@@ -375,8 +390,9 @@ async function submit() {
 			...(Object.keys(request.parameters).length > 0
 				? { parameters: request.parameters }
 				: {}),
+			...(count > 1 ? { count } : {}),
 		});
-		taskRunId = created.taskRunId;
+		taskRunIds = created.taskRunIds ?? [created.taskRunId];
 	} catch (cause) {
 		error =
 			cause instanceof Error
@@ -399,17 +415,25 @@ async function submit() {
 			model: request.model.model,
 		});
 		const aspect = generationAspectRatio(request.model, request.parameters);
-		const id = editor.addTaskWithSources(
-			taskRunId,
-			snapshot,
-			taskPosition(boardTaskCardSize(snapshot, aspect)),
-			sources,
-			{ generation: { boardContext: { version: 1, boardId, sources } } },
-			aspect,
+		const positions = taskPositions(
+			boardTaskCardSize(snapshot, aspect),
+			taskRunIds.length,
 		);
-		if (!id) throw new Error(m.board_task_add_failed({}, { locale }));
+		const ids = taskRunIds.flatMap((taskRunId, index) => {
+			const id = editor.addTaskWithSources(
+				taskRunId,
+				snapshot,
+				positions[index] ?? editor.viewCenter(),
+				sources,
+				{ generation: { boardContext: { version: 1, boardId, sources } } },
+				aspect,
+			);
+			return id ? [id] : [];
+		});
+		if (ids.length === 0)
+			throw new Error(m.board_task_add_failed({}, { locale }));
 		nodeAdded = true;
-		editor.setSelection([id]);
+		editor.setSelection(ids);
 	} catch {
 		error = m.board_generation_started_detail({}, { locale });
 	} finally {

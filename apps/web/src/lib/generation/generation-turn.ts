@@ -18,19 +18,26 @@ export type GenerationTurnRequest = {
 	prompt: string;
 	references: GenerationReference[];
 	parameters: Record<string, unknown>;
+	count: number;
 };
 
 export type ChatGenerationActions = {
 	reuse: (view: GenerationTurnView) => void;
 	useAsReference: (urls: string[]) => void;
-	retry: (view: GenerationTurnView) => void;
+	retry: (view: GenerationTurnView, count?: number) => void;
 	openTask: (taskRunId: string) => void;
+};
+
+export type GenerationTurnTask = {
+	taskId: string | null;
+	task: GenerationTaskView;
 };
 
 export type GenerationTurnView = {
 	turn: SessionTurnRecord;
 	taskId: string | null;
 	task: GenerationTaskView;
+	tasks: GenerationTurnTask[];
 	request: GenerationTurnRequest;
 	resultText: string | null;
 };
@@ -40,6 +47,7 @@ type GenerationMessage = {
 	status?: unknown;
 	model?: unknown;
 	parameters?: unknown;
+	count?: unknown;
 	content?: unknown;
 	result?: unknown;
 	error?: unknown;
@@ -55,21 +63,33 @@ function text(value: unknown) {
 	return typeof value === "string" && value.trim() ? value : null;
 }
 
-function readGenerationMessage(
+function readGenerationMessages(
 	content: readonly ContentBlock[] | null | undefined,
 	attachmentKind: "generation-input" | "generation-output",
-): GenerationMessage | null {
-	const block = content?.find(
-		(candidate) =>
-			candidate.type === "text" &&
-			candidate._meta?.attachmentKind === attachmentKind,
-	);
-	if (block?.type !== "text") return null;
-	try {
-		return record(JSON.parse(block.text)) as GenerationMessage | null;
-	} catch {
-		return null;
-	}
+): GenerationMessage[] {
+	return (content ?? []).flatMap((block) => {
+		if (block.type !== "text" || block._meta?.attachmentKind !== attachmentKind)
+			return [];
+		try {
+			const message = record(JSON.parse(block.text));
+			return message ? [message as GenerationMessage] : [];
+		} catch {
+			return [];
+		}
+	});
+}
+
+function requestCount(message: GenerationMessage | null) {
+	const count = message?.count;
+	return typeof count === "number" && Number.isSafeInteger(count) && count > 1
+		? count
+		: 1;
+}
+
+function turnTaskIds(turn: SessionTurnRecord) {
+	const ids = turn.meta?.generationTaskIds;
+	if (Array.isArray(ids)) return ids.map(text);
+	return [text(turn.meta?.generationTaskId)];
 }
 
 function readRequest(
@@ -107,6 +127,7 @@ function readRequest(
 		prompt: prompt.join("\n\n"),
 		references,
 		parameters: record(message?.parameters) ?? {},
+		count: requestCount(message),
 	};
 }
 
@@ -114,6 +135,8 @@ function runStatus(
 	turn: SessionTurnRecord,
 	result: GenerationMessage | null,
 ): TaskRunRecord["status"] {
+	if (result?.status === "completed") return "completed";
+	if (result?.status === "failed") return "failed";
 	if (turn.status === "completed") return "completed";
 	if (
 		turn.status === "failed" ||
@@ -142,13 +165,13 @@ function turnAsTaskRun(
 	turn: SessionTurnRecord,
 	request: GenerationMessage | null,
 	result: GenerationMessage | null,
-	taskId: string | null,
+	id: string,
+	status: TaskRunRecord["status"],
 ): TaskRunRecord {
-	const status = runStatus(turn, result);
 	const error = record(result?.error);
 	return {
-		id: taskId ?? turn.id,
-		jobId: taskId ?? turn.id,
+		id,
+		jobId: id,
 		cronJobId: null,
 		taskType: "generation",
 		status,
@@ -164,7 +187,7 @@ function turnAsTaskRun(
 				: null,
 		errorMessage:
 			status === "failed"
-				? (turn.errorMessage ?? text(error?.message) ?? null)
+				? (text(error?.message) ?? turn.errorMessage ?? null)
 				: null,
 		attemptCount: 1,
 		spaceId: null,
@@ -180,21 +203,53 @@ function turnAsTaskRun(
 }
 
 function project(turn: SessionTurnRecord): GenerationTurnView {
-	const request = readGenerationMessage(turn.userContent, "generation-input");
-	const result = readGenerationMessage(
+	const [request = null] = readGenerationMessages(
+		turn.userContent,
+		"generation-input",
+	);
+	const results = readGenerationMessages(
 		turn.assistantContent,
 		"generation-output",
 	);
-	const taskId =
-		text(turn.meta?.generationTaskId) ??
-		text(request?.taskId) ??
-		text(result?.taskId);
+	const ids = turnTaskIds(turn);
+	const generationRequest = readRequest(request, turn);
+	const size = Math.max(generationRequest.count, results.length, 1);
+	const tasks = Array.from({ length: size }, (_, index): GenerationTurnTask => {
+		const result = results[index] ?? null;
+		const taskId =
+			text(result?.taskId) ??
+			ids[index] ??
+			(index === 0 ? text(request?.taskId) : null);
+		const id = taskId ?? (size > 1 ? `${turn.id}:${index}` : turn.id);
+		return {
+			taskId,
+			task: toGenerationTaskView(
+				turnAsTaskRun(turn, request, result, id, runStatus(turn, result)),
+			),
+		};
+	});
+	const [first] = tasks as [GenerationTurnTask, ...GenerationTurnTask[]];
+	const task =
+		size === 1
+			? first.task
+			: {
+					...first.task,
+					status: runStatus(turn, null),
+					errorMessage:
+						turn.errorMessage ??
+						tasks.find((entry) => entry.task.errorMessage)?.task.errorMessage ??
+						null,
+					outputs: tasks.flatMap((entry) => entry.task.outputs),
+				};
 	return {
 		turn,
-		taskId,
-		task: toGenerationTaskView(turnAsTaskRun(turn, request, result, taskId)),
-		request: readRequest(request, turn),
-		resultText: firstOutputText(result?.result),
+		taskId: first.taskId,
+		task,
+		tasks,
+		request: generationRequest,
+		resultText:
+			results.map((result) => firstOutputText(result.result)).find(Boolean) ??
+			null,
 	};
 }
 

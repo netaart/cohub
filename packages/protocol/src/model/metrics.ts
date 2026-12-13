@@ -209,7 +209,8 @@ export function readTurnStats(turn: StatsTurn): ExecutionStats {
   const compact = turn.intent === "compact";
   const generation = turn.executionKind === "direct_generation";
   result.turns = compact ? 0 : 1;
-  result.generations = generation ? 1 : 0;
+  const taskIds = meta.generationTaskIds;
+  result.generations = generation ? (Array.isArray(taskIds) && taskIds.length > 0 ? taskIds.length : 1) : 0;
   result.elapsedMs = finite(turn.durationMs);
   result.usage = readStatsUsage(turn.totalUsage ?? turn.finalUsage);
   if (metrics?.executionStartedAt != null && turn.createdAt) {

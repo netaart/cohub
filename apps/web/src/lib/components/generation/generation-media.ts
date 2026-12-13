@@ -60,6 +60,10 @@ export function generationTileOutputs(task: GenerationTaskView) {
 		: [];
 }
 
+export function generationTurnTileOutputs(view: GenerationTurnView) {
+	return view.tasks.flatMap((entry) => generationTileOutputs(entry.task));
+}
+
 export function generationTurnUsage(turn: SessionTurnRecord, locale: Locale) {
 	return {
 		duration: turn.durationMs ? formatDurationMs(turn.durationMs, locale) : "",
@@ -106,20 +110,21 @@ export function generationTurnMediaItems(
 	locale: Locale,
 ): MediaItem[] {
 	const view = generationTurnView(turn);
-	const { task, taskId } = view;
 	const subtitle = [
-		model?.title?.trim() || task.model,
+		model?.title?.trim() || view.task.model,
 		generationTurnFacts(turn, locale),
 	]
 		.filter(Boolean)
 		.join(" · ");
-	return generationTileOutputs(task).map((output) =>
-		generationMediaItem(task, output, {
-			resolveSource: taskId
-				? () => resolveGenerationOutputSource(taskId, output.index)
-				: undefined,
-			subtitle,
-			actions: actions ? outputActions(view, output, actions, locale) : [],
-		}),
+	return view.tasks.flatMap(({ task, taskId }) =>
+		generationTileOutputs(task).map((output) =>
+			generationMediaItem(task, output, {
+				resolveSource: taskId
+					? () => resolveGenerationOutputSource(taskId, output.index)
+					: undefined,
+				subtitle,
+				actions: actions ? outputActions(view, output, actions, locale) : [],
+			}),
+		),
 	);
 }

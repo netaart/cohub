@@ -84,6 +84,22 @@ export function pendingTaskPosition(
 	};
 }
 
+export function pendingTaskGridPositions(
+	first: { x: number; y: number },
+	card: { width: number; height: number },
+	count: number,
+) {
+	const columns = Math.ceil(Math.sqrt(count));
+	const rows = Math.ceil(count / columns);
+	return Array.from({ length: count }, (_, index) => ({
+		x: first.x + (index % columns) * (card.width + PENDING_TASK_GAP),
+		y:
+			first.y +
+			(Math.floor(index / columns) - (rows - 1) / 2) *
+				(card.height + PENDING_TASK_GAP),
+	}));
+}
+
 export function pendingGenerationTaskSnapshot(input: {
 	prompt: string;
 	model: string;

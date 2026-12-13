@@ -1,7 +1,11 @@
 <script lang="ts">
 import type { PublicGenerationDeclaration } from "@cohub/protocol/generation";
 import { canForkTurn, type SessionTurnRecord } from "@cohub/protocol/model";
-import type { GenerationTaskOutput } from "@neta-art/cohub";
+import {
+	type GenerationTaskOutput,
+	type GenerationTaskView,
+	isActiveGenerationTask,
+} from "@neta-art/cohub";
 import {
 	AlertCircle,
 	GitFork,
@@ -97,14 +101,26 @@ function outputAspect(output: GenerationTaskOutput) {
 
 type Slot = {
 	key: string;
+	task: GenerationTaskView;
 	output: GenerationTaskOutput | null;
 	aspect: number;
 };
 
 const audioOutputs = $derived(
-	task.status === "completed" ? task.outputs.filter(isInlineAudio) : [],
+	view.tasks.flatMap(({ task: entry }, taskIndex) =>
+		entry.status === "completed"
+			? entry.outputs
+					.filter(isInlineAudio)
+					.map((output) => ({ key: `${taskIndex}:${output.index}`, output }))
+			: [],
+	),
 );
-const pendingAudio = $derived(terminal || !audioModel ? 0 : requestedCount());
+const pendingAudio = $derived(
+	audioModel
+		? view.tasks.filter(({ task: entry }) => isActiveGenerationTask(entry))
+				.length * requestedCount()
+		: 0,
+);
 const elapsed = $derived.by(() => {
 	if (pendingAudio === 0) return "";
 	const startedAt = Date.parse(task.startedAt ?? task.createdAt);
@@ -113,24 +129,42 @@ const elapsed = $derived.by(() => {
 
 const slots = $derived.by((): Slot[] => {
 	if (task.status === "failed" || pendingAudio > 0) return [];
-	if (task.status === "completed")
-		return generationTileOutputs(task).map((output) => ({
-			key: String(output.index),
-			output,
-			aspect: outputAspect(output),
+	return view.tasks.flatMap(({ task: entry }, taskIndex): Slot[] => {
+		if (entry.status === "completed")
+			return generationTileOutputs(entry).map((output) => ({
+				key: `${taskIndex}:${output.index}`,
+				task: entry,
+				output,
+				aspect: outputAspect(output),
+			}));
+		if (entry.status === "failed")
+			return [
+				{
+					key: `${taskIndex}:failed`,
+					task: entry,
+					output: null,
+					aspect: requestedAspect,
+				},
+			];
+		return Array.from({ length: requestedCount() }, (_, index) => ({
+			key: `${taskIndex}:pending:${index}`,
+			task: entry,
+			output: null,
+			aspect: requestedAspect,
 		}));
-	return Array.from({ length: requestedCount() }, (_, index) => ({
-		key: `pending:${index}`,
-		output: null,
-		aspect: requestedAspect,
-	}));
+	});
 });
-const columns = $derived(slots.length > 1 ? 2 : 1);
+const statusSlot = $derived(
+	slots.findIndex((slot) => isActiveGenerationTask(slot.task)),
+);
+const columns = $derived(
+	slots.length <= 1 ? 1 : slots.length <= 4 ? 2 : slots.length <= 6 ? 3 : 4,
+);
 const width = $derived.by(() => {
 	const aspect = slots[0]?.aspect ?? 1;
-	return columns === 1
-		? `min(100%, 26rem, ${(28 * aspect).toFixed(2)}rem)`
-		: `min(100%, 32rem, ${(40 * aspect).toFixed(2)}rem)`;
+	if (columns === 1) return `min(100%, 26rem, ${(28 * aspect).toFixed(2)}rem)`;
+	if (columns === 2) return `min(100%, 32rem, ${(40 * aspect).toFixed(2)}rem)`;
+	return `min(100%, 38rem, ${(19 * columns * aspect).toFixed(2)}rem)`;
 });
 let measuredWidth = $state(0);
 const previewSize = $derived(
@@ -181,6 +215,12 @@ const details = $derived.by(() => {
 			];
 		}),
 	];
+	if (view.request.count > 1)
+		rows.push({
+			key: "count",
+			label: m.generation_settings_count({}, { locale }),
+			value: String(view.request.count),
+		});
 	if (!terminal) return rows;
 	const { duration, cost } = generationTurnUsage(turn, locale);
 	if (duration)
@@ -220,7 +260,7 @@ function downloadAudio(output: GenerationTaskOutput) {
 	{:else}
 	{#if audioOutputs.length > 0 || pendingAudio > 0}
 		<div class="flex flex-col gap-1.5" style:width={AUDIO_WIDTH}>
-			{#each audioOutputs as output (output.index)}
+			{#each audioOutputs as { key, output } (key)}
 				<AudioPlayer src={output.url ?? ""} cover={output.previewUrl} title={output.title ?? view.request.prompt} onDownload={() => downloadAudio(output)} />
 			{/each}
 			{#each { length: pendingAudio }, index (index)}
@@ -243,13 +283,14 @@ function downloadAudio(output: GenerationTaskOutput) {
 		>
 			{#each slots as slot, index (slot.key)}
 				<GenerationTile
-					{task}
+					task={slot.task}
 					output={slot.output}
 					aspect={slot.aspect}
 					{previewSize}
 					detail=""
-					quiet={index > 0}
+					quiet={index !== statusSlot}
 					onActivate={() => slot.output && onOpenMedia(slot.output)}
+					onRetry={actions && slot.task.status === "failed" ? () => actions.retry(view, 1) : undefined}
 				/>
 			{/each}
 		</div>

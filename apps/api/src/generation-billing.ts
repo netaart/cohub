@@ -81,7 +81,13 @@ type AdmissionInput = {
  * BillingAccessBlockedError (402); a failed admission returns any quota it drew.
  */
 export async function admitGeneration(input: AdmissionInput): Promise<GenerationAdmission> {
-  const context = { taskRunId: input.taskRunId, userId: input.userId, spaceId: input.spaceId, model: input.model };
+  const [admission] = await admitGenerations({ ...input, taskRunIds: [input.taskRunId] });
+  if (!admission) throw new Error("Generation admission is missing.");
+  return admission;
+}
+
+export async function admitGenerations(input: Omit<AdmissionInput, "taskRunId"> & { taskRunIds: string[] }): Promise<GenerationAdmission[]> {
+  const context = { taskRunIds: input.taskRunIds, userId: input.userId, spaceId: input.spaceId, model: input.model };
   let quote: PricingQuote;
   try {
     quote = await usagePricing.quote({ userId: input.userId, usageType: input.usageType, model: input.model, provider: input.provider, modelDiscounts: true });
@@ -89,7 +95,23 @@ export async function admitGeneration(input: AdmissionInput): Promise<Generation
     logger.error("[Billing] failed to price generation before enqueue", { ...context, error });
     throw new GenerationPricingUnavailableError({ cause: error });
   }
+  const admissions: GenerationAdmission[] = [];
+  let gate: Promise<BillingAccessDecision> | undefined;
+  const evaluateGate = (admission: AdmissionInput) => (gate ??= evaluateUsageGate(admission));
+  try {
+    for (const taskRunId of input.taskRunIds) admissions.push(await admitPriced({ ...input, taskRunId }, quote, evaluateGate));
+  } catch (error) {
+    await Promise.allSettled(admissions.map((admission, index) => releaseGenerationAdmission(
+      { taskRunId: input.taskRunIds[index] ?? "", userId: input.userId, admission },
+      "batch_rejected",
+    )));
+    throw error;
+  }
+  return admissions;
+}
 
+async function admitPriced(input: AdmissionInput, quote: PricingQuote, evaluateGate: (input: AdmissionInput) => Promise<BillingAccessDecision>): Promise<GenerationAdmission> {
+  const context = { taskRunId: input.taskRunId, userId: input.userId, spaceId: input.spaceId, model: input.model };
   let quota: GenerationQuotaUse | null = null;
   if (quote.quota && billingOperations.status.configured) {
     try {
@@ -114,14 +136,14 @@ export async function admitGeneration(input: AdmissionInput): Promise<Generation
   }
 
   try {
-    return { ...await admitBalance(input, pricing), pricing };
+    return { ...await admitBalance(input, pricing, evaluateGate), pricing };
   } catch (error) {
     await refundQuota(input.taskRunId, input.userId, quota);
     throw error;
   }
 }
 
-async function admitBalance(input: AdmissionInput, pricing: GenerationPricingSnapshot): Promise<Omit<GenerationAdmission, "pricing">> {
+async function admitBalance(input: AdmissionInput, pricing: GenerationPricingSnapshot, evaluateGate: (input: AdmissionInput) => Promise<BillingAccessDecision>): Promise<Omit<GenerationAdmission, "pricing">> {
   if (isPricingSnapshotFree(pricing)) return { decision: ALLOWED, hold: null };
 
   const reserveConfig = await loadGenerationBillingConfig(config.platformConfigRoot, (error) => {
@@ -157,9 +179,14 @@ async function admitBalance(input: AdmissionInput, pricing: GenerationPricingSna
     }
   }
 
-  let decision: BillingAccessDecision;
+  const decision = await evaluateGate(input);
+  if (decision.status === "blocked") throw new BillingAccessBlockedError(decision);
+  return { decision, hold: null };
+}
+
+async function evaluateUsageGate(input: AdmissionInput): Promise<BillingAccessDecision> {
   try {
-    decision = await spaceWalletBilling.gate.evaluate({
+    return await spaceWalletBilling.gate.evaluate({
       userId: input.userId,
       usageKind: generationUsageKind(input.usageType),
       source: "generation_task",
@@ -173,8 +200,6 @@ async function admitBalance(input: AdmissionInput, pricing: GenerationPricingSna
     if (isBillingUsageGateUnavailableError(error)) throw new GenerationBillingUnavailableError(error.message, { cause: error });
     throw error;
   }
-  if (decision.status === "blocked") throw new BillingAccessBlockedError(decision);
-  return { decision, hold: null };
 }
 
 const refundQuota = (taskRunId: string, userId: string, quota: GenerationQuotaUse | null | undefined) =>
