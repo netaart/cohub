@@ -12,6 +12,7 @@ export const COMMANDS: ReadonlyArray<{ names: readonly string[]; load: () => Pro
   { names: ["spaces", "labels"], load: async () => (await import("./commands/spaces.js")).registerSpaces },
   { names: ["runtime"], load: async () => (await import("./commands/runtime.js")).registerRuntime },
   { names: ["generate"], load: async () => (await import("./commands/generations.js")).registerGenerations },
+  { names: ["voices"], load: async () => (await import("./commands/voices.js")).registerVoices },
   { names: ["models"], load: async () => (await import("./commands/models.js")).registerModels },
   { names: ["byok"], load: async () => (await import("./commands/byok.js")).registerByok },
   { names: ["connections"], load: async () => (await import("./commands/connections.js")).registerConnections },
