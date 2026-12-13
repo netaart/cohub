@@ -69,6 +69,11 @@ $effect(() => {
 						</span>
 					{/snippet}
 				</MediaImage>
+				{#if item.type === "video" || (item.type === "audio" && item.poster)}
+					<span class="absolute bottom-0.5 right-0.5 rounded bg-overlay-control p-0.5 text-overlay-control-text" aria-hidden="true">
+						{#if item.type === "video"}<Film size={12} />{:else}<AudioLines size={12} />{/if}
+					</span>
+				{/if}
 			</button>
 		{/each}
 	</div>
@@ -84,13 +89,13 @@ $effect(() => {
 	}
 
 	.thumb {
-		opacity: 0.5;
+		opacity: 0.65;
 		transition: opacity 120ms var(--ease-out);
 	}
 
 	.thumb.active {
 		opacity: 1;
-		outline: 2px solid var(--overlay-control-text);
+		outline: 2px solid var(--brand);
 		outline-offset: 1px;
 	}
 

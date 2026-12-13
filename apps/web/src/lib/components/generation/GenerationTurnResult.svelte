@@ -221,7 +221,7 @@ function downloadAudio(output: GenerationTaskOutput) {
 	{#if audioOutputs.length > 0 || pendingAudio > 0}
 		<div class="flex flex-col gap-1.5" style:width={AUDIO_WIDTH}>
 			{#each audioOutputs as output (output.index)}
-				<AudioPlayer src={output.url ?? ""} title={output.title ?? view.request.prompt} onDownload={() => downloadAudio(output)} />
+				<AudioPlayer src={output.url ?? ""} cover={output.previewUrl} title={output.title ?? view.request.prompt} onDownload={() => downloadAudio(output)} />
 			{/each}
 			{#each { length: pendingAudio }, index (index)}
 				<div class="audio-pending" role="status">

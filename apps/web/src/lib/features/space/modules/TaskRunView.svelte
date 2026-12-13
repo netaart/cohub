@@ -1,5 +1,6 @@
 <script lang="ts">
 import type { TaskRunRecord, UserProfile } from "@neta-art/cohub";
+import { toGenerationTaskView } from "@neta-art/cohub/generation-task";
 import { mediaPreviewCandidates } from "@neta-art/cohub/media";
 import {
 	Check,
@@ -205,6 +206,7 @@ function userTitle(
 			{@const commandMeta = runCommandResultMeta(taskRunDetail)}
 			{@const outputContent = taskOutputContent(taskRunDetail, taskRunProgress)}
 			{@const generationBlocks = generationOutputBlocks(taskRunDetail)}
+			{@const outputs = new Map(generationBlocks.length ? toGenerationTaskView(taskRunDetail).outputs.map(output => [output.index, output]) : [])}
 			{@const rawResult = taskRawResult(taskRunDetail)}
 			<div class="space-y-6 sm:space-y-8">
 				<header class="flex flex-col gap-4 border-b border-border-subtle/70 pb-5 lg:flex-row lg:items-start lg:justify-between">
@@ -332,6 +334,7 @@ function userTitle(
 										{@const blockText = generationBlockText(block)}
 										{@const blockSrc = generationBlockSource(block)}
 										{@const blockMeta = generationBlockMeta(block)}
+										{@const output = outputs.get(index)}
 										<div class="rounded-[8px] bg-bg-elevated/35 p-3">
 											<div class="mb-2 flex items-center justify-between gap-3 text-[11px] text-text-tertiary">
 												<span class="truncate">{generationBlockLabel(block, index)}</span>
@@ -348,11 +351,12 @@ function userTitle(
 													/>
 												</button>
 											{:else if block.type === "video" && blockSrc}
-												<MediaVideo src={blockSrc} controls playsinline class="max-h-[60vh] w-full rounded-[6px]" size={OUTPUT_PREVIEW_SIZE}><track kind="captions" label={m.track_generated_video({}, { locale })} /></MediaVideo>
+												<MediaVideo src={blockSrc} poster={output?.previewUrl} controls playsinline class="max-h-[60vh] w-full rounded-[6px]" size={OUTPUT_PREVIEW_SIZE}><track kind="captions" label={m.track_generated_video({}, { locale })} /></MediaVideo>
 											{:else if block.type === "audio" && blockSrc}
 												<AudioPlayer
 													src={blockSrc}
-													title={generationBlockLabel(block, index)}
+													cover={output?.previewUrl}
+													title={output?.title ?? generationBlockLabel(block, index)}
 												/>
 											{:else}
 												<pre class="max-h-[40vh] overflow-auto text-[12px] font-mono leading-relaxed text-text-secondary whitespace-pre-wrap break-all">{displaySafeJson(block, { maxStringLength: 12_000, locale })}</pre>

@@ -732,8 +732,17 @@ $effect(() => {
 		transition: background-color 120ms ease;
 	}
 
-	.zoom-button:hover {
-		background: var(--overlay-control-bg-hover);
+	@media (hover: hover) {
+		.zoom-button:hover:not(:disabled) {
+			background: var(--overlay-control-bg-hover);
+		}
+	}
+
+	@media (pointer: coarse) {
+		.zoom-button {
+			height: 44px;
+			min-width: 44px;
+		}
 	}
 
 	.zoom-button:disabled {
