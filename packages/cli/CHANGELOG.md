@@ -1,5 +1,17 @@
 # @neta-art/cohub-cli
 
+## 10.50.0
+
+### Minor Changes
+
+- 6e6dacb: Run one generation request as several independent tasks: `cohub generate --count <n>`, and `count` on `generations.create` and create-mode prompts.
+
+### Patch Changes
+
+- 99e3df8: Download sandboxd v2.129.0.
+- Updated dependencies [6e6dacb]
+  - @neta-art/cohub@13.44.0
+
 ## 10.49.1
 
 ### Patch Changes

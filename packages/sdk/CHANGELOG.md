@@ -1,5 +1,11 @@
 # @neta-art/cohub
 
+## 13.44.0
+
+### Minor Changes
+
+- 6e6dacb: Run one generation request as several independent tasks: `cohub generate --count <n>`, and `count` on `generations.create` and create-mode prompts.
+
 ## 13.43.1
 
 ### Patch Changes
