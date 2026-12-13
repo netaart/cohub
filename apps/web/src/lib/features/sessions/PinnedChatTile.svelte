@@ -92,7 +92,7 @@ function onclick(event: MouseEvent) {
 		justify-content: center;
 		gap: 4px;
 		border-radius: var(--list-row-radius);
-		color: var(--color-text-tertiary);
+		color: var(--color-text-secondary);
 		transition: background-color 100ms;
 		-webkit-user-drag: none;
 	}
