@@ -1,7 +1,7 @@
 import type { PublicGenerationDeclaration } from "@cohub/protocol/generation";
 import type { SessionTurnRecord } from "@cohub/protocol/model";
 import type { GenerationTaskOutput, GenerationTaskView } from "@neta-art/cohub";
-import { ImagePlus, PencilLine } from "lucide-svelte";
+import { ImagePlus, Info, PencilLine } from "lucide-svelte";
 import type { MediaAction, MediaItem } from "#lib/components/media-lightbox.ts";
 import { formatDurationMs } from "#lib/format-duration.ts";
 import { resolveGenerationOutputSource } from "#lib/generation/generation-output-source.ts";
@@ -82,6 +82,7 @@ export function generationTurnFacts(turn: SessionTurnRecord, locale: Locale) {
 
 function outputActions(
 	view: GenerationTurnView,
+	taskId: string | null,
 	output: GenerationTaskOutput,
 	actions: ChatGenerationActions,
 	locale: Locale,
@@ -99,6 +100,12 @@ function outputActions(
 			label: m.generation_use_reference({}, { locale }),
 			icon: ImagePlus,
 			run: () => actions.useAsReference([url]),
+		});
+	if (taskId)
+		list.push({
+			label: m.generation_task_details({}, { locale }),
+			icon: Info,
+			run: () => actions.openTask(taskId),
 		});
 	return list;
 }
@@ -123,7 +130,9 @@ export function generationTurnMediaItems(
 					? () => resolveGenerationOutputSource(taskId, output.index)
 					: undefined,
 				subtitle,
-				actions: actions ? outputActions(view, output, actions, locale) : [],
+				actions: actions
+					? outputActions(view, taskId, output, actions, locale)
+					: [],
 			}),
 		),
 	);

@@ -101,6 +101,7 @@ function outputAspect(output: GenerationTaskOutput) {
 
 type Slot = {
 	key: string;
+	taskId: string | null;
 	task: GenerationTaskView;
 	output: GenerationTaskOutput | null;
 	aspect: number;
@@ -129,10 +130,11 @@ const elapsed = $derived.by(() => {
 
 const slots = $derived.by((): Slot[] => {
 	if (task.status === "failed" || pendingAudio > 0) return [];
-	return view.tasks.flatMap(({ task: entry }, taskIndex): Slot[] => {
+	return view.tasks.flatMap(({ task: entry, taskId }, taskIndex): Slot[] => {
 		if (entry.status === "completed")
 			return generationTileOutputs(entry).map((output) => ({
 				key: `${taskIndex}:${output.index}`,
+				taskId,
 				task: entry,
 				output,
 				aspect: outputAspect(output),
@@ -141,6 +143,7 @@ const slots = $derived.by((): Slot[] => {
 			return [
 				{
 					key: `${taskIndex}:failed`,
+					taskId,
 					task: entry,
 					output: null,
 					aspect: requestedAspect,
@@ -148,6 +151,7 @@ const slots = $derived.by((): Slot[] => {
 			];
 		return Array.from({ length: requestedCount() }, (_, index) => ({
 			key: `${taskIndex}:pending:${index}`,
+			taskId,
 			task: entry,
 			output: null,
 			aspect: requestedAspect,
@@ -291,6 +295,7 @@ function downloadAudio(output: GenerationTaskOutput) {
 					quiet={index !== statusSlot}
 					onActivate={() => slot.output && onOpenMedia(slot.output)}
 					onRetry={actions && slot.task.status === "failed" ? () => actions.retry(view, 1) : undefined}
+					onOpenTask={actions && slot.taskId ? () => slot.taskId && actions.openTask(slot.taskId) : undefined}
 				/>
 			{/each}
 		</div>
@@ -354,7 +359,7 @@ function downloadAudio(output: GenerationTaskOutput) {
 					<dd>{row.value}</dd>
 				{/each}
 			</dl>
-			{#if actions && view.taskId}
+			{#if actions && view.taskId && view.tasks.length === 1}
 				{@const taskId = view.taskId}
 				<button type="button" class="mt-3 block w-full border-t border-border-subtle pt-2.5 text-right text-[11px] text-text-tertiary transition-colors hover:text-text-primary" onclick={() => actions.openTask(taskId)}>
 					{m.generation_task_details({}, { locale })} ›
