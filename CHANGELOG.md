@@ -4,6 +4,19 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.131 — 2026-12-13
+
+- **Parallel generations**: One generation request can now fan out into up to 16 independent tasks via `count` on `POST /generations`, create-mode prompts, `cohub generate --count`, and the SDK, each admitted, billed and failing on its own. Admission prices once and rolls back atomically if any task is rejected; the turn settles only when every task finishes, summing costs and stats per task through a new shared `@cohub/core` generation-turn module used by both API and worker.
+- **Shared audio player**: Rewritten around a single media element with cover art, compact mode, and in-place retry on failure, so chat, task details, lightbox, and Board share the same transport, seek, volume, and playback-rate behavior; generated audio and video now surface their own cover art and posters.
+- **Unified motion system**: Motion durations and easing now come from one scale shared by CSS custom properties (`--motion-touch`, `--motion-fast`, `--motion-standard`) and TypeScript, replacing scattered ad-hoc timings across chat, overlays, toasts, lists, navigation, and the pixel theme, with consistent reduced-motion and keyboard-focus handling.
+- **Collapsing pinned chats**: On mobile Chats, pinned chats and the filter bar now form one layer that scrolls away 1:1 with the active list, with each pane reserving the layer's measured height and filter changes aligning only panes near the top while deeper panes keep their remembered position.
+
+### Bug Fixes
+
+- Generation tiles now open their own task: pending and failed tiles link to the task they represent, the lightbox exposes task details for each output, and the turn footer keeps a single link only when the turn holds one task.
+- Pinned chat tiles animate only during a drag reorder, so live session updates and column-count changes no longer send tiles flying; the grid was tightened to fit six avatars per row at ~0.63 of column pitch without changing avatar sizes or row heights.
+- Scroll memory no longer saves a position before restoring one, so alignment scrolls on a still-loading pane cannot overwrite its saved offset.
+
 ## v2.130 — 2026-12-12
 
 - **Unified composer picker**: Agent, Chat, Generate and Note modes, harness tabs and model selection now live behind one borderless trigger that opens a centered dialog (sheet on phones); switching modes applies instantly, keeps the draft, and leaves the composer height stable.
