@@ -195,6 +195,10 @@ cohub -s <spaceId> generate "Restyle this image" -m <model> --image input.png
 `cohub connections` 有三种连接方式：在浏览器中连接第三方账号（`connect discord`）；用你自己的应用或机器人的凭证连接（`connect feishu`、`feishu_bot`、`discord_bot` 或 `qq_bot`，例如 `connect feishu_bot --field appId=cli_…`；Secret 以不回显方式读取或从 stdin 读入，不能用 `--field` 传）；扫码连接（`connect wechat` 打印扫码页链接并等待扫码，微信要求校验时会提示输入手机上显示的验证码）。此外可以列出连接和各连接器的动作，每个动作一行（`ls`、`actions <connector>`），查看某个动作的输入参数（`actions <connector> <action>`），运行动作并输出 JSON 结果（`run <connection> <action> --input '<json>'`），以及断开连接（`rm`；仍被某个 Space 用作渠道的连接，需先在该 Space 中移除渠道）。飞书按能力授权：`connect feishu --connection <id> --access docs:write calendar:read` 为已有连接追加授权（`actions feishu` 列出全部能力）；应用尚未开通所需权限时，连接会以 `connection_scopes_not_enabled` 停下并列出缺少的权限。Agent 也用这些命令代你使用已连接的账号。机器人与微信连接可以通过下文的 `cohub spaces channels` 添加为 Space 的渠道。
 
 ```bash
+cohub connections connect slack_bot
+cohub connections connect github
+cohub connections connect telegram_bot < token.txt
+cohub connections connect dingtalk_bot --field clientId=dingxxxxxxxx < secret.txt
 cohub connections run feishu_bot send_file --input '{"receiveId":"oc_x"}' --file report.pdf
 cohub connections run feishu_bot download_resource --input '{"messageId":"om_x","key":"file_v3_x"}' --output ./
 ```
@@ -263,6 +267,7 @@ cohub spaces config <spaceId> --guest-app welcome
 
 ```bash
 cohub -s <spaceId> spaces channels ls
+cohub -s <spaceId> spaces channels bind github --repo owner/project --action get_pull_request
 cohub -s <spaceId> spaces channels bind feishu_bot
 cohub -s <spaceId> spaces channels bind feishu_bot --chat oc_1a2b3c
 cohub -s <spaceId> spaces channels set feishu_bot --config '{"inbound":{"requireMentionInGroup":false}}'

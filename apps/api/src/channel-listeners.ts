@@ -7,10 +7,10 @@ import {
   GATEWAY_NODES_KEY,
   gatewayListenerChannelsKey,
   gatewayNodeListenersKey,
+  gatewayNodeWebhooksKey,
   type ChannelConfig,
   type GatewayListenerChannel,
   type GatewayListenerTask,
-  type GatewayOutboundCommand,
 } from "@cohub/protocol/gateway";
 import { eq, inArray } from "drizzle-orm";
 import { clearChannelHealth } from "./channel-health.js";
@@ -20,7 +20,7 @@ import { getGatewayNodeOutboundStreamKey, redisCommandClient as redis } from "./
 const logger = createLogger({ serviceName: "cohub-api" });
 const GATEWAY_NODE_TTL_MS = 15_000;
 const OUTBOUND_STREAM_SCAN_COUNT = 500;
-const OUTBOUND_MIGRATION_LOCK_TTL_MS = 60_000;
+const MIGRATIONS = "gateway:listener_migrations";
 const OUTBOUND_ROUTE_RETRY_DELAYS_MS = [200, 800, 2_000];
 
 const SYNC_LOCK_KEY = "gateway:listener_sync";
@@ -57,39 +57,59 @@ function pickNode(connectionId: string, nodes: string[]): string {
   return rest.reduce((best, node) => (scoreNode(connectionId, node) > scoreNode(connectionId, best) ? node : best), first);
 }
 
-/** Commands queued on a node that died go to the node that now listens for the connection. */
-async function moveOutboundCommands(input: { connectionId: string; fromNodeId: string; toNodeId: string }) {
-  const lockKey = `gateway:listener_migration:${input.connectionId}:${input.fromNodeId}:${input.toNodeId}`;
-  const token = randomUUID();
-  if (await redis.set(lockKey, token, "PX", OUTBOUND_MIGRATION_LOCK_TTL_MS, "NX") !== "OK") return;
-  try {
-    const fromStream = getGatewayNodeOutboundStreamKey(input.fromNodeId);
-    const toStream = getGatewayNodeOutboundStreamKey(input.toNodeId);
-    let moved = 0;
-    let start = "-";
-    for (;;) {
-      const messages = await redis.xrange(fromStream, start, "+", "COUNT", OUTBOUND_STREAM_SCAN_COUNT).catch(() => [] as Array<[string, string[]]>);
-      for (const [id, fields] of messages) {
-        const payload = fields[fields.indexOf("payload") + 1];
-        if (!payload) continue;
-        let command: GatewayOutboundCommand;
-        try {
-          command = JSON.parse(payload) as GatewayOutboundCommand;
-        } catch {
-          continue;
-        }
-        if (command.connectionId !== input.connectionId) continue;
-        await redis.xadd(toStream, "*", "payload", JSON.stringify({ ...command, meta: { ...(command.meta ?? {}), targetNodeId: input.toNodeId } }));
-        await redis.xdel(fromStream, id).catch(() => undefined);
-        moved += 1;
+type Queued = { connectionId?: string; meta?: Record<string, unknown> };
+
+async function moveQueued(fromStream: string, toStream: string, connectionId: string, rewrite: (entry: Queued) => Queued) {
+  let start = "-";
+  for (;;) {
+    const messages = await redis.xrange(fromStream, start, "+", "COUNT", OUTBOUND_STREAM_SCAN_COUNT);
+    for (const [id, fields] of messages) {
+      const payload = fields[fields.indexOf("payload") + 1];
+      if (!payload) continue;
+      let entry: Queued;
+      try {
+        entry = JSON.parse(payload) as Queued;
+      } catch {
+        continue;
       }
-      if (messages.length < OUTBOUND_STREAM_SCAN_COUNT) break;
-      start = `(${messages.at(-1)?.[0]}`;
+      if (entry.connectionId !== connectionId) continue;
+      await redis.eval(`
+        if #redis.call('XRANGE', KEYS[1], ARGV[1], ARGV[1], 'COUNT', 1) == 0 then return 0 end
+        redis.call('XADD', KEYS[2], '*', 'payload', ARGV[2])
+        return redis.call('XDEL', KEYS[1], ARGV[1])
+      `, 2, fromStream, toStream, id, JSON.stringify(rewrite(entry)));
     }
-    if (moved > 0) logger.info("[Listeners] moved outbound commands", { ...input, moved });
-  } finally {
-    if (await redis.get(lockKey).catch(() => null) === token) await redis.del(lockKey).catch(() => undefined);
+    if (messages.length < OUTBOUND_STREAM_SCAN_COUNT) break;
+    start = `(${messages.at(-1)?.[0]}`;
   }
+}
+
+/** The route switch records the source atomically. Keep it until both streams are drained. */
+async function drainMigrations() {
+  const migrations = await redis.hgetall(MIGRATIONS);
+  for (const [key, from] of Object.entries(migrations)) {
+    const id = key.slice(0, key.indexOf(":"));
+    const to = await redis.hget(GATEWAY_LISTENER_ROUTING_KEY, id);
+    if (to && to !== from) {
+      await moveQueued(getGatewayNodeOutboundStreamKey(from), getGatewayNodeOutboundStreamKey(to), id,
+        (command) => ({ ...command, meta: { ...command.meta, targetNodeId: to } }));
+      await moveQueued(gatewayNodeWebhooksKey(from), gatewayNodeWebhooksKey(to), id, (entry) => entry);
+    }
+    await redis.hdel(MIGRATIONS, key);
+  }
+}
+
+export function startMigrationRecovery() {
+  const schedule = () => setTimeout(async () => {
+    try {
+      if (await redis.hlen(MIGRATIONS)) await exclusively(drainMigrations);
+    } catch (error) {
+      logger.warn("[Listeners] queued work migration pending", { error });
+    } finally {
+      schedule();
+    }
+  }, 15_000).unref();
+  schedule();
 }
 
 async function stopListener(connectionId: string, nodeId: string | undefined) {
@@ -154,18 +174,18 @@ async function syncNow(only?: string[]): Promise<ListenerSyncStats> {
         .set(gatewayListenerChannelsKey(id), JSON.stringify(listenerChannels))
         .hset(gatewayNodeListenersKey(nodeId), id, JSON.stringify(task))
         .hset(GATEWAY_LISTENER_ROUTING_KEY, id, nodeId);
-      if (routed && routed !== nodeId) pipeline.hdel(gatewayNodeListenersKey(routed), id);
-      await pipeline.exec();
       if (routed && routed !== nodeId) {
-        await moveOutboundCommands({ connectionId: id, fromNodeId: routed, toNodeId: nodeId })
-          .catch((error) => logger.warn("[Listeners] failed to move outbound commands", { connectionId: id, routed, nodeId, error }));
+        pipeline.hset(MIGRATIONS, `${id}:${routed}`, routed).hdel(gatewayNodeListenersKey(routed), id);
       }
+      const results = await pipeline.exec();
+      for (const [error] of results ?? []) if (error) throw error;
       stats.bound += 1;
     } catch (error) {
       stats.failed += 1;
       logger.warn("[Listeners] failed to sync listener", { connectionId: id, error });
     }
   }
+  await drainMigrations().catch((error) => logger.warn("[Listeners] queued work migration pending", { error }));
   return stats;
 }
 

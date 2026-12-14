@@ -8,9 +8,12 @@ import {
 } from "@neta-art/cohub";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
+import { DINGTALK_CONSOLE } from "./connector-guide.ts";
 
 export function connectorDescription(connector: ConnectorId, locale: Locale) {
 	switch (connector) {
+		case "dingtalk_bot":
+			return m.connections_connector_dingtalk_bot({}, { locale });
 		case "discord":
 			return m.connections_connector_discord({}, { locale });
 		case "discord_bot":
@@ -19,8 +22,14 @@ export function connectorDescription(connector: ConnectorId, locale: Locale) {
 			return m.connections_connector_feishu({}, { locale });
 		case "feishu_bot":
 			return m.connections_connector_feishu_bot({}, { locale });
+		case "github":
+			return m.connections_connector_github({}, { locale });
 		case "qq_bot":
 			return m.connections_connector_qq_bot({}, { locale });
+		case "slack_bot":
+			return m.connections_connector_slack_bot({}, { locale });
+		case "telegram_bot":
+			return m.connections_connector_telegram_bot({}, { locale });
 		case "wechat":
 			return m.connections_connector_wechat({}, { locale });
 	}
@@ -33,6 +42,8 @@ export function connectorName(
 ) {
 	const lark = brand === "lark";
 	switch (connector) {
+		case "dingtalk_bot":
+			return m.connections_name_dingtalk_bot({}, { locale });
 		case "discord":
 			return "Discord";
 		case "discord_bot":
@@ -45,8 +56,14 @@ export function connectorName(
 			return lark
 				? m.connections_name_lark_bot({}, { locale })
 				: m.connections_name_feishu_bot({}, { locale });
+		case "github":
+			return "GitHub";
 		case "qq_bot":
 			return "QQ Bot";
+		case "slack_bot":
+			return "Slack";
+		case "telegram_bot":
+			return "Telegram Bot";
 		case "wechat":
 			return m.connections_name_wechat({}, { locale });
 	}
@@ -71,7 +88,8 @@ export type ConnectorKind = "bot" | "account";
 
 export const connectorKind = (
 	connector: Pick<Connector, "channel">,
-): ConnectorKind => (connector.channel ? "bot" : "account");
+): ConnectorKind =>
+	connector.channel && connector.channel !== "github" ? "bot" : "account";
 
 export const connectorKindLabel = (kind: ConnectorKind, locale: Locale) =>
 	kind === "bot"
@@ -85,6 +103,26 @@ export function brandName(brand: string, locale: Locale) {
 }
 
 const EVENT_LABELS: Record<ConnectionEventType, (locale: Locale) => string> = {
+	"pull_request.opened": (locale) =>
+		m.connections_event_pull_request_opened({}, { locale }),
+	"pull_request.updated": (locale) =>
+		m.connections_event_pull_request_updated({}, { locale }),
+	"pull_request.review_requested": (locale) =>
+		m.connections_event_pull_request_review_requested({}, { locale }),
+	"pull_request.closed": (locale) =>
+		m.connections_event_pull_request_closed({}, { locale }),
+	"pull_request.merged": (locale) =>
+		m.connections_event_pull_request_merged({}, { locale }),
+	"review.submitted": (locale) =>
+		m.connections_event_review_submitted({}, { locale }),
+	"review.commented": (locale) =>
+		m.connections_event_review_commented({}, { locale }),
+	"issue.opened": (locale) => m.connections_event_issue_opened({}, { locale }),
+	"issue.labeled": (locale) =>
+		m.connections_event_issue_labeled({}, { locale }),
+	"issue.commented": (locale) =>
+		m.connections_event_issue_commented({}, { locale }),
+	"ci.completed": (locale) => m.connections_event_ci_completed({}, { locale }),
 	message: (locale) => m.connections_event_message({}, { locale }),
 	"message.deleted": (locale) =>
 		m.connections_event_message_deleted({}, { locale }),
@@ -121,6 +159,18 @@ export function connectorSetup(connector: ConnectorId, locale: Locale) {
 				text: m.connections_setup_discord_bot({}, { locale }),
 				link: "Discord Developer Portal",
 				href: "https://discord.com/developers/applications",
+			};
+		case "dingtalk_bot":
+			return {
+				text: m.connections_setup_dingtalk_bot({}, { locale }),
+				link: m.connections_dingtalk_console({}, { locale }),
+				href: DINGTALK_CONSOLE,
+			};
+		case "telegram_bot":
+			return {
+				text: m.connections_setup_telegram_bot({}, { locale }),
+				link: "@BotFather",
+				href: "https://t.me/BotFather",
 			};
 		case "qq_bot":
 			return {
@@ -170,7 +220,7 @@ const ERROR_COPY: Partial<
 	[CONNECTION_ERROR_CODES.inUse]: (locale) =>
 		m.connections_error_in_use({}, { locale }),
 	[CONNECTION_ERROR_CODES.credentialsRejected]: (locale, connector) =>
-		connector === "discord_bot"
+		connector === "discord_bot" || connector === "telegram_bot"
 			? m.connections_error_token_rejected({}, { locale })
 			: m.connections_error_credentials_rejected({}, { locale }),
 };

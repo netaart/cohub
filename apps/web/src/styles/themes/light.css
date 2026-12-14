@@ -169,6 +169,9 @@
 		var(--provider-wechat) 42%,
 		transparent
 	);
+	--provider-telegram: oklch(52% 0.14 235);
+	--provider-dingtalk: oklch(52% 0.14 260);
+	--provider-slack: oklch(52% 0.14 330);
 
 	/* Effects */
 	--shadow-subtle: oklch(0% 0 0 / 0.08);

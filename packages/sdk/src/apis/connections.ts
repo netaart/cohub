@@ -73,6 +73,7 @@ export class ConnectionsApi {
     );
   }
 
+  /** Scope choices: recent conversations, or accessible repositories for GitHub. */
   async chats(id: string) {
     return (await this.transport.request<{ chats: ConnectionChat[] }>(`/api/me/connections/${encodeURIComponent(id)}/chats`)).chats;
   }

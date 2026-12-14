@@ -34,6 +34,7 @@ import {
   type QrScan,
 } from "./connector.js";
 import { ConnectionError } from "./errors.js";
+import { repository } from "./github/api.js";
 import {
   OAuthGrantError,
   buildAuthorizationUrl,
@@ -142,6 +143,13 @@ function missingScopesMessage(connector: ConnectorDefinition, connectionId: stri
     ? `cohub connections connect ${connector.id} --connection ${connectionId} --access ${access.join(" ")}`
     : `cohub connections connect ${connector.id} --connection ${connectionId} --scope ${missing.join(" ")}`;
   return `${action} needs ${missing.join(", ")}${access.length > 0 ? ` (${access.join(", ")})` : ""}. Grant it: ${grant}`;
+}
+
+export const exclusiveKeyOf = (connector: ConnectorId, accountId: string) => `${connector}:${accountId}`;
+
+export function oauthClients(pairs: Partial<Record<ConnectorId, [string | undefined, string | undefined]>>): Partial<Record<ConnectorId, OAuthClientCredentials>> {
+  return Object.fromEntries(Object.entries(pairs).flatMap(([id, [clientId, clientSecret] = [undefined, undefined]]) =>
+    clientId && clientSecret ? [[id, { clientId, clientSecret }]] : []));
 }
 
 export type ConnectionsOptions = {
@@ -427,6 +435,7 @@ export function createConnections(options: ConnectionsOptions) {
     try {
       return await connector.identify({ accessToken, settings, fetch: fetcher, signal: timeout() });
     } catch (error) {
+      if (error instanceof ConnectionError) throw error;
       throw new ConnectionError(502, CODES.providerError, `${connector.name} did not return the account (${messageOf(error)}). Connect again.`);
     }
   }
@@ -434,7 +443,7 @@ export function createConnections(options: ConnectionsOptions) {
   async function assertSameAccount(userId: string, id: string | undefined, connector: ConnectorDefinition, account: ConnectedAccount) {
     if (!id) return;
     const row = await findOwned(userId, id);
-    if (row.accountId === account.accountId) return;
+    if (row.accountId === account.accountId && (connector.id !== "github" || row.settings.userId === account.settings?.userId)) return;
     throw new ConnectionError(409, CODES.accountMismatch, `That signed in to ${connector.name} as ${account.label}, not ${row.label}. Sign in as ${row.label} to connect it again, or connect ${account.label} as a new connection.`);
   }
 
@@ -453,7 +462,7 @@ export function createConnections(options: ConnectionsOptions) {
       error: null,
       refreshClaim: null,
       refreshClaimedAt: null,
-      exclusiveKey: connector.exclusive ? `${connector.id}:${account.accountId}` : null,
+      exclusiveKey: connector.exclusive ? exclusiveKeyOf(connector.id, account.accountId) : null,
       signedInAt: new Date(),
       updatedAt: new Date(),
     };
@@ -462,8 +471,15 @@ export function createConnections(options: ConnectionsOptions) {
       const insert = db.insert(userConnections).values({ ...key, ...values });
       const [row] = await (id
         ? insert.onConflictDoNothing({ target: sameAccount }).returning()
-        : insert.onConflictDoUpdate({ target: sameAccount, set: values }).returning());
+        : insert.onConflictDoUpdate({
+          target: sameAccount,
+          set: values,
+          setWhere: connector.id === "github" ? sql`${userConnections.settings}->>'userId' = ${values.settings.userId}` : undefined,
+        }).returning());
       if (row) return presentOne(row as Row);
+      if (!id && connector.id === "github") {
+        throw new ConnectionError(409, CODES.accountMismatch, "This installation is connected as another GitHub user. Disconnect it before switching accounts.");
+      }
       const [existing] = await db.select().from(userConnections)
         .where(and(eq(userConnections.userId, userId), eq(userConnections.connector, connector.id), eq(userConnections.accountId, account.accountId)))
         .limit(1);
@@ -472,6 +488,22 @@ export function createConnections(options: ConnectionsOptions) {
       // Not revoked: the service revokes the whole grant, which the other user's connection shares.
       if (!isExclusiveConflict(error)) throw error;
       throw new ConnectionError(409, CODES.alreadyLinked, `This ${connector.name} account is connected to another Cohub account. Disconnect it there first.`);
+    }
+  }
+
+  // Share concurrent checks, never reuse an authorization after the request has finished.
+  const accessChecks = new Map<string, Promise<boolean>>();
+  async function checkRepository(id: string, repo: string, repositoryId: number) {
+    if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || repo.split("/").some((part) => part === "." || part === "..")) return false;
+    const [row] = await db.select().from(userConnections)
+      .where(and(eq(userConnections.id, id), eq(userConnections.connector, "github"))).limit(1);
+    if (row?.status !== "active") return false;
+    try {
+      const result = await call(row, connectors.github, (context) => repository(context, repo));
+      return result.id === repositoryId;
+    } catch (error) {
+      if (error instanceof ConnectionError && [400, 403, 404, 409].includes(error.status)) return false;
+      throw error;
     }
   }
 
@@ -511,7 +543,12 @@ export function createConnections(options: ConnectionsOptions) {
       const fields = await resolveFields(input.userId, connector, input);
       const client = tokenCall(connector, fields);
       // Connecting again keeps what was granted: a service may drop scopes a new authorization leaves out.
-      const granted = input.connection ? (await findOwned(input.userId, input.connection)).scopes : null;
+      const target = input.connection ? await findOwned(input.userId, input.connection) : null;
+      const granted = target?.scopes;
+      if (target && connector.id === "github") {
+        client.client = { ...client.client, installationUrl: undefined };
+        fields.installationId = target.accountId;
+      }
       const scopes = resolveScopes(connector, granted ? [...granted, ...(input.scopes ?? [])] : input.scopes);
       await assertScopesEnabled(connector, fields, scopes, granted ?? []);
       return { ...buildAuthorizationUrl(client.auth, client.client, { settings: client.settings, state: input.state, redirectUri: input.redirectUri, scopes }), scopes, fields, scan: null };
@@ -557,6 +594,7 @@ export function createConnections(options: ConnectionsOptions) {
         throw new ConnectionError(502, CODES.providerError, `${connector.name} could not be reached. Connect again.`);
       }
       const fields = split(connector, input.fields);
+      if (connector.id === "github" && input.fields.installationId) fields.settings.installationId = input.fields.installationId;
       const account = await identify(connector, tokens.accessToken, fields.settings);
       await assertSameAccount(input.userId, input.connection, connector, account);
       return save(input.userId, connector, account, tokens, fields, tokens.scopes ?? input.scopes);
@@ -618,7 +656,7 @@ export function createConnections(options: ConnectionsOptions) {
       return { spaceIds };
     },
 
-    async run(input: { userId: string; id: string; action: string; input: unknown; file?: ConnectorUpload | null; answer?: "result" | "file" }): Promise<unknown> {
+    async run(input: { channelSpace?: string; userId: string; id: string; action: string; input: unknown; file?: ConnectorUpload | null; answer?: "result" | "file" }): Promise<unknown> {
       const row = await findOwned(input.userId, input.id);
       const connector = connectorOf(row.connector);
       const action = Object.hasOwn(connector.actions, input.action) ? connector.actions[input.action] : undefined;
@@ -644,7 +682,15 @@ export function createConnections(options: ConnectionsOptions) {
         throw new ConnectionError(413, CODES.inputInvalid, `The file is larger than ${CONNECTION_ACTION_FILE_MAX_BYTES / 1024 / 1024} MB`);
       }
       if (action.heardBy) await requireListener(row, connector, action.heardBy);
-      const result = await call(row, connector, (context) => action.run(context, parsed.data, file), action.file ? FILE_TIMEOUT_MS : undefined);
+      let grant = {};
+      if (input.channelSpace && connector.id === "github") {
+        const channels = await db.select({ spaceId: spaceChannels.spaceId, scope: spaceChannels.scope, actions: spaceChannels.actions })
+          .from(spaceChannels).where(eq(spaceChannels.connectionId, row.id));
+        const own = channels.find((channel) => channel.spaceId === input.channelSpace);
+        if (!own?.actions.includes(input.action)) throw new ConnectionError(403, CODES.accessDenied, "GitHub action not granted");
+        grant = { channelScope: own.scope, excludedRepositories: channels.flatMap((channel) => channel !== own ? channel.scope ?? [] : []) };
+      }
+      const result = await call(row, connector, (context) => action.run({ ...context, ...grant }, parsed.data, file), action.file ? FILE_TIMEOUT_MS : undefined);
       void db.update(userConnections).set({ lastUsedAt: sql`now()` })
         .where(and(eq(userConnections.id, row.id), or(isNull(userConnections.lastUsedAt), lt(userConnections.lastUsedAt, new Date(Date.now() - LAST_USED_RESOLUTION_MS)))))
         .catch(() => undefined);
@@ -664,10 +710,20 @@ export function createConnections(options: ConnectionsOptions) {
       return trustedScopes(connectorOf(row.connector), fieldsOf(row, open(row)), row.scopes);
     },
 
+    mayHearRepository(id: string, repo: string, repositoryId: number) {
+      const key = `${id}:${repositoryId}:${repo}`;
+      let pending = accessChecks.get(key);
+      if (!pending) {
+        pending = checkRepository(id, repo, repositoryId).finally(() => accessChecks.delete(key));
+        accessChecks.set(key, pending);
+      }
+      return pending;
+    },
+
     /** What the gateway's listener signs in with. Only for connectors it can listen on. */
     async listenerSignIn(id: string): Promise<ListenerSignIn | null> {
       const [row] = await db.select().from(userConnections).where(eq(userConnections.id, id)).limit(1);
-      if (row?.status !== "active" || !isChannelConnectorId(row.connector)) return null;
+      if (row?.status !== "active" || !isChannelConnectorId(row.connector) || row.connector === "github") return null;
       const sealed = open(row);
       return {
         userId: row.userId,

@@ -7,6 +7,7 @@ const FEISHU_HOSTS: Record<string, string> = {
 };
 
 const DISCORD_BOT_PERMISSIONS = "274878024768";
+export const DINGTALK_CONSOLE = "https://open-dev.dingtalk.com/fe/app";
 
 export const isFeishuAppId = (value: string | undefined) =>
 	Boolean(value && FEISHU_APP_ID.test(value));
@@ -31,4 +32,20 @@ export function discordBotLinks(connection: Pick<Connection, "settings">) {
 		invite: `https://discord.com/oauth2/authorize?${new URLSearchParams({ client_id: id, scope: "bot", permissions: DISCORD_BOT_PERMISSIONS })}`,
 		portal: `https://discord.com/developers/applications/${id}/bot`,
 	};
+}
+
+export function slackWorkspaceLink(connection: Pick<Connection, "settings">) {
+	const url = connection.settings.teamUrl;
+	return url && /^https:\/\/[a-z0-9-]+\.(enterprise\.)?slack\.com\/$/.test(url)
+		? url
+		: null;
+}
+
+const TELEGRAM_USERNAME = /^\w{5,32}$/;
+
+export function telegramBotLink(connection: Pick<Connection, "settings">) {
+	const username = connection.settings.username;
+	return username && TELEGRAM_USERNAME.test(username)
+		? `https://t.me/${username}`
+		: null;
 }

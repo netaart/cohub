@@ -20,12 +20,15 @@ export type ChannelOffer = { connection: Connection; ready: boolean };
 export function channelOffers(
 	connections: readonly Connection[],
 	bound: readonly Pick<SpaceChannel, "connectionId">[],
+	includeEvents = false,
 ): ChannelOffer[] {
 	const taken = new Set(bound.map((channel) => channel.connectionId));
 	return connections
 		.filter(
 			(connection) =>
-				isChannelConnectorId(connection.connector) && !taken.has(connection.id),
+				isChannelConnectorId(connection.connector) &&
+				(includeEvents || connection.connector !== "github") &&
+				!taken.has(connection.id),
 		)
 		.map((connection) => ({
 			connection,
@@ -65,7 +68,12 @@ type MentionConfig = { inbound?: Partial<Record<MentionKey, boolean>> };
 
 export function mentionKey(connector: ChannelConnectorId): MentionKey | null {
 	if (connector === "discord_bot") return "requireMentionInGuild";
-	if (connector === "feishu_bot") return "requireMentionInGroup";
+	if (
+		connector === "feishu_bot" ||
+		connector === "slack_bot" ||
+		connector === "telegram_bot"
+	)
+		return "requireMentionInGroup";
 	return null;
 }
 

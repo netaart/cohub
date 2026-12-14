@@ -19,6 +19,7 @@ let {
 	spaceId,
 	scope = $bindable(),
 	problem = null,
+	repositories = false,
 	disabled = false,
 	locale,
 }: {
@@ -27,6 +28,7 @@ let {
 	spaceId: string;
 	scope: ScopeDraft;
 	problem?: ScopeProblem | null;
+	repositories?: boolean;
 	disabled?: boolean;
 	locale: Locale;
 } = $props();
@@ -74,7 +76,7 @@ function toggle(chat: string, on: boolean) {
 }
 
 function commitEntry() {
-	const ids = parseChatIds(entry);
+	const ids = parseChatIds(repositories ? entry.toLowerCase() : entry);
 	if (ids.length === 0) return;
 	setSelected([...selected, ...ids]);
 	entry = "";
@@ -85,24 +87,24 @@ const takenElsewhere = (chat: ConnectionChat) =>
 </script>
 
 <fieldset {disabled} class="min-w-0">
-	<legend class="text-[13px] text-text-primary">{m.space_channel_chats({}, { locale })}</legend>
+	<legend class="text-[13px] text-text-primary">{repositories ? m.connections_repos({}, { locale }) : m.space_channel_chats({}, { locale })}</legend>
 	<div class="mt-2 flex flex-wrap gap-x-5 gap-y-2 text-[12px] text-text-secondary">
 		<label class="inline-flex min-h-6 items-center gap-2">
 			<input type="radio" name="{id}-scope" checked={scope.every} onchange={() => (scope.every = true)} />
-			{m.space_channel_scope_every({}, { locale })}
+			{repositories ? m.connections_repos_all({}, { locale }) : m.space_channel_scope_every({}, { locale })}
 		</label>
 		<label class="inline-flex min-h-6 items-center gap-2">
 			<input type="radio" name="{id}-scope" checked={!scope.every} onchange={() => (scope.every = false)} />
-			{m.space_channel_scope_some({}, { locale })}
+			{repositories ? m.connections_repos_some({}, { locale }) : m.space_channel_scope_some({}, { locale })}
 		</label>
 	</div>
 
 	{#if !scope.every}
 		<div class="mt-2 overflow-hidden rounded-[6px] border {problem ? 'border-error-soft/60' : 'border-border-subtle'}">
 			{#if chats === null}
-				<div class="flex items-center gap-2 px-3 py-3 text-[12px] text-text-tertiary"><Spinner class="text-[12px]" />{m.space_channel_chats_loading({}, { locale })}</div>
+				<div class="flex items-center gap-2 px-3 py-3 text-[12px] text-text-tertiary"><Spinner class="text-[12px]" />{repositories ? m.connections_repos_loading({}, { locale }) : m.space_channel_chats_loading({}, { locale })}</div>
 			{:else if chats.length === 0}
-				<p class="px-3 py-3 text-[12px] leading-5 text-text-tertiary">{m.space_channel_chats_none({}, { locale })}</p>
+				<p class="px-3 py-3 text-[12px] leading-5 text-text-tertiary">{repositories ? m.connections_repos_none({}, { locale }) : m.space_channel_chats_none({}, { locale })}</p>
 			{:else}
 				<ul class="max-h-56 divide-y divide-border-subtle overflow-y-auto">
 					{#each chats as chat (chat.id)}
@@ -151,8 +153,8 @@ const takenElsewhere = (chat: ConnectionChat) =>
 					onblur={commitEntry}
 					spellcheck="false"
 					autocapitalize="off"
-					placeholder={m.space_channel_chat_ids({}, { locale })}
-					aria-label={m.space_channel_chat_ids({}, { locale })}
+					placeholder={repositories ? m.connections_repo_entry({}, { locale }) : m.space_channel_chat_ids({}, { locale })}
+					aria-label={repositories ? m.connections_repo_entry({}, { locale }) : m.space_channel_chat_ids({}, { locale })}
 					aria-invalid={problem ? "true" : undefined}
 					aria-describedby={problem ? `${id}-scope-problem` : undefined}
 					class="h-7 min-w-40 flex-1 bg-transparent px-1 font-mono text-[12px] text-text-primary outline-none placeholder:font-sans placeholder:text-text-placeholder"
@@ -160,7 +162,7 @@ const takenElsewhere = (chat: ConnectionChat) =>
 			</div>
 		</div>
 		{#if problem}
-			<p id="{id}-scope-problem" class="mt-1 text-[12px] leading-4 text-error-soft">{scopeProblemText(problem, locale)}</p>
+			<p id="{id}-scope-problem" class="mt-1 text-[12px] leading-4 text-error-soft">{repositories && problem === "empty" ? m.connections_repos_empty({}, { locale }) : scopeProblemText(problem, locale)}</p>
 		{/if}
 	{/if}
 </fieldset>

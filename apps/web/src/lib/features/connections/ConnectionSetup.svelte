@@ -3,7 +3,13 @@ import type { Connection } from "@neta-art/cohub";
 import { Check, ExternalLink } from "lucide-svelte";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
-import { discordBotLinks, feishuConsole } from "./connector-guide.ts";
+import {
+	DINGTALK_CONSOLE,
+	discordBotLinks,
+	feishuConsole,
+	slackWorkspaceLink,
+	telegramBotLink,
+} from "./connector-guide.ts";
 
 const { connection, locale }: { connection: Connection; locale: Locale } =
 	$props();
@@ -84,6 +90,55 @@ const steps = $derived.by((): Step[] => {
 					: []),
 				addToSpace,
 				firstMessage,
+			];
+		}
+		case "dingtalk_bot":
+			return [
+				{
+					done: heard,
+					title: m.connections_setup_step_stream({}, { locale }),
+					detail: m.connections_setup_step_stream_detail({}, { locale }),
+					link: {
+						href: DINGTALK_CONSOLE,
+						label: m.connections_open_console({}, { locale }),
+					},
+				},
+				addToSpace,
+				firstMessage,
+			];
+		case "slack_bot": {
+			const workspace = slackWorkspaceLink(connection);
+			return [
+				{
+					done: heard,
+					title: m.connections_setup_step_slack_invite({}, { locale }),
+					detail: m.connections_setup_step_slack_invite_detail({}, { locale }),
+					...(workspace
+						? {
+								link: {
+									href: workspace,
+									label: m.connections_open_slack({}, { locale }),
+								},
+							}
+						: {}),
+				},
+				addToSpace,
+				firstMessage,
+			];
+		}
+		case "telegram_bot": {
+			const chat = telegramBotLink(connection);
+			return [
+				addToSpace,
+				chat
+					? {
+							...firstMessage,
+							link: {
+								href: chat,
+								label: m.connections_open_telegram({}, { locale }),
+							},
+						}
+					: firstMessage,
 			];
 		}
 		default:

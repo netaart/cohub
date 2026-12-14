@@ -31,7 +31,10 @@ export function connectionStatus(
 				? { tone: "ok", label: m.channel_health_ready({}, { locale }) }
 				: {
 						tone: "pending",
-						label: m.connections_status_waiting({}, { locale }),
+						label:
+							connection.connector === "github"
+								? m.connections_waiting_event({}, { locale })
+								: m.connections_status_waiting({}, { locale }),
 					};
 		default:
 			return {

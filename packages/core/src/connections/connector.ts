@@ -4,6 +4,8 @@ import type * as z from "zod";
 export type ConnectorFields = Record<string, string>;
 
 export type ConnectorContext = {
+  channelScope?: readonly string[] | null;
+  excludedRepositories?: readonly string[];
   accessToken: string;
   settings: ConnectorFields;
   fetch: typeof fetch;
@@ -66,6 +68,7 @@ export type ListedChat = {
 };
 
 export type OAuthClientCredentials = {
+  installationUrl?: string;
   clientId: string;
   clientSecret: string;
 };
@@ -91,6 +94,7 @@ export type OAuthConnectorAuth = {
   tokenRequest: "basic-form" | "json";
   pkce: boolean;
   authorizeParams?: Record<string, string>;
+  scopeSeparator?: string;
 };
 
 export type IssuedToken = {
@@ -116,6 +120,20 @@ export type QrConnectorAuth = {
   poll(context: { code: string; cursor?: string; verifyCode?: string; fetch: typeof fetch }): Promise<QrScan>;
 };
 
+export type WebhookRequest = { body: Uint8Array; headers: Headers; now: number };
+
+export type WebhookDelivery = {
+  reply?: unknown;
+  accounts: string[];
+  id: string | null;
+  payload: unknown;
+};
+
+export type ConnectorWebhook = {
+  verify(request: WebhookRequest, secret: string): boolean;
+  receive(request: WebhookRequest): WebhookDelivery | null;
+};
+
 export type ConnectorDefinition = {
   id: ConnectorId;
   name: string;
@@ -130,6 +148,7 @@ export type ConnectorDefinition = {
   actions: Record<string, ConnectorActionDefinition>;
   events?: Record<string, ConnectorEventDefinition>;
   chats?(context: ConnectorContext): Promise<ListedChat[]>;
+  webhook?: ConnectorWebhook;
 };
 
 export const defineAction = <Input extends z.ZodType>(action: ConnectorActionDefinition<Input>) =>

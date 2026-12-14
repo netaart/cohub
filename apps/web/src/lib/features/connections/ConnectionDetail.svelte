@@ -71,7 +71,9 @@ const failing = $derived(
 		? health
 		: null,
 );
-const settingUp = $derived(bot && !health?.lastInboundAt);
+const settingUp = $derived(
+	bot && connection.connector !== "github" && !health?.lastInboundAt,
+);
 const intentOff = $derived(
 	connection.connector === "discord_bot" &&
 		connection.settings.messageContent === "disabled",
@@ -197,7 +199,7 @@ $effect(() => {
 			/>
 			<p class="mt-0.5 truncate text-[12px] text-text-tertiary">
 				{[connectionName(connection, locale), connection.name ? connection.label : null].filter(Boolean).join(" · ")}
-				{#if connection.settings.appId}<span aria-hidden="true">·</span> <span class="font-mono">{connection.settings.appId}</span>{/if}
+				{#if connection.settings.appId}<span aria-hidden="true">·</span> <span class="font-mono">{connection.settings.appId}</span>{:else if connection.settings.clientId && connection.settings.clientId !== connection.label}<span aria-hidden="true">·</span> <span class="font-mono">{connection.settings.clientId}</span>{/if}
 				<span class="ml-1 text-success-soft transition-opacity {saved ? 'opacity-100' : 'opacity-0'}" role="status">{saved ? m.space_channel_saved({}, { locale }) : ""}</span>
 			</p>
 		</div>
@@ -242,14 +244,14 @@ $effect(() => {
 	{#if bot}
 		{#snippet usage()}
 			{#if connection.channels.length === 0}
-				<p class="text-[12px] leading-5 text-text-tertiary">{m.connections_usage_none({}, { locale })}</p>
+				<p class="text-[12px] leading-5 text-text-tertiary">{connection.connector === "github" ? m.connections_github_usage({}, { locale }) : m.connections_usage_none({}, { locale })}</p>
 			{:else}
 				<ul class="flex flex-col">
 					{#each connection.channels as channel (channel.spaceId)}
 						<li class="-mx-2 flex items-center gap-3 rounded-[6px] px-2 py-1.5 hover:bg-bg-hover">
 							<a href={`${buildSpaceSettingsRoute(channel.spaceId)}#channels`} class="min-w-0 flex-1">
 								<span class="block truncate text-[13px] text-text-primary">{channel.spaceName}</span>
-								<span class="block truncate text-[12px] text-text-tertiary">{scopeSummary(channel.scope, locale)}</span>
+								<span class="block truncate text-[12px] text-text-tertiary">{scopeSummary(channel.scope, locale, connection.connector === "github")}</span>
 							</a>
 							<button
 								type="button"

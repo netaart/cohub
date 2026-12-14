@@ -81,6 +81,16 @@ async function lockConnection(tx: Tx, userId: string, connectionId: string) {
   return connection;
 }
 
+function normalizedScope(connection: typeof userConnections.$inferSelect, scope: string[] | null) {
+  if (connection.connector !== "github" || !scope) return scope;
+  const owner = connection.settings.owner?.toLowerCase();
+  const ids = [...new Set(scope.map((id) => id.toLowerCase()))];
+  if (!ids.every((id) => id === owner || (id.startsWith(`${owner}/`) && /^[\w.-]+\/[\w.-]+$/.test(id)))) {
+    throw new SpaceChannelError(400, CODES.inputInvalid, `Use ${owner} or ${owner}/repository as the GitHub scope`);
+  }
+  return ids;
+}
+
 export async function insertSpaceChannel(tx: Tx, input: { userId: string; spaceId: string; connectionId: string; config: ChannelConfig | Record<string, unknown> | null; scope: string[] | null; actions?: string[] }): Promise<SpaceChannelRow> {
   const connection = await lockConnection(tx, input.userId, input.connectionId);
   assertActions(connection.connector, input.actions ?? []);
@@ -93,9 +103,10 @@ export async function insertSpaceChannel(tx: Tx, input: { userId: string; spaceI
   const [existing] = await tx.select({ id: spaceChannels.id }).from(spaceChannels)
     .where(and(eq(spaceChannels.spaceId, input.spaceId), eq(spaceChannels.connectionId, input.connectionId))).limit(1);
   if (existing) throw new SpaceChannelError(409, CODES.alreadyBound, "This connection is already a channel of the Space");
-  await assertScopeFree(tx, input);
+  const scope = normalizedScope(connection, input.scope);
+  await assertScopeFree(tx, { ...input, scope });
   const [channel] = await tx.insert(spaceChannels)
-    .values({ spaceId: input.spaceId, connectionId: input.connectionId, config: input.config, scope: input.scope, actions: input.actions ?? [] })
+    .values({ spaceId: input.spaceId, connectionId: input.connectionId, config: connection.connector === "github" ? { inbound: { chat: false } } : input.config, scope, actions: input.actions ?? [] })
     .returning();
   return channel as SpaceChannelRow;
 }
@@ -112,6 +123,7 @@ export async function updateSpaceChannel(input: { userId: string; spaceId: strin
     if (input.patch.scope !== undefined || input.patch.actions !== undefined) {
       const connection = await lockConnection(tx, input.userId, input.connectionId);
       assertActions(connection.connector, input.patch.actions ?? []);
+      if (input.patch.scope !== undefined) input.patch.scope = normalizedScope(connection, input.patch.scope);
     }
     const [current] = await tx.select().from(spaceChannels)
       .where(and(eq(spaceChannels.spaceId, input.spaceId), eq(spaceChannels.connectionId, input.connectionId))).limit(1);

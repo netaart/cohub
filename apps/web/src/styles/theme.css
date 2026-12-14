@@ -276,6 +276,15 @@
 	--color-provider-wechat-bg-hover: var(--provider-wechat-bg-hover);
 	--color-provider-wechat-border: var(--provider-wechat-border);
 	--color-provider-wechat-border-hover: var(--provider-wechat-border-hover);
+	--color-provider-telegram: var(--provider-telegram);
+	--color-provider-telegram-bg: color-mix(in srgb, var(--provider-telegram) 10%, transparent);
+	--color-provider-telegram-border: color-mix(in srgb, var(--provider-telegram) 22%, transparent);
+	--color-provider-dingtalk: var(--provider-dingtalk);
+	--color-provider-dingtalk-bg: color-mix(in srgb, var(--provider-dingtalk) 10%, transparent);
+	--color-provider-dingtalk-border: color-mix(in srgb, var(--provider-dingtalk) 22%, transparent);
+	--color-provider-slack: var(--provider-slack);
+	--color-provider-slack-bg: color-mix(in srgb, var(--provider-slack) 10%, transparent);
+	--color-provider-slack-border: color-mix(in srgb, var(--provider-slack) 22%, transparent);
 
 	/* Semantic */
 	--color-success: var(--success-500);

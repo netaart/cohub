@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { routeListenerChannel } from "@cohub/protocol/gateway";
 import { refusesCredentials } from "./channel-health.js";
-import { answers, connectionMessageEvent } from "./listener-rules.js";
+import { answers, connectionMessageEvent, outboundChannel } from "./listener-rules.js";
 
 test("a message goes to the channel that names its chat, then to the one that covers the rest", () => {
   const rest = { id: "rest", scope: null };
@@ -33,7 +33,7 @@ test("only a rejected sign-in counts as refused credentials", () => {
   assert.equal(refusesCredentials(new Error("WebSocket closed: code=4014")), false);
 });
 
-test("a message reaches hooks under the service's id, as text", () => {
+test("a message reaches hooks under its chat's and the service's id, as text", () => {
   const event = connectionMessageEvent({ id: "conn-1", connector: "discord_bot" }, "space-1", {
     eventId: "evt-1",
     eventType: "message_create",
@@ -48,7 +48,7 @@ test("a message reaches hooks under the service's id, as text", () => {
   });
 
   assert.deepEqual(event, {
-    id: "conn-1:msg-3",
+    id: "conn-1:chat-2:msg-3",
     type: "connection.message",
     timestamp: 1_700_000_000_000,
     spaceId: "space-1",
@@ -65,3 +65,13 @@ test("a message reaches hooks under the service's id, as text", () => {
   });
 });
 
+test("a Slack reply can only go to the current owner of the thread or its parent channel", () => {
+  const rest = { id: "rest", scope: null };
+  const channel = { id: "new", scope: ["C1"] };
+  const thread = { id: "specific", scope: ["C1:123.45"] };
+  const cmd = { provider: "slack" as const, channelId: "rest", externalChatId: "C1:123.45" };
+  assert.equal(outboundChannel([rest, channel], cmd), null);
+  assert.equal(outboundChannel([rest, channel], { ...cmd, channelId: "new" }), channel);
+  assert.equal(outboundChannel([rest, channel, thread], { ...cmd, channelId: "new" }), null);
+  assert.equal(outboundChannel([rest, channel, thread], { ...cmd, channelId: "specific" }), thread);
+});

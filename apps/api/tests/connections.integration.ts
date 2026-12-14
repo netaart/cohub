@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { after, mock, test } from "node:test";
 import { drizzle } from "drizzle-orm/pglite";
 import { createExecutionGrantService } from "@cohub/core/security";
@@ -13,12 +14,36 @@ process.env.WEB_ORIGIN = "https://web.test";
 process.env.CONNECTION_RETURN_ORIGINS = "https://partner.test, https://*.preview-dev.example.com";
 process.env.DISCORD_CLIENT_ID = "client";
 process.env.DISCORD_CLIENT_SECRET = "secret";
+process.env.GITHUB_APP_CLIENT_ID = "app-client";
+process.env.GITHUB_APP_CLIENT_SECRET = "app-secret";
+process.env.GITHUB_APP_SLUG = "cohub-test";
+process.env.GITHUB_APP_WEBHOOK_SECRET = "github-signing";
+process.env.SLACK_CLIENT_ID = "slack-client";
+process.env.SLACK_CLIENT_SECRET = "slack-secret";
+process.env.SLACK_SIGNING_SECRET = "slack-signing";
 
 const client = await createTestDatabase();
 after(() => client.close());
 
 const store = new Map<string, string>();
+const routing = new Map<string, string>();
+const streams = new Map<string, Array<Record<string, string>>>();
 const redis = {
+  pipeline: () => ({ hgetall() {}, exec: async () => [] }),
+  hget: async (key: string, field: string) => (key === "gateway:listener_routing" ? routing.get(field) ?? null : null),
+  eval: async (_script: string, _n: number, _route: string, seen: string, id: string, prefix: string, suffix: string, payload: string) => {
+    const owner = routing.get(id);
+    if (store.has(seen)) return 0;
+    if (!owner) return -1;
+    store.set(seen, "1");
+    await redis.xadd(prefix + owner + suffix, "*", "payload", payload);
+    return 1;
+  },
+  xadd: async (key: string, ...args: string[]) => {
+    const fields = args.slice(args.indexOf("*") + 1);
+    streams.set(key, [...(streams.get(key) ?? []), Object.fromEntries(fields.flatMap((value, index) => index % 2 ? [] : [[value, fields[index + 1] as string]]))]);
+    return "1-0";
+  },
   get: async (key: string) => store.get(key) ?? null,
   del: async (key: string) => (store.delete(key) ? 1 : 0),
   set: async (key: string, value: string, ...args: unknown[]) => {
@@ -50,6 +75,7 @@ mock.module("../src/channel-listeners.js", { namedExports: { syncListeners: asyn
 mock.module("../src/channels.js", { namedExports: { dispatchRealtimeEvent: async (event: (typeof published)[number]) => { published.push(event); } } });
 
 const DISCORD_USER = { id: "300000000000000001", username: "carol", global_name: "Carol", avatar: null };
+let githubUserId = 4;
 const APP_ID = "cli_a1b2c3d4e5f6a7b8";
 const APP_SECRET = "s3cretS3cretS3cretS3cretS3cret00";
 const FEISHU_SCOPES = "offline_access auth:user.id:read docx:document:readonly wiki:node:read bitable:app:readonly";
@@ -117,6 +143,35 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
         return ok({ data: { content: "Ship it" } });
     }
     return json({ code: 1254000, msg: "not found" }, 404);
+  }
+  if (url.hostname === "github.com" && url.pathname === "/login/oauth/access_token") {
+    const params = JSON.parse(String(init?.body));
+    assert.equal(params.client_id, "app-client");
+    return json({ access_token: "ghu-example", refresh_token: "refresh-example", expires_in: 28800, refresh_token_expires_in: 15897600 });
+  }
+  if (url.hostname === "api.github.com") {
+    assert.equal(authorization, "Bearer ghu-example");
+    const account = { id: 45, login: "Acme", avatar_url: "https://img.test/acme.png" };
+    if (url.pathname === "/user") return json({ login: "carol", id: githubUserId });
+    if (url.pathname === "/user/installations") return json({ total_count: 2, installations: [{ id: 123, account }, { id: 987, account: { ...account, id: 19 } }] });
+    if (url.pathname === "/repos/acme/demo") return json({ full_name: "acme/demo", owner: account, id: 88 });
+    if (url.pathname === "/repos/acme/demo/issues/2/comments") return json({ id: 9 });
+    return json({ message: "Not found" }, 404);
+  }
+  if (url.hostname === "slack.com") {
+    const params = new URLSearchParams(String(init?.body ?? ""));
+    switch (url.pathname) {
+      case "/api/oauth.v2.access":
+        assert.equal(authorization, `Basic ${Buffer.from("slack-client:slack-secret").toString("base64")}`);
+        return params.get("code") === "the-code"
+          ? json({ ok: true, access_token: "xoxb-1", token_type: "bot", scope: "channels:history,chat:write", bot_user_id: "U0BOT", team: { id: "T1", name: "Acme" } })
+          : json({ ok: false, error: "invalid_code" });
+      case "/api/auth.test":
+        return json({ ok: true, team_id: "T1", team: "Acme", user_id: "U0BOT", bot_id: "B1", url: "https://acme.slack.com/" });
+      case "/api/team.info":
+        return json({ ok: true, team: { name: "Acme", icon: { image_88: "https://img.test/acme.png" } } });
+    }
+    return json({ ok: false, error: "unknown_method" });
   }
   if (url.pathname === "/api/oauth2/token") return json({ access_token: "access", refresh_token: "refresh", expires_in: 604800, scope: "identify guilds", token_type: "Bearer" });
   if (url.pathname === "/api/v10/users/@me") return json(DISCORD_USER);
@@ -196,7 +251,7 @@ test("only the browser the service redirected, signed in as the starter, complet
   assert.ok(list.connectors.every((item) => item.available));
   assert.deepEqual(
     list.connectors.map((item) => [item.id, item.connect, item.channel]),
-    [["discord", "oauth", null], ["discord_bot", "credentials", "discord"], ["feishu", "oauth", null], ["feishu_bot", "credentials", "feishu"], ["qq_bot", "credentials", "qq"], ["wechat", "qr", "wechat"]],
+    [["dingtalk_bot", "credentials", "dingtalk"], ["discord", "oauth", null], ["discord_bot", "credentials", "discord"], ["feishu", "oauth", null], ["feishu_bot", "credentials", "feishu"], ["github", "oauth", "github"], ["qq_bot", "credentials", "qq"], ["slack_bot", "oauth", "slack"], ["telegram_bot", "credentials", "telegram"], ["wechat", "qr", "wechat"]],
   );
   assert.equal(list.redirectUri, "https://api.test/api/connections/oauth/callback");
 
@@ -446,4 +501,96 @@ test("a Feishu user connects with their own app; renewal keeps it signed in unti
   assert.deepEqual(await connections.renewDue(), { due: 1, renewed: 0, failed: 1 });
   assert.equal((await rowOf(connection.id)).status, "needs_reauth");
   feishu.refreshExpired = false;
+});
+
+test("a Slack workspace installs the app, and its signed events reach the node listening for it", async () => {
+  const { id, completion } = await consent("user-s", undefined, { connector: "slack_bot" });
+  assert.ok(id);
+  const connection = await (await complete("user-s", completion)).json() as { id: string; accountId: string; label: string; scopes: string[] };
+  assert.deepEqual([connection.accountId, connection.label, connection.scopes], ["T1", "Acme", ["channels:history", "chat:write"]]);
+
+  const deliver = (body: string, secret = "slack-signing") => {
+    const timestamp = String(Math.floor(Date.now() / 1000));
+    return app.request("/api/connections/webhooks/slack_bot", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-slack-request-timestamp": timestamp,
+        "x-slack-signature": `v0=${createHmac("sha256", secret).update(`v0:${timestamp}:${body}`).digest("hex")}`,
+      },
+      body,
+    });
+  };
+  const challenge = await deliver(JSON.stringify({ type: "url_verification", challenge: "c-1" }));
+  assert.deepEqual([challenge.status, await challenge.json()], [200, { challenge: "c-1" }]);
+  assert.equal((await deliver(JSON.stringify({ type: "url_verification", challenge: "c-1" }), "forged")).status, 401);
+  assert.equal((await app.request("/api/connections/webhooks/discord", { method: "POST", body: "{}" })).status, 404);
+
+  const event = { type: "event_callback", team_id: "T1", event_id: "Ev1", event: { type: "message", channel: "C1", user: "U1", text: "hi", ts: "1.1" } };
+  assert.equal((await deliver(JSON.stringify(event))).status, 200);
+  assert.equal(streams.size, 0, "nobody listens yet, so nothing is queued");
+
+  const spaceId = (await client.query<{ id: string }>("insert into v2.spaces (user_uuid, name) values ('user-s', 'Slack') returning id")).rows[0]?.id as string;
+  await bindSpaceChannel({ userId: "user-s", spaceId, connectionId: connection.id, config: null, scope: null });
+  const next = { ...event, event_id: "Ev2" };
+  assert.equal((await deliver(JSON.stringify(next))).status, 503, "a bound workspace without a gateway route needs redelivery");
+  routing.set(connection.id, "node-7");
+  assert.equal((await deliver(JSON.stringify(next))).status, 200);
+  assert.equal((await deliver(JSON.stringify(next))).status, 200);
+  assert.equal((await deliver(JSON.stringify({ ...next, event_id: "Ev3", team_id: "T-other" }))).status, 200);
+  const queued = streams.get("stream:gateway:node:node-7:webhooks") ?? [];
+  assert.equal(queued.length, 1, "a delivery Slack retries is passed on once");
+  const entry = JSON.parse(queued[0]?.payload ?? "") as { connectionId: string; payload: unknown };
+  assert.deepEqual([entry.connectionId, entry.payload], [connection.id, next]);
+});
+
+test("GitHub validates the installation, limits channel actions to its repositories and sends only signed events", async () => {
+  const owner = asUser("user-gh");
+  const install = async (installation: string) => {
+    const start = await call(owner, "POST", "/api/me/connections/authorizations", { connector: "github" });
+    const { url, id } = await start.json() as { url: string; id: string };
+    assert.equal(url, `https://github.com/apps/cohub-test/installations/new?state=${id}`);
+    const result = await app.request(`/api/connections/oauth/callback?state=${id}&code=authorized&installation_id=${installation}`);
+    const completion = new URL(result.headers.get("location") as string).searchParams.get("cohub_connection");
+    return complete("user-gh", completion as string);
+  };
+  assert.equal((await install("456")).status, 403);
+  const connected = await install("123");
+  assert.equal(connected.status, 200);
+  const connection = await connected.json() as { id: string; accountId: string };
+  assert.equal(connection.accountId, "123");
+  assert.equal((await install("123")).status, 200);
+  githubUserId = 5;
+  const switched = await install("123");
+  assert.equal(switched.status, 409);
+  assert.equal((await switched.json() as { code: string }).code, "connection_account_mismatch");
+  assert.equal((await connections.get("user-gh", connection.id)).settings.userId, "4");
+  githubUserId = 4;
+  assert.equal(await connections.listenerSignIn(connection.id), null);
+  assert.equal(await connections.mayHearRepository(connection.id, "acme/demo", 88), true);
+  assert.equal(await connections.mayHearRepository(connection.id, "acme/demo", 99), false);
+  const spaceId = (await client.query<{ id: string }>("insert into v2.spaces (user_uuid, name) values ('user-gh', 'Development') returning id")).rows[0]?.id as string;
+  await client.query("insert into v2.space_members (space_id, user_id, role, created_by, updated_by) values ($1, 'user-gh', 'host', 'user-gh', 'user-gh')", [spaceId]);
+  const path = `/api/spaces/${spaceId}/channels/${connection.id}`;
+  const grant = await call(owner, "POST", path, { scope: ["Acme/Demo"], actions: ["create_comment"] });
+  assert.equal(grant.status, 201);
+  assert.deepEqual((await grant.json() as { config: unknown }).config, { inbound: { chat: false } });
+  const hook = await asAgent("user-gh", { spaceId, source: "connection_hook" });
+  const comment = (repo: string) => call(hook, "POST", `${path}/actions/create_comment`, { input: { repo, number: 2, body: "Approved" } });
+  assert.equal((await comment("acme/other")).status, 403);
+  assert.equal((await comment("acme/demo")).status, 200);
+  assert.equal((await call(owner, "PATCH", path, { config: { inbound: { chat: true } } })).status, 400);
+
+  routing.set(connection.id, "gh-node");
+  const body = JSON.stringify({ installation: { id: 123 }, repository: { full_name: "Acme/Demo", owner: { login: "Acme" }, id: 88 }, sender: { id: 87, login: "alex" }, action: "closed", pull_request: { number: 2, merged: true } });
+  const send = (secret: string) => app.request("/api/connections/webhooks/github", { method: "POST", body, headers: {
+    "x-github-event": "pull_request", "x-github-delivery": "delivery-id", "x-hub-signature-256": `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`,
+  } });
+  assert.equal((await send("incorrect")).status, 401);
+  assert.equal((await send("github-signing")).status, 200);
+  assert.equal((await send("github-signing")).status, 200);
+  const jobs = streams.get("stream:gateway:node:gh-node:webhooks");
+  assert.equal(jobs?.length, 1);
+  const { payload } = JSON.parse(jobs?.[0]?.payload ?? "");
+  assert.deepEqual([payload.type, payload.scope, payload.data.number], ["pull_request.merged", ["acme/demo", "acme"], 2]);
 });

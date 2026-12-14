@@ -28,6 +28,7 @@ import ChatScopePicker from "./ChatScopePicker.svelte";
 import {
 	actionLabel,
 	channelProblemText,
+	requireMentionText,
 	scopeSummary,
 } from "./space-channel-copy.ts";
 import {
@@ -73,6 +74,7 @@ let scopeField = $state<ReturnType<typeof ChatScopePicker> | null>(null);
 const panelId = $derived(`channel-${channel.id}`);
 const active = $derived(channel.connection.status === "active");
 const name = $derived(connectorName(channel.connection.connector, locale));
+const repositories = $derived(channel.connection.connector === "github");
 const mention = $derived(mentionKey(channel.connection.connector));
 const actions = $derived(connector?.actions ?? []);
 const ownerEditable = $derived(canManage && owner);
@@ -180,11 +182,11 @@ async function unbind() {
 		<ConnectorMark connector={channel.connection.connector} class="h-8 w-8" />
 		<span class="min-w-0 flex-1">
 			<span class="block truncate text-[13px] font-medium text-text-primary">{title}</span>
-			<span class="block truncate text-[12px] text-text-tertiary">{name} · {scopeSummary(channel.scope, locale)}</span>
+			<span class="block truncate text-[12px] text-text-tertiary">{name} · {scopeSummary(channel.scope, locale, repositories)}</span>
 		</span>
 		{#if waiting}
 			<span class="inline-flex shrink-0 items-center whitespace-nowrap rounded-full bg-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-warning-soft ring-1 ring-warning-soft/25">
-				{m.connections_status_waiting({}, { locale })}
+				{repositories ? m.connections_waiting_event({}, { locale }) : m.connections_status_waiting({}, { locale })}
 			</span>
 		{:else if active}
 			<span class={`inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-1.5 py-0.5 text-[10px] font-medium ring-1 ${channelHealthClass(channel.health.state)}`}>
@@ -208,7 +210,7 @@ async function unbind() {
 				<a href={fixUrl} target="_blank" rel="noopener noreferrer" class="ml-1 inline-flex items-center gap-0.5 text-text-primary underline underline-offset-2">{m.connections_fix_permission({}, { locale })}<ExternalLink class="h-3 w-3" /></a>
 			{/if}
 		</p>
-	{:else if waiting}
+	{:else if waiting && !repositories}
 		<p class="px-3 pb-2.5 text-[12px] leading-5 text-text-tertiary sm:pl-14">
 			{channel.connection.connector === "feishu_bot" ? m.space_channel_waiting_feishu({}, { locale }) : m.space_channel_waiting({}, { locale })}
 			{#if owner}
@@ -219,33 +221,37 @@ async function unbind() {
 
 	{#if open && draft}
 		<form id={panelId} class="space-y-4 border-t border-border-subtle bg-bg-code px-3 py-4 sm:pl-14" aria-label={channel.connection.label} oninput={touched} onsubmit={save}>
-			<div role="group" aria-labelledby="{panelId}-model">
-				<div id="{panelId}-model" class="text-[13px] text-text-primary">{m.space_channel_model({}, { locale })}</div>
-				<div class="mt-2">
-					<ChannelModelPicker model={draft.model} disabled={!canManage} {saving} onSelect={setModel} />
+			{#if repositories}
+				<p class="text-[12px] leading-5 text-text-secondary">{m.connections_github_events({}, { locale })}</p>
+			{:else}
+				<div role="group" aria-labelledby="{panelId}-model">
+					<div id="{panelId}-model" class="text-[13px] text-text-primary">{m.space_channel_model({}, { locale })}</div>
+					<div class="mt-2">
+						<ChannelModelPicker model={draft.model} disabled={!canManage} {saving} onSelect={setModel} />
+					</div>
 				</div>
-			</div>
+			{/if}
 
 			{#if mention}
 				<label class="flex min-h-6 items-center gap-2 text-[13px] text-text-primary">
 					<input type="checkbox" bind:checked={draft.requireMention} disabled={!canManage || saving} class="shrink-0 disabled:opacity-50" />
-					<span class="min-w-0">{mention === "requireMentionInGuild" ? m.space_require_discord_mention({}, { locale }) : m.space_require_feishu_mention({}, { locale })}</span>
+					<span class="min-w-0">{requireMentionText(channel.connection.connector, locale)}</span>
 				</label>
 			{/if}
 
 			{#if ownerEditable}
-				<ChatScopePicker bind:this={scopeField} id={panelId} connectionId={channel.connectionId} {spaceId} bind:scope={draft.scope} problem={scopeProblem} disabled={saving} {locale} />
+				<ChatScopePicker {repositories} bind:this={scopeField} id={panelId} connectionId={channel.connectionId} {spaceId} bind:scope={draft.scope} problem={scopeProblem} disabled={saving} {locale} />
 				{#if actions.length > 0}
 					<fieldset disabled={saving} class="min-w-0">
 						<legend class="text-[13px] text-text-primary">{m.space_channel_actions({}, { locale })}</legend>
-						<ul class="mt-2 space-y-2">
+						<ul class="mt-2 grid max-h-72 gap-x-3 overflow-y-auto sm:grid-cols-2">
 							{#each actions as action (action.name)}
 								<li>
-									<label class="flex items-start gap-2 text-[12px] text-text-secondary">
+									<label class="flex min-h-9 cursor-pointer items-center gap-2 text-[12px] text-text-secondary">
 										<input type="checkbox" checked={draft.actions.includes(action.name)} onchange={(event) => toggleAction(action.name, event.currentTarget.checked)} class="mt-0.5 shrink-0" />
 										<span class="min-w-0 flex-1">
 											<span class="flex items-center gap-1.5">
-												<span class="text-text-primary">{actionLabel(action.name, locale)}</span>
+												<span class="min-w-0 break-words text-text-primary" title={action.name}>{actionLabel(action.name, locale)}</span>
 												<span class="tag shrink-0 whitespace-nowrap">{action.effect === "write" ? m.space_channel_action_write({}, { locale }) : m.space_channel_action_read({}, { locale })}</span>
 											</span>
 										</span>
@@ -257,9 +263,9 @@ async function unbind() {
 				{/if}
 			{:else}
 				<dl class="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 text-[12px] leading-5">
-					<dt class="text-text-tertiary">{m.space_channel_chats({}, { locale })}</dt>
+					<dt class="text-text-tertiary">{repositories ? m.connections_repos({}, { locale }) : m.space_channel_chats({}, { locale })}</dt>
 					<dd class="min-w-0 break-words text-text-primary">
-						{#if channel.scope}<span class="font-mono">{channel.scope.join(", ")}</span>{:else}{m.space_channel_scope_every({}, { locale })}{/if}
+						{#if channel.scope}<span class="font-mono">{channel.scope.join(", ")}</span>{:else}{scopeSummary(null, locale, repositories)}{/if}
 					</dd>
 					{#if actions.length > 0 || channel.actions.length > 0}
 						<dt class="text-text-tertiary">{m.space_channel_actions({}, { locale })}</dt>

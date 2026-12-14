@@ -1,10 +1,10 @@
 ---
 title: 外部消息渠道
-description: 在资源库 → 连接中接入 Discord、飞书 / Lark、QQ 机器人或微信账号，把连接添加为 Space 的渠道，指定它应答的外部会话，并在 Chat 或 Hook 中处理消息。
-seoDescription: 在 Cohub 资源库 → 连接中接入 Discord、飞书 / Lark、QQ 机器人与微信账号，把连接添加为 Space 渠道，让一个机器人按外部会话服务多个 Space，配置默认模型与 @提及规则，了解外部会话到 Space Chat 的映射、系统标签、斜杠命令、Hook 与允许的动作。
+description: 在资源库 → 连接中接入 Slack 应用，或 Discord、飞书 / Lark、钉钉、Telegram、QQ 机器人或微信账号，把连接添加为 Space 的渠道，指定它应答的外部会话，并在 Chat 或 Hook 中处理消息。
+seoDescription: 在 Cohub 资源库 → 连接中接入各平台的消息机器人与微信账号，把连接添加为 Space 渠道，让一个机器人按外部会话服务多个 Space，配置默认模型与 @提及规则，了解会话到 Space Chat 的映射、系统标签、斜杠命令、Hook 与允许的动作。
 ---
 
-这页说明如何让 Space 应答 Discord、飞书 / Lark、微信和 QQ 上的消息：先在 **资源库 → 连接** 中把机器人接入一次，再把这个连接添加为 Space 的渠道，指定它应答哪些外部会话（群聊、单聊等），配置默认模型与 `@提及` 规则，并在 Chat 或 Space Hook 中处理消息。
+这页说明如何让 Space 应答 Slack、Discord、飞书 / Lark、钉钉、Telegram、微信和 QQ 上的消息：先在 **资源库 → 连接** 中把机器人接入一次，再把这个连接添加为 Space 的渠道，指定它应答哪些外部会话（群聊、单聊等），配置默认模型与 `@提及` 规则，并在 Chat 或 Space Hook 中处理消息。
 
 ## 支持的平台
 
@@ -15,12 +15,15 @@ seoDescription: 在 Cohub 资源库 → 连接中接入 Discord、飞书 / Lark�
 
 此前创建的渠道现已归入 **资源库 → 连接**，与原 Space 的绑定保持不变；如果外部平台已不再接受某个机器人的凭据，需要重新连接该机器人。
 
-Cohub 当前支持四个外部消息平台：
+Cohub 当前支持七个外部消息平台：
 
 | 平台 | 连接器 | 需要提供的内容 | 外部平台前置配置 |
 | --- | --- | --- | --- |
+| **Slack** | `slack_bot` | 无需填写，安装 Cohub 应用即可 | 在 Slack 的授权页面为你的工作区批准 Cohub 应用。 |
 | **Discord** | `discord_bot` | **Bot Token** | 在 Discord Developer Portal 创建或选择应用，复制 Bot Token，开启 **Message Content Intent**，并通过 OAuth2 `bot` 权限范围邀请进服务器。 |
 | **飞书 / Lark** | `feishu_bot` | **平台**（飞书或 Lark）、**App ID**、**App Secret** | 在飞书 / Lark 开发者后台创建企业自建应用，开启 Bot 能力，把 Cohub 给出的权限粘贴到「权限管理 → 批量导入」，将事件订阅切换为**长连接**并发布应用。 |
+| **钉钉** | `dingtalk_bot` | **Client ID**、**Client Secret** | 在钉钉开发者后台创建企业内部应用，添加**机器人**能力并把消息接收模式设为 **Stream 模式**，然后发布应用。 |
+| **Telegram** | `telegram_bot` | **Bot Token** | 在 `@BotFather` 中用 `/newbot` 创建机器人，复制它给出的 Token。 |
 | **微信** | `wechat` | 无需填写，扫码即可 | 在 **10 分钟**内用微信扫码并在手机上确认（如微信要求校验，输入手机上显示的验证码）。 |
 | **QQ Bot** | `qq_bot` | **App ID**、**Client Secret** | 在 QQ 开放平台（`q.qq.com`）创建或选择 Bot，复制 **App ID** 与 **Client Secret**，开启 C2C 与群聊消息事件，并确保 Bot 已具备 QQ WebSocket 网关权限。 |
 
@@ -71,6 +74,32 @@ cohub connections run feishu subscribe_document_events --input '{"document":"<li
 
 `subscribe_calendar_events` 用于订阅日历。只有在某个 Space 把该应用的机器人用作应答所有外部会话（外部会话列表留空）的渠道时，这些事件才会送达；否则这两个动作会失败并返回 `connection_listener_missing`。
 
+### 钉钉
+
+1. 在钉钉开发者后台（`open-dev.dingtalk.com`）创建企业内部应用，在「凭证与基础信息」中复制 **Client ID** 与 **Client Secret**。
+2. 添加**机器人**能力，把消息接收模式设为 **Stream 模式**，然后发布应用。
+3. 回到 Cohub 选择 **钉钉机器人**，填写 Client ID 与 Client Secret 并连接。
+4. 把机器人拉进群，或在钉钉中找到它直接发消息。
+
+钉钉只会把群里 @ 机器人的消息推送给它，所以没有 @提及 规则可改。钉钉不支持编辑机器人已发出的消息，因此回复会在回合结束时一次发出。
+
+### Slack
+
+Slack 连接的是 Cohub 自己的 Slack 应用，不需要粘贴任何内容：
+
+1. 选择 **Slack**，在 Slack 的页面上选择工作区并允许安装。每个工作区只能由一个 Cohub 账号连接。
+2. 在 Slack 频道里发送 `/invite @Cohub`。私信应用不需要这一步。
+
+频道里的每条顶层消息都会开启一个消息列（thread），回复发在其中。在频道里，应用被 @ 时才应答，之后它回复过的消息列里的每条消息都会应答；关闭 @提及 规则后，它会应答频道里的每条消息。它所在频道里的消息、表情回复和成员进出都会送达 Hook。
+
+### Telegram
+
+1. 在 Telegram 中打开 `@BotFather`，发送 `/newbot`，设置名称和用户名，复制它给出的 Token。
+2. 回到 Cohub 选择 **Telegram Bot**，粘贴 Token 并连接。
+3. 把机器人拉进群，或在连接页面点 **在 Telegram 中打开**，给它发一条消息。
+
+在群里，机器人只应答 @ 它、回复它或发给它的命令。如果要它应答群里的每条消息，需要关闭渠道的 @提及 规则，并在 `@BotFather` 中关闭机器人的群隐私模式（`/setprivacy` → **Disable**），然后把机器人重新拉进群。表情回复和成员进出群只有在机器人是群管理员时才会送达 Hook。Cohub 自己拉取机器人的更新，不会移除其他服务的 Webhook，请先自行断开原有的 Webhook。
+
 ### 微信
 
 微信通过扫码连接，不需要粘贴任何凭据：
@@ -93,6 +122,11 @@ cohub connections run feishu subscribe_document_events --input '{"document":"<li
 cohub connections connect discord_bot < token.txt
 cohub connections connect feishu_bot --field appId=cli_xxx --field brand=lark
 cohub connections connect qq_bot --field appId=102012345
+cohub connections connect telegram_bot < token.txt
+
+# 打开 Slack 为 Cohub 应用授权的页面
+cohub connections connect slack_bot
+cohub connections connect dingtalk_bot --field clientId=dingxxxxxxxx < secret.txt
 
 # 打印扫码页链接并等待扫码；微信要求校验时会提示输入手机上显示的验证码
 cohub connections connect wechat
@@ -126,6 +160,7 @@ cohub connections rm <connection> --unbind
    - **Discord 提及规则：** 服务器频道默认需要 `@提及`（`requireMentionInGuild: true`）；私信（DM）无需 `@提及` 即可触发。
    - **飞书 / Lark 提及规则：** 群组默认需要 `@提及`（`requireMentionInGroup: true`）；单聊（`p2p`）无需 `@提及` 即可触发。
    - **QQ Bot 提及规则：** 群聊默认需要 `@提及`；C2C 私聊直接触发。
+   - **Slack 提及规则：** 频道消息默认需要 `@提及` 才会开始对话；应用回复过的消息列里无需再 @，私信直接触发。
    - **回复呈现方式：** 是否展示思考过程与工具调用（Discord、飞书 / Lark）、卡片或富文本回复（飞书 / Lark）、中间状态（微信）以及 Markdown（QQ）。
 
 ```bash
@@ -141,9 +176,9 @@ cohub -s <space> spaces channels unbind feishu_bot
 | --- | --- | --- |
 | `model`（`{ "provider", "id", "thinkingLevel" }`） | 全部 | 渠道默认模型 |
 | `inbound.requireMentionInGuild` | Discord | 设为 `false` 时，服务器消息无需 `@提及` 也会应答（默认 `true`） |
-| `inbound.requireMentionInGroup` | 飞书 / Lark、QQ | 设为 `false` 时，群消息无需 `@提及` 也会应答（默认 `true`） |
+| `inbound.requireMentionInGroup` | 飞书 / Lark、QQ、Telegram、Slack | 设为 `false` 时，群消息无需 `@提及` 也会应答（默认 `true`） |
 | `inbound.chat` | 全部 | 设为 `false` 时只在 Hook 中处理消息，见 [Hook 与允许的动作](#hook-与允许的动作)（默认 `true`） |
-| `outbound.showThinking`、`outbound.showToolCalls` | Discord、飞书 / Lark | 回复生成过程中展示思考过程与工具调用（默认关闭） |
+| `outbound.showThinking`、`outbound.showToolCalls` | Discord、飞书 / Lark、Telegram、Slack | 回复生成过程中展示思考过程与工具调用（默认关闭） |
 | `outbound.renderMode`（`card` 或 `post`） | 飞书 / Lark | 回复的呈现形式（默认 `post`） |
 | `outbound.showIntermediateStatus` | 微信 | 在最终回复之前发送进度消息（默认关闭） |
 | `outbound.markdownSupport` | QQ | 以 Markdown 发送回复（默认关闭） |
@@ -201,6 +236,9 @@ cohub -s support spaces channels set feishu_bot --all-chats
 
 - **Discord：** 每个服务器频道、子区（Thread）或私信各自对应一条 Space Chat；新建 Thread（`ThreadCreate`）时可自动预创建对应的 Chat。
 - **飞书 / Lark：** 每个群聊或单聊（`chat_id`）对应一条 Space Chat；带显式话题线程（`thread_id`）的消息映射到独立的 Space Chat，且回复会自动发回原话题内。图片、文件、语音和视频都会带入 Chat，合并转发的消息会展开，回复某条消息时会引用被回复的那条。
+- **钉钉：** 每个群对应一条 Space Chat，每位成员与机器人的单聊各自对应一条。图片、文件、语音和视频会带入 Chat，语音同时附上钉钉的转写文字。
+- **Slack：** 频道里的每个消息列对应一条 Space Chat，和应用的每个私信会话也各自对应一条。回复发在消息列里，并在回合进行中原地更新；文件会带入 Chat。
+- **Telegram：** 每个私聊或群组对应一条 Space Chat，论坛群组的每个话题也各自对应一条。回复会引用被回复的消息，并在回合进行中原地更新；图片和文件会带入 Chat，上限是 Telegram 允许机器人下载的 20 MB。
 - **微信：** 每位联系人的单聊对应一条 Space Chat。
 - **QQ Bot：** 每个 C2C 私聊用户或 QQ 群各自对应一条 Space Chat。
 
@@ -254,6 +292,9 @@ cohub -s <space> spaces channels run feishu_bot reply_message \
 | --- | --- |
 | `feishu_bot` | `send_message`、`reply_message`、`get_message`、`edit_message`、`recall_message`、`list_messages`、`add_reaction`、`remove_reaction`、`list_chats`、`get_chat`、`list_chat_members`、`send_file`、`download_resource` |
 | `discord_bot` | `send_message`、`edit_message`、`delete_message`、`list_messages`、`add_reaction`、`remove_reaction`、`list_channels`、`get_channel`、`create_thread`、`send_file`、`download_attachment` |
+| `dingtalk_bot` | `send_message`、`send_file`、`recall_message`、`download_file` |
+| `slack_bot` | `send_message`、`update_message`、`delete_message`、`add_reaction`、`remove_reaction`、`list_messages`、`get_thread`、`list_channels`、`get_user`、`send_file`、`download_file` |
+| `telegram_bot` | `send_message`、`edit_message`、`delete_message`、`set_reaction`、`pin_message`、`get_chat`、`get_chat_member`、`send_file`、`download_file` |
 | `qq_bot`、`wechat` | 无 |
 
 `cohub connections actions <connector>` 会逐行列出该连接器的动作和事件；`cohub connections actions <connector> <action>` 会显示某个动作的输入参数。需要传入或返回文件的动作与 `cohub connections run` 一样使用 `--file <path>` 和 `--output <path>`。能调用 `spaces channels run` 的有：在该 Space 中可执行命令（`command.execute`）的成员，以及 Space 自身的 Agent 回合、定时提示与 Hook。App 和由渠道消息创建的 Chat 不能调用。
@@ -262,6 +303,19 @@ cohub -s <space> spaces channels run feishu_bot reply_message \
 
 ```bash
 cohub -s <space> spaces channels set feishu_bot --config '{"inbound":{"chat":false}}'
+```
+
+## GitHub：仓库事件与动作
+
+在 **资源库 → 连接** 中选择 **GitHub**，选择个人账号或组织，安装应用并授权访问指定仓库。Agent 只能访问你和应用都有权限的仓库。每个安装实例只能连接一个 Cohub 账号。只想在会话里查 Issue、审阅 PR 或查看 CI 时，无需添加渠道。
+
+要自动处理事件，请在 **Space 设置 → 渠道** 中添加 GitHub 连接并选择仓库。它只触发 `connection.event`，不会创建会话。仓库名优先于组织名，其余仓库交给未指定范围的 Space。允许的动作默认全关，勾选后会以连接者的 GitHub 身份执行。不要直接根据外部评论触发合并、工作流或发布。
+
+```bash
+cohub connections connect github
+cohub connections actions github
+cohub connections run github get_pull_request --input '{"repo":"owner/project","number":8}'
+cohub -s <space> spaces channels bind github --repo owner/project --action get_pull_request list_pull_request_files
 ```
 
 ## 边界与常见报错

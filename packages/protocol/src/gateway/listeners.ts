@@ -12,6 +12,11 @@ export const gatewayListenerChatsKey = (connectionId: string) => `gateway:listen
 export const gatewayListenerChatInfoKey = (connectionId: string) => `gateway:listener:${connectionId}:chats:info`;
 export const GATEWAY_LISTENER_CHATS_MAX = 50;
 export const gatewayListenerReceivedKey = (connectionId: string) => `gateway:listener:${connectionId}:received`;
+export const GATEWAY_WEBHOOK_PREFIX = "stream:gateway:node:";
+export const GATEWAY_WEBHOOK_SUFFIX = ":webhooks";
+export const gatewayNodeWebhooksKey = (nodeId: string) => `${GATEWAY_WEBHOOK_PREFIX}${nodeId}${GATEWAY_WEBHOOK_SUFFIX}`;
+
+export type GatewayWebhookEntry = { connectionId: string; rev: number; payload: unknown; receivedAt: number };
 
 export type GatewayListenerChatInfo = { name?: string; direct?: boolean };
 

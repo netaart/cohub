@@ -21,6 +21,7 @@ import { recordAuthTrace } from "./auth-observability.js";
 import { verifyPreviewSessionToken, type PreviewSessionPrincipal } from "./preview-sessions.js";
 import { verifyAppSessionToken, type AppSessionPrincipal } from "./app-sessions.js";
 import { isAppBrowserTokenLive } from "./lib/app-browser-epoch.js";
+import { startMigrationRecovery } from "./channel-listeners.js";
 import { assertRequiredConfig, config } from "./config.js";
 
 import router from "./routes/index.js";
@@ -244,4 +245,5 @@ const server = serve({
   },
 });
 server.setTimeout(0);
+startMigrationRecovery();
 logger.info(`@cohub/api listening on :${port}`);

@@ -129,6 +129,9 @@ function toggle(scope: string, on: boolean) {
 			</div>
 		{/if}
 	{:else if oauth}
+		{#if connection.connector === "github"}
+			<p class="text-[12px] leading-5 text-text-secondary">{m.connections_github_identity({ login: connection.settings.login ?? connection.label }, { locale })}</p>
+		{/if}
 		{#if connection.scopes.length > 0}{@render scopeList(connection.scopes)}{/if}
 		{#if missing.length > 0}
 			<fieldset class="min-w-0" disabled={pending}>

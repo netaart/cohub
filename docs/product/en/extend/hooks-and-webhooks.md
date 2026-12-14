@@ -212,17 +212,19 @@ The hook itself still runs under the Space owner's identity, like every other ho
 
 ## Connection events
 
-Everything else a channel's bot hears is a `connection.event`. A type means the same on every connector, so one hook works on both Discord and Feishu / Lark:
+Everything else a channel's bot hears is a `connection.event`. A type means the same on every connector, so one hook works on Discord, Feishu / Lark, Telegram and Slack alike:
 
-| `type` | Discord Bot | Feishu / Lark Bot |
-| --- | --- | --- |
-| `message.deleted` | A message was deleted | A message was recalled |
-| `reaction.added`, `reaction.removed` | Yes | Yes |
-| `interaction` | A button or select menu on the bot's message | A button, select or form on the bot's card (`data.value` is the element's value) |
-| `bot.added`, `bot.removed` | The bot joined or left a server | The bot was added to or removed from a group |
-| `member.joined`, `member.left` | Server members (needs the Server Members intent) | Group members |
-| `direct.opened` | — | Someone opened a direct chat with the bot |
-| `document.edited`, `base.records_changed`, `calendar.changed` | — | A subscribed document, Base or calendar changed |
+GitHub channels receive repository events without opening Chats. `chatId` is lowercase `owner/repo` and `data.number` identifies the issue or PR. Filter by: `pull_request.opened`, `pull_request.updated`, `pull_request.review_requested`, `pull_request.closed`, `pull_request.merged`, `review.submitted`, `review.commented`, `issue.opened`, `issue.labeled`, `issue.commented`, `ci.completed`.
+
+| `type` | Discord Bot | Feishu / Lark Bot | Telegram Bot | Slack |
+| --- | --- | --- | --- | --- |
+| `message.deleted` | A message was deleted | A message was recalled | — | A message was deleted |
+| `reaction.added`, `reaction.removed` | Yes | Yes | In groups where the bot is an administrator, and direct chats | In channels the app is in |
+| `interaction` | A button or select menu on the bot's message | A button, select or form on the bot's card (`data.value` is the element's value) | A button with data on the bot's message (`data.value`) | A button or menu on the app's message (`data.actionId`, `data.value`) |
+| `bot.added`, `bot.removed` | The bot joined or left a server | The bot was added to or removed from a group | The bot was added to or removed from a group, or started or blocked in a direct chat | The app joined or left a channel |
+| `member.joined`, `member.left` | Server members (needs the Server Members intent) | Group members | Group members (the bot must be an administrator) | Channel members |
+| `direct.opened` | — | Someone opened a direct chat with the bot | — | — |
+| `document.edited`, `base.records_changed`, `calendar.changed` | — | A subscribed document, Base or calendar changed | — | — |
 
 `cohub connections actions <connector>` lists each connector's events, and the connection's page in **Library → Connections** shows each one with when it was last received. What each platform needs before it sends them is in [Channels](/docs/collaborate/channels).
 

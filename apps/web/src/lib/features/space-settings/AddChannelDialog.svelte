@@ -21,7 +21,10 @@ import { connectionCaption } from "#lib/features/connections/connector-copy.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import ChatScopePicker from "./ChatScopePicker.svelte";
-import { channelProblemText } from "./space-channel-copy.ts";
+import {
+	channelProblemText,
+	requireMentionText,
+} from "./space-channel-copy.ts";
 import {
 	type ChannelModel,
 	type ChannelOffer,
@@ -85,6 +88,7 @@ const mentionOf = (connection: Connection | null) =>
 		? mentionKey(connection.connector)
 		: null;
 const mention = $derived(mentionOf(selected));
+const repositories = $derived(selected?.connector === "github");
 
 $effect(() => {
 	if (!open) return;
@@ -107,6 +111,7 @@ function reset() {
 function choose(connectionId: string) {
 	selectedId = connectionId;
 	reset();
+	if (repositories) scope.every = false;
 	step = "setup";
 }
 
@@ -186,7 +191,7 @@ async function add() {
 				<li>
 					<button type="button" class="flex w-full items-center gap-3 rounded-[6px] px-2 py-2 text-left text-[13px] text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary" onclick={() => (step = "connect")}>
 						<span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-dashed border-border-primary"><Plus class="h-3.5 w-3.5" /></span>
-						{m.connections_add_bot({}, { locale })}
+						{m.connections_add({}, { locale })}
 					</button>
 				</li>
 			</ul>
@@ -200,7 +205,7 @@ async function add() {
 				<ConnectPanel {flow} {connectors} {redirectUri} {locale} />
 			{:else}
 				<p class="mb-3 text-[12px] leading-5 text-text-tertiary">{m.space_channel_new_bot_hint({}, { locale })}</p>
-				<ConnectorCatalog {connectors} kind="bot" {locale} pending={null} onPick={(connector) => void flow.start(connector)} />
+				<ConnectorCatalog connectors={connectors.filter((item) => item.channel)} {locale} pending={null} onPick={(connector) => void flow.start(connector)} />
 				{#if flow.error}<p class="mt-3 text-[12px] leading-5 text-error-soft" role="alert">{flow.error}</p>{/if}
 			{/if}
 		{:else if selected}
@@ -218,15 +223,19 @@ async function add() {
 						<button type="button" class="h-8 shrink-0 rounded-[5px] px-2 text-[12px] text-text-tertiary hover:bg-bg-hover hover:text-text-secondary" onclick={() => (step = "bot")}>{m.space_channel_change_bot({}, { locale })}</button>
 					{/if}
 				</div>
-				<ChatScopePicker bind:this={picker} id="channel-add" connectionId={selected.id} {spaceId} bind:scope problem={scopeProblem} disabled={adding} {locale} />
-				<div role="group" aria-labelledby="channel-add-model">
-					<div id="channel-add-model" class="text-[13px] text-text-primary">{m.space_channel_model({}, { locale })}</div>
-					<div class="mt-2"><ChannelModelPicker {model} disabled={adding} saving={false} onSelect={(next) => (model = next)} /></div>
-				</div>
+				<ChatScopePicker {repositories} bind:this={picker} id="channel-add" connectionId={selected.id} {spaceId} bind:scope problem={scopeProblem} disabled={adding} {locale} />
+				{#if repositories}
+					<p class="text-[12px] leading-5 text-text-secondary">{m.connections_github_events({}, { locale })}</p>
+				{:else}
+					<div role="group" aria-labelledby="channel-add-model">
+						<div id="channel-add-model" class="text-[13px] text-text-primary">{m.space_channel_model({}, { locale })}</div>
+						<div class="mt-2"><ChannelModelPicker {model} disabled={adding} saving={false} onSelect={(next) => (model = next)} /></div>
+					</div>
+				{/if}
 				{#if mention}
 					<label class="flex min-h-6 items-center gap-2 text-[13px] text-text-primary">
 						<input type="checkbox" bind:checked={requireMention} disabled={adding} class="shrink-0" />
-						{mention === "requireMentionInGuild" ? m.space_require_discord_mention({}, { locale }) : m.space_require_feishu_mention({}, { locale })}
+						{#if selected && isChannelConnectorId(selected.connector)}{requireMentionText(selected.connector, locale)}{/if}
 					</label>
 				{/if}
 				{#if failure}<p class="text-[12px] leading-5 break-words text-error-soft" role="alert">{failure}</p>{/if}

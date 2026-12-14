@@ -195,6 +195,10 @@ cohub -s <spaceId> generate "Restyle this image" -m <model> --image input.png
 `cohub connections` connects a third-party account in your browser (`connect discord`), with your own app's or bot's credentials (`connect feishu`, `feishu_bot`, `discord_bot` or `qq_bot`, for example `connect feishu_bot --field appId=cli_…`; secrets are read without echo or from stdin, never from `--field`), or by scanning a QR code (`connect wechat` prints a link to the scan page, waits for the scan and asks for the code WeChat shows on the phone when one is required). It lists connections and each connector's actions, one line each (`ls`, `actions <connector>`), shows one action's input (`actions <connector> <action>`), runs an action with its JSON result (`run <connection> <action> --input '<json>'`) and disconnects (`rm`; a connection that a Space still uses as a channel must be removed from that Space first). Feishu grants by capability: `connect feishu --connection <id> --access docs:write calendar:read` adds access to an existing connection (`actions feishu` lists the capabilities), and connecting stops with `connection_scopes_not_enabled` and the missing scopes when the app has not turned them on yet. Agents use the same commands to act with your connected accounts. A bot or WeChat connection becomes a Space channel with `cohub spaces channels`, below.
 
 ```bash
+cohub connections connect slack_bot
+cohub connections connect github
+cohub connections connect telegram_bot < token.txt
+cohub connections connect dingtalk_bot --field clientId=dingxxxxxxxx < secret.txt
 cohub connections run feishu_bot send_file --input '{"receiveId":"oc_x"}' --file report.pdf
 cohub connections run feishu_bot download_resource --input '{"messageId":"om_x","key":"file_v3_x"}' --output ./
 ```
@@ -263,6 +267,7 @@ Channels — bots and accounts whose chats open Chats in the Space:
 
 ```bash
 cohub -s <spaceId> spaces channels ls
+cohub -s <spaceId> spaces channels bind github --repo owner/project --action get_pull_request
 cohub -s <spaceId> spaces channels bind feishu_bot
 cohub -s <spaceId> spaces channels bind feishu_bot --chat oc_1a2b3c
 cohub -s <spaceId> spaces channels set feishu_bot --config '{"inbound":{"requireMentionInGroup":false}}'

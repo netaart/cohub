@@ -7,7 +7,7 @@ import {
   type ConnectionEventPayload,
   type ConnectionMessagePayload,
 } from "@cohub/protocol";
-import { channelMessageContextOf, type ChannelConfig, type GatewayListenerChannel, type GatewayMessageCreateEvent } from "@cohub/protocol/gateway";
+import { channelMessageContextOf, routeListenerChannel, type ChannelConfig, type ChannelProvider, type GatewayListenerChannel, type GatewayMessageCreateEvent } from "@cohub/protocol/gateway";
 import type { InboundFacts, ListenerEvent } from "./providers/base.js";
 
 type MentionPolicy = { inbound?: { requireMentionInGuild?: boolean; requireMentionInGroup?: boolean } };
@@ -19,17 +19,22 @@ export function answers(config: ChannelConfig | null, facts: InboundFacts): bool
   return (inbound?.requireMentionInGuild ?? inbound?.requireMentionInGroup) === false;
 }
 
-export function outboundChannel<T extends Pick<GatewayListenerChannel, "id" | "scope">>(channels: readonly T[], cmd: { channelId: string; externalChatId: string }): T | null {
+export function outboundChannel<T extends Pick<GatewayListenerChannel, "id" | "scope">>(channels: readonly T[], cmd: { channelId: string; externalChatId: string; provider: ChannelProvider }): T | null {
+  if (cmd.provider === "slack" || cmd.provider === "telegram" || cmd.provider === "dingtalk") {
+    const scope = [cmd.externalChatId];
+    if (cmd.provider === "slack" && cmd.externalChatId.includes(":")) scope.push(cmd.externalChatId.split(":")[0] ?? "");
+    const current = routeListenerChannel(channels, scope);
+    return current?.id === cmd.channelId ? current : null;
+  }
   const channel = channels.find((candidate) => candidate.id === cmd.channelId) ?? null;
   const claimed = channels.find((candidate) => candidate.scope?.includes(cmd.externalChatId));
   return claimed && claimed !== channel ? null : channel;
 }
 
-/** A message as the Space's hooks see it. The id is the service's, so a message it delivers twice fires once. */
 export function connectionMessageEvent(connection: { id: string; connector: ChannelConnectorId }, spaceId: string, event: GatewayMessageCreateEvent) {
   const text = event.content.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n");
   return {
-    id: `${connection.id}:${event.externalMessageId || event.eventId}`,
+    id: event.externalMessageId ? `${connection.id}:${event.externalChatId}:${event.externalMessageId}` : `${connection.id}:${event.eventId}`,
     type: CONNECTION_MESSAGE_EVENT,
     timestamp: event.timestamp,
     spaceId,

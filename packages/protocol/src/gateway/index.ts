@@ -8,12 +8,15 @@ export type {
   FeishuChannelConfig,
   WeChatChannelConfig,
   QQChannelConfig,
+  TelegramChannelConfig,
+  SlackChannelConfig,
   ChannelRuntimeState,
   ChannelHealthReasonCode,
   ChannelHealth,
 } from "./types.js";
 
-export type ChannelProvider = "web" | "discord" | "feishu" | "wechat" | "qq" | "telegram" | "slack";
+export const CHANNEL_PROVIDERS = ["web", "discord", "feishu", "wechat", "qq", "telegram", "slack", "dingtalk"] as const;
+export type ChannelProvider = (typeof CHANNEL_PROVIDERS)[number];
 export const GATEWAY_CHANNEL_COMMAND_SPECS = [
   {
     name: "help",
@@ -111,7 +114,7 @@ export const gatewayChannelCommandSchema = z.object({
   args: z.string().optional(),
 });
 
-const channelProviderSchema = z.enum(["web", "discord", "feishu", "wechat", "qq", "telegram", "slack"]);
+const channelProviderSchema = z.enum(CHANNEL_PROVIDERS);
 const gatewayInboundBindingSchema = z.object({
   key: z.string().min(1),
   parentKey: z.string().min(1).nullable().optional(),

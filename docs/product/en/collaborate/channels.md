@@ -1,10 +1,10 @@
 ---
 title: Channels
-description: Connect a Discord, Feishu / Lark, QQ bot or a WeChat account in Library → Connections, add it to a Space as a channel, choose the chats it answers, and handle its messages in Chats or hooks.
-seoDescription: Connect Discord, Feishu/Lark, QQ bots and WeChat in Library → Connections, add them to Spaces as channels, split chats by Space, and handle messages in hooks.
+description: Connect Slack, a Discord, Feishu / Lark, DingTalk, Telegram or QQ bot, or a WeChat account in Library → Connections, add it to a Space as a channel, choose the chats it answers, and handle its messages in Chats or hooks.
+seoDescription: Connect messaging bots and WeChat in Library → Connections, add them to Spaces as channels, split chats between Spaces, and handle messages in Chats or hooks.
 ---
 
-This page explains how to let a Space answer messages on Discord, Feishu / Lark, WeChat, and QQ: connect the bot once in **Library → Connections**, add that connection to a Space as a channel, choose which chats it answers, configure the model and `@mention` rules, and handle messages in Chats or in Space hooks.
+This page explains how to let a Space answer messages on Slack, Discord, Feishu / Lark, DingTalk, Telegram, WeChat, and QQ: connect the bot once in **Library → Connections**, add that connection to a Space as a channel, choose which chats it answers, configure the model and `@mention` rules, and handle messages in Chats or in Space hooks.
 
 ## Supported platforms
 
@@ -15,12 +15,15 @@ Channels take two steps:
 
 Channels you created before are now under **Library → Connections** and stay attached to their Spaces; a bot whose platform no longer accepts its credentials has to be connected again.
 
-Cohub supports four external messaging platforms:
+Cohub supports seven external messaging platforms:
 
 | Platform | Connector | What you provide | External platform prerequisites |
 | --- | --- | --- | --- |
+| **Slack** | `slack_bot` | Nothing to type: install the Cohub app | Approve the Cohub app for your workspace on Slack's consent page. |
 | **Discord** | `discord_bot` | **Bot Token** | Create or select an application in the Discord Developer Portal, copy the bot token, enable **Message Content Intent**, and invite the bot with the OAuth2 `bot` scope. |
 | **Feishu / Lark** | `feishu_bot` | **Platform** (Feishu or Lark), **App ID**, **App Secret** | Create an Enterprise Self-built app in the Feishu / Lark console, enable Bot capability, paste the permissions Cohub shows into **Permissions & Scopes → Batch import**, configure **Long Connection** event subscriptions, and publish the app. |
+| **DingTalk** | `dingtalk_bot` | **Client ID**, **Client Secret** | Create an internal app in the DingTalk Developer Console, add the **Robot** capability with its message receiving mode set to **Stream**, and publish the app. |
+| **Telegram** | `telegram_bot` | **Bot Token** | Create a bot with `@BotFather` (`/newbot`) and copy the token it gives you. |
 | **WeChat** | `wechat` | Nothing to type: scan a QR code | Scan the code with WeChat within **10 minutes** and confirm on your phone (enter the code WeChat shows if asked). |
 | **QQ Bot** | `qq_bot` | **App ID**, **Client Secret** | Create or select a bot on QQ Open Platform (`q.qq.com`), copy **App ID** and **Client Secret**, enable C2C and group message events, and ensure the bot has QQ WebSocket gateway access. |
 
@@ -72,6 +75,32 @@ cohub connections run feishu subscribe_document_events --input '{"document":"<li
 
 `subscribe_calendar_events` does the same for a calendar. Events arrive only while a Space uses that app's bot as a channel for all chats (empty chat list), where events outside chats go; otherwise these actions fail with `connection_listener_missing`.
 
+### DingTalk
+
+1. In the DingTalk Developer Console (`open-dev.dingtalk.com`), create an internal app (企业内部应用) and copy the **Client ID** and **Client Secret** from **Credentials & Basic Info**.
+2. Add the **Robot** capability, set its message receiving mode to **Stream**, and publish the app.
+3. In Cohub, choose **DingTalk Bot**, enter the Client ID and Client Secret, and connect.
+4. Add the robot to a group, or find it in DingTalk and message it directly.
+
+DingTalk sends a robot only the group messages that @mention it, so there is no mention rule to change. DingTalk cannot edit what a robot sent, so the reply arrives once, when the turn ends.
+
+### Slack
+
+Slack connects to Cohub's own Slack app; there is nothing to paste:
+
+1. Choose **Slack**, pick the workspace on Slack's page, and allow the app. One Cohub account holds each workspace.
+2. In a Slack channel, send `/invite @Cohub`. Direct messages to the app work without this.
+
+Each top-level channel message starts a thread, and the reply goes into it. In channels the app answers when it is mentioned, and then every message in the thread it answered; turn the mention rule off to have it answer every channel message. Its messages, reactions, and members joining and leaving reach hooks from the channels it is in.
+
+### Telegram
+
+1. In Telegram, open `@BotFather`, send `/newbot`, choose a name and a username, and copy the token it gives you.
+2. In Cohub, choose **Telegram Bot**, paste the token, and connect.
+3. Add the bot to a group, or open it from the connection's page (**Open in Telegram**) and send it a message.
+
+In groups the bot answers when it is mentioned, replied to, or sent a command. To have it answer every group message, turn the mention rule off and turn the bot's group privacy off in `@BotFather` (`/setprivacy` → **Disable**), then add the bot to the group again. Reactions, and members joining and leaving, reach hooks only from groups where the bot is an administrator. Cohub fetches the bot's updates itself, so disconnect any existing webhook before using this bot.
+
 ### WeChat
 
 WeChat connects by scanning a code; there is nothing to paste:
@@ -94,6 +123,11 @@ WeChat connects by scanning a code; there is nothing to paste:
 cohub connections connect discord_bot < token.txt
 cohub connections connect feishu_bot --field appId=cli_xxx --field brand=lark
 cohub connections connect qq_bot --field appId=102012345
+cohub connections connect telegram_bot < token.txt
+
+# Opens Slack's consent page for the Cohub app
+cohub connections connect slack_bot
+cohub connections connect dingtalk_bot --field clientId=dingxxxxxxxx < secret.txt
 
 # Prints a link to the scan page, waits for the scan, and asks for the phone's code if WeChat requires one
 cohub connections connect wechat
@@ -127,6 +161,7 @@ A connection does nothing until a Space uses it. To start receiving and replying
    - **Discord mention rule:** Server channels require an `@mention` by default (`requireMentionInGuild: true`). Direct messages always trigger without a mention.
    - **Feishu / Lark mention rule:** Groups require an `@mention` by default (`requireMentionInGroup: true`). One-to-one (`p2p`) chats always trigger without a mention.
    - **QQ Bot mention rule:** Group messages require an `@mention` by default; C2C direct messages always trigger.
+   - **Slack mention rule:** A channel message starts a conversation only with an `@mention` by default; replies in a thread the app answered need none, and direct messages always trigger.
    - **Reply rendering:** Whether thinking and tool calls are shown (Discord, Feishu / Lark), card or post replies (Feishu / Lark), intermediate status (WeChat), and Markdown (QQ).
 
 ```bash
@@ -142,9 +177,9 @@ cohub -s <space> spaces channels unbind feishu_bot
 | --- | --- | --- |
 | `model` (`{ "provider", "id", "thinkingLevel" }`) | All | Default model for the channel |
 | `inbound.requireMentionInGuild` | Discord | `false` answers server messages without an `@mention` (default `true`) |
-| `inbound.requireMentionInGroup` | Feishu / Lark, QQ | `false` answers group messages without an `@mention` (default `true`) |
+| `inbound.requireMentionInGroup` | Feishu / Lark, QQ, Telegram, Slack | `false` answers group messages without an `@mention` (default `true`) |
 | `inbound.chat` | All | `false` handles messages only in hooks, see [Hooks and allowed actions](#hooks-and-allowed-actions) (default `true`) |
-| `outbound.showThinking`, `outbound.showToolCalls` | Discord, Feishu / Lark | Show thinking and tool calls while a reply is in progress (default off) |
+| `outbound.showThinking`, `outbound.showToolCalls` | Discord, Feishu / Lark, Telegram, Slack | Show thinking and tool calls while a reply is in progress (default off) |
 | `outbound.renderMode` (`card` or `post`) | Feishu / Lark | How replies are rendered (default `post`) |
 | `outbound.showIntermediateStatus` | WeChat | Send progress updates before the final reply (default off) |
 | `outbound.markdownSupport` | QQ | Send replies as Markdown (default off) |
@@ -202,6 +237,9 @@ When an external message arrives on a channel, Cohub maps that conversation to a
 
 - **Discord:** Each server channel, thread, or DM maps to its own Space Chat. New Discord threads (`ThreadCreate`) can pre-create a Chat automatically.
 - **Feishu / Lark:** Each chat (`chat_id`) maps to a Space Chat; messages inside an explicit thread (`thread_id`) map to a separate Space Chat, and outbound replies stay in that thread. Images, files, voice and video come into the Chat, merged forwards are expanded, and a reply quotes the message it answers.
+- **DingTalk:** Each group maps to its own Space Chat, and each member's direct chat with the robot to another. Pictures, files, voice and video come into the Chat; voice also comes with DingTalk's transcript.
+- **Slack:** Each thread in a channel maps to its own Space Chat, and so does each direct conversation with the app. The reply is posted in the thread and updates in place while the turn runs; files come into the Chat.
+- **Telegram:** Each direct chat or group maps to its own Space Chat, and so does each topic of a forum group. The reply quotes the message it answers and updates in place while the turn runs; images and files come into the Chat, up to the 20 MB Telegram lets bots download.
 - **WeChat:** Each sender's direct conversation maps to its own Space Chat.
 - **QQ Bot:** Each C2C user conversation or QQ group maps to its own Space Chat.
 
@@ -255,6 +293,9 @@ cohub -s <space> spaces channels run feishu_bot reply_message \
 | --- | --- |
 | `feishu_bot` | `send_message`, `reply_message`, `get_message`, `edit_message`, `recall_message`, `list_messages`, `add_reaction`, `remove_reaction`, `list_chats`, `get_chat`, `list_chat_members`, `send_file`, `download_resource` |
 | `discord_bot` | `send_message`, `edit_message`, `delete_message`, `list_messages`, `add_reaction`, `remove_reaction`, `list_channels`, `get_channel`, `create_thread`, `send_file`, `download_attachment` |
+| `dingtalk_bot` | `send_message`, `send_file`, `recall_message`, `download_file` |
+| `slack_bot` | `send_message`, `update_message`, `delete_message`, `add_reaction`, `remove_reaction`, `list_messages`, `get_thread`, `list_channels`, `get_user`, `send_file`, `download_file` |
+| `telegram_bot` | `send_message`, `edit_message`, `delete_message`, `set_reaction`, `pin_message`, `get_chat`, `get_chat_member`, `send_file`, `download_file` |
 | `qq_bot`, `wechat` | None |
 
 `cohub connections actions <connector>` lists the connector's actions and events, one line each; `cohub connections actions <connector> <action>` prints an action's input. Actions that take or return a file use `--file <path>` and `--output <path>`, as in `cohub connections run`. `spaces channels run` accepts members who can run commands in the Space (`command.execute`) and the Space's own Agent turns, scheduled prompts, and hooks. Apps and Chats opened by channel messages cannot call it.
@@ -263,6 +304,19 @@ cohub -s <space> spaces channels run feishu_bot reply_message \
 
 ```bash
 cohub -s <space> spaces channels set feishu_bot --config '{"inbound":{"chat":false}}'
+```
+
+## GitHub: repository events and actions
+
+Choose **GitHub** in **Library → Connections**, install the app on your account or organization, select repositories and authorize it. Agents can access only repositories both you and the app can access. One Cohub account holds each installation. Reading issues, reviewing PRs or checking CI in a Chat needs no channel.
+
+For automation, add the connection in **Space Settings → Channels** and choose repositories. GitHub triggers `connection.event` hooks only, never Chats. A named repository wins over its organization, then the remaining repositories go to the unscoped Space. Actions are disabled by default and run as the connected user when granted. Do not let an external comment alone trigger merges, workflow runs or releases.
+
+```bash
+cohub connections connect github
+cohub connections actions github
+cohub connections run github get_pull_request --input '{"repo":"owner/project","number":8}'
+cohub -s <space> spaces channels bind github --repo owner/project --action get_pull_request list_pull_request_files
 ```
 
 ## Boundaries & common errors

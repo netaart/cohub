@@ -1,4 +1,4 @@
-import { CONNECTIONS_RENEW_JOB, connectionsChangedEvent, createConnections, createConnectionsSecretBox } from "@cohub/core/connections";
+import { CONNECTIONS_RENEW_JOB, connectionsChangedEvent, createConnections, createConnectionsSecretBox, oauthClients } from "@cohub/core/connections";
 import { createLogger } from "@cohub/infra/logging";
 import { readListenerHealth } from "@cohub/protocol/gateway";
 import { REALTIME_OUTBOUND_CHANNEL } from "@cohub/protocol/realtime";
@@ -12,9 +12,10 @@ const logger = createLogger({ serviceName: "cohub-worker" });
 const connections = createConnections({
   db,
   box: createConnectionsSecretBox(config.appEncryptionKey),
-  clients: config.discordClientId && config.discordClientSecret
-    ? { discord: { clientId: config.discordClientId, clientSecret: config.discordClientSecret } }
-    : {},
+  clients: oauthClients({
+    discord: [config.discordClientId, config.discordClientSecret],
+    github: [config.githubClientId, config.githubClientSecret],
+  }),
   onChanged: (userId) => {
     void connectionsChangedEvent(connections, userId)
       .then((event) => redisCommandClient.publish(REALTIME_OUTBOUND_CHANNEL, JSON.stringify(event)))

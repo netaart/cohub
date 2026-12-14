@@ -30,11 +30,16 @@ export function buildAuthorizationUrl(auth: OAuthConnectorAuth, client: OAuthCli
   redirectUri: string;
   scopes: readonly string[];
 }): { url: string; codeVerifier: string | null } {
+  if (client.installationUrl) {
+    const url = new URL(client.installationUrl);
+    url.searchParams.set("state", input.state);
+    return { url: url.toString(), codeVerifier: null };
+  }
   const url = new URL(auth.endpoints(input.settings).authorizeUrl);
   url.searchParams.set("response_type", "code");
   url.searchParams.set("client_id", client.clientId);
   url.searchParams.set("redirect_uri", input.redirectUri);
-  url.searchParams.set("scope", input.scopes.join(" "));
+  if (input.scopes.length) url.searchParams.set("scope", input.scopes.join(auth.scopeSeparator ?? " "));
   url.searchParams.set("state", input.state);
   for (const [key, value] of Object.entries(auth.authorizeParams ?? {})) url.searchParams.set(key, value);
   if (!auth.pkce) return { url: url.toString(), codeVerifier: null };
@@ -68,7 +73,16 @@ function tokenRequest(call: TokenCall, url: string, params: Record<string, strin
   });
 }
 
-const GRANT_ERRORS = new Set(["invalid_grant", "invalid_client", "unauthorized_client"]);
+const GRANT_ERRORS = new Set([
+  "invalid_grant",
+  "invalid_client",
+  "unauthorized_client",
+  "invalid_code",
+  "code_already_used",
+  "invalid_refresh_token",
+  "bad_verification_code",
+  "bad_refresh_token",
+]);
 const seconds = (value: unknown) => typeof value === "number" && value > 0 ? Date.now() + value * 1000 : null;
 
 async function readTokens(response: Response, previousRefreshToken: string | null): Promise<OAuthTokens> {

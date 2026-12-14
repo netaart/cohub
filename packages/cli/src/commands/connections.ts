@@ -224,6 +224,10 @@ Examples:
   cohub connections connect feishu --field appId=cli_xxx
   cohub connections connect feishu_bot --field appId=cli_xxx --field brand=lark < secret.txt
   cohub connections connect discord_bot < token.txt
+  cohub connections connect telegram_bot < token.txt
+  cohub connections connect dingtalk_bot --field clientId=dingxxx < secret.txt
+  cohub connections connect slack_bot
+  cohub connections connect github
   cohub connections connect feishu --connection <id>
 `)
     .action(async (connector: string, opts: { field?: string[]; connection?: string; access?: string[]; scope?: string[]; wait: boolean; json?: boolean }) => {

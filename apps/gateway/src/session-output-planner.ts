@@ -5,7 +5,7 @@ import type {
   GatewaySessionOutput,
   QQChannelConfig,
 } from "@cohub/protocol/gateway";
-import type { GatewayDeliveryPlan, PlannedGatewayOutboundCommand } from "@cohub/protocol/gateway";
+import type { DiscordDeliveryPlan, GatewayDeliveryPlan, PlannedGatewayOutboundCommand } from "@cohub/protocol/gateway";
 import { extractMediaLinks, normalizeMediaUrl } from "./media-links.js";
 
 const FENCE_LINE_RE = /^( {0,3})(`{3,}|~{3,})/;
@@ -145,20 +145,23 @@ const getSessionOutput = (cmd: PlannedGatewayOutboundCommand): GatewaySessionOut
   return output as GatewaySessionOutput;
 };
 
-export const buildDiscordDeliveryPlan = async (
+type StatusOutboundConfig = { outbound?: { showThinking?: boolean; showToolCalls?: boolean } };
+
+function buildReplyPlan(
   cmd: PlannedGatewayOutboundCommand,
-  config: DiscordChannelConfig | null | undefined,
-): Promise<Extract<GatewayDeliveryPlan, { adapter: "discord" }>> => {
+  config: StatusOutboundConfig | null | undefined,
+  limit: number,
+): Omit<DiscordDeliveryPlan, "adapter"> & { final: boolean } {
   const output = getSessionOutput(cmd);
   const outbound = config?.outbound ?? {};
   const showThinking = outbound.showThinking === true;
   const showToolCalls = outbound.showToolCalls === true;
-  const isFinalMessage = output?.type === "session.message.persisted";
+  const isFinalMessage = output?.type !== "session.turn.patch";
   const renderMode = String(cmd.meta?.renderMode ?? (output?.type === "session.turn.patch" ? "rich_status" : "message"));
 
   if (output?.type === "session.turn.error") {
     return {
-      adapter: "discord",
+      final: true,
       mode: "upsert",
       primaryText: output.error.trim(),
       continuationChunks: [],
@@ -189,7 +192,7 @@ export const buildDiscordDeliveryPlan = async (
     if (!isFinalMessage) lines.push("🍳 cooking…");
     text = lines.join("\n\n").trim();
   }
-  if (isFinalMessage) {
+  if (cmd.provider === "discord" && output?.type === "session.message.persisted") {
     const parts = text.split(DISCORD_CODE);
     const prose = parts.filter((_, index) => index % 2 === 0).join("\n");
     const images = cmd.content.filter((block) => block.type === "image");
@@ -200,10 +203,10 @@ export const buildDiscordDeliveryPlan = async (
     text = quietAttachedLinks(parts, urls);
   }
 
-  const chunks = isFinalMessage ? splitPlannedMessage(text, 1900) : [text.slice(0, 1900)].filter(Boolean);
+  const chunks = isFinalMessage ? splitPlannedMessage(text, limit) : [text.slice(0, limit)].filter(Boolean);
   return {
-    adapter: "discord",
-    mode: renderMode === "rich_status" || isFinalMessage ? "upsert" : "send",
+    final: isFinalMessage,
+    mode: renderMode === "rich_status" || output?.type === "session.message.persisted" ? "upsert" : "send",
     primaryText: chunks[0] ?? "",
     continuationChunks: chunks.slice(1),
     attachments,
@@ -214,6 +217,22 @@ export const buildDiscordDeliveryPlan = async (
         : (typeof cmd.meta?.turnAnchorMessageId === "string" ? cmd.meta.turnAnchorMessageId : null),
     preferredEditExternalMessageId: typeof cmd.meta?.editExternalMessageId === "string" ? cmd.meta.editExternalMessageId : null,
   };
+}
+
+export function buildEditableDeliveryPlan(cmd: PlannedGatewayOutboundCommand, config: StatusOutboundConfig | null, limit: number) {
+  const { attachments: _, ...plan } = buildReplyPlan(cmd, config, limit);
+  const files = plan.final && cmd.meta?.sessionOutput?.type !== "session.turn.error"
+    ? cmd.content.flatMap((block) => block.type === "image" && block.source.type === "url" ? [block.source.url] : [])
+    : [];
+  return { ...plan, files };
+}
+
+export const buildDiscordDeliveryPlan = async (
+  cmd: PlannedGatewayOutboundCommand,
+  config: DiscordChannelConfig | null | undefined,
+): Promise<DiscordDeliveryPlan> => {
+  const { final: _final, ...plan } = buildReplyPlan(cmd, config, 1900);
+  return { adapter: "discord", ...plan };
 };
 
 const extractFeishuText = (content: ContentBlock[]) =>

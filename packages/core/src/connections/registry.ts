@@ -1,19 +1,27 @@
 import { CONNECTOR_CHANNELS, isChannelConnectorId, type Connector, type ConnectorId } from "@cohub/protocol";
 import * as z from "zod";
 import type { ConnectorDefinition } from "./connector.js";
+import { dingtalkBotConnector } from "./dingtalk-bot.js";
 import { discordConnector } from "./discord.js";
 import { discordBotConnector } from "./discord-bot.js";
 import { feishuConnector } from "./feishu/user.js";
 import { feishuBotConnector } from "./feishu/bot.js";
+import { githubConnector } from "./github/index.js";
 import { qqBotConnector } from "./qq-bot.js";
+import { slackBotConnector } from "./slack-bot.js";
+import { telegramBotConnector } from "./telegram-bot.js";
 import { wechatConnector } from "./wechat.js";
 
 export const CONNECTORS: Record<ConnectorId, ConnectorDefinition> = {
+  dingtalk_bot: dingtalkBotConnector,
   discord: discordConnector,
   discord_bot: discordBotConnector,
   feishu: feishuConnector,
   feishu_bot: feishuBotConnector,
+  github: githubConnector,
   qq_bot: qqBotConnector,
+  slack_bot: slackBotConnector,
+  telegram_bot: telegramBotConnector,
   wechat: wechatConnector,
 };
 

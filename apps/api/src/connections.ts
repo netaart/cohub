@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { ConnectionError, connectionsChangedEvent, createConnections, createConnectionsSecretBox } from "@cohub/core/connections";
+import { ConnectionError, connectionsChangedEvent, createConnections, createConnectionsSecretBox, oauthClients } from "@cohub/core/connections";
 import { spaceChannels } from "@cohub/db";
 import { createLogger } from "@cohub/infra/logging";
 import {
@@ -63,9 +63,18 @@ async function connectionChanged(connection: Pick<Connection, "id" | "connector"
 export const connections = createConnections({
   db,
   box,
-  clients: config.discordClientId && config.discordClientSecret
-    ? { discord: { clientId: config.discordClientId, clientSecret: config.discordClientSecret } }
-    : {},
+  clients: {
+    ...oauthClients({
+      discord: [config.discordClientId, config.discordClientSecret],
+      slack_bot: [config.slackSigningSecret && config.slackClientId, config.slackClientSecret],
+    }),
+    ...(config.githubAppSlug && config.githubWebhookSecret && config.githubClientId && config.githubClientSecret ? {
+      github: {
+        clientId: config.githubClientId, clientSecret: config.githubClientSecret,
+        installationUrl: `https://github.com/apps/${encodeURIComponent(config.githubAppSlug)}/installations/new`,
+      },
+    } : {}),
+  },
   onChanged: (userId, connection) => void connectionChanged(connection, userId),
   health: getChannelHealthMap,
 });
@@ -77,6 +86,7 @@ type StoredAuthorization = {
   returnTo: string;
   codeVerifier: string | null;
   fields: string | null;
+  installationId?: string;
   target?: string;
   code?: string;
   completionId?: string;
@@ -146,7 +156,7 @@ export async function startConnectionAuthorization(userId: string, input: Connec
   return { id, connector: input.connector, url, expiresAt: new Date(Date.now() + AUTHORIZATION_TTL_SEC * 1000).toISOString() };
 }
 
-export async function receiveConnectionCallback(query: { state?: string; code?: string; error?: string }): Promise<string> {
+export async function receiveConnectionCallback(query: { state?: string; code?: string; error?: string; installationId?: string }): Promise<string> {
   const pending = query.state ? await read(query.state) : null;
   if (!query.state || !pending || pending.code || pending.connectionId) return withParam(defaultReturnTo, CONNECTION_ERROR_PARAM, "expired");
   if (await redis.set(redeemedKey(query.state), "1", "EX", AUTHORIZATION_TTL_SEC, "NX") !== "OK") {
@@ -161,6 +171,7 @@ export async function receiveConnectionCallback(query: { state?: string; code?: 
   const reseal = (value: string | null) => value ? box.seal(box.open(value, sealContext(query.state as string)), sealContext(completionId)) : null;
   const completion: StoredAuthorization = {
     ...pending,
+    installationId: pending.connector === "github" && /^\d+$/.test(query.installationId ?? "") ? query.installationId : undefined,
     code: box.seal(query.code, sealContext(completionId)),
     codeVerifier: reseal(pending.codeVerifier),
     fields: reseal(pending.fields),
@@ -278,7 +289,10 @@ export async function completeConnectionAuthorization(userId: string, id: string
         codeVerifier: current.codeVerifier ? box.open(current.codeVerifier, sealContext(id)) : null,
         redirectUri,
         scopes: current.scopes,
-        fields: current.fields ? JSON.parse(box.open(current.fields, sealContext(id))) as Record<string, string> : {},
+        fields: {
+          ...(current.fields ? JSON.parse(box.open(current.fields, sealContext(id))) as Record<string, string> : {}),
+          ...(current.installationId ? { installationId: current.installationId } : {}),
+        },
         connection: current.target,
       });
     } catch (error) {

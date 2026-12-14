@@ -125,6 +125,12 @@ const internalPost = (path: string, body: unknown) => fetch(`${gatewayConfig.api
   body: JSON.stringify(body),
 });
 
+export async function mayHearRepository(connectionId: string, repo: string, repositoryId: number) {
+  const response = await internalPost("/internal/gateway/repository-access", { connectionId, repo, repositoryId });
+  if (!response.ok) throw new Error(`Could not verify repository access (${response.status})`);
+  return (await response.json() as { allowed: boolean }).allowed;
+}
+
 /** What a listener signs in with. Asked for when it starts and kept in memory only. */
 export const requestListenerSignIn = async (connectionId: string): Promise<{ connector: string; credentials: Record<string, string> }> => {
   const response = await internalPost("/internal/gateway/listener-sign-in", { connectionId });

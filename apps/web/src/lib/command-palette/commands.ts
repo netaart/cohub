@@ -179,6 +179,11 @@ function commandAliases(item: CommandPaletteItem) {
 			"discord",
 			"wechat",
 			"qq",
+			"telegram",
+			"dingtalk",
+			"slack",
+			"github",
+			"钉钉",
 		];
 	if (item.id === "open-changelog")
 		return [

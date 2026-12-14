@@ -45,7 +45,7 @@ const {
 
 let adding = $state(false);
 
-const offers = $derived(channelOffers(connections ?? [], channels));
+const offers = $derived(channelOffers(connections ?? [], channels, true));
 </script>
 
 <SettingsHeading title={m.space_section_channels({}, { locale })} description={m.space_channels_desc({}, { locale })} />

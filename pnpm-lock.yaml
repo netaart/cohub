@@ -567,6 +567,9 @@ importers:
       ioredis:
         specifier: ^6.0.0
         version: 6.0.0(supports-color@10.2.2)
+      marked:
+        specifier: 18.2.1
+        version: 18.2.1
       ws:
         specifier: ^8.23.0
         version: 8.23.0

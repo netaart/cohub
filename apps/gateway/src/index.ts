@@ -51,6 +51,7 @@ import {
 } from "./anonymous-viewers.js";
 import { authenticateRealtimeToken, authorizeBoardAwareness, authorizeRealtimeRooms, notifySpacePresenceUpdated, requestGatewayChannelReconcile, submitInternalSessionPrompt, InternalPromptError, type RealtimeAuthResult } from "./api-client.js";
 import { listenOutboundCommands, initOutboundConsumerGroup } from "./bus.js";
+import { listenWebhooks } from "./webhook-consumer.js";
 import { summarizeRedisUrl } from "./logging.js";
 import { gatewayConfig } from "./config.js";
 import { GatewayManager } from "./manager/index.js";
@@ -1049,6 +1050,12 @@ async function main() {
   }, outboundController.signal).catch((error) => {
     logger.error("[Gateway] Fatal error listening to outbound stream:", error);
   });
+  const webhookListener = listenWebhooks(manager.nodeId, (connectionId, rev) => {
+    const listener = manager.getListener(connectionId, rev);
+    return listener?.receive?.bind(listener);
+  }, outboundController.signal).catch((error) => {
+    logger.error("[Gateway] Fatal error listening to webhook stream:", error);
+  });
 
   const app = new Hono();
   app.use(
@@ -1603,7 +1610,7 @@ async function main() {
       logger.error("[Gateway] Outbound shutdown timed out; unfinished commands remain pending");
       process.exit(1);
     }, 30_000);
-    await outboundListener;
+    await Promise.all([outboundListener, webhookListener]);
     const results = await Promise.allSettled([manager.stop(), closeRuntimeRelay()]);
     clearTimeout(drainTimeout);
     const failed = results.find((result): result is PromiseRejectedResult => result.status === "rejected");

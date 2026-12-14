@@ -22,6 +22,13 @@ export type AppConfig = {
   connectionReturnOrigins: ReturnType<typeof parseConnectionReturnOrigins>;
   discordClientId?: string;
   discordClientSecret?: string;
+  githubClientId?: string;
+  githubClientSecret?: string;
+  githubAppSlug?: string;
+  githubWebhookSecret?: string;
+  slackClientId?: string;
+  slackClientSecret?: string;
+  slackSigningSecret?: string;
   /** Optional checkpoint to bootstrap first-time Home spaces from; blank when unset. */
   homeBootstrapCheckpointId?: string;
   sandboxImage: string;
@@ -214,6 +221,13 @@ export const config: AppConfig = {
   ),
   discordClientId: process.env.DISCORD_CLIENT_ID?.trim() || undefined,
   discordClientSecret: process.env.DISCORD_CLIENT_SECRET?.trim() || undefined,
+  githubClientId: process.env.GITHUB_APP_CLIENT_ID?.trim() || undefined,
+  githubClientSecret: process.env.GITHUB_APP_CLIENT_SECRET?.trim() || undefined,
+  githubAppSlug: process.env.GITHUB_APP_SLUG?.trim() || undefined,
+  githubWebhookSecret: process.env.GITHUB_APP_WEBHOOK_SECRET?.trim() || undefined,
+  slackClientId: process.env.SLACK_CLIENT_ID?.trim() || undefined,
+  slackClientSecret: process.env.SLACK_CLIENT_SECRET?.trim() || undefined,
+  slackSigningSecret: process.env.SLACK_SIGNING_SECRET?.trim() || undefined,
   homeBootstrapCheckpointId: process.env.HOME_BOOTSTRAP_CHECKPOINT_ID?.trim() || undefined,
   sandboxImage:
     process.env.SANDBOX_IMAGE ?? getDefaultSandboxImage(env),

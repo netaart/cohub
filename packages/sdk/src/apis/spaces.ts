@@ -1505,7 +1505,7 @@ export class SpaceActivityApi {
   }
 }
 
-/** The connections a Space uses as channels: messages in their chats open Chats in the Space and get its replies. */
+/** Connections bound to a Space. Messaging channels can open Chats; GitHub delivers repository events to hooks only. */
 export class SpaceChannelsApi {
 
   constructor(
@@ -1519,7 +1519,7 @@ export class SpaceChannelsApi {
     );
   }
 
-  /** Binds one of your connections. `scope` limits it to those chats; without it the channel answers every chat. */
+  /** Bind a connection. Scope contains chat ids or GitHub owner/repo names; null covers the remaining ones. */
   bind(connectionId: string, input: SpaceChannelInput = {}) {
     return this.transport.request<SpaceChannel>(
       `/api/spaces/${this.spaceId}/channels/${connectionId}`,

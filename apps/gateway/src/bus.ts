@@ -14,7 +14,7 @@ const DEDUP_MAX_ENTRIES = 10000;
 
 const buildInboundDedupKey = (event: GatewayInboundEvent) => {
   const provider = event.provider?.trim();
-  const chatId = event.externalChatId?.trim();
+  const chatId = event.conversation?.id?.trim() || event.externalChatId?.trim();
   const messageId = event.externalMessageId?.trim();
   if (provider && chatId && messageId) return `${provider}:${chatId}:${messageId}`;
   return event.eventId;

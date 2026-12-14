@@ -51,8 +51,21 @@ export type QQChannelConfig = BaseChannelConfig & {
   };
 };
 
+export type TelegramChannelConfig = BaseChannelConfig & {
+  inbound?: {
+    requireMentionInGroup?: boolean;
+  };
+  outbound?: {
+    showThinking?: boolean;
+    showToolCalls?: boolean;
+  };
+};
+
+export type SlackChannelConfig = TelegramChannelConfig;
+
 export type ChannelConfig =
   | DiscordChannelConfig
+  | TelegramChannelConfig
   | FeishuChannelConfig
   | WeChatChannelConfig
   | QQChannelConfig

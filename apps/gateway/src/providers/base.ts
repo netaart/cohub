@@ -61,6 +61,7 @@ export type ListenerContext = {
 /** A connector's live side: it hears the service for one account and delivers replies into it. */
 export interface ConnectorListener {
   destroy(): void;
+  receive?(payload: unknown): Promise<void>;
   deliver(cmd: PlannedGatewayOutboundCommand, admission: Admission, context?: GatewayOutboundContext): Promise<GatewayOutboundResult>;
 }
 

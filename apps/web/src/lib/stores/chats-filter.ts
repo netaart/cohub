@@ -33,7 +33,18 @@ export const DEFAULT_CHATS_FILTER: ChatsFilter = {
 export const CHATS_KIND_GROUPS = [
 	{ id: "initiators", kinds: ["human", "agent", "automation"] },
 	{ id: "clients", kinds: ["web", "desktop", "mobile", "cli", "websocket"] },
-	{ id: "channels", kinds: ["feishu", "wechat", "discord", "qq"] },
+	{
+		id: "channels",
+		kinds: [
+			"feishu",
+			"wechat",
+			"discord",
+			"qq",
+			"telegram",
+			"dingtalk",
+			"slack",
+		],
+	},
 	{ id: "automations", kinds: ["scheduled_task", "space_hook", "public_api"] },
 	{ id: "other", kinds: ["other"] },
 ] as const satisfies readonly { id: string; kinds: readonly ChatsKind[] }[];

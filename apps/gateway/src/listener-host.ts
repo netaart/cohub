@@ -24,16 +24,16 @@ const CHANNELS_TTL_MS = 3000;
 const channelsCache = new Map<string, { expiresAt: number; channels: GatewayListenerChannel[] }>();
 
 /** The Space channels on a connection, as the API last wrote them. Read on every message, so held briefly. */
-async function channelsOf(connectionId: string): Promise<GatewayListenerChannel[]> {
+async function channelsOf(connectionId: string, fresh = false): Promise<GatewayListenerChannel[]> {
   const now = Date.now();
   const cached = channelsCache.get(connectionId);
-  if (cached && cached.expiresAt > now) return cached.channels;
+  if (!fresh && cached && cached.expiresAt > now) return cached.channels;
   let channels: GatewayListenerChannel[] = [];
   try {
     const raw = await redisCommandClient.get(gatewayListenerChannelsKey(connectionId));
     if (raw) channels = JSON.parse(raw) as GatewayListenerChannel[];
   } catch (error) {
-    if (!cached) throw error;
+    if (fresh || !cached) throw error;
     return cached.channels;
   }
   channelsCache.set(connectionId, { expiresAt: now + CHANNELS_TTL_MS, channels });
@@ -91,7 +91,9 @@ const admissionOf = (channel: GatewayListenerChannel | null | undefined): Admiss
   channel ? { channelId: channel.id, config: channel.config, chat: channel.config?.inbound?.chat !== false } : null;
 
 export async function admissionForOutbound(cmd: PlannedGatewayOutboundCommand): Promise<Admission | null> {
-  return admissionOf(outboundChannel(await channelsOf(cmd.connectionId), cmd));
+  const fresh = cmd.provider === "slack" || cmd.provider === "telegram" || cmd.provider === "dingtalk";
+  const admission = admissionOf(outboundChannel(await channelsOf(cmd.connectionId, fresh), cmd));
+  return fresh && !admission?.chat ? null : admission;
 }
 
 export function forgetListener(connectionId: string) {
@@ -100,7 +102,8 @@ export function forgetListener(connectionId: string) {
 
 export function createListenerContext(id: string, task: GatewayListenerTask, credentials: Record<string, unknown>): ListenerContext {
   const { connector, rev } = task;
-  const channels = () => channelsOf(id).catch((error) => {
+  const reliable = connector === "slack_bot" || connector === "github" || connector === "telegram_bot" || connector === "dingtalk_bot";
+  const channels = () => reliable ? channelsOf(id, true) : channelsOf(id).catch((error) => {
     logger.error(`[Listeners] Failed to read the channels of connection ${id}:`, error);
     return [] as GatewayListenerChannel[];
   });
@@ -120,15 +123,18 @@ export function createListenerContext(id: string, task: GatewayListenerTask, cre
         void touchChannelInbound(id).catch(() => undefined);
         rememberReceived(id, "message");
       }
-      const channel = (await channels()).find((candidate) => candidate.id === event.channelId);
-      if (channel && event.eventType === "message_create") void enqueueSpaceHookFromEvent(connectionMessageEvent({ id, connector }, channel.spaceId, event));
+      const current = await channels();
+      const channel = reliable ? outboundChannel(current, event) : current.find((candidate) => candidate.id === event.channelId);
+      if (!channel) return;
+      if (event.eventType === "message_create") await enqueueSpaceHookFromEvent(connectionMessageEvent({ id, connector }, channel.spaceId, event), reliable);
       if (admissionOf(channel)?.chat === false) return;
       await publishInboundEvent(event);
     },
     async event(event) {
+      if (connector === "github") void touchChannelInbound(id).catch(() => undefined);
       rememberReceived(id, event.type);
       const channel = routeListenerChannel(await channels(), event.scope);
-      if (channel) void enqueueSpaceHookFromEvent(connectionEvent({ id, connector }, channel.spaceId, event));
+      if (channel) await enqueueSpaceHookFromEvent(connectionEvent({ id, connector }, channel.spaceId, event), reliable);
     },
     refused(reason) {
       if (refused) return;

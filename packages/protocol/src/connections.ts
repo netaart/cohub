@@ -1,9 +1,9 @@
-import type { ChannelProvider } from "./gateway/index.js";
+import { CHANNEL_PROVIDERS, type ChannelProvider } from "./gateway/index.js";
 import type { ChannelConfig, ChannelHealth, ChannelHealthReasonCode, ChannelRuntimeState } from "./gateway/types.js";
 import { mentionLabel } from "./notifications.js";
 import { CONNECTION_HOOK_SOURCE } from "./space-hooks.js";
 
-export const CONNECTOR_IDS = ["discord", "discord_bot", "feishu", "feishu_bot", "qq_bot", "wechat"] as const;
+export const CONNECTOR_IDS = ["dingtalk_bot", "discord", "discord_bot", "feishu", "feishu_bot", "github", "qq_bot", "slack_bot", "telegram_bot", "wechat"] as const;
 export type ConnectorId = (typeof CONNECTOR_IDS)[number];
 
 export const isConnectorId = (value: unknown): value is ConnectorId =>
@@ -11,11 +11,15 @@ export const isConnectorId = (value: unknown): value is ConnectorId =>
 
 /** Connectors the gateway can listen on, and the messaging platform each one speaks. */
 export const CONNECTOR_CHANNELS = {
+  dingtalk_bot: "dingtalk",
   discord_bot: "discord",
   feishu_bot: "feishu",
+  github: "github",
   qq_bot: "qq",
+  slack_bot: "slack",
+  telegram_bot: "telegram",
   wechat: "wechat",
-} as const satisfies Partial<Record<ConnectorId, ChannelProvider>>;
+} as const satisfies Partial<Record<ConnectorId, ChannelProvider | "github">>;
 export type ChannelConnectorId = keyof typeof CONNECTOR_CHANNELS;
 
 export const isChannelConnectorId = (value: unknown): value is ChannelConnectorId =>
@@ -26,6 +30,7 @@ export const isChannelConnectorId = (value: unknown): value is ChannelConnectorI
  * type arrives as `connection.event`. Types mean the same thing on every connector that has them.
  */
 export const CONNECTION_EVENT_TYPES = {
+  dingtalk_bot: ["message"],
   discord_bot: ["message", "message.deleted", "reaction.added", "reaction.removed", "interaction", "bot.added", "bot.removed", "member.joined", "member.left"],
   feishu_bot: [
     "message",
@@ -42,7 +47,13 @@ export const CONNECTION_EVENT_TYPES = {
     "base.records_changed",
     "calendar.changed",
   ],
+  github: [
+    "pull_request.opened", "pull_request.updated", "pull_request.review_requested", "pull_request.closed", "pull_request.merged",
+    "review.submitted", "review.commented", "issue.opened", "issue.labeled", "issue.commented", "ci.completed",
+  ],
   qq_bot: ["message"],
+  slack_bot: ["message", "message.deleted", "reaction.added", "reaction.removed", "interaction", "bot.added", "bot.removed", "member.joined", "member.left"],
+  telegram_bot: ["message", "reaction.added", "reaction.removed", "interaction", "bot.added", "bot.removed", "member.joined", "member.left"],
   wechat: ["message"],
 } as const satisfies Record<ChannelConnectorId, readonly string[]>;
 export type ConnectionEventType<C extends ChannelConnectorId = ChannelConnectorId> = (typeof CONNECTION_EVENT_TYPES)[C][number];
@@ -120,7 +131,7 @@ export type Connector = {
   available: boolean;
   connect: "oauth" | "credentials" | "qr";
   /** The messaging platform this connector can listen on, when a Space can use it as a channel. */
-  channel: ChannelProvider | null;
+  channel: ChannelProvider | "github" | null;
   fields: ConnectorField[];
   scopes: {
     default: string[];
@@ -261,7 +272,7 @@ export const CONNECTION_ERROR_CODES = {
   accountMismatch: "connection_account_mismatch",
   listenerMissing: "connection_listener_missing",
 } as const;
-const CHANNEL_TURN_SOURCES: ReadonlySet<string> = new Set(["discord", "feishu", "wechat", "qq", "telegram", "slack"] satisfies Exclude<ChannelProvider, "web">[]);
+const CHANNEL_TURN_SOURCES: ReadonlySet<string> = new Set(CHANNEL_PROVIDERS.filter((provider) => provider !== "web"));
 
 /** The source of a channel Chat's turn: whoever messages the bot wrote it. */
 export const isChannelTurnSource = (source: string) => CHANNEL_TURN_SOURCES.has(source);
@@ -309,7 +320,7 @@ export type SpaceChannel = {
     id: string;
     userId: string;
     connector: ChannelConnectorId;
-    provider: ChannelProvider;
+    provider: ChannelProvider | "github";
     label: string;
     name: string | null;
     avatarUrl: string | null;

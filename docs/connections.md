@@ -74,22 +74,22 @@ Four pieces, each usable on its own:
 
 The chat bridge (a message opens a Chat, the reply goes back) and [Space hooks](./space-hooks.md) on `connection.message` and `connection.event` are both built from these. Nothing else composes them: agents write hook files.
 
-**Channel connectors** are the ones in `CONNECTOR_CHANNELS` (`discord_bot`, `feishu_bot`, `qq_bot`, `wechat`); the catalog publishes each one's `channel` and `events`.
+**Channel connectors** are the ones in `CONNECTOR_CHANNELS` (`dingtalk_bot`, `discord_bot`, `feishu_bot`, `github`, `qq_bot`, `slack_bot`, `telegram_bot`, `wechat`); the catalog publishes each one's `channel` and `events`.
 
 ### Events
 
 `CONNECTION_EVENT_TYPES` (`packages/protocol/src/connections.ts`) lists what each channel connector hears. A type means the same on every connector that has it, so a hook works on both Discord and Feishu:
 
-| Type | Discord Bot | Feishu Bot |
-|---|---|---|
-| `message` | ✓ (raised as `connection.message`) | ✓ |
-| `message.deleted` | message deleted | message recalled |
-| `reaction.added`, `reaction.removed` | ✓ | ✓ |
-| `interaction` | button or select menu on the bot's message | button, select or form on the bot's card |
-| `bot.added`, `bot.removed` | server joined or left | group joined or left |
-| `member.joined`, `member.left` | server members, with the Server Members intent | group members |
-| `direct.opened` | | someone opened a direct chat |
-| `document.edited`, `base.records_changed`, `calendar.changed` | | a subscribed document, Base or calendar changed |
+| Type | Discord Bot | Feishu Bot | Slack | Telegram Bot |
+|---|---|---|---|---|
+| `message` | ✓ (raised as `connection.message`) | ✓ | ✓ | ✓ |
+| `message.deleted` | message deleted | message recalled | message deleted | |
+| `reaction.added`, `reaction.removed` | ✓ | ✓ | ✓ | direct chats, and groups where the bot is an administrator |
+| `interaction` | button or select menu on the bot's message | button, select or form on the bot's card | button or menu on the bot's message (Interactivity) | button with data on the bot's message |
+| `bot.added`, `bot.removed` | server joined or left | group joined or left | channel joined or left | group joined or left, direct chat started or blocked |
+| `member.joined`, `member.left` | server members, with the Server Members intent | group members | channel members | group members, where the bot is an administrator |
+| `direct.opened` | | someone opened a direct chat | | |
+| `document.edited`, `base.records_changed`, `calendar.changed` | | a subscribed document, Base or calendar changed | | |
 
 A listener reports each one to `context.event({ id, type, scope, messageId, actor, data })`; the host raises `connection.event` under `<connection>:<service event id>` (so a redelivery fires once) for the Space a message in its chat would reach: the channel that names the chat, else the one without a scope. An event with no chat (documents, calendars) goes only to that unscoped channel, so a Space that answers a few chats never hears about the owner's documents. What the bot did itself never fires. Events are hook-only: they open no Chat. `data` past 16,000 characters keeps its short top-level values and `truncated: true`. The listener notes when it last heard each type (`gateway:listener:<connection>:received`), which `GET .../activity` returns as `received`, so an event never heard points at the service's console.
 
@@ -146,6 +146,71 @@ They stay two connections because their owners and reach differ: a bot answers w
 
 The Open Platform reports most failures as HTTP 200 with a non-zero `code`; `feishu/api.ts` maps token, permission and rate-limit codes onto 401, 403 and 429.
 
+## DingTalk
+
+`dingtalk_bot` is the robot of an internal app the user creates in the DingTalk Developer Console: its Client ID (AppKey, also the robot's `robotCode`) and Client Secret, exchanged for an access token whenever it nears expiry. DingTalk gives no API for the robot's name, so the connection is labelled with the Client ID until its owner names it.
+
+The listener opens a Stream connection (`/v1.0/gateway/connections/open`) subscribed to the robot message callback, acknowledges callbacks after handling them, echoes `ping`, heartbeats the socket and reconnects with backoff; it keeps its own access token for the robot OpenAPI. A group is addressed by its `openConversationId` (`group:<cid>`), a direct chat by the member's staff id (`user:<staffId>`), since robots send direct messages to members. DingTalk pushes robots only group messages that @mention them, and cannot edit what a robot sent, so replies go out once, as Markdown, when the turn ends.
+
+## GitHub
+
+Use a **GitHub App**, not a classic OAuth app. One connection identifies an installation; the authorizing user's expiring GitHub App token is renewed in the API and worker. Connecting starts at the app's installation page. The API checks the returned installation against `/user/installations` before saving it; reauthorization uses GitHub's user consent page and the existing installation. One Cohub account holds each installation. This integration does not provide Git credentials or change Space creation.
+
+1. Set **Callback URL** to `<PUBLIC_API_ORIGIN>/api/connections/oauth/callback`, enable **Request user authorization (OAuth) during installation** and leave user access token expiration enabled.
+2. Enable webhooks, use JSON, set the URL to `<PUBLIC_API_ORIGIN>/api/connections/webhooks/github` and configure a webhook secret. Requests use `X-Hub-Signature-256` over the original bytes. The API deduplicates `X-GitHub-Delivery` and queues a compact event for the gateway using the same mechanism as Slack.
+3. For all actions grant read/write access to Issues, Pull requests, Actions and Contents, plus read access to Checks, Commit statuses and Metadata. Use read-only permissions if writes are not needed. Subscribe to Pull request, Pull request review, Pull request review comment, Issues, Issue comment, Workflow run and Check suite. GitHub Actions check suites are ignored in favor of their workflow runs; external check suites still trigger `ci.completed`.
+4. Configure the four variables below. No GitHub private key or PAT is required. Verify with `cohub connections connect github`, then `cohub connections run github list_repositories`.
+
+A GitHub channel only triggers `connection.event` hooks. The gateway never receives the user's token. Before dispatch, the API checks that the user can still read the repository and that the repository ID matches. A named `owner/repo` wins over an owner scope, which wins over the unscoped fallback. Names are lowercase. The same precedence limits allowed actions, including repository listings. The scope picker shows the first 100 repositories and accepts additional names manually. Use `cohub connections actions github` for contracts. Reviews and merges take the expected head SHA, releases default to drafts. Treat issue and PR text as untrusted, and grant only the individual actions a hook needs.
+
+## Slack
+
+`slack_bot` is Cohub's own Slack app, installed into a workspace with OAuth v2 (`oauth.v2.access`, comma-separated scopes, no PKCE). The bot token does not expire. The workspace is the account (`team_id`), and one Cohub account holds it: whoever installs it again elsewhere gets `connection_already_linked`. `identify` keeps the bot's user id and the workspace URL; Enterprise Grid org-wide installs are refused.
+
+Slack sends events over HTTP to one request URL for every workspace, so the **API** takes them in and the **gateway** handles them:
+
+1. `POST /api/connections/webhooks/slack_bot` checks the signature (`v0:<timestamp>:<body>`, HMAC-SHA256 with the signing secret, at most 5 minutes old), answers `url_verification` with its challenge, and answers every other verified delivery with 200 straight away.
+2. A delivery Slack sends again (same `event_id`) is passed on once (`connections:webhook:seen:*`, one hour). The workspace's connection is looked up by its exclusive key, and the delivery goes to `stream:gateway:node:<node>:webhooks` on the node that listens on it. Unbound accounts are ignored; a bound connection temporarily missing its route returns 503 without marking the delivery seen.
+3. The node hands it to the connection's listener (`ConnectorListener.receive`). A delivery for a listener that moved follows it, and one for a listener still starting stays pending without blocking the batch. An event from a newer sign-in waits for listener synchronization; an event from a superseded sign-in is discarded. After eight failed attempts a delivery goes to `stream:gateway:webhooks:failed` (about 1,000 entries, trimmed to the last day on write with a one-day idle expiry). The API records the migration source in Redis together with the route switch. It retries interrupted moves of both streams every 15 seconds.
+
+The listener has no socket. It uses the bot identity verified at sign-in and handles deliveries per channel in order. A channel message starts a thread, and the thread is the chat (`<channel>:<thread ts>`, scope `[thread, channel]`), so each conversation gets its own Chat and the reply goes into it. A direct message is its own chat. In channels, a message counts as addressed when it mentions the bot or continues a thread the bot answered (`gateway:slack:<connection>:thread:*`, 14 days). Replies are Slack `markdown` blocks (plain text when Slack rejects the block), edited in place at most every 1.5 s while the turn runs. `app_uninstalled` and `tokens_revoked` recheck the current token before marking the connection `needs_reauth`.
+
+The app, from a manifest (replace the origin):
+
+```yaml
+display_information:
+  name: Cohub
+features:
+  bot_user:
+    display_name: Cohub
+    always_online: true
+  app_home:
+    messages_tab_enabled: true
+    messages_tab_read_only_enabled: false
+oauth_config:
+  redirect_urls:
+    - https://api.cohub.live/api/connections/oauth/callback
+  scopes:
+    bot: [channels:history, groups:history, im:history, mpim:history, channels:read, groups:read, im:read, mpim:read, chat:write, reactions:read, reactions:write, files:read, files:write, users:read, team:read]
+settings:
+  event_subscriptions:
+    request_url: https://api.cohub.live/api/connections/webhooks/slack_bot
+    bot_events: [message.channels, message.groups, message.im, message.mpim, reaction_added, reaction_removed, member_joined_channel, member_left_channel, channel_left, group_left, app_uninstalled, tokens_revoked]
+  interactivity:
+    is_enabled: true
+    request_url: https://api.cohub.live/api/connections/webhooks/slack_bot
+  org_deploy_enabled: false
+  token_rotation_enabled: false
+```
+
+Install it in other workspaces under **Manage Distribution**.
+
+## Telegram
+
+`telegram_bot` connects with a bot token from `@BotFather`: `issue` checks it with `getMe`, and `identify` keeps the bot's `username` and whether its group privacy is on (`groupPrivacy`). Every Bot API call carries the token in its URL, so the connector and the listener build those URLs themselves and never log or return them; file downloads stream through the server for the same reason.
+
+Updates retry individually in chat order with delays of 1, 2, 4, 8, 16, 30 and 30 seconds. After eight failed attempts, an update is saved to `stream:gateway:telegram:failed` before advancing the offset. If storage fails, the offset stays put. The listener long-polls `getUpdates` and keeps its offset in Redis (`gateway:telegram:<connection>:offset`), so a listener that moves to another node resumes where the last one stopped; a `409` while two nodes overlap is waited out, and an existing webhook is never removed automatically. Telegram sends `message_reaction` and `chat_member` only when asked for them, which the listener does, and only from groups where the bot is an administrator. Replies are sent as Telegram HTML converted from Markdown (plain text when Telegram cannot parse it), and edited in place while the turn runs at most about once a second per message, Telegram's limit; the final answer is never dropped.
+
 ## Verifying Discord membership from another service
 
 A service that acts with the user's Cohub token, such as neta-studio:
@@ -171,16 +236,20 @@ Key one-time rewards on `connection.accountId`, the Discord user id: a user can 
 3. With the platform's OAuth app, give the API and worker its client (`config.ts`, deploy secrets) and register `<PUBLIC_API_ORIGIN>/api/connections/oauth/callback` with the service.
 4. Add its name, description and mark in `apps/web/src/lib/features/connections/`.
 5. For a connector Spaces can listen on, add it to `CONNECTOR_CHANNELS` and register its listener in `apps/gateway/src/manager/index.ts`. A listener reports facts (`scope`, `direct`, `mentioned`) to `context.admit`, emits what was admitted, and drops what the bot itself wrote.
+6. For a service that calls back over HTTP, give the definition a `webhook` (`verify`, `receive`), its signing secret to `apps/api/src/connection-webhooks.ts`, and implement `receive` on the listener.
 
 ## Configuration (API and worker)
 
 | Variable | |
 |---|---|
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Discord OAuth app; unset makes Discord unavailable and leaves Discord rows unrenewed |
+| `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` | GitHub App OAuth client (API and worker) |
+| `GITHUB_APP_SLUG`, `GITHUB_APP_WEBHOOK_SECRET` | GitHub App URL slug and webhook secret (API only) |
+| `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_SIGNING_SECRET` | Slack app (API only); Slack is unavailable unless all three are set |
 | `PUBLIC_API_ORIGIN` | Origin of the OAuth redirect URI; defaults to the Cohub API for `ENV` |
 | `WEB_ORIGIN` | Exact web origin and default authorization return destination |
 | `CONNECTION_RETURN_ORIGINS` | Optional comma-separated list of additional return origins |
 
 In dev, `CONNECTION_RETURN_ORIGINS=http://localhost:5173,https://*.preview-dev.example.com` also allows `https://pr-123.preview-dev.example.com`. The wildcard matches exactly one hostname label over HTTPS on the default port, not the bare domain or deeper subdomains. Use a dedicated domain where you control every matching host. Production accepts only exact origins. Invalid entries fail API startup.
 
-Feishu, Discord Bot, QQ Bot and WeChat need no configuration: users bring their own apps or scan a code.
+Feishu, DingTalk Bot, Discord Bot, QQ Bot, Telegram Bot and WeChat need no configuration: users bring their own apps or bots, or scan a code.

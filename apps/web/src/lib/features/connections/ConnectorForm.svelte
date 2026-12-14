@@ -71,6 +71,9 @@ const summary = $derived(accessSummary(capabilities, access, locale));
 
 function fieldLabel(key: string) {
 	if (key === "appId") return m.connections_field_app_id({}, { locale });
+	if (key === "clientId") return m.connections_field_client_id({}, { locale });
+	if (key === "clientSecret" && connector.id === "dingtalk_bot")
+		return m.connections_field_client_secret({}, { locale });
 	if (key === "appSecret" || key === "clientSecret")
 		return m.connections_field_app_secret({}, { locale });
 	if (key === "token") return m.connections_field_bot_token({}, { locale });

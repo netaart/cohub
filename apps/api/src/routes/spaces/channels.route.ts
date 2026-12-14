@@ -126,6 +126,7 @@ router.patch("/:id/channels/:connectionId", async (c) => {
   if (patch.config !== undefined) {
     const [current] = await listSpaceChannels(spaceId, connectionId);
     if (!current) return notBound(c);
+    if (current.connection.connector === "github") return invalid(c, new Error("GitHub channels only receive events"));
     patch.config = mergeChannelConfig(current.config, patch.config);
     if (!(await validateChannelModelConfig(db, spaceId, patch.config?.model ?? null))) return c.json({ message: "model not found" }, 400);
   }
@@ -178,7 +179,7 @@ router.post("/:id/channels/:connectionId/actions/:action", connectionActionBodyL
   const request = await readConnectionActionRequest(c);
   if (request instanceof Response) return request;
   if (reply && !(await permitsDiscordReply(db, reply, connectionId, action, request.input))) return authzDenied(c);
-  return connectionActionResponse(c, () => connections.run({ userId: channel.ownerId, id: connectionId, action, ...request }));
+  return connectionActionResponse(c, () => connections.run({ channelSpace: spaceId, userId: channel.ownerId, id: connectionId, action, ...request }));
 });
 
 export default router;

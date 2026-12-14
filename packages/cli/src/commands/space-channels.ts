@@ -5,7 +5,7 @@ import { error, handleHttp, json as outJson, jsonRequested, ok, table } from "..
 import { resolveSpace } from "../space.js";
 import { type ActionFileOptions, findConnection, parseInput, runAction } from "./connections.js";
 
-type ChannelOptions = { json?: boolean; chat?: string[]; allChats?: boolean; config?: string; action?: string[]; actions?: boolean };
+type ChannelOptions = { json?: boolean; chat?: string[]; repo?: string[]; allChats?: boolean; config?: string; action?: string[]; actions?: boolean };
 
 function parseConfig(raw: string | undefined): SpaceChannelInput["config"] | undefined {
   if (raw === undefined) return undefined;
@@ -18,12 +18,13 @@ function parseConfig(raw: string | undefined): SpaceChannelInput["config"] | und
 }
 
 function inputOf(opts: ChannelOptions): SpaceChannelInput {
+  if (opts.repo && (opts.chat || opts.allChats)) error("Pass --repo without --chat or --all-chats");
   if (opts.chat && opts.allChats) error("Pass --chat or --all-chats, not both");
   if (opts.action && opts.actions === false) error("Pass --action or --no-actions, not both");
   const config = parseConfig(opts.config);
   return {
     ...(config !== undefined ? { config } : {}),
-    ...(opts.chat ? { scope: opts.chat } : opts.allChats ? { scope: null } : {}),
+    ...(opts.repo || opts.chat ? { scope: opts.repo ?? opts.chat } : opts.allChats ? { scope: null } : {}),
     ...(opts.action ? { actions: opts.action } : opts.actions === false ? { actions: [] } : {}),
   };
 }
@@ -45,11 +46,12 @@ function findChannel(channels: SpaceChannel[], ref: string): SpaceChannel {
 export function registerSpaceChannels(spacesCmd: Command): void {
   const channelsCmd = spacesCmd
     .command("channels")
-    .description("Bots and accounts whose chats open Chats in the Space")
+    .description("Messages and repository events this Space receives")
     .addHelpText("after", `
-A channel is one of your connections (cohub connections) bound to the Space: a Discord,
-Feishu or QQ bot, or a WeChat account. Messages in its chats open Chats here, and the
-Space's replies go back. One connection can serve several Spaces when each names its chats.
+A channel binds a connection to a Space. Messages open Chats; GitHub events trigger hooks only.
+  cohub connections connect github
+  cohub spaces channels bind github --repo owner/repo --action get_pull_request
+  cohub connections connect slack_bot
   cohub connections connect feishu_bot --field appId=cli_xxx
   cohub spaces channels bind feishu_bot
   cohub spaces channels bind feishu_bot --chat oc_1a2b3c
@@ -83,7 +85,7 @@ prompts and agents may do with the bot is the list of connector actions its owne
           { key: "connection", label: "Connection" },
           { key: "connector", label: "Connector" },
           { key: "account", label: "Account" },
-          { key: "chats", label: "Chats" },
+          { key: "chats", label: "Scope" },
           { key: "actions", label: "Actions" },
           { key: "status", label: "Status" },
         ]);
@@ -100,6 +102,7 @@ prompts and agents may do with the bot is the list of connector actions its owne
   channelsCmd
     .command("bind <connection>")
     .description("Use one of your connections as a channel of the Space (id, or connector name)")
+    .option("--repo <name...>", "GitHub: listen only to these owner/repo names or organizations")
     .option("--chat <id...>", "Only these chats, threads or servers (default: every chat)")
     .option("--config <json>", "Channel config: model, mention rule, how replies render")
     .option("--action <name...>", "Connector actions the Space may run on it (default: none)")
@@ -108,9 +111,10 @@ prompts and agents may do with the bot is the list of connector actions its owne
       try {
         const client = createClient();
         const [spaceId, connection] = await Promise.all([resolveSpace(spacesCmd), client.connections.list().then((result) => findConnection(result, ref))]);
+        if (opts.repo && connection.connector !== "github") error("--repo requires a GitHub connection");
         const channel = await client.space(spaceId).channels.bind(connection.id, inputOf(opts));
         if (jsonRequested(opts)) return outJson(channel);
-        ok(`${connectionTitle(connection)} now answers ${channel.scope ? chatsOf(channel) : "every chat"} in this Space`);
+        ok(`Bound ${connectionTitle(connection)} · scope: ${chatsOf(channel)}`);
       } catch (e: unknown) {
         handleHttp(e);
       }
@@ -119,6 +123,7 @@ prompts and agents may do with the bot is the list of connector actions its owne
   channelsCmd
     .command("set <connection>")
     .description("Change a channel's chats, config or allowed actions")
+    .option("--repo <name...>", "GitHub: listen only to these owner/repo names or organizations")
     .option("--chat <id...>", "Only these chats, threads or servers")
     .option("--all-chats", "Every chat no other Space's channel names")
     .option("--config <json>", "Config keys to merge in, or null to clear the config")
@@ -128,11 +133,12 @@ prompts and agents may do with the bot is the list of connector actions its owne
     .action(async (ref: string, opts: ChannelOptions) => {
       try {
         const input = inputOf(opts);
-        if (Object.keys(input).length === 0) error("Nothing to change", "Pass --chat, --all-chats, --config, --action or --no-actions");
+        if (Object.keys(input).length === 0) error("Nothing to change", "Pass --repo, --chat, --all-chats, --config, --action or --no-actions");
         const { channels, channel: current } = await bound(ref);
+        if (opts.repo && current.connection.connector !== "github") error("--repo requires a GitHub connection");
         const channel = await channels.update(current.connectionId, input);
         if (jsonRequested(opts)) return outJson(channel);
-        ok(`Updated ${connectionTitle(channel.connection)} · chats: ${chatsOf(channel)} · actions: ${channel.actions.join(" ") || "none"}`);
+        ok(`Updated ${connectionTitle(channel.connection)} · scope: ${chatsOf(channel)} · actions: ${channel.actions.join(" ") || "none"}`);
       } catch (e: unknown) {
         handleHttp(e);
       }
@@ -174,7 +180,7 @@ this turn's prompt hook to allow the action in request.replyActions.
       try {
         const { channels, channel } = await bound(ref);
         await channels.unbind(channel.connectionId);
-        ok(`${connectionTitle(channel.connection)} no longer answers in this Space`);
+        ok(`${connectionTitle(channel.connection)} removed from this Space`);
       } catch (e: unknown) {
         handleHttp(e);
       }

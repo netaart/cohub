@@ -212,17 +212,19 @@ Hook 本身仍与其他 Hook 一样，以 Space 所有者的身份运行。
 
 ## 渠道事件
 
-渠道的机器人收到的其他动静都是 `connection.event`。同一个事件类型在各个连接器上含义相同，所以一条 Hook 可以同时用于 Discord 和飞书 / Lark：
+渠道的机器人收到的其他动静都是 `connection.event`。同一个事件类型在各个连接器上含义相同，所以一条 Hook 可以同时用于 Discord、飞书 / Lark、Telegram 和 Slack：
 
-| `type` | Discord 机器人 | 飞书 / Lark 机器人 |
-| --- | --- | --- |
-| `message.deleted` | 消息被删除 | 消息被撤回 |
-| `reaction.added`、`reaction.removed` | 支持 | 支持 |
-| `interaction` | 机器人消息上的按钮或下拉菜单 | 机器人卡片上的按钮、下拉选择或表单（`data.value` 是该组件的值） |
-| `bot.added`、`bot.removed` | 机器人加入或离开服务器 | 机器人被拉进或移出群 |
-| `member.joined`、`member.left` | 服务器成员（需要 Server Members 特权 Intent） | 群成员 |
-| `direct.opened` | — | 有人打开了与机器人的单聊 |
-| `document.edited`、`base.records_changed`、`calendar.changed` | — | 已订阅的文档、多维表格或日历发生变更 |
+GitHub 渠道只接收仓库事件，不开启会话。`chatId` 为小写的 `owner/repo`，`data.number` 为 Issue 或 PR 编号。可按以下类型过滤： `pull_request.opened`, `pull_request.updated`, `pull_request.review_requested`, `pull_request.closed`, `pull_request.merged`, `review.submitted`, `review.commented`, `issue.opened`, `issue.labeled`, `issue.commented`, `ci.completed`.
+
+| `type` | Discord 机器人 | 飞书 / Lark 机器人 | Telegram 机器人 | Slack |
+| --- | --- | --- | --- | --- |
+| `message.deleted` | 消息被删除 | 消息被撤回 | — | 消息被删除 |
+| `reaction.added`、`reaction.removed` | 支持 | 支持 | 私聊，以及机器人是管理员的群 | 应用所在的频道 |
+| `interaction` | 机器人消息上的按钮或下拉菜单 | 机器人卡片上的按钮、下拉选择或表单（`data.value` 是该组件的值） | 机器人消息上带 data 的按钮（`data.value`） | 应用消息上的按钮或菜单（`data.actionId`、`data.value`） |
+| `bot.added`、`bot.removed` | 机器人加入或离开服务器 | 机器人被拉进或移出群 | 机器人被拉进或移出群，或在私聊中被启动或屏蔽 | 应用加入或离开频道 |
+| `member.joined`、`member.left` | 服务器成员（需要 Server Members 特权 Intent） | 群成员 | 群成员（机器人需是管理员） | 频道成员 |
+| `direct.opened` | — | 有人打开了与机器人的单聊 | — | — |
+| `document.edited`、`base.records_changed`、`calendar.changed` | — | 已订阅的文档、多维表格或日历发生变更 | — | — |
 
 `cohub connections actions <connector>` 会列出每个连接器的事件；**资源库 → 连接** 中的连接页面会列出每个事件以及最近一次收到的时间。各平台需要先做哪些配置才会推送这些事件，见 [外部消息渠道](/zh/docs/collaborate/channels)。
 

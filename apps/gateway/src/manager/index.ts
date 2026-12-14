@@ -2,10 +2,14 @@ import os from "node:os";
 import { GATEWAY_NODES_KEY, gatewayNodeListenersKey, type GatewayListenerTask } from "@cohub/protocol/gateway";
 import type { ChannelConnectorId } from "@cohub/protocol";
 import { redisCommandClient } from "../redis.js";
+import { DingTalkListener } from "../providers/dingtalk/index.js";
 import { DiscordListener } from "../providers/discord/index.js";
 import { FeishuListener } from "../providers/feishu/index.js";
 import { WeChatListener } from "../providers/wechat/index.js";
 import { QQListener } from "../providers/qq/index.js";
+import { githubListener } from "../providers/github.js";
+import { SlackListener } from "../providers/slack/index.js";
+import { TelegramListener } from "../providers/telegram/index.js";
 import type { ConnectorListener, ListenerFactory } from "../providers/base.js";
 import { createLogger } from "@cohub/infra/logging";
 import { createListenerContext, forgetListener } from "../listener-host.js";
@@ -24,10 +28,14 @@ const START_CONCURRENCY = 16;
 // One listener per connector the protocol says the gateway listens on (CONNECTOR_CHANNELS).
 // Lifecycle health (connecting/start-error/stopped) is automatic; a listener reports ready/error itself when it can tell.
 const listenerFactories: Record<ChannelConnectorId, ListenerFactory> = {
+  dingtalk_bot: (context) => new DingTalkListener(context),
   discord_bot: (context) => new DiscordListener(context),
   feishu_bot: (context) => new FeishuListener(context),
   wechat: (context) => new WeChatListener(context),
   qq_bot: (context) => new QQListener(context),
+  github: githubListener,
+  slack_bot: (context) => new SlackListener(context),
+  telegram_bot: (context) => new TelegramListener(context),
 };
 
 type GatewayManagerOptions = {
@@ -164,7 +172,7 @@ export class GatewayManager {
     try {
       const factory = listenerFactories[task.connector];
       if (!factory) throw new Error(`No listener for connector ${task.connector}`);
-      const signIn = await requestListenerSignIn(connectionId);
+      const signIn = task.connector === "github" ? { credentials: {} } : await requestListenerSignIn(connectionId);
       this.listeners.set(connectionId, { rev: task.rev, listener: factory(createListenerContext(connectionId, task, signIn.credentials)) });
     } catch (error) {
       // Left out of the map, so the next sync tries again.
@@ -186,8 +194,9 @@ export class GatewayManager {
     await markChannelStopped(connectionId).catch(() => undefined);
   }
 
-  public getListener(connectionId: string) {
-    return this.listeners.get(connectionId)?.listener;
+  public getListener(connectionId: string, rev?: number) {
+    const active = this.listeners.get(connectionId);
+    return rev === undefined || active?.rev === rev ? active?.listener : undefined;
   }
 
   public getActiveConnectionIds(): string[] {

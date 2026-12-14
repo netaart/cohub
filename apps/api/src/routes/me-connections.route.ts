@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { ConnectionError } from "@cohub/core/connections";
 import {
   CONNECTION_ERROR_CODES as CODES,
@@ -9,6 +10,7 @@ import {
 } from "@cohub/protocol";
 import { forgetConnectionListening } from "../channel-health.js";
 import { connectionActivity, connectionChats } from "../connection-activity.js";
+import { receiveConnectionWebhook } from "../connection-webhooks.js";
 import {
   CONNECTION_CALLBACK_PATH,
   completeConnectionAuthorization,
@@ -187,9 +189,24 @@ connectionsCallbackRouter.get(CONNECTION_CALLBACK_PATH.replace("/api/connections
   c.header("Referrer-Policy", "no-referrer");
   return c.redirect(await receiveConnectionCallback({
     state: c.req.query("state"),
+    installationId: c.req.query("installation_id"),
     code: c.req.query("code"),
     error: c.req.query("error"),
   }), 302);
 });
+
+const WEBHOOK_MAX_BYTES = 1024 * 1024;
+
+connectionsCallbackRouter.post(
+  "/webhooks/:connector",
+  bodyLimit({ maxSize: WEBHOOK_MAX_BYTES, onError: (c) => c.json({ message: "Delivery too large" }, 413) }),
+  async (c) => {
+    const answer = await receiveConnectionWebhook(c.req.param("connector"), {
+      body: new Uint8Array(await c.req.arrayBuffer()),
+      headers: c.req.raw.headers,
+    });
+    return answer.body === null ? c.body(null, answer.status) : c.json(answer.body, answer.status);
+  },
+);
 
 export default router;

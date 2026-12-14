@@ -119,6 +119,14 @@ router.post("/reconcile-channels", async (c) => {
   }
 });
 
+router.post("/repository-access", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const { connectionId, repo, repositoryId } = await c.req.json<{ connectionId: string; repo: string; repositoryId: number }>();
+  if (!requireValidId(connectionId) || !Number.isSafeInteger(repositoryId)) return c.json({ allowed: false }, 400);
+  return c.json({ allowed: await connections.mayHearRepository(connectionId, repo, repositoryId) });
+});
+
 router.post("/listener-sign-in", async (c) => {
   const forbidden = ensureInternalRequest(c);
   if (forbidden) return forbidden;
