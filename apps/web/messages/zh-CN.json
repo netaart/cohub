@@ -508,6 +508,7 @@
 	"settings_edit_display_name": "编辑显示名称",
 	"settings_edit_username": "编辑用户名",
 	"settings_copy_uuid": "复制 UUID",
+	"settings_delete_account": "注销账号",
 	"sidebar_syncing": "同步中",
 	"sidebar_loading_items": "正在加载条目…",
 	"sidebar_no_items": "暂无条目",

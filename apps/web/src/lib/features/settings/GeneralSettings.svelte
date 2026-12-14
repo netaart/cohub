@@ -1,9 +1,11 @@
 <script lang="ts">
 import { SPACE_CUSTOM_THEME_CSS_PATH } from "@cohub/protocol";
+import { isUuidOrShortUuid } from "@cohub/protocol/identifiers";
 import { HttpError } from "@neta-art/cohub";
 import {
 	Check,
 	Copy,
+	ExternalLink,
 	Languages,
 	Loader2,
 	Monitor,
@@ -80,6 +82,14 @@ const usernameLabel = $derived(
 	username ? `@${username}` : m.settings_set_username({}, { locale }),
 );
 const uuidLabel = $derived(formatUuid(userUuid));
+const accountDeletionUrl = $derived.by(() => {
+	const url = new URL("https://cancellation.neta.art/");
+	url.searchParams.set("locale", locale);
+	if (isUuidOrShortUuid(userUuid)) {
+		url.hash = `uuid=${userUuid.replaceAll("-", "").toLowerCase()}`;
+	}
+	return url.href;
+});
 const themeIcon = {
 	dark: Moon,
 	light: Sun,
@@ -285,6 +295,15 @@ onMount(() => {
 							<div class="mt-1 min-w-0">{#if editingField === "username"}<div class="min-w-0"><div class="flex min-w-0 items-center gap-2"><div class="flex min-w-0 flex-1 items-center rounded-[5px] border border-brand/40 bg-bg-input px-2.5 py-1.5"><span class="mr-1 shrink-0 text-[13px] text-text-tertiary">@</span><input aria-label={m.settings_username({}, { locale })} bind:value={draftValue} placeholder="your-handle" maxlength="39" onkeydown={handleEditKeydown} disabled={savingField === "username"} class="min-w-0 flex-1 bg-transparent text-[13px] text-text-primary placeholder:text-text-placeholder focus:outline-none" /></div><button type="button" onclick={() => void saveEditingField()} disabled={savingField === "username"} class="shrink-0 rounded-[5px] p-1.5 text-text-tertiary hover:bg-bg-hover hover:text-text-secondary disabled:opacity-50" title={m.settings_save_username({}, { locale })}>{#if savingField === "username"}<Loader2 class="h-3.5 w-3.5 animate-spin" />{:else}<Check class="h-3.5 w-3.5" />{/if}</button><button type="button" onclick={cancelEdit} disabled={savingField === "username"} class="shrink-0 rounded-[5px] p-1.5 text-text-tertiary hover:bg-bg-hover hover:text-text-secondary disabled:opacity-50" title={m.common_cancel({}, { locale })}><X class="h-3.5 w-3.5" /></button></div><p class="mt-1.5 text-[11px] leading-4 text-text-tertiary">{username ? m.settings_username_change_help({}, { locale }) : m.settings_username_help({}, { locale })}</p></div>{:else}<button type="button" onclick={() => beginEdit("username")} class="group/edit -ml-1 inline-flex max-w-full items-center gap-1.5 rounded-[5px] px-1 py-0.5 text-left hover:bg-bg-hover" title={m.settings_edit_username({}, { locale })}><span class="min-w-0 truncate text-[12px] {username ? 'text-text-tertiary' : 'text-text-placeholder'}">{usernameLabel}</span><Pencil class="h-3 w-3 shrink-0 text-text-placeholder opacity-0 group-hover/edit:opacity-100" /></button>{/if}</div>
 							{#if email}<div class="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-text-tertiary"><span class="shrink-0 uppercase tracking-wider">Email</span><span class="min-w-0 truncate" title={email}>{email}</span></div>{/if}
 							<div class="mt-1 flex min-w-0 items-center gap-1.5 text-[11px] text-text-tertiary"><span class="shrink-0 uppercase tracking-wider">ID</span><code class="min-w-0 truncate font-mono" title={userUuid}>{uuidLabel}</code><button type="button" onclick={copyUuid} class="shrink-0 rounded-[4px] p-1 text-text-tertiary hover:bg-bg-hover hover:text-text-secondary" title={m.settings_copy_uuid({}, { locale })}>{#if uuidCopied}<Check class="h-3 w-3 text-status-running" />{:else}<Copy class="h-3 w-3" />{/if}</button></div>
+							<a
+								href={accountDeletionUrl}
+								target="_blank"
+								rel="noopener noreferrer"
+								class="mt-1 inline-flex min-h-10 items-center gap-1 rounded-[4px] text-[12px] text-error-soft hover:underline underline-offset-2 focus-visible:outline focus-visible:outline-offset-2 sm:min-h-7"
+							>
+								{m.settings_delete_account({}, { locale })}
+								<ExternalLink class="h-3 w-3" aria-hidden="true" />
+							</a>
 						{/if}
 					</div>
 				</div>
