@@ -15,7 +15,7 @@ public final class SignIn: NSObject, ASWebAuthenticationPresentationContextProvi
         let reason: String
     }
 
-    private let anchor: ASPresentationAnchor
+    private nonisolated let anchor: ASPresentationAnchor
     private var session: ASWebAuthenticationSession?
     private var continuation: CheckedContinuation<URL?, Error>?
 
@@ -59,7 +59,7 @@ public final class SignIn: NSObject, ASWebAuthenticationPresentationContextProvi
     }
 
     nonisolated public func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
-        MainActor.assumeIsolated { anchor }
+        anchor
     }
 
     private static func random(bytes count: Int) -> String {
