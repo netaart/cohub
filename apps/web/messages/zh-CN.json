@@ -248,6 +248,7 @@
 	"runtime_display_needs_recording": "在“屏幕录制”设置中允许 Cohub，观看者才能看到这块屏幕。",
 	"permission_open_settings": "打开设置",
 	"permission_allow": "允许",
+	"permission_continue": "继续",
 	"permission_allowed": "已允许",
 	"permission_files": "文件",
 	"permission_microphone": "麦克风",

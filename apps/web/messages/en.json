@@ -248,6 +248,7 @@
 	"runtime_display_needs_recording": "Allow Cohub in Screen Recording settings so viewers can see this screen.",
 	"permission_open_settings": "Open Settings",
 	"permission_allow": "Allow",
+	"permission_continue": "Continue",
 	"permission_allowed": "Allowed",
 	"permission_files": "Files",
 	"permission_microphone": "Microphone",
