@@ -8,13 +8,16 @@ import {
 	HttpError,
 } from "@neta-art/cohub";
 import { sdk } from "#lib/sdk.ts";
+import {
+	becameReady,
+	type DisplayProblem,
+	type DisplayReadiness,
+	type DisplayRecovery,
+	recoverFromClose,
+	recoverFromProblem,
+} from "./display-recovery.ts";
 
-export type DisplayProblem =
-	| "unavailable"
-	| "offline"
-	| "outdated"
-	| "busy"
-	| "failed";
+export type { DisplayProblem } from "./display-recovery.ts";
 
 export type DisplayPhase =
 	| { kind: "idle" }
@@ -22,8 +25,6 @@ export type DisplayPhase =
 	| { kind: "live" }
 	| { kind: "problem"; problem: DisplayProblem };
 
-const TRANSIENT_CLOSES = new Set(["failed", "connect_timeout", "idle"]);
-const RETRY_DELAYS_MS = [500, 2_000, 5_000];
 const STATS_INTERVAL_MS = 2_000;
 const PAUSED_CLOSE_MS = 10 * 60_000;
 const FIRST_FRAME_MS = 1_500;
@@ -58,14 +59,16 @@ export function createDisplayView(
 	let opening = false;
 	let framed = false;
 	let attempt = 0;
+	let waiting = false;
+	let nudgedWhileOpening = false;
+	let readiness: DisplayReadiness | null = null;
 	let generation = 0;
 	let retryTimer: ReturnType<typeof setTimeout> | null = null;
 	let statsTimer: ReturnType<typeof setInterval> | null = null;
 	let pauseTimer: ReturnType<typeof setTimeout> | null = null;
 	let frameTimer: ReturnType<typeof setTimeout> | null = null;
 
-	function unavailable(current: number) {
-		phase = { kind: "problem", problem: "unavailable" };
+	function refreshDisplay(current: number) {
 		void sdk
 			.space(spaceId())
 			.displays.list()
@@ -87,6 +90,7 @@ export function createDisplayView(
 	async function open() {
 		const current = ++generation;
 		opening = true;
+		waiting = false;
 		framed = false;
 		phase = { kind: "connecting" };
 		try {
@@ -124,16 +128,14 @@ export function createDisplayView(
 		} catch (error) {
 			if (current !== generation) return;
 			const problem = problemFromError(error);
-			if (problem === "failed" && retry()) return;
-			if (problem === "unavailable") unavailable(current);
-			else phase = { kind: "problem", problem };
+			recover(recoverFromProblem(problem, attempt));
+			if (problem === "unavailable") refreshDisplay(current);
 		} finally {
 			if (current === generation) opening = false;
 		}
 	}
 
 	function connected(next: DisplayConnection, current: number) {
-		attempt = 0;
 		statsTimer ??= setInterval(() => {
 			if (next.paused) return;
 			void next.stats().then((value) => {
@@ -159,27 +161,44 @@ export function createDisplayView(
 			phase = { kind: "idle" };
 			return;
 		}
-		if (reason === "display_ended") {
-			unavailable(generation);
-			return;
-		}
-		if (reason && TRANSIENT_CLOSES.has(reason) && retry()) return;
-		phase = {
-			kind: "problem",
-			problem: reason === "closed" ? "unavailable" : "failed",
-		};
+		const next = recoverFromClose(reason, attempt);
+		recover(next);
+		if (next.kind !== "retry" && next.problem === "unavailable")
+			refreshDisplay(generation);
 	}
 
-	function retry(): boolean {
-		const delay = RETRY_DELAYS_MS[attempt];
-		if (delay === undefined) return false;
-		attempt += 1;
-		phase = { kind: "connecting" };
-		retryTimer = setTimeout(() => {
-			retryTimer = null;
-			if (wanted) void open();
-		}, delay);
-		return true;
+	function recover(next: DisplayRecovery) {
+		if (next.kind === "retry") {
+			nudgedWhileOpening = false;
+			attempt += 1;
+			phase = { kind: "connecting" };
+			retryTimer = setTimeout(() => {
+				retryTimer = null;
+				if (wanted) void open();
+			}, next.delayMs);
+			return;
+		}
+		if (next.kind === "wait" && nudgedWhileOpening) {
+			nudgedWhileOpening = false;
+			attempt = 0;
+			void open();
+			return;
+		}
+		waiting = next.kind === "wait";
+		phase = { kind: "problem", problem: next.problem };
+	}
+
+	function nudge() {
+		if (!wanted || connection) return;
+		if (opening) {
+			nudgedWhileOpening = true;
+			return;
+		}
+		if (!waiting && !retryTimer) return;
+		if (retryTimer) clearTimeout(retryTimer);
+		retryTimer = null;
+		attempt = 0;
+		void open();
 	}
 
 	function pause() {
@@ -197,6 +216,8 @@ export function createDisplayView(
 		focus = null;
 		pointer = null;
 		cursors = [];
+		waiting = false;
+		nudgedWhileOpening = false;
 		current?.close();
 		phase = { kind: "idle" };
 	}
@@ -241,8 +262,16 @@ export function createDisplayView(
 				void open();
 			}
 		},
+		nudge,
+		observe(next: DisplayReadiness | null) {
+			const previous = readiness;
+			readiness = next;
+			if (becameReady(previous, next)) nudge();
+		},
 		frameShown() {
 			framed = true;
+			attempt = 0;
+			nudgedWhileOpening = false;
 			if (frameTimer) clearTimeout(frameTimer);
 			frameTimer = null;
 			if (connection?.state === "connected") phase = { kind: "live" };

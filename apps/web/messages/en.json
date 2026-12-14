@@ -404,6 +404,8 @@
 	"display_paste": "Paste",
 	"display_trackpad": "Trackpad mode",
 	"display_fit": "Fit to screen",
+	"display_fullscreen": "Full screen",
+	"display_exit_fullscreen": "Exit full screen",
 	"runtime_folder_use": "Use this folder",
 	"runtime_folder_parent": "Parent folder",
 	"runtime_folder_empty": "No subfolders",

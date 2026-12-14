@@ -1,20 +1,11 @@
 <script lang="ts">
 import { X } from "lucide-svelte";
+import { portal } from "#lib/actions/portal.ts";
 import { dismissOnBack } from "#lib/back-layers.svelte.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { useNarrowShell } from "#lib/layout/compact-shell.svelte.ts";
 import { overlay } from "#lib/motion.ts";
 import { m } from "#lib/paraglide/messages.js";
-
-function portal(node: HTMLElement) {
-	if (typeof document === "undefined") return {};
-	document.body.appendChild(node);
-	return {
-		destroy() {
-			node.remove();
-		},
-	};
-}
 
 const {
 	open,

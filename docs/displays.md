@@ -35,6 +35,11 @@ Agent ── display.capture / display.input (sandbox RPC) ───────
   own capture time. Signaling is one complete offer and answer (WHEP-shaped), so no trickle channel
   exists. At most 4 viewers per Space; a session closes on DELETE, a failed connection, 30 s
   without a ping, 12 h, or shutdown.
+- **Viewers** ping every 5 s; the SDK closes a session as `lost` when two pings in a row go
+  unanswered (10 s) or its control channel drops without a closing message. The web viewer retries a link
+  that dropped (`lost`, `failed`, `idle`, `connect_timeout`, `shutdown`) a few times with backoff,
+  then waits: the display reappearing in the Runtime's snapshot, a permission it `needs` granted,
+  the Runtime or the browser's network coming back each try it once more.
 
 Coordinates are normalized to the display (0..1, origin top-left) everywhere on the wire, so
 viewers and agents never need its pixel size. Agents and the CLI speak pixels of the image they
