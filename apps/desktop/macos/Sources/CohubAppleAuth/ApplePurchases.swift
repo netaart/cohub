@@ -79,13 +79,16 @@ public final class ApplePurchases {
     public func products() async throws -> JSON {
         let catalog: Catalog = try await request(["action": "catalog"], version: auth.version)
         let products = try await Product.products(for: catalog.products.map(\.sku))
-        return .array(catalog.products.compactMap { item -> JSON? in
-            guard let product = products.first(where: item.matches) else { return nil }
-            return ["sku": .string(product.id), "name": .string(product.displayName),
+        return .array(
+            catalog.products.compactMap { item -> JSON? in
+                guard let product = products.first(where: item.matches) else { return nil }
+                return [
+                    "sku": .string(product.id), "name": .string(product.displayName),
                     "description": .string(product.description), "price": .string(product.displayPrice),
                     "months": item.months.map { .number(Double($0)) } ?? .null,
-                    "purchasable": .bool(item.purchasable && AppStore.canMakePayments)]
-        })
+                    "purchasable": .bool(item.purchasable && AppStore.canMakePayments),
+                ]
+            })
     }
 
     public func purchase(_ sku: String?) async throws -> JSON {
@@ -97,9 +100,10 @@ public final class ApplePurchases {
         guard let item = catalog.products.first(where: { $0.sku == sku && $0.purchasable }),
             let product = try await Product.products(for: [sku]).first(where: item.matches)
         else { throw BridgeFailure.failed("Product unavailable") }
-        let prepared: Prepared = try await request([
-            "action": "prepare", "productId": item.id, "requestId": UUID().uuidString,
-        ], version: version)
+        let prepared: Prepared = try await request(
+            [
+                "action": "prepare", "productId": item.id, "requestId": UUID().uuidString,
+            ], version: version)
         guard prepared.sku == sku else { throw BridgeFailure.failed("Product changed") }
         if prepared.manageSubscription { return "manage" }
         if item.months != nil {
@@ -167,9 +171,10 @@ public final class ApplePurchases {
                 let version = await auth.version
                 let catalog: Catalog = try await request(["action": "catalog"], version: version)
                 guard catalog.accountToken == account else { return "conflict" }
-                var receipt: Receipt = try await request([
-                    "action": "submit", "signedTransaction": result.jwsRepresentation,
-                ], version: version)
+                var receipt: Receipt = try await request(
+                    [
+                        "action": "submit", "signedTransaction": result.jwsRepresentation,
+                    ], version: version)
                 for delay in [1, 2, 3, 5] {
                     if receipt.finishAllowed || receipt.rejected { break }
                     try await Task.sleep(for: .seconds(delay))

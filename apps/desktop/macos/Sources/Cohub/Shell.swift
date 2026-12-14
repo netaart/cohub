@@ -24,7 +24,8 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     #if APP_STORE
     private var signingIn = false
     private lazy var purchases = ApplePurchases(auth: auth, apiOrigin: config.isDevelopment ? "https://api-dev.cohub.live" : "https://api.cohub.live") { [weak self] in
-        self?.allTabs.forEach { $0.emit(HostProtocol.Event.billingChanged, nil) }
+        guard let self else { return }
+        for tab in self.allTabs { tab.emit(HostProtocol.Event.billingChanged, nil) }
     }
     private lazy var authConfig: AuthConfig = {
         guard let endpoint = URL(string: "https://auth.neta.art/"), let redirect = URL(string: self.config.origin.origin + HostProtocol.authCallbackPath) else {
