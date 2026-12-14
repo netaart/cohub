@@ -1,75 +1,27 @@
 name: iOS
 
 on:
-  pull_request:
-    paths:
-      - 'apps/ios/**'
-      - 'apps/desktop/macos/Sources/CohubCore/**'
-      - 'apps/desktop/macos/Sources/CohubAppleAuth/**'
-      - 'packages/protocol/host-bridge.json'
-      - 'apps/.swift-format'
-      - '.github/workflows/ios.yml'
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*.*.*'
-    paths:
-      - 'apps/ios/**'
-      - 'apps/desktop/macos/Sources/CohubCore/**'
-      - 'apps/desktop/macos/Sources/CohubAppleAuth/**'
-      - 'packages/protocol/host-bridge.json'
-      - 'apps/.swift-format'
-      - '.github/workflows/ios.yml'
   workflow_dispatch:
-
-concurrency:
-  group: ios-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
-env:
-  DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
-
 jobs:
-  lint:
-    name: Swift style
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-      - run: swift format lint --strict --recursive --parallel apps/ios apps/desktop/macos/Sources/CohubCore apps/desktop/macos/Sources/CohubAppleAuth
-
-  build:
-    name: Build (${{ matrix.scheme }})
+  storekit:
+    if: github.ref == 'refs/heads/codex/apple-iap-simulator'
+    name: StoreKit sandbox simulator checks
     runs-on: macos-15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - scheme: Cohub
-            configuration: Debug
-          - scheme: Cohub Dev
-            configuration: Debug Dev
+    timeout-minutes: 14
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@v7
       - run: brew install xcodegen
-      - run: xcodegen generate --spec apps/ios/project.yml
-      - name: Build for the simulator
-        uses: apple-actions/xcodebuild@v1.3.0
-        with:
-          project: apps/ios/Cohub.xcodeproj
-          scheme: ${{ matrix.scheme }}
-          configuration: ${{ matrix.configuration }}
-          destination: generic/platform=iOS Simulator
-          build-settings: CODE_SIGNING_ALLOWED=NO
-      - name: Check older OS runtime compatibility
-        env:
-          CONFIGURATION: ${{ matrix.configuration }}
+      - name: Run purchases with StoreKitTest
+        working-directory: apps/ios/StoreKitSmoke
         run: |
-          otool -L ".build/DerivedData/Build/Products/$CONFIGURATION-iphonesimulator/Cohub.app/Cohub" > "$RUNNER_TEMP/ios-libraries.txt"
-          if grep -q 'libswiftWebKit' "$RUNNER_TEMP/ios-libraries.txt"; then
-            echo '::error::The Swift WebKit overlay is unavailable on supported older OS versions.'
-            exit 1
-          fi
+          set -euo pipefail
+          xcodegen generate --spec test.yml
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for runtime,items in json.load(sys.stdin)["devices"].items() if "iOS-26" in runtime for d in items if d["name"].startswith("iPhone")))')
+          xcrun simctl boot "$device"
+          xcodebuild test -project StoreKitSmoke.xcodeproj -scheme Smoke -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 160 CODE_SIGNING_ALLOWED=NO

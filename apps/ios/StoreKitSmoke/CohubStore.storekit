@@ -1,0 +1,189 @@
+{
+  "identifier": "6A43DC82",
+  "nonRenewingSubscriptions": [],
+  "products": [
+    {
+      "displayPrice": "10.00",
+      "familyShareable": false,
+      "internalID": "9000000006",
+      "localizations": [
+        {
+          "description": "Cohub test",
+          "displayName": "balance_pack_small",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "live.cohub.ios.balance.small",
+      "referenceName": "balance_pack_small",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "30.00",
+      "familyShareable": false,
+      "internalID": "9000000007",
+      "localizations": [
+        {
+          "description": "Cohub test",
+          "displayName": "balance_pack_standard",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "live.cohub.ios.balance.standard",
+      "referenceName": "balance_pack_standard",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "100.00",
+      "familyShareable": false,
+      "internalID": "9000000008",
+      "localizations": [
+        {
+          "description": "Cohub test",
+          "displayName": "balance_pack_large",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "live.cohub.ios.balance.large",
+      "referenceName": "balance_pack_large",
+      "type": "Consumable"
+    },
+    {
+      "displayPrice": "200.00",
+      "familyShareable": false,
+      "internalID": "9000000009",
+      "localizations": [
+        {
+          "description": "Cohub test",
+          "displayName": "balance_pack_max",
+          "locale": "en_US"
+        }
+      ],
+      "productID": "live.cohub.ios.balance.max",
+      "referenceName": "balance_pack_max",
+      "type": "Consumable"
+    }
+  ],
+  "settings": {
+    "_locale": "en_US",
+    "_storefront": "USA",
+    "_failTransactionsEnabled": false
+  },
+  "subscriptionGroups": [
+    {
+      "id": "22703421",
+      "localizations": [],
+      "name": "Cohub Plans",
+      "subscriptions": [
+        {
+          "displayPrice": "10.00",
+          "familyShareable": false,
+          "internalID": "9000000001",
+          "localizations": [
+            {
+              "description": "Cohub test",
+              "displayName": "plus_monthly_v2",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "live.cohub.ios.plus.monthly",
+          "referenceName": "plus_monthly_v2",
+          "type": "RecurringSubscription",
+          "recurringSubscriptionPeriod": "P1M",
+          "subscriptionGroupID": "22703421",
+          "groupNumber": 3,
+          "adHocOffers": [],
+          "codeOffers": [],
+          "introductoryOffer": null
+        },
+        {
+          "displayPrice": "96.00",
+          "familyShareable": false,
+          "internalID": "9000000002",
+          "localizations": [
+            {
+              "description": "Cohub test",
+              "displayName": "plus_yearly_v2",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "live.cohub.ios.plus.yearly",
+          "referenceName": "plus_yearly_v2",
+          "type": "RecurringSubscription",
+          "recurringSubscriptionPeriod": "P1Y",
+          "subscriptionGroupID": "22703421",
+          "groupNumber": 3,
+          "adHocOffers": [],
+          "codeOffers": [],
+          "introductoryOffer": null
+        },
+        {
+          "displayPrice": "50.00",
+          "familyShareable": false,
+          "internalID": "9000000003",
+          "localizations": [
+            {
+              "description": "Cohub test",
+              "displayName": "pro_monthly_v2",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "live.cohub.ios.pro.monthly",
+          "referenceName": "pro_monthly_v2",
+          "type": "RecurringSubscription",
+          "recurringSubscriptionPeriod": "P1M",
+          "subscriptionGroupID": "22703421",
+          "groupNumber": 2,
+          "adHocOffers": [],
+          "codeOffers": [],
+          "introductoryOffer": null
+        },
+        {
+          "displayPrice": "479.99",
+          "familyShareable": false,
+          "internalID": "9000000004",
+          "localizations": [
+            {
+              "description": "Cohub test",
+              "displayName": "pro_yearly_v2",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "live.cohub.ios.pro.yearly",
+          "referenceName": "pro_yearly_v2",
+          "type": "RecurringSubscription",
+          "recurringSubscriptionPeriod": "P1Y",
+          "subscriptionGroupID": "22703421",
+          "groupNumber": 2,
+          "adHocOffers": [],
+          "codeOffers": [],
+          "introductoryOffer": null
+        },
+        {
+          "displayPrice": "200.00",
+          "familyShareable": false,
+          "internalID": "9000000005",
+          "localizations": [
+            {
+              "description": "Cohub test",
+              "displayName": "max_monthly_v2",
+              "locale": "en_US"
+            }
+          ],
+          "productID": "live.cohub.ios.max.monthly",
+          "referenceName": "max_monthly_v2",
+          "type": "RecurringSubscription",
+          "recurringSubscriptionPeriod": "P1M",
+          "subscriptionGroupID": "22703421",
+          "groupNumber": 1,
+          "adHocOffers": [],
+          "codeOffers": [],
+          "introductoryOffer": null
+        }
+      ]
+    }
+  ],
+  "version": {
+    "major": 3,
+    "minor": 0
+  }
+}
