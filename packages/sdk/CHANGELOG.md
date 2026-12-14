@@ -1,5 +1,19 @@
 # @neta-art/cohub
 
+## 13.46.0
+
+### Minor Changes
+
+- df5050c: Channel prompt hooks receive typed sender and chat context and can customize turn settings. `cohub spaces channels run` accepts a connection ID without first listing channels.
+- 06ea600: `connections.appScopes(id)` returns the scopes a connection's app has turned on, or null when its service does not say.
+- 36c88fc: DingTalk Bot connector (`dingtalk_bot`): connect an internal app's robot with its Client ID and Client Secret, add it to a Space as a channel over DingTalk's Stream mode, and run its actions (`send_message`, `send_file`, `recall_message`, `download_file`).
+- 4bb15ac: Generation task views now include 3D models: `GenerationOutputType` gains `"3d"`. Each model appears once, in its best viewable format (GLB, then glTF, then STL), with the provider thumbnail as `previewUrl`. Its other formats, texture maps and thumbnails are no longer separate outputs.
+- 36c88fc: Connect a GitHub App installation to work with issues, pull requests, reviews, CI and releases. Bind repositories to a Space with `cohub spaces channels bind github --repo owner/project` to receive hook events without opening Chats.
+- 2ff5f78: Connect Google accounts to work with Drive, Docs, Sheets, Calendar and Gmail. Choose access per service using `cohub connections connect google --access docs:read sheets:write` or Library → Connections.
+- 9b700d7: Session turn pages carry the caller's `access` to that session, share overrides included. Shared Chats grant only `guest` or `null`, so `sessionAccess.set` and `cohub spaces sessions access set --anonymous` accept only those.
+- 36c88fc: Slack connector (`slack_bot`): install Cohub's Slack app in a workspace, add it to a Space as a channel that answers in threads, hear its events in hooks, and run its actions (`send_message`, `update_message`, `delete_message`, `add_reaction`, `remove_reaction`, `list_messages`, `get_thread`, `list_channels`, `get_user`, `send_file`, `download_file`).
+- 36c88fc: Telegram Bot connector (`telegram_bot`): connect a bot with its BotFather token, add it to a Space as a channel, and run its actions (`send_message`, `edit_message`, `delete_message`, `set_reaction`, `pin_message`, `get_chat`, `get_chat_member`, `send_file`, `download_file`).
+
 ## 13.45.0
 
 ### Minor Changes
