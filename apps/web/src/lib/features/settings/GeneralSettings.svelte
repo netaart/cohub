@@ -5,7 +5,6 @@ import { HttpError } from "@neta-art/cohub";
 import {
 	Check,
 	Copy,
-	ExternalLink,
 	Languages,
 	Loader2,
 	Monitor,
@@ -299,10 +298,9 @@ onMount(() => {
 								href={accountDeletionUrl}
 								target="_blank"
 								rel="noopener noreferrer"
-								class="mt-1 inline-flex min-h-10 items-center gap-1 rounded-[4px] text-[12px] text-error-soft hover:underline underline-offset-2 focus-visible:outline focus-visible:outline-offset-2 sm:min-h-7"
+								class="mt-1 inline-flex min-h-10 items-center rounded-[4px] text-[12px] text-text-tertiary underline underline-offset-2 hover:text-text-primary focus-visible:outline focus-visible:outline-offset-2 sm:min-h-7"
 							>
 								{m.settings_delete_account({}, { locale })}
-								<ExternalLink class="h-3 w-3" aria-hidden="true" />
 							</a>
 						{/if}
 					</div>
