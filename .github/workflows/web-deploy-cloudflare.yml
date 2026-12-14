@@ -1,115 +1,45 @@
-name: Web Deploy to Cloudflare Workers
+name: Refresh dev Apple association
 
 on:
-  push:
-    branches:
-      - main
-    tags:
-      - 'v*.*.*'
-    paths:
-      - 'apps/web/**'
-      - 'packages/**'
   workflow_dispatch:
-    inputs:
-      environment:
-        description: '部署环境'
-        required: true
-        default: 'dev'
-        type: choice
-        options:
-          - dev
-          - prod
 
 permissions:
   contents: read
 
 jobs:
-  deploy:
-    if: ${{ !startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/tags/v') }}
+  refresh:
+    if: github.ref == 'refs/heads/codex/refresh-dev-apple-association'
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-
-      - name: Setup pnpm and Node.js
-        uses: pnpm/setup@v3
-        with:
-          cache: true
-          install: false
-
-      - name: Install dependencies
-        run: pnpm install --frozen-lockfile
-
-      - name: Determine environment
-        id: env
-        run: |
-          # Tag 触发 → prod（仅服务 tag，如 v1.23.0）
-          if [[ "${{ github.ref }}" == refs/tags/* ]]; then
-            TAG="${{ github.ref_name }}"
-            if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-              echo "Invalid production service tag: $TAG"
-              echo "Expected a stable semver tag like v1.23.0."
-              exit 1
-            fi
-            echo "env=prod" >> $GITHUB_OUTPUT
-            echo "config=wrangler.prod.toml" >> $GITHUB_OUTPUT
-          # 手动触发 → 根据用户选择
-          elif [[ "${{ github.event_name }}" == "workflow_dispatch" && "${{ github.event.inputs.environment }}" == "prod" ]]; then
-            echo "env=prod" >> $GITHUB_OUTPUT
-            echo "config=wrangler.prod.toml" >> $GITHUB_OUTPUT
-          # Push main → dev
-          else
-            echo "env=dev" >> $GITHUB_OUTPUT
-            echo "config=wrangler.toml" >> $GITHUB_OUTPUT
-          fi
-
-      - name: Setup web environment
-        working-directory: apps/web
-        run: |
-          echo "PUBLIC_COHUB_ENV=${{ steps.env.outputs.env }}" > .env
-          if [[ "${{ steps.env.outputs.env }}" == "prod" ]]; then
-            # Hostname template for published App standalone origins; empty disables them.
-            echo "PUBLIC_APP_STANDALONE_HOST_TEMPLATE=${{ vars.APP_STANDALONE_HOST_TEMPLATE_PROD }}" >> .env
-            # Zones served as the Cohub site; other hosts are custom domains. Empty disables custom domains.
-            echo "PUBLIC_SITE_HOST_SUFFIXES=${{ vars.SITE_HOST_SUFFIXES_PROD }}" >> .env
-            echo "PUBLIC_API_ORIGIN=https://api.cohub.live" >> .env
-            echo "PUBLIC_GATEWAY_ORIGIN=https://gateway.cohub.live" >> .env
-            echo "PUBLIC_PREVIEW_ORIGIN=https://preview.cohub.live" >> .env
-            echo "PUBLIC_FILES_ORIGIN=https://public.cohub.live" >> .env
-            echo "PUBLIC_LOGTO_ENDPOINT=https://auth.neta.art/" >> .env
-            echo "PUBLIC_LOGTO_APP_ID=16ai0wao2mud3xqkbzqo0" >> .env
-            echo "PUBLIC_LOGTO_API_RESOURCE=https://api.talesofai" >> .env
-            echo "PUBLIC_MARKETPLACE_APP_ID=98aa1727-a20d-42ac-bd19-674664d010e4" >> .env
-          else
-            # Hostname template for published App standalone origins; empty disables them.
-            echo "PUBLIC_APP_STANDALONE_HOST_TEMPLATE=${{ vars.APP_STANDALONE_HOST_TEMPLATE_DEV }}" >> .env
-            # Zones served as the Cohub site; other hosts are custom domains. Empty disables custom domains.
-            echo "PUBLIC_SITE_HOST_SUFFIXES=${{ vars.SITE_HOST_SUFFIXES_DEV }}" >> .env
-            echo "PUBLIC_API_ORIGIN=https://api-dev.cohub.live" >> .env
-            echo "PUBLIC_GATEWAY_ORIGIN=https://gateway-dev.cohub.live" >> .env
-            echo "PUBLIC_PREVIEW_ORIGIN=https://preview-dev.cohub.live" >> .env
-            echo "PUBLIC_FILES_ORIGIN=https://public.cohub.live" >> .env
-            echo "PUBLIC_LOGTO_ENDPOINT=https://dev-auth.neta.art/" >> .env
-            echo "PUBLIC_LOGTO_APP_ID=vpikk7sl9zwvefiptowtn" >> .env
-            echo "PUBLIC_LOGTO_API_RESOURCE=https://api.talesofai" >> .env
-            echo "PUBLIC_MARKETPLACE_APP_ID=899432b9-7976-4bd1-a7b9-b9b83ea11f32" >> .env
-          fi
-
-      - name: Lint
-        run: pnpm lint
-        working-directory: apps/web
-
-      - name: Typecheck
-        run: pnpm typecheck
-        working-directory: apps/web
-
-      - name: Build
-        run: pnpm build
-        working-directory: apps/web
-
-      - name: Deploy to Cloudflare
-        run: pnpm run deploy --config ${{ steps.env.outputs.config }}
-        working-directory: apps/web
+      - name: Refresh only the dev Apple sign-in association
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+
+          def request(path, payload=None):
+              req = urllib.request.Request(
+                  'https://api.cloudflare.com/client/v4' + path,
+                  data=json.dumps(payload).encode() if payload else None,
+                  headers={'Authorization': 'Bearer ' + os.environ['CLOUDFLARE_API_TOKEN'], 'Content-Type': 'application/json'},
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=15) as response:
+                      result = json.load(response)
+              except urllib.error.HTTPError as error:
+                  raise SystemExit(f'Cloudflare could not perform {req.get_method()}: HTTP {error.code}')
+              if not result.get('success'):
+                  raise SystemExit('Cloudflare operation failed')
+              return result['result']
+
+          zones = request('/zones?name=cohub.live&account.id=' + os.environ['CLOUDFLARE_ACCOUNT_ID'])
+          if len(zones) != 1 or zones[0]['name'] != 'cohub.live':
+              raise SystemExit('Zone not available')
+          request('/zones/' + zones[0]['id'] + '/purge_cache', {
+              'files': ['https://dev.cohub.live/.well-known/apple-app-site-association']
+          })
+          print('Refreshed dev Apple association')
+          PY
