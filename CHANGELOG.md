@@ -4,6 +4,21 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.132 — 2026-12-14
+
+- **Feishu access by capability**: Choose read or write access for each capability in Settings or with `cohub connections connect --access docs:write`. One import configures both the user and bot, and Cohub checks for missing permissions before sign-in. With Messages access, agents can search conversations, read direct and group chats, download attachments, and send or reply on your behalf.
+- **Streamed Local Space files**: Remote media previews and downloads now stream through signed, versioned URLs with byte-range support. The API no longer buffers entire files. If an older Runtime cannot stream a large file, Cohub prompts you to update and restart it.
+- **App Store purchases on StoreKit 2**: iOS and macOS subscriptions and balance packs now go through StoreKit 2 and server-validated App Store receipts, with a transaction-updates listener, retry and recovery for pending deliveries, and subscription history shown in the original transaction currency.
+- **Composer shortcuts**: Pin a model together with its thinking level for quick reuse. The @ menu now groups Spaces, Connections and Members into tabs. Cycle through them with `Shift+Tab` or swipe on mobile. Mention a connection to tell the agent which one to use.
+- **Remote displays**: The viewer automatically retries dropped connections when the Runtime, display, permissions or network become available again. Full-screen mode in Chromium can forward Escape and system shortcuts to the remote machine.
+
+### Bug Fixes
+
+- **Realtime recovery**: The SDK now recovers after stalled WebSockets and transient authentication failures, and `client.resumeRealtime()` lets an app probe or reconnect immediately when it returns to the foreground instead of waiting out reconnect backoff.
+- **macOS key events**: Display input now sets modifiers per event, so Shift shortcuts fire, typed case is correct, arrows no longer leave Fn pressed on later keys, and text is withheld while Command, Control or Option is held.
+- **Windows consoles**: Background Local Runtimes no longer open a terminal or take focus when unpacking sandboxd or stopping a tool process, including when launched from Git Bash.
+- **Same-Space links**: Plain clicks on links, `@Session` and `@Space` mentions that point at the current Space now navigate in place and locate `?turn=N`, while cross-Space, off-site or modified clicks still open a new tab.
+
 ## v2.131 — 2026-12-13
 
 - **Parallel generations**: One generation request can now fan out into up to 16 independent tasks via `count` on `POST /generations`, create-mode prompts, `cohub generate --count`, and the SDK, each admitted, billed and failing on its own. Admission prices once and rolls back atomically if any task is rejected; the turn settles only when every task finishes, summing costs and stats per task through a new shared `@cohub/core` generation-turn module used by both API and worker.
