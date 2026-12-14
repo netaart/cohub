@@ -3,9 +3,11 @@ import type { BillingCatalogProduct } from "@neta-art/cohub";
 import { AlertCircle, ChevronUp } from "lucide-svelte";
 import Dialog from "#lib/components/Dialog.svelte";
 import Segmented from "#lib/components/Segmented.svelte";
+import { storefront } from "#lib/features/billing/storefront.svelte.ts";
 import { formatDateTime } from "#lib/i18n/format.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
+import ApplePurchases from "./ApplePurchases.svelte";
 import CheckoutSummary from "./CheckoutSummary.svelte";
 import { formatMoney } from "./format.ts";
 import ProductCard from "./ProductCard.svelte";
@@ -148,6 +150,17 @@ function select(product: BillingCatalogProduct) {
 }
 </script>
 
+{#if storefront() === "loading"}
+	<p role="status">{m.common_loading({}, { locale })}</p>
+{:else if storefront() === "unavailable"}
+	<p role="status">{m.apple_purchase_update({}, { locale })}</p>
+{:else if storefront() === "apple"}
+	{#if signedIn}
+		<ApplePurchases {focus} {locale} />
+	{:else}
+		<button type="button" class="primary-key min-h-11 px-4" onclick={onbuy}>{m.access_sign_in({}, { locale })}</button>
+	{/if}
+{:else}
 <div class="panel" class:compact class:recovering={recoveringPlan}>
 	<div class="catalog">
     {#if flow.recoveryNotice}<p class="recovery" role="status">{flow.recoveryNotice}</p>{/if}
@@ -291,6 +304,7 @@ function select(product: BillingCatalogProduct) {
     </div>
   </div>
 </Dialog>
+{/if}
 
 <style>
   .panel.recovering { grid-template-columns: 1fr; }

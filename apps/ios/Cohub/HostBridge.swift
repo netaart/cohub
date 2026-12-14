@@ -7,13 +7,16 @@ enum HostBridge {
     typealias C = HostProtocol.Capability
 
     static let capabilities = [
-        C.authToken, C.authSignIn, C.authSession, C.authProvider, C.launch, C.appearance, C.navigation, C.navigationOpen, C.share, C.shareIncoming,
+        C.authToken, C.authSignIn, C.authSession, C.authProvider, C.billingApple, C.launch, C.appearance, C.navigation, C.navigationOpen, C.share, C.shareIncoming,
         C.shareFileUrl, C.files, C.filesBlobUrl, C.haptics, C.shortcuts, C.mediaCapture, C.permissions, C.appAbout, C.appLocale,
     ]
 
     static func router(for surface: ShellViewController, shell: Shell) -> BridgeRouter {
         let auth = shell.auth
         let handlers: [String: BridgeRouter.Handler] = [
+            M.billingProducts: { _ in try await shell.purchases.products() },
+            M.billingPurchase: { params in try await shell.purchases.purchase(params["sku"]?.string) },
+            M.billingRestore: { _ in try await shell.purchases.restore() },
             M.authGetAccessToken: { params in
                 let token = await auth.accessToken(forceRefresh: params["forceRefresh"]?.bool == true)
                 return token.map(JSON.string) ?? .null

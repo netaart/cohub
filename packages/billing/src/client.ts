@@ -231,8 +231,16 @@ export function createDisabledBillingOperations(
     configured: false,
     reason,
   };
+  async function unavailable(): Promise<never> {
+    throw new BillingConfigurationError(reason);
+  }
   return {
     status,
+
+    getAppleCatalog: unavailable,
+    prepareApplePurchase: unavailable,
+    submitApplePurchase: unavailable,
+    getAppleReceipt: unavailable,
 
     async ensureCustomer(input: BillingUserRef): Promise<BillingUserRef> {
       return input;

@@ -7,6 +7,7 @@ const cacheKey = (spaceId: string) => `${getCacheUserKey()}:${spaceId}`;
 </script>
 
 <script lang="ts">
+import { storefront } from "#lib/features/billing/storefront.svelte.ts";
 import {
 	HttpError,
 	type SpaceWalletFundingTier,
@@ -59,6 +60,7 @@ let customInput = $state<HTMLInputElement | null>(null);
 let disposed = false;
 
 const signedIn = $derived(authStore.isAuthenticated);
+const allowCheckout = $derived(storefront() === "web" && funding?.checkout);
 const tiers = $derived(funding?.tiers ?? []);
 const transfer = $derived(funding?.transfer ?? null);
 const custom = $derived(customOpen || tiers.length === 0);
@@ -98,12 +100,12 @@ const method = $derived.by<"balance" | "checkout" | null>(() => {
 	if (!signedIn) return null;
 	if (!tier) return customError || customAmount === null ? null : "balance";
 	const balance = coversBalance(tier.amountUsd);
-	if (funding?.checkout && (preferCheckout || !balance)) return "checkout";
+	if (allowCheckout && (preferCheckout || !balance)) return "checkout";
 	return balance ? "balance" : null;
 });
 const alternate = $derived.by<"balance" | "checkout" | null>(() => {
 	if (!tier) return null;
-	if (method === "balance" && funding?.checkout) return "checkout";
+	if (method === "balance" && allowCheckout) return "checkout";
 	if (method === "checkout" && coversBalance(tier.amountUsd))
 		return "balance";
 	return null;
@@ -325,7 +327,7 @@ onMount(() => {
 						onclick={() => selectTier(item)}
 					>
 						<span class="font-mono text-[15px] font-medium tabular-nums text-text-primary">{money(item.amountUsd)}</span>
-						{#if signedIn && (coversBalance(item.amountUsd) || funding?.checkout)}
+						{#if signedIn && (coversBalance(item.amountUsd) || allowCheckout)}
 							<span class="text-[11px] text-text-tertiary">{coversBalance(item.amountUsd) ? m.wallet_fund_via_balance({}, { locale }) : m.wallet_fund_via_checkout({}, { locale })}</span>
 						{/if}
 					</button>

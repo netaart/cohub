@@ -717,7 +717,26 @@ export type BillingWebhookEvent = {
   payment: BillingPayment | null;
 };
 
+export type ApplePurchaseScope = BillingUserRef & { appId: string };
+
+export type AppleReceipt = {
+  receiptId: string;
+  finishAllowed: boolean;
+  rejected: boolean;
+};
+
 export interface BillingOperations {
+  getAppleCatalog(input: ApplePurchaseScope): Promise<{
+    accountToken: string | null;
+    products: { id: string; sku: string; months: number | null; purchasable: boolean }[];
+  }>;
+  prepareApplePurchase(input: ApplePurchaseScope & { productId: string; requestId: string }): Promise<{
+    accountToken: string;
+    sku: string;
+    manageSubscription: boolean;
+  }>;
+  submitApplePurchase(input: ApplePurchaseScope & { signedTransaction: string }): Promise<AppleReceipt>;
+  getAppleReceipt(input: ApplePurchaseScope & { receiptId: string }): Promise<AppleReceipt>;
   readonly status: BillingPluginStatus;
   ensureCustomer(input: BillingUserRef): Promise<BillingUserRef>;
   getState(input: BillingUserRef): Promise<BillingAccountState>;
