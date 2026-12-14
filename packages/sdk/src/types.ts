@@ -708,6 +708,8 @@ export type SpaceFsFileResponse = {
   content: string;
   delivery?: "inline" | "url";
   url?: string;
+  /** Expiration of a temporary file URL, in epoch milliseconds. */
+  urlExpiresAt?: number;
   /** Same bytes as `url`, served as an attachment under `name`. */
   downloadUrl?: string;
   media?: MediaFacts;
