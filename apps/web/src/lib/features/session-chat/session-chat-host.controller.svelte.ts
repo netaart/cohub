@@ -5274,6 +5274,8 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 					scroll.shouldAutoFollow = false;
 					void jumpToTurn(route.turnSequence);
 				}
+			} else {
+				appliedRouteTurnKey = null;
 			}
 			return;
 		}

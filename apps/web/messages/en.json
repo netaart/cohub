@@ -1549,7 +1549,7 @@
 	"runtime_waiting_model_name": "waiting {model}",
 	"message_open_in_new": "Open {label} in a new window",
 	"message_open_aria_app": "Open app {label} in a new window",
-	"message_open_aria_space": "Open space {label} in a new window",
+	"message_open_aria_space": "Open {label}",
 	"cost_charged": "Charged: {cost}",
 	"cost_pending": "{cost} pending",
 	"cost_pending_charge": "Pending charge: {cost}",
