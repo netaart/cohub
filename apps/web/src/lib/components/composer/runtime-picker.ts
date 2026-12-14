@@ -18,7 +18,7 @@ import { m } from "#lib/paraglide/messages.js";
 
 export type ModelListProps = Omit<
 	ComponentProps<typeof ModelSelectorList>,
-	"onClose" | "onSelect" | "header" | "fill" | "catalogKey"
+	"onClose" | "onSelect" | "header" | "fill" | "catalogKey" | "pinKey"
 >;
 
 export type CloudModels = {

@@ -13,6 +13,7 @@ import {
 	SlidersHorizontal,
 } from "lucide-svelte";
 import { onMount, tick } from "svelte";
+import { loadedCacheUserKey } from "#lib/cache/keys.ts";
 import ModelSelectorList from "#lib/components/ModelSelectorList.svelte";
 import UsageLimitsMeter from "#lib/components/UsageLimitsMeter.svelte";
 import { localHarnessOptions } from "#lib/features/space/runtime-status-view.ts";
@@ -22,6 +23,7 @@ import {
 	toLocalModelCatalog,
 } from "#lib/model-catalog.ts";
 import { m } from "#lib/paraglide/messages.js";
+import { modelPinsKey } from "#lib/stores/model-pins.ts";
 import ComposerSelect from "./ComposerSelect.svelte";
 import HarnessIcon from "./HarnessIcon.svelte";
 import {
@@ -192,7 +194,7 @@ function navigate(event: KeyboardEvent) {
 	</div>
 {:else}
 <div class="min-h-0 flex-1">
-	<ModelSelectorList fill onClose={onclose} onSelect={choose} catalogKey={preview} header={showTabs ? tabs : undefined} {...list} />
+	<ModelSelectorList fill onClose={onclose} onSelect={choose} catalogKey={preview} pinKey={modelPinsKey(loadedCacheUserKey(), preview)} header={showTabs ? tabs : undefined} {...list} />
 </div>
 {#if showLimits}
 	<button type="button" class="row limits-row" onclick={() => (editingLimits = true)}>
