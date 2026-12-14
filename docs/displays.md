@@ -238,7 +238,10 @@ needs one.
   The flag is part of the Runtime's configuration, so reusing a running Runtime with a different
   screen is refused.
 - **macOS** — Quartz Event Services through `purego` (no cgo): mouse with click counting, scroll in
-  pixels, keys by virtual key code, text as Unicode events in any layout; stills from
+  pixels, keys by virtual key code. A typed character goes as its key, with Shift where it needs
+  one, and carries its text so any keyboard layout gets it right; longer text goes as Unicode
+  events. Every event sets the modifiers held, so none stays held. Arrows and function keys get
+  their Fn flags on the key down only; stills from
   `screencapture`, video from AVFoundation. Cohub, or the terminal running the Runtime, needs **Screen
   Recording** (the first share shows the system prompt; the grant applies after a restart) and
   **Accessibility** for control and the element tree. Until granted, the display is listed
