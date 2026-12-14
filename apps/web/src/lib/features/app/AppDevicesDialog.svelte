@@ -3,6 +3,7 @@ import type { AppDevice } from "@neta-art/cohub";
 import { Camera, MapPin, Mic } from "lucide-svelte";
 import Dialog from "#lib/components/Dialog.svelte";
 import { appDevicesLabel } from "#lib/features/app/app-devices.ts";
+import { hostPlatform } from "#lib/host-bridge.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 
@@ -45,7 +46,11 @@ const locale = $derived(getLocale());
 			</div>
 			<div class="device-actions">
 				<button type="button" class="device-cancel" onclick={onCancel}>{m.common_cancel({}, { locale })}</button>
-				<button type="button" class="device-confirm primary-key" onclick={onConfirm}>{m.app_devices_allow({}, { locale })}</button>
+				<button type="button" class="device-confirm primary-key" onclick={onConfirm}>
+					{hostPlatform() === "ios" && (devices.includes("camera") || devices.includes("microphone"))
+						? m.permission_continue({}, { locale })
+						: m.app_devices_allow({}, { locale })}
+				</button>
 			</div>
 		</div>
 	{/if}

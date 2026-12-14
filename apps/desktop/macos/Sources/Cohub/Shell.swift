@@ -23,6 +23,10 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private(set) var workspaceFiles: WorkspaceFiles?
     #if APP_STORE
     private var signingIn = false
+    private lazy var purchases = ApplePurchases(auth: auth, apiOrigin: config.isDevelopment ? "https://api-dev.cohub.live" : "https://api.cohub.live") { [weak self] in
+        guard let self else { return }
+        for tab in self.allTabs { tab.emit(HostProtocol.Event.billingChanged, nil) }
+    }
     private lazy var authConfig: AuthConfig = {
         guard let endpoint = URL(string: "https://auth.neta.art/"), let redirect = URL(string: self.config.origin.origin + HostProtocol.authCallbackPath) else {
             preconditionFailure("Malformed sign-in configuration")
@@ -48,7 +52,9 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let bundled = Bundle.main.bundleIdentifier != nil
-        #if !APP_STORE
+        #if APP_STORE
+        purchases.start()
+        #else
         let updates = ["SUFeedURL", "SUPublicEDKey"].allSatisfy { (Bundle.main.object(forInfoDictionaryKey: $0) as? String)?.isEmpty == false }
         if bundled, updates {
             updater = SPUStandardUpdaterController(startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
@@ -347,7 +353,10 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
         }
         #if APP_STORE
-        capabilities += [C.authToken, C.authSignIn, C.authSession, C.authProvider]
+        capabilities += [C.authToken, C.authSignIn, C.authSession, C.authProvider, C.billingApple]
+        handlers[M.billingProducts] = { [purchases] _ in try await purchases.products() }
+        handlers[M.billingPurchase] = { [purchases] params in try await purchases.purchase(params["sku"]?.string) }
+        handlers[M.billingRestore] = { [purchases] _ in try await purchases.restore() }
         handlers[M.authGetAccessToken] = { [auth] params in
             await auth.accessToken(forceRefresh: params["forceRefresh"]?.bool == true).map(JSON.string) ?? .null
         }
@@ -401,6 +410,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     return signInEnded(HostProtocol.AuthFlowOutcome.canceled, tab: tab)
                 }
                 try await auth.completeSignIn(code: grant.code, verifier: grant.verifier)
+                purchases.start()
                 UserDefaults.standard.set(false, forKey: "forceLogin")
                 signInEnded(HostProtocol.AuthFlowOutcome.signedIn, tab: tab)
                 for other in allTabs where other !== tab { other.refresh() }
