@@ -508,6 +508,7 @@
 	"settings_edit_display_name": "Edit display name",
 	"settings_edit_username": "Edit username",
 	"settings_copy_uuid": "Copy UUID",
+	"settings_delete_account": "Delete account",
 	"sidebar_syncing": "Syncing",
 	"sidebar_loading_items": "Loading items…",
 	"sidebar_no_items": "No items",
