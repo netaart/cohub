@@ -567,6 +567,12 @@ Cohub pipeline, where Turns and Tasks record them.
 Publish sandboxd before the CLI that pins it: an older sandboxd reports no port, so clients keep the
 API until the Runtime runs the new one. 先发布 sandboxd，再更新 CLI 的版本 pin。
 
+## Remote file streaming / 远程文件流
+
+For signed-in users, audio, video and files over the 10 MiB inline limit get two-hour URLs bound to one file version. The browser or phone requests byte ranges directly. The API pulls at most 1 MiB at a time through `fs.readChunk`; the authenticated download endpoint and preview host use the same reader. A version change interrupts the transfer. Older Runtimes without `fs.stat.readVersion` still support bounded inline reads but need an update and restart for large downloads.
+
+远程访问时，音视频和超过 10 MiB 的文件使用绑定单个文件版本的临时链接，有效期两小时。浏览器或手机可按需请求字节范围，API 每次从本机读取最多 1 MiB。文件发生变化时中断传输，避免拼接不同版本。旧版 Runtime 仍可读取小文件；下载大文件需要更新并重启 Runtime。
+
 ## Lifecycle / 生命周期
 
 Foreground and detached startup share one supervisor. Readiness requires both the

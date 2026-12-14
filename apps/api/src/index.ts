@@ -67,9 +67,10 @@ app.use(async (c, next) => {
 app.use(
   cors({
     origin: (origin) => origin || "*",
-    allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allowMethods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allowHeaders: [
       "Content-Type",
+      "Range",
       "Authorization",
       "X-Git-Token",
       "X-Request-Id",
@@ -82,7 +83,7 @@ app.use(
       "Baggage",
       "Sentry-Trace",
     ],
-    exposeHeaders: ["X-Request-Id", "X-Trace-Id", "X-Span-Id", "Traceparent", "Tracestate", "Baggage", "Sentry-Trace", CONNECTION_ACTION_FILE_NAME_HEADER],
+    exposeHeaders: ["Accept-Ranges", "Content-Range", "X-Request-Id", "X-Trace-Id", "X-Span-Id", "Traceparent", "Tracestate", "Baggage", "Sentry-Trace", CONNECTION_ACTION_FILE_NAME_HEADER],
     credentials: true,
   }),
 );

@@ -18,7 +18,7 @@ export type ResolveSpaceFileOptions = ResolveFileOptions & {
 	fetch?: Fetch;
 };
 
-type Resolved = ResolvedFile & { inline: boolean };
+type Resolved = ResolvedFile & { inline: boolean; urlExpiresAt?: number };
 type Entry = Resolved & { scope: string | null; epoch: number; verifiedAt: number };
 
 const MEMORY_LIMIT = 4096;
@@ -27,6 +27,7 @@ const PREPARING_CONCURRENCY = 4;
 const PREPARING_TIMEOUT_MS = 15_000;
 /** Well inside the fs CDN manifest's 6.5 days; CDN URLs carry the file version and are not signed. */
 const STORED_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+const FILE_URL_REFRESH_MARGIN_MS = 60_000;
 const UNWATCHED_TRUST_MS = 60_000;
 
 export function inlineFileDataUrl(file: SpaceFsFileResponse) {
@@ -37,7 +38,7 @@ export function inlineFileDataUrl(file: SpaceFsFileResponse) {
 }
 
 function resolvedOf(file: SpaceFsFileResponse): Resolved {
-	if (file.delivery === "url" && file.url) return { url: file.url, inline: false, ...(file.media ? { media: file.media } : {}) };
+	if (file.delivery === "url" && file.url) return { url: file.url, inline: false, urlExpiresAt: file.urlExpiresAt, ...(file.media ? { media: file.media } : {}) };
 	return { url: inlineFileDataUrl(file), inline: true };
 }
 
@@ -151,7 +152,7 @@ export function createSpaceFileUrls(options: {
 	function adopt(key: string, spaceId: string, path: string, entry: Entry) {
 		const previous = memory.get(key);
 		if (!entry.inline || entry.url.length <= INLINE_MEMORY_MAX_CHARS) remember(memory, key, entry);
-		if (!entry.inline && persists(entry.scope)) persist(entry.scope, spaceId, path, entry);
+		if (!entry.inline && entry.urlExpiresAt === undefined && persists(entry.scope)) persist(entry.scope, spaceId, path, entry);
 		if (previous && previous.url !== entry.url) emit(spaceId, path);
 	}
 
@@ -242,7 +243,7 @@ export function createSpaceFileUrls(options: {
 			const key = keyOf(spaceId, path);
 			const hit = cache && !request.fresh ? memory.get(key) : undefined;
 			let entry: Entry | null;
-			if (hit && hit.scope === scope) {
+			if (hit && hit.scope === scope && (hit.urlExpiresAt === undefined || hit.urlExpiresAt > now() + FILE_URL_REFRESH_MARGIN_MS)) {
 				remember(memory, key, hit);
 				const unwatched = !options.watched(spaceId) && now() - hit.verifiedAt > UNWATCHED_TRUST_MS;
 				if (hit.epoch !== epochOf(spaceId) || unwatched) revalidate(token, scope, spaceId, path);
