@@ -35,7 +35,7 @@ export type ResolveFileOptions = {
 };
 
 export type MediaPreviewSource = {
-	type: MediaType;
+	type: MediaType | "3d";
 	url?: string | null;
 	/** Provider cover or poster: art chosen for the work, so it ranks first. */
 	previewUrl?: string | null;

@@ -1,8 +1,10 @@
 <script lang="ts">
 import { mediaPreviewCandidates } from "@neta-art/cohub/media";
-import { AudioLines, Film, Image as ImageIcon } from "lucide-svelte";
+import { AudioLines, Box, Film, Image as ImageIcon } from "lucide-svelte";
+import ModelStillImage from "#lib/components/ModelStillImage.svelte";
 import type { MediaItem } from "#lib/components/media-lightbox.svelte.ts";
 import { screenVariantSize } from "#lib/media/media-info.ts";
+import { remoteModelSource } from "#lib/model3d/remote-source.ts";
 import MediaImage from "#lib/resource-kit/MediaImage.svelte";
 
 const {
@@ -33,6 +35,15 @@ function candidates(item: MediaItem) {
 	);
 }
 
+function modelSource(item: MediaItem) {
+	return item.src
+		? remoteModelSource({
+				url: item.src,
+				mimeType: item.mimeType,
+			})
+		: null;
+}
+
 $effect(() => {
 	const strip = stripEl;
 	const thumb = strip?.querySelectorAll<HTMLElement>("[data-thumb]")[index];
@@ -58,20 +69,28 @@ $effect(() => {
 			>
 				<MediaImage candidates={candidates(item)} alt="" class="h-full w-full object-cover">
 					{#snippet fallback()}
-						<span class="flex h-full w-full items-center justify-center text-overlay-control-text opacity-60">
-							{#if item.type === "video"}
-								<Film class="h-4 w-4" />
-							{:else if item.type === "audio"}
-								<AudioLines class="h-4 w-4" />
-							{:else}
-								<ImageIcon class="h-4 w-4" />
-							{/if}
-						</span>
+						{#if item.type === "3d"}
+							<ModelStillImage cachedOnly source={modelSource(item)} class="h-full w-full object-contain" placeholderClass="flex h-full w-full items-center justify-center text-overlay-control-text opacity-60">
+								{#snippet fallback()}
+									<Box class="h-4 w-4" />
+								{/snippet}
+							</ModelStillImage>
+						{:else}
+							<span class="flex h-full w-full items-center justify-center text-overlay-control-text opacity-60">
+								{#if item.type === "video"}
+									<Film class="h-4 w-4" />
+								{:else if item.type === "audio"}
+									<AudioLines class="h-4 w-4" />
+								{:else}
+									<ImageIcon class="h-4 w-4" />
+								{/if}
+							</span>
+						{/if}
 					{/snippet}
 				</MediaImage>
-				{#if item.type === "video" || (item.type === "audio" && item.poster)}
+				{#if item.type === "video" || item.type === "3d" || (item.type === "audio" && item.poster)}
 					<span class="absolute bottom-0.5 right-0.5 rounded bg-overlay-control p-0.5 text-overlay-control-text" aria-hidden="true">
-						{#if item.type === "video"}<Film size={12} />{:else}<AudioLines size={12} />{/if}
+						{#if item.type === "video"}<Film size={12} />{:else if item.type === "3d"}<Box size={12} />{:else}<AudioLines size={12} />{/if}
 					</span>
 				{/if}
 			</button>

@@ -7,15 +7,18 @@ import {
 	blockTitle,
 	blockUrl,
 	contentBlocks,
+	declaredModelExtension,
 	generationCovers,
+	generationModels,
 	generationOutput,
 	generationPrompt,
 	taskData,
 } from "@cohub/protocol";
+import { mimeTypeForPath } from "@cohub/protocol/fs";
 import type { TaskRunRecord } from "./types.js";
 
 /** Media a generation delivers; text blocks (revised prompts, refusals) are not outputs. */
-export type GenerationOutputType = "image" | "video" | "audio";
+export type GenerationOutputType = "image" | "video" | "audio" | "3d";
 
 export type GenerationTaskOutput = {
 	index: number;
@@ -25,6 +28,8 @@ export type GenerationTaskOutput = {
 	previewUrl: string | null;
 	title: string | null;
 	mimeType: string | null;
+	/** Provider format for downloads, including models the viewer cannot open. */
+	modelExtension?: string;
 	width: number | null;
 	height: number | null;
 	durationMs: number | null;
@@ -54,15 +59,16 @@ function isDeferred(block: Record<string, unknown>) {
 	return block.deferredBase64 === true || asRecord(block.source)?.deferredBase64 === true;
 }
 
-const MEDIA_TYPE_PATTERN = /^(image|video|audio)\/[\w.+-]+$/;
+const MEDIA_TYPE_PATTERN = /^(image|video|audio|model)\/[\w.+-]+$/;
 const DEFAULT_MEDIA_TYPES: Record<string, string> = {
 	image: "image/png",
 	video: "video/mp4",
 	audio: "audio/mpeg",
+	"3d": "model/gltf-binary",
 };
 
 function outputType(value: unknown): GenerationOutputType | null {
-	return value === "image" || value === "video" || value === "audio" ? value : null;
+	return value === "image" || value === "video" || value === "audio" || value === "3d" ? value : null;
 }
 
 /**
@@ -72,7 +78,17 @@ function outputType(value: unknown): GenerationOutputType | null {
 function projectOutputs(run: TaskRunRecord): GenerationTaskOutput[] {
 	const blocks = generationOutput(run);
 	const covers = generationCovers(blocks);
-	const coverIndexes = new Set(covers.values());
+	const hidden = new Set(covers.values());
+	const models = generationModels(blocks);
+	const modelMimes = new Map<number, string | null>();
+	if (models) {
+		for (const index of models.assets) hidden.add(index);
+		for (const { index, cover, alternates, format } of models.models) {
+			if (cover !== undefined) covers.set(index, cover);
+			for (const other of alternates) hidden.add(other);
+			if (format) modelMimes.set(index, mimeTypeForPath(`model.${format}`));
+		}
+	}
 	const coverUrl = (index: number) => {
 		const cover = covers.get(index);
 		return cover === undefined ? undefined : blockUrl(blocks[cover] ?? {});
@@ -80,8 +96,9 @@ function projectOutputs(run: TaskRunRecord): GenerationTaskOutput[] {
 
 	return blocks.flatMap((block, index): GenerationTaskOutput[] => {
 		const type = outputType(block.type);
-		if (!type || coverIndexes.has(index)) return [];
+		if (!type || hidden.has(index)) return [];
 		const size = blockNaturalSize(block);
+		const extension = type === "3d" ? declaredModelExtension(block) : undefined;
 		return [
 			{
 				index,
@@ -89,7 +106,8 @@ function projectOutputs(run: TaskRunRecord): GenerationTaskOutput[] {
 				url: blockUrl(block) ?? null,
 				previewUrl: blockPreviewUrl(block) ?? coverUrl(index) ?? null,
 				title: blockTitle(block) ?? null,
-				mimeType: blockMimeType(block) ?? null,
+				mimeType: modelMimes.get(index) ?? blockMimeType(block) ?? null,
+				...(extension ? { modelExtension: extension } : {}),
 				width: size.naturalWidth ?? null,
 				height: size.naturalHeight ?? null,
 				durationMs: blockDurationMs(block) ?? null,
@@ -136,9 +154,9 @@ export function generationOutputSource(result: unknown, outputIndex: number): st
 	);
 	if (!data) return null;
 	const declared = blockMimeType(block);
-	const mediaType =
-		declared && MEDIA_TYPE_PATTERN.test(declared)
-			? declared
-			: (DEFAULT_MEDIA_TYPES[String(block.type)] ?? "application/octet-stream");
+	const extension = block.type === "3d" ? declaredModelExtension(block) : undefined;
+	const mediaType = declared && MEDIA_TYPE_PATTERN.test(declared) ? declared
+		: extension ? mimeTypeForPath(`model.${extension}`) ?? "application/octet-stream"
+		: DEFAULT_MEDIA_TYPES[String(block.type)] ?? "application/octet-stream";
 	return `data:${mediaType};base64,${data}`;
 }

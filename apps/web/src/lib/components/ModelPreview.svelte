@@ -3,6 +3,7 @@ import {
 	loadModelEngine,
 	type ModelScene,
 	type ModelSource,
+	ModelTooLargeError,
 	type ModelViewer,
 } from "@neta-art/cohub/board/render";
 import { Box } from "lucide-svelte";
@@ -19,16 +20,22 @@ import { m } from "#lib/paraglide/messages.js";
 
 const {
 	source,
+	poster,
 	isMobile = false,
+	autoLoadLimit,
 	onDownload,
 }: {
 	source: ModelSource;
+	poster?: string;
 	isMobile?: boolean;
+	autoLoadLimit?: number;
 	onDownload?: () => void;
 } = $props();
 
 const locale = $derived(getLocale());
-const autoLoadMaxBytes = $derived((isMobile ? 32 : 128) * 1024 ** 2);
+const autoLoadMaxBytes = $derived(
+	autoLoadLimit ?? (isMobile ? 32 : 128) * 1024 ** 2,
+);
 const sourceKey = $derived(source.key);
 const reducedMotion =
 	typeof matchMedia === "function" &&
@@ -39,6 +46,7 @@ let canvas: HTMLCanvasElement | null = $state(null);
 let viewer: ModelViewer | null = $state.raw(null);
 let attempt = $state(0);
 let acceptedKey = $state<string | null>(null);
+let exceededKey = $state<string | null>(null);
 let phase = $state<"loading" | "ready" | "error">("loading");
 let failure = $state<"load" | "webgl">("load");
 let progress = $state<number | null>(null);
@@ -46,8 +54,12 @@ let revision = $state(0);
 let fullscreen = $state<boolean | null>(null);
 let spinning = false;
 
+const maxBytes = $derived(
+	acceptedKey === sourceKey ? undefined : autoLoadMaxBytes,
+);
 const gated = $derived(
-	(source.size ?? 0) > autoLoadMaxBytes && acceptedKey !== sourceKey,
+	maxBytes !== undefined &&
+		(exceededKey === sourceKey || (source.size ?? 0) > maxBytes),
 );
 const controls = $derived.by(() => {
 	revision;
@@ -75,7 +87,7 @@ function change(apply: (scene: ModelScene) => void) {
 
 $effect(() => {
 	const target = canvas;
-	if (!target) return;
+	if (!target || gated) return;
 	let instance: ModelViewer | null = null;
 	let disposed = false;
 	void loadModelEngine()
@@ -109,12 +121,14 @@ $effect(() => {
 	active.setModel(null);
 	if (gated) return;
 	const current = untrack(() => source);
+	const limit = maxBytes;
 	const controller = new AbortController();
 	const { signal } = controller;
 	void (async () => {
 		const { loadModel } = await loadModelEngine();
 		const model = await loadModel(current, {
 			signal,
+			maxBytes: limit,
 			onProgress: (fraction) => {
 				progress = fraction;
 			},
@@ -124,8 +138,10 @@ $effect(() => {
 		if (active.scene) active.scene.spinning = spinning;
 		phase = "ready";
 		revision += 1;
-	})().catch(() => {
-		if (!signal.aborted) fail("load");
+	})().catch((error) => {
+		if (signal.aborted) return;
+		if (error instanceof ModelTooLargeError) exceededKey = current.key;
+		else fail("load");
 	});
 	return () => controller.abort();
 });
@@ -182,6 +198,9 @@ function onKeydown(event: KeyboardEvent) {
 </script>
 
 <div bind:this={root} class="model-preview" data-drawer-swipe-ignore>
+	{#if poster && !gated && phase === "loading"}
+		<img src={poster} alt="" class="absolute inset-0 h-full w-full object-contain opacity-80 pointer-events-none" draggable="false" />
+	{/if}
 	{#key attempt}
 		<canvas
 			bind:this={canvas}
@@ -197,14 +216,14 @@ function onKeydown(event: KeyboardEvent) {
 		<div class="model-overlay">
 			<Box class="h-6 w-6 text-text-tertiary" />
 			<div class="text-sm font-semibold text-text-primary">{m.model3d_large_title({}, { locale })}</div>
-			<div class="text-xs text-text-tertiary">{source.name} · {formatBytes(source.size ?? 0)}</div>
+			<div class="text-xs text-text-tertiary">{source.name}{#if source.size && exceededKey !== sourceKey} · {formatBytes(source.size)}{/if}</div>
 			<button type="button" class="primary-key mt-2 h-8 px-3 text-xs" onclick={() => (acceptedKey = sourceKey)}>
 				{m.model3d_load_preview({}, { locale })}
 			</button>
 		</div>
 	{:else if phase === "loading"}
 		<div class="model-overlay pointer-events-none" role="status">
-			<div class="flex items-center gap-2 text-xs text-text-tertiary">
+			<div class="flex items-center gap-2 rounded-md bg-bg-elevated px-3 py-2 text-xs text-text-secondary">
 				<Spinner />
 				<span>{m.model3d_loading({}, { locale })}</span>
 				{#if progress !== null}
@@ -291,6 +310,10 @@ function onKeydown(event: KeyboardEvent) {
 		gap: 6px;
 		padding: 24px;
 		text-align: center;
+	}
+
+	.model-overlay:not([role="status"]) {
+		background: var(--bg-content);
 	}
 
 	@media (prefers-reduced-motion: reduce) {

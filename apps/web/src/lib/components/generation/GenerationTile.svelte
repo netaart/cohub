@@ -7,11 +7,13 @@ import {
 	type MediaVariantSize,
 	mediaPreviewCandidates,
 } from "@neta-art/cohub/media";
-import { AlertCircle, Check, Info, Play, RotateCcw } from "lucide-svelte";
+import { AlertCircle, Box, Check, Info, Play, RotateCcw } from "lucide-svelte";
 import { clock } from "#lib/clock.svelte.ts";
 import EntityIcon from "#lib/components/EntityIcon.svelte";
+import ModelStillImage from "#lib/components/ModelStillImage.svelte";
 import { formatElapsed } from "#lib/format-duration.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
+import { remoteModelSource } from "#lib/model3d/remote-source.ts";
 import { m } from "#lib/paraglide/messages.js";
 import MediaImage from "#lib/resource-kit/MediaImage.svelte";
 
@@ -66,13 +68,22 @@ const elapsed = $derived.by(() => {
 	return Number.isFinite(startedAt) ? formatElapsed(clock.now - startedAt) : "";
 });
 const label = $derived([task.prompt, task.model].filter(Boolean).join(" · "));
+const modelSource = $derived(
+	output?.type === "3d" && output.url
+		? remoteModelSource({ url: output.url, mimeType: output.mimeType })
+		: null,
+);
 const audioName = $derived(output?.title || label);
 const surfaceLabel = $derived(
 	output?.type === "audio"
 		? audioName
 			? m.generation_play_audio_named({ title: audioName }, { locale })
 			: m.generation_play_audio({}, { locale })
-		: label || statusLabel,
+		: output?.type === "3d"
+			? [m.model3d_view({}, { locale }), modelSource?.name ?? label]
+					.filter(Boolean)
+					.join(" · ")
+			: label || statusLabel,
 );
 
 // Tiles mount only near the viewport, so probing here stays bounded.
@@ -117,7 +128,7 @@ const durationMs = $derived(output?.durationMs ?? probed?.durationMs);
 		class:tile-surface--static={tileKind !== "output"}
 		title={tileKind === "failed" && task.errorMessage
 			? `${task.errorMessage}\n${label}`
-			: label}
+			: output?.type === "3d" ? surfaceLabel : label}
 		aria-label={tileKind === "output" ? surfaceLabel : undefined}
 		draggable={draggable && tileKind === "output"}
 		ondragstart={onDragStart}
@@ -157,20 +168,33 @@ const durationMs = $derived(output?.durationMs ?? probed?.durationMs);
 		{:else}
 			<MediaImage {candidates} alt={task.prompt ?? ""} class="tile-media">
 				{#snippet fallback()}
-					<span class="tile-placeholder items-center justify-center text-text-placeholder">
-						{#if output?.type === "audio"}
-							<EntityIcon name="audio" class="h-5 w-5" />
-						{:else if output?.type === "video"}
-							<EntityIcon name="video" class="h-5 w-5" />
-						{:else}
-							<EntityIcon name="image" class="h-5 w-5" />
-						{/if}
-					</span>
+					{#if output?.type === "3d"}
+						<ModelStillImage source={modelSource} alt={task.prompt ?? ""} class="tile-media tile-media--model" placeholderClass="flex h-full w-full items-center justify-center text-text-placeholder">
+							{#snippet fallback()}
+								<span class="flex min-w-0 flex-col items-center gap-1.5 px-2 text-text-secondary">
+									<Box class="h-5 w-5" strokeWidth={1.5} />
+									<span class="max-w-full truncate text-[11px]">{modelSource?.name ?? output.title ?? m.model3d_view({}, { locale })}</span>
+								</span>
+							{/snippet}
+						</ModelStillImage>
+					{:else}
+						<span class="tile-placeholder items-center justify-center text-text-placeholder">
+							{#if output?.type === "audio"}
+								<EntityIcon name="audio" class="h-5 w-5" />
+							{:else if output?.type === "video"}
+								<EntityIcon name="video" class="h-5 w-5" />
+							{:else}
+								<EntityIcon name="image" class="h-5 w-5" />
+							{/if}
+						</span>
+					{/if}
 				{/snippet}
 			</MediaImage>
 		{/if}
 
-		{#if output?.type === "video" || output?.type === "audio"}
+		{#if output?.type === "3d"}
+			<span class="tile-badge tile-badge--surface"><Box class="h-3 w-3" /></span>
+		{:else if output?.type === "video" || output?.type === "audio"}
 			<span class="tile-badge"><Play class="h-3 w-3" /></span>
 			{#if durationMs}
 				<span class="tile-duration">{formatElapsed(durationMs)}</span>
@@ -233,6 +257,10 @@ const durationMs = $derived(output?.durationMs ?? probed?.durationMs);
 		transition: opacity 160ms ease;
 	}
 
+	.tile-surface :global(.tile-media--model) {
+		object-fit: contain;
+	}
+
 	.tile-surface:hover :global(.tile-media) {
 		opacity: 0.92;
 	}
@@ -258,6 +286,11 @@ const durationMs = $derived(output?.durationMs ?? probed?.durationMs);
 		background: var(--overlay-control-bg);
 		color: var(--overlay-control-text);
 		pointer-events: none;
+	}
+
+	.tile-badge--surface {
+		background: color-mix(in srgb, var(--bg-primary) 82%, transparent);
+		color: var(--text-secondary);
 	}
 
 	.tile-duration {

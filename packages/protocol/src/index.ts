@@ -46,6 +46,7 @@ export * from "./byok.js";
 export * from "./connections.js";
 export * from "./generation/index.js";
 export * from "./generation/blocks.js";
+export * from "./generation/models.js";
 export * from "./runtime/index.js";
 export * from "./identifiers.js";
 export * from "./platform/default-space-mods.js";

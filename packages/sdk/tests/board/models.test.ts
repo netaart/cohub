@@ -2,7 +2,21 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { AnimationPlayer } from "@pixi/3d";
 import type { BoardModelPlayback } from "../../src/board/model/model-clips.js";
+import { loadModelAsset } from "../../src/board/render/model3d/load.js";
 import { createModelPlayback } from "../../src/board/render/model3d/playback.js";
+import { ModelTooLargeError } from "../../src/board/render/model3d/source.js";
+
+test("external glTF textures cannot silently exceed the preview budget", async (t) => {
+	const bytes = new TextEncoder().encode(JSON.stringify({
+		asset: { version: "2.0" }, images: [{ uri: "map.png" }], textures: [{ source: 0 }],
+	}));
+	t.mock.method(globalThis, "fetch", async () => new Response(null, { headers: { "content-length": "4096" } }));
+	const source = {
+		key: "test", name: "test.gltf", format: "gltf" as const, size: bytes.length,
+		read: async () => bytes, references: async () => "https://cdn.example.com/map.png",
+	};
+	await assert.rejects(loadModelAsset(source, { signal: new AbortController().signal, maxBytes: 1024 }), ModelTooLargeError);
+});
 
 function fakePlayer(durations: Record<string, number>) {
 	const states = new Map(Object.entries(durations).map(([label, duration]) => [label, {

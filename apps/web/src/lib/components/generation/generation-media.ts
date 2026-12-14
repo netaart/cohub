@@ -16,6 +16,7 @@ import {
 	clipMediaTitle,
 	durableMediaUrl,
 } from "#lib/media/media-ask.svelte.ts";
+import { modelFilename } from "#lib/media-download.ts";
 import { m } from "#lib/paraglide/messages.js";
 
 export type GenerationMediaOptions = {
@@ -35,6 +36,15 @@ export function generationMediaItem(
 		output.title ?? (task.prompt ? clipMediaTitle(task.prompt) : undefined);
 	return {
 		type: output.type,
+		...(output.type === "3d"
+			? {
+					filename: modelFilename(
+						output.url ?? "",
+						output.mimeType,
+						output.modelExtension,
+					),
+				}
+			: {}),
 		src: output.url ?? undefined,
 		resolve: output.url ? undefined : options.resolveSource,
 		alt: output.title ?? task.prompt ?? undefined,

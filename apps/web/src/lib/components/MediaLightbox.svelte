@@ -3,6 +3,7 @@ import { imageVariantUrl, mediaPreviewCandidates } from "@neta-art/cohub/media";
 import {
 	AlertCircle,
 	AudioLines,
+	Box,
 	ChevronLeft,
 	ChevronRight,
 	Download,
@@ -20,6 +21,7 @@ import { innerHeight, innerWidth } from "svelte/reactivity/window";
 import { dismissOnBack } from "#lib/back-layers.svelte.ts";
 import AudioPlayer from "#lib/components/AudioPlayer.svelte";
 import ImageViewer from "#lib/components/ImageViewer.svelte";
+import LazyModelPreview from "#lib/components/LazyModelPreview.svelte";
 import MediaAskBar from "#lib/components/MediaAskBar.svelte";
 import MediaFilmstrip from "#lib/components/MediaFilmstrip.svelte";
 import MediaMarkLayer from "#lib/components/MediaMarkLayer.svelte";
@@ -47,6 +49,7 @@ import {
 } from "#lib/media/media-ask.svelte.ts";
 import { screenVariantSize } from "#lib/media/media-info.ts";
 import { mediaFilename } from "#lib/media-download.ts";
+import { remoteModelSource } from "#lib/model3d/remote-source.ts";
 import { EASE_OUT } from "#lib/motion.ts";
 import { m } from "#lib/paraglide/messages.js";
 import MediaImage from "#lib/resource-kit/MediaImage.svelte";
@@ -117,6 +120,17 @@ function imageSrc(src: string) {
 function imageFailed(src: string) {
 	if (imageSrc(src) === src) broken = true;
 	else detail = true;
+}
+
+const coarsePointer =
+	typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+
+function modelSource(item: MediaItem, src: string) {
+	return remoteModelSource({
+		url: src,
+		name: item.filename,
+		mimeType: item.mimeType,
+	});
 }
 
 function aspect(item: MediaItem) {
@@ -259,7 +273,8 @@ function closeThen(run: (() => void) | undefined) {
 function canSwipeFrom(event: PointerEvent) {
 	if (zoomed || marking) return false;
 	const target = event.target instanceof Element ? event.target : null;
-	if (target?.closest("button, a, input, textarea, footer")) return false;
+	if (target?.closest("button, a, input, textarea, footer, [data-model-stage]"))
+		return false;
 	const video = target?.closest("video");
 	return (
 		!video ||
@@ -361,8 +376,12 @@ $effect(() => {
 // Resolve on-demand sources for the visible window.
 $effect(() => {
 	const visible = slides;
+	const active = index;
 	untrack(() => {
-		for (const slot of visible) mediaLightbox.load(slot);
+		for (const slot of visible) {
+			if (slot !== active && mediaLightbox.items[slot]?.type === "3d") continue;
+			mediaLightbox.load(slot);
+		}
 	});
 });
 
@@ -402,7 +421,9 @@ $effect(() => {
 		const target = event.target instanceof Element ? event.target : null;
 		if (
 			event.key !== "Escape" &&
-			target?.closest("input, textarea, select, video, [contenteditable]")
+			target?.closest(
+				"input, textarea, select, video, canvas, [contenteditable]",
+			)
 		)
 			return;
 		switch (event.key) {
@@ -495,6 +516,10 @@ $effect(() => {
 				{@render failed()}
 			{/if}
 		</div>
+	{:else if !active && item.type === "3d"}
+		<MediaImage candidates={previews(item)} alt="" loading="eager" class="max-h-full max-w-full object-contain">
+			{#snippet fallback()}<Box class="h-8 w-8 text-overlay-control-text opacity-50" />{/snippet}
+		</MediaImage>
 	{:else if source.status === "loading"}
 		{@render pending(item)}
 	{:else if source.status === "error"}
@@ -513,6 +538,20 @@ $effect(() => {
 			class="self-stretch"
 			onerror={() => imageFailed(source.src)}
 		/>
+	{:else if item.type === "3d"}
+		{@const model = modelSource(item, source.src)}
+		{#if model}
+			<div class="model-frame">
+				<div class="model-stage" data-model-stage data-lightbox-content>
+					<LazyModelPreview source={model} url={source.src} poster={item.poster} isMobile={coarsePointer} />
+				</div>
+			</div>
+		{:else}
+			<div class="flex flex-col items-center gap-3 px-6 text-center" data-lightbox-content>
+				<Box class="h-8 w-8 text-overlay-control-text opacity-60" strokeWidth={1.5} />
+				<p class="max-w-xs text-[13px] leading-5 text-overlay-control-text">{m.model3d_format_unsupported({}, { locale })}</p>
+			</div>
+		{/if}
 	{:else if active && item.type === "video"}
 		<!-- svelte-ignore a11y_media_has_caption: Generated and shared videos carry no caption tracks. -->
 		<MediaVideo
@@ -554,6 +593,7 @@ $effect(() => {
 	<div
 		bind:this={rootEl}
 		class="fixed inset-0 z-[var(--z-lightbox)] flex flex-col outline-none select-none"
+		class:bg-bg-content={current.type === "3d"}
 		style="touch-action: none;"
 		role="dialog"
 		aria-modal="true"
@@ -690,6 +730,21 @@ $effect(() => {
 {/if}
 
 <style>
+	.model-frame {
+		position: absolute;
+		inset: 0;
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		container-type: size;
+	}
+
+	.model-stage {
+		display: flex;
+		width: min(100cqw, 100cqh);
+		height: min(calc(100cqw + 96px), 100cqh);
+	}
+
 	.control {
 		display: inline-flex;
 		height: 36px;

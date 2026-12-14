@@ -11,9 +11,11 @@ import {
 import { onDestroy } from "svelte";
 import AudioPlayer from "#lib/components/AudioPlayer.svelte";
 import CenteredLoading from "#lib/components/CenteredLoading.svelte";
+import GenerationModelOutput from "#lib/components/generation/GenerationModelOutput.svelte";
 import MessageContentFlow from "#lib/components/MessageContentFlow.svelte";
 import { mediaLightbox } from "#lib/components/media-lightbox.ts";
 import UserIdentity from "#lib/components/UserIdentity.svelte";
+import { generationModelCards } from "#lib/generation/generation-model-cards.ts";
 import MediaImage from "#lib/resource-kit/MediaImage.svelte";
 import MediaVideo from "#lib/resource-kit/MediaVideo.svelte";
 import {
@@ -88,6 +90,10 @@ function openOutputImage(blocks: Record<string, unknown>[], start: number) {
 		images.findIndex(({ index }) => index === start),
 	);
 }
+
+const coarsePointer =
+	typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches;
+let activeModel = $state<{ taskId: string | null; index: number } | null>(null);
 
 const taskDetail = createTaskRunDetailController({
 	getSpaceId: () => spaceId,
@@ -207,6 +213,8 @@ function userTitle(
 			{@const outputContent = taskOutputContent(taskRunDetail, taskRunProgress)}
 			{@const generationBlocks = generationOutputBlocks(taskRunDetail)}
 			{@const outputs = new Map(generationBlocks.length ? toGenerationTaskView(taskRunDetail).outputs.map(output => [output.index, output]) : [])}
+			{@const models = generationModelCards(generationBlocks)}
+			{@const viewing = activeModel?.taskId === taskRunDetail.id ? activeModel.index : models.initial}
 			{@const rawResult = taskRawResult(taskRunDetail)}
 			<div class="space-y-6 sm:space-y-8">
 				<header class="flex flex-col gap-4 border-b border-border-subtle/70 pb-5 lg:flex-row lg:items-start lg:justify-between">
@@ -330,17 +338,29 @@ function userTitle(
 							<div class="space-y-3">
 								<div class="text-[11px] font-medium uppercase tracking-wider text-text-placeholder">{m.task_section_output({}, { locale })}</div>
 								<div class="space-y-3">
-									{#each generationBlocks as block, index}
+									{#each models.indices as index}
+										{@const block = generationBlocks[index]!}
 										{@const blockText = generationBlockText(block)}
-										{@const blockSrc = generationBlockSource(block)}
+										{@const blockSrc = block.type === "3d" ? null : generationBlockSource(block)}
 										{@const blockMeta = generationBlockMeta(block)}
 										{@const output = outputs.get(index)}
+										{@const modelCard = models.cards.get(index)}
 										<div class="rounded-[8px] bg-bg-elevated/35 p-3">
 											<div class="mb-2 flex items-center justify-between gap-3 text-[11px] text-text-tertiary">
-												<span class="truncate">{generationBlockLabel(block, index)}</span>
+												<span class="truncate">{modelCard?.file.name ?? generationBlockLabel(block, index)}</span>
 												{#if blockMeta}<span class="shrink-0 font-mono text-text-placeholder">{blockMeta}</span>{/if}
 											</div>
-											{#if blockText !== null}
+											{#if modelCard}
+												<GenerationModelOutput
+													card={modelCard}
+													active={viewing === index}
+													chosen={activeModel?.taskId === taskRunDetail.id}
+													isMobile={coarsePointer}
+													onActivate={() => (activeModel = { taskId: taskRunDetail.id, index })}
+												/>
+											{:else if block.type === "3d"}
+												<p class="text-xs text-text-secondary">{m.model3d_source_missing({}, { locale })}</p>
+											{:else if blockText !== null}
 												<div class="whitespace-pre-wrap break-words text-[13px] leading-6 text-text-secondary">{blockText}</div>
 											{:else if block.type === "image" && blockSrc}
 												<button type="button" class="block w-full cursor-zoom-in" onclick={() => openOutputImage(generationBlocks, index)}>
