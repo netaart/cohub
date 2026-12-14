@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { ChildProcess, spawn } from "node:child_process";
 import { test } from "node:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { validateSandboxdArchive } from "../../src/commands/sandboxd-binary.js";
+import { stopProcessGroup } from "../../src/runtime/process-group.js";
 import { harnessCommand } from "../../src/runtime/harnesses/index.js";
 
 // Verbatim cmd-shim 9 (npm) and @zkochan/cmd-shim 9 (pnpm) output for bin/codex.js.
@@ -33,3 +36,16 @@ for (const [manager, cmd] of Object.entries(shims)) {
     assert.deepEqual(harnessCommand("codex", ["app-server"], directory), [process.execPath, [join(directory, entry), "app-server"]]);
   });
 }
+
+test("Runtime cleanup and archive checks hide console windows", { skip: process.platform !== "win32" }, async (t) => {
+  const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 15000)"], { windowsHide: true, stdio: "ignore" });
+  t.after(() => { child.kill(); });
+  assert(child.pid);
+  // Observe the real launches even on runners without an interactive desktop.
+  const launches = t.mock.method(ChildProcess.prototype, "spawn");
+  await stopProcessGroup(child.pid);
+  await assert.rejects(validateSandboxdArchive(join(tmpdir(), `missing-${child.pid}.tar.gz`), "windows"), /tar listing failed/);
+  assert.deepEqual(launches.mock.calls.map(({ arguments: [options] }) => [basename(options.file), options.windowsHide]), [
+    ["taskkill", true], ["tar.exe", true],
+  ]);
+});

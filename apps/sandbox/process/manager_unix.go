@@ -28,7 +28,7 @@ func shellCommand(ctx context.Context, command string) (*exec.Cmd, error) {
 	return exec.CommandContext(ctx, commandShell(), "-c", command), nil
 }
 
-func processTreeAttr() *syscall.SysProcAttr {
+func processTreeAttr(_ bool) *syscall.SysProcAttr {
 	return &syscall.SysProcAttr{Setpgid: true}
 }
 

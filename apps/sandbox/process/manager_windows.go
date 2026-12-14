@@ -96,7 +96,15 @@ func isFile(path string) bool {
 }
 
 // The child starts suspended so it cannot create descendants before joining the job.
-func processTreeAttr() *syscall.SysProcAttr {
+func processTreeAttr(shell bool) *syscall.SysProcAttr {
+	if shell {
+		// Give native children of Git Bash a hidden console to inherit rather
+		// than letting them allocate a visible one when they start.
+		return &syscall.SysProcAttr{
+			CreationFlags: windows.CREATE_SUSPENDED | windows.CREATE_NEW_CONSOLE,
+			HideWindow:    true,
+		}
+	}
 	return &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED | windows.CREATE_NO_WINDOW}
 }
 

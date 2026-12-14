@@ -187,6 +187,8 @@ const windowsPrompt = await buildCohubSystemPrompt({
   localWorkspace: { hostRoot: "C:\\Users\\me\\proj", files: {}, skills: [localSkill], mounts: null },
 });
 assert.ok(windowsPrompt.includes("<location>/workspace/.agents/skills/local-skill/SKILL.md</location>"), "Windows hosts keep sandbox paths, which file tools accept");
+assert.match(windowsPrompt, /windowsHide: true.*subprocess\.CREATE_NO_WINDOW/);
+assert.doesNotMatch(localPrompt, /windowsHide/);
 
 const { CONTEXT_FILE_MAX_BYTES } = await import("@cohub/protocol");
 const { capContextFile } = await import("../runtime/system-prompt-builder.js");

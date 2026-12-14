@@ -123,7 +123,7 @@ const tarCommand = (): string => {
 // Reject unexpected paths before extracting the checksum-verified release.
 const listTarGz = (archivePath: string, verbose = false): Promise<string[]> =>
   new Promise((res, rej) => {
-    const child = spawn(tarCommand(), [verbose ? "-tvzf" : "-tzf", archivePath], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(tarCommand(), [verbose ? "-tvzf" : "-tzf", archivePath], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk: Buffer) => {
@@ -156,7 +156,7 @@ export async function validateSandboxdArchive(archivePath: string, goos: string)
 // macOS and Linux), keeping the CLI free of native archive dependencies.
 const extractTarGz = (archivePath: string, cwd: string): Promise<void> =>
   new Promise((res, rej) => {
-    const child = spawn(tarCommand(), ["-xzf", archivePath, "-C", cwd], { stdio: ["ignore", "ignore", "pipe"] });
+    const child = spawn(tarCommand(), ["-xzf", archivePath, "-C", cwd], { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
     let stderr = "";
     child.stderr.on("data", (chunk: Buffer) => {
       stderr += chunk.toString();
