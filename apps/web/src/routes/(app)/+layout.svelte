@@ -60,8 +60,10 @@ import {
 } from "#lib/navigation-transition.ts";
 import { notificationAlerts } from "#lib/notifications/alerts.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
-import { goto, onNavigate } from "$app/navigation";
-import { page } from "$app/state";
+import { leaveStaleClient, staleClient } from "#lib/stale-client.ts";
+import { version } from "$app/env";
+import { beforeNavigate, goto, onNavigate } from "$app/navigation";
+import { navigating, page, updated } from "$app/state";
 import "#lib/theme.svelte.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import { initSpacePinRealtime } from "#lib/stores/space-pins.svelte.ts";
@@ -82,6 +84,16 @@ onNavigate((navigation) => {
 	const kind = resolveMobileSessionNavTransition(fromPath, toPath);
 	if (!kind) return;
 	return beginMobileSessionViewTransition(kind, navigation);
+});
+
+// Leave only after page guards (unsaved work, in-app resources) let it through.
+beforeNavigate(({ to, shallow, willUnload }) => {
+	if (willUnload || shallow || !to) return;
+	if (!updated.current && !staleClient.detected) return;
+	const href = to.url.href;
+	queueMicrotask(() => {
+		if (navigating.to?.url.href === href) leaveStaleClient(version, href);
+	});
 });
 
 const currentPath = $derived(page.url.pathname);

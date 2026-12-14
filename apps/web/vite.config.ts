@@ -180,7 +180,6 @@ export default defineConfig(({ mode }) => {
 						"**/*.{css,html,ico,png,svg,woff2}",
 						"_app/immutable/entry/*.js",
 						"_app/immutable/nodes/*.js",
-						"_app/version.json",
 					],
 					importScripts: ["notification-sw.js"],
 					navigateFallback: undefined,
