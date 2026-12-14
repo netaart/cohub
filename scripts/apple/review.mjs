@@ -70,21 +70,20 @@ for(const [i,id] of ids.entries()){
 const relate=(type,id)=>({data:{type,id}});
 
 for(const r of reviews.data) console.log('REVIEW',r.attributes.platform,r.id,r.attributes.state);
-async function submit(platform) {
-  const {review,items}=states[platform];
-  if(['WAITING_FOR_REVIEW','IN_REVIEW'].includes(review.attributes.state))return;
-  assert(['UNRESOLVED_ISSUES','READY_FOR_REVIEW'].includes(review.attributes.state));
-  assert.equal(items.length,1);
-  assert.equal(items[0].attributes.state,'READY_FOR_REVIEW');
-  const result=await api('/v1/reviewSubmissions/'+review.id,'PATCH',{type:review.type,id:review.id,attributes:{submitted:true}});
-  console.log('SUBMITTED',platform,result.data.id,result.data.attributes.state);
-}
-await submit('MAC_OS');
 const batch=products.filter(p=>!p.group);
 for(const product of batch) assert.equal(product.screenshot.attributes.assetDeliveryState.state,'COMPLETE');
-const ios=refs.IOS;
+const old=states.IOS;
+assert.equal(old.review.attributes.state,'UNRESOLVED_ISSUES');
+assert.equal(old.items.length,1);
+assert.equal(old.item.attributes.state,'READY_FOR_REVIEW');
+const versionId=old.item.relationships.appStoreVersion.data.id;
+assert.equal(versionId,'655f6b45-a5f0-4c8d-bf9e-0e778d16d826');
+const draft=(await api('/v1/reviewSubmissions','POST',{type:'reviewSubmissions',attributes:{platform:'IOS'},relationships:{app:relate('apps','6835715711')}})).data;
+const ios=draft.id;
+console.log('DRAFT',ios,draft.attributes.state);
+assert.equal(draft.attributes.state,'READY_FOR_REVIEW');
 const current=async()=> (await api('/v1/reviewSubmissions/'+ios+'/items?include=appStoreVersion,subscriptionVersion,inAppPurchaseVersion,subscriptionGroupVersion')).data;
-for (const product of [...batch,products[9]]) {
+for (const product of [products[9],...batch]) {
   const {id,group,sub,path}=product;
   const data=(await api(path+'?include=versions'));
   const editions=data.included.filter(v=>v.type.endsWith('Versions'));
@@ -98,3 +97,33 @@ for (const product of [...batch,products[9]]) {
   const result=await api('/v1/reviewSubmissionItems','POST',{type:'reviewSubmissionItems',relationships});
   console.log('ATTACHED',id,result.data.attributes.state);
 }
+
+const desired=products.map(p=>p.editions[0].id).sort();
+const verify=async(withVersion)=>{
+  const items=await current();
+  const related=items.flatMap(i=>Object.values(i.relationships).filter(r=>r.data).map(r=>r.data.id)).sort();
+  assert.deepEqual(related,withVersion?[versionId,...desired].sort():desired);
+  assert(items.every(i=>i.attributes.state==='READY_FOR_REVIEW'));
+  console.log('CHECKED',items.length);
+};
+await verify(false);
+const original=(await api('/v1/reviewSubmissions/'+refs.IOS)).data;
+assert.equal(original.attributes.state,'UNRESOLVED_ISSUES');
+const archived=await api('/v1/reviewSubmissions/'+refs.IOS,'PATCH',{type:'reviewSubmissions',id:refs.IOS,attributes:{canceled:true}});
+console.log('SUPERSEDED',archived.data.attributes.state);
+for(let i=0;i<30;i++) {
+  const previous=(await api('/v1/reviewSubmissions/'+refs.IOS)).data;
+  if(previous.attributes.state==='COMPLETE')break;
+  await delay(2000);
+}
+const relationships={reviewSubmission:relate('reviewSubmissions',ios),appStoreVersion:relate('appStoreVersions',versionId)};
+const added=await api('/v1/reviewSubmissionItems','POST',{type:'reviewSubmissionItems',relationships});
+console.log('VERSION',added.data.attributes.state);
+await verify(true);
+const {data:final,included}=await api('/v1/appStoreVersions/'+versionId+'?include=build,appStoreReviewDetail');
+assert.equal(final.attributes.releaseType,'MANUAL');
+assert.equal(final.attributes.platform,'IOS');
+assert.equal(included.find(x=>x.type==='builds').attributes.version,'78.1');
+assert(included.find(x=>x.type==='appStoreReviewDetails').attributes.notes?.length>80);
+const sent=await api('/v1/reviewSubmissions/'+ios,'PATCH',{type:'reviewSubmissions',id:ios,attributes:{submitted:true}});
+console.log('SUBMITTED',ios,sent.data.attributes.state);
