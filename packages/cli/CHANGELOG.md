@@ -1,5 +1,20 @@
 # @neta-art/cohub-cli
 
+## 10.51.0
+
+### Minor Changes
+
+- 034fee8: Connectors describe their scopes as capabilities with read and write levels (`Connector.capabilities`, `capabilityAccess`, `scopesForAccess`, `feishuScopeImport`). `cohub connections connect --access docs:write calendar:read` grants by capability, and connecting Feishu stops before the consent page when the app has not turned a requested scope on (`connection_scopes_not_enabled`). Connecting again now keeps what was granted without adding the connector's defaults, and an explicit empty `scopes` asks for the required scopes only.
+
+### Patch Changes
+
+- f206245: Keep background Windows Runtimes from opening a terminal or taking focus when unpacking sandboxd or stopping a tool process.
+- Updated dependencies [ebf50af]
+- Updated dependencies [034fee8]
+- Updated dependencies [9220c53]
+- Updated dependencies [244dfbe]
+  - @neta-art/cohub@13.45.0
+
 ## 10.50.1
 
 ### Patch Changes
