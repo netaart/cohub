@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import * as z from "zod";
 import { ApiError, isBillingApiError } from "../lib/billing-api-error.js";
 import {
   BILLING_BALANCE_ACTIVITY_FILTERS,
@@ -238,6 +239,40 @@ router.post("/checkout-confirmation", async (c) => {
       checkoutId,
     });
     return c.json({ confirmation });
+  } catch (error) {
+    if (isBillingApiError(error)) return billingApiErrorResponse(c, error);
+    throw error;
+  }
+});
+
+const appleRequest = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("catalog") }),
+  z.strictObject({ action: z.literal("prepare"), productId: z.uuid(), requestId: z.uuid() }),
+  z.strictObject({ action: z.literal("submit"), signedTransaction: z.string().max(100_000).regex(/^[\w-]+\.[\w-]+\.[\w-]+$/) }),
+  z.strictObject({ action: z.literal("receipt"), receiptId: z.uuid() }),
+]);
+
+router.post("/apple", async (c) => {
+  c.header("Cache-Control", "no-store");
+  const user = useAuth(c);
+  if (user instanceof Response) return user;
+  const appId = config.talesofaiBillingAppleAppId;
+  if (!appId || !billingOperations.status.configured) return c.json({ message: "App Store billing unavailable" }, 503);
+  const scope = { userId: user.uuid, appId };
+  try {
+    const request = appleRequest.safeParse(await readCheckoutBody(c));
+    if (!request.success) return c.json({ message: "Invalid App Store request" }, 400);
+    const input = request.data;
+    switch (input.action) {
+      case "catalog":
+        return c.json(await billingOperations.getAppleCatalog(scope));
+      case "prepare":
+        return c.json(await billingOperations.prepareApplePurchase({ ...scope, productId: input.productId, requestId: input.requestId }));
+      case "submit":
+        return c.json(await billingOperations.submitApplePurchase({ ...scope, signedTransaction: input.signedTransaction }), 202);
+      case "receipt":
+        return c.json(await billingOperations.getAppleReceipt({ ...scope, receiptId: input.receiptId }));
+    }
   } catch (error) {
     if (isBillingApiError(error)) return billingApiErrorResponse(c, error);
     throw error;

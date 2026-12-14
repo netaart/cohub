@@ -6,6 +6,7 @@ import type {
 import { ChevronLeft, ChevronRight, Clock, Loader2 } from "lucide-svelte";
 import { ensureAuth } from "#lib/auth.ts";
 import { handleUnauthorizedError } from "#lib/auth-redirect.ts";
+import { storefront } from "#lib/features/billing/storefront.svelte.ts";
 import { onSettingsPageActive } from "#lib/features/settings/page-context.svelte.ts";
 import { formatDateTime } from "#lib/i18n/format.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
@@ -209,7 +210,7 @@ $effect(() => {
 					</div>
 					<div class="font-mono tabular-nums text-text-secondary sm:text-right">{formatMoney(item.paidAmountUsd > 0 ? item.paidAmountUsd : item.amountUsd, locale)}</div>
 					<div class="flex gap-2 sm:justify-end">
-						{#if item.actions.canPay && item.actions.checkoutUrl && !expired(item)}
+						{#if storefront() === "web" && item.actions.canPay && item.actions.checkoutUrl && !expired(item)}
 							<a href={item.actions.checkoutUrl} class="secondary-key inline-flex h-7 items-center px-2.5 text-[11px] font-medium">{m.billing_pay({}, { locale })}</a>
 						{/if}
 						{#if item.actions.canCancelCheckout || item.actions.canCancelAutoRenew}
