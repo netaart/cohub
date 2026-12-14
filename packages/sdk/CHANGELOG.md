@@ -1,5 +1,17 @@
 # @neta-art/cohub
 
+## 13.45.0
+
+### Minor Changes
+
+- 034fee8: Connectors describe their scopes as capabilities with read and write levels (`Connector.capabilities`, `capabilityAccess`, `scopesForAccess`, `feishuScopeImport`). `cohub connections connect --access docs:write calendar:read` grants by capability, and connecting Feishu stops before the consent page when the app has not turned a requested scope on (`connection_scopes_not_enabled`). Connecting again now keeps what was granted without adding the connector's defaults, and an explicit empty `scopes` asks for the required scopes only.
+
+### Patch Changes
+
+- ebf50af: Display connections notice a dead link: a session whose pings go unanswered twice in a row (10 s), or whose control channel drops without a reason, closes with `lost`, so viewers can reconnect.
+- 9220c53: Stream remote Local Space media and large downloads through versioned file URLs. Fall back to the download endpoint when a file exceeds the inline read limit.
+- 244dfbe: Recover realtime subscriptions after stalled WebSockets and transient authentication failures. Call `client.resumeRealtime()` when the app returns to the foreground to probe the connection or skip reconnect backoff.
+
 ## 13.44.0
 
 ### Minor Changes
