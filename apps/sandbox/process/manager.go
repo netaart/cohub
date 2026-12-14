@@ -146,7 +146,7 @@ func (m *Manager) StartWithOptions(ownerIdentity string, options StartOptions) (
 	// keep the RPC pending forever; the descendant itself remains untouched
 	// unless the process is explicitly aborted or times out.
 	cmd.WaitDelay = processWaitDelay
-	cmd.SysProcAttr = processTreeAttr()
+	cmd.SysProcAttr = processTreeAttr(len(options.Argv) == 0)
 	inheritedEnv := platformEnv(sanitizeInheritedEnv(os.Environ()))
 	// User-provided env vars are appended only if the key doesn't already
 	// exist in the sanitized pod environment. This prevents users from accidentally
