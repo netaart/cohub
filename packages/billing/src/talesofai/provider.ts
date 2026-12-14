@@ -17,6 +17,7 @@ import {
   type CreditTransaction,
   type UsageOverage,
 } from "@talesofai-billing/sdk/admin/credits";
+import { iapCurrencyExponent } from "@talesofai-billing/sdk/admin";
 import { iapFeature, type IapReceipt } from "@talesofai-billing/sdk/admin/iap";
 import { customersFeature } from "@talesofai-billing/sdk/admin/customers";
 import {
@@ -731,6 +732,7 @@ function mapSubscriptionHistoryStatus(
     checkout?.checkout_usable === true &&
     !!checkout.checkout_url;
   const canCancelAutoRenew =
+    !subscription.iap &&
     BILLING_AUTO_RENEW_CANCELABLE_SUBSCRIPTION_STATUSES.includes(
       subscription.status as (typeof BILLING_AUTO_RENEW_CANCELABLE_SUBSCRIPTION_STATUSES)[number],
     ) &&
@@ -744,9 +746,10 @@ function mapSubscriptionHistoryStatus(
     productName: subscription.product_name_snapshot,
     status: subscription.status,
     amountMinor: subscription.amount_snapshot,
-    amountUsd: minorAmountToUsd(subscription.amount_snapshot),
+    amountUsd: subscription.currency_snapshot === "USD" ? minorAmountToUsd(subscription.amount_snapshot) : null,
     paidAmountMinor: subscription.paid_amount_snapshot,
-    paidAmountUsd: minorAmountToUsd(subscription.paid_amount_snapshot),
+    paidAmountUsd: subscription.currency_snapshot === "USD" ? minorAmountToUsd(subscription.paid_amount_snapshot) : null,
+    ...(subscription.iap ? { currencyExponent: iapCurrencyExponent(subscription.currency_snapshot) } : {}),
     currency: subscription.currency_snapshot,
     billingPeriod: subscription.billing_period_snapshot,
     billingIntervalCount: subscription.billing_interval_count_snapshot,

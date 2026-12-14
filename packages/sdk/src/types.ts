@@ -493,9 +493,10 @@ export type BillingSubscriptionHistoryStatus = {
   productName: string;
   status: string;
   amountMinor: number;
-  amountUsd: number;
+  amountUsd: number | null;
+  currencyExponent?: number;
   paidAmountMinor: number;
-  paidAmountUsd: number;
+  paidAmountUsd: number | null;
   currency: string;
   billingPeriod: string;
   billingIntervalCount: number;
