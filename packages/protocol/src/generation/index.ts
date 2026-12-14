@@ -68,6 +68,14 @@ export type GenerationTaskData = {
   reserveHold?: GenerationReserveHold | null;
   appId?: string | null;
   speech?: TurnSpeechTarget;
+  /** Written by the worker once the provider accepts the request; a run that finds it continues that task. */
+  submission?: GenerationTaskSubmission | null;
+};
+
+/** The provider task a generation run submitted, stored on the job before the worker waits for the result. */
+export type GenerationTaskSubmission = {
+  taskId: string;
+  submittedAt: string;
 };
 
 /** Persisted in the task payload so the worker and queued-turn cancellation can release it. */

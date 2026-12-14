@@ -39,6 +39,7 @@ import { modelCategoryFromDeclaration, normalizeUsageAttribution } from "@cohub/
 import { createGenerationTaskFetch } from "../generation-task-fetch.js";
 import { redisCommandClient } from "../redis.js";
 import { enqueueTask } from "./enqueue.js";
+import { parseGenerationTaskSubmission, runGenerationAttempt } from "./generation-submission.js";
 import { registerTask, type TaskHandler } from "./registry.js";
 import { finalizeGenerationSession, markGenerationSessionRunning } from "./generation-session.js";
 import { settleTurnSpeechTask } from "./turn-speech.js";
@@ -98,6 +99,7 @@ function parseGenerationTaskData(data: unknown): GenerationTaskData & { pricing:
     reserveHold: parseGenerationReserveHold(data.reserveHold),
     appId: typeof data.appId === "string" && data.appId ? data.appId : null,
     attribution: normalizeUsageAttribution(data.attribution),
+    submission: parseGenerationTaskSubmission(data.submission),
   };
 }
 
@@ -343,13 +345,27 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
       model: data.model,
       attribution: data.attribution,
     };
-    const result = await withGenerationRetry(
-      () => client.generateResult({
-        model: data.model,
-        content: data.content,
-        parameters: data.parameters,
-        meta: data.meta,
-      }),
+    // A run that finds a provider task from an interrupted run waits for it instead of submitting again.
+    if (data.submission) {
+      console.info("[Generation] resuming provider task", { taskRunId, model: data.model, taskId: data.submission.taskId });
+    }
+    const { result } = await withGenerationRetry(
+      () =>
+        runGenerationAttempt({
+          job,
+          generate: (options) =>
+            client.generateResult(
+              {
+                model: data.model,
+                content: data.content,
+                parameters: data.parameters,
+                meta: data.meta,
+              },
+              options,
+            ),
+          onSubmissionRecordError: (error) =>
+            console.error("[Generation] failed to record the provider task", { taskRunId, model: data.model, error }),
+        }),
       {
         gatewayRequests: () => gatewayRequests,
         onRetry: async (error) => {
