@@ -1,16 +1,11 @@
 import { toSpaceIdPath } from "#lib/stores/space-address.ts";
 
 export type SameSpaceSessionLink = {
-	/** Null for the Space root, which opens a new chat. */
 	sessionId: string | null;
-	/** Turn sequence from `?turn=`, kept verbatim. */
 	turn: string | null;
 };
 
-/**
- * Same-origin link to a session of `spaceId`, or to its bare root, in either
- * address form. Window state in the link is ignored; the caller keeps its own.
- */
+/** Same-origin link to `spaceId` or one of its sessions; the link's window is ignored. */
 export function sameSpaceSessionLink(
 	href: string,
 	base: Pick<URL, "href" | "origin">,

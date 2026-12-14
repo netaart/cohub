@@ -1861,7 +1861,6 @@ async function openSessionTurn(
 	});
 }
 
-/** Session (or new chat) route that keeps the current window. */
 function sessionHref(
 	targetSpaceId: string,
 	sessionId: string | null,
