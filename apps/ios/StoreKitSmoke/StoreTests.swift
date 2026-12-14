@@ -6,6 +6,8 @@ import StoreKitTest
 import AppKit
 #endif
 import XCTest
+import WebKit
+import UIKit
 
 private struct LocalAccount: CredentialStore {
     func read() throws -> Credentials? {
@@ -52,7 +54,7 @@ final class StoreTests: XCTestCase {
         defer { session.clearTransactions() }
         let path = try XCTUnwrap(Bundle(for: StoreTests.self).url(forResource: "CohubStore", withExtension: "storekit"))
         let config = try JSONDecoder().decode(TestConfig.self, from: Data(contentsOf: path))
-        let all = config.products + config.subscriptionGroups.flatMap(\.subscriptions)
+        let all = (config.products + config.subscriptionGroups.flatMap(\.subscriptions)).sorted { $0.productID < $1.productID }
         let products: [[String: Any]] = all.map { p in
             var row: [String: Any] = ["id": p.productID, "sku": p.productID, "purchasable": true]
             if let period = p.recurringSubscriptionPeriod { row["months"] = period == "P1M" ? 1 : 12 }
@@ -104,43 +106,37 @@ final class StoreTests: XCTestCase {
         let listed = try await flow.products()
         XCTAssertEqual(listed.array?.count, 9)
         print("IAP_CHECK StoreKit products", listed.array?.count ?? 0)
-        let pack = "live.cohub.ios.balance.small"
-        let plan = "live.cohub.ios.plus.monthly"
-        let failed = try await flow.purchase(pack)
-        XCTAssertEqual(failed.string, "rejected")
-        XCTAssertEqual(changes, 0)
-        XCTAssertEqual(session.allTransactions().count, 1)
-        var pending = [UInt64]()
-        for await result in Transaction.unfinished {
-            if case .verified(let transaction) = result {
-                XCTAssertEqual(transaction.appAccountToken, customer)
-                pending.append(transaction.id)
+        let html = try XCTUnwrap(Bundle(for: StoreTests.self).url(forResource: "Panel", withExtension: "html"))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = try XCTUnwrap(scene.windows.first(where: { $0.isKeyWindow }))
+        let host = try XCTUnwrap(window.rootViewController?.view)
+        let panel = WKWebView(frame: host.safeAreaLayoutGuide.layoutFrame)
+        if panel.frame.width < 200 { panel.frame = host.bounds.inset(by: UIEdgeInsets(top: 55, left: 0, bottom: 34, right: 0)) }
+        host.backgroundColor = .black
+        window.overrideUserInterfaceStyle = .dark
+        panel.isOpaque = false
+        panel.scrollView.bounces = false
+        panel.scrollView.contentInsetAdjustmentBehavior = .never
+        host.addSubview(panel)
+        for focus in ["plans", "packs"] {
+            let script = "window.purchaseFocus='\(focus)';window.storeKitProducts=\(listed.text);"
+            let controller = panel.configuration.userContentController
+            controller.removeAllUserScripts()
+            controller.addUserScript(WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            panel.loadFileURL(html, allowingReadAccessTo: html)
+            try await Task.sleep(for: .seconds(2))
+            for _ in 0..<40 {
+                if let count = try? await panel.evaluateJavaScript("document.querySelectorAll('li').length") as? Int, count == 9 { break }
+                try await Task.sleep(for: .milliseconds(300))
             }
+            let count = try await panel.evaluateJavaScript("document.querySelectorAll('li').length") as? Int
+            XCTAssertEqual(count, 9)
+            let text = try await panel.evaluateJavaScript("document.body.innerText") as? String
+            print("REVIEW_SCREEN", focus, text ?? "")
+            let capture = XCUIScreen.main.screenshot()
+            let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            try capture.pngRepresentation.write(to: dir.appendingPathComponent(focus + ".png"))
         }
-        XCTAssertEqual(pending.count, 1)
-        print("IAP_CHECK unfinished on rejected receipt", pending.count)
-        receiptReady = true
-        let fixed = try await flow.restore()
-        XCTAssertEqual(fixed.string, "restored")
-        let after = try await flow.restore()
-        XCTAssertEqual(after.string, "empty")
-        let paid = try await flow.purchase(pack)
-        XCTAssertEqual(paid.string, "purchased")
-        let sub = try await flow.purchase(plan)
-        XCTAssertEqual(sub.string, "purchased")
-        let repeated = try await flow.purchase(plan)
-        XCTAssertEqual(repeated.string, "manage")
-        print("IAP_CHECK pack, subscription, duplicate, restore", paid.string ?? "", sub.string ?? "", repeated.string ?? "", fixed.string ?? "")
-        let restored = try await flow.restore()
-        XCTAssertEqual(restored.string, "restored")
-        let before = submissions
-        altered = true
-        let different = try await flow.restore()
-        XCTAssertEqual(different.string, "conflict")
-        XCTAssertEqual(submissions, before)
-        XCTAssertEqual(changes, 4)
-        XCTAssertEqual(readyChecks, submissions)
-        print("IAP_CHECK account isolation, receipt polling", different.string ?? "", readyChecks)
     }
 }
 

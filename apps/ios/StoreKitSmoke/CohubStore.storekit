@@ -5,61 +5,61 @@
     {
       "displayPrice": "10.00",
       "familyShareable": false,
-      "internalID": "9000000006",
+      "internalID": "6846995225",
       "localizations": [
         {
-          "description": "Cohub test",
-          "displayName": "balance_pack_small",
+          "description": "Add $10 to your Cohub usage balance once.",
+          "displayName": "Cohub $10 Balance Pack",
           "locale": "en_US"
         }
       ],
       "productID": "live.cohub.ios.balance.small",
-      "referenceName": "balance_pack_small",
+      "referenceName": "Cohub $10 Balance Pack",
       "type": "Consumable"
     },
     {
       "displayPrice": "30.00",
       "familyShareable": false,
-      "internalID": "9000000007",
+      "internalID": "6846995111",
       "localizations": [
         {
-          "description": "Cohub test",
-          "displayName": "balance_pack_standard",
+          "description": "Add $32 to your Cohub usage balance once.",
+          "displayName": "Cohub $32 Balance Pack",
           "locale": "en_US"
         }
       ],
       "productID": "live.cohub.ios.balance.standard",
-      "referenceName": "balance_pack_standard",
+      "referenceName": "Cohub $32 Balance Pack",
       "type": "Consumable"
     },
     {
       "displayPrice": "100.00",
       "familyShareable": false,
-      "internalID": "9000000008",
+      "internalID": "6846995585",
       "localizations": [
         {
-          "description": "Cohub test",
-          "displayName": "balance_pack_large",
+          "description": "Add $110 to your Cohub usage balance once.",
+          "displayName": "Cohub $110 Balance Pack",
           "locale": "en_US"
         }
       ],
       "productID": "live.cohub.ios.balance.large",
-      "referenceName": "balance_pack_large",
+      "referenceName": "Cohub $110 Balance Pack",
       "type": "Consumable"
     },
     {
       "displayPrice": "200.00",
       "familyShareable": false,
-      "internalID": "9000000009",
+      "internalID": "6846995766",
       "localizations": [
         {
-          "description": "Cohub test",
-          "displayName": "balance_pack_max",
+          "description": "Add $225 to your Cohub usage balance once.",
+          "displayName": "Cohub $225 Balance Pack",
           "locale": "en_US"
         }
       ],
       "productID": "live.cohub.ios.balance.max",
-      "referenceName": "balance_pack_max",
+      "referenceName": "Cohub $225 Balance Pack",
       "type": "Consumable"
     }
   ],
@@ -77,16 +77,16 @@
         {
           "displayPrice": "10.00",
           "familyShareable": false,
-          "internalID": "9000000001",
+          "internalID": "6846996033",
           "localizations": [
             {
-              "description": "Cohub test",
-              "displayName": "plus_monthly_v2",
+              "description": "$11 in usage each month. Renews monthly.",
+              "displayName": "Cohub Plus Monthly",
               "locale": "en_US"
             }
           ],
           "productID": "live.cohub.ios.plus.monthly",
-          "referenceName": "plus_monthly_v2",
+          "referenceName": "Cohub Plus Monthly",
           "type": "RecurringSubscription",
           "recurringSubscriptionPeriod": "P1M",
           "subscriptionGroupID": "22703421",
@@ -98,16 +98,16 @@
         {
           "displayPrice": "96.00",
           "familyShareable": false,
-          "internalID": "9000000002",
+          "internalID": "6846996236",
           "localizations": [
             {
-              "description": "Cohub test",
-              "displayName": "plus_yearly_v2",
+              "description": "$11 in usage each month. Renews yearly.",
+              "displayName": "Cohub Plus Yearly",
               "locale": "en_US"
             }
           ],
           "productID": "live.cohub.ios.plus.yearly",
-          "referenceName": "plus_yearly_v2",
+          "referenceName": "Cohub Plus Yearly",
           "type": "RecurringSubscription",
           "recurringSubscriptionPeriod": "P1Y",
           "subscriptionGroupID": "22703421",
@@ -119,16 +119,16 @@
         {
           "displayPrice": "50.00",
           "familyShareable": false,
-          "internalID": "9000000003",
+          "internalID": "6846995699",
           "localizations": [
             {
-              "description": "Cohub test",
-              "displayName": "pro_monthly_v2",
+              "description": "$58 in usage each month. Renews monthly.",
+              "displayName": "Cohub Pro Monthly",
               "locale": "en_US"
             }
           ],
           "productID": "live.cohub.ios.pro.monthly",
-          "referenceName": "pro_monthly_v2",
+          "referenceName": "Cohub Pro Monthly",
           "type": "RecurringSubscription",
           "recurringSubscriptionPeriod": "P1M",
           "subscriptionGroupID": "22703421",
@@ -140,16 +140,16 @@
         {
           "displayPrice": "479.99",
           "familyShareable": false,
-          "internalID": "9000000004",
+          "internalID": "6846996055",
           "localizations": [
             {
-              "description": "Cohub test",
-              "displayName": "pro_yearly_v2",
+              "description": "$58 in usage each month. Renews yearly.",
+              "displayName": "Cohub Pro Yearly",
               "locale": "en_US"
             }
           ],
           "productID": "live.cohub.ios.pro.yearly",
-          "referenceName": "pro_yearly_v2",
+          "referenceName": "Cohub Pro Yearly",
           "type": "RecurringSubscription",
           "recurringSubscriptionPeriod": "P1Y",
           "subscriptionGroupID": "22703421",
@@ -161,16 +161,16 @@
         {
           "displayPrice": "200.00",
           "familyShareable": false,
-          "internalID": "9000000005",
+          "internalID": "6846995383",
           "localizations": [
             {
-              "description": "Cohub test",
-              "displayName": "max_monthly_v2",
+              "description": "$240 in usage each month. Renews monthly.",
+              "displayName": "Cohub Max Monthly",
               "locale": "en_US"
             }
           ],
           "productID": "live.cohub.ios.max.monthly",
-          "referenceName": "max_monthly_v2",
+          "referenceName": "Cohub Max Monthly",
           "type": "RecurringSubscription",
           "recurringSubscriptionPeriod": "P1M",
           "subscriptionGroupID": "22703421",

@@ -34,6 +34,8 @@ targets:
     platform: iOS
     sources:
       - StoreTests.swift
+      - path: Panel.html
+        buildPhase: resources
       - ../../desktop/macos/Sources/CohubAppleAuth/ApplePurchases.swift
       - path: CohubStore.storekit
         buildPhase: resources
