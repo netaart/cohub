@@ -20,6 +20,7 @@ export function feishuConsole(settings: Record<string, string | undefined>) {
 		appId,
 		security: appId ? `${app}/safe` : null,
 		events: appId ? `${app}/event` : null,
+		scopes: appId ? `${app}/auth` : null,
 	};
 }
 

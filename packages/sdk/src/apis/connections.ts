@@ -77,6 +77,11 @@ export class ConnectionsApi {
     return (await this.transport.request<{ chats: ConnectionChat[] }>(`/api/me/connections/${encodeURIComponent(id)}/chats`)).chats;
   }
 
+  /** The scopes the connection's app has turned on, or null when its service does not say. */
+  async appScopes(id: string) {
+    return (await this.transport.request<{ scopes: string[] | null }>(`/api/me/connections/${encodeURIComponent(id)}/app-scopes`)).scopes;
+  }
+
   activity(id: string) {
     return this.transport.request<ConnectionActivity>(`/api/me/connections/${encodeURIComponent(id)}/activity`);
   }

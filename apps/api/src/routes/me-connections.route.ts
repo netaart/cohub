@@ -160,6 +160,12 @@ router.get("/connections/:id/chats", async (c) => {
   return respond(c, async () => ({ chats: await connectionChats(userId, c.req.param("id")) }));
 });
 
+router.get("/connections/:id/app-scopes", async (c) => {
+  const userId = actor(c, { agent: true });
+  if (userId instanceof Response) return userId;
+  return respond(c, async () => ({ scopes: await connections.appScopes(userId, c.req.param("id")) }));
+});
+
 router.get("/connections/:id/activity", async (c) => {
   const userId = actor(c, { agent: true });
   if (userId instanceof Response) return userId;

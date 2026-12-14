@@ -39,7 +39,6 @@ import {
 	connectionService,
 	connectorName,
 } from "./connector-copy.ts";
-import ScopesNotEnabled from "./ScopesNotEnabled.svelte";
 
 const {
 	connection,
@@ -231,9 +230,7 @@ $effect(() => {
 		</div>
 	{/if}
 
-	{#if flow.notEnabled && connector && !flow.step}
-		<div class="mb-4"><ScopesNotEnabled {connector} {connectors} scopes={flow.notEnabled} {locale} /></div>
-	{:else if failure}
+	{#if failure && !flow.notEnabled}
 		<p class="mb-4 text-[12px] leading-5 break-words text-error-soft" role="alert">{failure}</p>
 	{/if}
 
@@ -286,6 +283,7 @@ $effect(() => {
 				{connectors}
 				{locale}
 				pending={flow.pending}
+				notEnabled={flow.step ? null : flow.notEnabled}
 				onGrant={(scopes) => reconnect({ scopes })}
 				onEdit={() => reconnect({ edit: true })}
 				onRecheck={() => reconnect()}

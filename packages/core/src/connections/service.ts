@@ -288,12 +288,18 @@ export function createConnections(options: ConnectionsOptions) {
     }
   }
 
-  /** Feishu's consent page dead-ends on a scope the app lacks; a list missing a held scope is not trusted. */
-  async function assertScopesEnabled(connector: ConnectorDefinition, fields: ConnectorFields, scopes: readonly string[], granted: readonly string[]) {
+  /** A list missing a scope the connection already holds is not trusted. */
+  async function trustedScopes(connector: ConnectorDefinition, fields: ConnectorFields, granted: readonly string[]) {
     const enabled = await enabledScopes(connector, fields);
     const optional = (scope: string) => !connector.scopes.required.includes(scope);
-    if (!enabled || granted.some((scope) => optional(scope) && !enabled.includes(scope))) return;
-    const off = scopes.filter((scope) => optional(scope) && !enabled.includes(scope));
+    return enabled && !granted.some((scope) => optional(scope) && !enabled.includes(scope)) ? enabled : null;
+  }
+
+  /** Feishu's consent page dead-ends on a scope the app lacks. */
+  async function assertScopesEnabled(connector: ConnectorDefinition, fields: ConnectorFields, scopes: readonly string[], granted: readonly string[]) {
+    const enabled = await trustedScopes(connector, fields, granted);
+    if (!enabled) return;
+    const off = scopes.filter((scope) => !connector.scopes.required.includes(scope) && !enabled.includes(scope));
     if (off.length === 0) return;
     throw new ConnectionError(
       409,
@@ -651,6 +657,11 @@ export function createConnections(options: ConnectionsOptions) {
       const list = connector.chats;
       if (!list || row.status !== "active") return [];
       return call(row, connector, list);
+    },
+
+    async appScopes(userId: string, id: string): Promise<string[] | null> {
+      const row = await findOwned(userId, id);
+      return trustedScopes(connectorOf(row.connector), fieldsOf(row, open(row)), row.scopes);
     },
 
     /** What the gateway's listener signs in with. Only for connectors it can listen on. */
