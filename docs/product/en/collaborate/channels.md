@@ -20,7 +20,7 @@ Cohub supports four external messaging platforms:
 | Platform | Connector | What you provide | External platform prerequisites |
 | --- | --- | --- | --- |
 | **Discord** | `discord_bot` | **Bot Token** | Create or select an application in the Discord Developer Portal, copy the bot token, enable **Message Content Intent**, and invite the bot with the OAuth2 `bot` scope. |
-| **Feishu / Lark** | `feishu_bot` | **Platform** (Feishu or Lark), **App ID**, **App Secret** | Create an Enterprise Self-built app in the Feishu / Lark console, enable Bot capability, configure **Long Connection** event subscriptions, and publish the app. |
+| **Feishu / Lark** | `feishu_bot` | **Platform** (Feishu or Lark), **App ID**, **App Secret** | Create an Enterprise Self-built app in the Feishu / Lark console, enable Bot capability, paste the permissions Cohub shows into **Permissions & Scopes → Batch import**, configure **Long Connection** event subscriptions, and publish the app. |
 | **WeChat** | `wechat` | Nothing to type: scan a QR code | Scan the code with WeChat within **10 minutes** and confirm on your phone (enter the code WeChat shows if asked). |
 | **QQ Bot** | `qq_bot` | **App ID**, **Client Secret** | Create or select a bot on QQ Open Platform (`q.qq.com`), copy **App ID** and **Client Secret**, enable C2C and group message events, and ensure the bot has QQ WebSocket gateway access. |
 

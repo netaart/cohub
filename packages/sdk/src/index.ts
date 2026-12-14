@@ -70,7 +70,7 @@ export type {
   ByokUser,
 } from "@cohub/protocol";
 export type { ByokProvidersChangedEvent } from "@cohub/protocol/realtime";
-export { CONNECTION_AUTHORIZATION_PARAM, CONNECTION_ERROR_CODES, CONNECTION_ERROR_PARAM, CONNECTION_NAME_MAX_LENGTH, CONNECTOR_CHANNELS, CONNECTOR_IDS, connectionTitle, isChannelConnectorId, isConnectorId, SPACE_CHANNEL_ERROR_CODES } from "@cohub/protocol";
+export { CONNECTION_AUTHORIZATION_PARAM, CONNECTION_ERROR_CODES, CONNECTION_ERROR_PARAM, CONNECTION_NAME_MAX_LENGTH, CONNECTOR_CHANNELS, CONNECTOR_IDS, capabilityAccess, capabilityLevels, capabilityScopes, connectionTitle, feishuScopeImport, isChannelConnectorId, isConnectorId, scopesForAccess, SPACE_CHANNEL_ERROR_CODES } from "@cohub/protocol";
 export type { ConnectionActionOptions } from "./apis/connection-action.js";
 export type {
   Connection,
@@ -93,8 +93,10 @@ export type {
   ConnectionEventPayload,
   ConnectionEventType,
   ConnectionMessagePayload,
+  ConnectorAccessLevel,
   ConnectorAction,
   ConnectorActionEffect,
+  ConnectorCapability,
   ConnectorActionFile,
   ConnectorEvent,
   ConnectorField,

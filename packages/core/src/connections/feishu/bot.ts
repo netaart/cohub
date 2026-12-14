@@ -1,19 +1,21 @@
 import type { ConnectionEventType } from "@cohub/protocol";
 import * as z from "zod";
 import {
-  CredentialsRejectedError,
+  capabilityOf,
   defineAction,
   downloadOf,
   requireUpload,
+  scopesOf,
   ServiceResponseError,
   uploadBlob,
+  type ConnectorActionDefinition,
   type ConnectorContext,
   type ConnectorDefinition,
   type ConnectorEventDefinition,
   type ConnectorUpload,
   type ListedChat,
 } from "../connector.js";
-import { FEISHU_APP_FIELDS, FEISHU_APP_REJECTED, feishuCall, feishuData, feishuFile, pageOf } from "./api.js";
+import { APP_SCOPES_SCOPE, appScopes, FEISHU_APP_FIELDS, feishuCall, feishuData, feishuFile, issueTenantToken, pageOf } from "./api.js";
 
 type BotInfo = { app_name?: string; avatar_url?: string; open_id?: string };
 
@@ -136,54 +138,225 @@ const EVENTS = {
   },
 } satisfies Record<ConnectionEventType<"feishu_bot">, ConnectorEventDefinition>;
 
+const actions = {
+  send_message: defineAction({
+    description: "Send a message as the bot to a chat it is in, or to a user in its organization. Use text for plain text, or msgType with content for rich text (post) and cards (interactive).",
+    effect: "write",
+    scopes: ["im:message:send_as_bot"],
+    input: withMessage({
+      receiveIdType: z.enum(RECEIVER_TYPES).default("chat_id"),
+      receiveId: z.string().min(1).describe("The chat id (oc_…), or the user's id or email per receiveIdType"),
+      uuid: z.string().min(1).max(50).optional().describe("Idempotency key: the same uuid within an hour sends once"),
+    }),
+    async run(context, input) {
+      return sent(await feishuData(context, "/im/v1/messages", {
+        method: "POST",
+        query: { receive_id_type: input.receiveIdType },
+        body: { receive_id: input.receiveId, ...message(input), uuid: input.uuid },
+      }));
+    },
+  }),
+  reply_message: defineAction({
+    description: "Reply to a message as the bot, optionally in its thread.",
+    effect: "write",
+    scopes: ["im:message:send_as_bot"],
+    input: withMessage({
+      messageId: z.string().min(1).describe("The message id (om_…)"),
+      inThread: z.boolean().optional(),
+      uuid: z.string().min(1).max(50).optional(),
+    }),
+    async run(context, input) {
+      return sent(await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}/reply`, {
+        method: "POST",
+        body: { ...message(input), reply_in_thread: input.inThread, uuid: input.uuid },
+      }));
+    },
+  }),
+  list_chats: defineAction({
+    description: "Chats the bot is in.",
+    effect: "read",
+    scopes: ["im:chat:read"],
+    input: z.object({ pageSize: z.number().int().min(1).max(100).optional(), pageToken: z.string().min(1).optional() }),
+    async run(context, input) {
+      return pageOf(await feishuData(context, "/im/v1/chats", { query: { page_size: input.pageSize, page_token: input.pageToken } }));
+    },
+  }),
+  get_chat: defineAction({
+    description: "A chat's name, description, owner and member counts.",
+    effect: "read",
+    scopes: ["im:chat:read"],
+    input: z.object({ chatId: z.string().min(1).describe("The chat id (oc_…)") }),
+    async run(context, input) {
+      return feishuData(context, `/im/v1/chats/${encodeURIComponent(input.chatId)}`);
+    },
+  }),
+  list_messages: defineAction({
+    description: "Messages in a chat the bot is in, newest first by default, with parsed content. Times are Unix seconds.",
+    effect: "read",
+    scopes: ["im:message:readonly", "im:message.group_msg"],
+    input: z.object({
+      chatId: z.string().min(1).describe("The chat id (oc_…)"),
+      startTime: z.number().int().nonnegative().optional(),
+      endTime: z.number().int().nonnegative().optional(),
+      order: z.enum(["newest", "oldest"]).default("newest"),
+      pageSize: z.number().int().min(1).max(50).optional(),
+      pageToken: z.string().min(1).optional(),
+    }),
+    async run(context, input) {
+      const page = pageOf(await feishuData(context, "/im/v1/messages", {
+        query: {
+          container_id_type: "chat",
+          container_id: input.chatId,
+          start_time: input.startTime,
+          end_time: input.endTime,
+          sort_type: input.order === "newest" ? "ByCreateTimeDesc" : "ByCreateTimeAsc",
+          page_size: input.pageSize,
+          page_token: input.pageToken,
+        },
+      }));
+      return { ...page, items: (page.items as Array<Record<string, unknown>>).map(messageOf) };
+    },
+  }),
+  get_message: defineAction({
+    description: "A message as Feishu gives it, with content parsed. For a merged forward, forwarded lists the messages it carries.",
+    effect: "read",
+    scopes: ["im:message:readonly"],
+    input: z.object({ messageId }),
+    async run(context, input) {
+      const data = await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}`);
+      const items = (Array.isArray(data.items) ? data.items : []) as Array<Record<string, unknown>>;
+      const [message, ...forwarded] = items.map(messageOf);
+      if (!message) throw new ServiceResponseError(404, `Message ${input.messageId} was not found`, data);
+      return { ...message, forwarded };
+    },
+  }),
+  edit_message: defineAction({
+    description: "Edit a message the bot sent. Text and post change in place; an interactive card's content is replaced (cards need update_multi or a shared card).",
+    effect: "write",
+    scopes: ["im:message:update"],
+    input: withMessage({ messageId }),
+    async run(context, input) {
+      const body = message(input);
+      const path = `/im/v1/messages/${encodeURIComponent(input.messageId)}`;
+      if (body.msg_type === "interactive") await feishuData(context, path, { method: "PATCH", body: { content: body.content } });
+      else await feishuData(context, path, { method: "PUT", body });
+      return { messageId: input.messageId };
+    },
+  }),
+  recall_message: defineAction({
+    description: "Recall (delete) a message the bot sent.",
+    effect: "write",
+    scopes: ["im:message:recall"],
+    input: z.object({ messageId }),
+    async run(context, input) {
+      await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}`, { method: "DELETE" });
+      return { messageId: input.messageId };
+    },
+  }),
+  add_reaction: defineAction({
+    description: "React to a message as the bot. emoji is a Feishu emoji type such as THUMBSUP, OK, DONE or SMILE. Keep reactionId to take it back.",
+    effect: "write",
+    scopes: ["im:message.reactions:write_only"],
+    input: z.object({ messageId, emoji: z.string().min(1).max(64) }),
+    async run(context, input) {
+      const data = await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}/reactions`, {
+        method: "POST",
+        body: { reaction_type: { emoji_type: input.emoji } },
+      });
+      return { reactionId: data.reaction_id ?? null };
+    },
+  }),
+  remove_reaction: defineAction({
+    description: "Take back a reaction the bot added.",
+    effect: "write",
+    scopes: ["im:message.reactions:write_only"],
+    input: z.object({ messageId, reactionId: z.string().min(1) }),
+    async run(context, input) {
+      await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}/reactions/${encodeURIComponent(input.reactionId)}`, { method: "DELETE" });
+      return { reactionId: input.reactionId };
+    },
+  }),
+  list_chat_members: defineAction({
+    description: "People in a chat the bot is in (bots are not listed).",
+    effect: "read",
+    scopes: ["im:chat.members:read"],
+    input: z.object({ chatId: z.string().min(1).describe("The chat id (oc_…)"), pageSize: z.number().int().min(1).max(100).optional(), pageToken: z.string().min(1).optional() }),
+    async run(context, input) {
+      const data = await feishuData(context, `/im/v1/chats/${encodeURIComponent(input.chatId)}/members`, {
+        query: { member_id_type: "open_id", page_size: input.pageSize, page_token: input.pageToken },
+      });
+      return { ...pageOf(data), memberTotal: data.member_total ?? null };
+    },
+  }),
+  send_file: defineAction({
+    description: "Send a file as the bot. Images show inline, .opus as voice, .mp4 as video, anything else as a file. Up to 30 MB (images 10 MB). Send to a chat or user, or reply to a message.",
+    effect: "write",
+    scopes: ["im:message:send_as_bot", "im:resource"],
+    file: "upload",
+    input: z.object({
+      receiveIdType: z.enum(RECEIVER_TYPES).default("chat_id"),
+      receiveId: z.string().min(1).optional().describe("The chat id (oc_…), or the user's id or email per receiveIdType; omit when replying"),
+      replyTo: z.string().min(1).optional().describe("A message to reply to instead"),
+      inThread: z.boolean().optional(),
+      as: z.enum(["auto", "image", "file"]).default("auto"),
+    }).refine((input) => Boolean(input.receiveId) !== Boolean(input.replyTo), "Pass receiveId or replyTo"),
+    async run(context, input, file) {
+      const media = await uploadMessageMedia(context, requireUpload(file), input.as);
+      if (input.replyTo) {
+        return sent(await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.replyTo)}/reply`, {
+          method: "POST",
+          body: { ...media, reply_in_thread: input.inThread },
+        }));
+      }
+      return sent(await feishuData(context, "/im/v1/messages", {
+        method: "POST",
+        query: { receive_id_type: input.receiveIdType },
+        body: { receive_id: input.receiveId, ...media },
+      }));
+    },
+  }),
+  download_resource: defineAction({
+    description: "Download an image, file, voice or video from a message. Pass its key (image_key or file_key in the message content). Files the bot sent itself cannot be downloaded this way.",
+    effect: "read",
+    scopes: ["im:resource"],
+    file: "download",
+    input: z.object({
+      messageId,
+      key: z.string().min(1).describe("image_key (img_…) or file_key (file_…)"),
+      type: z.enum(["image", "file"]).optional().describe("Defaults from the key: img_ is an image"),
+    }),
+    async run(context, input) {
+      const type = input.type ?? (input.key.startsWith("img_") ? "image" : "file");
+      const response = await feishuFile(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}/resources/${encodeURIComponent(input.key)}`, { type });
+      return downloadOf(response, input.key);
+    },
+  }),
+} satisfies Record<string, ConnectorActionDefinition>;
+
+const pick = <T extends Record<string, unknown>, K extends keyof T>(from: T, ...keys: K[]) =>
+  Object.fromEntries(keys.map((key) => [key, from[key]])) as Pick<T, K>;
+
+const CAPABILITIES = {
+  chat: {
+    actions: pick(actions, "send_message", "reply_message", "send_file", "get_message", "download_resource", "list_chats", "get_chat"),
+    events: pick(EVENTS, "message", "message.deleted", "interaction", "bot.added", "bot.removed", "direct.opened", "document.edited", "base.records_changed", "calendar.changed"),
+  },
+  group_messages: { actions: pick(actions, "list_messages"), events: {} },
+  members: { actions: pick(actions, "list_chat_members"), events: pick(EVENTS, "member.joined", "member.left") },
+  reactions: { actions: pick(actions, "add_reaction", "remove_reaction"), events: pick(EVENTS, "reaction.added", "reaction.removed") },
+  edits: { actions: pick(actions, "edit_message", "recall_message"), events: {} },
+};
+
+const capabilities = Object.entries(CAPABILITIES).map(([id, group]) => capabilityOf(id, group.actions, group.events));
+
 export const feishuBotConnector: ConnectorDefinition = {
   id: "feishu_bot",
   name: "Feishu Bot",
   fields: FEISHU_APP_FIELDS,
-  auth: {
-    type: "credentials",
-    async issue({ fields, fetch, signal }) {
-      try {
-        const envelope = await feishuCall({ settings: fields, fetch, signal }, "/auth/v3/tenant_access_token/internal", {
-          method: "POST",
-          body: { app_id: fields.appId, app_secret: fields.appSecret },
-        });
-        const token = envelope.tenant_access_token;
-        if (typeof token !== "string" || !token) throw new ServiceResponseError(502, "No tenant_access_token in the response", envelope);
-        return { accessToken: token, expiresAt: typeof envelope.expire === "number" ? Date.now() + envelope.expire * 1000 : null };
-      } catch (error) {
-        const code = error instanceof ServiceResponseError ? (error.body as { code?: unknown } | null)?.code : undefined;
-        if (typeof code === "number" && FEISHU_APP_REJECTED.has(code)) throw new CredentialsRejectedError((error as Error).message);
-        throw error;
-      }
-    },
-  },
-  scopes: {
-    required: [],
-    default: [
-      "im:message:send_as_bot",
-      "im:message:readonly",
-      "im:message.p2p_msg:readonly",
-      "im:message.group_at_msg:readonly",
-      "im:resource",
-      "im:chat:read",
-      "im:message.reactions:read",
-    ],
-    supported: [
-      "im:message:send_as_bot",
-      "im:message:readonly",
-      "im:message.p2p_msg:readonly",
-      "im:message.group_at_msg:readonly",
-      "im:message.group_msg",
-      "im:resource",
-      "im:chat:read",
-      "im:chat.members:read",
-      "im:message:update",
-      "im:message:recall",
-      "im:message.reactions:read",
-      "im:message.reactions:write_only",
-    ],
-  },
+  auth: { type: "credentials", issue: issueTenantToken },
+  scopes: scopesOf([APP_SCOPES_SCOPE], capabilities, { chat: "write", reactions: "read" }),
+  capabilities,
+  enabledScopes: (context) => appScopes(context, "tenant"),
   exclusive: false,
   app: (settings) => settings.appId || null,
   events: EVENTS,
@@ -204,198 +377,5 @@ export const feishuBotConnector: ConnectorDefinition = {
     }
     return chats;
   },
-  actions: {
-    send_message: defineAction({
-      description: "Send a message as the bot to a chat it is in, or to a user in its organization. Use text for plain text, or msgType with content for rich text (post) and cards (interactive).",
-      effect: "write",
-      scopes: ["im:message:send_as_bot"],
-      input: withMessage({
-        receiveIdType: z.enum(RECEIVER_TYPES).default("chat_id"),
-        receiveId: z.string().min(1).describe("The chat id (oc_…), or the user's id or email per receiveIdType"),
-        uuid: z.string().min(1).max(50).optional().describe("Idempotency key: the same uuid within an hour sends once"),
-      }),
-      async run(context, input) {
-        return sent(await feishuData(context, "/im/v1/messages", {
-          method: "POST",
-          query: { receive_id_type: input.receiveIdType },
-          body: { receive_id: input.receiveId, ...message(input), uuid: input.uuid },
-        }));
-      },
-    }),
-    reply_message: defineAction({
-      description: "Reply to a message as the bot, optionally in its thread.",
-      effect: "write",
-      scopes: ["im:message:send_as_bot"],
-      input: withMessage({
-        messageId: z.string().min(1).describe("The message id (om_…)"),
-        inThread: z.boolean().optional(),
-        uuid: z.string().min(1).max(50).optional(),
-      }),
-      async run(context, input) {
-        return sent(await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}/reply`, {
-          method: "POST",
-          body: { ...message(input), reply_in_thread: input.inThread, uuid: input.uuid },
-        }));
-      },
-    }),
-    list_chats: defineAction({
-      description: "Chats the bot is in.",
-      effect: "read",
-      scopes: ["im:chat:read"],
-      input: z.object({ pageSize: z.number().int().min(1).max(100).optional(), pageToken: z.string().min(1).optional() }),
-      async run(context, input) {
-        return pageOf(await feishuData(context, "/im/v1/chats", { query: { page_size: input.pageSize, page_token: input.pageToken } }));
-      },
-    }),
-    get_chat: defineAction({
-      description: "A chat's name, description, owner and member counts.",
-      effect: "read",
-      scopes: ["im:chat:read"],
-      input: z.object({ chatId: z.string().min(1).describe("The chat id (oc_…)") }),
-      async run(context, input) {
-        return feishuData(context, `/im/v1/chats/${encodeURIComponent(input.chatId)}`);
-      },
-    }),
-    list_messages: defineAction({
-      description: "Messages in a chat the bot is in, newest first by default, with parsed content. Times are Unix seconds.",
-      effect: "read",
-      scopes: ["im:message:readonly", "im:message.group_msg"],
-      input: z.object({
-        chatId: z.string().min(1).describe("The chat id (oc_…)"),
-        startTime: z.number().int().nonnegative().optional(),
-        endTime: z.number().int().nonnegative().optional(),
-        order: z.enum(["newest", "oldest"]).default("newest"),
-        pageSize: z.number().int().min(1).max(50).optional(),
-        pageToken: z.string().min(1).optional(),
-      }),
-      async run(context, input) {
-        const page = pageOf(await feishuData(context, "/im/v1/messages", {
-          query: {
-            container_id_type: "chat",
-            container_id: input.chatId,
-            start_time: input.startTime,
-            end_time: input.endTime,
-            sort_type: input.order === "newest" ? "ByCreateTimeDesc" : "ByCreateTimeAsc",
-            page_size: input.pageSize,
-            page_token: input.pageToken,
-          },
-        }));
-        return { ...page, items: (page.items as Array<Record<string, unknown>>).map(messageOf) };
-      },
-    }),
-    get_message: defineAction({
-      description: "A message as Feishu gives it, with content parsed. For a merged forward, forwarded lists the messages it carries.",
-      effect: "read",
-      scopes: ["im:message:readonly"],
-      input: z.object({ messageId }),
-      async run(context, input) {
-        const data = await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}`);
-        const items = (Array.isArray(data.items) ? data.items : []) as Array<Record<string, unknown>>;
-        const [message, ...forwarded] = items.map(messageOf);
-        if (!message) throw new ServiceResponseError(404, `Message ${input.messageId} was not found`, data);
-        return { ...message, forwarded };
-      },
-    }),
-    edit_message: defineAction({
-      description: "Edit a message the bot sent. Text and post change in place; an interactive card's content is replaced (cards need update_multi or a shared card).",
-      effect: "write",
-      scopes: ["im:message:update"],
-      input: withMessage({ messageId }),
-      async run(context, input) {
-        const body = message(input);
-        const path = `/im/v1/messages/${encodeURIComponent(input.messageId)}`;
-        if (body.msg_type === "interactive") await feishuData(context, path, { method: "PATCH", body: { content: body.content } });
-        else await feishuData(context, path, { method: "PUT", body });
-        return { messageId: input.messageId };
-      },
-    }),
-    recall_message: defineAction({
-      description: "Recall (delete) a message the bot sent.",
-      effect: "write",
-      scopes: ["im:message:recall"],
-      input: z.object({ messageId }),
-      async run(context, input) {
-        await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}`, { method: "DELETE" });
-        return { messageId: input.messageId };
-      },
-    }),
-    add_reaction: defineAction({
-      description: "React to a message as the bot. emoji is a Feishu emoji type such as THUMBSUP, OK, DONE or SMILE. Keep reactionId to take it back.",
-      effect: "write",
-      scopes: ["im:message.reactions:write_only"],
-      input: z.object({ messageId, emoji: z.string().min(1).max(64) }),
-      async run(context, input) {
-        const data = await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}/reactions`, {
-          method: "POST",
-          body: { reaction_type: { emoji_type: input.emoji } },
-        });
-        return { reactionId: data.reaction_id ?? null };
-      },
-    }),
-    remove_reaction: defineAction({
-      description: "Take back a reaction the bot added.",
-      effect: "write",
-      scopes: ["im:message.reactions:write_only"],
-      input: z.object({ messageId, reactionId: z.string().min(1) }),
-      async run(context, input) {
-        await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}/reactions/${encodeURIComponent(input.reactionId)}`, { method: "DELETE" });
-        return { reactionId: input.reactionId };
-      },
-    }),
-    list_chat_members: defineAction({
-      description: "People in a chat the bot is in (bots are not listed).",
-      effect: "read",
-      scopes: ["im:chat.members:read"],
-      input: z.object({ chatId: z.string().min(1).describe("The chat id (oc_…)"), pageSize: z.number().int().min(1).max(100).optional(), pageToken: z.string().min(1).optional() }),
-      async run(context, input) {
-        const data = await feishuData(context, `/im/v1/chats/${encodeURIComponent(input.chatId)}/members`, {
-          query: { member_id_type: "open_id", page_size: input.pageSize, page_token: input.pageToken },
-        });
-        return { ...pageOf(data), memberTotal: data.member_total ?? null };
-      },
-    }),
-    send_file: defineAction({
-      description: "Send a file as the bot. Images show inline, .opus as voice, .mp4 as video, anything else as a file. Up to 30 MB (images 10 MB). Send to a chat or user, or reply to a message.",
-      effect: "write",
-      scopes: ["im:message:send_as_bot", "im:resource"],
-      file: "upload",
-      input: z.object({
-        receiveIdType: z.enum(RECEIVER_TYPES).default("chat_id"),
-        receiveId: z.string().min(1).optional().describe("The chat id (oc_…), or the user's id or email per receiveIdType; omit when replying"),
-        replyTo: z.string().min(1).optional().describe("A message to reply to instead"),
-        inThread: z.boolean().optional(),
-        as: z.enum(["auto", "image", "file"]).default("auto"),
-      }).refine((input) => Boolean(input.receiveId) !== Boolean(input.replyTo), "Pass receiveId or replyTo"),
-      async run(context, input, file) {
-        const media = await uploadMessageMedia(context, requireUpload(file), input.as);
-        if (input.replyTo) {
-          return sent(await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.replyTo)}/reply`, {
-            method: "POST",
-            body: { ...media, reply_in_thread: input.inThread },
-          }));
-        }
-        return sent(await feishuData(context, "/im/v1/messages", {
-          method: "POST",
-          query: { receive_id_type: input.receiveIdType },
-          body: { receive_id: input.receiveId, ...media },
-        }));
-      },
-    }),
-    download_resource: defineAction({
-      description: "Download an image, file, voice or video from a message. Pass its key (image_key or file_key in the message content). Files the bot sent itself cannot be downloaded this way.",
-      effect: "read",
-      scopes: ["im:resource"],
-      file: "download",
-      input: z.object({
-        messageId,
-        key: z.string().min(1).describe("image_key (img_…) or file_key (file_…)"),
-        type: z.enum(["image", "file"]).optional().describe("Defaults from the key: img_ is an image"),
-      }),
-      async run(context, input) {
-        const type = input.type ?? (input.key.startsWith("img_") ? "image" : "file");
-        const response = await feishuFile(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}/resources/${encodeURIComponent(input.key)}`, { type });
-        return downloadOf(response, input.key);
-      },
-    }),
-  },
+  actions,
 };

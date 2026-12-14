@@ -31,6 +31,11 @@ export function describeConnector(connector: ConnectorDefinition, available: boo
       ...(field.placeholder ? { placeholder: field.placeholder } : {}),
     })),
     scopes: { default: [...connector.scopes.default], supported: [...connector.scopes.supported] },
+    capabilities: (connector.capabilities ?? []).map((capability) => ({
+      id: capability.id,
+      read: capability.read && [...capability.read],
+      write: capability.write && [...capability.write],
+    })),
     actions: Object.entries(connector.actions).map(([name, action]) => ({
       name,
       description: action.description,

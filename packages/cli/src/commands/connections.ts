@@ -1,10 +1,10 @@
 import { readFile, stat, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { type Connection, type ConnectionAuthorization, type ConnectionsResponse, type Connector, connectionTitle } from "@neta-art/cohub";
+import { type Connection, type ConnectionAuthorization, type ConnectionsResponse, type Connector, connectionTitle, feishuScopeImport } from "@neta-art/cohub";
 import type { Command } from "commander";
 import { createClient } from "../client.js";
-import { formatAction, formatCatalog, formatConnectors } from "../connector-catalog.js";
+import { accessScopes, formatAccess, formatAction, formatCatalog, formatConnectors } from "../connector-catalog.js";
 import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok, table } from "../output.js";
 
 const POLL_MS = 2_000;
@@ -205,6 +205,7 @@ on Cohub's servers.
     .description("Connect an account, or connect it again to grant more scopes or update its credentials")
     .option("--field <key=value...>", "A field of the app you bring, such as appId or brand (feishu, lark)")
     .option("--connection <id>", "Connect again with this connection's app and saved secret")
+    .option("--access <capability...>", "What to grant, such as docs:write calendar:read (see `cohub connections actions <connector>`)")
     .option("--scope <scope...>", "Scopes to request (default: the connector's default scopes)")
     .option("--no-wait", "Print the link and exit; the browser finishes connecting")
     .option("--json", "Output as JSON")
@@ -219,27 +220,43 @@ secret; to change it, connect again with --field appId (and brand) instead.
 Examples:
   cohub connections connect discord
   cohub connections connect discord --scope identify guilds.members.read
+  cohub connections connect feishu --connection <id> --access docs:write calendar:read
   cohub connections connect feishu --field appId=cli_xxx
   cohub connections connect feishu_bot --field appId=cli_xxx --field brand=lark < secret.txt
   cohub connections connect discord_bot < token.txt
   cohub connections connect feishu --connection <id>
 `)
-    .action(async (connector: string, opts: { field?: string[]; connection?: string; scope?: string[]; wait: boolean; json?: boolean }) => {
+    .action(async (connector: string, opts: { field?: string[]; connection?: string; access?: string[]; scope?: string[]; wait: boolean; json?: boolean }) => {
       const client = createClient();
       try {
         const { connectors, redirectUri } = await client.connections.list();
         const target = connectors.find((item) => item.id === connector);
         if (!target) error(`Unknown connector "${connector}"`, `Available: ${connectors.map((item) => item.id).join(", ")}`);
+        let scopes = opts.scope;
+        if (opts.access && target.connect !== "oauth") {
+          error(`${target.name} gets its permissions in its app's developer console, not from --access`);
+        }
+        if (opts.access) {
+          try {
+            scopes = [...new Set([...(scopes ?? []), ...accessScopes(target, opts.access)])];
+          } catch (e) {
+            error((e as Error).message);
+          }
+        }
         const fields = await collectFields(target, opts.field, Boolean(opts.connection));
         if (target.connect === "credentials") {
           const connection = await client.connections.create({ connector: target.id, fields, connection: opts.connection });
           if (jsonRequested(opts)) return outJson(connection);
-          return ok(`Connected ${target.name} as ${connectionTitle(connection)} · ${connection.id}`);
+          const access = connection.scopes.length > 0 ? formatAccess(target, connection) : null;
+          return ok(`Connected ${target.name} as ${connectionTitle(connection)} · ${connection.id}${access ? `\n  In the app: ${access}` : ""}`);
         }
         if (fields && !opts.connection) {
-          process.stderr.write(`\n  Your app needs this redirect URL: ${redirectUri}\n  and these scopes enabled: ${target.scopes.default.join(" ")}\n`);
+          const enable = target.id === "feishu"
+            ? `paste this into Permissions & Scopes › Batch import, then publish a version:\n  ${JSON.stringify(feishuScopeImport(connectors))}`
+            : `these scopes enabled: ${target.scopes.supported.join(" ")}`;
+          process.stderr.write(`\n  Your app needs this redirect URL: ${redirectUri}\n  and ${enable}\n`);
         }
-        const authorization = await client.connections.authorize({ connector: target.id, scopes: opts.scope, fields, connection: opts.connection });
+        const authorization = await client.connections.authorize({ connector: target.id, scopes, fields, connection: opts.connection });
         if (!opts.wait) return jsonRequested(opts) ? outJson(authorization) : console.log(authorization.url);
         process.stderr.write(target.connect === "qr"
           ? `\n  Open this link and scan the code with ${target.name}:\n  ${authorization.url}\n\n  Waiting for the scan…\n`

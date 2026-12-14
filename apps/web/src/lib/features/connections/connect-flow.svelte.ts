@@ -2,6 +2,7 @@ import type { Connection, Connector } from "@neta-art/cohub";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
+import { scopesNotEnabled } from "./capabilities.ts";
 import {
 	type ConnectionScan,
 	followScan,
@@ -28,6 +29,7 @@ export class ConnectFlow {
 	step = $state<ConnectStep | null>(null);
 	pending = $state(false);
 	error = $state("");
+	notEnabled = $state<string[] | null>(null);
 	#following: ReturnType<typeof followScan> | null = null;
 	#run = 0;
 
@@ -82,11 +84,14 @@ export class ConnectFlow {
 		return this.#create(connector, connection, {});
 	}
 
-	submitFields(fields: Record<string, string>) {
+	submitFields(fields: Record<string, string>, scopes?: string[]) {
 		const step = this.step;
 		if (step?.kind !== "form") return;
 		if (step.connector.connect === "oauth")
-			return this.#authorize(step.connector, step.connection, { fields });
+			return this.#authorize(step.connector, step.connection, {
+				fields,
+				scopes,
+			});
 		return this.#create(step.connector, step.connection, fields);
 	}
 
@@ -110,6 +115,7 @@ export class ConnectFlow {
 		this.step = null;
 		this.pending = false;
 		this.error = "";
+		this.notEnabled = null;
 	}
 
 	async #authorize(
@@ -120,6 +126,7 @@ export class ConnectFlow {
 		const run = this.#run;
 		this.pending = true;
 		this.error = "";
+		this.notEnabled = null;
 		try {
 			const authorization = await sdk.connections.authorize({
 				connector: connector.id,
@@ -131,6 +138,7 @@ export class ConnectFlow {
 		} catch (caught) {
 			if (run !== this.#run) return;
 			this.pending = false;
+			this.notEnabled = scopesNotEnabled(caught);
 			this.#fail(
 				caught,
 				m.connections_start_failed({}, { locale: this.#locale }),

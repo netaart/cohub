@@ -1,4 +1,4 @@
-import { fetchJson, ServiceResponseError, type ConnectorContext, type ConnectorFieldDefinition, type ConnectorFields } from "../connector.js";
+import { CredentialsRejectedError, fetchJson, ServiceResponseError, type ConnectorContext, type ConnectorFieldDefinition, type ConnectorFields, type IssuedToken } from "../connector.js";
 
 export const FEISHU_BRANDS = {
   feishu: { open: "https://open.feishu.cn/open-apis", accounts: "https://accounts.feishu.cn/open-apis" },
@@ -74,3 +74,39 @@ export const pageOf = (data: Record<string, unknown>) => ({
   hasMore: data.has_more === true,
   pageToken: typeof data.page_token === "string" && data.page_token ? data.page_token : null,
 });
+
+type AppContext = { fields: ConnectorFields; fetch: typeof fetch; signal: AbortSignal };
+
+export async function issueTenantToken({ fields, fetch, signal }: AppContext): Promise<IssuedToken> {
+  try {
+    const envelope = await feishuCall({ settings: fields, fetch, signal }, "/auth/v3/tenant_access_token/internal", {
+      method: "POST",
+      body: { app_id: fields.appId, app_secret: fields.appSecret },
+    });
+    const token = envelope.tenant_access_token;
+    if (typeof token !== "string" || !token) throw new ServiceResponseError(502, "No tenant_access_token in the response", envelope);
+    return { accessToken: token, expiresAt: typeof envelope.expire === "number" ? Date.now() + envelope.expire * 1000 : null };
+  } catch (error) {
+    const code = error instanceof ServiceResponseError ? (error.body as { code?: unknown } | null)?.code : undefined;
+    if (typeof code === "number" && FEISHU_APP_REJECTED.has(code)) throw new CredentialsRejectedError((error as Error).message);
+    throw error;
+  }
+}
+
+export const APP_SCOPES_SCOPE = "application:application:self_manage";
+
+export async function appScopes(context: AppContext & { accessToken?: string }, identity: "user" | "tenant"): Promise<string[]> {
+  const accessToken = context.accessToken ?? (await issueTenantToken(context)).accessToken;
+  const data = await feishuData(
+    { settings: context.fields, fetch: context.fetch, signal: context.signal, accessToken },
+    `/application/v6/applications/${encodeURIComponent(context.fields.appId ?? "")}`,
+    { query: { lang: "en_us" } },
+  );
+  const scopes = (data.app as { scopes?: Array<{ scope?: unknown; token_types?: unknown }> } | undefined)?.scopes;
+  if (!Array.isArray(scopes) || !scopes.some((item) => Array.isArray(item.token_types))) {
+    throw new ServiceResponseError(502, "The app's scopes came back in an unknown shape", data);
+  }
+  return scopes
+    .filter((item) => typeof item.scope === "string" && Array.isArray(item.token_types) && item.token_types.includes(identity))
+    .map((item) => item.scope as string);
+}

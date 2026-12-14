@@ -20,7 +20,7 @@ Cohub 当前支持四个外部消息平台：
 | 平台 | 连接器 | 需要提供的内容 | 外部平台前置配置 |
 | --- | --- | --- | --- |
 | **Discord** | `discord_bot` | **Bot Token** | 在 Discord Developer Portal 创建或选择应用，复制 Bot Token，开启 **Message Content Intent**，并通过 OAuth2 `bot` 权限范围邀请进服务器。 |
-| **飞书 / Lark** | `feishu_bot` | **平台**（飞书或 Lark）、**App ID**、**App Secret** | 在飞书 / Lark 开发者后台创建企业自建应用，开启 Bot 能力，将事件订阅切换为**长连接**并发布应用。 |
+| **飞书 / Lark** | `feishu_bot` | **平台**（飞书或 Lark）、**App ID**、**App Secret** | 在飞书 / Lark 开发者后台创建企业自建应用，开启 Bot 能力，把 Cohub 给出的权限粘贴到「权限管理 → 批量导入」，将事件订阅切换为**长连接**并发布应用。 |
 | **微信** | `wechat` | 无需填写，扫码即可 | 在 **10 分钟**内用微信扫码并在手机上确认（如微信要求校验，输入手机上显示的验证码）。 |
 | **QQ Bot** | `qq_bot` | **App ID**、**Client Secret** | 在 QQ 开放平台（`q.qq.com`）创建或选择 Bot，复制 **App ID** 与 **Client Secret**，开启 C2C 与群聊消息事件，并确保 Bot 已具备 QQ WebSocket 网关权限。 |
 

@@ -20,7 +20,7 @@ const base64Url = (bytes: Buffer) => bytes.toString("base64url");
 
 export function resolveScopes(connector: ConnectorDefinition, requested?: readonly string[]): string[] {
   const { required, supported } = connector.scopes;
-  const wanted = new Set([...required, ...(requested?.length ? requested : connector.scopes.default)]);
+  const wanted = new Set([...required, ...(requested ?? connector.scopes.default)]);
   return supported.filter((scope) => wanted.has(scope));
 }
 

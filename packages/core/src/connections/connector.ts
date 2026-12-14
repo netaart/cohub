@@ -1,4 +1,4 @@
-import type { ConnectorActionEffect, ConnectorActionFile, ConnectorId } from "@cohub/protocol";
+import { type ConnectorAccessLevel, type ConnectorActionEffect, type ConnectorActionFile, type ConnectorId, scopesForAccess } from "@cohub/protocol";
 import type * as z from "zod";
 
 export type ConnectorFields = Record<string, string>;
@@ -38,6 +38,18 @@ export type ConnectorActionDefinition<Input extends z.ZodType = z.ZodType> = {
 export type ConnectorEventDefinition = {
   description: string;
   scopes: readonly string[];
+};
+
+export type ConnectorCapabilityDefinition = {
+  id: string;
+  read: readonly string[] | null;
+  write: readonly string[] | null;
+};
+
+export type ConnectorScopes = {
+  required: readonly string[];
+  default: readonly string[];
+  supported: readonly string[];
 };
 
 export type ConnectedAccount = {
@@ -109,11 +121,9 @@ export type ConnectorDefinition = {
   name: string;
   fields: readonly ConnectorFieldDefinition[];
   auth: OAuthConnectorAuth | CredentialsConnectorAuth | QrConnectorAuth;
-  scopes: {
-    required: readonly string[];
-    default: readonly string[];
-    supported: readonly string[];
-  };
+  scopes: ConnectorScopes;
+  capabilities?: readonly ConnectorCapabilityDefinition[];
+  enabledScopes?(context: { fields: ConnectorFields; fetch: typeof fetch; signal: AbortSignal; accessToken?: string }): Promise<string[]>;
   exclusive: boolean;
   app?(settings: ConnectorFields): string | null;
   identify(context: ConnectorContext): Promise<ConnectedAccount>;
@@ -124,6 +134,32 @@ export type ConnectorDefinition = {
 
 export const defineAction = <Input extends z.ZodType>(action: ConnectorActionDefinition<Input>) =>
   action as unknown as ConnectorActionDefinition;
+
+export function capabilityOf(
+  id: string,
+  actions: Record<string, ConnectorActionDefinition>,
+  events: Record<string, ConnectorEventDefinition> = {},
+): ConnectorCapabilityDefinition {
+  const read = new Set<string>();
+  const write = new Set<string>();
+  for (const action of Object.values(actions)) for (const scope of action.scopes) (action.effect === "read" ? read : write).add(scope);
+  for (const event of Object.values(events)) for (const scope of event.scopes) read.add(scope);
+  const all = [...new Set([...read, ...write])];
+  return { id, read: read.size > 0 ? [...read] : null, write: all.length > read.size ? all : null };
+}
+
+export function scopesOf(
+  required: readonly string[],
+  capabilities: readonly ConnectorCapabilityDefinition[],
+  defaults: Record<string, ConnectorAccessLevel>,
+): ConnectorScopes {
+  const everything = Object.fromEntries(capabilities.map((capability) => [capability.id, "write" as const]));
+  return {
+    required,
+    default: [...new Set([...required, ...scopesForAccess(capabilities, defaults)])],
+    supported: [...new Set([...required, ...scopesForAccess(capabilities, everything)])],
+  };
+}
 
 export const uploadBlob = (file: ConnectorUpload) => new Blob([file.bytes as Uint8Array<ArrayBuffer>], { type: file.mediaType });
 

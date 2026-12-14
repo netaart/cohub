@@ -1,33 +1,51 @@
 <script lang="ts">
-import type { Connection, Connector } from "@neta-art/cohub";
-import { Check, CircleAlert, Copy, ExternalLink } from "lucide-svelte";
+import {
+	type Connection,
+	type Connector,
+	feishuScopeImport,
+	scopesForAccess,
+} from "@neta-art/cohub";
+import {
+	Check,
+	ChevronDown,
+	CircleAlert,
+	Copy,
+	ExternalLink,
+} from "lucide-svelte";
 import { copyTextToClipboard } from "#lib/clipboard.ts";
 import Segmented from "#lib/components/Segmented.svelte";
 import Spinner from "#lib/components/Spinner.svelte";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
+import CapabilityList from "./CapabilityList.svelte";
+import { accessOf, accessSummary } from "./capabilities.ts";
 import { brandName, connectorName, connectorSetup } from "./connector-copy.ts";
 import { feishuConsole } from "./connector-guide.ts";
+import ScopesNotEnabled from "./ScopesNotEnabled.svelte";
 
 const {
 	id,
 	connector,
 	connection,
+	connectors,
 	redirectUri,
 	locale,
 	pending,
 	error,
+	notEnabled,
 	onSubmit,
 	onCancel,
 }: {
 	id: string;
 	connector: Connector;
 	connection: Connection | null;
+	connectors: readonly Connector[];
 	redirectUri: string;
 	locale: Locale;
 	pending: boolean;
 	error: string;
-	onSubmit: (fields: Record<string, string>) => void;
+	notEnabled: string[] | null;
+	onSubmit: (fields: Record<string, string>, scopes?: string[]) => void;
 	onCancel: () => void;
 } = $props();
 
@@ -46,10 +64,21 @@ const oauth = $derived(connector.connect === "oauth");
 const brand = $derived(values.brand ?? "feishu");
 const choices = $derived(connector.fields.filter((field) => field.options));
 const inputs = $derived(connector.fields.filter((field) => !field.options));
-const scopes = $derived(connector.scopes.default);
 const setup = $derived(connectorSetup(connector.id, locale));
 const feishu = $derived(feishuConsole(values));
-const grant = $derived(feishu.grant(scopes, oauth ? "user" : "tenant"));
+const grant = $derived(
+	feishu.grant(connector.scopes.supported, oauth ? "user" : "tenant"),
+);
+const bundle = $derived(feishuScopeImport(connectors).scopes);
+const bundled = $derived([...new Set([...bundle.user, ...bundle.tenant])]);
+
+const capabilities = $derived(oauth ? connector.capabilities : []);
+const granted = $derived(connection?.scopes ?? []);
+let access = $derived(
+	accessOf(capabilities, connection ? granted : connector.scopes.default),
+);
+let choosing = $state(false);
+const summary = $derived(accessSummary(capabilities, access, locale));
 
 function fieldLabel(key: string) {
 	if (key === "appId") return m.connections_field_app_id({}, { locale });
@@ -87,7 +116,10 @@ function submit(event: SubmitEvent) {
 	for (const [key, value] of Object.entries(values)) {
 		if (value.trim()) fields[key] = value.trim();
 	}
-	onSubmit(fields);
+	onSubmit(
+		fields,
+		capabilities.length > 0 ? scopesForAccess(capabilities, access) : undefined,
+	);
 }
 </script>
 
@@ -180,16 +212,19 @@ function submit(event: SubmitEvent) {
 				<span class="step">{oauth ? 3 : 2}</span>
 				<div class="min-w-0 flex-1">
 					<p>
-						{oauth ? m.connections_setup_scopes({}, { locale }) : m.connections_setup_bot({}, { locale })}
+						{oauth ? m.connections_setup_import({}, { locale }) : m.connections_setup_import_bot({}, { locale })}
 						{#if grant}
 							<a href={grant} target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-0.5 text-brand hover:underline">{m.connections_setup_grant({}, { locale })}<ExternalLink class="h-3 w-3" /></a>
 						{/if}
 					</p>
-					<div class="mt-1 flex items-start gap-1 rounded-[5px] border border-border-subtle bg-bg-input py-1 pl-2.5">
-						<ul class="flex min-w-0 flex-1 flex-wrap gap-x-2 gap-y-0.5 py-0.5 font-mono text-[11px] text-text-primary">
-							{#each scopes as scope (scope)}<li class="break-all">{scope}</li>{/each}
-						</ul>
-						{@render copyButton("scopes", m.connections_copy_scopes({}, { locale }), scopes.join("\n"))}
+					<div class="mt-1 flex items-start gap-1 rounded-[5px] border border-border-subtle bg-bg-input pl-2.5">
+						<details class="min-w-0 flex-1">
+							<summary class="flex h-8 cursor-pointer items-center text-[12px] text-text-primary">{m.connections_setup_import_count({ count: bundled.length }, { locale })}</summary>
+							<ul class="flex flex-wrap gap-x-2 gap-y-0.5 pb-2 font-mono text-[11px] text-text-secondary">
+								{#each bundled as scope (scope)}<li class="break-all">{scope}</li>{/each}
+							</ul>
+						</details>
+						{@render copyButton("scopes", m.connections_copy_import({}, { locale }), JSON.stringify({ scopes: bundle }, null, 2))}
 					</div>
 				</div>
 			</li>
@@ -231,7 +266,25 @@ function submit(event: SubmitEvent) {
 		{/each}
 	</div>
 
-	{#if error}
+	{#if capabilities.length > 0}
+		<div class="flex flex-col gap-1">
+			<div class="flex items-center justify-between gap-3">
+				<span class="text-[12px] font-medium text-text-secondary">{m.connections_access_label({}, { locale })}</span>
+				<button type="button" class="inline-flex h-8 items-center gap-1 rounded-[5px] px-2 text-[12px] text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary" aria-expanded={choosing} onclick={() => (choosing = !choosing)}>
+					{m.connections_access_change({}, { locale })}<ChevronDown class="h-3.5 w-3.5 transition-transform {choosing ? 'rotate-180' : ''}" />
+				</button>
+			</div>
+			{#if choosing}
+				<CapabilityList {capabilities} {access} {granted} {locale} disabled={pending} onchange={(id, level) => (access = { ...access, [id]: level })} />
+			{:else}
+				<p class="text-[12px] leading-[18px] text-text-tertiary">{summary || m.connections_access_nothing({}, { locale })}</p>
+			{/if}
+		</div>
+	{/if}
+
+	{#if notEnabled}
+		<ScopesNotEnabled {connector} scopes={notEnabled} settings={values} {locale} />
+	{:else if error}
 		<p class="flex items-start gap-2 text-[12px] leading-5 text-error-soft" role="alert">
 			<CircleAlert class="mt-0.5 h-3.5 w-3.5 shrink-0" />
 			<span class="min-w-0 break-words">{error}</span>

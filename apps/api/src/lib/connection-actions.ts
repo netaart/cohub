@@ -65,7 +65,7 @@ export async function connectionActionResponse(c: Context, run: () => Promise<un
   } catch (error) {
     if (!(error instanceof ConnectionError)) throw error;
     if (error.retryAfterSec) c.header("Retry-After", String(error.retryAfterSec));
-    return c.json({ message: error.message, code: error.code }, error.status);
+    return c.json({ message: error.message, code: error.code, ...(error.scopes ? { scopes: error.scopes } : {}) }, error.status);
   }
   if (!(result instanceof ConnectorDownload)) return c.json({ result });
   if (result.size !== null && result.size > CONNECTION_ACTION_FILE_MAX_BYTES) {

@@ -44,7 +44,7 @@ async function respond<T>(c: Context, run: () => Promise<T>, status: 200 | 201 =
   } catch (error) {
     if (!(error instanceof ConnectionError)) throw error;
     if (error.retryAfterSec) c.header("Retry-After", String(error.retryAfterSec));
-    return c.json({ message: error.message, code: error.code }, error.status);
+    return c.json({ message: error.message, code: error.code, ...(error.scopes ? { scopes: error.scopes } : {}) }, error.status);
   }
 }
 

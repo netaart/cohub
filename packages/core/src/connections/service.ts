@@ -3,6 +3,8 @@ import { and, asc, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { spaceChannels, spaces, userConnections } from "@cohub/db";
 import {
+  capabilityLevels,
+  capabilityScopes,
   CONNECTION_ACTION_FILE_MAX_BYTES,
   CONNECTION_ERROR_CODES as CODES,
   CONNECTION_NAME_MAX_LENGTH,
@@ -130,13 +132,25 @@ async function inPool<T>(items: T[], size: number, run: (item: T) => Promise<voi
   }));
 }
 
+function missingScopesMessage(connector: ConnectorDefinition, connectionId: string, action: string, missing: readonly string[]) {
+  const access = (connector.capabilities ?? []).flatMap((capability) => {
+    const theirs = missing.filter((scope) => capabilityScopes(capability, "write").includes(scope));
+    const level = capabilityLevels(capability).find((candidate) => theirs.every((scope) => capabilityScopes(capability, candidate).includes(scope)));
+    return theirs.length > 0 && level ? [`${capability.id}:${level}`] : [];
+  });
+  const grant = access.length > 0
+    ? `cohub connections connect ${connector.id} --connection ${connectionId} --access ${access.join(" ")}`
+    : `cohub connections connect ${connector.id} --connection ${connectionId} --scope ${missing.join(" ")}`;
+  return `${action} needs ${missing.join(", ")}${access.length > 0 ? ` (${access.join(", ")})` : ""}. Grant it: ${grant}`;
+}
+
 export type ConnectionsOptions = {
   db: ConnectionsDb;
   box: SecretBox;
   clients: Partial<Record<ConnectorId, OAuthClientCredentials>>;
   fetch?: typeof fetch;
   connectors?: Record<ConnectorId, ConnectorDefinition>;
-  /** A connection stopped working and must be signed in again. */
+  /** A connection changed on its own: it must be signed in again, or its service reports different scopes. */
   onChanged?: (userId: string, connection: Pick<Connection, "id" | "connector">) => void;
   health?: (connectionIds: string[]) => Promise<Map<string, ChannelHealth | null>>;
 };
@@ -265,6 +279,30 @@ export function createConnections(options: ConnectionsOptions) {
     if (updated.length > 0) options.onChanged?.(row.userId, row);
   }
 
+  async function enabledScopes(connector: ConnectorDefinition, fields: ConnectorFields, accessToken?: string): Promise<string[] | null> {
+    if (!connector.enabledScopes) return null;
+    try {
+      return await connector.enabledScopes({ fields, fetch: fetcher, signal: timeout(), accessToken });
+    } catch {
+      return null;
+    }
+  }
+
+  /** Feishu's consent page dead-ends on a scope the app lacks; a list missing a held scope is not trusted. */
+  async function assertScopesEnabled(connector: ConnectorDefinition, fields: ConnectorFields, scopes: readonly string[], granted: readonly string[]) {
+    const enabled = await enabledScopes(connector, fields);
+    const optional = (scope: string) => !connector.scopes.required.includes(scope);
+    if (!enabled || granted.some((scope) => optional(scope) && !enabled.includes(scope))) return;
+    const off = scopes.filter((scope) => optional(scope) && !enabled.includes(scope));
+    if (off.length === 0) return;
+    throw new ConnectionError(
+      409,
+      CODES.scopesNotEnabled,
+      `The ${connector.name} app has not turned on ${off.join(", ")}. Turn them on in its developer console, publish a version, then connect again.`,
+      { scopes: off },
+    );
+  }
+
   const reauthError = (connector: ConnectorDefinition) =>
     new ConnectionError(409, CODES.reauthRequired, `${connector.name} no longer accepts this sign-in. Connect it again.`);
 
@@ -275,7 +313,7 @@ export function createConnections(options: ConnectionsOptions) {
     const fields = fieldsOf(row, sealed);
     if (connector.auth.type === "credentials") {
       const issued = await connector.auth.issue({ fields, fetch: fetcher, signal: timeout() });
-      return { ...issued, refreshToken: null, refreshExpiresAt: null, scopes: null };
+      return { ...issued, refreshToken: null, refreshExpiresAt: null, scopes: await enabledScopes(connector, fields, issued.accessToken) };
     }
     const tokens = await refreshOAuthTokens(tokenCall(connector, fields), sealed.refreshToken as string);
     return tokens.refreshToken === sealed.refreshToken && tokens.refreshExpiresAt === null
@@ -330,6 +368,8 @@ export function createConnections(options: ConnectionsOptions) {
         updatedAt: sql`now()`,
       }).where(and(eq(userConnections.id, row.id), eq(userConnections.refreshClaim, claim))).returning();
       if (!saved) throw new ConnectionError(404, CODES.notFound, `Connection ${row.id} not found`);
+      const rescoped = saved.scopes.length !== row.scopes.length || saved.scopes.some((scope) => !row.scopes.includes(scope));
+      if (rescoped) options.onChanged?.(saved.userId, saved);
       return { row: saved, sealed: { ...sealed, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken } };
     }
   }
@@ -365,7 +405,7 @@ export function createConnections(options: ConnectionsOptions) {
       return reauthError(connector);
     }
     if (error.status === 403) return new ConnectionError(403, CODES.accessDenied, `${connector.name} refused the request: ${error.message}`);
-    if (error.status === 429) return new ConnectionError(429, CODES.rateLimited, `${connector.name} is rate limiting this connection. Retry later.`, error.retryAfterSec);
+    if (error.status === 429) return new ConnectionError(429, CODES.rateLimited, `${connector.name} is rate limiting this connection. Retry later.`, { retryAfterSec: error.retryAfterSec });
     return new ConnectionError(502, CODES.providerError, `${connector.name} answered ${error.status}: ${error.message}`);
   }
 
@@ -464,9 +504,10 @@ export function createConnections(options: ConnectionsOptions) {
       }
       const fields = await resolveFields(input.userId, connector, input);
       const client = tokenCall(connector, fields);
-      // Connecting again keeps what was granted and asks for what is now default, so a missed scope can be granted later.
+      // Connecting again keeps what was granted: a service may drop scopes a new authorization leaves out.
       const granted = input.connection ? (await findOwned(input.userId, input.connection)).scopes : null;
-      const scopes = resolveScopes(connector, granted ? [...connector.scopes.default, ...granted, ...(input.scopes ?? [])] : input.scopes);
+      const scopes = resolveScopes(connector, granted ? [...granted, ...(input.scopes ?? [])] : input.scopes);
+      await assertScopesEnabled(connector, fields, scopes, granted ?? []);
       return { ...buildAuthorizationUrl(client.auth, client.client, { settings: client.settings, state: input.state, redirectUri: input.redirectUri, scopes }), scopes, fields, scan: null };
     },
 
@@ -533,7 +574,8 @@ export function createConnections(options: ConnectionsOptions) {
       const parts = split(connector, fields);
       const account = await identify(connector, issued.accessToken, parts.settings);
       await assertSameAccount(input.userId, input.connection, connector, account);
-      return save(input.userId, connector, account, { ...issued, refreshToken: null, refreshExpiresAt: null, scopes: null }, parts, [], input.id);
+      const enabled = await enabledScopes(connector, fields, issued.accessToken) ?? [];
+      return save(input.userId, connector, account, { ...issued, refreshToken: null, refreshExpiresAt: null, scopes: null }, parts, enabled, input.id);
     },
 
     async rename(userId: string, id: string, name: string | null): Promise<Connection> {
@@ -581,7 +623,7 @@ export function createConnections(options: ConnectionsOptions) {
       if (!parsed.success) throw new ConnectionError(400, CODES.inputInvalid, `Invalid input for ${input.action}: ${z.prettifyError(parsed.error)}`);
       const missing = connector.auth.type === "oauth" ? action.scopes.filter((scope) => !row.scopes.includes(scope)) : [];
       if (missing.length > 0) {
-        throw new ConnectionError(403, CODES.scopeMissing, `${input.action} needs the ${missing.join(", ")} scope. Connect ${connector.name} again and grant it.`);
+        throw new ConnectionError(403, CODES.scopeMissing, missingScopesMessage(connector, row.id, input.action, missing), { scopes: missing });
       }
       if (input.answer === "file" && action.file !== "download") {
         throw new ConnectionError(400, CODES.inputInvalid, `${input.action} does not answer with a file: run it without asking for one (no --output, no download())`);

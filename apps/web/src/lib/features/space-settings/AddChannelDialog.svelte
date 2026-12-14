@@ -197,7 +197,7 @@ async function add() {
 				</button>
 			{/if}
 			{#if flow.step}
-				<ConnectPanel {flow} {redirectUri} {locale} />
+				<ConnectPanel {flow} {connectors} {redirectUri} {locale} />
 			{:else}
 				<p class="mb-3 text-[12px] leading-5 text-text-tertiary">{m.space_channel_new_bot_hint({}, { locale })}</p>
 				<ConnectorCatalog {connectors} kind="bot" {locale} pending={null} onPick={(connector) => void flow.start(connector)} />

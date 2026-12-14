@@ -187,6 +187,7 @@ function closeAdding() {
 				<ConnectionDetail
 					connection={selected}
 					connector={connectors.find((connector) => connector.id === selected.connector)}
+					{connectors}
 					{redirectUri}
 					{locale}
 					showBack={!listInSidebar}

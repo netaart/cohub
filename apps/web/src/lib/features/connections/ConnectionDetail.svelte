@@ -39,10 +39,12 @@ import {
 	connectionService,
 	connectorName,
 } from "./connector-copy.ts";
+import ScopesNotEnabled from "./ScopesNotEnabled.svelte";
 
 const {
 	connection,
 	connector,
+	connectors,
 	redirectUri,
 	locale,
 	showBack,
@@ -51,6 +53,7 @@ const {
 }: {
 	connection: Connection;
 	connector: Connector | undefined;
+	connectors: readonly Connector[];
 	redirectUri: string;
 	locale: Locale;
 	showBack: boolean;
@@ -228,7 +231,9 @@ $effect(() => {
 		</div>
 	{/if}
 
-	{#if failure}
+	{#if flow.notEnabled && connector && !flow.step}
+		<div class="mb-4"><ScopesNotEnabled {connector} scopes={flow.notEnabled} settings={connection.settings} {locale} /></div>
+	{:else if failure}
 		<p class="mb-4 text-[12px] leading-5 break-words text-error-soft" role="alert">{failure}</p>
 	{/if}
 
@@ -331,5 +336,5 @@ $effect(() => {
 </Dialog>
 
 <Dialog open={flow.step !== null} onClose={() => flow.cancel()} title={m.connections_form_title({ connector: connectionName(connection, locale) }, { locale })} maxWidth="520px" maxHeight="80vh">
-	<div class="p-4"><ConnectPanel {flow} {redirectUri} {locale} /></div>
+	<div class="p-4"><ConnectPanel {flow} {connectors} {redirectUri} {locale} /></div>
 </Dialog>

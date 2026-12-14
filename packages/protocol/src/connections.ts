@@ -68,6 +68,45 @@ export type ConnectorEvent = {
   scopes: string[];
 };
 
+export type ConnectorAccessLevel = "read" | "write";
+
+/** A part of the service a connection can use. `read` is null when it only writes, `write` is null when it only reads, and `write` includes `read`. */
+export type ConnectorCapability = {
+  id: string;
+  read: string[] | null;
+  write: string[] | null;
+};
+
+type CapabilityScopes = { readonly read: readonly string[] | null; readonly write: readonly string[] | null };
+
+export const capabilityLevels = (capability: CapabilityScopes): ConnectorAccessLevel[] =>
+  (["read", "write"] as const).filter((level) => capability[level] !== null);
+
+export const capabilityScopes = (capability: CapabilityScopes, level: ConnectorAccessLevel): readonly string[] =>
+  (level === "write" ? capability.write ?? capability.read : capability.read ?? capability.write) ?? [];
+
+export function capabilityAccess(capability: CapabilityScopes, granted: readonly string[]): ConnectorAccessLevel | null {
+  const has = (scopes: readonly string[] | null) => scopes?.every((scope) => granted.includes(scope)) ?? false;
+  return has(capability.write) ? "write" : has(capability.read) ? "read" : null;
+}
+
+export function feishuScopeImport(connectors: readonly Pick<Connector, "id" | "scopes">[]) {
+  const supported = (id: ConnectorId) => connectors.find((connector) => connector.id === id)?.scopes.supported ?? [];
+  return { scopes: { tenant: supported("feishu_bot"), user: supported("feishu") } };
+}
+
+export function scopesForAccess<C extends CapabilityScopes & { readonly id: string }>(
+  capabilities: readonly C[],
+  access: Readonly<Record<string, ConnectorAccessLevel | null | undefined>>,
+): string[] {
+  const scopes = new Set<string>();
+  for (const capability of capabilities) {
+    const level = access[capability.id];
+    if (level) for (const scope of capabilityScopes(capability, level)) scopes.add(scope);
+  }
+  return [...scopes];
+}
+
 export type ConnectorField = {
   key: string;
   secret: boolean;
@@ -87,6 +126,7 @@ export type Connector = {
     default: string[];
     supported: string[];
   };
+  capabilities: ConnectorCapability[];
   actions: ConnectorAction[];
   events: ConnectorEvent[];
 };
@@ -210,6 +250,7 @@ export const CONNECTION_ERROR_CODES = {
   authorizationForbidden: "connection_authorization_forbidden",
   reauthRequired: "connection_reauth_required",
   scopeMissing: "connection_scope_missing",
+  scopesNotEnabled: "connection_scopes_not_enabled",
   actionNotFound: "connection_action_not_found",
   inputInvalid: "connection_input_invalid",
   rateLimited: "connection_rate_limited",

@@ -1,6 +1,6 @@
 import * as z from "zod";
-import { defineAction, type ConnectorActionDefinition, type ConnectorDefinition } from "../connector.js";
-import { FEISHU_APP_FIELDS, feishuData, feishuHosts } from "./api.js";
+import { capabilityOf, defineAction, scopesOf, type ConnectorActionDefinition, type ConnectorDefinition } from "../connector.js";
+import { appScopes, FEISHU_APP_FIELDS, feishuData, feishuHosts } from "./api.js";
 import { baseActions } from "./base.js";
 import { calendarActions } from "./calendar.js";
 import { docsActions } from "./docs.js";
@@ -22,6 +22,19 @@ type FeishuUser = {
 
 const REQUIRED_SCOPES = ["offline_access", "auth:user.id:read"];
 
+const CAPABILITY_ACTIONS: Record<string, Record<string, ConnectorActionDefinition>> = {
+  docs: docsActions,
+  wiki: wikiActions,
+  base: baseActions,
+  sheets: sheetsActions,
+  drive: driveActions,
+  calendar: calendarActions,
+  tasks: tasksActions,
+  minutes: minutesActions,
+};
+
+const capabilities = Object.entries(CAPABILITY_ACTIONS).map(([id, actions]) => capabilityOf(id, actions));
+
 const actions: Record<string, ConnectorActionDefinition> = {
   get_me: defineAction({
     description: "The connected Feishu user. `email` is present when the user has one and the app may read it.",
@@ -41,14 +54,7 @@ const actions: Record<string, ConnectorActionDefinition> = {
       };
     },
   }),
-  ...docsActions,
-  ...baseActions,
-  ...sheetsActions,
-  ...driveActions,
-  ...wikiActions,
-  ...calendarActions,
-  ...tasksActions,
-  ...minutesActions,
+  ...Object.assign({}, ...Object.values(CAPABILITY_ACTIONS)),
 };
 
 export const feishuConnector: ConnectorDefinition = {
@@ -65,11 +71,9 @@ export const feishuConnector: ConnectorDefinition = {
     tokenRequest: "json",
     pkce: true,
   },
-  scopes: {
-    required: REQUIRED_SCOPES,
-    default: [...REQUIRED_SCOPES, "docx:document:readonly", "wiki:node:read", "bitable:app:readonly", "search:docs:read"],
-    supported: [...new Set([...REQUIRED_SCOPES, ...Object.values(actions).flatMap((action) => action.scopes)])],
-  },
+  scopes: scopesOf(REQUIRED_SCOPES, capabilities, { docs: "read", wiki: "read", base: "read" }),
+  capabilities,
+  enabledScopes: (context) => appScopes(context, "user"),
   exclusive: false,
   app: (settings) => settings.appId || null,
   async identify(context) {

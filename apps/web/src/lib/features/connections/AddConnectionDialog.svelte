@@ -76,7 +76,7 @@ function close() {
 			>
 				<ArrowLeft class="h-3.5 w-3.5" />{m.connections_back({}, { locale })}
 			</button>
-			<ConnectPanel {flow} {redirectUri} {locale} />
+			<ConnectPanel {flow} {connectors} {redirectUri} {locale} />
 		{:else}
 			<ConnectorCatalog
 				{connectors}

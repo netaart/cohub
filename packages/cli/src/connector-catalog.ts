@@ -1,4 +1,4 @@
-import type { Connector, ConnectorAction } from "@neta-art/cohub";
+import { capabilityAccess, capabilityLevels, type Connection, type Connector, type ConnectorAccessLevel, type ConnectorAction, scopesForAccess } from "@neta-art/cohub";
 
 type Schema = {
   type?: string | string[];
@@ -13,6 +13,8 @@ type Schema = {
   description?: string;
   default?: unknown;
 };
+
+const capabilitiesOf = (connector: Connector) => connector.capabilities ?? [];
 
 const FILE_MARKS = { upload: "takes --file", download: "saves to --output" } as const;
 
@@ -51,6 +53,11 @@ export function formatCatalog(connector: Connector): string[] {
   for (const action of connector.actions) {
     lines.push(`    ${action.name.padEnd(width)}  ${marks(action)} — ${summaryOf(action.description)}`);
   }
+  if (capabilitiesOf(connector).length > 0) {
+    const verb = connector.connect === "oauth" ? "Grant with --access" : "Turn on in the app";
+    lines.push("", `  ${verb}:`);
+    for (const capability of capabilitiesOf(connector)) lines.push(`    ${capability.id}:${capabilityLevels(capability).join("|")}`);
+  }
   if (connector.events.length > 0) {
     lines.push("", "  Events a Space hears on it:");
     for (const event of connector.events) lines.push(`    ${event.type} — ${summaryOf(event.description)}`);
@@ -70,4 +77,26 @@ export function formatAction(connector: Connector, action: ConnectorAction): str
     lines.push(`    ${key}${required.includes(key) ? "" : "?"}: ${typeOf(value)}${extra ? ` — ${extra}` : ""}`);
   }
   return lines;
+}
+
+export function accessScopes(connector: Connector, specs: readonly string[]): string[] {
+  const access: Record<string, ConnectorAccessLevel> = {};
+  for (const spec of specs) {
+    const [id = "", level] = spec.split(":");
+    const capability = capabilitiesOf(connector).find((item) => item.id === id);
+    const levels = capability ? capabilityLevels(capability) : [];
+    const chosen = level ?? levels[0];
+    if (!capability || !levels.includes(chosen as ConnectorAccessLevel)) {
+      const known = capabilitiesOf(connector).map((item) => `${item.id}:${capabilityLevels(item).join("|")}`).join(", ");
+      throw new Error(`Unknown access "${spec}" for ${connector.id}. Use one of: ${known || "none (use --scope)"}`);
+    }
+    access[id] = chosen as ConnectorAccessLevel;
+  }
+  return scopesForAccess(capabilitiesOf(connector), access);
+}
+
+export function formatAccess(connector: Connector, connection: Pick<Connection, "scopes">): string | null {
+  if (capabilitiesOf(connector).length === 0) return null;
+  const parts = capabilitiesOf(connector).map((capability) => `${capability.id}:${capabilityAccess(capability, connection.scopes) ?? "off"}`);
+  return parts.join(" ");
 }
