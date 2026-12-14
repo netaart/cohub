@@ -139,8 +139,15 @@ function buildUserMentionHref(token: ResourceMentionToken) {
 }
 
 function openUserMention(token: ResourceMentionToken, event: MouseEvent) {
-	event.preventDefault();
 	event.stopPropagation();
+	const modified =
+		event.metaKey || event.ctrlKey || event.shiftKey || event.altKey;
+	if (token.type === "spaceMention" && onOpenUrl && !modified) {
+		// The host claims same-Space links by preventing default.
+		void onOpenUrl(token.href, event);
+		if (event.defaultPrevented) return;
+	}
+	event.preventDefault();
 	window.open(buildUserMentionHref(token), "_blank", "noopener,noreferrer");
 }
 
@@ -237,7 +244,11 @@ const segments = $derived.by(() => {
 					<button
 						type="button"
 						class={userMentionButtonClass}
-						title={m.message_open_in_new({ label: token.label }, { locale })}
+						title={
+							token.type === "appMention"
+								? m.message_open_in_new({ label: token.label }, { locale })
+								: m.message_open_aria_space({ label: token.label }, { locale })
+						}
 						aria-label={
 							token.type === "appMention"
 								? m.message_open_aria_app({ label: token.label }, { locale })

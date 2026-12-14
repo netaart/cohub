@@ -195,6 +195,7 @@ import SpaceRouteDetailHost, {
 	type RouteDetailView,
 } from "./modules/SpaceRouteDetailHost.svelte";
 import SpaceWorkspaceHeader from "./modules/SpaceWorkspaceHeader.svelte";
+import { sameSpaceSessionLink } from "./modules/session-link.ts";
 import {
 	createSpaceBootstrapController,
 	withBootstrapCacheTimeout,
@@ -523,6 +524,18 @@ const displayNames = $derived(
 	),
 );
 async function openMessageUrl(href: string, event: MouseEvent) {
+	// The Chats inbox spans Spaces, so only a Space workspace claims its links.
+	const sessionLink =
+		scope.kind === "space" && spaceId
+			? sameSpaceSessionLink(href, page.url, spaceId)
+			: null;
+	if (sessionLink) {
+		event.preventDefault();
+		await goto(sessionHref(spaceId, sessionLink.sessionId, sessionLink.turn), {
+			reset: false,
+		});
+		return;
+	}
 	try {
 		const url = new URL(href, page.url.href);
 		if (url.origin !== page.url.origin || !url.pathname.includes("/w/")) return;
@@ -1843,14 +1856,26 @@ async function openSessionTurn(
 				.then((response) => response.turn.sequence)
 				.catch(() => null)
 		: null;
-	const href = new URL(
-		withCurrentWindow(scope.sessionRoute(targetSpaceId, sessionId)),
-		window.location.origin,
-	);
-	if (sequence != null) href.searchParams.set("turn", String(sequence));
-	await goto(`${href.pathname}${href.search}`, {
+	await goto(sessionHref(targetSpaceId, sessionId, sequence), {
 		reset: false,
 	});
+}
+
+function sessionHref(
+	targetSpaceId: string,
+	sessionId: string | null,
+	turn: string | number | null,
+) {
+	const href = new URL(
+		withCurrentWindow(
+			sessionId
+				? scope.sessionRoute(targetSpaceId, sessionId)
+				: scope.newSessionRoute(targetSpaceId),
+		),
+		window.location.origin,
+	);
+	if (turn != null) href.searchParams.set("turn", String(turn));
+	return `${href.pathname}${href.search}`;
 }
 
 async function openBoardActivity(activity: BoardAutomationActivity) {

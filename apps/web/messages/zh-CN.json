@@ -1549,7 +1549,7 @@
 	"runtime_waiting_model_name": "等待 {model}",
 	"message_open_in_new": "在新窗口打开 {label}",
 	"message_open_aria_app": "在新窗口打开 App {label}",
-	"message_open_aria_space": "在新窗口打开 Space {label}",
+	"message_open_aria_space": "打开 {label}",
 	"cost_charged": "已计费：{cost}",
 	"cost_pending": "{cost} 待处理",
 	"cost_pending_charge": "待计费：{cost}",
