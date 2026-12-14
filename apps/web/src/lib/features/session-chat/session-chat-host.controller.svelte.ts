@@ -200,6 +200,7 @@ import { createSessionGenerationPolicyController } from "./session-generation-po
 import { createSessionGenerationRealtimeController } from "./session-generation-realtime-controller.svelte.ts";
 import {
 	createSessionScrollController,
+	EMPTY_TURN_RAIL_GEOMETRY,
 	isSessionScrollAnchorKind,
 	isSessionScrollAnchorTurnLoaded,
 	resolveSessionScrollAnchorTargetIndex,
@@ -708,8 +709,11 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	const loadingTurnSequence = $derived(turnLoading.loadingTurnSequence);
 	let currentTurnSequence = $state<number | null>(null);
 	let highlightedTurnSequence = $state<number | null>(null);
-	const turnMarkerPositions = $derived(scroll.turnMarkerPositions);
-	const turnMarkerHeights = $derived(scroll.turnMarkerHeights);
+	const turnRailGeometry = $derived(
+		scroll.turnRailGeometry.sessionId === activeSessionId
+			? scroll.turnRailGeometry
+			: EMPTY_TURN_RAIL_GEOMETRY,
+	);
 	const timelineScrollTop = $derived(scroll.timelineScrollTop);
 	const timelineScrollHeight = $derived(scroll.timelineScrollHeight);
 	const timelineClientHeight = $derived(scroll.timelineClientHeight);
@@ -1226,12 +1230,12 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		});
 	});
 
-	// Every measurement pass or cache clear bumps the version; recompute the
-	// current turn from the (possibly empty) cache right after each bump.
+	// Every measurement pass or cache clear replaces the geometry; recompute the
+	// current turn from the (possibly empty) cache right after each one.
 	// Covers prepends, content reflows above the viewport, and emptied
 	// timelines — none of which reliably fire a scroll event.
 	$effect(() => {
-		void scroll.turnMarkerMeasureVersion;
+		void scroll.turnRailGeometry;
 		untrack(() => updateCurrentTurnSequence());
 	});
 
@@ -4579,12 +4583,14 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 
 	function updateCurrentTurnSequence() {
 		if (!activeSessionId || !getSessionScrollList(activeSessionId)) return;
-		const geometry = scroll.getTurnAnchorGeometry(activeSessionId);
-		// Same probe as before: ~35% down the viewport, capped at 160px.
-		const probe =
-			scroll.timelineScrollTop +
-			Math.min(160, scroll.timelineClientHeight * 0.35);
-		const next = findCurrentTurnAnchorSequence(geometry, probe);
+		const next = findCurrentTurnAnchorSequence(
+			scroll.getTurnAnchorGeometry(activeSessionId),
+			{
+				scrollTop: scroll.timelineScrollTop,
+				clientHeight: scroll.timelineClientHeight,
+				scrollHeight: scroll.timelineScrollHeight,
+			},
+		);
 		if (currentTurnSequence !== next) currentTurnSequence = next;
 	}
 
@@ -5689,11 +5695,8 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		set chatChromeHeight(v: number) {
 			scroll.chatChromeHeight = v;
 		},
-		get turnMarkerPositions() {
-			return turnMarkerPositions;
-		},
-		get turnMarkerHeights() {
-			return turnMarkerHeights;
+		get turnRailGeometry() {
+			return turnRailGeometry;
 		},
 		get timelineScrollTop() {
 			return timelineScrollTop;

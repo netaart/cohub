@@ -1,7 +1,19 @@
 import {
-	measureTurnRailMarkers,
+	measureMountedTurnHeights,
+	type TurnRailGeometry,
 	type TurnRailMarkerAnchor,
 } from "./turn-rail-markers.ts";
+
+export type SessionTurnRailGeometry = TurnRailGeometry & {
+	sessionId: string | null;
+};
+
+export const EMPTY_TURN_RAIL_GEOMETRY: SessionTurnRailGeometry = {
+	sessionId: null,
+	anchors: [],
+	scrollHeight: 0,
+	knownHeights: new Map(),
+};
 
 export type SessionScrollAnchorKind =
 	| "user"
@@ -105,35 +117,23 @@ export function shouldFollowSessionTail(input: {
 	return distanceFromBottom <= (input.threshold ?? AUTO_FOLLOW_THRESHOLD_PX);
 }
 
-function areNumberRecordsEqual(
-	current: Record<number, number>,
-	next: Record<number, number>,
-) {
-	if (current === next) return true;
-	const currentKeys = Object.keys(current);
-	const nextKeys = Object.keys(next);
-	if (currentKeys.length !== nextKeys.length) return false;
-	for (const key of currentKeys) {
-		const numKey = Number(key);
-		if (current[numKey] !== next[numKey]) return false;
-	}
-	return true;
-}
-
 const SESSION_SCROLL_ANCHOR_PERSIST_DEBOUNCE_MS = 500;
 const MAX_SESSION_SCROLL_ANCHORS = 200;
 const TURN_MARKER_CONTENT_MEASURE_MS = 500;
+const MAX_KNOWN_TURN_HEIGHT_SESSIONS = 50;
 
 export function createSessionScrollController() {
 	let listEl = $state<HTMLDivElement | null>(null);
 	let composerHeight = $state(0);
 	let chatChromeHeight = $state(0);
 	let shouldAutoFollow = $state(true);
-	let turnMarkerPositions = $state<Record<number, number>>({});
-	let turnMarkerHeights = $state<Record<number, number>>({});
-	let turnAnchorGeometry: TurnRailMarkerAnchor[] = [];
-	let turnGeometrySessionId: string | null = null;
-	let turnMarkerMeasureVersion = $state(0);
+	let turnRailGeometry = $state.raw<SessionTurnRailGeometry>(
+		EMPTY_TURN_RAIL_GEOMETRY,
+	);
+	const knownTurnHeightsBySession = new Map<
+		string,
+		{ width: number; heights: Map<number, number> }
+	>();
 	let turnMarkerMeasureFrame: number | null = null;
 	let turnMarkerMeasureTimer: ReturnType<typeof setTimeout> | null = null;
 	let timelineScrollTop = $state(0);
@@ -287,22 +287,34 @@ export function createSessionScrollController() {
 	}
 
 	function clearTurnMarkers() {
-		const hadMarkers =
-			Object.keys(turnMarkerPositions).length > 0 ||
-			Object.keys(turnMarkerHeights).length > 0;
-		const hadGeometry =
-			turnAnchorGeometry.length > 0 || turnGeometrySessionId !== null;
-		if (Object.keys(turnMarkerPositions).length > 0) turnMarkerPositions = {};
-		if (Object.keys(turnMarkerHeights).length > 0) turnMarkerHeights = {};
-		turnAnchorGeometry = [];
-		turnGeometrySessionId = null;
-		// Only signal when the cache actually transitions — a no-op clear on an
-		// already-empty cache must stay reactively silent or repeated timeline
-		// effect runs (listEl / hasTimelineItems invalidation) ping-pong the
-		// version effect until Svelte's depth guard throws.
-		if (hadMarkers || hadGeometry) {
-			turnMarkerMeasureVersion += 1;
+		// A no-op clear must stay reactively silent or repeated timeline effect
+		// runs (listEl / hasTimelineItems invalidation) ping-pong until Svelte's
+		// depth guard throws.
+		if (turnRailGeometry !== EMPTY_TURN_RAIL_GEOMETRY) {
+			turnRailGeometry = EMPTY_TURN_RAIL_GEOMETRY;
 		}
+	}
+
+	function rememberTurnHeights(
+		sessionId: string,
+		width: number,
+		heights: Map<number, number>,
+	) {
+		let entry = knownTurnHeightsBySession.get(sessionId);
+		if (!entry || Math.abs(entry.width - width) > 1) {
+			entry = { width, heights: new Map() };
+		}
+		knownTurnHeightsBySession.delete(sessionId);
+		knownTurnHeightsBySession.set(sessionId, entry);
+		for (const [sequence, height] of heights)
+			entry.heights.set(sequence, height);
+		for (const key of knownTurnHeightsBySession.keys()) {
+			if (knownTurnHeightsBySession.size <= MAX_KNOWN_TURN_HEIGHT_SESSIONS) {
+				break;
+			}
+			knownTurnHeightsBySession.delete(key);
+		}
+		return new Map(entry.heights);
 	}
 
 	function measureTurnMarkerPositions() {
@@ -313,35 +325,29 @@ export function createSessionScrollController() {
 		}
 		updateTimelineScrollMetrics();
 		const scrollContainer = listEl;
-		const anchors = Array.from(
-			scrollContainer.querySelectorAll<HTMLElement>(
-				'[data-turn-anchor="user"]',
-			),
-		)
-			.map((anchor) => ({
-				sequence: Number(anchor.dataset.turnSequence),
-				absoluteTop: getMessageElementAbsoluteTop(anchor),
-				offsetHeight: anchor.offsetHeight,
-			}))
-			.filter((anchor) => Number.isFinite(anchor.sequence));
-		// Cache document-space geometry so scroll frames can binary-search the
-		// current turn without touching the DOM; it only changes with content.
-		turnGeometrySessionId = scrollContainer.dataset.sessionId ?? null;
-		turnAnchorGeometry = anchors;
-		// Signal "cache refreshed" even when the derived marker values happen to
-		// stay identical (e.g. a uniform shift above the first anchor).
-		turnMarkerMeasureVersion += 1;
-		const { positions, heights } = measureTurnRailMarkers({
-			scrollHeight: scrollContainer.scrollHeight,
-			clientHeight: scrollContainer.clientHeight,
-			anchors,
-		});
-		if (!areNumberRecordsEqual(turnMarkerPositions, positions)) {
-			turnMarkerPositions = positions;
+		const anchors: TurnRailMarkerAnchor[] = [];
+		const seen = new Set<number>();
+		for (const node of scrollContainer.querySelectorAll<HTMLElement>(
+			"[data-turn-sequence]",
+		)) {
+			const sequence = Number(node.dataset.turnSequence);
+			if (!Number.isFinite(sequence) || seen.has(sequence)) continue;
+			seen.add(sequence);
+			anchors.push({
+				sequence,
+				absoluteTop: getMessageElementAbsoluteTop(node),
+			});
 		}
-		if (!areNumberRecordsEqual(turnMarkerHeights, heights)) {
-			turnMarkerHeights = heights;
-		}
+		const sessionId = scrollContainer.dataset.sessionId ?? null;
+		const scrollHeight = scrollContainer.scrollHeight;
+		const knownHeights = sessionId
+			? rememberTurnHeights(
+					sessionId,
+					scrollContainer.clientWidth,
+					measureMountedTurnHeights(anchors, scrollHeight),
+				)
+			: new Map<number, number>();
+		turnRailGeometry = { sessionId, anchors, scrollHeight, knownHeights };
 	}
 
 	/** Measure on the next frame; coalesces bursts of layout triggers. */
@@ -382,12 +388,14 @@ export function createSessionScrollController() {
 	}
 
 	/**
-	 * Cached user-turn geometry, ascending by document position. Empty when
-	 * the cache belongs to another session — measurement paths refresh it and
-	 * bump the version; readers never measure so effects stay write-free.
+	 * Cached turn-start geometry, ascending by document position. Empty when
+	 * the cache belongs to another session; readers never measure so effects
+	 * stay write-free.
 	 */
 	function getTurnAnchorGeometry(sessionId: string) {
-		return turnGeometrySessionId === sessionId ? turnAnchorGeometry : [];
+		return turnRailGeometry.sessionId === sessionId
+			? turnRailGeometry.anchors
+			: [];
 	}
 
 	function stopVimScroll() {
@@ -496,24 +504,8 @@ export function createSessionScrollController() {
 		set shouldAutoFollow(value: boolean) {
 			shouldAutoFollow = value;
 		},
-		get turnMarkerPositions() {
-			return turnMarkerPositions;
-		},
-		set turnMarkerPositions(value: Record<number, number>) {
-			if (!areNumberRecordsEqual(turnMarkerPositions, value)) {
-				turnMarkerPositions = value;
-			}
-		},
-		get turnMarkerHeights() {
-			return turnMarkerHeights;
-		},
-		set turnMarkerHeights(value: Record<number, number>) {
-			if (!areNumberRecordsEqual(turnMarkerHeights, value)) {
-				turnMarkerHeights = value;
-			}
-		},
-		get turnMarkerMeasureVersion() {
-			return turnMarkerMeasureVersion;
+		get turnRailGeometry() {
+			return turnRailGeometry;
 		},
 		clearTurnMarkers,
 		get timelineScrollTop() {

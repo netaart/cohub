@@ -6,6 +6,13 @@ import type {
 import { Loader2 } from "lucide-svelte";
 import { onDestroy } from "svelte";
 import TurnNavigatorPanel from "#lib/components/TurnNavigatorPanel.svelte";
+import {
+	buildTurnRailLayout,
+	scrollTopForTurnRailThumbTop,
+	stickyTurnMarkerTop,
+	type TurnRailGeometry,
+	turnRailThumb,
+} from "#lib/features/session-chat/turn-rail-markers.ts";
 import { toIntlTag } from "#lib/i18n/format.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -21,8 +28,7 @@ type Marker = {
 type Props = {
 	turns: SessionTurnIndexItem[];
 	loadedTurns?: SessionTurnRecord[];
-	markerPositions?: Record<number, number>;
-	markerHeights?: Record<number, number>;
+	geometry: TurnRailGeometry;
 	scrollTop?: number;
 	scrollHeight?: number;
 	clientHeight?: number;
@@ -45,8 +51,7 @@ type Props = {
 let {
 	turns,
 	loadedTurns = [],
-	markerPositions = {},
-	markerHeights = {},
+	geometry,
 	scrollTop = 0,
 	scrollHeight = 0,
 	clientHeight = 0,
@@ -83,37 +88,36 @@ let closeTimer: ReturnType<typeof setTimeout> | null = null;
 const loadedSequences = $derived(
 	new Set(loadedTurns.map((turn) => turn.sequence)),
 );
-const minSequence = $derived(turns.at(0)?.sequence ?? 0);
-const maxSequence = $derived(turns.at(-1)?.sequence ?? minSequence);
-const span = $derived(Math.max(1, maxSequence - minSequence));
 const effectiveCurrent = $derived.by(() => {
 	if (currentSequence != null) return currentSequence;
 	return loadedTurns.at(-1)?.sequence ?? null;
 });
-// Content-minimap markers use full rail height (0..100). The scrollbar thumb
-// still travels in a shorter usable range so it can represent viewport size.
+const sequences = $derived(turns.map((turn) => turn.sequence));
+const layout = $derived(buildTurnRailLayout(sequences, geometry));
 const markers = $derived.by<Marker[]>(() =>
-	turns.map((turn) => ({
-		turn,
-		top:
-			markerPositions[turn.sequence] ??
-			((turn.sequence - minSequence) / span) * 100,
-		height: markerHeights[turn.sequence] ?? 8,
-		loaded: loadedSequences.has(turn.sequence),
-		current: effectiveCurrent === turn.sequence,
-	})),
+	turns.map((turn) => {
+		const placement = layout.markers.get(turn.sequence);
+		return {
+			turn,
+			top: placement?.top ?? 0,
+			height: placement?.height ?? 8,
+			loaded: loadedSequences.has(turn.sequence),
+			current: effectiveCurrent === turn.sequence,
+		};
+	}),
 );
 const maxScroll = $derived(Math.max(0, scrollHeight - clientHeight));
 const canScroll = $derived(maxScroll > 1 && clientHeight > 0);
-const thumbHeightPercent = $derived.by(() => {
-	if (!canScroll || scrollHeight <= 0) return 100;
-	return Math.min(64, Math.max(6, (clientHeight / scrollHeight) * 100));
-});
-const thumbTopPercent = $derived.by(() => {
-	if (!canScroll) return 0;
-	const range = 100 - thumbHeightPercent;
-	return Math.min(range, Math.max(0, (scrollTop / maxScroll) * range));
-});
+const thumb = $derived(
+	canScroll
+		? turnRailThumb(layout, { scrollTop, clientHeight })
+		: { top: 0, height: 100 },
+);
+const currentMarkerTop = $derived(
+	effectiveCurrent == null
+		? null
+		: stickyTurnMarkerTop(layout, sequences, effectiveCurrent, thumb.top),
+);
 const shouldShow = $derived(
 	canScroll ||
 		markers.length > 1 ||
@@ -151,10 +155,18 @@ function updateNavigatorPosition() {
 function trackScrollTopForClientY(clientY: number, offsetPx: number) {
 	if (!trackEl || !canScroll) return scrollTop;
 	const rect = trackEl.getBoundingClientRect();
-	const thumbHeightPx = (rect.height * thumbHeightPercent) / 100;
-	const usableHeight = Math.max(1, rect.height - thumbHeightPx);
-	const y = clamp(clientY - rect.top - offsetPx, 0, usableHeight);
-	return (y / usableHeight) * maxScroll;
+	if (rect.height <= 0) return scrollTop;
+	const thumbHeightPx = (rect.height * thumb.height) / 100;
+	const thumbTopPx = clamp(
+		clientY - rect.top - offsetPx,
+		0,
+		rect.height - thumbHeightPx,
+	);
+	return scrollTopForTurnRailThumbTop(
+		layout,
+		(thumbTopPx / rect.height) * 100,
+		{ scrollTop, clientHeight, scrollHeight },
+	);
 }
 
 function handleScrollPointerMove(event: PointerEvent) {
@@ -180,7 +192,7 @@ function startScrollDrag(event: PointerEvent, fromThumb: boolean) {
 		dragOffsetPx = event.clientY - thumbEl.getBoundingClientRect().top;
 	} else if (trackEl) {
 		dragOffsetPx =
-			(trackEl.getBoundingClientRect().height * thumbHeightPercent) / 200;
+			(trackEl.getBoundingClientRect().height * thumb.height) / 200;
 	}
 	onScrollTo?.(trackScrollTopForClientY(event.clientY, dragOffsetPx));
 	window.addEventListener("pointermove", handleScrollPointerMove);
@@ -308,8 +320,8 @@ onDestroy(() => {
 					bind:this={thumbEl}
 					data-scroll-thumb
 					class={`absolute right-[8.5px] w-[3px] rounded-full bg-text-placeholder/35 shadow-[0_0_0_1px_rgba(0,0,0,0.04)] transition-[width,background-color,opacity,box-shadow] duration-150 group-hover/scroll:right-[7.5px] group-hover/scroll:w-[5px] group-hover/scroll:bg-text-tertiary/45 ${dragging ? 'right-[7.5px] w-[5px] bg-brand/70 opacity-100 shadow-[0_0_0_1px_rgba(255,62,0,0.28)]' : 'opacity-80'}`}
-					style:top={`${thumbTopPercent}%`}
-					style:height={`${thumbHeightPercent}%`}
+					style:top={`${thumb.top}%`}
+					style:height={`${thumb.height}%`}
 				></div>
 			</button>
 		{/if}
@@ -336,10 +348,11 @@ onDestroy(() => {
 			</button>
 		{/if}
 		{#each markers as marker (`${marker.turn.sequence}:${marker.turn.id}`)}
+			{@const top = marker.current ? (currentMarkerTop ?? marker.top) : marker.top}
 			<button
 				type="button"
-				class="group pointer-events-auto absolute right-[2px] z-20 flex h-6 w-6 items-start justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-brand/35"
-				style:top={`${marker.top}%`}
+				class={`group absolute right-[2px] z-20 flex h-6 w-6 items-start justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-brand/35 ${top === marker.top ? 'pointer-events-auto' : 'pointer-events-none'}`}
+				style:top={`${top}%`}
 				aria-label={m.turnrail_jump_turn({ n: marker.turn.sequence }, { locale })}
 				onfocus={() => openNavigatorForSequence(marker.turn.sequence)}
 				onmouseenter={() => openNavigatorForSequence(marker.turn.sequence)}
@@ -351,7 +364,7 @@ onDestroy(() => {
 			>
 				<span
 					role="presentation"
-					class={`pointer-events-none block rounded-full ring-1 ring-bg-content/90 transition-[width,opacity,background-color,box-shadow] duration-150 ${statusClass(marker.turn.status)} ${marker.loaded ? 'opacity-85' : 'opacity-35'} ${marker.current ? 'w-3 bg-brand opacity-100 shadow-[0_0_0_3px_rgba(255,62,0,0.20)]' : 'w-1.5 group-hover:w-2.5 group-hover:opacity-100'}`}
+					class={`pointer-events-none block rounded-full ring-1 ring-bg-content/90 transition-[width,opacity,background-color,box-shadow] duration-150 ${marker.current ? 'w-3 bg-brand opacity-100 shadow-[0_0_0_3px_rgba(255,62,0,0.20)]' : `w-1.5 group-hover:w-2.5 group-hover:opacity-100 ${statusClass(marker.turn.status)} ${marker.loaded ? 'opacity-85' : 'opacity-35'}`}`}
 					style:height={`${marker.current ? Math.max(12, marker.height) : marker.height}px`}
 				></span>
 				{#if loadingSequence === marker.turn.sequence}

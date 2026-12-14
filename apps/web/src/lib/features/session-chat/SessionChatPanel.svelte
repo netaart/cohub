@@ -684,8 +684,7 @@ async function handleDraftDrop(event: DragEvent) {
 		<TurnRail
 			turns={activeTurnRailItems}
 			loadedTurns={activeSessionState.turns}
-			markerPositions={host.turnMarkerPositions}
-			markerHeights={host.turnMarkerHeights}
+			geometry={host.turnRailGeometry}
 			scrollTop={host.timelineScrollTop}
 			scrollHeight={host.timelineScrollHeight}
 			clientHeight={host.timelineClientHeight}
