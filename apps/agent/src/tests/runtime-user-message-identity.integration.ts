@@ -21,7 +21,7 @@ process.env.TEST_IDENTITY_API_KEY = "test-key";
 
 const BASE_URL = "https://identity.test";
 const modelsConfig = resolveRuntimeModelsConfig({ platform: { providers: { test: {
-  api: "anthropic-messages", baseUrl: BASE_URL, apiKey: "TEST_IDENTITY_API_KEY", models: [{ id: "claude-sonnet-5" }],
+  api: "anthropic-messages", baseUrl: BASE_URL, apiKey: "TEST_IDENTITY_API_KEY", models: [{ id: "claude-sonnet-5", cost: { input: 1, output: 2 } }],
 } } } });
 
 type Turn = ClaimedTurnBatch["ownerTurn"];

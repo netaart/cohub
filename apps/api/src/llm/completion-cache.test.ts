@@ -12,8 +12,8 @@ const config: ModelsConfig = {
       baseUrl: "https://upstream.test/v1",
       apiKey: "COMPLETION_CACHE_TEST_KEY",
       models: [
-        { id: "claude-test", api: "anthropic-messages", requestProfile: "claude-code" },
-        { id: "chat-test", api: "openai-completions" },
+        { id: "claude-test", api: "anthropic-messages", requestProfile: "claude-code", cost: { input: 1, output: 2 } },
+        { id: "chat-test", api: "openai-completions", cost: { input: 1, output: 2 } },
       ],
     },
   },

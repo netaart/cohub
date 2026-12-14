@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   createCachedModelsConfig,
+  findUnpricedModels,
   isRuntimeModelAvailable,
   mergeModelsConfigs,
   parseCachedModelsConfig,
@@ -114,4 +115,33 @@ test("complete cohub catalogs keep current platform prices regardless of copied 
   assert.ok(model);
   model.cost = zero;
   assert.equal(resolveRuntimeModelsConfig({ platform, user }).providers.cohub?.models?.[0]?.cost, cost);
+});
+
+test("platform models without a price are not served, user models need none", () => {
+  const unpriced: ModelsConfig = { providers: { cohub: { ...provider, models: [
+    { id: "chat", cost },
+    { id: "free", cost: zero },
+    { id: "unpriced" },
+  ] } } };
+  const user: ModelsConfig = { providers: { byok: { api: "openai-completions", baseUrl: "https://user.example.test", apiKey: "user-key", models: [{ id: "own" }] } } };
+  const runtime = resolveRuntimeModelsConfig({ platform: unpriced, user });
+  assert.deepEqual(runtime.providers.cohub?.models?.map((model) => model.id), ["chat", "free"]);
+  assert.deepEqual(runtime.providers.byok?.models?.map((model) => model.id), ["own"]);
+  assert.equal(isRuntimeModelAvailable([runtime], "cohub", "unpriced"), false);
+  assert.deepEqual(findUnpricedModels(unpriced), [{ provider: "cohub", id: "unpriced" }]);
+  assert.deepEqual(findUnpricedModels({ providers: { cohub: { ...provider, models: [{ id: "half", cost: { input: 1 } as ModelCost }] } } }), [{ provider: "cohub", id: "half" }]);
+});
+
+test("platform model tasks refuse models without a price", () => {
+  const unpriced: ModelsConfig = { providers: { cohub: { ...provider, models: [{ id: "unpriced", input: ["text", "image"] }] } } };
+  for (const taskName of taskNames) {
+    assert.throws(() => resolveModelTasksConfig({
+      platformModels: unpriced,
+      platformTasks: { [taskName]: { prompt: "Describe the input.", model: { provider: "cohub", id: "unpriced" } } },
+    }), /has no platform pricing: cohub\/unpriced/, taskName);
+    assert.throws(() => resolveModelTasksConfig({
+      platformModels: platform,
+      platformTasks: { [taskName]: { prompt: "Describe the input.", model: { provider: "cohub", id: "outside-catalog", input: ["text", "image"] } } },
+    }), /has no platform pricing: cohub\/outside-catalog/, taskName);
+  }
 });

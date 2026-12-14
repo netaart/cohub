@@ -129,6 +129,18 @@ function isModelPromptCache(value: unknown): boolean {
     && (value.long === undefined || isPositiveInteger(value.long));
 }
 
+/** Platform calls bill users from `cost`, so a model without input and output prices would run for free. */
+export function hasModelPricing(model: Pick<ModelDef, "cost">): boolean {
+  return isFiniteNonNegative(model.cost?.input) && isFiniteNonNegative(model.cost?.output);
+}
+
+/** Platform catalog models that runtimes refuse to serve because they have no price. */
+export function findUnpricedModels(config: ModelsConfig | null | undefined): Array<{ provider: string; id: string }> {
+  return flattenModelsCatalog(config)
+    .filter((entry) => !hasModelPricing(entry.model as ModelDef))
+    .map(({ provider, id }) => ({ provider, id }));
+}
+
 export function isModelDefinition(value: unknown, options: { partial?: boolean } = {}): boolean {
   if (!isRecord(value)) return false;
   const partial = options.partial === true;
@@ -443,10 +455,11 @@ export function resolveModelsConfigContext(input: {
     const usesPlatform = provider === "cohub"
       || Boolean(platformProvider && (!userProvider || isPlatformModelOverride(provider, userProvider)));
 
-    const models = (providerConfig.models ?? []).map((model): ModelDef => {
+    const models = (providerConfig.models ?? []).flatMap((model): ModelDef[] => {
       if (!usesPlatform) {
-        return { ...model, credential: "user", ...(isPositiveInteger(model.contextWindow) ? { contextWindowSource: "user" } : {}) };
+        return [{ ...model, credential: "user", ...(isPositiveInteger(model.contextWindow) ? { contextWindowSource: "user" } : {}) }];
       }
+      if (!hasModelPricing(model)) return [];
 
       const platformModel = platformProvider?.models?.find((item) => item.id === model.id);
       const userModel = userProvider?.models?.find((item) => item.id === model.id);
@@ -464,14 +477,14 @@ export function resolveModelsConfigContext(input: {
             : [limit, limit ? "platform" : "default", undefined];
 
       const contextWindow = clampContextWindow(value, limit);
-      return {
+      return [{
         ...model,
         credential: "platform",
         ...(contextWindow ? { contextWindow } : {}),
         ...(limit ? { contextWindowLimit: limit } : {}),
         contextWindowSource: source,
         ...(sourceRef ? { contextWindowSourceRef: sourceRef } : {}),
-      };
+      }];
     });
     return [provider, { ...providerConfig, models }];
   }));

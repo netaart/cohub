@@ -20,13 +20,13 @@ function platformConfig(): ModelsConfig {
     compat: { supportsStore: false, routing: { region: "primary", tags: ["platform"] } },
     requestProfile: "codex", imageUrlInput: false,
     models: [
-      { id: "chat", contextWindow: 100000, maxTokens: 8192, input: ["text", "image"] },
+      { id: "chat", contextWindow: 100000, maxTokens: 8192, input: ["text", "image"], cost: { input: 1, output: 2 } },
       {
         id: "vision", api: "anthropic-messages", baseUrl: "https://vision.example.test",
         headers: { "X-Route": "vision" }, compat: { supportsUsageInStreaming: true },
-        requestProfile: "claude-code", imageUrlInput: true, input: ["text", "image"],
+        requestProfile: "claude-code", imageUrlInput: true, input: ["text", "image"], cost: { input: 1, output: 2 },
       },
-      { id: "sibling", hidden: true },
+      { id: "sibling", hidden: true, cost: { input: 1, output: 2 } },
     ],
   } } };
 }

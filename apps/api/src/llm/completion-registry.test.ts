@@ -34,7 +34,7 @@ test("completion registry never resolves user key literals from the service envi
   });
   const platform: ModelsConfig = { providers: { cohub: {
     api: "openai-responses", baseUrl: "https://platform.example.test", apiKey: "R02_COMPLETION_SECRET",
-    models: [{ id: "platform", contextWindow: 100000 }],
+    models: [{ id: "platform", contextWindow: 100000, cost: { input: 1, output: 2 } }],
   } } };
   const user: ModelsConfig = {
     providers: {
@@ -53,7 +53,7 @@ test("completion registry never resolves user key literals from the service envi
 test("completion registry cannot combine a user destination with platform auth", () => {
   const platform: ModelsConfig = {
     providers: {
-      cohub: { api: "openai-responses", baseUrl: "https://platform.example.test", apiKey: "synthetic-platform-key", headers: { "X-Key": "synthetic-header" }, models: [{ id: "platform" }] },
+      cohub: { api: "openai-responses", baseUrl: "https://platform.example.test", apiKey: "synthetic-platform-key", headers: { "X-Key": "synthetic-header" }, models: [{ id: "platform", cost: { input: 1, output: 2 } }] },
     },
   };
   const user: ModelsConfig = {
@@ -69,8 +69,8 @@ test("completion registry cannot combine a user destination with platform auth",
 
 test("completion registry merges model parameters and preserves platform defaults", () => {
   const platform = catalog([
-    { id: "visible", contextWindow: 100000, maxTokens: 4096 },
-    { id: "hidden", hidden: true },
+    { id: "visible", contextWindow: 100000, maxTokens: 4096, cost: { input: 1, output: 2 } },
+    { id: "hidden", hidden: true, cost: { input: 1, output: 2 } },
   ]);
   const user: ModelsConfig = { providers: { cohub: { models: [{ id: "visible", contextWindow: 200000 }] } } };
   const registry = new CompletionModelRegistry([resolveRuntimeModelsConfig({ platform, user })]);

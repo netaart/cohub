@@ -18,7 +18,7 @@ const platformModels: ModelsConfig = {
       baseUrl: "https://platform.example.test/v1",
       apiKey: "synthetic-platform-key",
       headers: { Authorization: "synthetic-platform-header" },
-      models: [{ id: "vision", input: ["text", "image"], headers: { "X-Key": "synthetic-model-header" } }],
+      models: [{ id: "vision", input: ["text", "image"], cost: { input: 1, output: 2 }, headers: { "X-Key": "synthetic-model-header" } }],
     },
   },
 };

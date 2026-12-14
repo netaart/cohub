@@ -15,6 +15,7 @@ import { publishUserConfigFromWorkspace, publishConfigFromWorkspace } from "../c
 import { getGenerationsDir, publishGenerationsCacheFromDir } from "../generations-cache.js";
 import { publishModelsCacheFromFile } from "../models-cache.js";
 import { publishModelTasksCacheFromFile } from "../model-tasks-cache.js";
+import { platformPricingWarnings } from "../platform-pricing-check.js";
 import { publishDecisionsCacheFromFile } from "../decisions-cache.js";
 import { getPromptsDir, publishPromptsCacheFromDir } from "../prompts-cache.js";
 import { getSkillsDir, publishSkillsCacheFromDir } from "../skills-cache.js";
@@ -61,7 +62,7 @@ type SaveCheckpointTimings = Record<string, number>;
 
 type ConfigPublishWarning = {
   scope: "platform" | "user";
-  target: "config_files" | "models_cache" | "model_tasks_cache" | "decisions_cache" | "generations_cache" | "prompts_cache" | "skills_cache";
+  target: "config_files" | "models_cache" | "model_pricing" | "model_tasks_cache" | "decisions_cache" | "generations_cache" | "prompts_cache" | "skills_cache";
   message: string;
 };
 
@@ -425,8 +426,13 @@ const finishCheckpoint = async (ctx: SaveContext & {
   let publishedPlatformConfig: { targetDir: string; copiedPaths: string[]; meta: Record<string, unknown> } | null = null;
   if (!latestError && config.platformSpaceId && spaceId === config.platformSpaceId) {
     publishedPlatformConfig = await timeIt(timings, "publishPlatformConfig", () => publishConfigFromWorkspace({ workspaceDir: dirs.latestDir, checkpointId: checkpoint.id, targetDir: "/configs/platform", whitelist: ["AGENTS.md", "CLAUDE.md", ".agents", ".cohub"], sourceLabel: "platform" }));
-    await publishModelsCacheFromFile({ modelsPath: join(publishedPlatformConfig.targetDir, ".cohub", "models.json"), scope: "platform", sourceCheckpointId: checkpoint.id }).catch((error) => recordPublishWarning({ scope: "platform", target: "models_cache", message: formatErrorMessage(error) }, error));
-    await publishModelTasksCacheFromFile({ configPath: join(publishedPlatformConfig.targetDir, ".cohub", "model-tasks.json"), scope: "platform", sourceCheckpointId: checkpoint.id }).catch((error) => recordPublishWarning({ scope: "platform", target: "model_tasks_cache", message: formatErrorMessage(error) }, error));
+    const platformModels = await publishModelsCacheFromFile({ modelsPath: join(publishedPlatformConfig.targetDir, ".cohub", "models.json"), scope: "platform", sourceCheckpointId: checkpoint.id }).catch((error) => recordPublishWarning({ scope: "platform", target: "models_cache", message: formatErrorMessage(error) }, error));
+    const platformTasks = await publishModelTasksCacheFromFile({ configPath: join(publishedPlatformConfig.targetDir, ".cohub", "model-tasks.json"), scope: "platform", sourceCheckpointId: checkpoint.id }).catch((error) => recordPublishWarning({ scope: "platform", target: "model_tasks_cache", message: formatErrorMessage(error) }, error));
+    if (platformModels) {
+      for (const message of platformPricingWarnings({ models: platformModels.content, tasks: platformTasks?.content })) {
+        await recordPublishWarning({ scope: "platform", target: "model_pricing", message }, message);
+      }
+    }
     await publishDecisionsCacheFromFile({ configPath: join(publishedPlatformConfig.targetDir, ".cohub", "decisions.json"), scope: "platform", sourceCheckpointId: checkpoint.id }).catch((error) => recordPublishWarning({ scope: "platform", target: "decisions_cache", message: formatErrorMessage(error) }, error));
     await publishGenerationsCacheFromDir({ generationsDir: getGenerationsDir(publishedPlatformConfig.targetDir), scope: "platform", sourceCheckpointId: checkpoint.id }).catch((error) => recordPublishWarning({ scope: "platform", target: "generations_cache", message: formatErrorMessage(error) }, error));
     await publishPromptsCacheFromDir({ promptsDir: getPromptsDir(publishedPlatformConfig.targetDir), scope: "platform", sourceCheckpointId: checkpoint.id }).catch((error) => recordPublishWarning({ scope: "platform", target: "prompts_cache", message: formatErrorMessage(error) }, error));

@@ -13,8 +13,8 @@ const config: ModelsConfig = {
       apiKey: "TEST_GEMINI_API_KEY",
       api: "google-generative-ai",
       models: [
-        { id: "gemini-4-argon", reasoning: true, thinkingLevelMap: { off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: null, max: null } },
-        { id: "gemini-2.5-flash", reasoning: true },
+        { id: "gemini-4-argon", reasoning: true, cost: { input: 1, output: 2 }, thinkingLevelMap: { off: null, minimal: null, low: "low", medium: "medium", high: "high", xhigh: null, max: null } },
+        { id: "gemini-2.5-flash", reasoning: true, cost: { input: 1, output: 2 } },
       ],
     },
   },

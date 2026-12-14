@@ -267,6 +267,9 @@ function resolveTask(
   if (typeof model.api !== "string" || typeof model.baseUrl !== "string") {
     throw new Error(`Model task model is unavailable: ${provider}/${id}`);
   }
+  if (credential === "platform" && !cost) {
+    throw new Error(`Model task model has no platform pricing: ${provider}/${id}`);
+  }
   if (name === "imageToText" && !model.input?.includes("image")) {
     throw new Error("Image-to-text task requires an image-capable model");
   }

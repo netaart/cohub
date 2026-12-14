@@ -12,7 +12,7 @@ const config: ModelsConfig = {
       baseUrl: "https://api.anthropic.com",
       apiKey: "TEST_MESSAGE_THREADS_API_KEY",
       api: "anthropic-messages",
-      models: [{ id: "claude-default" }, { id: "claude-threads", compat: { supportsMessageThreads: true } }],
+      models: [{ id: "claude-default", cost: { input: 1, output: 2 } }, { id: "claude-threads", cost: { input: 1, output: 2 }, compat: { supportsMessageThreads: true } }],
     },
   },
 };

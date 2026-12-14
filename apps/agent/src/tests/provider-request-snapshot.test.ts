@@ -18,18 +18,18 @@ process.env.TEST_SNAPSHOT_API_KEY = "sk-test";
 const provider = { baseUrl: "https://upstream.test/v1", apiKey: "TEST_SNAPSHOT_API_KEY" };
 const config: ModelsConfig = {
   providers: {
-    anthropic: { ...provider, api: "anthropic-messages", requestProfile: "claude-code", models: [{ id: "claude-opus-5-5", reasoning: true, compat: { forceAdaptiveThinking: true } }] },
+    anthropic: { ...provider, api: "anthropic-messages", requestProfile: "claude-code", models: [{ id: "claude-opus-5-5", reasoning: true, cost: { input: 1, output: 2 }, compat: { forceAdaptiveThinking: true } }] },
     completions: {
       ...provider,
       api: "openai-completions",
-      models: [{ id: "deepseek-flash", reasoning: true, compat: { supportsDeveloperRole: false, thinkingFormat: "deepseek", supportsReasoningEffort: true, requiresReasoningContentOnAssistantMessages: true } }],
+      models: [{ id: "deepseek-flash", reasoning: true, cost: { input: 1, output: 2 }, compat: { supportsDeveloperRole: false, thinkingFormat: "deepseek", supportsReasoningEffort: true, requiresReasoningContentOnAssistantMessages: true } }],
     },
     codex: {
       ...provider,
       api: "openai-responses",
-      models: [{ id: "gpt-5.6-sol", reasoning: true, requestProfile: "codex", compat: { sessionAffinityFormat: "openai-nosession" }, headers: { Originator: "codex_cli_rs", "User-Agent": "codex_cli_rs/test" } }],
+      models: [{ id: "gpt-5.6-sol", reasoning: true, cost: { input: 1, output: 2 }, requestProfile: "codex", compat: { sessionAffinityFormat: "openai-nosession" }, headers: { Originator: "codex_cli_rs", "User-Agent": "codex_cli_rs/test" } }],
     },
-    google: { ...provider, api: "google-generative-ai", models: [{ id: "gemini-3.8-flash", reasoning: true, compat: { supportsDeveloperRole: false } }] },
+    google: { ...provider, api: "google-generative-ai", models: [{ id: "gemini-3.8-flash", reasoning: true, cost: { input: 1, output: 2 }, compat: { supportsDeveloperRole: false } }] },
   },
 };
 

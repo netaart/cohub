@@ -23,6 +23,7 @@ const config: ModelsConfig = {
         {
           id: "gpt-test",
           reasoning: true,
+          cost: { input: 1, output: 2 },
           requestProfile: "codex",
           compat: { sessionAffinityFormat: "openai-nosession" },
           headers: {

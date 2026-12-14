@@ -24,7 +24,7 @@ const config: ModelsConfig = {
       api: "anthropic-messages",
       baseUrl: BASE_URL,
       apiKey: "TEST_ABORT_API_KEY",
-      models: [{ id: "claude-sonnet-5", reasoning: true }],
+      models: [{ id: "claude-sonnet-5", reasoning: true, cost: { input: 1, output: 2 } }],
     },
   },
 };

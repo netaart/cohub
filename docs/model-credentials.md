@@ -56,6 +56,8 @@ Allowed fields are `id`, `name`, `reasoning`, `defaultThinkingLevel`, `thinkingL
 
 `cost` defines actual per-token prices used by the SDK to calculate usage charges, including raw completion billing. Platform prices always come from trusted platform configuration. User catalog prices are discarded, including zero prices and stale copied prices. User-owned connections may define their own prices.
 
+Every platform model must declare `cost.input` and `cost.output`. A platform model without them would run for free, so runtimes leave it out: it is missing from model listings, chat, raw completions, and model tasks that select it. Publishing the platform config names such models and tasks in the checkpoint's `publishWarnings` (target `model_pricing`). A free model declares `0` explicitly, for example in a self-hosted deployment without billing.
+
 `promptCache` (`{ "short"?: seconds, "long"?: seconds }`, positive integers, same shape as pi-ai `Model.promptCache`) records how long the provider keeps a prompt prefix cached. Like `cost`, platform values come from platform configuration only; a missing value means the lifetime is unknown. Web uses it to tell when a long session's cache has gone cold.
 
 Connection declarations (`api`, `baseUrl`, `apiKey`, `headers`, `compat`, `requestProfile`, `imageUrlInput`) and unknown extensions in a platform-model catalog override never enter the runtime connection. The complete platform provider and model connection remains intact. Platform price, endpoint, header, and model-retirement updates therefore do not invalidate otherwise valid user parameter overrides. Filtering does not change the user's file or cached raw values.

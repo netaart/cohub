@@ -25,7 +25,7 @@ const platform: ModelsConfig = {
     cohub: {
       api: "openai-responses",
       baseUrl: "https://example.test",
-      models: [{ id: "default" }, { id: "hidden", hidden: true }],
+      models: [{ id: "default", cost: { input: 1, output: 2 } }, { id: "hidden", hidden: true, cost: { input: 1, output: 2 } }],
     },
     incomplete: {
       models: [{ id: "missing-runtime" }],
@@ -211,7 +211,7 @@ test("valid user models and platform cloud adapters remain available", () => {
   } };
   assert.deepEqual(flattenModelsCatalog(mergeModelsConfigs(null, user)).map((model) => model.id), ["first", "second"]);
   const trusted: ModelsConfig = { providers: {
-    cloud: { api: "google-vertex", baseUrl: "https://platform.example.test", models: [{ id: "platform-cloud" }] },
+    cloud: { api: "google-vertex", baseUrl: "https://platform.example.test", models: [{ id: "platform-cloud", cost: { input: 1, output: 2 } }] },
   } };
   const runtime = resolveRuntimeModelsConfig({ platform: trusted, user });
   assert.equal(isRuntimeModelAvailable([runtime], "cloud", "platform-cloud"), true);

@@ -10,8 +10,8 @@ import {
 const platform: ModelsConfig = { providers: { cohub: {
   api: "openai-responses", baseUrl: "https://platform.example.test/v1", apiKey: "platform-key",
   models: [
-    { id: "chat", contextWindow: 200_000 },
-    { id: "small", contextWindow: 32_000 },
+    { id: "chat", contextWindow: 200_000, cost: { input: 1, output: 2 } },
+    { id: "small", contextWindow: 32_000, cost: { input: 1, output: 2 } },
   ],
 } } };
 

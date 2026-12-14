@@ -24,7 +24,7 @@ const platform: ModelsConfig = { providers: { cohub: {
       thinkingLevelMap: { low: "low", high: "high" },
       headers: { "X-Model": "chat" }, requestProfile: "codex",
     },
-    { id: "sibling", hidden: true, contextWindow: 64000 },
+    { id: "sibling", hidden: true, contextWindow: 64000, cost: { input: 1, output: 2 } },
   ],
 } } };
 
@@ -82,7 +82,7 @@ test("later parameter layers merge by ID without dropping earlier changes", () =
 
 test("parameter-only layers retain trusted cloud adapters without requiring user credentials", () => {
   const cloud: ModelsConfig = { providers: { cloud: {
-    api: "google-vertex", baseUrl: "https://cloud.example.test", models: [{ id: "chat" }],
+    api: "google-vertex", baseUrl: "https://cloud.example.test", models: [{ id: "chat", cost: { input: 1, output: 2 } }],
   } } };
   const overrides: ModelsConfig = { providers: { cloud: { models: [{ id: "chat", contextWindow: 200000 }] } } };
   const result = resolveRuntimeModelsConfig({ platform: cloud, user: overrides });

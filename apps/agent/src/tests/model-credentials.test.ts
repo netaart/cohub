@@ -8,7 +8,7 @@ const platform: ModelsConfig = {
     cohub: {
       api: "openai-responses", baseUrl: "https://platform.example.test/v1",
       apiKey: "R02_AGENT_SECRET", headers: { "X-Key": "synthetic-platform-header" },
-      models: [{ id: "platform" }],
+      models: [{ id: "platform", cost: { input: 1, output: 2 } }],
     },
   },
 };
@@ -44,7 +44,7 @@ test("agent registry keeps platform connection and sibling models when parameter
   };
   const source: ModelsConfig = { providers: { cohub: {
     ...platform.providers.cohub,
-    models: [{ id: "platform", contextWindow: 100000 }, { id: "sibling", hidden: true }],
+    models: [{ id: "platform", contextWindow: 100000, cost: { input: 1, output: 2 } }, { id: "sibling", hidden: true, cost: { input: 1, output: 2 } }],
   } } };
   const registry = new CohubModelRegistry({ configs: [resolveRuntimeModelsConfig({ platform: source, user })] });
   assert.equal(registry.find("cohub", "platform")?.contextWindow, 100000);

@@ -27,7 +27,7 @@ const config: ModelsConfig = {
       api: "anthropic-messages",
       baseUrl: "https://anthropic.test",
       apiKey: "TEST_ANTHROPIC_API_KEY",
-      models: [{ id: "claude-opus-5-5", reasoning: true, requestProfile: "claude-code" }, { id: "claude-sonnet-5", reasoning: true }],
+      models: [{ id: "claude-opus-5-5", reasoning: true, requestProfile: "claude-code", cost: { input: 1, output: 2 } }, { id: "claude-sonnet-5", reasoning: true, cost: { input: 1, output: 2 } }],
     },
   },
 };
@@ -133,7 +133,7 @@ test("runtime identity refresh replaces a same-ID user endpoint before using pla
 test("a prompt context window may exceed a mod value up to the platform cap and sticks to the session", async (t) => {
   const platform: ModelsConfig = { providers: { test: {
     ...config.providers.test,
-    models: [{ id: "claude-sonnet-5", reasoning: true, contextWindow: 200_000 }],
+    models: [{ id: "claude-sonnet-5", reasoning: true, contextWindow: 200_000, cost: { input: 1, output: 2 } }],
   } } };
   const mods = [{ ref: "studio", config: { providers: { test: { models: [{ id: "claude-sonnet-5", contextWindow: 120_000 }] } } } }];
   const modelRegistry = new CohubModelRegistry({ configs: [resolveRuntimeModelsConfig({ platform, mods })] });
