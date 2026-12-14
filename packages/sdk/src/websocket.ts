@@ -134,11 +134,7 @@ const normalizeConnectTimeoutMs = (value: number): number => {
 const AUTH_CLOSE_CODE = 4003;
 const AUTH_CLOSE_REASON = "authentication failed";
 
-const isRetryableCloseCode = (code: number) => {
-  if (code === 1000) return false;
-  if (code === AUTH_CLOSE_CODE) return false;
-  return true;
-};
+const isAuthCode = (code: unknown) => code === "UNAUTHORIZED" || code === "FORBIDDEN";
 const PATCH_STREAM_BUFFER_MAX_PENDING = 128;
 const PATCH_STREAM_GAP_TIMEOUT_MS = 1_500;
 
@@ -246,8 +242,8 @@ export class WebsocketClient {
 
   private ws: WebSocketLike | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
-  private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private reconnectTimerResolver: (() => void) | null = null;
+  private forceClose: ((code: number, reason: string, immediate?: boolean) => void) | null = null;
+  private cancelReconnect: (() => void) | null = null;
   private reconnectAttempt = 0;
   private boardAwarenessSeq = 0;
   private resubscribeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -264,9 +260,8 @@ export class WebsocketClient {
     resolve: () => void;
     reject: (error: Error) => void;
   } | null = null;
-  private awaitingPong = false;
-  private lastPingRequestId: string | null = null;
-  private pongDeadlineAt = 0;
+  private pendingPong: { requestId: string; timer: ReturnType<typeof setTimeout>; probe: boolean } | null = null;
+  private pingSeq = 0;
   private readonly compactStreamContexts = new Map<string, CompactStreamContext>();
   private readonly patchStreamBuffers = new Map<string, PatchStreamBuffer>();
   private readonly roomSubscriptions = new Map<RealtimeRoom, RoomSubscriptionState>();
@@ -326,13 +321,25 @@ export class WebsocketClient {
     if (this.debug) console.log("[WebsocketClient]", ...args);
   }
 
+  resumeRealtime(options: { probeTimeoutMs?: number } = {}) {
+    if (this.connectPromise || this.state === "connecting") return;
+    if ((this.manuallyClosed || this.state === "idle") && !this.roomSubscriptions.size) return;
+    if (this.state === "open") {
+      if (!this.pendingPong?.probe) this.sendPing(undefined, options.probeTimeoutMs ?? 3000, true);
+      return;
+    }
+    this.reconnectAttempt = 0;
+    this.authReconnectAttempted = false;
+    this.connectInBackground();
+  }
+
   async connect() {
     if (this.connectPromise) return this.connectPromise;
     if (this.state === "open" && this.ws?.readyState === WebSocket.OPEN) return;
 
     const isReconnect = this.reconnectAttempt > 0 || this.state === "reconnecting";
     this.manuallyClosed = false;
-    this.clearReconnectTimer();
+    this.cancelReconnect?.();
     this.state = isReconnect ? "reconnecting" : "connecting";
     this.emit("connecting", { isReconnect, attempt: this.reconnectAttempt });
     this.connectPromise = new Promise<void>((resolve, reject) => {
@@ -379,9 +386,11 @@ export class WebsocketClient {
         ws.onclose = null;
       };
 
-      const handleClose = (event: { code: number; reason: string }) => {
-        if (closed || this.ws !== ws) return;
+      const handleClose = (event: { code: number; reason: string }, immediate = false) => {
+        if (!isCurrentConnection()) return;
         closed = true;
+        this.forceClose = null;
+        cleanupSocket();
         clearConnectTimer();
         this.stopPingLoop();
         const wasConnecting = this.state === "connecting" || this.state === "reconnecting";
@@ -394,32 +403,55 @@ export class WebsocketClient {
         this.rejectAuthWaiter(closeError);
         const retryAuthClose = event.code === AUTH_CLOSE_CODE && this.retryAuthClose;
         this.retryAuthClose = false;
-        const willReconnect = !this.manuallyClosed && this.autoReconnect && (
-          retryAuthClose || isRetryableCloseCode(event.code)
-        );
+        const retryable = event.code === 1000
+          ? !this.anonymous && this.roomSubscriptions.size > 0
+          : event.code !== AUTH_CLOSE_CODE || retryAuthClose;
+        const willReconnect = !this.manuallyClosed && this.autoReconnect && retryable;
+        rejectOnce(closeError);
         this.log("closed", { code: event.code, reason: event.reason, willReconnect, wasConnecting });
         this.emit("close", {
           code: event.code,
           reason: event.reason,
           willReconnect,
         });
-        cleanupSocket();
-        if (wasConnecting) {
-          rejectOnce(closeError);
+        if (willReconnect && !this.manuallyClosed && !this.ws) {
+          if (immediate) this.resumeRealtime();
+          else this.scheduleReconnect(event.code, event.reason);
         }
-        if (willReconnect) {
-          void this.scheduleReconnect(event.code, event.reason);
+      };
+
+      const forceClose = (code: number, reason: string, immediate = false) => {
+        if (!isCurrentConnection()) return;
+        ws.onclose = null;
+        try {
+          ws.close(code, reason);
+        } finally {
+          handleClose({ code, reason }, immediate);
         }
+      };
+      this.forceClose = forceClose;
+
+      const startTimeout = (reason: string) => {
+        clearConnectTimer();
+        connectTimer = setTimeout(() => {
+          if (!isCurrentConnection() || settled) return;
+          this.emit("error", {
+            error: new Error(`WebSocket ${reason} after ${this.connectTimeoutMs}ms`),
+            recoverable: !this.manuallyClosed && this.autoReconnect,
+          });
+          forceClose(4002, reason);
+        }, this.connectTimeoutMs);
       };
 
       ws.onopen = async () => {
         if (!isCurrentConnection()) return;
-        clearConnectTimer();
+        startTimeout("auth timeout");
         try {
           this.log("connected", { url: this.url, isReconnect, attempt: this.reconnectAttempt });
-          this.startPingLoop();
-          await this.authenticate();
+          await this.authenticate(ws);
           if (!isCurrentConnection()) return;
+          this.authReconnectAttempted = false;
+          this.startPingLoop();
           this.state = "open";
           this.restoreRoomSubscriptions();
           this.flushDeviceState();
@@ -428,22 +460,21 @@ export class WebsocketClient {
           resolveOnce();
         } catch (error) {
           if (!isCurrentConnection()) return;
-          const authError =
-            error instanceof Error ? error : new Error("authentication failed");
-          const recoverable = Boolean(
-            this.getAccessToken &&
-            this.autoReconnect &&
-            !this.manuallyClosed &&
-            !this.authReconnectAttempted
+          const denied = error instanceof WebsocketAuthError || (isRecord(error) && (
+            error.status === 401 || error.status === 403 || isAuthCode(error.code)
+          ));
+          const recoverable = this.autoReconnect && !this.manuallyClosed && (
+            !denied || Boolean(this.getAccessToken && !this.authReconnectAttempted)
           );
-          this.retryAuthClose = recoverable;
-          if (recoverable) {
+          if (denied && recoverable) {
+            this.retryAuthClose = true;
             this.authReconnectAttempted = true;
             this.forceRefreshOnNextAuth = true;
           }
-          this.emit("error", { error: authError, recoverable });
-          rejectOnce(authError);
-          ws.close(AUTH_CLOSE_CODE, AUTH_CLOSE_REASON);
+          this.emit("error", { error, recoverable });
+          rejectOnce(error instanceof Error ? error : new Error("authentication failed", { cause: error }));
+          if (denied) forceClose(AUTH_CLOSE_CODE, AUTH_CLOSE_REASON);
+          else forceClose(4002, "connection setup failed");
         }
       };
 
@@ -462,20 +493,7 @@ export class WebsocketClient {
       };
 
       this.pendingConnectReject = rejectOnce;
-      connectTimer = setTimeout(() => {
-        if (!isCurrentConnection() || settled) return;
-        const reason = "connect timeout";
-        const error = new Error(`WebSocket ${reason} after ${this.connectTimeoutMs}ms`);
-        this.emit("error", {
-          error,
-          recoverable: !this.manuallyClosed && this.autoReconnect,
-        });
-        try {
-          ws.close(4002, reason);
-        } finally {
-          handleClose({ code: 4002, reason });
-        }
-      }, this.connectTimeoutMs);
+      startTimeout("connect timeout");
     });
 
     return this.connectPromise;
@@ -483,7 +501,8 @@ export class WebsocketClient {
 
   async disconnect(code = 1000, reason = "manual") {
     this.manuallyClosed = true;
-    this.clearReconnectTimer();
+    this.cancelReconnect?.();
+    this.forceClose = null;
     this.stopPingLoop();
     this.state = "closed";
     this.rejectAuthWaiter(new Error("disconnected"));
@@ -713,11 +732,26 @@ export class WebsocketClient {
   }
 
   ping(requestId?: string) {
-    const effectiveRequestId = requestId ?? `ping-${Date.now()}`;
-    this.awaitingPong = true;
-    this.lastPingRequestId = effectiveRequestId;
-    this.pongDeadlineAt = Date.now() + this.pongTimeoutMs;
-    this.send({ type: "ping", requestId: effectiveRequestId, payload: {} });
+    this.sendPing(requestId, this.pongTimeoutMs, false);
+  }
+
+  private sendPing(requestId: string | undefined, timeoutMs: number, probe: boolean) {
+    const id = requestId ?? `ping-${++this.pingSeq}`;
+    const close = this.forceClose;
+    if (!close) throw new Error("websocket is not open");
+    this.clearPendingPong();
+    const timer = setTimeout(() => {
+      const reason = probe ? "resume probe timeout" : "pong timeout";
+      this.emit("error", { error: new Error(`websocket ${reason}`), recoverable: this.autoReconnect });
+      close(4002, reason, probe);
+    }, timeoutMs);
+    this.pendingPong = { requestId: id, timer, probe };
+    try {
+      this.send({ type: "ping", requestId: id, payload: {} });
+    } catch (error) {
+      this.emit("error", { error, recoverable: this.autoReconnect });
+      close(4002, "ping failed", probe);
+    }
   }
 
   private async ensureOpen() {
@@ -733,24 +767,28 @@ export class WebsocketClient {
     ws.send(JSON.stringify(event));
   }
 
-  private async authenticate() {
+  private async authenticate(ws: WebSocketLike) {
     const forceRefresh = this.forceRefreshOnNextAuth;
-    this.forceRefreshOnNextAuth = false;
     const token = this.getAccessToken
       ? await this.getAccessToken(forceRefresh ? { forceRefresh: true } : undefined)
       : null;
+    if (this.ws !== ws) return;
+    this.forceRefreshOnNextAuth = false;
     if (!token && !this.anonymous) throw new WebsocketAuthError("missing access token");
     this.signedIn = Boolean(token);
 
     const waiter = this.createAuthWaiter();
-    this.send({
-      type: "auth",
-      payload: token
-        ? { token, capabilities: [WS_COMPACT_STREAM_CAPABILITY, WS_ROOM_SUBSCRIPTION_CAPABILITY, WS_BOARD_AWARENESS_CAPABILITY, WS_REALTIME_ROOM_CAPABILITY, WS_REALTIME_ROOM_HISTORY_CAPABILITY] }
-        : { anonymous: true, capabilities: [WS_ROOM_SUBSCRIPTION_CAPABILITY] },
-    });
+    try {
+      this.send({
+        type: "auth",
+        payload: token
+          ? { token, capabilities: [WS_COMPACT_STREAM_CAPABILITY, WS_ROOM_SUBSCRIPTION_CAPABILITY, WS_BOARD_AWARENESS_CAPABILITY, WS_REALTIME_ROOM_CAPABILITY, WS_REALTIME_ROOM_HISTORY_CAPABILITY] }
+          : { anonymous: true, capabilities: [WS_ROOM_SUBSCRIPTION_CAPABILITY] },
+      });
+    } catch (error) {
+      this.rejectAuthWaiter(error instanceof Error ? error : new Error("auth send failed", { cause: error }));
+    }
     await waiter.promise;
-    this.authReconnectAttempted = false;
   }
 
   private flushRoomSubscriptions() {
@@ -868,8 +906,7 @@ export class WebsocketClient {
         const code = typeof envelope.payload.code === "string"
           ? envelope.payload.code
           : undefined;
-        const error = new WebsocketAuthError(message);
-        this.rejectAuthWaiter(error);
+        this.rejectAuthWaiter(isAuthCode(code) ? new WebsocketAuthError(message) : new Error(message));
         this.emit("serverError", {
           code,
           message,
@@ -912,11 +949,7 @@ export class WebsocketClient {
       }
       case "system.pong": {
         const requestId = envelope.requestId ?? null;
-        if (!requestId || requestId === this.lastPingRequestId) {
-          this.awaitingPong = false;
-          this.lastPingRequestId = null;
-          this.pongDeadlineAt = 0;
-        }
+        if (!requestId || requestId === this.pendingPong?.requestId) this.clearPendingPong();
         this.emit("pong", { requestId });
         return;
       }
@@ -1175,17 +1208,7 @@ export class WebsocketClient {
   private startPingLoop() {
     this.stopPingLoop();
     this.pingTimer = setInterval(() => {
-      if (this.ws?.readyState !== WebSocket.OPEN) return;
-      if (
-        this.awaitingPong &&
-        this.pongDeadlineAt > 0 &&
-        Date.now() > this.pongDeadlineAt
-      ) {
-        this.emit("error", { error: new Error("websocket pong timeout"), recoverable: true });
-        this.ws.close(4002, "pong timeout");
-        return;
-      }
-      this.ping();
+      if (!this.pendingPong) this.ping();
     }, this.pingIntervalMs);
   }
 
@@ -1194,21 +1217,12 @@ export class WebsocketClient {
       clearInterval(this.pingTimer);
       this.pingTimer = null;
     }
-    this.awaitingPong = false;
-    this.lastPingRequestId = null;
-    this.pongDeadlineAt = 0;
+    this.clearPendingPong();
   }
 
-  private clearReconnectTimer() {
-    if (this.reconnectTimer) {
-      clearTimeout(this.reconnectTimer);
-      this.reconnectTimer = null;
-    }
-    if (this.reconnectTimerResolver) {
-      const resolve = this.reconnectTimerResolver;
-      this.reconnectTimerResolver = null;
-      resolve();
-    }
+  private clearPendingPong() {
+    if (this.pendingPong) clearTimeout(this.pendingPong.timer);
+    this.pendingPong = null;
   }
 
   private backoff(attempt: number) {
@@ -1221,13 +1235,12 @@ export class WebsocketClient {
 
   // The gateway keeps the token from ws auth; an expired one only surfaces as room 401s on an otherwise healthy socket.
   private reconnectWithFreshToken() {
-    const ws = this.ws;
-    if (!ws) return;
+    if (!this.forceClose) return;
     this.roomAuthReconnectAttempted = true;
     this.forceRefreshOnNextAuth = true;
     this.retryAuthClose = true;
     this.log("room auth rejected, reconnecting with refreshed token");
-    ws.close(AUTH_CLOSE_CODE, AUTH_CLOSE_REASON);
+    this.forceClose(AUTH_CLOSE_CODE, AUTH_CLOSE_REASON);
   }
 
   private scheduleResubscribe() {
@@ -1239,41 +1252,35 @@ export class WebsocketClient {
     this.resubscribeAttempt += 1;
   }
 
-  private async scheduleReconnect(code?: number, reason?: string) {
-    this.clearReconnectTimer();
+  private scheduleReconnect(code?: number, reason?: string) {
+    this.cancelReconnect?.();
     const attempt = this.reconnectAttempt + 1;
     const delay = this.backoff(this.reconnectAttempt);
     this.reconnectAttempt = attempt;
     this.state = "reconnecting";
     this.log("schedule reconnect", { attempt, delay, code, reason });
-    this.emit("reconnecting", {
-      attempt,
-      delayMs: delay,
-      code,
-      reason,
-    });
-    await new Promise<void>((resolve) => {
-      this.reconnectTimerResolver = resolve;
-      this.reconnectTimer = setTimeout(() => {
-        this.reconnectTimer = null;
-        this.reconnectTimerResolver = null;
-        resolve();
-      }, delay);
-    });
-    if (this.manuallyClosed) return;
-    if (typeof navigator !== "undefined" && navigator.onLine === false) {
-      await new Promise<void>((resolve) => {
-        const fallbackTimer = setTimeout(resolve, this.reconnectMaxDelayMs);
-        const handleOnline = () => {
-          clearTimeout(fallbackTimer);
-          globalThis.removeEventListener?.("online", handleOnline);
-          resolve();
-        };
-        globalThis.addEventListener?.("online", handleOnline, { once: true });
-      });
-      if (this.manuallyClosed) return;
-    }
-    await this.connect().catch((error) => {
+    const reconnect = () => {
+      if (this.cancelReconnect === cancel) this.connectInBackground();
+    };
+    const cancel = () => {
+      clearTimeout(timer);
+      globalThis.removeEventListener?.("online", reconnect);
+      this.cancelReconnect = null;
+    };
+    let timer = setTimeout(() => {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) {
+        timer = setTimeout(reconnect, this.reconnectMaxDelayMs);
+        globalThis.addEventListener?.("online", reconnect, { once: true });
+      } else {
+        reconnect();
+      }
+    }, delay);
+    this.cancelReconnect = cancel;
+    this.emit("reconnecting", { attempt, delayMs: delay, code, reason });
+  }
+
+  private connectInBackground() {
+    void this.connect().catch((error) => {
       this.emit("error", { error, recoverable: this.state === "reconnecting" });
     });
   }

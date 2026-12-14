@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { setTimeout as delay } from "node:timers/promises";
-import { test } from "node:test";
-import { WebsocketClient, type WebSocketLike } from "../src/websocket.js";
+import { test, type TestContext } from "node:test";
+import { CohubClient } from "../src/client.js";
+import { WebsocketClient, type WebSocketLike, type WebsocketClientOptions } from "../src/websocket.js";
 
 type CloseSnapshot = { code: number; reason: string; willReconnect: boolean };
 
@@ -75,6 +76,124 @@ const authError = {
 
 const sentTypes = (socket: FakeWebSocket) =>
   socket.sent.map((raw) => (JSON.parse(raw) as { type: string }).type);
+
+const setupRecovery = (t: TestContext, options: WebsocketClientOptions = {}) => {
+  FakeWebSocket.instances = [];
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+  const client = new WebsocketClient({
+    url: "ws://localhost", WebSocketImpl: FakeWebSocket, getAccessToken: () => "token", ...options,
+  });
+  t.after(() => client.disconnect());
+  client.subscribeSpace("space-1");
+  return client;
+};
+
+const openSubscribed = async (index: number) => {
+  const socket = FakeWebSocket.instances[index];
+  assert.ok(socket, `expected socket ${index}`);
+  socket.open();
+  await waitFor(() => sentTypes(socket).includes("auth"), "expected authentication");
+  socket.receive(authOk(`connection-${index}`));
+  await waitFor(() => sentTypes(socket).includes("subscribe"), "expected room restoration");
+  assert.deepEqual(JSON.parse(socket.sent[1]).payload.rooms, ["space:space-1"]);
+  return socket;
+};
+
+test("restores rooms after a missed pong even if close never finishes", async (t) => {
+  const client = setupRecovery(t, { pingIntervalMs: 100, pongTimeoutMs: 150 });
+  const first = await openSubscribed(0);
+  first.close = () => { first.readyState = WebSocket.CLOSING; };
+  t.mock.timers.tick(100);
+  t.mock.timers.tick(150);
+  assert.equal(client.state, "reconnecting");
+  t.mock.timers.tick(1000);
+  await openSubscribed(1);
+});
+
+test("only auth denials exhaust the refresh retry; resume accepts new credentials", async (t) => {
+  const failures = [new TypeError("Load failed"), { status: 503 }, new Error("timeout"), { status: 401 }, { status: 401 }];
+  const client = setupRecovery(t, {
+    getAccessToken: () => {
+      if (failures.length) throw failures.shift();
+      return "fresh";
+    },
+  });
+  const codes: number[] = [];
+  client.on("close", ({ code }) => codes.push(code));
+  for (const delayMs of [1000, 2000, 4000, 8000, 15_000]) {
+    const attempt = codes.length;
+    FakeWebSocket.instances[attempt].open();
+    await waitFor(() => codes.length > attempt, "expected failed authentication");
+    t.mock.timers.tick(delayMs);
+  }
+  assert.deepEqual(codes, [4002, 4002, 4002, 4003, 4003]);
+  assert.equal(client.state, "closed");
+  client.resumeRealtime();
+  await openSubscribed(5);
+});
+
+test("auth timeout covers token lookup and server reply without leaking stale credentials", async (t) => {
+  const token = Promise.withResolvers<string>();
+  let attempts = 0;
+  const client = setupRecovery(t, {
+    connectTimeoutMs: 100,
+    getAccessToken: () => ++attempts === 1 ? token.promise : "fresh",
+  });
+  FakeWebSocket.instances[0].open();
+  t.mock.timers.tick(100);
+  assert.equal(client.state, "reconnecting");
+  t.mock.timers.tick(1000);
+  const second = FakeWebSocket.instances[1];
+  second.open();
+  await waitFor(() => second.sent.length === 1, "expected fresh auth");
+  token.resolve("stale");
+  await delay(0);
+  assert.deepEqual(sentTypes(second), ["auth"]);
+  t.mock.timers.tick(100);
+  t.mock.timers.tick(2000);
+  await openSubscribed(2);
+});
+
+test("resume skips backoff after a normal peer close with retained rooms", async (t) => {
+  const client = setupRecovery(t);
+  const first = await openSubscribed(0);
+  first.close(1000);
+  await Promise.resolve();
+  assert.equal(client.state, "reconnecting");
+  client.resumeRealtime();
+  await openSubscribed(1);
+  t.mock.timers.tick(1000);
+  assert.equal(FakeWebSocket.instances.length, 2);
+});
+
+test("CohubClient probes once per resume and replaces only unresponsive sockets", async (t) => {
+  FakeWebSocket.instances = [];
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const client = new CohubClient({ getAccessToken: () => "token", websocket: { WebSocketImpl: FakeWebSocket } });
+  t.after(() => client.dispose());
+  client.resumeRealtime();
+  assert.equal(client.connectionState, "idle");
+  t.after(client.onUserEvent(() => {}));
+  const socket = FakeWebSocket.instances[0];
+  socket.open();
+  await waitFor(() => socket.sent.length > 0, "expected auth");
+  socket.receive(authOk("test"));
+  await waitFor(() => client.connectionState === "open", "expected open");
+  client.resumeRealtime();
+  client.resumeRealtime();
+  assert.deepEqual(sentTypes(socket), ["auth", "ping"]);
+  const pong = { id: "pong", timestamp: 1, domain: "system", type: "system.pong", payload: {}, requestId: JSON.parse(socket.sent[1]).requestId };
+  socket.receive(pong);
+  t.mock.timers.tick(3000);
+  assert.equal(FakeWebSocket.instances.length, 1);
+  client.resumeRealtime({ probeTimeoutMs: 50 });
+  socket.receive(pong);
+  t.mock.timers.tick(50);
+  assert.equal(FakeWebSocket.instances.length, 2);
+  await client.disconnect();
+  client.resumeRealtime();
+  assert.equal(client.connectionState, "closed");
+});
 
 test("reconnects a stalled handshake without a close event and restores retained rooms", async (t) => {
   FakeWebSocket.instances = [];
