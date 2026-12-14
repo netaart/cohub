@@ -4,6 +4,20 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.133 — 2026-12-14
+
+- **New connectors**: Add Slack, Telegram and DingTalk bots as Space channels. Connect a GitHub App to receive repository events in Space hooks without opening Chats. Choose Google access separately for Drive, Docs, Sheets, Calendar and Gmail. Feishu now checks permissions before authorization and guides you through enabling missing scopes for both users and bots.
+- **Channel context and turn control**: Channel turns now pass typed sender and chat context, including `chatKind` and Discord sender roles, to prompt hooks. Hooks can narrow access to read-only, set `APP_` environment variables, attach limited generation policies or system messages, and opt Discord turns into specific reply actions such as `send_file`.
+- **3D generation previews**: Generation outputs now group model formats so each 3D asset appears once in its best viewable format (GLB, glTF, then STL), with provider thumbnails, cached still images, lazy preview loading and per-format downloads in chat and task details.
+- **Shared Chat reader**: Signed-out visitors and people with access only to the shared Chat can read it without loading the full workspace. Shared links now grant at most read-only guest access, including older links that previously granted builder access.
+- **Gateway failover for queued work**: Webhook deliveries from Slack and GitHub are signature-verified, deduplicated and routed to the node listening for the connection. When a listener moves, queued outbound commands and webhook work follow it with atomic routing and periodic recovery of interrupted migrations.
+
+### Bug Fixes
+
+- Remote input on macOS now declares user activity through IOKit, so clicks and keystrokes wake the lock screen instead of being ignored after it appears.
+- Trace export now redacts bot tokens embedded in Telegram file paths and signed query parameters from URL attributes before spans leave the process.
+- Discord final replies send up to ten images or media links as attachments with stable nonces, split oversized attachment groups safely, and keep links usable when an upload fails.
+
 ## v2.132 — 2026-12-14
 
 - **Feishu access by capability**: Choose read or write access for each capability in Settings or with `cohub connections connect --access docs:write`. One import configures both the user and bot, and Cohub checks for missing permissions before sign-in. With Messages access, agents can search conversations, read direct and group chats, download attachments, and send or reply on your behalf.
