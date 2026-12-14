@@ -70,6 +70,8 @@ var cg struct {
 	dataBytes        func(uintptr) unsafe.Pointer
 	dataLength       func(uintptr) int
 	release          func(uintptr)
+	declareActivity  func(name uintptr, kind uint32, id *uint32) int32
+	releaseActivity  func(id uint32) int32
 }
 
 var quartzLibs struct{ graphics, services uintptr }
@@ -94,6 +96,14 @@ func loadQuartz() error {
 			quartzErr = err
 			return
 		}
+		iokit, err := openFramework("/System/Library/Frameworks/IOKit.framework/IOKit")
+		if err != nil {
+			quartzErr = err
+			return
+		}
+		purego.RegisterLibFunc(&cg.declareActivity, iokit, "IOPMAssertionDeclareUserActivity")
+		purego.RegisterLibFunc(&cg.releaseActivity, iokit, "IOPMAssertionRelease")
+		activityName = cfString("Cohub remote input")
 		for name, fn := range map[string]any{
 			"CGMainDisplayID": &cg.mainDisplay, "CGDisplayPixelsWide": &cg.pixelsWide, "CGDisplayPixelsHigh": &cg.pixelsHigh,
 			"CGEventCreateMouseEvent": &cg.mouseEvent, "CGEventCreateKeyboardEvent": &cg.keyboardEvent,
@@ -120,7 +130,10 @@ func loadQuartz() error {
 	return quartzErr
 }
 
-var macKeyClasses map[uint16]uint64
+var (
+	macKeyClasses map[uint16]uint64
+	activityName  uintptr
+)
 
 func keyClasses() map[uint16]uint64 {
 	const private, class = -1, 0x00200000 | 0x00400000 | 0x00800000
@@ -161,6 +174,8 @@ const (
 	doubleClickInterval = 400 * time.Millisecond
 	doubleClickDistance = 4.0
 	unicodeChunk        = 20
+	userActiveRemote    = 1
+	activityRefresh     = time.Second
 )
 
 var cgMouseTypes = map[string][3]uint32{
@@ -182,6 +197,8 @@ type macScreen struct {
 	lastDown time.Time
 	lastAt   cgPoint
 	clicks   int64
+	activity uint32
+	activeAt time.Time
 }
 
 func newMacScreen() *macScreen {
@@ -310,6 +327,17 @@ func (s *macScreen) captureInProcess() image.Image {
 	return img
 }
 
+// The lock screen won't check a password until the user is active, and posted events
+// don't count, so remote input declares it the way Screen Sharing does.
+func (s *macScreen) active() {
+	if time.Since(s.activeAt) < activityRefresh {
+		return
+	}
+	if cg.declareActivity(activityName, userActiveRemote, &s.activity) == 0 {
+		s.activeAt = time.Now()
+	}
+}
+
 func (s *macScreen) post(event uintptr) error {
 	return s.postFlags(event, s.flags)
 }
@@ -334,6 +362,7 @@ func (s *macScreen) point(x, y float64) cgPoint {
 func (s *macScreen) Pointer(action string, x, y float64, button string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.active()
 	at := s.at
 	if action != "cancel" {
 		at = s.point(x, y)
@@ -380,6 +409,7 @@ func (s *macScreen) mouse(kind uint32, at cgPoint, button string) error {
 func (s *macScreen) Scroll(x, y, dx, dy float64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.active()
 	at := s.point(x, y)
 	if err := s.mouse(5, at, "primary"); err != nil {
 		return err
@@ -392,6 +422,7 @@ func (s *macScreen) Scroll(x, y, dx, dy float64) error {
 func (s *macScreen) Key(down bool, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.active()
 	if flag, ok := macModifiers[key]; ok {
 		if down {
 			s.flags |= flag
@@ -451,6 +482,7 @@ func (s *macScreen) stroke(stroke macStroke) error {
 func (s *macScreen) Text(text string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.active()
 	if s.flags&macShortcut != 0 {
 		return errorf(CodeUnsupported, "text cannot be typed while ⌘, ⌃ or ⌥ is held")
 	}
@@ -498,5 +530,9 @@ func (s *macScreen) Close() error {
 		}
 	}
 	s.unshift()
+	if s.activity != 0 {
+		cg.releaseActivity(s.activity)
+		s.activity, s.activeAt = 0, time.Time{}
+	}
 	return nil
 }
