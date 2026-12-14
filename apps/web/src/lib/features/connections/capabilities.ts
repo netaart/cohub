@@ -13,6 +13,10 @@ import { m } from "#lib/paraglide/messages.js";
 export type Access = Record<string, ConnectorAccessLevel | null>;
 
 const NAMES: Record<string, (locale: Locale) => string> = {
+	gmail: (locale) => m.connections_capability_gmail({}, { locale }),
+	gmail_send: (locale) => m.connections_capability_gmail_send({}, { locale }),
+	gmail_drafts: (locale) =>
+		m.connections_capability_gmail_drafts({}, { locale }),
 	messages: (locale) => m.connections_capability_messages({}, { locale }),
 	docs: (locale) => m.connections_capability_docs({}, { locale }),
 	wiki: (locale) => m.connections_capability_wiki({}, { locale }),

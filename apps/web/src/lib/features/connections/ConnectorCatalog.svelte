@@ -41,7 +41,8 @@ const matches = $derived.by(() => {
 		[
 			connector.id,
 			connectorName(connector.id, locale),
-			connectorDescription(connector.id, locale),
+			connectorDescription(connector, locale),
+			...connector.capabilities.map(({ id }) => id),
 		].some((text) => text.toLowerCase().includes(needle)),
 	);
 });
@@ -87,7 +88,7 @@ const groups = $derived(
 							<span class="min-w-0 flex-1">
 								<span class="block text-[13px] font-medium text-text-primary">{connectorName(connector.id, locale)}</span>
 								<span class="mt-0.5 block text-[12px] leading-[18px] text-text-tertiary">
-									{connector.available ? connectorDescription(connector.id, locale) : m.connections_unavailable({}, { locale })}
+									{connector.available ? connectorDescription(connector, locale) : m.connections_unavailable({}, { locale })}
 								</span>
 							</span>
 							{#if pending === connector.id}<Spinner class="shrink-0 text-[12px]" />{/if}

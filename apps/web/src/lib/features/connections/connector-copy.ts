@@ -10,8 +10,12 @@ import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { DINGTALK_CONSOLE } from "./connector-guide.ts";
 
-export function connectorDescription(connector: ConnectorId, locale: Locale) {
-	switch (connector) {
+export function connectorDescription(connector: Connector, locale: Locale) {
+	switch (connector.id) {
+		case "google":
+			return connector.capabilities.some(({ id }) => id === "gmail")
+				? m.connections_connector_google_mail({}, { locale })
+				: m.connections_connector_google({}, { locale });
 		case "dingtalk_bot":
 			return m.connections_connector_dingtalk_bot({}, { locale });
 		case "discord":
@@ -56,6 +60,8 @@ export function connectorName(
 			return lark
 				? m.connections_name_lark_bot({}, { locale })
 				: m.connections_name_feishu_bot({}, { locale });
+		case "google":
+			return "Google";
 		case "github":
 			return "GitHub";
 		case "qq_bot":

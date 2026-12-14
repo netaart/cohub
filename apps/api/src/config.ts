@@ -20,6 +20,9 @@ export type AppConfig = {
   appEncryptionKey: string;
   apiOrigin: string;
   connectionReturnOrigins: ReturnType<typeof parseConnectionReturnOrigins>;
+  googleConnectorGmail?: boolean;
+  googleConnectorClientId?: string;
+  googleConnectorClientSecret?: string;
   discordClientId?: string;
   discordClientSecret?: string;
   githubClientId?: string;
@@ -219,6 +222,9 @@ export const config: AppConfig = {
     parseCommaList(process.env.CONNECTION_RETURN_ORIGINS),
     env,
   ),
+  googleConnectorGmail: process.env.GOOGLE_CONNECTOR_GMAIL !== "false",
+  googleConnectorClientId: process.env.GOOGLE_CONNECTOR_CLIENT_ID?.trim() || undefined,
+  googleConnectorClientSecret: process.env.GOOGLE_CONNECTOR_CLIENT_SECRET?.trim() || undefined,
   discordClientId: process.env.DISCORD_CLIENT_ID?.trim() || undefined,
   discordClientSecret: process.env.DISCORD_CLIENT_SECRET?.trim() || undefined,
   githubClientId: process.env.GITHUB_APP_CLIENT_ID?.trim() || undefined,

@@ -54,6 +54,7 @@ const initial = (() => {
 let values = $state(initial);
 
 const reusing = $derived(connection !== null);
+const google = $derived(connector.id === "google");
 const oauth = $derived(connector.connect === "oauth");
 const brand = $derived(values.brand ?? "feishu");
 const choices = $derived(connector.fields.filter((field) => field.options));
@@ -119,7 +120,10 @@ function submit(event: SubmitEvent) {
 		/>
 	{/each}
 
-	{#if setup}
+	{#if google}
+		<p class="text-[13px] leading-5 text-text-secondary">{m.connections_google_choose({}, { locale })}</p>
+		<CapabilityList {capabilities} {access} {granted} {locale} disabled={pending} onchange={(id, level) => (access = { ...access, [id]: level })} />
+	{:else if setup}
 		<p class="text-[12px] leading-[18px] text-text-secondary">
 			{setup.text}
 			<a
@@ -179,7 +183,7 @@ function submit(event: SubmitEvent) {
 		</ol>
 	{/if}
 
-	<div class="grid gap-3 {inputs.length > 1 ? 'sm:grid-cols-2' : ''}">
+	<div class="grid gap-3 empty:hidden {inputs.length > 1 ? 'sm:grid-cols-2' : ''}">
 		{#each inputs as field (field.key)}
 			{@const inputId = `${id}-${field.key}`}
 			{@const optional = field.secret && reusing}
@@ -208,7 +212,7 @@ function submit(event: SubmitEvent) {
 		{/each}
 	</div>
 
-	{#if capabilities.length > 0}
+	{#if !google && capabilities.length > 0}
 		<div class="flex flex-col gap-1">
 			<div class="flex items-center justify-between gap-3">
 				<span class="text-[12px] font-medium text-text-secondary">{m.connections_access_label({}, { locale })}</span>
@@ -237,9 +241,9 @@ function submit(event: SubmitEvent) {
 		<button type="button" class="secondary-key h-10 px-3 text-[12px] sm:h-8" disabled={pending} onclick={onCancel}>
 			{m.common_cancel({}, { locale })}
 		</button>
-		<button type="submit" class="primary-key h-10 px-3 text-[12px] sm:h-8" disabled={pending}>
+		<button type="submit" class="primary-key h-10 px-3 text-[12px] sm:h-8" disabled={pending || (google && !summary)}>
 			{#if pending}<Spinner class="text-[12px]" />{/if}
-			{oauth ? m.connections_continue({}, { locale }) : m.connections_connect({}, { locale })}
+			{google ? m.connections_google_continue({}, { locale }) : oauth ? m.connections_continue({}, { locale }) : m.connections_connect({}, { locale })}
 		</button>
 	</div>
 </form>

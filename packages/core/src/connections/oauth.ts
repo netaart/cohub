@@ -21,7 +21,8 @@ const base64Url = (bytes: Buffer) => bytes.toString("base64url");
 export function resolveScopes(connector: ConnectorDefinition, requested?: readonly string[]): string[] {
   const { required, supported } = connector.scopes;
   const wanted = new Set([...required, ...(requested ?? connector.scopes.default)]);
-  return supported.filter((scope) => wanted.has(scope));
+  const scopes = supported.filter((scope) => wanted.has(scope));
+  return connector.auth.type === "oauth" && connector.auth.requestScopes ? connector.auth.requestScopes(scopes) : scopes;
 }
 
 export function buildAuthorizationUrl(auth: OAuthConnectorAuth, client: OAuthClientCredentials, input: {
@@ -51,26 +52,22 @@ export function buildAuthorizationUrl(auth: OAuthConnectorAuth, client: OAuthCli
 
 type TokenCall = { auth: OAuthConnectorAuth; client: OAuthClientCredentials; settings: ConnectorFields; fetch: typeof fetch; signal: AbortSignal };
 
-function tokenRequest(call: TokenCall, url: string, params: Record<string, string>): Promise<Response> {
+function tokenRequest(call: TokenCall, url: string, params: Record<string, string>, operation: "grant" | "revoke" = "grant"): Promise<Response> {
   const { auth, client } = call;
-  if (auth.tokenRequest === "json") {
-    return call.fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json; charset=utf-8", Accept: "application/json" },
-      body: JSON.stringify({ ...params, client_id: client.clientId, client_secret: client.clientSecret }),
-      signal: call.signal,
-    });
-  }
-  return call.fetch(url, {
-    method: "POST",
-    headers: {
-      Authorization: `Basic ${Buffer.from(`${encodeURIComponent(client.clientId)}:${encodeURIComponent(client.clientSecret)}`).toString("base64")}`,
-      "Content-Type": "application/x-www-form-urlencoded",
-      Accept: "application/json",
-    },
-    body: new URLSearchParams(params),
-    signal: call.signal,
+  const basic = auth.tokenRequest === "basic-form";
+  const json = auth.tokenRequest === "json";
+  const data = basic || (auth.tokenRequest === "form" && operation === "revoke")
+    ? params
+    : { ...params, client_id: client.clientId, client_secret: client.clientSecret };
+  const headers = new Headers({
+    Accept: "application/json",
+    "Content-Type": json ? "application/json; charset=utf-8" : "application/x-www-form-urlencoded",
   });
+  if (basic) {
+    const pair = `${encodeURIComponent(client.clientId)}:${encodeURIComponent(client.clientSecret)}`;
+    headers.set("Authorization", `Basic ${Buffer.from(pair).toString("base64")}`);
+  }
+  return call.fetch(url, { method: "POST", headers, body: json ? JSON.stringify(data) : new URLSearchParams(data), signal: call.signal });
 }
 
 const GRANT_ERRORS = new Set([
@@ -85,7 +82,7 @@ const GRANT_ERRORS = new Set([
 ]);
 const seconds = (value: unknown) => typeof value === "number" && value > 0 ? Date.now() + value * 1000 : null;
 
-async function readTokens(response: Response, previousRefreshToken: string | null): Promise<OAuthTokens> {
+async function readTokens(auth: OAuthConnectorAuth, response: Response, previousRefreshToken: string | null, allowed: string[]): Promise<OAuthTokens> {
   const body = await response.json().catch(() => null) as Record<string, unknown> | null;
   if (!response.ok || typeof body?.access_token !== "string") {
     const reason = typeof body?.error_description === "string" ? body.error_description : typeof body?.error === "string" ? body.error : `HTTP ${response.status}`;
@@ -93,6 +90,7 @@ async function readTokens(response: Response, previousRefreshToken: string | nul
     if (response.status === 400 || response.status === 401 || GRANT_ERRORS.has(String(body?.error))) throw new OAuthGrantError(`${reason}${code}`);
     throw new Error(`Token request failed: ${reason}${code}`);
   }
+  const scopes = typeof body.scope === "string" ? body.scope.split(/[\s,]+/).filter(Boolean) : null;
   // Services that do not rotate refresh tokens leave it out of refresh responses.
   const rotated = typeof body.refresh_token === "string";
   return {
@@ -100,11 +98,12 @@ async function readTokens(response: Response, previousRefreshToken: string | nul
     refreshToken: rotated ? body.refresh_token as string : previousRefreshToken,
     expiresAt: seconds(body.expires_in),
     refreshExpiresAt: rotated ? seconds(body.refresh_token_expires_in) : null,
-    scopes: typeof body.scope === "string" ? body.scope.split(/[\s,]+/).filter(Boolean) : null,
+    scopes: auth.grantScopes ? auth.grantScopes(scopes ?? (previousRefreshToken ? allowed : []), allowed) : scopes,
   };
 }
 
 export async function exchangeAuthorizationCode(call: TokenCall, input: {
+  scopes: string[];
   code: string;
   redirectUri: string;
   codeVerifier: string | null;
@@ -115,17 +114,17 @@ export async function exchangeAuthorizationCode(call: TokenCall, input: {
     redirect_uri: input.redirectUri,
     ...(input.codeVerifier ? { code_verifier: input.codeVerifier } : {}),
   });
-  return readTokens(response, null);
+  return readTokens(call.auth, response, null, input.scopes);
 }
 
-export async function refreshOAuthTokens(call: TokenCall, refreshToken: string): Promise<OAuthTokens> {
+export async function refreshOAuthTokens(call: TokenCall, refreshToken: string, allowed: string[]): Promise<OAuthTokens> {
   const response = await tokenRequest(call, call.auth.endpoints(call.settings).tokenUrl, { grant_type: "refresh_token", refresh_token: refreshToken });
-  return readTokens(response, refreshToken);
+  return readTokens(call.auth, response, refreshToken, allowed);
 }
 
 export async function revokeOAuthToken(call: TokenCall, token: string): Promise<void> {
   const revokeUrl = call.auth.endpoints(call.settings).revokeUrl;
   if (!revokeUrl) return;
-  const response = await tokenRequest(call, revokeUrl, { token });
+  const response = await tokenRequest(call, revokeUrl, { token }, "revoke");
   if (!response.ok) throw new Error(`Token revocation failed: HTTP ${response.status}`);
 }

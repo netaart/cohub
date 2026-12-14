@@ -12,6 +12,8 @@ process.env.PUBLIC_API_ORIGIN = "https://api.test";
 process.env.ENV = "dev";
 process.env.WEB_ORIGIN = "https://web.test";
 process.env.CONNECTION_RETURN_ORIGINS = "https://partner.test, https://*.preview-dev.example.com";
+process.env.GOOGLE_CONNECTOR_CLIENT_ID = "google-client";
+process.env.GOOGLE_CONNECTOR_CLIENT_SECRET = "google-secret";
 process.env.DISCORD_CLIENT_ID = "client";
 process.env.DISCORD_CLIENT_SECRET = "secret";
 process.env.GITHUB_APP_CLIENT_ID = "app-client";
@@ -75,6 +77,8 @@ mock.module("../src/channel-listeners.js", { namedExports: { syncListeners: asyn
 mock.module("../src/channels.js", { namedExports: { dispatchRealtimeEvent: async (event: (typeof published)[number]) => { published.push(event); } } });
 
 const DISCORD_USER = { id: "300000000000000001", username: "carol", global_name: "Carol", avatar: null };
+const google = { grants: 0, refreshes: 0, account: "google-1" };
+const googleDocs = "https://www.googleapis.com/auth/documents";
 let githubUserId = 4;
 const APP_ID = "cli_a1b2c3d4e5f6a7b8";
 const APP_SECRET = "s3cretS3cretS3cretS3cretS3cret00";
@@ -90,6 +94,22 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
   const url = new URL(String(input));
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const authorization = new Headers(init?.headers).get("authorization");
+  if (url.hostname === "oauth2.googleapis.com" && url.pathname === "/token") {
+    const form = init?.body as URLSearchParams;
+    assert.equal(form.get("client_id"), "google-client");
+    assert.equal(form.get("client_secret"), "google-secret");
+    if (form.get("grant_type") === "refresh_token") {
+      assert.equal(form.get("refresh_token"), "google-refresh");
+      google.refreshes++;
+      return json({ access_token: "renewed", expires_in: 3600, scope: `openid email ${googleDocs} https://www.googleapis.com/auth/gmail.send` });
+    }
+    assert.ok(form.get("code_verifier"));
+    google.grants++;
+    return json({ access_token: "access", expires_in: 3600, refresh_token: google.grants === 1 ? "google-refresh" : undefined,
+      scope: `openid email ${googleDocs} https://www.googleapis.com/auth/gmail.send` });
+  }
+  if (url.pathname === "/oauth2/v3/userinfo") return json({ sub: google.account, email: "test@example.com" });
+  if (url.hostname === "docs.googleapis.com" && url.pathname === "/v1/documents") return json({ documentId: "doc1" });
   if (url.hostname.endsWith("weixin.qq.com")) {
     wechat.calls.push(`${url.hostname}${url.pathname}${url.search}`);
     if (url.pathname === "/ilink/bot/get_bot_qrcode") return json({ qrcode: "qr-1", qrcode_img_content: "https://liteapp.weixin.qq.com/q/qr-1" });
@@ -218,7 +238,7 @@ async function consent(userId: string, returnTo?: string, start: Record<string, 
   const redirect = await app.request(`/api/connections/oauth/callback?state=${id}&code=the-code`);
   assert.equal(redirect.status, 302);
   const location = new URL(redirect.headers.get("location") as string);
-  return { id, location, completion: location.searchParams.get("cohub_connection") as string };
+  return { id, location, authorize, completion: location.searchParams.get("cohub_connection") as string };
 }
 
 const complete = (userId: string, completion: string) =>
@@ -251,7 +271,7 @@ test("only the browser the service redirected, signed in as the starter, complet
   assert.ok(list.connectors.every((item) => item.available));
   assert.deepEqual(
     list.connectors.map((item) => [item.id, item.connect, item.channel]),
-    [["dingtalk_bot", "credentials", "dingtalk"], ["discord", "oauth", null], ["discord_bot", "credentials", "discord"], ["feishu", "oauth", null], ["feishu_bot", "credentials", "feishu"], ["github", "oauth", "github"], ["qq_bot", "credentials", "qq"], ["slack_bot", "oauth", "slack"], ["telegram_bot", "credentials", "telegram"], ["wechat", "qr", "wechat"]],
+    [["dingtalk_bot", "credentials", "dingtalk"], ["discord", "oauth", null], ["discord_bot", "credentials", "discord"], ["feishu", "oauth", null], ["feishu_bot", "credentials", "feishu"], ["github", "oauth", "github"], ["google", "oauth", null], ["qq_bot", "credentials", "qq"], ["slack_bot", "oauth", "slack"], ["telegram_bot", "credentials", "telegram"], ["wechat", "qr", "wechat"]],
   );
   assert.equal(list.redirectUri, "https://api.test/api/connections/oauth/callback");
 
@@ -473,6 +493,28 @@ test("WeChat connects by scanning a code, which whoever started it follows to th
   const expired = await (await call(asUser("user-w"), "POST", "/api/me/connections/authorizations", { connector: "wechat" })).json() as { id: string };
   wechat.scans.push({ status: "expired" });
   assert.deepEqual([(await statusOf("user-w", expired.id)).error, (await statusOf("user-w", expired.id)).state], ["expired", "failed"]);
+});
+
+test("Google trusts partial grants, upgrades the same account and retains offline access", async () => {
+  const user = "user-google";
+  const first = await consent(user, undefined, { connector: "google", scopes: [`${googleDocs}.readonly`, "https://www.googleapis.com/auth/drive.readonly"] });
+  assert.equal(first.authorize.searchParams.get("access_type"), "offline");
+  assert.equal(first.authorize.searchParams.get("code_challenge_method"), "S256");
+  const connection = await (await complete(user, first.completion)).json() as { id: string; scopes: string[]; accountId: string };
+  assert.equal(connection.accountId, google.account);
+  assert.deepEqual(connection.scopes, ["openid", "https://www.googleapis.com/auth/userinfo.email", `${googleDocs}.readonly`]);
+  const create = () => call(asUser(user), "POST", `/api/me/connections/${connection.id}/actions/create_document`, { input: { title: "New" } });
+  assert.equal((await create()).status, 403);
+  const upgrade = () => consent(user, undefined, { connector: "google", connection: connection.id, scopes: [googleDocs] });
+  const next = await upgrade();
+  assert.ok(!next.authorize.searchParams.get("scope")?.includes(`${googleDocs}.readonly`));
+  assert.equal(((await (await complete(user, next.completion)).json()) as { id: string }).id, connection.id);
+  google.account = "google-2";
+  assert.equal((await complete(user, (await upgrade()).completion)).status, 409);
+  await client.query("update v2.user_connections set expires_at = now() where id = $1", [connection.id]);
+  assert.equal((await create()).status, 200);
+  assert.equal(google.refreshes, 1);
+  assert.ok(!(await connections.get(user, connection.id)).scopes.includes("https://www.googleapis.com/auth/gmail.send"));
 });
 
 test("a Feishu user connects with their own app; renewal keeps it signed in until Feishu refuses", async () => {

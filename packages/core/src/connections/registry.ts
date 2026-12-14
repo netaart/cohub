@@ -6,6 +6,7 @@ import { discordConnector } from "./discord.js";
 import { discordBotConnector } from "./discord-bot.js";
 import { feishuConnector } from "./feishu/user.js";
 import { feishuBotConnector } from "./feishu/bot.js";
+import { createGoogleConnector, googleConnector } from "./google/index.js";
 import { githubConnector } from "./github/index.js";
 import { qqBotConnector } from "./qq-bot.js";
 import { slackBotConnector } from "./slack-bot.js";
@@ -19,11 +20,16 @@ export const CONNECTORS: Record<ConnectorId, ConnectorDefinition> = {
   feishu: feishuConnector,
   feishu_bot: feishuBotConnector,
   github: githubConnector,
+  google: googleConnector,
   qq_bot: qqBotConnector,
   slack_bot: slackBotConnector,
   telegram_bot: telegramBotConnector,
   wechat: wechatConnector,
 };
+
+export function configuredConnectors(config: { googleConnectorGmail?: boolean }) {
+  return config.googleConnectorGmail === false ? { ...CONNECTORS, google: createGoogleConnector(false) } : CONNECTORS;
+}
 
 export function describeConnector(connector: ConnectorDefinition, available: boolean): Connector {
   return {

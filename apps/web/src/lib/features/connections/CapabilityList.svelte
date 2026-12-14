@@ -7,6 +7,7 @@ import {
 } from "@neta-art/cohub";
 import Segmented from "#lib/components/Segmented.svelte";
 import type { Locale } from "#lib/i18n/locale.ts";
+import { m } from "#lib/paraglide/messages.js";
 import {
 	type Access,
 	capabilityName,
@@ -50,7 +51,13 @@ const stale = $derived(outdated(capabilities, granted));
 			<fieldset class="shrink-0" {disabled}>
 				<Segmented
 					label={name}
-					options={choices.map((choice, index) => ({ value: choice, label: levelName(choice === "off" ? null : choice, locale), disabled: index < lowest }))}
+					options={choices.map((choice, index) => ({
+						value: choice,
+						label: choice === "write" && !capability.read
+							? m.connections_access_enable({}, { locale })
+							: levelName(choice === "off" ? null : choice, locale),
+						disabled: index < lowest,
+					}))}
 					value={access[capability.id] ?? "off"}
 					onchange={(choice) => onchange(capability.id, choice === "off" ? null : choice)}
 				/>
@@ -58,3 +65,6 @@ const stale = $derived(outdated(capabilities, granted));
 		</li>
 	{/each}
 </ul>
+{#if access.gmail_drafts && !access.gmail_send}
+	<p class="mt-1 text-[12px] leading-[18px] text-text-secondary">{m.connections_google_drafts({}, { locale })}</p>
+{/if}

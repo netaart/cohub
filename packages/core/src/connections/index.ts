@@ -10,6 +10,7 @@ export { discordBotConnector } from "./discord-bot.js";
 export { feishuConnector } from "./feishu/user.js";
 export { feishuBotConnector } from "./feishu/bot.js";
 export { githubConnector } from "./github/index.js";
+export { createGoogleConnector, googleConnector } from "./google/index.js";
 export { qqBotConnector } from "./qq-bot.js";
 export { slackBotConnector } from "./slack-bot.js";
 export { telegramBotConnector } from "./telegram-bot.js";

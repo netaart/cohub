@@ -1,4 +1,4 @@
-import { CONNECTIONS_RENEW_JOB, connectionsChangedEvent, createConnections, createConnectionsSecretBox, oauthClients } from "@cohub/core/connections";
+import { configuredConnectors, CONNECTIONS_RENEW_JOB, connectionsChangedEvent, createConnections, createConnectionsSecretBox, oauthClients } from "@cohub/core/connections";
 import { createLogger } from "@cohub/infra/logging";
 import { readListenerHealth } from "@cohub/protocol/gateway";
 import { REALTIME_OUTBOUND_CHANNEL } from "@cohub/protocol/realtime";
@@ -12,7 +12,9 @@ const logger = createLogger({ serviceName: "cohub-worker" });
 const connections = createConnections({
   db,
   box: createConnectionsSecretBox(config.appEncryptionKey),
+  connectors: configuredConnectors(config),
   clients: oauthClients({
+    google: [config.googleConnectorClientId, config.googleConnectorClientSecret],
     discord: [config.discordClientId, config.discordClientSecret],
     github: [config.githubClientId, config.githubClientSecret],
   }),

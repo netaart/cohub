@@ -91,7 +91,9 @@ export type OAuthConnectorAuth = {
   type: "oauth";
   endpoints(settings: ConnectorFields): OAuthEndpoints;
   client?(fields: ConnectorFields): OAuthClientCredentials;
-  tokenRequest: "basic-form" | "json";
+  tokenRequest: "basic-form" | "form" | "json";
+  grantScopes?(granted: string[], allowed: string[]): string[];
+  requestScopes?(scopes: string[]): string[];
   pkce: boolean;
   authorizeParams?: Record<string, string>;
   scopeSeparator?: string;

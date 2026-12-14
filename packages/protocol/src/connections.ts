@@ -3,7 +3,7 @@ import type { ChannelConfig, ChannelHealth, ChannelHealthReasonCode, ChannelRunt
 import { mentionLabel } from "./notifications.js";
 import { CONNECTION_HOOK_SOURCE } from "./space-hooks.js";
 
-export const CONNECTOR_IDS = ["dingtalk_bot", "discord", "discord_bot", "feishu", "feishu_bot", "github", "qq_bot", "slack_bot", "telegram_bot", "wechat"] as const;
+export const CONNECTOR_IDS = ["dingtalk_bot", "discord", "discord_bot", "feishu", "feishu_bot", "github", "google", "qq_bot", "slack_bot", "telegram_bot", "wechat"] as const;
 export type ConnectorId = (typeof CONNECTOR_IDS)[number];
 
 export const isConnectorId = (value: unknown): value is ConnectorId =>

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { ConnectionError, connectionsChangedEvent, createConnections, createConnectionsSecretBox, oauthClients } from "@cohub/core/connections";
+import { configuredConnectors, ConnectionError, connectionsChangedEvent, createConnections, createConnectionsSecretBox, oauthClients } from "@cohub/core/connections";
 import { spaceChannels } from "@cohub/db";
 import { createLogger } from "@cohub/infra/logging";
 import {
@@ -63,8 +63,10 @@ async function connectionChanged(connection: Pick<Connection, "id" | "connector"
 export const connections = createConnections({
   db,
   box,
+  connectors: configuredConnectors(config),
   clients: {
     ...oauthClients({
+      google: [config.googleConnectorClientId, config.googleConnectorClientSecret],
       discord: [config.discordClientId, config.discordClientSecret],
       slack_bot: [config.slackSigningSecret && config.slackClientId, config.slackClientSecret],
     }),

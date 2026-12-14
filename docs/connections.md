@@ -24,7 +24,7 @@ A connection is a third-party account a user connected, such as Discord or Feish
   - `credentials` (Feishu Bot, Discord Bot, QQ Bot): the fields are exchanged for an access token (`issue`) whenever it nears expiry, and on a 401 once.
   - `qr` (WeChat): the user scans a code. `authorize` returns the scan page as `url`; each `GET .../authorizations/<id>` advances the scan (`pending`, `consented`, `code_required`, `completed`, `failed`), and `POST .../authorizations/<id>/code` sends the code WeChat shows on the phone.
 - **Connection**: one row per user and account. `secret` holds the sealed tokens and secret fields (AES-256-GCM, key derived for `cohub/user-connections/v1`, bound to user, connector and account). Tokens and secrets stay on Cohub's servers: the API and the worker use them, nothing returns them. `label` is the account's own name and follows the service on every sign-in; `name` is what its owner calls it (`PATCH /api/me/connections/<id> { name }`, null clears it); clients show `connectionTitle()`, the name before the label. A returned connection also carries `channels`, the Spaces that use it with their scope, and its listener's `health` while any does. A connector may report more about the account at sign-in (`ConnectedAccount.settings`), kept with its settings: Discord Bot stores `applicationId`, `messageContent` and `guildMembers` (`enabled`, `limited`, `disabled`, `unknown`); its listener asks Discord for the privileged Server Members intent only when `guildMembers` allows it, and drops it again if Discord refuses the login for it.
-- **Exclusive connectors** (Discord): `exclusive_key` is unique, so an account belongs to one Cohub user. Connecting it from another user fails with `connection_already_linked`; connecting it again from the same user replaces its tokens and scopes.
+- **Exclusive connectors** (Discord, Google): `exclusive_key` is unique, so an account belongs to one Cohub user. Connecting it from another user fails with `connection_already_linked`; connecting it again from the same user replaces its tokens and scopes.
 
 ## Files
 
@@ -238,10 +238,27 @@ Key one-time rewards on `connection.accountId`, the Discord user id: a user can 
 5. For a connector Spaces can listen on, add it to `CONNECTOR_CHANNELS` and register its listener in `apps/gateway/src/manager/index.ts`. A listener reports facts (`scope`, `direct`, `mentioned`) to `context.admit`, emits what was admitted, and drops what the bot itself wrote.
 6. For a service that calls back over HTTP, give the definition a `webhook` (`verify`, `receive`), its signing secret to `apps/api/src/connection-webhooks.ts`, and implement `receive` on the listener.
 
+## Google
+
+Use a dedicated Google Cloud project, separate from sign-in. Enable Drive, Docs, Sheets, Calendar and optionally Gmail APIs. Create a Web application OAuth client with redirect URI `<PUBLIC_API_ORIGIN>/api/connections/oauth/callback`. Configure consent, test users and approved scopes before rollout. Broad Drive and Gmail access can require restricted-scope verification and a security assessment. External apps in Testing may receive refresh tokens that expire after seven days.
+
+Each connection is keyed by Google `sub`, not the email label. One Cohub user may connect multiple Google accounts, but each Google account belongs to one Cohub user at a time because revocation affects the whole grant. Connect through Library → Connections or use the same actions through `client.connections` and the CLI:
+
+```sh
+cohub connections connect google --access docs:read sheets:write
+cohub connections actions google
+cohub connections run google read_range --input '{"spreadsheet":"<URL>","range":"Sheet1!A1:C10"}'
+cohub connections connect google --connection <id> --access calendar:read gmail:read
+```
+
+Without `--access` the CLI requests identity only. The web form starts with all services off. Google may return historical or partial grants. Cohub only enables explicitly requested, fully granted access levels. For Calendar this includes listing calendars, events and busy intervals. Reauthorization adds to existing access; disconnect and reconnect to reduce it. Drive scopes apply across the account, not just a selected file. Docs and Sheets actions can be granted without Drive. Gmail separates reading (`gmail:read`), drafts (`gmail_drafts:write`) and sending (`gmail_send:write`). Google’s compose scope can send, but Cohub requires the send scope for send actions and both read and send for replies. This is a personal connection, not a Space channel.
+
 ## Configuration (API and worker)
 
 | Variable | |
 |---|---|
+| `GOOGLE_CONNECTOR_CLIENT_ID`, `GOOGLE_CONNECTOR_CLIENT_SECRET` | Google Web OAuth client for API and worker; unset makes Google unavailable |
+| `GOOGLE_CONNECTOR_GMAIL` | Set to `false` on both API and worker to omit Gmail permissions and actions. Does not revoke previous grants. |
 | `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` | Discord OAuth app; unset makes Discord unavailable and leaves Discord rows unrenewed |
 | `GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET` | GitHub App OAuth client (API and worker) |
 | `GITHUB_APP_SLUG`, `GITHUB_APP_WEBHOOK_SECRET` | GitHub App URL slug and webhook secret (API only) |

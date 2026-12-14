@@ -329,7 +329,7 @@ export function createConnections(options: ConnectionsOptions) {
       const issued = await connector.auth.issue({ fields, fetch: fetcher, signal: timeout() });
       return { ...issued, refreshToken: null, refreshExpiresAt: null, scopes: await enabledScopes(connector, fields, issued.accessToken) };
     }
-    const tokens = await refreshOAuthTokens(tokenCall(connector, fields), sealed.refreshToken as string);
+    const tokens = await refreshOAuthTokens(tokenCall(connector, fields), sealed.refreshToken as string, row.scopes);
     return tokens.refreshToken === sealed.refreshToken && tokens.refreshExpiresAt === null
       ? { ...tokens, refreshExpiresAt: row.refreshExpiresAt?.getTime() ?? null }
       : tokens;
@@ -390,12 +390,12 @@ export function createConnections(options: ConnectionsOptions) {
 
   const expiring = (row: Row) => row.expiresAt !== null && row.expiresAt.getTime() - Date.now() <= REFRESH_LEAD_MS;
 
-  async function call<T>(row: Row, connector: ConnectorDefinition, run: (context: ConnectorContext) => Promise<T>, timeoutMs?: number): Promise<T> {
+  async function call<T>(row: Row, connector: ConnectorDefinition, run: (context: ConnectorContext, current: Row) => Promise<T>, timeoutMs?: number): Promise<T> {
     let current = row;
     try {
       let tokens = await currentTokens(row, connector, expiring);
       current = tokens.row;
-      const execute = () => run({ accessToken: tokens.sealed.accessToken, settings: tokens.row.settings, fetch: fetcher, signal: timeout(timeoutMs) });
+      const execute = () => run({ accessToken: tokens.sealed.accessToken, settings: tokens.row.settings, fetch: fetcher, signal: timeout(timeoutMs) }, current);
       try {
         return await execute();
       } catch (error) {
@@ -443,7 +443,7 @@ export function createConnections(options: ConnectionsOptions) {
   async function assertSameAccount(userId: string, id: string | undefined, connector: ConnectorDefinition, account: ConnectedAccount) {
     if (!id) return;
     const row = await findOwned(userId, id);
-    if (row.accountId === account.accountId && (connector.id !== "github" || row.settings.userId === account.settings?.userId)) return;
+    if (row.connector === connector.id && row.accountId === account.accountId && (connector.id !== "github" || row.settings.userId === account.settings?.userId)) return row;
     throw new ConnectionError(409, CODES.accountMismatch, `That signed in to ${connector.name} as ${account.label}, not ${row.label}. Sign in as ${row.label} to connect it again, or connect ${account.label} as a new connection.`);
   }
 
@@ -596,7 +596,17 @@ export function createConnections(options: ConnectionsOptions) {
       const fields = split(connector, input.fields);
       if (connector.id === "github" && input.fields.installationId) fields.settings.installationId = input.fields.installationId;
       const account = await identify(connector, tokens.accessToken, fields.settings);
-      await assertSameAccount(input.userId, input.connection, connector, account);
+      const target = await assertSameAccount(input.userId, input.connection, connector, account);
+      if (connector.id === "google") {
+        if (!tokens.scopes || !connector.scopes.required.every((scope) => tokens.scopes?.includes(scope))) {
+          throw new ConnectionError(400, CODES.authorizationInvalid, "Google did not confirm the required permissions. Connect again.");
+        }
+        if (!tokens.refreshToken && target) {
+          tokens.refreshToken = open(target).refreshToken;
+          tokens.refreshExpiresAt = target.refreshExpiresAt?.getTime() ?? null;
+        }
+        if (!tokens.refreshToken) throw new ConnectionError(400, CODES.authorizationInvalid, "Google did not grant offline access. Connect again.");
+      }
       return save(input.userId, connector, account, tokens, fields, tokens.scopes ?? input.scopes);
     },
 
@@ -665,10 +675,12 @@ export function createConnections(options: ConnectionsOptions) {
       }
       const parsed = action.input.safeParse(input.input ?? {});
       if (!parsed.success) throw new ConnectionError(400, CODES.inputInvalid, `Invalid input for ${input.action}: ${z.prettifyError(parsed.error)}`);
-      const missing = connector.auth.type === "oauth" ? action.scopes.filter((scope) => !row.scopes.includes(scope)) : [];
-      if (missing.length > 0) {
-        throw new ConnectionError(403, CODES.scopeMissing, missingScopesMessage(connector, row.id, input.action, missing), { scopes: missing });
-      }
+      const checkScopes = (current: Row) => {
+        if (connector.auth.type !== "oauth") return;
+        const missing = action.scopes.filter((scope) => !current.scopes.includes(scope));
+        if (missing.length) throw new ConnectionError(403, CODES.scopeMissing, missingScopesMessage(connector, row.id, input.action, missing), { scopes: missing });
+      };
+      checkScopes(row);
       if (input.answer === "file" && action.file !== "download") {
         throw new ConnectionError(400, CODES.inputInvalid, `${input.action} does not answer with a file: run it without asking for one (no --output, no download())`);
       }
@@ -690,7 +702,10 @@ export function createConnections(options: ConnectionsOptions) {
         if (!own?.actions.includes(input.action)) throw new ConnectionError(403, CODES.accessDenied, "GitHub action not granted");
         grant = { channelScope: own.scope, excludedRepositories: channels.flatMap((channel) => channel !== own ? channel.scope ?? [] : []) };
       }
-      const result = await call(row, connector, (context) => action.run({ ...context, ...grant }, parsed.data, file), action.file ? FILE_TIMEOUT_MS : undefined);
+      const result = await call(row, connector, (context, current) => {
+        if (current !== row) checkScopes(current);
+        return action.run({ ...context, ...grant }, parsed.data, file);
+      }, action.file ? FILE_TIMEOUT_MS : undefined);
       void db.update(userConnections).set({ lastUsedAt: sql`now()` })
         .where(and(eq(userConnections.id, row.id), or(isNull(userConnections.lastUsedAt), lt(userConnections.lastUsedAt, new Date(Date.now() - LAST_USED_RESOLUTION_MS)))))
         .catch(() => undefined);

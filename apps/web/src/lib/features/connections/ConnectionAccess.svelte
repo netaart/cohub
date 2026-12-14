@@ -94,7 +94,7 @@ function toggle(scope: string, on: boolean) {
 {#snippet scopeList(scopes: readonly string[])}
 	<ul class="flex flex-wrap gap-1.5" aria-label={m.connections_scopes_granted({}, { locale })}>
 		{#each scopes as scope (scope)}
-			<li class="rounded-[4px] bg-bg-hover px-1.5 py-0.5 font-mono text-[11px] text-text-secondary">{scope}</li>
+			<li class="min-w-0 break-all rounded-[4px] bg-bg-hover px-1.5 py-0.5 font-mono text-[11px] text-text-secondary">{scope}</li>
 		{/each}
 	</ul>
 {/snippet}
@@ -102,11 +102,13 @@ function toggle(scope: string, on: boolean) {
 <div class="flex flex-col gap-3">
 	{#if oauth && grouped}
 		<div class="flex flex-col">
-			<div class="flex justify-end">
-				<button type="button" class="h-8 rounded-[5px] px-2 text-[12px] text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary disabled:opacity-50" disabled={pending} onclick={() => (access = everything(capabilities))}>
-					{m.connections_access_everything({}, { locale })}
-				</button>
-			</div>
+			{#if connector.id !== "google"}
+				<div class="flex justify-end">
+					<button type="button" class="h-8 rounded-[5px] px-2 text-[12px] text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary disabled:opacity-50" disabled={pending} onclick={() => (access = everything(capabilities))}>
+						{m.connections_access_everything({}, { locale })}
+					</button>
+				</div>
+			{/if}
 			<CapabilityList {capabilities} {access} granted={connection.scopes} {locale} disabled={pending} onchange={(id, level) => (access = { ...access, [id]: level })} />
 		</div>
 		{#snippet scopeDetails()}

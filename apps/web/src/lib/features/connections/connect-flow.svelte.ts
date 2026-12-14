@@ -59,7 +59,7 @@ export class ConnectFlow {
 	start(connector: Connector) {
 		this.cancel();
 		if (connector.connect === "qr") return this.#scan(connector, null);
-		if (connector.fields.length > 0) {
+		if (connector.fields.length > 0 || connector.capabilities.length > 0) {
 			this.step = { kind: "form", connector, connection: null };
 			return;
 		}

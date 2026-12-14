@@ -5,6 +5,9 @@ export interface WorkerConfig {
   databaseUrl: string;
   workerSecret: string;
   appEncryptionKey: string;
+  googleConnectorGmail?: boolean;
+  googleConnectorClientId?: string;
+  googleConnectorClientSecret?: string;
   discordClientId?: string;
   discordClientSecret?: string;
   githubClientId?: string;
@@ -78,6 +81,9 @@ export const config: WorkerConfig = {
   databaseUrl: process.env.DATABASE_URL ?? "",
   workerSecret: process.env.WORKER_SECRET ?? "",
   appEncryptionKey: process.env.APP_ENCRYPTION_KEY ?? "",
+  googleConnectorGmail: process.env.GOOGLE_CONNECTOR_GMAIL !== "false",
+  googleConnectorClientId: process.env.GOOGLE_CONNECTOR_CLIENT_ID?.trim() || undefined,
+  googleConnectorClientSecret: process.env.GOOGLE_CONNECTOR_CLIENT_SECRET?.trim() || undefined,
   discordClientId: process.env.DISCORD_CLIENT_ID?.trim() || undefined,
   discordClientSecret: process.env.DISCORD_CLIENT_SECRET?.trim() || undefined,
   githubClientId: process.env.GITHUB_APP_CLIENT_ID?.trim() || undefined,

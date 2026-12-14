@@ -220,6 +220,8 @@ secret; to change it, connect again with --field appId (and brand) instead.
 Examples:
   cohub connections connect discord
   cohub connections connect discord --scope identify guilds.members.read
+  cohub connections connect google --access docs:read sheets:write
+  cohub connections connect google --connection <id> --access gmail:read gmail_send:write
   cohub connections connect feishu --connection <id> --access docs:write calendar:read
   cohub connections connect feishu --field appId=cli_xxx
   cohub connections connect feishu_bot --field appId=cli_xxx --field brand=lark < secret.txt
@@ -319,6 +321,7 @@ Examples:
 Examples:
   cohub connections run discord get_me
   cohub connections run discord get_guild_member --input '{"guildId":"1234567890123456789"}'
+  cohub connections run google read_range --input '{"spreadsheet":"<URL>","range":"Sheet1!A1:F20"}'
   cohub connections run feishu_bot send_file --input '{"receiveId":"oc_x"}' --file report.pdf
   cohub connections run feishu_bot download_resource --input '{"messageId":"om_x","key":"file_v3_x"}' --output ./
 `)
