@@ -82,7 +82,7 @@ const googleDocs = "https://www.googleapis.com/auth/documents";
 let githubUserId = 4;
 const APP_ID = "cli_a1b2c3d4e5f6a7b8";
 const APP_SECRET = "s3cretS3cretS3cretS3cretS3cret00";
-const FEISHU_SCOPES = "offline_access auth:user.id:read docx:document:readonly wiki:node:read bitable:app:readonly";
+const FEISHU_SCOPES = "offline_access docx:document:readonly wiki:node:read bitable:app:readonly";
 const feishu = { tenantTokens: 0, userRefreshes: 0, revoked: new Set<string>(), refreshExpired: false, tenantOutage: false };
 const feishuCalls: Array<{ path: string; query: URLSearchParams; body: Record<string, unknown> | null; auth: string | null }> = [];
 

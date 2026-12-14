@@ -21,7 +21,7 @@ type FeishuUser = {
   tenant_key?: string;
 };
 
-const REQUIRED_SCOPES = ["offline_access", "auth:user.id:read"];
+const REQUIRED_SCOPES = ["offline_access"];
 
 const CAPABILITY_ACTIONS: Record<string, Record<string, ConnectorActionDefinition>> = {
   messages: messagesActions,
