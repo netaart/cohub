@@ -101,11 +101,24 @@ Feishu delivers every event to the app, over the bot's long connection: an event
 
 **Rules.** Only a connection's owner adds it to a Space, changes its `scope` or its `actions`; members with `channel.manage` change `config` and remove it. The owner can also take it out of any Space (`DELETE /api/me/connections/<id>/channels/<space>`), whatever their role there. A bot account is listened on by one Cohub account. Disconnecting a connection a Space still uses fails with `connection_in_use`, naming the Spaces, unless `?unbindChannels=true` removes it from them in the same transaction. Managing channels counts as using the connection: an execution that cannot use its user's connections (below) cannot add or change channels either.
 
-**Who a message acts as.** A channel Chat runs as the connection's owner, on text someone outside Cohub wrote. So it cannot use the owner's connections (below), and neither can what a hook runs for `connection.message` or `connection.event`; those act on the bot only through the channel's `actions`. Turns queued in one Chat can merge into one run; a run that includes such a turn is held to its limits, whichever turn owns it. The limit is on the run, not the Chat: text a hook prompt leaves in an existing Chat is read by later turns there, so connection hooks are best left to open their own.
+**Who a message acts as.** A channel Chat runs as the connection owner, on text someone outside Cohub wrote. A leading `!` is ordinary prompt text, not a direct shell command. Neither channel turns nor connection hooks can use the owner's personal connections. Each channel message runs separately with its own [sender context and hook settings](./space-hooks.md#channel-turns). Chat history is still shared. A connection hook should open its own Chat rather than leave untrusted text in a private one.
 
-`POST /api/spaces/<space>/channels/<connection>/actions/<action> { input }` runs an allowed action as the connection's owner. It accepts members who can run commands in the Space and the Space's own executions (agent turns, scheduled prompts, hooks); not Apps, App viewers, delegated prompts or channel Chats. `actions` is empty until the owner allows some.
+`POST /api/spaces/<space>/channels/<connection>/actions/<action> { input }` runs an allowed action as the connection's owner. It accepts members who can run commands in the Space and the Space's own executions (agent turns, scheduled prompts, hooks); not Apps, App viewers or delegated prompts. Channel Chats cannot call it except for explicitly enabled Discord replies. `actions` is empty until the owner allows some.
 
 `config.inbound.chat: false` keeps messages out of Chats, for a Space that only handles them in hooks: the listener then sends no typing signal and fetches no attachments.
+
+### Discord replies
+
+`/new` in a shared conversation requires a Discord server owner, an administrator with permission to manage the server or channel, or a linked Space channel manager. Anyone can reset their direct chat. `/model` and `/models` without arguments list models. Changing or resetting the model (including in DMs) requires one active Discord user connection among Space members matching the sender, with `channel.manage`. Text and native commands use the same checks.
+
+Final replies attach up to ten images or recognized media and file links (HTTPS, up to 10 MiB each). Links stay usable without duplicate previews, including when an upload fails. Streaming updates never upload files.
+
+To let a tool send a file directly, the connection owner must allow `send_file` on the Space channel **and** a prompt hook must return `{"request":{"replyActions":["send_file"]}}`. Only a running full-access turn can use the grant, on the original bot and channel or thread. `replyTo` and reactions are limited to the inbound message. An example from a tool:
+
+```sh
+cohub spaces channels run "$(jq -r .connectionId <<<"$COHUB_CHANNEL")" send_file \
+  --input "$(jq -c '{channelId:.chatId,replyTo:.messageId}' <<<"$COHUB_CHANNEL")" --file report.pdf
+```
 
 ### What a listener keeps
 

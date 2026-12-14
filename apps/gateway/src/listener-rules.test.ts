@@ -42,8 +42,8 @@ test("a message reaches hooks under the service's id, as text", () => {
     provider: "discord",
     externalChatId: "chat-2",
     externalMessageId: "msg-3",
-    conversation: { id: "chat-2" },
-    sender: { id: "user-4" },
+    conversation: { id: "chat-2", kind: "group" },
+    sender: { id: "user-4", role: "admin" },
     content: [{ type: "text", text: "deploy" }, { type: "image", url: "https://cdn.example/a.png" } as never, { type: "text", text: "now" }],
   });
 
@@ -52,7 +52,16 @@ test("a message reaches hooks under the service's id, as text", () => {
     type: "connection.message",
     timestamp: 1_700_000_000_000,
     spaceId: "space-1",
-    payload: { connectionId: "conn-1", connector: "discord_bot", chatId: "chat-2", messageId: "msg-3", sender: { id: "user-4", name: null }, text: "deploy\nnow" },
+    payload: {
+      spaceChannelId: "channel-1",
+      connectionId: "conn-1",
+      connector: "discord_bot",
+      chatId: "chat-2",
+      chatKind: "group",
+      messageId: "msg-3",
+      sender: { id: "user-4", name: null, role: "admin" },
+      text: "deploy\nnow",
+    },
   });
 });
 

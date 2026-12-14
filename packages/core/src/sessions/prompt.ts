@@ -4,7 +4,7 @@ import type { GenerationPolicy } from "@cohub/protocol/generation";
 import { normalizeSessionTurnOrigin, readTurnInitiator, type SessionTurnIntent, type SessionTurnOrigin, type SessionTurnOriginKind, type SessionTurnReply } from "@cohub/protocol/model";
 import { isRequestSourceClientId, normalizeRequestSource, type RequestSource } from "@cohub/protocol/provenance";
 import { harnessAccessError, harnessLabel, harnessSchema, isApprovalMode, isLocalHarness, runtimeServiceTierIdSchema, supportsApprovalMode, type ApprovalMode, type HarnessKind, type RuntimeRegistration, type UsageCredential } from "@cohub/protocol/runtime";
-import { findRuntimeModel, isModelThinkingLevel, MAX_SYSTEM_PROMPT_CHARS, isPromptCacheControl, parseChatSystemMessage, type ChatSystemMessage, type PromptCacheControl, type PromptHookRequest, type PromptMode, type SystemPrompt, type TurnHooksMeta } from "@cohub/protocol";
+import { findRuntimeModel, isModelThinkingLevel, isOutsideSource, MAX_SYSTEM_PROMPT_CHARS, isPromptCacheControl, parseChatSystemMessage, type ChannelMessageContext, type ChatSystemMessage, type PromptCacheControl, type PromptHookRequest, type PromptMode, type SystemPrompt, type TurnHooksMeta } from "@cohub/protocol";
 import { hookAttributionId, normalizeUsageAttribution, type UsageAttribution } from "@cohub/protocol/model-usage";
 import { normalizeContentBlocks } from "../content/normalize.js";
 import { promptAuthAppId } from "./prompt-auth.js";
@@ -103,6 +103,7 @@ export type ChannelPromptContext = {
   externalConversationId?: string | null;
   externalMessageId: string;
   providerContext?: Record<string, unknown> | null;
+  channel?: ChannelMessageContext | null;
 };
 
 export type SubmitSessionPromptContext =
@@ -567,6 +568,8 @@ export const submitSessionPrompt = async (
     });
   }
 
+  const channel = input.context?.kind === "channel" ? input.context.channel ?? null : null;
+  const outside = input.context?.kind === "channel" || isOutsideSource(input.source);
   const { content: expandedContent, promptTemplate, skillUsage } = await expandPromptContent(deps, {
     content: input.content,
     userId,
@@ -575,9 +578,12 @@ export const submitSessionPrompt = async (
     harness: input.harness ?? null,
     // Direct `!` shell commands run through the Cohub sandbox only; Local
     // Harnesses keep their native shell and receive them verbatim.
-    sandboxSemantics: !localHarness && !chat,
+    sandboxSemantics: !localHarness && !chat && !outside,
   });
   let content = normalizeContentBlocks(expandedContent);
+  if (outside && content.some((block) => block.type === "shell_command")) {
+    throw new InvalidPromptError("Channel prompts cannot contain shell commands");
+  }
   const accessMode = input.accessMode ?? "full_access";
   const sourceClientId = typeof input.sourceClientId === "string"
     && isRequestSourceClientId(input.sourceClientId.trim())
@@ -602,6 +608,7 @@ export const submitSessionPrompt = async (
     model: modelProvider.model,
     provider: modelProvider.provider,
     thinkingLevel: input.thinkingLevel?.trim() || null,
+    ...(channel && !localHarness && !chat ? { accessMode, generationPolicy: input.generationPolicy ?? undefined } : {}),
   };
   const hooked = isDirectShellCommand ? null : await deps.promptHooks?.run({
     context: {
@@ -611,6 +618,7 @@ export const submitSessionPrompt = async (
       source: input.source,
       harness: input.harness ?? "cohub",
       credential: modelCredential,
+      channel,
     },
     request: hookRequest,
   }) ?? null;
@@ -619,6 +627,15 @@ export const submitSessionPrompt = async (
     hooksMeta = buildTurnHooksMeta(hooked, hookRequest);
     content = hooked.request.content;
     input = { ...input, thinkingLevel: hooked.request.thinkingLevel };
+    if (hookRequest.accessMode) {
+      const { env, generationPolicy, systemMessage } = hooked.request;
+      input = {
+        ...input,
+        ...(env ? { env: { ...input.env, ...env } } : {}),
+        generationPolicy: generationPolicy ?? input.generationPolicy,
+        systemMessage,
+      };
+    }
     if (hooksMeta.requested && (hooked.request.model !== hookRequest.model || hooked.request.provider !== hookRequest.provider)) {
       const previousCredential = modelCredential;
       input = { ...input, model: hooked.request.model, provider: hooked.request.provider };
@@ -695,12 +712,14 @@ export const submitSessionPrompt = async (
     promptTemplate,
     skillUsage,
     generationPolicy: chat ? null : input.generationPolicy ?? null,
-    accessMode,
+    accessMode: hooked?.request.accessMode === "read_only" ? "read_only" : accessMode,
+    ...(channel?.connector === "discord_bot" && hooked?.request.replyActions?.length && hooked.request.accessMode === "full_access"
+      ? { replyActions: hooked.request.replyActions } : {}),
+    ...(input.systemMessage ? { systemMessage: input.systemMessage } : {}),
     ...(chat ? {
       mode: "chat",
       ...(input.temperature != null ? { temperature: input.temperature } : {}),
       ...(input.maxTokens != null ? { maxTokens: input.maxTokens } : {}),
-      ...(input.systemMessage ? { systemMessage: input.systemMessage } : {}),
       ...(input.cacheControl ? { cacheControl: input.cacheControl } : {}),
     } : {}),
     env: input.env ?? null,

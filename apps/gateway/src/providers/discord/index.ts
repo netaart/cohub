@@ -1,26 +1,26 @@
 import {
+  ApplicationCommandOptionType,
   Client,
   Events,
-  type AllowedMentionsTypes,
   type AnyThreadChannel,
-  type CommandInteraction,
+  type ChatInputCommandInteraction,
   type GuildMember,
   type Message,
   type MessageComponentInteraction,
-  type MessageCreateOptions,
   type MessageReaction,
   type PartialGuildMember,
   type PartialMessageReaction,
   type PartialUser,
-  type TextBasedChannel,
   type User,
 } from "discord.js";
 import { randomUUID } from "node:crypto";
+import { chatKindOf } from "@cohub/protocol";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { DiscordChannelConfig, GatewayInboundEvent } from "@cohub/protocol/gateway";
 import type { PlannedGatewayOutboundCommand } from "@cohub/protocol/gateway";
-import type { Admission, ConnectorListener, ListenerContext, ListenerEvent } from "../base.js";
-import { clientOptionsOf, reactionEvent, scopeOf } from "./rules.js";
+import type { Admission, ConnectorListener, GatewayOutboundContext, ListenerContext, ListenerEvent } from "../base.js";
+import { deliverDiscordReply, DISCORD_NATIVE_COMMAND_MESSAGE_PREFIX } from "./outbound.js";
+import { clientOptionsOf, rawInboundEvent, reactionEvent, scopeOf, senderRole } from "./rules.js";
 import { GATEWAY_CHANNEL_COMMAND_SPECS } from "@cohub/protocol/gateway";
 import { conversationCreateEvent } from "../../bus.js";
 import { resolveChannelCommand } from "../../channel-commands.js";
@@ -60,7 +60,6 @@ const buildDiscordBindingKey = (message: Message) => {
 
 const buildDiscordBindingKeyForChannel = (channelId: string) => `discord:conversation:${channelId}`;
 
-const DISCORD_NATIVE_COMMAND_MESSAGE_PREFIX = "interaction:";
 const DISCORD_RAW_EVENT_MAX_ENTRIES = 1_000;
 
 const buildDiscordSourceChannel = (input: {
@@ -87,8 +86,6 @@ const buildDiscordSourceChannel = (input: {
   }
   return `discord:${input.fallbackId}`;
 };
-
-const DISCORD_ALLOWED_MENTIONS = { parse: [] as AllowedMentionsTypes[] };
 
 /**
  * Resolve Discord mention patterns to readable names.
@@ -209,9 +206,8 @@ export class DiscordListener implements ConnectorListener {
 
   private setupListeners() {
     this.client.on(Events.Raw, (packet) => {
-      if ((packet.t === "MESSAGE_CREATE" || packet.t === "INTERACTION_CREATE") && typeof packet.d?.id === "string") {
-        this.storeRawInboundEvent(packet.d.id, packet);
-      }
+      const raw = rawInboundEvent(packet);
+      if (raw) this.storeRawInboundEvent(raw.id, raw.event);
     });
 
     this.client.on(Events.ClientReady, (readyClient) => {
@@ -346,7 +342,9 @@ export class DiscordListener implements ConnectorListener {
       const providerEvent = this.takeRawInboundEvent(interaction.id);
       if (interaction.isMessageComponent()) return this.reportComponentInteraction(interaction);
       if (!interaction.isChatInputCommand()) return;
-      await this.handleCommandInteraction(interaction, providerEvent);
+      await this.handleCommandInteraction(interaction, providerEvent).catch((error) => {
+        logger.error(`[Discord:${this.id}] Failed to handle interaction ${interaction.id}:`, error);
+      });
     });
 
     const onReaction = (type: "reaction.added" | "reaction.removed") => (reaction: MessageReaction | PartialMessageReaction, user: User | PartialUser) => {
@@ -372,7 +370,7 @@ export class DiscordListener implements ConnectorListener {
     this.client.on(Events.GuildMemberAdd, (member) => this.reportMember("member.joined", member, member.joinedTimestamp ?? Date.now()));
     this.client.on(Events.GuildMemberRemove, (member) => this.reportMember("member.left", member, Date.now()));
 
-    this.client.on(Events.MessageCreate, async (message: Message) => {
+    const handleMessage = async (message: Message) => {
       const providerEvent = this.takeRawInboundEvent(message.id);
       const channelType = `${message.channel?.type ?? "unknown"}`;
       const isDM = message.channel?.isDMBased?.() ?? false;
@@ -474,6 +472,7 @@ export class DiscordListener implements ConnectorListener {
         conversation: {
           id: message.channelId,
           parentId: parentConversationId,
+          kind: chatKindOf(isDM, isThread),
           meta: {
             guildId: message.guildId ?? null,
             channelType,
@@ -509,6 +508,11 @@ export class DiscordListener implements ConnectorListener {
         sender: {
           id: message.author.id,
           name: message.author.username,
+          role: senderRole(
+            message.author.id,
+            message.guild?.ownerId,
+            message.member && "permissionsFor" in message.channel ? message.channel.permissionsFor(message.member) : null,
+          ),
         },
         content,
         providerEvent,
@@ -528,7 +532,7 @@ export class DiscordListener implements ConnectorListener {
       const inboundEventBaseWithType = channelCommand
         ? { ...inboundEventBase, eventType: "channel_command" as const, command: channelCommand }
         : { ...inboundEventBase, eventType: "message_create" as const };
-      const mediaBlocks = admission.chat ? await this.buildInboundMediaBlocks(message, inboundEventBaseWithType as GatewayInboundEvent) : [];
+      const mediaBlocks = admission.chat && !channelCommand ? await this.buildInboundMediaBlocks(message, inboundEventBaseWithType as GatewayInboundEvent) : [];
       const inboundEvent: GatewayInboundEvent = {
         ...inboundEventBaseWithType,
         content: [...inboundEventBase.content, ...mediaBlocks],
@@ -552,6 +556,11 @@ export class DiscordListener implements ConnectorListener {
       });
       await this.context.emit(inboundEvent);
       logger.info(`[Discord:${this.id}] ✓ Inbound event published ${inboundEvent.eventId.slice(0, 8)}`);
+    };
+    this.client.on(Events.MessageCreate, (message: Message) => {
+      void handleMessage(message).catch((error) => {
+        logger.error(`[Discord:${this.id}] Failed to handle message ${message.id}:`, error);
+      });
     });
   }
 
@@ -686,12 +695,16 @@ export class DiscordListener implements ConnectorListener {
     await this.client.application.commands.set(GATEWAY_CHANNEL_COMMAND_SPECS.map((command) => ({
       name: command.name,
       description: command.description,
+      options: command.name === "model" || command.name === "models"
+        ? [{ type: ApplicationCommandOptionType.String, name: "model", description: "Provider/model ID or default; omit to list models." }]
+        : [],
     })));
     logger.info(`[Discord:${this.id}] Native commands registered: ${GATEWAY_CHANNEL_COMMAND_SPECS.map((command) => command.slash).join(", ")}`);
   }
 
-  private async handleCommandInteraction(interaction: CommandInteraction, providerEvent: unknown) {
-    const command = resolveChannelCommand(`/${interaction.commandName}`);
+  private async handleCommandInteraction(interaction: ChatInputCommandInteraction, providerEvent: unknown) {
+    const model = interaction.options.getString("model");
+    const command = resolveChannelCommand(`/${interaction.commandName}${typeof model === "string" ? ` ${model}` : ""}`);
     if (!command) return;
 
     const channelId = interaction.channelId;
@@ -745,6 +758,7 @@ export class DiscordListener implements ConnectorListener {
       conversation: {
         id: channelId,
         parentId: parentConversationId,
+        kind: chatKindOf(isDM, isThread),
         meta: {
           guildId: interaction.guildId ?? null,
           channelType: channel ? `${channel.type}` : "unknown",
@@ -768,8 +782,9 @@ export class DiscordListener implements ConnectorListener {
       sender: {
         id: interaction.user.id,
         name: interaction.user.username,
+        role: senderRole(interaction.user.id, interaction.guild?.ownerId, interaction.memberPermissions),
       },
-      content: [{ type: "text", text: `/${interaction.commandName}` }],
+      content: [{ type: "text", text: command.rawText ?? `/${interaction.commandName}` }],
       providerEvent,
       meta: {
         guildId: interaction.guildId ?? null,
@@ -794,123 +809,34 @@ export class DiscordListener implements ConnectorListener {
     await this.context.emit(inboundEvent);
   }
 
-  public async deliver(cmd: PlannedGatewayOutboundCommand, admission: Admission) {
-    logger.info(`[Discord:${this.id}] → Sending message to ${cmd.externalChatId}:`, {
-      contentPreview: cmd.content.map((c: { type: string; text?: string }) => (c.type === "text" ? c.text?.slice(0, 30) : c.type)).join(", "),
-      replyTo: cmd.replyToExternalMessageId?.slice(0, 8) || "none",
-      sessionMessageId: cmd.sessionMessageId ?? "none",
-    });
-
-    try {
-      const channel = await this.client.channels.fetch(cmd.externalChatId);
-      if (!channel) {
-        logger.error(`[Discord:${this.id}] Channel not found: ${cmd.externalChatId}`);
-        return { success: false as const, error: `Channel not found: ${cmd.externalChatId}` };
-      }
-      if (!channel.isTextBased()) {
-        logger.error(`[Discord:${this.id}] Channel is not text-based: ${cmd.externalChatId}`);
-        return { success: false as const, error: `Channel is not text-based: ${cmd.externalChatId}` };
-      }
-
-      const channelConfig = admission.config as DiscordChannelConfig | null;
-      const plan = cmd.deliveryPlan?.adapter === "discord"
-        ? cmd.deliveryPlan
-        : await buildDiscordDeliveryPlan(cmd, channelConfig);
-      const files = plan.files;
-      const textChannel = channel as TextBasedChannel;
-      const hasRenderableContent = Boolean(plan.primaryText.trim()) || files.length > 0;
-
-      if (plan.mode === "upsert" && !hasRenderableContent) {
-        logger.info(`[Discord:${this.id}] Skipping empty rich_status update`, {
-          commandId: cmd.commandId,
-          sessionMessageId: cmd.sessionMessageId ?? "none",
-        });
-        return { success: true as const };
-      }
-
-      const turnAnchorMessageId = plan.turnAnchorMessageId?.trim() || "";
-      const cachedTurnMessageId = turnAnchorMessageId
-        ? await getTurnMessageExternalRef(this.id, turnAnchorMessageId).catch(() => null)
-        : null;
-      const editTargetMessageId = plan.preferredEditExternalMessageId?.trim().length
-        ? plan.preferredEditExternalMessageId
-        : (cachedTurnMessageId ?? undefined);
-
-      if (!plan.primaryText && files.length === 0) {
-        logger.info(`[Discord:${this.id}] Skipping empty outbound message`, {
-          commandId: cmd.commandId,
-          renderMode: plan.mode,
-          source: typeof cmd.meta?.source === "string" ? cmd.meta.source : "unknown",
-          sessionMessageId: cmd.sessionMessageId ?? "none",
-        });
-        return { success: true as const };
-      }
-
-      if (editTargetMessageId && "messages" in textChannel && plan.primaryText) {
-        const target = await textChannel.messages.fetch(editTargetMessageId).catch(() => null);
-        if (target) {
-          await target.edit({ content: plan.primaryText, allowedMentions: DISCORD_ALLOWED_MENTIONS });
-          if (turnAnchorMessageId) {
-            await setTurnMessageExternalRef(this.id, turnAnchorMessageId, target.id).catch((error) => logger.error("[Discord] failed to persist edited turn message ref", { channelId: this.id, turnAnchorMessageId, externalMessageId: target.id, error }));
-          }
-
-          if (plan.continuationChunks.length > 0) {
-            let previousMessageId = target.id;
-            for (const chunk of plan.continuationChunks) {
-              const continuationOptions: MessageCreateOptions = {
-                content: chunk,
-                files: [],
-                allowedMentions: DISCORD_ALLOWED_MENTIONS,
-                reply: { messageReference: previousMessageId },
-              };
-              const continuation = (await (textChannel as Extract<typeof textChannel, { send: (options: MessageCreateOptions) => Promise<unknown> }>).send(continuationOptions)) as { id: string };
-              previousMessageId = continuation.id;
-            }
-          }
-
-          logger.info(`[Discord:${this.id}] ✓ Message edited successfully: ${target.id}`);
-          return { success: true as const, externalMessageId: target.id };
+  public async deliver(cmd: PlannedGatewayOutboundCommand, admission: Admission, context?: GatewayOutboundContext) {
+    const channel = await this.client.channels.fetch(cmd.externalChatId);
+    if (!channel?.isSendable()) return { success: false, error: `Channel cannot receive messages: ${cmd.externalChatId}` };
+    const plan = cmd.deliveryPlan?.adapter === "discord"
+      ? cmd.deliveryPlan
+      : await buildDiscordDeliveryPlan(cmd, admission.config as DiscordChannelConfig | null);
+    if (!plan.primaryText && !plan.attachments.length) return { success: true };
+    const anchor = plan.turnAnchorMessageId?.trim();
+    const result = await deliverDiscordReply(cmd.commandId, plan, {
+      send: async (options) => (await channel.send(options)).id,
+      edit: async (content, files) => {
+        const id = plan.preferredEditExternalMessageId?.trim() || (anchor && await getTurnMessageExternalRef(this.id, anchor));
+        if (!id) return null;
+        try {
+          const target = await channel.messages.fetch(id);
+          await target.edit({ content, files, allowedMentions: { parse: [], repliedUser: false } });
+          return target.id;
+        } catch (error) {
+          const failure = error as { code?: number; status?: number } | null;
+          if (failure?.code === 10008 || failure?.status === 403 || failure?.status === 404) return null;
+          throw error;
         }
-      }
-
-      if (!("send" in textChannel)) {
-        logger.error(`[Discord:${this.id}] Channel ${cmd.externalChatId} does not support sending messages`);
-        return { success: false as const, error: "Channel does not support sending messages" };
-      }
-
-      const messageOptions: MessageCreateOptions = { content: plan.primaryText, files, allowedMentions: DISCORD_ALLOWED_MENTIONS };
-      if (plan.replyToExternalMessageId && !plan.replyToExternalMessageId.startsWith(DISCORD_NATIVE_COMMAND_MESSAGE_PREFIX)) {
-        messageOptions.reply = { messageReference: plan.replyToExternalMessageId };
-      }
-
-      const sendableChannel = textChannel as Extract<typeof textChannel, { send: (options: MessageCreateOptions) => Promise<unknown> }>;
-      const sentMsg = (await sendableChannel.send(messageOptions)) as { id: string };
-      if (turnAnchorMessageId) {
-        await setTurnMessageExternalRef(this.id, turnAnchorMessageId, sentMsg.id).catch((error) => logger.error("[Discord] failed to persist sent turn message ref", { channelId: this.id, turnAnchorMessageId, externalMessageId: sentMsg.id, error }));
-      }
-
-      let previousMessageId = sentMsg.id;
-      for (const chunk of plan.continuationChunks) {
-        const continuationOptions: MessageCreateOptions = {
-          content: chunk,
-          files: [],
-          allowedMentions: DISCORD_ALLOWED_MENTIONS,
-          reply: { messageReference: previousMessageId },
-        };
-        const continuation = (await sendableChannel.send(continuationOptions)) as { id: string };
-        previousMessageId = continuation.id;
-      }
-
-      logger.info(`[Discord:${this.id}] ✓ Message sent successfully: ${sentMsg.id}`);
-      return { success: true as const, externalMessageId: sentMsg.id };
-    } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      logger.error(`[Discord:${this.id}] ✗ Failed to send message:`, errorMessage);
-      if (error instanceof Error && error.stack) {
-        logger.error(`[Discord:${this.id}] Stack trace:`, error.stack.split("\n").slice(0, 3).join("\n"));
-      }
-      return { success: false as const, error: errorMessage };
+      },
+    }, context);
+    if (anchor && result.externalMessageId) {
+      await setTurnMessageExternalRef(this.id, anchor, result.externalMessageId).catch((error) => logger.warn("[Discord] Failed to store reply reference", error));
     }
+    return result;
   }
 
   public destroy() {

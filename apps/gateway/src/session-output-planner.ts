@@ -76,7 +76,6 @@ const buildToolLine = (status: string | undefined, toolName: string | undefined,
 
 const buildRenderText = (content: ContentBlock[], includeThinking = false, isFinalMessage = false) => {
   const textParts: string[] = [];
-  const imageUris: string[] = [];
 
   for (const block of content) {
     if (block.type === "text") {
@@ -98,19 +97,46 @@ const buildRenderText = (content: ContentBlock[], includeThinking = false, isFin
       textParts.push(`[done] ${block.name}${inputSummary ? ` ${inputSummary}` : ""}`);
       continue;
     }
-    if (block.type === "image" && block.source.type === "url") {
-      imageUris.push(block.source.url);
-      continue;
-    }
     if (block.type === "system_note") {
       textParts.push(`ℹ️ ${block.text}`);
     }
   }
 
-  return {
-    text: textParts.join("\n").trim(),
-    imageUris,
+  return textParts.join("\n").trim();
+};
+
+const DISCORD_MAX_ATTACHMENTS = 10;
+const DISCORD_IMAGE_RE = /!\[([^\]]*)]\((https?:\/\/[^\s)]+)\)/g;
+const DISCORD_LINK_RE = /(?<![!\\])\[([^\]]+)]\((https?:\/\/[^\s)]+)\)/g;
+const DISCORD_BARE_URL_RE = /(?<![(<])https?:\/\/[^\s<>)"']+/g;
+
+const DISCORD_CODE = /(```[\s\S]*?(?:```|$)|~~~[\s\S]*?(?:~~~|$)|`[^`\n]+`)/g;
+const buildDiscordAttachments = (content: ContentBlock[]) => {
+  const attachments = extractMediaLinks(content, { maxItems: DISCORD_MAX_ATTACHMENTS });
+  for (const block of content) {
+    if (attachments.length >= DISCORD_MAX_ATTACHMENTS) break;
+    if (block.type !== "image" || block.source.type !== "base64") continue;
+    const extension = block.source.media_type.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "png";
+    attachments.push({ kind: "image", source: block.source, filename: `image-${attachments.length + 1}.${extension}`, mediaType: block.source.media_type });
+  }
+  return attachments;
+};
+
+const quietAttachedLinks = (parts: string[], attachedUrls: ReadonlySet<string>) => {
+  const linked = new Set<string>();
+  const target = (url: string) => {
+    if (!attachedUrls.has(normalizeMediaUrl(url))) return url;
+    linked.add(url);
+    return `<${url}>`;
   };
+  return parts.map((text, index) => index % 2 ? text : text
+    .replace(DISCORD_IMAGE_RE, (_match, alt: string, url: string) => (alt.trim() ? `[${alt}](${target(url)})` : target(url)))
+    .replace(DISCORD_LINK_RE, (_match, label: string, url: string) => `[${label}](${target(url)})`)
+    .replace(/^([ \t]*)(https?:\/\/[^\s<>)"']+)[ \t]*$/gm, (line, _space, url: string) => linked.has(url) ? "" : line)
+    .replace(DISCORD_BARE_URL_RE, (match) => {
+      const url = normalizeMediaUrl(match);
+      return `${target(url)}${match.slice(url.length)}`;
+    })).join("").trim();
 };
 
 const getSessionOutput = (cmd: PlannedGatewayOutboundCommand): GatewaySessionOutput | null => {
@@ -136,16 +162,17 @@ export const buildDiscordDeliveryPlan = async (
       mode: "upsert",
       primaryText: output.error.trim(),
       continuationChunks: [],
-      files: [],
+      attachments: [],
       turnAnchorMessageId: output.anchorUserMessageId,
       preferredEditExternalMessageId: typeof cmd.meta?.editExternalMessageId === "string" ? cmd.meta.editExternalMessageId : null,
     };
   }
 
-  let rendered = buildRenderText(cmd.content, !isFinalMessage, isFinalMessage);
+  let attachments: Extract<GatewayDeliveryPlan, { adapter: "discord" }>["attachments"] = [];
+  let text = buildRenderText(cmd.content, !isFinalMessage, isFinalMessage);
   if (renderMode === "rich_status") {
     const thinking = !isFinalMessage && showThinking && typeof cmd.meta?.thinking === "string" ? cmd.meta.thinking : "";
-    const answer = typeof cmd.meta?.answer === "string" ? cmd.meta.answer : rendered.text;
+    const answer = typeof cmd.meta?.answer === "string" ? cmd.meta.answer : text;
     const toolCalls = showToolCalls && Array.isArray(cmd.meta?.toolCalls)
       ? (cmd.meta.toolCalls as Array<Record<string, unknown>>)
       : [];
@@ -160,16 +187,26 @@ export const buildDiscordDeliveryPlan = async (
     }
     if (answer.trim()) lines.push(answer.trim());
     if (!isFinalMessage) lines.push("🍳 cooking…");
-    rendered = { text: lines.join("\n\n").trim(), imageUris: [] };
+    text = lines.join("\n\n").trim();
+  }
+  if (isFinalMessage) {
+    const parts = text.split(DISCORD_CODE);
+    const prose = parts.filter((_, index) => index % 2 === 0).join("\n");
+    const images = cmd.content.filter((block) => block.type === "image");
+    attachments = buildDiscordAttachments([...images, { type: "text", text: prose }]);
+    const urls = new Set(attachments.flatMap(({ source }) => source.type === "url" ? [source.url] : []));
+    const extra = images.flatMap(({ source }) => source.type === "url" && !prose.includes(source.url) ? [source.url] : []);
+    if (extra.length) parts.push("", `\n${extra.join("\n")}`);
+    text = quietAttachedLinks(parts, urls);
   }
 
-  const chunks = isFinalMessage ? splitPlannedMessage(rendered.text, 1900) : [rendered.text.slice(0, 1900)].filter(Boolean);
+  const chunks = isFinalMessage ? splitPlannedMessage(text, 1900) : [text.slice(0, 1900)].filter(Boolean);
   return {
     adapter: "discord",
     mode: renderMode === "rich_status" || isFinalMessage ? "upsert" : "send",
     primaryText: chunks[0] ?? "",
     continuationChunks: chunks.slice(1),
-    files: rendered.imageUris,
+    attachments,
     replyToExternalMessageId: cmd.replyToExternalMessageId,
     turnAnchorMessageId:
       output?.type === "session.turn.patch"

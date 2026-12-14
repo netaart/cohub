@@ -1,4 +1,7 @@
 import type { ContentBlock } from "./core/content.js";
+import type { GenerationPolicy } from "./generation/policy.js";
+import type { ChatSystemMessage } from "./model/chat.js";
+import type { ChannelMessageContext } from "./space-hooks.js";
 
 export const PROMPT_HOOK_EVENT = "session.prompt.submit";
 export const PLATFORM_HOOKS_DIR = ".cohub/platform-hooks";
@@ -9,7 +12,11 @@ export const PROMPT_HOOK_EXECUTION_SOURCE = "prompt_hook";
 
 export type PromptHookScope = "space" | "platform";
 export type PromptHookOnError = "continue" | "block";
-export type PromptHookField = "content" | "model" | "thinkingLevel";
+export const CHANNEL_REPLY_ACTIONS = ["send_message", "send_file", "add_reaction"] as const;
+export type ChannelReplyAction = typeof CHANNEL_REPLY_ACTIONS[number];
+export const isChannelReplyAction = (value: unknown): value is ChannelReplyAction => CHANNEL_REPLY_ACTIONS.some((action) => action === value);
+const HOOK_FIELDS = ["content", "model", "thinkingLevel", "accessMode", "env", "generationPolicy", "systemMessage", "replyActions"] as const;
+export type PromptHookField = typeof HOOK_FIELDS[number];
 export type PromptHookRunStatus = "passed" | "changed" | "blocked" | "failed";
 
 export type PromptHookRequest = {
@@ -17,6 +24,11 @@ export type PromptHookRequest = {
   model: string | null;
   provider: string | null;
   thinkingLevel: string | null;
+  accessMode?: "read_only" | "full_access";
+  env?: Record<string, string>;
+  generationPolicy?: GenerationPolicy;
+  systemMessage?: ChatSystemMessage;
+  replyActions?: ChannelReplyAction[];
 };
 
 export type PromptHookContext = {
@@ -26,6 +38,7 @@ export type PromptHookContext = {
   source: string;
   harness: string;
   credential: "platform" | "user" | null;
+  channel: ChannelMessageContext | null;
 };
 
 export type PromptHookInput = {
@@ -55,7 +68,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const nullableText = (value: unknown) => (typeof value === "string" ? value : null);
 const RUN_STATUSES = new Set<PromptHookRunStatus>(["passed", "changed", "blocked", "failed"]);
-const FIELDS = new Set<PromptHookField>(["content", "model", "thinkingLevel"]);
+const FIELDS = new Set<PromptHookField>(HOOK_FIELDS);
 
 function readRun(value: unknown): PromptHookRun | null {
   if (!isRecord(value) || typeof value.path !== "string") return null;

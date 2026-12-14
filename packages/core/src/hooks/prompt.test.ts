@@ -4,7 +4,7 @@ import type { PromptHookContext, PromptHookRequest } from "@cohub/protocol";
 import { runPromptHookChain, type PromptHookExecution, type PromptHookRef, type SpaceHookDefinition } from "./index.js";
 
 const context: PromptHookContext = {
-  spaceId: "space-1", sessionId: "session-1", userId: "user-1", source: "web_app", harness: "cohub", credential: "platform",
+  spaceId: "space-1", sessionId: "session-1", userId: "user-1", source: "web_app", harness: "cohub", credential: "platform", channel: null,
 };
 const request: PromptHookRequest = {
   content: [{ type: "text", text: "hello" }], model: "opus", provider: "cohub", thinkingLevel: null,

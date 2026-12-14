@@ -171,7 +171,7 @@ run: |
     --input "$(jq -n --arg id "$id" --arg text "Got it: $text" '{messageId:$id,text:$text}')"
 ```
 
-`COHUB_HOOK_CONNECTION_MESSAGE` is JSON: `{ connectionId, connector, chatId, messageId, sender: { id, name }, text }`. A `prompt` hook gets it quoted in the hook context, marked as written outside Cohub.
+`COHUB_HOOK_CONNECTION_MESSAGE` is JSON: `{ spaceChannelId, connectionId, connector, chatId, chatKind, messageId, sender: { id, name, role }, text }`. A `prompt` hook gets it quoted in the hook context, marked as written outside Cohub.
 
 The sender is not a Cohub user, so what the hook runs is held to what the channel allows:
 
@@ -314,7 +314,7 @@ COHUB_HOOK_FS_KINDS          # comma-separated
 
 ```text
 COHUB_HOOK_CONNECTION_ID       # the connection the message came in on
-COHUB_HOOK_CONNECTION_MESSAGE  # JSON: connectionId, connector, chatId, messageId, sender, text
+COHUB_HOOK_CONNECTION_MESSAGE  # JSON: spaceChannelId, connectionId, connector, chatId, chatKind, messageId, sender, text
 ```
 
 `webhook` extras (always present for that event):
@@ -403,7 +403,38 @@ Matching hooks run one at a time in file order.
 After the chain the server validates the result as if the user had sent it: an
 unavailable model, a model a Local Harness Runtime does not offer, or moving a
 prompt from the sender's own provider key to platform credits rejects the prompt
-with a clear error. Direct `!` shell commands skip prompt hooks.
+with a clear error. Direct `!` shell commands skip prompt hooks; text from a channel
+or a connection hook is never one, so it always reaches them.
+
+### Channel turns
+
+For an inbound channel prompt, `context.channel` has the same shape as `COHUB_HOOK_CONNECTION_MESSAGE` without `text`. The turn stores it in `meta.context.channel`; tools on the Cohub harness get the same JSON in `COHUB_CHANNEL`. Other prompts have `context.channel: null`. Check this field, not just `source`. `context.userId` is the connection owner, never the external sender. Use `connectionId` and `sender.id` for identity, `messageId` for deduplication. Names and message text are untrusted and no sender text is added to the model input by default.
+
+`chatKind` is `direct`, `group`, `thread` or null. On Discord `sender.role` is `owner` (server owner), `admin` (Administrator, Manage Server or Manage Channels here) or `member` (including missing permissions). Other connectors return null. These are not Space permissions.
+
+Example `.cohub/hooks/channel.yml`:
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: session.prompt.submit
+  sources: [discord]
+onError: block
+run: |
+  jq -c 'if .context.channel.connector == "discord_bot" then
+    {request: {accessMode: "read_only", env: {APP_CHAT: .context.channel.chatId}}}
+  else {} end'
+```
+
+For channel prompts on the Cohub harness the hook can also return these `request` fields. Omit a field to leave it alone:
+
+- `accessMode`: can narrow to `read_only`, never widen it. This also disables action calls.
+- `env`: merge `APP_`-prefixed string variables for tools. Do not put secrets in hook output: it can appear in the audit log.
+- `systemMessage`: `{"content":"Keep the answer short.","clearAt":"next_user_message"}` adds a note to the current model request, not to user content or later history. It is not an authorization mechanism.
+- `generationPolicy`: a version 1 `limited` policy for generation models and parameters. An existing limited policy cannot be replaced. This is not a spend or invocation cap.
+- `replyActions`: opt a Discord turn into a subset of `send_message`, `send_file`, `add_reaction`. Later hooks may remove actions but cannot add to a specified list. The [channel grant and destination checks](./connections.md#discord-replies) still apply.
+
+The SDK exports `PromptHookInput`, `PromptHookRequest` and `ChannelMessageContext`. Each channel message runs separately, but messages in the same Chat still share history. For public bots that should never run an agent, disable the Chat bridge and use `connection.message` instead.
 
 ### Where they run
 

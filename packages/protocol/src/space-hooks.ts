@@ -45,14 +45,24 @@ export const CONNECTION_MESSAGE_TEXT_MAX_CHARS = 8000;
  */
 export const CONNECTION_HOOK_SOURCE = "connection_hook";
 
-export type ConnectionMessagePayload = {
+/** Role in the originating chat, not a Cohub permission or billing identity. */
+export type ChannelSenderRole = "owner" | "admin" | "member";
+export type ChannelChatKind = "direct" | "group" | "thread";
+export const chatKindOf = (direct: boolean, thread: boolean): ChannelChatKind => (direct ? "direct" : thread ? "thread" : "group");
+
+export type ChannelSender = { id: string; name: string | null; role: ChannelSenderRole | null };
+
+export type ChannelMessageContext = {
+  spaceChannelId: string;
   connectionId: string;
   connector: string;
   chatId: string;
+  chatKind: ChannelChatKind | null;
   messageId: string;
-  sender: { id: string; name: string | null };
-  text: string;
+  sender: ChannelSender;
 };
+
+export type ConnectionMessagePayload = ChannelMessageContext & { text: string };
 
 export const CONNECTION_EVENT = "connection.event" satisfies SpaceHookableEvent;
 export const CONNECTION_EVENT_DATA_MAX_CHARS = 16_000;

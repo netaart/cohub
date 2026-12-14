@@ -122,6 +122,7 @@ export type StreamRuntime = {
   tools: ToolLike[];
   sampling?: ChatSampling;
   chatTurn?: ChatTurnRequest;
+  systemMessage?: string | null;
 };
 
 export type ChatTurnRequest = {
@@ -136,7 +137,7 @@ function appendTurnSystemMessage(messages: Context["messages"], text: string | n
     if (message?.role !== "user") continue;
     const content = typeof message.content === "string" ? [{ type: "text" as const, text: message.content }] : message.content;
     messages[index] = { ...message, content: [...content, { type: "text", text }] };
-    return 1;
+    return index === messages.length - 1 ? 1 : 0;
   }
   return 0;
 }
@@ -233,7 +234,7 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
         }
         const models = createModelsFromRegistry(runtime.modelRegistry, model);
         const chatTurn = runtime.chatTurn;
-        const turnBlocks = chatTurn ? appendTurnSystemMessage(requestContext.messages, chatTurn.systemMessage) : 0;
+        const turnBlocks = appendTurnSystemMessage(requestContext.messages, chatTurn?.systemMessage ?? runtime.systemMessage ?? null);
         const requestOptions = {
           ...options,
           ...runtime.sampling,

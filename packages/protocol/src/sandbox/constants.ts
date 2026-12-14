@@ -29,6 +29,7 @@ export const SYSTEM_ENV_KEYS = [
   "COHUB_MODEL_ID",
   "COHUB_USER_UUID",
   "COHUB_GENERATION_POLICY_B64",
+  "COHUB_CHANNEL",
   // space hook context
   "COHUB_HOOK_PATH",
   "COHUB_HOOK_TASK_RUN_ID",

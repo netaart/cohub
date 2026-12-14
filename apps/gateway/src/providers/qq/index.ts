@@ -322,6 +322,7 @@ export class QQListener implements ConnectorListener {
       binding: { key: bindingKey },
       conversation: {
         id: input.externalChatId,
+        kind: input.kind === "c2c" ? "direct" as const : "group" as const,
         meta: {
           kind: input.kind,
           sourceChannel: input.meta.sourceChannel,

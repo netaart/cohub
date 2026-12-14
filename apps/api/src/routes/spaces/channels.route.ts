@@ -8,7 +8,7 @@ import { connections } from "../../connections.js";
 import { db } from "../../db/index.js";
 import { mergeChannelConfig, parseChannelConfigPatch, validateChannelModelConfig } from "../../lib/channel-model-config.js";
 import { connectionActionBodyLimit, connectionActionResponse, readConnectionActionRequest } from "../../lib/connection-actions.js";
-import { mayRunChannelActions, mayUseConnections } from "../../lib/connection-authority.js";
+import { isDiscordReply, mayRunChannelActions, mayUseConnections, permitsDiscordReply } from "../../lib/connection-authority.js";
 import { authzDenied, getExecutionPrincipal, getOptionalAuth, requireValidId, useAuth, type RequestPrincipal } from "../../lib/middleware.js";
 import { getRoleForSpaceUser, hasPermission } from "../../permissions.js";
 import {
@@ -152,7 +152,8 @@ router.post("/:id/channels/:connectionId/actions/:action", connectionActionBodyL
   if (!requireValidId(spaceId) || !requireValidId(connectionId)) return c.json({ message: "space or channel not found" }, 404);
   const principal = principalOf(c);
   if (!principal) return c.json({ message: "unauthorized" }, 401);
-  const allowed = principal.type === "user"
+  const reply = principal.type === "execution" && isDiscordReply(principal.execution, spaceId, action) ? principal.execution : null;
+  const allowed = principal.type === "user" || reply
     || (principal.type === "execution" && principal.execution.spaceId === spaceId && mayRunChannelActions(principal.execution));
   if (!allowed) return c.json({ message: "This credential cannot run a channel's actions", code: CODES.accessDenied }, 403);
   const user = useAuth(c);
@@ -161,12 +162,13 @@ router.post("/:id/channels/:connectionId/actions/:action", connectionActionBodyL
   if (!(await getRoleForSpaceUser(spaceId, user.uuid)) || !(await hasPermission(user, "command.execute", { spaceId }))) return authzDenied(c);
 
   const [channel] = await db
-    .select({ actions: spaceChannels.actions, ownerId: userConnections.userId })
+    .select({ id: spaceChannels.id, actions: spaceChannels.actions, ownerId: userConnections.userId, connector: userConnections.connector })
     .from(spaceChannels)
     .innerJoin(userConnections, eq(userConnections.id, spaceChannels.connectionId))
     .where(and(eq(spaceChannels.spaceId, spaceId), eq(spaceChannels.connectionId, connectionId)))
     .limit(1);
   if (!channel) return notBound(c);
+  if (reply && (channel.connector !== "discord_bot" || reply.attribution?.id !== channel.id || reply.actorUserId !== channel.ownerId)) return authzDenied(c);
   if (!channel.actions.includes(action)) {
     return c.json({
       message: `This channel does not allow ${action}. Allowed: ${channel.actions.join(", ") || "none"}. The connection's owner allows actions in the Space's channel settings.`,
@@ -175,6 +177,7 @@ router.post("/:id/channels/:connectionId/actions/:action", connectionActionBodyL
   }
   const request = await readConnectionActionRequest(c);
   if (request instanceof Response) return request;
+  if (reply && !(await permitsDiscordReply(db, reply, connectionId, action, request.input))) return authzDenied(c);
   return connectionActionResponse(c, () => connections.run({ userId: channel.ownerId, id: connectionId, action, ...request }));
 });
 

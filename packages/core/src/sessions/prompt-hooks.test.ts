@@ -69,3 +69,11 @@ test("a blocked prompt never becomes a Turn", async () => {
     error instanceof PromptBlockedError && error.reason === "no secrets" && error.taskRunId === "task-1");
   assert.equal(turns.length, 0);
 });
+
+test("channel text starting with ! still reaches prompt hooks", async () => {
+  const { deps, turns } = setup(() => ({ runs: [], blocked: null }));
+  const content = [{ type: "text" as const, text: "!hello" }];
+  await submitSessionPrompt(deps, { ...input, source: "discord", content });
+  assert.deepEqual(turns[0]?.userContent, content);
+  assert.ok(turns[0]?.meta.hooks);
+});

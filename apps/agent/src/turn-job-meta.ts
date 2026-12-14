@@ -29,6 +29,9 @@ function resolveContextHookEnv(ownerMeta: Record<string, unknown>) {
   const context = ownerMeta.context && typeof ownerMeta.context === "object" && !Array.isArray(ownerMeta.context)
     ? ownerMeta.context as Record<string, unknown>
     : null;
+  if (context?.kind === "channel" && context.channel && typeof context.channel === "object") {
+    return { COHUB_CHANNEL: JSON.stringify(context.channel) };
+  }
   if (context?.kind !== "space_hook") return null;
   const env = context.env;
   if (!env || typeof env !== "object" || Array.isArray(env)) return null;

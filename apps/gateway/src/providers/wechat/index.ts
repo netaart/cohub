@@ -371,6 +371,7 @@ export class WeChatListener implements ConnectorListener {
       binding: { key: bindingKey, parentKey: null },
       conversation: {
         id: fromUserId,
+        kind: "direct",
         meta: {
           isDm: true,
           sourceChannel: `wechat:dm:${fromUserId}`,

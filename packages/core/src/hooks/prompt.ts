@@ -1,7 +1,9 @@
 import {
   PROMPT_HOOK_BLOCK_EXIT_CODE,
   PROMPT_HOOK_EVENT,
+  isChannelReplyAction,
   isModelThinkingLevel,
+  parseChatSystemMessage,
   type PromptHookContext,
   type PromptHookField,
   type PromptHookInput,
@@ -10,6 +12,8 @@ import {
   type PromptHookScope,
 } from "@cohub/protocol";
 import type { ContentBlock } from "@cohub/protocol/core";
+import { normalizeGenerationPolicy } from "@cohub/protocol/generation";
+import { parsePromptEnv } from "../sessions/prompt-env.js";
 import { normalizeContentBlocksStrict } from "../content/normalize.js";
 import type { SpaceHookDefinition } from "./types.js";
 
@@ -103,14 +107,51 @@ function readHookRequest(stdout: string, current: PromptHookRequest, restore: (b
     next.thinkingLevel = level;
   }
   if (next.provider && !next.model) throw new Error("request.provider requires request.model");
+  if (!["accessMode", "env", "generationPolicy", "systemMessage", "replyActions"].some((key) => key in request)) return next;
+  if (!current.accessMode) {
+    throw new Error("Turn settings require a channel message on the Cohub harness");
+  }
+  if ("accessMode" in request && request.accessMode !== current.accessMode) {
+    if (request.accessMode !== "read_only") throw new Error("request.accessMode can only narrow access to read_only");
+    next.accessMode = "read_only";
+  }
+  if ("env" in request) {
+    if (!isRecord(request.env) || Object.entries(request.env).some(([key, value]) => !/^APP_[A-Za-z0-9_]+$/.test(key) || typeof value !== "string" || value.includes("\0"))) {
+      throw new Error("request.env requires APP_ names and string values");
+    }
+    next.env = parsePromptEnv({ ...current.env, ...request.env }) ?? {};
+  }
+  if ("generationPolicy" in request) {
+    const policy = normalizeGenerationPolicy(request.generationPolicy);
+    if (policy?.mode !== "limited") throw new Error("request.generationPolicy requires a limited policy");
+    if (current.generationPolicy?.mode === "limited" && JSON.stringify(current.generationPolicy) !== JSON.stringify(policy)) {
+      throw new Error("Cannot replace a limited generation policy");
+    }
+    next.generationPolicy = policy;
+  }
+  if ("replyActions" in request) {
+    if (!Array.isArray(request.replyActions) || !request.replyActions.every(isChannelReplyAction)) throw new Error("Invalid request.replyActions");
+    const allowed = current.replyActions;
+    if (allowed && request.replyActions.some((action) => !allowed.includes(action))) throw new Error("Cannot widen reply actions");
+    next.replyActions = [...new Set(request.replyActions)];
+  }
+  if ("systemMessage" in request) {
+    const message = parseChatSystemMessage(request.systemMessage);
+    if (typeof message === "string") throw new Error(message);
+    next.systemMessage = message;
+  }
   return next;
 }
 
 function changedFields(before: PromptHookRequest, after: PromptHookRequest): PromptHookField[] {
   const changed: PromptHookField[] = [];
-  if (JSON.stringify(before.content) !== JSON.stringify(after.content)) changed.push("content");
+  if (before.content !== after.content && JSON.stringify(before.content) !== JSON.stringify(after.content)) changed.push("content");
   if (before.model !== after.model || before.provider !== after.provider) changed.push("model");
   if (before.thinkingLevel !== after.thinkingLevel) changed.push("thinkingLevel");
+  if (before.accessMode !== after.accessMode) changed.push("accessMode");
+  for (const field of ["env", "generationPolicy", "systemMessage", "replyActions"] as const) {
+    if (before[field] !== after[field] && JSON.stringify(before[field]) !== JSON.stringify(after[field])) changed.push(field);
+  }
   return changed;
 }
 
@@ -161,6 +202,7 @@ export async function runPromptHookChain(input: {
     } else if (!execution.error && execution.exitCode === 0) {
       try {
         const next = execution.stdout.trim() ? readHookRequest(execution.stdout, request, media.restore) : request;
+        if (next.replyActions && input.context.channel?.connector !== "discord_bot") throw new Error("request.replyActions requires a Discord channel");
         const changed = changedFields(request, next);
         request = next;
         run = { ...base, status: changed.length ? "changed" : "passed", durationMs: 0, ...(changed.length ? { changed } : {}) };

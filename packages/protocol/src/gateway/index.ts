@@ -1,6 +1,7 @@
 import * as z from "zod";
 import type { ContentBlock } from "../core/content.js";
 import type { MessageRecord } from "../model/session.js";
+import type { ChannelChatKind, ChannelMessageContext, ChannelSenderRole } from "../space-hooks.js";
 export type {
   ChannelConfig,
   DiscordChannelConfig,
@@ -118,6 +119,7 @@ const gatewayInboundBindingSchema = z.object({
 const gatewayInboundConversationSchema = z.object({
   id: z.string(),
   parentId: z.string().nullable().optional(),
+  kind: z.enum(["direct", "group", "thread"]).optional(),
   meta: recordSchema.nullable().optional(),
 });
 const gatewayInboundMessageSchema = z.object({
@@ -127,6 +129,7 @@ const gatewayInboundMessageSchema = z.object({
 const gatewayInboundSenderSchema = z.object({
   id: z.string(),
   name: z.string().optional(),
+  role: z.enum(["owner", "admin", "member"]).optional(),
 });
 
 const gatewayInboundEventBaseSchema = z.object({
@@ -181,6 +184,7 @@ export interface GatewayInboundEventBase {
   conversation: {
     id: string;
     parentId?: string | null;
+    kind?: ChannelChatKind;
     meta?: Record<string, unknown> | null;
   };
   message?: {
@@ -191,10 +195,23 @@ export interface GatewayInboundEventBase {
   sender: {
     id: string;
     name?: string;
+    role?: ChannelSenderRole;
   };
   content: ContentBlock[];
   meta?: Record<string, unknown> | null;
   providerEvent?: unknown;
+}
+
+export function channelMessageContextOf(connection: { id: string; connector: string }, event: GatewayInboundEventBase): ChannelMessageContext {
+  return {
+    spaceChannelId: event.channelId,
+    connectionId: connection.id,
+    connector: connection.connector,
+    chatId: event.externalChatId,
+    chatKind: event.conversation.kind ?? null,
+    messageId: event.externalMessageId,
+    sender: { id: event.sender.id, name: event.sender.name ?? null, role: event.sender.role ?? null },
+  };
 }
 
 export interface GatewayMessageCreateEvent extends GatewayInboundEventBase {

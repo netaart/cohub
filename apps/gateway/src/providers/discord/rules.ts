@@ -1,4 +1,5 @@
-import { GatewayIntentBits, Partials } from "discord.js";
+import type { ChannelSenderRole } from "@cohub/protocol";
+import { GatewayIntentBits, Partials, PermissionFlagsBits, type PermissionsBitField } from "discord.js";
 import type { ListenerEvent } from "../base.js";
 
 /**
@@ -19,6 +20,25 @@ export function clientOptionsOf(credentials: Record<string, unknown>) {
     ],
     partials: [Partials.Channel, Partials.Message, Partials.Reaction, Partials.User, ...(members ? [Partials.GuildMember] : [])],
   };
+}
+
+// discord.js mutates mentions in place, linking each member back to its user.
+export function rawInboundEvent(packet: { t?: string | null; d?: unknown }): { id: string; event: unknown } | null {
+  if (packet.t !== "MESSAGE_CREATE" && packet.t !== "INTERACTION_CREATE") return null;
+  const id = (packet.d as { id?: unknown } | null | undefined)?.id;
+  if (typeof id !== "string") return null;
+  const event = structuredClone(packet);
+  if (packet.t === "INTERACTION_CREATE" && event.d && typeof event.d === "object" && "token" in event.d) {
+    Reflect.deleteProperty(event.d, "token");
+  }
+  return { id, event };
+}
+
+const MANAGES_CHAT = [PermissionFlagsBits.Administrator, PermissionFlagsBits.ManageGuild, PermissionFlagsBits.ManageChannels];
+
+export function senderRole(userId: string, guildOwnerId: string | undefined, permissions: Readonly<PermissionsBitField> | null | undefined): ChannelSenderRole {
+  if (userId === guildOwnerId) return "owner";
+  return permissions?.any(MANAGES_CHAT) ? "admin" : "member";
 }
 
 export const scopeOf = (channelId: string, parentId: string | null | undefined, guildId: string | null | undefined) =>

@@ -23,13 +23,16 @@ export function limitBatchSize<T>(
 
 export function limitBatchToExecutionSettings<T extends { meta: unknown }>(turns: T[]): T[] {
   const settingsOf = (turn: T) => {
-    const meta = turn.meta && typeof turn.meta === "object" ? turn.meta as { approvalMode?: unknown } : {};
+    const meta = turn.meta && typeof turn.meta === "object" ? turn.meta as { approvalMode?: unknown; context?: { kind?: string } } : {};
+    if (meta.context?.kind === "channel") return null;
     const mode = isChatTurn(meta) ? `chat:${readSystemPromptTurnId(meta)}:${JSON.stringify(readChatSampling(meta))}` : "agent";
     return `${resolveHarness(meta)}:${String(meta.approvalMode)}:${mode}`;
   };
   const first = turns[0];
-  if (!first) return turns;
-  const end = turns.findIndex((turn) => settingsOf(turn) !== settingsOf(first));
+  if (!first || turns.length === 1) return turns;
+  const settings = settingsOf(first);
+  if (settings === null) return turns.slice(0, 1);
+  const end = turns.findIndex((turn, index) => index > 0 && settingsOf(turn) !== settings);
   return end === -1 ? turns : turns.slice(0, end);
 }
 

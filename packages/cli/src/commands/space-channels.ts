@@ -1,4 +1,4 @@
-import { connectionTitle, type SpaceChannel, type SpaceChannelInput } from "@neta-art/cohub";
+import { connectionTitle, isUuid, type SpaceChannel, type SpaceChannelInput } from "@neta-art/cohub";
 import type { Command } from "commander";
 import { createClient } from "../client.js";
 import { error, handleHttp, json as outJson, jsonRequested, ok, table } from "../output.js";
@@ -148,15 +148,18 @@ prompts and agents may do with the bot is the list of connector actions its owne
 Runs as the connection's owner, whoever calls it: a member, an agent, a scheduled prompt or
 a hook. Only actions the owner allowed on this channel run (cohub spaces channels ls).
 In a connection.message or connection.event hook, $COHUB_HOOK_CONNECTION_ID is the connection it came in on.
+In a Discord turn, use connectionId and chatId from $COHUB_CHANNEL. Replies also require
+this turn's prompt hook to allow the action in request.replyActions.
 `)
     .action(async (ref: string, action: string, opts: { input?: string } & ActionFileOptions) => {
       try {
         const input = parseInput(opts.input);
-        const { channels, channel } = await bound(ref);
+        const channels = createClient().space(await resolveSpace(spacesCmd)).channels;
+        const id = isUuid(ref) ? ref : findChannel(await channels.list(), ref).connectionId;
         await runAction(
           opts,
-          (file) => channels.run(channel.connectionId, action, input, file),
-          () => channels.download(channel.connectionId, action, input),
+          (file) => channels.run(id, action, input, file),
+          () => channels.download(id, action, input),
         );
       } catch (e: unknown) {
         handleHttp(e);

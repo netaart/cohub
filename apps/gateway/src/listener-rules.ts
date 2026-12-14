@@ -7,7 +7,7 @@ import {
   type ConnectionEventPayload,
   type ConnectionMessagePayload,
 } from "@cohub/protocol";
-import type { ChannelConfig, GatewayListenerChannel, GatewayMessageCreateEvent } from "@cohub/protocol/gateway";
+import { channelMessageContextOf, type ChannelConfig, type GatewayListenerChannel, type GatewayMessageCreateEvent } from "@cohub/protocol/gateway";
 import type { InboundFacts, ListenerEvent } from "./providers/base.js";
 
 type MentionPolicy = { inbound?: { requireMentionInGuild?: boolean; requireMentionInGroup?: boolean } };
@@ -34,11 +34,7 @@ export function connectionMessageEvent(connection: { id: string; connector: Chan
     timestamp: event.timestamp,
     spaceId,
     payload: {
-      connectionId: connection.id,
-      connector: connection.connector,
-      chatId: event.externalChatId,
-      messageId: event.externalMessageId,
-      sender: { id: event.sender.id, name: event.sender.name ?? null },
+      ...channelMessageContextOf(connection, event),
       text: text.slice(0, CONNECTION_MESSAGE_TEXT_MAX_CHARS),
     } satisfies ConnectionMessagePayload,
   };

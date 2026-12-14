@@ -413,7 +413,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
               sampling: readChatSampling(ownerMeta),
               turn: { systemMessage: readTurnSystemMessage(ownerMeta), cacheControl: readPromptCacheControl(ownerMeta) },
             }
-          : { mode: "agent" });
+          : { mode: "agent", systemMessage: readTurnSystemMessage(ownerMeta) });
       } catch (error) {
         logger.error(`[Agent] failed to configure tools sessionId=${data.sessionId} turnId=${batch.ownerTurn.id} accessMode=${accessMode}:`, error);
         throw error;

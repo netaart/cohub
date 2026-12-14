@@ -6,6 +6,8 @@ import { getRecord, loadMergedModelsCatalog, normalizeChannelModelConfig, resolv
 import { config } from "./config.js";
 import { db } from "./db/index.js";
 import { sessionMessages, spaceSessionBindings, spaceChannels } from "@cohub/db";
+import { hasPermission } from "./permissions.js";
+import { discordCommandRequirement, linkedDiscordMember } from "./lib/channel-command-access.js";
 import { buildSessionSourceChannel } from "./lib/session-source-channel.js";
 import { assignSessionChannelSystemLabel } from "@cohub/core/labels/session-channel";
 import { dispatchLabelAssignmentsUpdated } from "./realtime-events.js";
@@ -407,7 +409,20 @@ const channelCommandHandlers: Record<GatewayChannelCommandName, ChannelCommandHa
   status: handleStatusCommand,
 };
 
+async function linkedManager(spaceId: string, discordId: string) {
+  const uuid = await linkedDiscordMember(db, spaceId, discordId);
+  return uuid !== null && hasPermission({ uuid }, "channel.manage", { spaceId });
+}
+
 export const executeChannelCommand = async (input: ChannelCommandExecutionInput) => {
-  const handler = channelCommandHandlers[input.command.name];
-  return handler(input);
+  const { event, command, resolved, deps } = input;
+  if (event.provider === "discord") {
+    const required = discordCommandRequirement(command, event.conversation.kind, event.sender.role);
+    if (required && !(await linkedManager(resolved.spaceId, event.sender.id))) {
+      await createInboundCommandRef(input);
+      await dispatchCommandReply({ deps, event, resolved, sessionId: resolved.sessionId, text: required });
+      return true;
+    }
+  }
+  return channelCommandHandlers[command.name](input);
 };

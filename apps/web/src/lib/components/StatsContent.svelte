@@ -74,6 +74,11 @@ function hookResult(result: StatsHookRow["results"][number]) {
 	if (result === "content") return m.stats_hook_content({}, options);
 	if (result === "model") return m.stats_hook_model({}, options);
 	if (result === "thinkingLevel") return m.stats_hook_thinking({}, options);
+	if (result === "accessMode") return m.stats_hook_access({}, options);
+	if (result === "env") return m.stats_hook_env({}, options);
+	if (result === "generationPolicy") return m.stats_hook_generation({}, options);
+	if (result === "systemMessage") return m.stats_hook_message({}, options);
+	if (result === "replyActions") return m.stats_hook_replies({}, options);
 	if (result === "blocked") return m.stats_hook_blocked({}, options);
 	if (result === "failed") return m.stats_hook_failed({}, options);
 	return m.stats_hook_passed({}, options);
@@ -238,7 +243,7 @@ function label(key: StatsLabelKey) {
 				{#each hookRows as row (row.key)}
 					<tr title={row.error ? `${row.path}\n${row.error}` : row.path}>
 						<td class="truncate py-0.5 text-text-secondary">{row.name}</td>
-						<td class={`truncate py-0.5 text-right ${row.failed ? "text-warning-soft/85" : "text-text-tertiary"}`}>{row.results.map(hookResult).join(" · ")}</td>
+						<td class={`py-0.5 text-right ${row.failed ? "text-warning-soft/85" : "text-text-tertiary"}`}>{row.results.map(hookResult).join(" · ")}</td>
 						<td class="py-0.5 text-right text-text-primary">{row.duration}</td>
 					</tr>
 				{/each}

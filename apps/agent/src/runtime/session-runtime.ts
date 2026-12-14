@@ -30,7 +30,7 @@ import { AGENT_RETRY_BASE_DELAY_MS, AGENT_RETRY_MAX_RETRIES, getAssistantRetryOu
 export type CohubAgentSessionEvent = AgentEvent;
 
 export type TurnProfile =
-  | { mode: "agent" }
+  | { mode: "agent"; systemMessage?: string | null }
   | { mode: "chat"; systemPrompt: string; sampling: ChatSampling; turn: ChatTurnRequest };
 
 export type CohubAgentSession = {
@@ -130,7 +130,7 @@ export async function createCohubAgentSession(options: CreateCohubAgentSessionOp
     threadId: sessionAffinity.threadId,
     ...(runtimeProfile.mode === "chat"
       ? { systemPrompt: runtimeProfile.systemPrompt, tools: [], sampling: runtimeProfile.sampling, chatTurn: runtimeProfile.turn }
-      : { systemPrompt: runtimeSystemPrompt, tools: runtimeTools }),
+      : { systemPrompt: runtimeSystemPrompt, tools: runtimeTools, systemMessage: runtimeProfile.systemMessage }),
   });
   const model = options.model ?? (sessionContext.model ? runtimeModelRegistry.find(sessionContext.model.provider, sessionContext.model.modelId) : undefined) ?? runtimeModelRegistry.getDefault();
   if (!model) {

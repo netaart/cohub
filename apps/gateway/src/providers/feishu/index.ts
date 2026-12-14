@@ -6,7 +6,7 @@ import { Readable } from "node:stream";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { FeishuChannelConfig, GatewayInboundEvent, GatewayMediaItem } from "@cohub/protocol/gateway";
 import type { PlannedGatewayOutboundCommand } from "@cohub/protocol/gateway";
-import { UPLOAD_MAX_FILE_BYTES } from "@cohub/protocol";
+import { chatKindOf, UPLOAD_MAX_FILE_BYTES } from "@cohub/protocol";
 import type { Admission, ConnectorListener, ListenerContext } from "../base.js";
 import { resolveChannelCommand } from "../../channel-commands.js";
 import { getTurnMessageExternalRef, setTurnMessageExternalRef } from "../../redis.js";
@@ -439,6 +439,7 @@ export class FeishuListener implements ConnectorListener {
       conversation: {
         id: msg.chat_id,
         parentId: conversationThreadId ?? undefined,
+        kind: chatKindOf(isDm, Boolean(conversationThreadId)),
         meta: {
           chatType: msg.chat_type,
           isDm,

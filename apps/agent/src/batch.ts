@@ -4,7 +4,7 @@ import type { ContentBlock } from "@cohub/protocol/core";
 import { db } from "./db.js";
 import { env } from "./env.js";
 import type { AgentTurnJobData } from "./queue.js";
-import { HOME_SPACE_SLUG, resolveHarness } from "@cohub/protocol";
+import { HOME_SPACE_SLUG, resolveHarness, RUNTIME_MAX_BATCH_MESSAGES } from "@cohub/protocol";
 import { readSessionTurnReply } from "@cohub/protocol/model";
 import type { SettledTurn } from "@cohub/infra/session-turn-settled";
 import { limitBatchSize, limitBatchToCommands, limitBatchToExecutionSettings } from "./runtime/batch-limit.js";
@@ -227,13 +227,14 @@ export async function claimNextTurnBatch(input: Pick<AgentTurnJobData, "sessionI
       select id, session_id, user_uuid, sequence, status, intent, user_content, user_text, meta, updated_at
       from v2.session_turns
       where session_id = ${input.sessionId} and execution_kind = 'agent' and status = 'queued' and intent = 'followup' and ${beforeGeneration}
-      order by sequence asc
+      order by sequence asc limit ${RUNTIME_MAX_BATCH_MESSAGES}
     `);
     const followups = followupRows.map((row) => normalizeTurn(row as Record<string, unknown>));
-    if (followups.length === 0) return { kind: "noop" as const };
+    const first = followups[0];
+    if (!first) return { kind: "noop" as const };
 
-    const delivery = await resolveFollowupDelivery(tx, followups[0]?.userUuid ?? null);
-    const batch = await claimQueuedTurns(tx, delivery === "one_by_one" ? followups.slice(0, 1) : limitQueuedBatch(followups));
+    const delivery = await resolveFollowupDelivery(tx, first.userUuid);
+    const batch = await claimQueuedTurns(tx, delivery === "one_by_one" ? [first] : limitQueuedBatch(followups));
     return batch ? { kind: "claimed" as const, batch } : { kind: "noop" as const };
   });
   if (recovered) void onTurnSettled(recovered);

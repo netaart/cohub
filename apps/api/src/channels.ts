@@ -5,7 +5,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import type { ContentBlock } from "@cohub/protocol/core";
 import { CONNECTOR_CHANNELS, isChannelConnectorId } from "@cohub/protocol";
-import type { ChannelProvider, GatewayChannelCommandEvent, GatewayInboundEvent, GatewayOutboundCommand } from "@cohub/protocol/gateway";
+import { channelMessageContextOf, type ChannelProvider, type GatewayChannelCommandEvent, type GatewayInboundEvent, type GatewayOutboundCommand } from "@cohub/protocol/gateway";
 import type { RealtimeEnvelope, RealtimeRoom, RealtimeServerEvent } from "@cohub/protocol/realtime";
 import { getRealtimeBoardEventRoom, getRealtimeSpaceRoom, getRealtimeUserRoom, normalizeRealtimeRooms } from "@cohub/protocol/realtime";
 import { executeChannelCommand } from "./channel-commands.js";
@@ -72,6 +72,7 @@ type ResolvedChannelInbound = {
   userId: string;
   sessionId: string;
   binding: typeof spaceSessionBindings.$inferSelect;
+  connector: string;
   conversationId: string;
   bindingKey: string;
   model: ChannelModelSelection | null;
@@ -411,13 +412,13 @@ async function resolveOrCreateSessionBindingForEventImpl(input: { spaceId: strin
 
 export async function resolveChannelInboundForEvent(event: GatewayInboundEvent): Promise<ResolvedChannelInbound | null> {
   const [row] = await db
-    .select({ spaceChannel: spaceChannels, userId: userConnections.userId })
+    .select({ spaceChannel: spaceChannels, userId: userConnections.userId, connector: userConnections.connector })
     .from(spaceChannels)
     .innerJoin(userConnections, eq(userConnections.id, spaceChannels.connectionId))
     .where(eq(spaceChannels.id, event.channelId))
     .limit(1);
   if (!row) return null;
-  const { spaceChannel, userId } = row;
+  const { spaceChannel, userId, connector } = row;
 
   const conversationId = event.conversation?.id?.trim() || event.externalChatId;
   const existingInboundRef = await getProviderMessageRef({
@@ -447,6 +448,7 @@ export async function resolveChannelInboundForEvent(event: GatewayInboundEvent):
     userId,
     sessionId: binding.spaceSessionId,
     binding,
+    connector,
     conversationId,
     bindingKey,
     model: resolveChannelInboundModel({ binding, spaceChannel }),
@@ -505,6 +507,7 @@ async function handleMessageCreateInboundEvent(event: GatewayInboundEvent) {
         externalAuthorName: event.sender.name ?? null,
         meta: { bindingKey: resolved.bindingKey },
         providerEvent: event.providerEvent,
+        channel: channelMessageContextOf({ id: resolved.channelId, connector: resolved.connector }, event),
       },
     });
   } catch (error) {

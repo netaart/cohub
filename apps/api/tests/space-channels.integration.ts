@@ -4,6 +4,8 @@ import { type ConnectionError, createConnections, createConnectionsSecretBox } f
 import { GATEWAY_LISTENER_ROUTING_KEY, GATEWAY_NODES_KEY, gatewayListenerChannelsKey, gatewayNodeListenersKey, routeListenerChannel, type GatewayListenerChannel } from "@cohub/protocol/gateway";
 import { drizzle } from "drizzle-orm/pglite";
 import { createTestDatabase } from "../../../scripts/test/database.mjs";
+import { linkedDiscordMember } from "../src/lib/channel-command-access.js";
+import { permitsDiscordReply } from "../src/lib/connection-authority.js";
 
 process.env.LOG_LEVEL = "silent";
 
@@ -87,6 +89,30 @@ const newSpace = async (owner: string) => (await one<{ id: string }>(`INSERT INT
 const feishuBot = (userId: string, appId: string) => connections.create({ userId, connector: "feishu_bot", fields: { appId, appSecret: SECRET } });
 const refused = (status: number, pattern: RegExp) => (error: Error & { status?: number }) => error.status === status && pattern.test(error.message);
 await redis.zadd(GATEWAY_NODES_KEY, "0", "node-1");
+
+test("Discord links are Space-local and replies require an explicit grant on a live turn", async () => {
+  const spaceId = await newSpace("manager");
+  await client.exec(`INSERT INTO v2.user_connections (user_id, connector, account_id, label, scopes, secret)
+    VALUES ('manager', 'discord', '42', 'Lee', '[]', 'x'), ('elsewhere', 'discord', '42', 'Lee', '[]', 'x')`);
+  assert.equal(await linkedDiscordMember(db, spaceId, "42"), "manager");
+  await client.query(`UPDATE v2.user_connections SET status = 'needs_reauth' WHERE user_id = 'manager'`, []);
+  assert.equal(await linkedDiscordMember(db, spaceId, "42"), null);
+
+  const sessionId = crypto.randomUUID();
+  const context = { kind: "channel", spaceChannelId: "grant", channel: { connectionId: "bot", chatId: "thread", messageId: "msg" } };
+  const { id: turnId } = await one<{ id: string }>(`INSERT INTO v2.session_turns (space_id, session_id, user_uuid, sequence, status, meta, user_content)
+    VALUES ($1, $2, 'manager', 1, 'running', $3, '[]') RETURNING id`, [spaceId, sessionId, JSON.stringify({ context, accessMode: "full_access", replyActions: ["send_file"] })]);
+  const execution = {
+    type: "execution", spaceId, sessionId, turnId, actorUserId: "manager", source: "discord", scopes: [], expiresAt: 0,
+    viewerUserId: null, appId: null, appVersionId: null, taskRunId: null, action: null, attribution: { kind: "channel", id: "grant" },
+  } satisfies import("../src/auth.js").ExecutionAuthPrincipal;
+  const permits = (action: string) => permitsDiscordReply(db, execution, "bot", action, { channelId: "thread" });
+  assert.ok(await permits("send_file"));
+  assert.ok(!await permitsDiscordReply(db, execution, "bot", "send_file", { channelId: "other" }));
+  assert.ok(!await permits("send_message"));
+  await client.query(`UPDATE v2.session_turns SET status = 'completed' WHERE id = $1`, [turnId]);
+  assert.ok(!await permits("send_file"));
+});
 
 test("a connection is a channel of its owner's Spaces, and each of its chats belongs to one of them", async () => {
   const bot = await feishuBot("owner", "cli_a1b2c3d4e5f6a7b8");
