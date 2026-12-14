@@ -17,6 +17,8 @@ import {
   type CreditTransaction,
   type UsageOverage,
 } from "@talesofai-billing/sdk/admin/credits";
+import { iapCurrencyExponent } from "@talesofai-billing/sdk/admin";
+import { iapFeature, type IapReceipt } from "@talesofai-billing/sdk/admin/iap";
 import { customersFeature } from "@talesofai-billing/sdk/admin/customers";
 import {
   type CreateOrderResponse,
@@ -49,6 +51,7 @@ import {
   COHUB_BILLING_CREDIT_UNITS,
   COHUB_BILLING_TOKEN_TYPES,
   COHUB_BILLING_USAGE_TYPES,
+  type ApplePurchaseScope,
   type BillingAccountState,
   type BillingBalanceActivity,
   type BillingBalanceActivityFilter,
@@ -113,6 +116,7 @@ function createConfiguredSdk(input: SdkClientConfig) {
     baseURL: input.baseUrl,
     adminApiKey: input.adminApiKey,
   })
+    .useAdmin(iapFeature())
     .useAdmin(benefitsFeature())
     .useAdmin(businessesFeature())
     .useAdmin(customersFeature())
@@ -728,6 +732,7 @@ function mapSubscriptionHistoryStatus(
     checkout?.checkout_usable === true &&
     !!checkout.checkout_url;
   const canCancelAutoRenew =
+    !subscription.iap &&
     BILLING_AUTO_RENEW_CANCELABLE_SUBSCRIPTION_STATUSES.includes(
       subscription.status as (typeof BILLING_AUTO_RENEW_CANCELABLE_SUBSCRIPTION_STATUSES)[number],
     ) &&
@@ -741,9 +746,10 @@ function mapSubscriptionHistoryStatus(
     productName: subscription.product_name_snapshot,
     status: subscription.status,
     amountMinor: subscription.amount_snapshot,
-    amountUsd: minorAmountToUsd(subscription.amount_snapshot),
+    amountUsd: subscription.currency_snapshot === "USD" ? minorAmountToUsd(subscription.amount_snapshot) : null,
     paidAmountMinor: subscription.paid_amount_snapshot,
-    paidAmountUsd: minorAmountToUsd(subscription.paid_amount_snapshot),
+    paidAmountUsd: subscription.currency_snapshot === "USD" ? minorAmountToUsd(subscription.paid_amount_snapshot) : null,
+    ...(subscription.iap ? { currencyExponent: iapCurrencyExponent(subscription.currency_snapshot) } : {}),
     currency: subscription.currency_snapshot,
     billingPeriod: subscription.billing_period_snapshot,
     billingIntervalCount: subscription.billing_interval_count_snapshot,
@@ -1486,11 +1492,12 @@ export function createTalesofaiBillingOperations(
       business_key: businessKey,
     });
 
+  type CustomerRef = BillingUserRef & { customerId: string };
   const ensuredCustomers = new Map<
     string,
-    { value: BillingUserRef; expiresAt: number }
+    { value: CustomerRef; expiresAt: number }
   >();
-  const inflightEnsures = new Map<string, Promise<BillingUserRef>>();
+  const inflightEnsures = new Map<string, Promise<CustomerRef>>();
   const inflightCheckouts = new Map<string, Promise<BillingCheckoutResult>>();
 
   const runCheckoutSingleflight = (
@@ -1512,7 +1519,7 @@ export function createTalesofaiBillingOperations(
     return promise;
   };
 
-  const cacheEnsuredCustomer = (input: BillingUserRef) => {
+  const cacheEnsuredCustomer = (input: CustomerRef) => {
     ensuredCustomers.set(input.userId, {
       value: input,
       expiresAt: Date.now() + ENSURE_CUSTOMER_CACHE_TTL_MS,
@@ -1523,9 +1530,28 @@ export function createTalesofaiBillingOperations(
     ensuredCustomers.delete(userId);
   };
 
-  const ensureCustomer = async (
+  const ensureCustomer = async (input: BillingUserRef): Promise<BillingUserRef> => {
+    const { userId } = await resolveCustomer(input);
+    return { userId };
+  };
+
+  const appleScope = async (input: ApplePurchaseScope) => {
+    const { customerId } = await resolveCustomer(input);
+    return { business_key: businessKey, iap_app_id: input.appId, customer_id: customerId };
+  };
+
+  function appleReceipt(receipt: IapReceipt) {
+    if (receipt.provider !== "apple_app_store") throw billingApiError(502, "Invalid App Store receipt");
+    return {
+      receiptId: receipt.id,
+      finishAllowed: receipt.finish_allowed,
+      rejected: receipt.status === "rejected" || receipt.status === "failed" || receipt.status === "ignored",
+    };
+  }
+
+  const resolveCustomer = async (
     input: BillingUserRef,
-  ): Promise<BillingUserRef> => {
+  ): Promise<CustomerRef> => {
     const cached = ensuredCustomers.get(input.userId);
     if (cached && cached.expiresAt > Date.now()) return cached.value;
 
@@ -1538,7 +1564,7 @@ export function createTalesofaiBillingOperations(
         const customer = await sdk.admin.customers.create({
           external_user_id: input.userId,
         });
-        const value = { userId: customer.external_user_id };
+        const value = { userId: customer.external_user_id, customerId: customer.id };
         cacheEnsuredCustomer(value);
         return value;
       } catch (error) {
@@ -1546,7 +1572,7 @@ export function createTalesofaiBillingOperations(
         const customer = await sdk.admin.customers.get({
           external_user_id: input.userId,
         });
-        const value = { userId: customer.external_user_id };
+        const value = { userId: customer.external_user_id, customerId: customer.id };
         cacheEnsuredCustomer(value);
         return value;
       }
@@ -2805,6 +2831,47 @@ export function createTalesofaiBillingOperations(
   return {
     status,
     ensureCustomer,
+    async getAppleCatalog(input) {
+      const catalog = await sdk.admin.iap.getCatalog(await appleScope(input));
+      if (catalog.provider !== "apple_app_store") throw billingApiError(503, "App Store catalog unavailable");
+      return {
+        accountToken: catalog.account_binding_id,
+        products: catalog.products.map((product) => ({
+          id: product.id,
+          sku: product.iap_product_id,
+          months: product.billing_type === "recurring" ? product.billing_interval_count : null,
+          purchasable: product.purchasable,
+        })),
+      };
+    },
+    async prepareApplePurchase(input) {
+      const scope = await appleScope(input);
+      const prepared = await sdk.admin.iap.preparePurchase(
+        { ...scope, product_id: input.productId },
+        { idempotencyKey: `cohub:apple:${scope.customer_id}:${input.requestId}` },
+      );
+      if (prepared.provider !== "apple_app_store" || prepared.product.id !== input.productId) {
+        throw billingApiError(502, "Unexpected App Store product");
+      }
+      return {
+        accountToken: prepared.account_binding_id,
+        sku: prepared.product.iap_product_id,
+        manageSubscription: !!prepared.change,
+      };
+    },
+    async submitApplePurchase(input) {
+      const scope = await appleScope(input);
+      const digest = createHash("sha256").update(input.signedTransaction).digest("hex");
+      const receipt = await sdk.admin.iap.submitPurchase(
+        { ...scope, evidence: { type: "apple_jws", signed_transaction: input.signedTransaction } },
+        { idempotencyKey: `apple:${scope.customer_id}:${digest}` },
+      );
+      return appleReceipt(receipt);
+    },
+    async getAppleReceipt(input) {
+      const scope = await appleScope(input);
+      return appleReceipt(await sdk.admin.iap.getReceipt({ ...scope, receipt_id: input.receiptId }));
+    },
     getGiftCatalog,
     ...createRedemptionCodeOperations({ sdk, businessKey }),
 

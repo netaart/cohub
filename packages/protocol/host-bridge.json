@@ -38,7 +38,8 @@
     "files.stream",
     "share.fileUrl",
     "notifications.push",
-    "navigation.open"
+    "navigation.open",
+    "billing.apple"
   ],
   "methods": [
     "host.describe",
@@ -46,6 +47,9 @@
     "auth.getSessionVersion",
     "auth.getSession",
     "auth.signIn",
+    "billing.products",
+    "billing.purchase",
+    "billing.restore",
     "auth.signOut",
     "notifications.register",
     "notifications.show",
@@ -95,6 +99,7 @@
     "auth.changed",
     "auth.signedOut",
     "auth.flow",
+    "billing.changed",
     "navigation.back",
     "navigation.open",
     "app.foreground",

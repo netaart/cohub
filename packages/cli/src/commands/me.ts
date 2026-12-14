@@ -78,10 +78,20 @@ export function registerMe(program: Command): void {
   meCmd
     .command("billing")
     .description("Show your balance, current plan, and credits expiring soon")
+    .option("--apple-products", "List App Store product mappings and availability")
     .option("--json", "Output as JSON")
-    .action(async (opts: { json?: boolean }) => {
+    .action(async (opts: { json?: boolean; appleProducts?: boolean }) => {
       const client = createClient();
       try {
+        if (opts.appleProducts) {
+          const { products } = await client.billing.getAppleCatalog();
+          if (jsonRequested(opts)) return outJson({ products });
+          return table(products, [
+            { key: "sku", label: "App Store ID" },
+            { key: "months", label: "Months" },
+            { key: "purchasable", label: "Purchasable" },
+          ]);
+        }
         const [credits, { catalog }] = await Promise.all([client.billing.getCredits(), client.billing.getCatalog()]);
         const plan =
           catalog.currentSubscriptions.find((item) => item.status === "active" || item.status === "trialing") ??

@@ -61,6 +61,7 @@ public static partial class HostProtocol
         public const string ShareFileUrl = "share.fileUrl";
         public const string NotificationsPush = "notifications.push";
         public const string NavigationOpen = "navigation.open";
+        public const string BillingApple = "billing.apple";
     }
 
     public static class Methods
@@ -70,6 +71,9 @@ public static partial class HostProtocol
         public const string AuthGetSessionVersion = "auth.getSessionVersion";
         public const string AuthGetSession = "auth.getSession";
         public const string AuthSignIn = "auth.signIn";
+        public const string BillingProducts = "billing.products";
+        public const string BillingPurchase = "billing.purchase";
+        public const string BillingRestore = "billing.restore";
         public const string AuthSignOut = "auth.signOut";
         public const string NotificationsRegister = "notifications.register";
         public const string NotificationsShow = "notifications.show";
@@ -121,6 +125,7 @@ public static partial class HostProtocol
         public const string AuthChanged = "auth.changed";
         public const string AuthSignedOut = "auth.signedOut";
         public const string AuthFlow = "auth.flow";
+        public const string BillingChanged = "billing.changed";
         public const string NavigationBack = "navigation.back";
         public const string NavigationOpen = "navigation.open";
         public const string AppForeground = "app.foreground";
