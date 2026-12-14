@@ -2,6 +2,9 @@ import CohubCore
 import Foundation
 import StoreKit
 import StoreKitTest
+#if os(macOS)
+import AppKit
+#endif
 import XCTest
 
 private struct LocalAccount: CredentialStore {
@@ -36,6 +39,12 @@ private final class LocalBilling: URLProtocol {
 final class StoreTests: XCTestCase {
     @MainActor
     func testPurchases() async throws {
+        #if os(macOS)
+        for _ in 0..<20 where NSApp.keyWindow == nil {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        print("IAP_CHECK store window", NSApp.keyWindow != nil, NSApp.isActive)
+        #endif
         let session = try SKTestSession(configurationFileNamed: "CohubStore")
         session.resetToDefaultState()
         session.clearTransactions()

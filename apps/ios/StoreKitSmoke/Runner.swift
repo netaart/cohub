@@ -3,6 +3,21 @@ import AppKit
 
 @main
 final class TestHost: NSObject, NSApplicationDelegate {
+    private var window: NSWindow?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.setActivationPolicy(.regular)
+        let frame = NSRect(x: 0, y: 0, width: 800, height: 600)
+        let window = NSWindow(contentRect: frame, styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        let controller = NSViewController()
+        controller.view = NSView(frame: frame)
+        window.contentViewController = controller
+        window.center()
+        self.window = window
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+
     static func main() {
         let application = NSApplication.shared
         let delegate = TestHost()
