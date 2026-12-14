@@ -12,6 +12,7 @@ export type AppConfig = {
   redisUrl: string;
   talesofaiBillingBaseUrl?: string;
   talesofaiBillingBusinessKey?: string;
+  talesofaiBillingAppleAppId?: string;
   talesofaiBillingSpaceWalletBusinessKey?: string;
   talesofaiBillingAdminApiKey?: string;
   talesofaiBillingWebhookSecret?: string;
@@ -199,6 +200,7 @@ export const config: AppConfig = {
   redisUrl: process.env.REDIS_URL ?? "redis://localhost:6379",
   talesofaiBillingBaseUrl: process.env.TALESOFAI_BILLING_BASE_URL?.replace(/\/+$/, ""),
   talesofaiBillingBusinessKey: process.env.TALESOFAI_BILLING_BUSINESS_KEY,
+  talesofaiBillingAppleAppId: process.env.TALESOFAI_BILLING_APPLE_APP_ID?.trim(),
   talesofaiBillingSpaceWalletBusinessKey: process.env.TALESOFAI_BILLING_SPACE_WALLET_BUSINESS_KEY,
   talesofaiBillingAdminApiKey: process.env.TALESOFAI_BILLING_ADMIN_API_KEY,
   talesofaiBillingWebhookSecret: process.env.TALESOFAI_BILLING_WEBHOOK_SECRET,

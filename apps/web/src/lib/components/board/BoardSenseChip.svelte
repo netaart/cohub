@@ -8,6 +8,7 @@ import {
 import { Camera, Compass, MapPin, Mic, Square, X } from "lucide-svelte";
 import { formatRecordingTime } from "#lib/board/board-input-recorder.svelte.ts";
 import type { BoardSenseConsent } from "#lib/board/board-senses.svelte.ts";
+import { hostPlatform } from "#lib/host-bridge.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 
@@ -81,7 +82,11 @@ function label(senses: readonly BoardConsentSense[]) {
 			<Icon class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
 		{/each}
 		<span class="min-w-0">{m.board_senses_allow({ senses: label(asking) }, { locale })}</span>
-		<button type="button" class="board-sense-action" onclick={() => consent.allow(asking)}>{m.app_devices_allow({}, { locale })}</button>
+		<button type="button" class="board-sense-action" onclick={() => consent.allow(asking)}>
+			{hostPlatform() === "ios" && (asking.includes("camera") || asking.includes("microphone"))
+				? m.permission_continue({}, { locale })
+				: m.app_devices_allow({}, { locale })}
+		</button>
 		<button type="button" class="board-sense-close" aria-label={m.common_close({}, { locale })} onclick={() => { dismissed = asking.join(); }}><X class="h-3 w-3" /></button>
 	</div>
 {:else if motion}

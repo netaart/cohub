@@ -60,6 +60,7 @@ object HostProtocol {
         const val SHARE_FILE_URL = "share.fileUrl"
         const val NOTIFICATIONS_PUSH = "notifications.push"
         const val NAVIGATION_OPEN = "navigation.open"
+        const val BILLING_APPLE = "billing.apple"
     }
 
     object Methods {
@@ -68,6 +69,9 @@ object HostProtocol {
         const val AUTH_GET_SESSION_VERSION = "auth.getSessionVersion"
         const val AUTH_GET_SESSION = "auth.getSession"
         const val AUTH_SIGN_IN = "auth.signIn"
+        const val BILLING_PRODUCTS = "billing.products"
+        const val BILLING_PURCHASE = "billing.purchase"
+        const val BILLING_RESTORE = "billing.restore"
         const val AUTH_SIGN_OUT = "auth.signOut"
         const val NOTIFICATIONS_REGISTER = "notifications.register"
         const val NOTIFICATIONS_SHOW = "notifications.show"
@@ -118,6 +122,7 @@ object HostProtocol {
         const val AUTH_CHANGED = "auth.changed"
         const val AUTH_SIGNED_OUT = "auth.signedOut"
         const val AUTH_FLOW = "auth.flow"
+        const val BILLING_CHANGED = "billing.changed"
         const val NAVIGATION_BACK = "navigation.back"
         const val NAVIGATION_OPEN = "navigation.open"
         const val APP_FOREGROUND = "app.foreground"

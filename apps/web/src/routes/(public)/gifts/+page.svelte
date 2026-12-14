@@ -5,6 +5,7 @@ let cachedCatalog: CachedCatalog | null = null;
 </script>
 
 <script lang="ts">
+import { storefront } from "#lib/features/billing/storefront.svelte.ts";
 import { replaceState } from "$app/navigation";
 import {
 	GIFT_MESSAGE_MAX_LENGTH,
@@ -60,16 +61,17 @@ const tier = $derived(
 		null,
 );
 const allowance = $derived(catalog?.allowanceUsd ?? null);
+const allowCheckout = $derived(storefront() === "web" && catalog?.checkout);
 const covers = $derived(
 	!!tier && allowance !== null && allowance >= tier.amountUsd,
 );
 const method = $derived.by<"balance" | "checkout" | null>(() => {
 	if (!signedIn || !tier) return null;
-	if (catalog?.checkout && (preferCheckout || !covers)) return "checkout";
+	if (allowCheckout && (preferCheckout || !covers)) return "checkout";
 	return covers ? "balance" : null;
 });
 const alternate = $derived.by<"balance" | "checkout" | null>(() => {
-	if (method === "balance" && catalog?.checkout) return "checkout";
+	if (method === "balance" && allowCheckout) return "checkout";
 	if (method === "checkout" && covers) return "balance";
 	return null;
 });

@@ -55,6 +55,7 @@ export const HOST_BRIDGE_CAPABILITIES = [
   "share.fileUrl",
   "notifications.push",
   "navigation.open",
+  "billing.apple",
 ] as const;
 export type HostBridgeCapability = (typeof HOST_BRIDGE_CAPABILITIES)[number];
 export const hostBridgeCapabilitySchema = z.enum(HOST_BRIDGE_CAPABILITIES);
@@ -390,6 +391,18 @@ export const HOST_BRIDGE_METHODS = {
     }),
     result: z.boolean(),
   },
+  "billing.products": {
+    params: none,
+    result: z.array(z.object({
+      sku: z.string(), name: z.string(), description: z.string(), price: z.string(),
+      months: z.number().nullable(), purchasable: z.boolean(),
+    })),
+  },
+  "billing.purchase": {
+    params: z.object({ sku: z.string().min(1).max(256) }),
+    result: z.enum(["purchased", "pending", "canceled", "manage", "conflict", "rejected"]),
+  },
+  "billing.restore": { params: none, result: z.enum(["restored", "empty", "pending", "conflict", "rejected"]) },
   "auth.signOut": { params: none, result: z.boolean() },
   "notifications.register": { params: none, result: z.boolean() },
   "notifications.show": { params: hostNotificationSchema, result: z.boolean() },
@@ -453,7 +466,7 @@ export const HOST_BRIDGE_METHODS = {
 } as const;
 export type HostBridgeMethod = keyof typeof HOST_BRIDGE_METHODS;
 
-export const HOST_BRIDGE_EVENTS = ["auth.changed", "auth.signedOut", HOST_AUTH_FLOW_EVENT, "navigation.back", "navigation.open", "app.foreground", "app.background", "runtime.changed", "display.changed", "display.open", HOST_FILE_PROGRESS_EVENT] as const;
+export const HOST_BRIDGE_EVENTS = ["auth.changed", "auth.signedOut", HOST_AUTH_FLOW_EVENT, "billing.changed", "navigation.back", "navigation.open", "app.foreground", "app.background", "runtime.changed", "display.changed", "display.open", HOST_FILE_PROGRESS_EVENT] as const;
 export type HostBridgeEventName = (typeof HOST_BRIDGE_EVENTS)[number];
 
 export const HOST_BRIDGE_ERROR = {

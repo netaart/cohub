@@ -48,6 +48,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
+        Shell.shared.purchases.start()
         Shell.shared.surface?.becameActive()
     }
 

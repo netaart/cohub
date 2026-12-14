@@ -15,6 +15,9 @@ final class Shell {
     let config: ShellConfig
     let auth: AuthSession
     let inbox: SharedInbox?
+    lazy var purchases = ApplePurchases(auth: auth, apiOrigin: config.api.origin) { [weak self] in
+        self?.surface?.emit(HostProtocol.Event.billingChanged)
+    }
 
     weak var surface: ShellViewController?
     private var pendingPath: String?
@@ -36,7 +39,7 @@ final class Shell {
     }
 
     func launch() {
-        Task { [auth] in _ = await auth.signedIn }
+        purchases.start()
         Task.detached(priority: .utility) { FileSaver.removeLeftovers() }
     }
 
@@ -92,7 +95,9 @@ final class Shell {
     }
 
     private func sessionChanged(signedIn: Bool) {
-        if !signedIn {
+        if signedIn {
+            purchases.start()
+        } else {
             ShellState.lastPage = nil
             ShellState.shortcuts = []
         }

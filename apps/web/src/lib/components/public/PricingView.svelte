@@ -5,6 +5,7 @@ import PublicHeader from "#lib/components/PublicHeader.svelte";
 import { trackPurchase } from "#lib/features/billing/funnel.ts";
 import PurchasePanel from "#lib/features/billing/PurchasePanel.svelte";
 import { PurchaseFlow } from "#lib/features/billing/purchase.svelte.ts";
+import { storefront } from "#lib/features/billing/storefront.svelte.ts";
 import {
 	type PublicLocale,
 	resolvePublicLocale,
@@ -138,7 +139,7 @@ onMount(() => {
 		<section class="hero">
 			<!-- Reserved: the offer arrives after the catalog loads and must not push the headline. -->
 			<div class="eyebrow-slot">
-				{#if promo}
+				{#if promo && storefront() === "web"}
 					<p class="eyebrow">
 						<span class="eyebrow-dot" aria-hidden="true"></span>
 						{signedIn

@@ -81,7 +81,12 @@ test("renewal loads preserve Credits selection and reconcile a Provider-unresolv
 		},
 		store: { catalog, load: async () => catalog },
 	};
+	let channel = "web";
 	for (const [path, namedExports] of [
+		[
+			"../lib/features/billing/storefront.svelte.ts",
+			{ storefront: () => channel },
+		],
 		["@neta-art/cohub", { HttpError: class extends Error {} }],
 		["../lib/auth-redirect.ts", { handleUnauthorizedError: async () => false }],
 		["../lib/i18n/locale.svelte.ts", { getLocale: () => "en" }],
@@ -134,6 +139,11 @@ test("renewal loads preserve Credits selection and reconcile a Provider-unresolv
 	saveRenewalPurchaseIntent("user", null);
 	flow.endingSubscriptionId = null;
 	sub.renewalRecovery.state = "grace";
+	channel = "apple";
+	await flow.payRenewal();
+	assert.equal(actionCalls, 0);
+	assert.equal(await flow.checkout({ returnTo: "/settings/billing" }), false);
+	channel = "web";
 	await flow.payRenewal();
 	assert.equal(flow.renewalPaymentPending, true);
 	for (let i = 0; i < 5; i++) await flow.load({ force: true });
