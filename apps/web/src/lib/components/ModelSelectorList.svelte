@@ -5,8 +5,8 @@ import type {
 	PublicGenerationDeclaration,
 } from "@cohub/protocol/generation";
 import type { ModelStatusEntry } from "@cohub/protocol/model/status";
-import { Brain, Check, ChevronDown, Image, Zap } from "lucide-svelte";
-import { onMount, type Snippet, untrack } from "svelte";
+import { Brain, Check, ChevronDown, Image, Pin, Zap } from "lucide-svelte";
+import { onMount, type Snippet, tick, untrack } from "svelte";
 import { portal } from "#lib/actions/portal.ts";
 import { minuteClock } from "#lib/clock.svelte.ts";
 import GenerationCategoryIcon from "#lib/components/generation/GenerationCategoryIcon.svelte";
@@ -44,6 +44,11 @@ import {
 	offerDeadline,
 } from "#lib/model-pricing.ts";
 import { m } from "#lib/paraglide/messages.js";
+import {
+	modelPinId,
+	toggleModelPin,
+	visibleModelPins,
+} from "#lib/stores/model-pins.ts";
 
 type ModelItem = {
 	provider: string;
@@ -66,6 +71,7 @@ type Props = {
 	fill?: boolean;
 	section?: "models" | "generation";
 	catalogKey?: string;
+	pinKey?: string;
 	emptyText?: string;
 	emptyAction?: { label: string; onclick: () => void };
 	onClose: () => void;
@@ -122,6 +128,7 @@ const {
 	fill,
 	section = "models",
 	catalogKey,
+	pinKey,
 	emptyText,
 	emptyAction,
 	onClose,
@@ -154,7 +161,6 @@ let searchQuery = $state("");
 let generationSearchQuery = $state("");
 let generationFilter = $state<GenerationCategoryFilter>("all");
 let selectedIndex = $state(0);
-let navigationMode: "mouse" | "keyboard" = $state("mouse");
 const chatTab = $derived(section === "models");
 let expandedGenerationModels = $state<Set<string>>(new Set());
 let expandedGenerationParameters = $state<Set<string>>(new Set());
@@ -164,7 +170,10 @@ let thinkingMenuOpenFor = $state<string | null>(null);
 let thinkingMenuPos = $state<{ top: number; right: number } | null>(null);
 let thinkingMenuTrigger = $state<HTMLElement | null>(null);
 
+let editingPins = $state(false);
+
 function closeThinkingMenu() {
+	editingPins = false;
 	thinkingMenuOpenFor = null;
 	thinkingMenuPos = null;
 	thinkingMenuTrigger = null;
@@ -172,7 +181,7 @@ function closeThinkingMenu() {
 
 function positionThinkingMenu(trigger: HTMLElement, menuHeight = 240) {
 	const rect = trigger.getBoundingClientRect();
-	const menuWidth = 148;
+	const menuWidth = pinKey ? 160 : 148;
 	const gap = 4;
 	const viewportPad = 8;
 	const spaceBelow = window.innerHeight - rect.bottom - gap - viewportPad;
@@ -296,9 +305,16 @@ function toggleThinkingMenu(item: ModelItem, e: MouseEvent) {
 	thinkingMenuOpenFor = key;
 }
 
-function selectThinkingLevel(item: ModelItem, level: ModelThinkingLevel) {
-	closeThinkingMenu();
-	onSelect({ provider: item.provider, id: item.id, thinkingLevel: level });
+async function editPins(event: MouseEvent) {
+	if (editingPins) {
+		thinkingMenuTrigger?.focus({ preventScroll: true });
+		closeThinkingMenu();
+		return;
+	}
+	const menu = (event.currentTarget as HTMLElement).parentElement;
+	editingPins = true;
+	await tick();
+	menu?.querySelector("input")?.focus({ preventScroll: true });
 }
 
 function toggleFast(item: ModelItem, fast: boolean) {
@@ -313,8 +329,13 @@ function toggleFast(item: ModelItem, fast: boolean) {
 	});
 }
 
-function handleModelClick(item: ModelItem) {
-	onSelect({ provider: item.provider, id: item.id });
+function selectModel(item: ModelItem, thinkingLevel?: ModelThinkingLevel) {
+	closeThinkingMenu();
+	onSelect({
+		provider: item.provider,
+		id: item.id,
+		...(thinkingLevel ? { thinkingLevel } : {}),
+	});
 }
 
 function isHiddenModel(item: ModelItem): boolean {
@@ -668,6 +689,13 @@ const filteredModels = $derived.by(() => {
 	return result;
 });
 
+const pins = $derived(pinKey ? visibleModelPins(pinKey, models) : []);
+const pinnedRows = $derived(searchQuery.trim() ? [] : pins);
+const choices = $derived([
+	...pinnedRows,
+	...filteredModels.map((item) => ({ item, thinkingLevel: undefined })),
+]);
+
 const generationView = $derived(
 	browseGenerationModels(generationModels, {
 		query: generationSearchQuery,
@@ -684,6 +712,8 @@ onMount(() => {
 
 $effect(() => {
 	void catalogKey;
+	void pinKey;
+	void searchQuery;
 	untrack(() => {
 		selectedIndex = 0;
 		closeThinkingMenu();
@@ -693,15 +723,14 @@ $effect(() => {
 
 function moveSelection(delta: number) {
 	if (!chatTab) return;
-	if (filteredModels.length === 0) {
+	if (choices.length === 0) {
 		selectedIndex = 0;
 		return;
 	}
 	hideHoverCard();
-	navigationMode = "keyboard";
 	selectedIndex = Math.min(
 		Math.max(selectedIndex + delta, 0),
-		filteredModels.length - 1,
+		choices.length - 1,
 	);
 	scrollSelectedIntoView();
 }
@@ -727,20 +756,22 @@ function handleNavigationKeydown(e: KeyboardEvent) {
 		moveSelection(-1);
 		return;
 	}
-	if (e.key === "Enter" && chatTab && filteredModels[selectedIndex]) {
+	if (e.key === "Enter" && chatTab && choices[selectedIndex]) {
 		e.preventDefault();
 		e.stopPropagation();
 		e.stopImmediatePropagation();
-		const selected = filteredModels[selectedIndex];
-		onSelect({ provider: selected.provider, id: selected.id });
+		const { item, thinkingLevel } = choices[selectedIndex];
+		selectModel(item, thinkingLevel);
 	}
 }
 
 function dismiss(e: KeyboardEvent) {
 	e.preventDefault();
 	e.stopPropagation();
-	if (thinkingMenuOpenFor) closeThinkingMenu();
-	else onClose();
+	if (thinkingMenuOpenFor) {
+		thinkingMenuTrigger?.focus({ preventScroll: true });
+		closeThinkingMenu();
+	} else onClose();
 }
 
 function handleRootKeydown(e: KeyboardEvent) {
@@ -758,16 +789,16 @@ function handleKeyDown(e: KeyboardEvent) {
 }
 
 $effect(() => {
-	if (selectedIndex >= filteredModels.length) {
-		selectedIndex = Math.max(filteredModels.length - 1, 0);
+	if (choices.length && selectedIndex >= choices.length) {
+		selectedIndex = choices.length - 1;
 	}
 });
 
 function scrollSelectedIntoView() {
 	requestAnimationFrame(() => {
 		const selected = containerEl?.querySelector(
-			`[data-model-item]:nth-child(${selectedIndex + 1})`,
-		) as HTMLElement;
+			`[data-model-item="${selectedIndex}"]`,
+		);
 		selected?.scrollIntoView({ block: "nearest" });
 	});
 }
@@ -956,6 +987,63 @@ const hoverCardPos = $derived.by(() => {
 });
 </script>
 
+{#snippet levelOptions(item: ModelItem, levels: ModelThinkingLevel[], activeLevel: ModelThinkingLevel)}
+	{#each levels as level (level)}
+		{@const selected = level === activeLevel}
+		<button
+			type="button"
+			aria-pressed={selected}
+			class="flex w-full items-center gap-2 px-2.5 text-left text-[12px] transition-colors {pinKey ? 'min-h-11' : 'min-h-9'} {selected ? 'bg-bg-hover text-text-primary' : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary'}"
+			onclick={() => selectModel(item, level)}
+		>
+			<span class="w-3.5 shrink-0">
+				{#if selected}<Check class="size-3.5 text-brand" />{/if}
+			</span>
+			<span class="min-w-0 flex-1">{formatThinkingLevelFull(level)}</span>
+			{#if isDefaultLevel(item, level)}
+				<span class="shrink-0 text-[9px] uppercase tracking-wide text-text-placeholder">{m.model_selector_thinking_default({}, { locale })}</span>
+			{/if}
+		</button>
+	{/each}
+{/snippet}
+
+{#snippet pinButton(item: ModelItem, level?: ModelThinkingLevel, inPinnedList = false)}
+	{#if pinKey && !isHiddenModel(item)}
+		{@const id = modelPinId(item, level)}
+		{@const pinned = pins.some((pin) => pin.id === id)}
+		{@const title = [getDisplayName(item), level && formatThinkingLevelFull(level)].filter(Boolean).join(" · ")}
+		{@const label = pinned ? m.command_unpin_item({ title }, { locale }) : m.command_pin_item({ title }, { locale })}
+		<button
+			type="button"
+			class="flex min-h-8 min-w-8 shrink-0 items-center justify-center rounded hover:bg-bg-hover-strong focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand touch:min-h-11 touch:min-w-11 {pinned ? 'text-brand' : 'text-text-tertiary hover:text-text-primary'}"
+			title={label}
+			aria-label={label}
+			onclick={() => {
+				if (!pinKey) return;
+				if (inPinnedList) rootEl?.focus({ preventScroll: true });
+				toggleModelPin(pinKey, item, level);
+			}}
+		>
+			<Pin class="size-3.5" fill={pinned ? "currentColor" : "none"} aria-hidden="true" />
+		</button>
+	{/if}
+{/snippet}
+
+{#snippet pinEditor(item: ModelItem, levels: ModelThinkingLevel[], key: string)}
+	{#each levels as level (level)}
+		{@const id = modelPinId(item, level)}
+		<label class="flex min-h-11 cursor-pointer items-center gap-2 px-3 text-[12px] text-text-secondary hover:bg-bg-hover focus-within:bg-bg-hover active:bg-bg-hover-strong">
+			<input
+				type="checkbox"
+				class="size-3.5"
+				checked={pins.some((pin) => pin.id === id)}
+				onchange={() => toggleModelPin(key, item, level)}
+			/>
+			{formatThinkingLevelFull(level)}
+		</label>
+	{/each}
+{/snippet}
+
 {#snippet availabilityDot(modelId: string)}
 	{#if modelStatus}
 		<span
@@ -978,13 +1066,14 @@ const hoverCardPos = $derived.by(() => {
 				data-search
 				type="text"
 				placeholder={m.model_selector_search_placeholder({}, { locale })}
+				aria-label={m.model_selector_search_placeholder({}, { locale })}
 				bind:value={searchQuery}
 				onkeydown={handleKeyDown}
 				class="w-full rounded-md border-0 bg-bg-input px-3 py-2 text-[13px] text-text-primary outline-none ring-1 ring-border-subtle placeholder:text-text-placeholder transition-shadow duration-100 focus:ring-brand/45"
 			/>
 		</div>
 
-		<div bind:this={containerEl} class="min-h-0 flex-1 overflow-y-auto py-1">
+		<div bind:this={containerEl} class="min-h-0 flex-1 overflow-y-auto py-1" style:overflow-anchor={thinkingMenuOpenFor ? "none" : undefined}>
 			{#if emptyText && models.length === 0}
 				<div class="flex flex-col items-center gap-3 px-4 py-8 text-center text-[13px] text-text-tertiary">
 					<p>{emptyText}</p>
@@ -999,12 +1088,36 @@ const hoverCardPos = $derived.by(() => {
 						: m.model_selector_no_models({}, { locale })}
 				</div>
 			{:else}
-				{#each filteredModels as item, index (item.provider + "/" + item.id)}
+				{#if pinnedRows.length}
+					<h3 class="px-4 pt-1 pb-0.5 text-[11px] font-medium text-text-tertiary">{m.command_pinned({}, { locale })}</h3>
+					<ol class="mb-1 border-b border-border-subtle/70 pb-1">
+						{#each pinnedRows as { id, item, thinkingLevel }, index (id)}
+							{@const active = isCurrentModel(item) && (!thinkingLevel || thinkingLevel === candidateThinkingLevel(item))}
+							<li
+								class="flex items-center pr-2 {index === selectedIndex ? 'bg-bg-hover' : ''}"
+								data-model-item={index}
+								data-selected={index === selectedIndex}
+								onmousemove={() => (selectedIndex = index)}
+							>
+								<button type="button" class="relative flex min-h-9 min-w-0 flex-1 items-center gap-2 pl-4 pr-2 text-left text-[13px] touch:min-h-11" aria-pressed={active} onclick={() => selectModel(item, thinkingLevel)}>
+									{#if active}<span class="absolute left-0 h-4 w-0.5 rounded-r bg-brand"></span>{/if}
+									<span class="truncate font-medium text-text-primary">{getDisplayName(item)}</span>
+									<span class="truncate text-[11px] text-text-tertiary">{item.provider}</span>
+									{#if thinkingLevel}<span class="ml-auto shrink-0 text-[12px] text-text-secondary">{formatThinkingLevelFull(thinkingLevel)}</span>{/if}
+								</button>
+								{@render pinButton(item, thinkingLevel, true)}
+							</li>
+						{/each}
+					</ol>
+				{/if}
+				{#each filteredModels as item, row (item.provider + "/" + item.id)}
+					{@const index = row + pinnedRows.length}
 					{@const offer = liveOffer(item.offer, minuteClock.now)}
 					{@const costText = formatModelCost(item, locale, offer?.multiplier ?? 1)}
 					{@const deadline = offer ? offerDeadline(offer, locale, minuteClock.now) : ""}
 					{@const tLevels = thinkingLevels(item)}
 					{@const showThinking = tLevels.length > 1}
+					{@const modelPinKey = !isHiddenModel(item) ? pinKey : undefined}
 					{@const tMenuKey = thinkingMenuKey(item)}
 					{@const activeLevel = candidateThinkingLevel(item)}
 					{@const thinkingOpen = thinkingMenuOpenFor === tMenuKey}
@@ -1012,15 +1125,9 @@ const hoverCardPos = $derived.by(() => {
 					{@const fast = showFast && isFastServiceTier(item as never, isCurrentModel(item) ? currentServiceTier : null)}
 					<div
 						role="presentation"
-						class={`group relative px-4 py-2 transition-colors duration-100 ${
-							navigationMode === "mouse" ? "hover:bg-bg-hover" : ""
-						} ${index === selectedIndex ? "bg-bg-hover" : ""}`}
-						data-model-item
-						onmouseenter={() => {
-							if (navigationMode === "mouse") {
-								selectedIndex = index;
-							}
-						}}
+						class="group relative px-4 py-2 transition-colors duration-100 {index === selectedIndex ? 'bg-bg-hover' : ''}"
+						data-model-item={index}
+						onmousemove={() => (selectedIndex = index)}
 						data-selected={index === selectedIndex}
 					>
 						{#if isCurrentModel(item)}
@@ -1031,7 +1138,7 @@ const hoverCardPos = $derived.by(() => {
 								type="button"
 								class="min-w-0 flex-1 cursor-pointer text-left"
 								aria-pressed={isCurrentModel(item)}
-								onclick={() => handleModelClick(item)}
+								onclick={() => selectModel(item)}
 							>
 								<div class="flex min-w-0 items-center gap-1.5">
 									<span class="truncate text-[13px] font-medium text-text-primary">
@@ -1056,8 +1163,9 @@ const hoverCardPos = $derived.by(() => {
 								<span class="max-w-[7.5rem] truncate text-right text-[11px] leading-4 text-text-tertiary/70">
 									{item.provider}
 								</span>
-								{#if showThinking || showFast}
+								{#if showThinking || showFast || modelPinKey}
 									<div class="flex items-center justify-end gap-1 self-end">
+										{#if !showThinking}{@render pinButton(item)}{/if}
 										{#if showFast}
 											<button
 												type="button"
@@ -1081,7 +1189,7 @@ const hoverCardPos = $derived.by(() => {
 											<div class="relative">
 												<button
 													type="button"
-													class={`inline-flex h-5 items-center justify-end gap-1 rounded border px-1 text-[10px] leading-none transition-colors ${
+													class={`inline-flex ${pinKey ? "min-h-6 touch:min-h-9" : "h-5"} items-center justify-end gap-1 rounded border px-1 text-[10px] leading-none transition-colors ${
 														thinkingOpen
 															? "border-border-subtle bg-bg-surface text-text-secondary"
 															: "border-transparent text-text-tertiary hover:border-border-subtle/80 hover:bg-bg-surface hover:text-text-secondary"
@@ -1089,7 +1197,6 @@ const hoverCardPos = $derived.by(() => {
 													title={m.model_selector_thinking_title({ level: formatThinkingLevelFull(activeLevel) }, { locale })}
 													aria-label={m.model_selector_thinking_aria({ level: formatThinkingLevelFull(activeLevel) }, { locale })}
 													aria-expanded={thinkingOpen}
-													aria-haspopup="listbox"
 													onclick={(e) => toggleThinkingMenu(item, e)}
 												>
 													<Brain class="h-3 w-3 opacity-70" />
@@ -1108,39 +1215,26 @@ const hoverCardPos = $derived.by(() => {
 														}}
 													></button>
 													<div
-														class="menu-surface fixed z-[121] min-w-[8.5rem] overflow-hidden py-0.5"
+														class="menu-surface fixed z-[121] max-h-[calc(100dvh-16px)] overflow-y-auto py-0.5 {modelPinKey ? 'min-w-40' : 'min-w-[8.5rem]'}"
 														style={`top: ${thinkingMenuPos.top}px; right: ${thinkingMenuPos.right}px;`}
-														role="listbox"
-														aria-label={m.model_selector_thinking_menu_aria({}, { locale })}
+														role="group"
+														aria-label={editingPins ? m.model_selector_pin_levels({}, { locale }) : m.model_selector_thinking_menu_aria({}, { locale })}
 														use:thinkingMenuAnchor
 													>
-														{#each tLevels as level (level)}
-															{@const selected = level === activeLevel}
-															<button
-																type="button"
-																role="option"
-																aria-selected={selected}
-																class={`flex w-full min-h-[36px] items-center gap-2 px-2.5 text-left text-[12px] transition-colors ${
-																	selected
-																		? "bg-bg-hover text-text-primary"
-																		: "text-text-secondary hover:bg-bg-hover hover:text-text-primary"
-																}`}
-																onclick={(e) => {
-																	e.stopPropagation();
-																	selectThinkingLevel(item, level);
-																}}
-															>
-																<span class="w-3.5 shrink-0">
-																	{#if selected}
-																		<Check class="h-3.5 w-3.5 text-brand" />
-																	{/if}
-																</span>
-																<span class="min-w-0 flex-1">{formatThinkingLevelFull(level)}</span>
-																{#if isDefaultLevel(item, level)}
-																	<span class="shrink-0 text-[9px] uppercase tracking-wide text-text-placeholder">{m.model_selector_thinking_default({}, { locale })}</span>
+														{#if editingPins && modelPinKey}
+															{@render pinEditor(item, tLevels, modelPinKey)}
+														{:else}
+															{@render levelOptions(item, tLevels, activeLevel)}
+														{/if}
+														{#if modelPinKey}
+															<button type="button" class="flex min-h-9 w-full items-center gap-2 border-t border-border-subtle px-3 text-[12px] hover:bg-bg-hover active:bg-bg-hover-strong focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand touch:min-h-11 {editingPins ? 'text-brand' : 'text-text-secondary'}" onclick={editPins}>
+																{#if editingPins}
+																	<Check size={14} />{m.model_selector_pin_done({}, { locale })}
+																{:else}
+																	<Pin size={14} />{m.model_selector_pin_levels({}, { locale })}
 																{/if}
 															</button>
-														{/each}
+														{/if}
 													</div>
 												{/if}
 											</div>

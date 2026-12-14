@@ -1352,6 +1352,8 @@
 	"model_selector_thinking_aria": "思考级别 {level}",
 	"model_selector_thinking_menu_aria": "思考级别",
 	"model_selector_thinking_default": "默认",
+	"model_selector_pin_levels": "置顶档位…",
+	"model_selector_pin_done": "完成",
 	"model_selector_generation_auto": "自动",
 	"model_selector_generation_limited": "受限",
 	"model_selector_generation_search": "搜索生成模型",

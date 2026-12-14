@@ -1352,6 +1352,8 @@
 	"model_selector_thinking_aria": "Thinking level {level}",
 	"model_selector_thinking_menu_aria": "Thinking level",
 	"model_selector_thinking_default": "Default",
+	"model_selector_pin_levels": "Pin levels…",
+	"model_selector_pin_done": "Done",
 	"model_selector_generation_auto": "Auto",
 	"model_selector_generation_limited": "Limited",
 	"model_selector_generation_search": "Search generation models",
