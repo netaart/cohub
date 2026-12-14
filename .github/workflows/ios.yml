@@ -40,19 +40,29 @@ jobs:
         run: xcodebuild build-for-testing -project StoreKitSmoke.xcodeproj -scheme Smoke -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath ./DerivedData
       - name: Run StoreKit tests in simulator
         working-directory: apps/ios/StoreKitSmoke
-        run: xcodebuild test-without-building -project StoreKitSmoke.xcodeproj -scheme Smoke -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath ./DerivedData -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 120
-
-      - name: Collect simulator screenshots
-        if: always()
         run: |
           set -euo pipefail
-          dir=$(xcrun simctl get_app_container "$DEVICE" live.cohub.ios data)
           mkdir -p review
-          cp "$dir"/Documents/{plans,packs}.png review
+          xcodebuild test-without-building -project StoreKitSmoke.xcodeproj -scheme Smoke -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath ./DerivedData -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 160 &
+          testing=$!
+          while kill -0 "$testing" 2>/dev/null; do
+            dir=$(xcrun simctl get_app_container "$DEVICE" live.cohub.ios data 2>/dev/null || true)
+            if test -n "$dir"; then
+              for panel in plans packs; do
+                marker="$dir/Documents/$panel.ready"
+                if test -f "$marker"; then
+                  xcrun simctl io "$DEVICE" screenshot "review/$panel.png"
+                  rm "$marker"
+                fi
+              done
+            fi
+            sleep 1
+          done
+          wait "$testing"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: apple-storekit-screen
-          path: review/*.png
+          path: apps/ios/StoreKitSmoke/review/*.png
           if-no-files-found: error
           retention-days: 7

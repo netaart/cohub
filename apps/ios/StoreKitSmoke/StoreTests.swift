@@ -133,9 +133,15 @@ final class StoreTests: XCTestCase {
             XCTAssertEqual(count, 9)
             let text = try await panel.evaluateJavaScript("document.body.innerText") as? String
             print("REVIEW_SCREEN", focus, text ?? "")
-            let capture = XCUIScreen.main.screenshot()
             let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            try capture.pngRepresentation.write(to: dir.appendingPathComponent(focus + ".png"))
+            try await Task.sleep(for: .seconds(2))
+            let marker = dir.appendingPathComponent(focus + ".ready")
+            try Data(focus.utf8).write(to: marker)
+            for _ in 0..<80 {
+                if !FileManager.default.fileExists(atPath: marker.path) { break }
+                try await Task.sleep(for: .milliseconds(250))
+            }
+            XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
         }
     }
 }
