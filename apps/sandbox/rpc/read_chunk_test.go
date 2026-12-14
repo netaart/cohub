@@ -9,7 +9,7 @@ import (
 )
 
 func TestReadChunk(t *testing.T) {
-	root := t.TempDir()
+	root := setupProcRoot(t)
 	d := newTreeDispatcher(t, root)
 	path := filepath.Join(root, "video.mp4")
 	data := make([]byte, 10*1024*1024+3)
@@ -18,7 +18,10 @@ func TestReadChunk(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, result := d.Handle(mutationRequest(t, "fs.stat", fsStatParams{Path: "video.mp4"}), "api")
-	stat, _ := outcome(result)
+	stat, failure := outcome(result)
+	if failure != nil {
+		t.Fatalf("fs.stat: %v", failure)
+	}
 	version, _ := stat.(map[string]any)["readVersion"].(string)
 	if version == "" {
 		t.Fatal("missing file version")
