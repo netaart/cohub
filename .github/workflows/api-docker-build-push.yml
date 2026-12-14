@@ -20,6 +20,7 @@ on:
         required: true
         type: choice
         options:
+          - build-only
           - dev
           - prod
 
