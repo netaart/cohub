@@ -342,6 +342,11 @@ export class CohubClient {
     return this.websocketClient.on("event", handler);
   }
 
+  /** Probe or wake an existing realtime connection when the host returns to the foreground. */
+  resumeRealtime(options?: { probeTimeoutMs?: number }) {
+    this.websocketClient.resumeRealtime(options);
+  }
+
   /** Current realtime transport state; pair with {@link onConnection} for changes. */
   get connectionState(): WebsocketClientState {
     return this.websocketClient.state;
