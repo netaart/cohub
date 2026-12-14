@@ -62,23 +62,26 @@ cohub -s <space> spaces sessions files <sessionId> --limit 100
 
 ### Queued follow-ups
 
-Messages sent while an Agent turn is running wait in the Chat queue as follow-ups. When the Agent finishes, queued follow-ups are claimed according to the sender's Home Space `.cohub/agent.json`:
+Messages sent while an Agent turn is running wait in the Chat queue as follow-ups. After each turn, Cohub reads `.cohub/agent.json` from the Home Space of the first queued message's sender. To process human messages one by one and consecutive Agent messages together, use:
 
 ```json
 {
   "version": 1,
-  "followupDelivery": "one_by_one"
+  "followupDelivery": "one_by_one",
+  "agentFollowupDelivery": "together"
 }
 ```
 
-- `together` (default when the file or Home Space is absent): merges queued follow-ups into one turn, up to one turn's message count or byte budget.
-- `one_by_one`: runs each queued follow-up as its own turn in sent order.
+`followupDelivery` controls human and automation messages. The optional `agentFollowupDelivery` overrides it for Agent messages, including requests and replies from other Chats. Omit it to use `followupDelivery` for all messages. Without a file or Home Space, all messages use `together`.
 
-The earliest queued follow-up chooses the delivery mode for that claim.
+- `together`: processes consecutive messages using this mode in one turn with one answer. Messages retain their order and identity. Messages beyond the turn's count or byte limit wait for the next turn.
+- `one_by_one`: runs each message in its own turn, separating the messages before and after it.
+
+With the settings above, Agent A, Agent B, human C, Agent D run in three turns: A and B together, then C, then D. Setting both fields to `together` lets all four share a turn.
 
 ### Steer, Stop, Cancel, and Fork
 
-- **Steer:** Jumps the queue without aborting active tools. On a cloud turn, the Agent finishes its in-flight tool calls, stops before the next model request, and runs the steer next with those tool results in context. On a local Harness, the running turn stops immediately. Queued steers are sent together in one turn, in queue order, regardless of `followupDelivery`; a slash or shell command, a Harness or approval mode change, or the per-turn budget starts a new turn. Click **Steer now** on a queued follow-up in Web, or use CLI `--steer` / `turns steer`.
+- **Steer:** Jumps the queue without aborting active tools. On a cloud turn, the Agent finishes its in-flight tool calls, stops before the next model request, and runs the steer next with those tool results in context. On a local Harness, the running turn stops immediately. Queued steers are sent together in one turn, in queue order, regardless of either delivery setting. For both steers and follow-ups, a slash or shell command, a Harness or approval mode change, or the per-turn budget starts a new turn. Click **Steer now** on a queued follow-up in Web, or use CLI `--steer` / `turns steer`.
 - **Stop:** Interrupts the active turn immediately. In Web, stopping also restores queued steers and follow-ups back into the composer in order ahead of your current draft (queued messages whose attachments cannot be restored stay in the queue). For an unreachable terminal run that has already exited locally, pass `--confirm-stopped` to `turns stop`.
 - **Cancel:** Removes a queued follow-up before it runs.
 - **Fork:** Branches a new Chat from any settled turn without modifying the original thread.
@@ -177,7 +180,7 @@ Shortcuts defined in the in-app **Help** panel (`?`):
 ## Boundaries and common failures
 
 - **Chat vs `session` terminology:** Docs and the Web UI call a conversation thread a **Chat**; the CLI (`cohub spaces sessions ...`, `cohub prompt --session <id>`), SDK, and HTTP API (`/api/sessions/:id`) call the same resource a **session**.
-- **Invalid `.cohub/agent.json` stalls queued follow-ups:** Home Space `.cohub/agent.json` must be a regular file inside the workspace, at most 4,096 bytes, with valid `version` (`1`) and `followupDelivery` (`together` or `one_by_one`) and no unknown fields. An invalid file makes queue claim fail so follow-ups remain queued until the file is fixed and a new message is sent or a turn finishes.
+- **Invalid `.cohub/agent.json` stalls queued follow-ups:** The file must be a regular file inside the Home Space workspace, at most 4,096 bytes. It requires `version` (`1`) and `followupDelivery`, and optionally accepts `agentFollowupDelivery`. Both delivery fields accept only `together` or `one_by_one`. Invalid values or unknown fields leave follow-ups queued until the file is fixed and a new message is sent or a turn finishes.
 - **Changed files only track Agent `write`/`edit` tools:** **This chat → Changed files** and `cohub spaces sessions files` record only Agent `write` and `edit` tool calls targeting `/workspace`. Files written by shell commands or outside `/workspace` do not appear there; run `cohub -s <space> spaces files diff` to inspect all uncommitted workspace changes.
 - **Cannot archive a running Chat:** Archiving while a turn is active fails with HTTP `409` (`session is running; stop it before archiving`). Stop the turn first.
 - **Speech errors:** Calling `speak` fails with `404 speech_unavailable` when no voice is configured at any level, `409 turn_not_speakable` when the turn is not a completed agent reply or has no text left after stripping code/links/Markdown, and `503 speech_config_preparing` while a Space is still preparing (it does not fall back to another level).

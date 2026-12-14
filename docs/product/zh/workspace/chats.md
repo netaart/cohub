@@ -61,23 +61,26 @@ cohub -s <space> spaces sessions files <sessionId> --limit 100
 
 ### 排队中的 follow-up
 
-当 Agent 正在执行某个 Turn 时，新发送的消息会作为 follow-up 进入队列。当前回合结束后，系统按发送者 Home Space 中 `.cohub/agent.json` 的设置认领队列：
+Agent 正在执行任务时，新消息会作为 follow-up 进入队列。每轮结束后，Cohub 读取队列中第一条消息的发送者在 Home Space 中的 `.cohub/agent.json`。例如，希望人类消息逐条处理、连续的 Agent 消息一起处理，可以使用以下配置：
 
 ```json
 {
   "version": 1,
-  "followupDelivery": "one_by_one"
+  "followupDelivery": "one_by_one",
+  "agentFollowupDelivery": "together"
 }
 ```
 
-- `together`（未配置或无 Home Space 时的默认值）：将排队中的 follow-up 合并为一个回合处理（超出单回合消息数或字节预算的部分留待下次认领）。
-- `one_by_one`：按发送顺序把每条 follow-up 作为独立回合依次执行。
+`followupDelivery` 控制人类和自动化任务的消息。可选的 `agentFollowupDelivery` 单独控制 Agent 发起的消息，包括其他对话发来的请求和回信。省略这个字段时，Agent 消息沿用 `followupDelivery`。没有配置文件或 Home Space 时，所有消息默认使用 `together`。
 
-队列中最早那条 follow-up 的配置决定该次认领的投递模式。
+- `together`：将队列中连续使用此设置的消息放入同一回合，保留每条消息的内容和顺序，统一回复一次。超出单回合消息数量或字节限制的部分留到下一轮。
+- `one_by_one`：每条消息单独执行一个回合，前后的消息分开处理。
+
+例如，按照上面的配置，依次收到 Agent A、Agent B、人类 C、Agent D 时，第一轮一起处理 A 和 B，第二轮处理 C，第三轮处理 D。两项都设为 `together` 时，这四条消息可以一起处理。
 
 ### 引导（Steer）、停止（Stop）、取消与分叉（Fork）
 
-- **引导（Steer）：** 插队执行而不粗暴中断正在跑的工具。云端 Turn 会等当前已发出的工具调用完成后，在下一次模型请求前停下，把引导消息连同工具结果一起作为下一回合执行；本地 Harness 上的 Turn 则会立即停止。多条排队的引导消息会按排队顺序一起发给模型，作为同一回合中的独立消息，不受 `followupDelivery` 影响；遇到斜杠命令或 Shell 命令、Harness 或审批模式不同，或超出单回合上限时另起一回合。Web 端可在排队消息上点击 **现在引导**（Steer now），CLI 可用 `--steer` 或 `turns steer`。
+- **引导（Steer）：** 云端 Turn 会等待当前工具调用完成，在下一次模型请求前停止，把引导消息连同工具结果一起作为下一回合执行；本地 Harness 上的 Turn 会立即停止。排队的引导消息按顺序在同一回合中优先处理，不受上述两项设置影响。引导消息和普通排队消息遇到斜杠命令或 Shell 命令、Harness 或审批模式不同，或超出单回合上限时，都会另起一回合。Web 端可在排队消息上点击 **现在引导**（Steer now），CLI 可用 `--steer` 或 `turns steer`。
 - **停止（Stop）：** 立即中断当前运行中的 Turn。在 Web 端，停止还会把排队中的引导和 follow-up 按原顺序退回输入框（位于现有草稿之前；包含无法退回输入框的附件的消息会留在队列中）。对于 Cohub 无法联系但已在远端结束的终端任务，可使用 `turns stop --confirm-stopped` 结单。
 - **取消（Cancel）：** 在排队中的 follow-up 开始执行前将其取消。
 - **分叉（Fork）：** 从任意已结束的 Turn 分叉出一条新 Chat，保留原对话历史不变。
@@ -176,7 +179,7 @@ cohub -s <space> spaces sessions access get <sessionId>
 ## 边界与常见错误
 
 - **Chat 与 `session` 术语对应：** 产品文档与 Web 界面称为 **Chat（对话）**，CLI（`cohub spaces sessions ...`、`cohub prompt --session <id>`）、SDK 与 HTTP API（`/api/sessions/:id`）中同一对象称为 **session**。
-- **`.cohub/agent.json` 格式错误会阻塞排队消息：** Home Space 中的 `.cohub/agent.json` 必须是工作区内的普通文件、大小不超过 4,096 字节，且只允许合法的 `version`（`1`）和 `followupDelivery`（`together` 或 `one_by_one`），不能含未知字段或越界符号链接。配置无效会导致队列认领报错、follow-up 停留在队列中，修复后会在下次发消息或回合结束时重新认领。
+- **`.cohub/agent.json` 格式错误会阻塞排队消息：** 文件必须是 Home Space 工作区内的普通文件，大小不超过 4,096 字节。必须提供 `version`（`1`）和 `followupDelivery`，可以额外提供 `agentFollowupDelivery`。两个投递字段只接受 `together` 或 `one_by_one`。配置无效或包含未知字段时，消息会留在队列中。修复配置后，下次发送消息或回合结束时会重新处理队列。
 - **改动的文件仅记录 Agent 的 `write`/`edit` 工具：** **本对话 → 改动的文件** 与 `cohub spaces sessions files` 只归属 Agent 通过 `write` 与 `edit` 工具对 `/workspace` 内文件所做的改动。通过 shell 命令执行的写入或工作区外的路径不会显示在此处；查看全部未提交改动请使用 `cohub -s <space> spaces files diff`。
 - **运行中的 Chat 无法归档：** 对话有活跃回合时执行归档会返回 HTTP `409`（`session is running; stop it before archiving`），请先停止当前回合。
 - **语音朗读常见错误：** 三层均未配置音色返回 `404 speech_unavailable`；回合未完成或去除代码/链接/Markdown 后无可朗读文本返回 `409 turn_not_speakable`；Space 仍在准备阶段返回 `503 speech_config_preparing`（不会回退到其他层级）。

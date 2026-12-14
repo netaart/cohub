@@ -17,16 +17,20 @@ export const DEFAULT_FOLLOWUP_DELIVERY: FollowupDelivery = "together";
 export type MessageQueueConfig = {
   version: 1;
   followupDelivery: FollowupDelivery;
+  agentFollowupDelivery?: FollowupDelivery;
 };
 
-const CONFIG_KEYS = ["version", "followupDelivery"];
+const CONFIG_KEYS = ["version", "followupDelivery", "agentFollowupDelivery"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isFollowupDelivery(value: unknown): value is FollowupDelivery {
-  return FOLLOWUP_DELIVERY_MODES.some((mode) => mode === value);
+function parseDelivery(input: Record<string, unknown>, key: "followupDelivery" | "agentFollowupDelivery"): FollowupDelivery {
+  const value = input[key];
+  const mode = FOLLOWUP_DELIVERY_MODES.find((candidate) => candidate === value);
+  if (!mode) throw new Error(`Unknown ${key} in message queue config: ${String(value)}`);
+  return mode;
 }
 
 export function parseMessageQueueConfig(rawText: string): MessageQueueConfig {
@@ -34,10 +38,11 @@ export function parseMessageQueueConfig(rawText: string): MessageQueueConfig {
   if (!isRecord(parsed)) throw new Error("Message queue config must be a JSON object");
   if (Object.keys(parsed).some((key) => !CONFIG_KEYS.includes(key))) throw new Error("Unknown field in message queue config");
   if (parsed.version !== 1) throw new Error("Unsupported message queue config version");
-  if (!isFollowupDelivery(parsed.followupDelivery)) {
-    throw new Error(`Unknown followupDelivery in message queue config: ${String(parsed.followupDelivery)}`);
+  const config: MessageQueueConfig = { version: 1, followupDelivery: parseDelivery(parsed, "followupDelivery") };
+  if ("agentFollowupDelivery" in parsed) {
+    config.agentFollowupDelivery = parseDelivery(parsed, "agentFollowupDelivery");
   }
-  return { version: 1, followupDelivery: parsed.followupDelivery };
+  return config;
 }
 
 /** Return null only when the entry itself is absent; a dangling symlink makes realpath throw ENOENT, which must propagate. */

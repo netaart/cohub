@@ -7,8 +7,8 @@ import type { AgentTurnJobData } from "./queue.js";
 import { HOME_SPACE_SLUG, resolveHarness, RUNTIME_MAX_BATCH_MESSAGES } from "@cohub/protocol";
 import { readSessionTurnReply } from "@cohub/protocol/model";
 import type { SettledTurn } from "@cohub/infra/session-turn-settled";
-import { limitBatchSize, limitBatchToCommands, limitBatchToExecutionSettings } from "./runtime/batch-limit.js";
-import { DEFAULT_FOLLOWUP_DELIVERY, readMessageQueueConfig, type FollowupDelivery } from "./runtime/message-queue-config.js";
+import { limitBatchSize, limitBatchToCommands, limitBatchToExecutionSettings, limitBatchToFollowupDelivery } from "./runtime/batch-limit.js";
+import { readMessageQueueConfig } from "./runtime/message-queue-config.js";
 import { onTurnSettled } from "./turn-settled.js";
 
 type TurnRow = {
@@ -163,17 +163,17 @@ async function claimQueuedTurns(tx: Transaction, queued: TurnRow[]): Promise<Cla
 }
 
 function limitQueuedBatch(turns: TurnRow[]): TurnRow[] {
-  return limitBatchSize(limitBatchToCommands(limitBatchToExecutionSettings(turns)), (turn) => Buffer.byteLength(JSON.stringify(turn.userContent ?? []), "utf8"));
+  if (turns.length <= 1) return turns;
+  const compatible = limitBatchToCommands(limitBatchToExecutionSettings(turns));
+  return limitBatchSize(compatible, (turn) => Buffer.byteLength(JSON.stringify(turn.userContent ?? []), "utf8"));
 }
 
-async function resolveFollowupDelivery(tx: Transaction, userUuid: string | null): Promise<FollowupDelivery> {
-  if (!userUuid) return DEFAULT_FOLLOWUP_DELIVERY;
+async function resolveQueueConfig(tx: Transaction, userUuid: string | null) {
+  if (!userUuid) return null;
   const [home] = await tx.select({ id: spaces.id }).from(spaces)
     .where(and(eq(spaces.userUuid, userUuid), eq(spaces.slug, HOME_SPACE_SLUG)))
     .limit(1);
-  if (!home) return DEFAULT_FOLLOWUP_DELIVERY;
-  const config = await readMessageQueueConfig(home.id);
-  return config?.followupDelivery ?? DEFAULT_FOLLOWUP_DELIVERY;
+  return home ? readMessageQueueConfig(home.id) : null;
 }
 
 export async function claimNextTurnBatch(input: Pick<AgentTurnJobData, "sessionId">): Promise<ClaimResult> {
@@ -233,8 +233,9 @@ export async function claimNextTurnBatch(input: Pick<AgentTurnJobData, "sessionI
     const first = followups[0];
     if (!first) return { kind: "noop" as const };
 
-    const delivery = await resolveFollowupDelivery(tx, first.userUuid);
-    const batch = await claimQueuedTurns(tx, delivery === "one_by_one" ? [first] : limitQueuedBatch(followups));
+    const config = await resolveQueueConfig(tx, first.userUuid);
+    const eligible = limitBatchToFollowupDelivery(followups, config);
+    const batch = await claimQueuedTurns(tx, limitQueuedBatch(eligible));
     return batch ? { kind: "claimed" as const, batch } : { kind: "noop" as const };
   });
   if (recovered) void onTurnSettled(recovered);
