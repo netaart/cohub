@@ -52,6 +52,15 @@ targets:
       PRODUCT_MODULE_NAME: CohubCore
       PRODUCT_BUNDLE_IDENTIFIER: live.cohub.core
       SWIFT_VERSION: "6.0"
+  MacHost:
+    type: application
+    platform: macOS
+    sources:
+      - Runner.swift
+      - path: CohubStore.storekit
+        buildPhase: resources
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: live.cohub.ios
   MacStoreTests:
     type: bundle.unit-test
     platform: macOS
@@ -63,6 +72,7 @@ targets:
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: live.cohub.smoketests
     dependencies:
+      - target: MacHost
       - target: MacCore
 schemes:
   Smoke:
@@ -76,6 +86,7 @@ schemes:
   MacSmoke:
     build:
       targets:
+        MacHost: all
         MacStoreTests: [test]
     test:
       targets:

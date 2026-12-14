@@ -24,6 +24,7 @@ jobs:
           xcodegen generate --spec test.yml
           device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for runtime,items in json.load(sys.stdin)["devices"].items() if "iOS-26" in runtime for d in items if d["name"].startswith("iPhone")))')
           xcrun simctl boot "$device"
+          xcrun simctl bootstatus "$device"
           echo "DEVICE=$device" >> "$GITHUB_ENV"
       - name: Build iPhone simulator tests
         working-directory: apps/ios/StoreKitSmoke
