@@ -17,11 +17,35 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - run: brew install xcodegen
-      - name: Run purchases with StoreKitTest
+      - name: Prepare simulator
         working-directory: apps/ios/StoreKitSmoke
         run: |
           set -euo pipefail
           xcodegen generate --spec test.yml
           device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for runtime,items in json.load(sys.stdin)["devices"].items() if "iOS-26" in runtime for d in items if d["name"].startswith("iPhone")))')
           xcrun simctl boot "$device"
-          xcodebuild test -project StoreKitSmoke.xcodeproj -scheme Smoke -destination "platform=iOS Simulator,id=$device" -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 160 CODE_SIGNING_ALLOWED=NO
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+      - name: Build iPhone simulator tests
+        working-directory: apps/ios/StoreKitSmoke
+        run: xcodebuild build-for-testing -project StoreKitSmoke.xcodeproj -scheme Smoke -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath ./DerivedData
+      - name: Run StoreKit tests in simulator
+        working-directory: apps/ios/StoreKitSmoke
+        run: xcodebuild test-without-building -project StoreKitSmoke.xcodeproj -scheme Smoke -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath ./DerivedData -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 120
+  mac-storekit:
+    if: github.ref == 'refs/heads/codex/apple-iap-simulator'
+    name: StoreKit Mac checks
+    runs-on: macos-15
+    timeout-minutes: 8
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - run: brew install xcodegen
+      - name: Build macOS testing bundle
+        working-directory: apps/ios/StoreKitSmoke
+        run: |
+          xcodegen generate --spec test.yml
+          xcodebuild build-for-testing -project StoreKitSmoke.xcodeproj -scheme MacSmoke -destination 'platform=macOS' -derivedDataPath ./DerivedData
+      - name: Test StoreKit on macOS
+        working-directory: apps/ios/StoreKitSmoke
+        run: xcodebuild test-without-building -project StoreKitSmoke.xcodeproj -scheme MacSmoke -destination 'platform=macOS' -derivedDataPath ./DerivedData -parallel-testing-enabled NO -test-timeouts-enabled YES -default-test-execution-time-allowance 120

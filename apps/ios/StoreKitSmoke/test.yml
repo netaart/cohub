@@ -2,6 +2,7 @@ name: StoreKitSmoke
 options:
   deploymentTarget:
     iOS: "18.0"
+    macOS: "14.4"
 settings:
   base:
     GENERATE_INFOPLIST_FILE: YES
@@ -41,6 +42,28 @@ targets:
     dependencies:
       - target: TestHost
       - target: CohubCore
+  MacCore:
+    type: framework.static
+    platform: macOS
+    sources:
+      - ../../desktop/macos/Sources/CohubCore
+    settings:
+      PRODUCT_NAME: CohubCore
+      PRODUCT_MODULE_NAME: CohubCore
+      PRODUCT_BUNDLE_IDENTIFIER: live.cohub.core
+      SWIFT_VERSION: "6.0"
+  MacStoreTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - StoreTests.swift
+      - ../../desktop/macos/Sources/CohubAppleAuth/ApplePurchases.swift
+      - path: CohubStore.storekit
+        buildPhase: resources
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: live.cohub.smoketests
+    dependencies:
+      - target: MacCore
 schemes:
   Smoke:
     build:
@@ -50,3 +73,10 @@ schemes:
     test:
       targets:
         - StoreTests
+  MacSmoke:
+    build:
+      targets:
+        MacStoreTests: [test]
+    test:
+      targets:
+        - MacStoreTests
