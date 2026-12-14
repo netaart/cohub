@@ -8,7 +8,7 @@ import { ensureAuth } from "#lib/auth.ts";
 import { handleUnauthorizedError } from "#lib/auth-redirect.ts";
 import { storefront } from "#lib/features/billing/storefront.svelte.ts";
 import { onSettingsPageActive } from "#lib/features/settings/page-context.svelte.ts";
-import { formatDateTime } from "#lib/i18n/format.ts";
+import { formatCurrency, formatDateTime } from "#lib/i18n/format.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
@@ -44,6 +44,19 @@ function formatDate(value: string | null | undefined) {
 	return value
 		? formatDateTime(value, locale, { dateStyle: "medium" })
 		: m.billing_no_expiration({}, { locale });
+}
+
+function subscriptionPrice(item: BillingSubscriptionHistoryStatus) {
+	if (item.currency === "USD") {
+		return formatMoney(item.paidAmountUsd || item.amountUsd || 0, locale);
+	}
+	const digits = item.currencyExponent;
+	if (digits === undefined) return item.currency;
+	return formatCurrency(item.paidAmountMinor / 10 ** digits, item.currency, {
+		locale,
+		minimumFractionDigits: digits,
+		maximumFractionDigits: digits,
+	});
 }
 
 function statusLabel(item: BillingSubscriptionHistoryStatus) {
@@ -208,7 +221,7 @@ $effect(() => {
 							</div>
 						{/if}
 					</div>
-					<div class="font-mono tabular-nums text-text-secondary sm:text-right">{formatMoney(item.paidAmountUsd > 0 ? item.paidAmountUsd : item.amountUsd, locale)}</div>
+					<div class="font-mono tabular-nums text-text-secondary sm:text-right">{subscriptionPrice(item)}</div>
 					<div class="flex gap-2 sm:justify-end">
 						{#if storefront() === "web" && item.actions.canPay && item.actions.checkoutUrl && !expired(item)}
 							<a href={item.actions.checkoutUrl} class="secondary-key inline-flex h-7 items-center px-2.5 text-[11px] font-medium">{m.billing_pay({}, { locale })}</a>
