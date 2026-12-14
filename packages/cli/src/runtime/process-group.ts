@@ -126,7 +126,7 @@ export async function stopProcessGroup(pid: number) {
       // taskkill's exit code is not authoritative: a PID that already exited is an
       // "error". The request is sent, then liveness decides.
       await new Promise<void>((resolve) => {
-        const task = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { stdio: "ignore", timeout: 5000 });
+        const task = spawn("taskkill", ["/PID", String(pid), "/T", "/F"], { windowsHide: true, stdio: "ignore", timeout: 5000 });
         task.once("error", () => resolve());
         task.once("exit", () => resolve());
       });

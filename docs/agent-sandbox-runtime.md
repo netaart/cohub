@@ -65,6 +65,9 @@ Windows-only behavior lives in `*_windows.go` files and `win32` CLI branches; Un
 - Shell commands run through Git Bash (`COHUB_BASH`, then the Git installation next to `git.exe`, then the standard
   install locations). `bash` is never looked up on PATH because it commonly resolves to WSL. `LANG=C.UTF-8` is set
   when no locale is configured; native Windows programs may still write their own code page.
+- Git Bash gets a hidden console that native children can inherit. A detached Windows worker loses that
+  console. When it starts a command-line tool, set `windowsHide: true` on that launch, even if the worker
+  itself started hidden. For example, use `spawn("python.exe", args, { windowsHide: true, stdio: "pipe" })`.
 - Each command runs in a Job Object: abort/timeout terminates the whole tree, a normal exit leaves background
   descendants running (matching the Unix process group).
 - Pi/Codex tool processes are not in a Job Object: cancelling a turn stops them with `taskkill /T`, which follows
