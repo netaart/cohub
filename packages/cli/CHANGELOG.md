@@ -1,5 +1,27 @@
 # @neta-art/cohub-cli
 
+## 10.52.0
+
+### Minor Changes
+
+- 36c88fc: Connect a GitHub App installation to work with issues, pull requests, reviews, CI and releases. Bind repositories to a Space with `cohub spaces channels bind github --repo owner/project` to receive hook events without opening Chats.
+- 2ff5f78: Connect Google accounts to work with Drive, Docs, Sheets, Calendar and Gmail. Choose access per service using `cohub connections connect google --access docs:read sheets:write` or Library → Connections.
+
+### Patch Changes
+
+- df5050c: Channel prompt hooks receive typed sender and chat context and can customize turn settings. `cohub spaces channels run` accepts a connection ID without first listing channels.
+- 9b700d7: Session turn pages carry the caller's `access` to that session, share overrides included. Shared Chats grant only `guest` or `null`, so `sessionAccess.set` and `cohub spaces sessions access set --anonymous` accept only those.
+- Updated dependencies [df5050c]
+- Updated dependencies [06ea600]
+- Updated dependencies [36c88fc]
+- Updated dependencies [4bb15ac]
+- Updated dependencies [36c88fc]
+- Updated dependencies [2ff5f78]
+- Updated dependencies [9b700d7]
+- Updated dependencies [36c88fc]
+- Updated dependencies [36c88fc]
+  - @neta-art/cohub@13.46.0
+
 ## 10.51.1
 
 ### Patch Changes
