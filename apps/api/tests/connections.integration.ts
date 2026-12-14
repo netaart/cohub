@@ -101,12 +101,12 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     if (form.get("grant_type") === "refresh_token") {
       assert.equal(form.get("refresh_token"), "google-refresh");
       google.refreshes++;
-      return json({ access_token: "renewed", expires_in: 3600, scope: `openid email ${googleDocs} https://www.googleapis.com/auth/gmail.send` });
+      return json({ access_token: "renewed", expires_in: 3600, scope: `openid email profile ${googleDocs} https://www.googleapis.com/auth/gmail.send` });
     }
     assert.ok(form.get("code_verifier"));
     google.grants++;
     return json({ access_token: "access", expires_in: 3600, refresh_token: google.grants === 1 ? "google-refresh" : undefined,
-      scope: `openid email ${googleDocs} https://www.googleapis.com/auth/gmail.send` });
+      scope: `openid email profile ${googleDocs} https://www.googleapis.com/auth/gmail.send` });
   }
   if (url.pathname === "/oauth2/v3/userinfo") return json({ sub: google.account, email: "test@example.com" });
   if (url.hostname === "docs.googleapis.com" && url.pathname === "/v1/documents") return json({ documentId: "doc1" });
@@ -502,7 +502,7 @@ test("Google trusts partial grants, upgrades the same account and retains offlin
   assert.equal(first.authorize.searchParams.get("code_challenge_method"), "S256");
   const connection = await (await complete(user, first.completion)).json() as { id: string; scopes: string[]; accountId: string };
   assert.equal(connection.accountId, google.account);
-  assert.deepEqual(connection.scopes, ["openid", "https://www.googleapis.com/auth/userinfo.email", `${googleDocs}.readonly`]);
+  assert.deepEqual(connection.scopes, ["openid", "https://www.googleapis.com/auth/userinfo.email", "https://www.googleapis.com/auth/userinfo.profile", `${googleDocs}.readonly`]);
   const create = () => call(asUser(user), "POST", `/api/me/connections/${connection.id}/actions/create_document`, { input: { title: "New" } });
   assert.equal((await create()).status, 403);
   const upgrade = () => consent(user, undefined, { connector: "google", connection: connection.id, scopes: [googleDocs] });

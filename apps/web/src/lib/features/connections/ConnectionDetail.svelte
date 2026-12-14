@@ -10,7 +10,6 @@ import { ArrowLeft, CircleAlert, ExternalLink, Unplug } from "lucide-svelte";
 import { channelReasonText } from "#lib/channel-health.ts";
 import Dialog from "#lib/components/Dialog.svelte";
 import Spinner from "#lib/components/Spinner.svelte";
-import UserAvatar from "#lib/components/UserAvatar.svelte";
 import * as account from "#lib/features/settings/account-data.ts";
 import { scopeSummary } from "#lib/features/space-settings/space-channel-copy.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
@@ -21,9 +20,9 @@ import { formatCompactAbsoluteTime } from "#lib/time-format.ts";
 import { ActivityFeed } from "./activity-feed.svelte.ts";
 import ConnectionAccess from "./ConnectionAccess.svelte";
 import ConnectionActivity from "./ConnectionActivity.svelte";
+import ConnectionAvatar from "./ConnectionAvatar.svelte";
 import ConnectionEvents from "./ConnectionEvents.svelte";
 import ConnectionSetup from "./ConnectionSetup.svelte";
-import ConnectorMark from "./ConnectorMark.svelte";
 import ConnectPanel from "./ConnectPanel.svelte";
 import { ConnectFlow } from "./connect-flow.svelte.ts";
 import {
@@ -173,10 +172,7 @@ $effect(() => {
 	{/if}
 
 	<header class="flex items-start gap-3 pb-5">
-		<span class="relative mt-0.5 shrink-0">
-			<UserAvatar name={title} avatarUrl={connection.avatarUrl} seed={connection.accountId} size="lg" />
-			<ConnectorMark connector={connection.connector} class="absolute -right-1 -bottom-1 h-5 w-5 rounded-[6px] ring-2 ring-bg-primary" />
-		</span>
+		<ConnectionAvatar connector={connection.connector} name={title} avatarUrl={connection.avatarUrl} seed={connection.id} size="lg" class="mt-0.5" />
 		<div class="min-w-0 flex-1">
 			<input
 				bind:value={nameDraft}

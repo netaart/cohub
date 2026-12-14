@@ -11,9 +11,8 @@ import { tick, untrack } from "svelte";
 import ChannelModelPicker from "#lib/components/ChannelModelPicker.svelte";
 import Dialog from "#lib/components/Dialog.svelte";
 import Spinner from "#lib/components/Spinner.svelte";
-import UserAvatar from "#lib/components/UserAvatar.svelte";
+import ConnectionAvatar from "#lib/features/connections/ConnectionAvatar.svelte";
 import ConnectorCatalog from "#lib/features/connections/ConnectorCatalog.svelte";
-import ConnectorMark from "#lib/features/connections/ConnectorMark.svelte";
 import ConnectPanel from "#lib/features/connections/ConnectPanel.svelte";
 import { ConnectFlow } from "#lib/features/connections/connect-flow.svelte.ts";
 import { connectionHref } from "#lib/features/connections/connection-status.ts";
@@ -170,10 +169,7 @@ async function add() {
 					<li>
 						{#if offer.ready}
 							<button type="button" class="flex w-full items-center gap-3 rounded-[6px] px-2 py-2 text-left transition-colors hover:bg-bg-hover" onclick={() => choose(connection.id)}>
-								<span class="relative shrink-0">
-									<UserAvatar name={connectionTitle(connection)} avatarUrl={connection.avatarUrl} seed={connection.accountId} size="md" />
-									<ConnectorMark connector={connection.connector} class="absolute -right-1 -bottom-1 h-4 w-4 rounded-[5px] ring-2 ring-bg-elevated" />
-								</span>
+								<ConnectionAvatar connector={connection.connector} name={connectionTitle(connection)} avatarUrl={connection.avatarUrl} seed={connection.id} size="md" ring="ring-bg-elevated" />
 								<span class="min-w-0 flex-1">
 									<span class="block truncate text-[13px] font-medium text-text-primary">{connectionTitle(connection)}</span>
 									<span class="block truncate text-[12px] text-text-tertiary">{connectionCaption(connection, locale)}</span>
@@ -181,7 +177,7 @@ async function add() {
 							</button>
 						{:else}
 							<div class="flex items-center gap-3 px-2 py-2 opacity-70">
-								<ConnectorMark connector={connection.connector} class="h-8 w-8" />
+								<ConnectionAvatar connector={connection.connector} name={connectionTitle(connection)} avatarUrl={connection.avatarUrl} seed={connection.id} size="md" ring="ring-bg-elevated" />
 								<span class="min-w-0 flex-1 truncate text-[13px] text-text-secondary">{connectionTitle(connection)}</span>
 								<a href={connectionHref(connection.id)} class="shrink-0 text-[12px] text-text-secondary underline underline-offset-2 hover:text-text-primary">{m.connections_status_needs_reauth({}, { locale })}</a>
 							</div>
@@ -211,10 +207,7 @@ async function add() {
 		{:else if selected}
 			<div class="flex flex-col gap-5">
 				<div class="flex items-center gap-3">
-					<span class="relative shrink-0">
-						<UserAvatar name={connectionTitle(selected)} avatarUrl={selected.avatarUrl} seed={selected.accountId} size="md" />
-						<ConnectorMark connector={selected.connector} class="absolute -right-1 -bottom-1 h-4 w-4 rounded-[5px] ring-2 ring-bg-elevated" />
-					</span>
+					<ConnectionAvatar connector={selected.connector} name={connectionTitle(selected)} avatarUrl={selected.avatarUrl} seed={selected.id} size="md" ring="ring-bg-elevated" />
 					<span class="min-w-0 flex-1">
 						<span class="block truncate text-[13px] font-medium text-text-primary">{connectionTitle(selected)}</span>
 						<span class="block truncate text-[12px] text-text-tertiary">{connectionCaption(selected, locale)}</span>

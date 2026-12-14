@@ -30,7 +30,7 @@ import {
 	reportDeviceConnectIssue,
 	startDeviceRuntime,
 } from "#lib/device-runtime.svelte.ts";
-import ConnectorMark from "#lib/features/connections/ConnectorMark.svelte";
+import ConnectionAvatar from "#lib/features/connections/ConnectionAvatar.svelte";
 import { CONNECTIONS_HREF } from "#lib/features/connections/connection-status.ts";
 import { connectionName } from "#lib/features/connections/connector-copy.ts";
 import ChatScopePicker from "#lib/features/space-settings/ChatScopePicker.svelte";
@@ -638,7 +638,7 @@ async function handleSubmit(event: SubmitEvent) {
                     />
                     <div class="min-w-0 flex-1">
                       <label for="new-channel-{connection.id}" class="flex items-center gap-2 min-w-0">
-                        <ConnectorMark connector={connection.connector} class="h-6 w-6 rounded-[6px]" />
+                        <ConnectionAvatar connector={connection.connector} name={connectionTitle(connection)} avatarUrl={connection.avatarUrl} seed={connection.id} ring="ring-bg-code" />
                         <span class="text-[13px] font-medium text-text-primary truncate">{connectionTitle(connection)}</span>
                         <span class="text-[12px] text-text-tertiary shrink-0">{connectionName(connection, locale)}</span>
                         {#if !ready}<span class="tag shrink-0 whitespace-nowrap" data-tone="warning">{m.connections_status_needs_reauth({}, { locale })}</span>{/if}

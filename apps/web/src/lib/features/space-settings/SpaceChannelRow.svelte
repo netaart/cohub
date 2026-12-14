@@ -16,7 +16,7 @@ import {
 } from "#lib/channel-health.ts";
 import ChannelModelPicker from "#lib/components/ChannelModelPicker.svelte";
 import Spinner from "#lib/components/Spinner.svelte";
-import ConnectorMark from "#lib/features/connections/ConnectorMark.svelte";
+import ConnectionAvatar from "#lib/features/connections/ConnectionAvatar.svelte";
 import {
 	CONNECTIONS_HREF,
 	connectionHref,
@@ -179,7 +179,7 @@ async function unbind() {
 		aria-controls={panelId}
 		onclick={toggle}
 	>
-		<ConnectorMark connector={channel.connection.connector} class="h-8 w-8" />
+		<ConnectionAvatar connector={channel.connection.connector} name={title} avatarUrl={channel.connection.avatarUrl} seed={channel.connection.id} size="md" />
 		<span class="min-w-0 flex-1">
 			<span class="block truncate text-[13px] font-medium text-text-primary">{title}</span>
 			<span class="block truncate text-[12px] text-text-tertiary">{name} · {scopeSummary(channel.scope, locale, repositories)}</span>

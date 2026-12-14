@@ -5,10 +5,9 @@ import {
 	connectionTitle,
 } from "@neta-art/cohub";
 import { Plus } from "lucide-svelte";
-import UserAvatar from "#lib/components/UserAvatar.svelte";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
-import ConnectorMark from "./ConnectorMark.svelte";
+import ConnectionAvatar from "./ConnectionAvatar.svelte";
 import {
 	ADD_CONNECTION_HREF,
 	connectionHref,
@@ -85,10 +84,7 @@ const sidebar = $derived(variant === "sidebar");
 							aria-current={selected ? "page" : undefined}
 							class="flex items-center gap-2.5 rounded-[6px] px-2 py-1.5 transition-colors {selected ? 'bg-bg-active' : 'hover:bg-bg-hover'}"
 						>
-							<span class="relative shrink-0">
-								<UserAvatar name={connectionTitle(connection)} avatarUrl={connection.avatarUrl} seed={connection.accountId} size="sm" />
-								<ConnectorMark connector={connection.connector} class="absolute -right-1 -bottom-1 h-3.5 w-3.5 rounded-[4px] ring-2 ring-bg-primary" />
-							</span>
+							<ConnectionAvatar connector={connection.connector} name={connectionTitle(connection)} avatarUrl={connection.avatarUrl} seed={connection.id} />
 							<span class="min-w-0 flex-1">
 								<span class="block truncate text-[13px] text-text-primary {selected ? 'font-medium' : ''}">{connectionTitle(connection)}</span>
 								<span class="block truncate text-[11px] text-text-tertiary">{connectionCaption(connection, locale)}</span>

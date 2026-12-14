@@ -240,7 +240,7 @@ Key one-time rewards on `connection.accountId`, the Discord user id: a user can 
 
 ## Google
 
-Use a dedicated Google Cloud project, separate from sign-in. Enable Drive, Docs, Sheets, Calendar and optionally Gmail APIs. Create a Web application OAuth client with redirect URI `<PUBLIC_API_ORIGIN>/api/connections/oauth/callback`. Configure consent, test users and approved scopes before rollout. Broad Drive and Gmail access can require restricted-scope verification and a security assessment. External apps in Testing may receive refresh tokens that expire after seven days.
+Use a dedicated Google Cloud project, separate from sign-in. Enable Drive, Docs, Sheets, Calendar and optionally Gmail APIs. Create a Web application OAuth client with redirect URI `<PUBLIC_API_ORIGIN>/api/connections/oauth/callback`. Configure consent, test users and approved scopes before rollout; the identity scopes are `openid`, `userinfo.email` and `userinfo.profile` (for the account picture). Broad Drive and Gmail access can require restricted-scope verification and a security assessment. External apps in Testing may receive refresh tokens that expire after seven days.
 
 Each connection is keyed by Google `sub`, not the email label. One Cohub user may connect multiple Google accounts, but each Google account belongs to one Cohub user at a time because revocation affects the whole grant. Connect through Library → Connections or use the same actions through `client.connections` and the CLI:
 

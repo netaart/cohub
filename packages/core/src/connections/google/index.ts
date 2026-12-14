@@ -7,11 +7,11 @@ import { driveActions } from "./drive.js";
 import { draftActions, gmailActions, sendActions } from "./gmail.js";
 import { sheetsActions } from "./sheets.js";
 
-const required = ["openid", scope("userinfo.email")];
+const required = ["openid", scope("userinfo.email"), scope("userinfo.profile")];
 const implied = new Map(["drive", "documents", "spreadsheets", "calendar.events"].map((name) => [scope(name), scope(`${name}.readonly`)]));
 
 function expand(items: string[]) {
-  const result = new Set(items.map((item) => item === "email" ? scope("userinfo.email") : item));
+  const result = new Set(items.map((item) => item === "email" || item === "profile" ? scope(`userinfo.${item}`) : item));
   for (const [write, read] of implied) if (result.has(write)) result.add(read);
   return result;
 }
@@ -53,9 +53,9 @@ export function createGoogleConnector(gmail = true): ConnectorDefinition {
       },
     },
     async identify(ctx) {
-      const user = await api<{ sub: string; email: string }>(ctx, "oauth2/v3/userinfo");
+      const user = await api<{ sub: string; email: string; picture?: string }>(ctx, "oauth2/v3/userinfo");
       if (!user.sub || !user.email) throw new Error("Google account ID or email missing");
-      return { accountId: user.sub, label: user.email, avatarUrl: null };
+      return { accountId: user.sub, label: user.email, avatarUrl: user.picture || null };
     },
     actions: { ...driveActions, ...docsActions, ...sheetsActions, ...calendarActions, ...(gmail ? { ...gmailActions, ...draftActions, ...sendActions } : {}) },
   };

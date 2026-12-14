@@ -12,7 +12,7 @@ import {
 	COMPOSER_MENU_LAYER,
 	type ComposerMenuPlacement,
 } from "#lib/composer-expansion.ts";
-import ConnectorMark from "#lib/features/connections/ConnectorMark.svelte";
+import ConnectionAvatar from "#lib/features/connections/ConnectionAvatar.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import {
 	buildMentionView,
@@ -151,7 +151,7 @@ $effect(() => {
 			{#snippet subtitle()}{item.username ? `@${item.username}` : ""}{/snippet}
 		</ListRowText>
 	{:else if item.type === "connection"}
-		<ConnectorMark connector={item.connector} class="h-[var(--list-avatar-size)] w-[var(--list-avatar-size)]" />
+		<ConnectionAvatar connector={item.connector} name={item.name} avatarUrl={item.avatarUrl} seed={item.connectionId} size={LIST_ROW_AVATAR.compact} ring="ring-bg-content" />
 		<ListRowText tooltip={item.name}>
 			{#snippet title()}{@render highlighted(item.name)}{/snippet}
 			{#snippet subtitle()}{item.service}{/snippet}

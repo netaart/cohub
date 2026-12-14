@@ -335,8 +335,20 @@ export function createConnections(options: ConnectionsOptions) {
       : tokens;
   }
 
+  async function refreshAvatar(row: Row, connector: ConnectorDefinition, accessToken: string): Promise<void> {
+    try {
+      const account = await connector.identify({ accessToken, settings: row.settings, fetch: fetcher, signal: timeout() });
+      if (account.accountId !== row.accountId || !account.avatarUrl || account.avatarUrl === row.avatarUrl) return;
+      const [updated] = await db.update(userConnections)
+        .set({ avatarUrl: account.avatarUrl, updatedAt: sql`now()` })
+        .where(and(eq(userConnections.id, row.id), eq(userConnections.secret, row.secret)))
+        .returning();
+      if (updated) options.onChanged?.(updated.userId, updated);
+    } catch {}
+  }
+
   /** One process renews a row at a time: services that rotate refresh tokens accept each one only once. */
-  async function currentTokens(initial: Row, connector: ConnectorDefinition, due: (row: Row) => boolean): Promise<{ row: Row; sealed: Sealed }> {
+  async function currentTokens(initial: Row, connector: ConnectorDefinition, due: (row: Row) => boolean): Promise<{ row: Row; sealed: Sealed; avatar?: Promise<void> }> {
     let row = initial;
     for (;;) {
       if (row.status !== "active") throw reauthError(connector);
@@ -384,7 +396,8 @@ export function createConnections(options: ConnectionsOptions) {
       if (!saved) throw new ConnectionError(404, CODES.notFound, `Connection ${row.id} not found`);
       const rescoped = saved.scopes.length !== row.scopes.length || saved.scopes.some((scope) => !row.scopes.includes(scope));
       if (rescoped) options.onChanged?.(saved.userId, saved);
-      return { row: saved, sealed: { ...sealed, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken } };
+      const avatar = refreshAvatar(saved, connector, tokens.accessToken);
+      return { row: saved, sealed: { ...sealed, accessToken: tokens.accessToken, refreshToken: tokens.refreshToken }, avatar };
     }
   }
 
@@ -766,8 +779,9 @@ export function createConnections(options: ConnectionsOptions) {
         await inPool(rows, RENEW_CONCURRENCY, async (row) => {
           counts.due += 1;
           try {
-            await currentTokens(row, connectorOf(row.connector), (latest) => latest.renewAt !== null && latest.renewAt <= now);
+            const renewed = await currentTokens(row, connectorOf(row.connector), (latest) => latest.renewAt !== null && latest.renewAt <= now);
             counts.renewed += 1;
+            await renewed.avatar;
           } catch (error) {
             counts.failed += 1;
             onError?.(row, error);

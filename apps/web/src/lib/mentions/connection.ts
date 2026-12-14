@@ -11,6 +11,7 @@ export type ConnectionMentionSuggestion = {
 	connector: ConnectorId;
 	name: string;
 	service: string;
+	avatarUrl: string | null;
 };
 
 const MAX_CONNECTIONS = 50;
@@ -45,6 +46,7 @@ export function matchConnectionMentions(
 					connector: connection.connector,
 					name,
 					service,
+					avatarUrl: connection.avatarUrl,
 				},
 			};
 		})
