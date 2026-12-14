@@ -66,3 +66,58 @@ for(const [i,id] of ids.entries()){
   console.log('PRODUCT',id,data.attributes.productId??'group',data.attributes.state,screenshot?.attributes.assetDeliveryState?.state??'-',...editions.map(v=>v.id+' '+v.attributes.state));
   products.push({id,group,sub,path,screenshot,editions});
 }
+
+const relate=(type,id)=>({data:{type,id}});
+async function upload({sub,id,screenshot}) {
+  const fileName=sub?'plans.png':'packs.png';
+  const bytes=await readFile('screens/'+fileName);
+  assert.equal(createHash('sha256').update(bytes).digest('hex'),sub?'2c7dca5513c5dc6dc447c2f598f517d944ba94bea3dbd0a8c73a6fc1572388e4':'232a358ec154c4d2597b45462d3985b15bdf27359eca74fb7f54e3823ad2c484');
+  const sourceFileChecksum=createHash('md5').update(bytes).digest('hex');
+  const type=(sub?'subscription':'inAppPurchase')+'AppStoreReviewScreenshots';
+  const path='/v1/'+type;
+  const relationships=sub?{subscription:relate('subscriptions',id)}:{inAppPurchaseV2:relate('inAppPurchases',id)};
+  const asset=screenshot??(await api(path,'POST',{type,attributes:{fileName,fileSize:bytes.length},relationships})).data;
+  const url=path+'/'+asset.id;
+  let info=asset.attributes;
+  assert.equal(info.fileName,fileName);
+  assert.equal(info.fileSize,bytes.length);
+  if (info.assetDeliveryState.state==='AWAITING_UPLOAD') {
+    for (const op of info.uploadOperations) {
+      const result=await fetch(op.url,{method:op.method,headers:Object.fromEntries(op.requestHeaders.map(h=>[h.name,h.value])),body:bytes.subarray(op.offset,op.offset+op.length),signal:AbortSignal.timeout(30000)});
+      if (!result.ok) throw new Error('Upload failed '+result.status);
+    }
+    info=(await api(url,'PATCH',{type,id:asset.id,attributes:{uploaded:true,sourceFileChecksum}})).data.attributes;
+  }
+  for(let i=0;i<25 && info.assetDeliveryState.state==='UPLOAD_COMPLETE';i++){
+    await delay(1500);
+    info=(await api(url)).data.attributes;
+  }
+  console.log('SCREEN',id,info.assetDeliveryState);
+  assert.equal(info.assetDeliveryState.state,'COMPLETE');
+  if(info.sourceFileChecksum) assert.equal(info.sourceFileChecksum.toLowerCase(),sourceFileChecksum);
+}
+const batch=products.filter(p=>!p.group);
+for(let i=0;i<batch.length;i+=3) await Promise.all(batch.slice(i,i+3).map(upload));
+for(const platform of Object.keys(refs)){
+  const {item,review}=states[platform];
+  if(review.attributes.state==='UNRESOLVED_ISSUES' && item.attributes.state==='REJECTED'){
+    const result=await api('/v1/reviewSubmissionItems/'+item.id,'PATCH',{type:item.type,id:item.id,attributes:{resolved:true}});
+    console.log('UPDATE',platform,result.data.attributes.state);
+  }
+}
+const ios=refs.IOS;
+const current=async()=> (await api('/v1/reviewSubmissions/'+ios+'/items?include=appStoreVersion,subscriptionVersion,inAppPurchaseVersion,subscriptionGroupVersion')).data;
+for (const product of [...batch,products[9]]) {
+  const {id,group,sub,path}=product;
+  const data=(await api(path+'?include=versions'));
+  const editions=data.included.filter(v=>v.type.endsWith('Versions'));
+  assert.equal(editions.length,1);
+  const version=editions[0];
+  const name=group?'subscriptionGroupVersion':sub?'subscriptionVersion':'inAppPurchaseVersion';
+  assert.equal(version.type,name+'s');
+  console.log('PREPARE',id,data.data.attributes.state,version.attributes.state);
+  if((await current()).some(i=>i.relationships[name]?.data?.id===version.id)) continue;
+  const relationships={reviewSubmission:relate('reviewSubmissions',ios),[name]:relate(version.type,version.id)};
+  const result=await api('/v1/reviewSubmissionItems','POST',{type:'reviewSubmissionItems',relationships});
+  console.log('ATTACHED',id,result.data.attributes.state);
+}
