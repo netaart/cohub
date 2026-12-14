@@ -91,7 +91,7 @@ enum Processes {
 
 @MainActor
 enum ShellState {
-    private static let defaults = UserDefaults.standard
+    private static let defaults = UserDefaults(suiteName: "live.cohub.ios.iap-dev") ?? .standard
 
     static var hostId: String {
         if let id = defaults.string(forKey: "hostId") { return id }

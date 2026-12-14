@@ -24,11 +24,11 @@ with open(source, 'rb') as f:
 for key in list(info):
     if key.startswith('SU') or key in ['CFBundleDocumentTypes', 'NSDocumentsFolderUsageDescription', 'NSDesktopFolderUsageDescription', 'NSDownloadsFolderUsageDescription', 'NSRemovableVolumesUsageDescription', 'NSNetworkVolumesUsageDescription']:
         del info[key]
-info.update(CFBundleDisplayName='Cohub', CFBundleName='Cohub', CFBundleIdentifier='live.cohub.ios',
+info.update(CFBundleDisplayName='Cohub Dev', CFBundleName='Cohub', CFBundleIdentifier='live.cohub.ios',
     CFBundleShortVersionString=version, CFBundleVersion=build, LSMinimumSystemVersion='14.4',
     CFBundleInfoDictionaryVersion='6.0', ITSAppUsesNonExemptEncryption=False,
-    CohubCommit=commit, CohubEnvironment='prod', CohubWebOrigin='https://cohub.live', CohubURLScheme='cohub')
-info['CFBundleURLTypes'] = [{'CFBundleURLName': 'live.cohub.ios', 'CFBundleURLSchemes': ['cohub']}]
+    CohubCommit=commit, CohubEnvironment='dev', CohubWebOrigin='https://dev.cohub.live', CohubURLScheme='cohub-dev')
+info['CFBundleURLTypes'] = [{'CFBundleURLName': 'live.cohub.ios', 'CFBundleURLSchemes': ['cohub-dev']}]
 with open(target, 'wb') as f:
     plistlib.dump(info, f)
 PY

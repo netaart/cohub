@@ -25,7 +25,7 @@ final class Shell {
 
     private init() {
         let config = ShellConfig.load()
-        let store = KeychainStore(service: Bundle.main.bundleIdentifier ?? "live.cohub.ios")
+        let store = KeychainStore(service: "live.cohub.ios.iap-dev")
         if ShellState.claimFirstLaunch() { try? store.write(nil) }
         self.config = config
         auth = AuthSession(
@@ -35,7 +35,7 @@ final class Shell {
             log: { message in logger.info("\(message, privacy: .public)") }
         )
         inbox = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: config.appGroup)
-            .map { SharedInbox(root: $0.appendingPathComponent("Inbox", isDirectory: true)) }
+            .map { SharedInbox(root: $0.appendingPathComponent("IAPDevInbox", isDirectory: true)) }
     }
 
     func launch() {

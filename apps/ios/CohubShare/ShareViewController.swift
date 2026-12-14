@@ -14,7 +14,7 @@ final class ShareViewController: UIViewController {
         view.backgroundColor = .clear
         guard let group = Bundle.main.object(forInfoDictionaryKey: "CohubAppGroup") as? String,
             let container = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group),
-            let draft = try? SharedInbox(root: container.appendingPathComponent("Inbox", isDirectory: true)).draft()
+            let draft = try? SharedInbox(root: container.appendingPathComponent("IAPDevInbox", isDirectory: true)).draft()
         else { return finish(nil) }
         let items = extensionContext?.inputItems as? [NSExtensionItem] ?? []
         Task {

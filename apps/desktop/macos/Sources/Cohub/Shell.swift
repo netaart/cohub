@@ -28,12 +28,12 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         for tab in self.allTabs { tab.emit(HostProtocol.Event.billingChanged, nil) }
     }
     private lazy var authConfig: AuthConfig = {
-        guard let endpoint = URL(string: "https://auth.neta.art/"), let redirect = URL(string: self.config.origin.origin + HostProtocol.authCallbackPath) else {
+        guard let endpoint = URL(string: "https://dev-auth.neta.art/"), let redirect = URL(string: self.config.origin.origin + HostProtocol.authCallbackPath) else {
             preconditionFailure("Malformed sign-in configuration")
         }
-        return AuthConfig(endpoint: endpoint, appId: "kpwepos08jz70jy20d3hg", redirectURI: redirect, apiResource: "https://api.talesofai")
+        return AuthConfig(endpoint: endpoint, appId: "grxctv83gvvo2wcmcb8xp", redirectURI: redirect, apiResource: "https://api.talesofai")
     }()
-    private lazy var auth = AuthSession(store: KeychainStore(service: Bundle.main.bundleIdentifier ?? "live.cohub.ios"), config: authConfig)
+    private lazy var auth = AuthSession(store: KeychainStore(service: "live.cohub.ios.iap-dev"), config: authConfig)
     #else
     private var updater: SPUStandardUpdaterController?
     #endif
@@ -371,7 +371,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         handlers[M.authSignOut] = { [weak self] _ in
             guard let self else { return false }
-            UserDefaults.standard.set(true, forKey: "forceLogin")
+            UserDefaults.standard.set(true, forKey: "devForceLogin")
             await self.auth.signOut()
             ShellState.shortcuts = []
             for tab in self.allTabs { tab.emit(HostProtocol.Event.authSignedOut, nil) }
@@ -406,12 +406,12 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         Task {
             defer { signingIn = false }
             do {
-                guard let grant = try await SignIn(anchor: window).run(authConfig, forceLogin: UserDefaults.standard.bool(forKey: "forceLogin"), provider: provider) else {
+                guard let grant = try await SignIn(anchor: window).run(authConfig, forceLogin: UserDefaults.standard.bool(forKey: "devForceLogin"), provider: provider) else {
                     return signInEnded(HostProtocol.AuthFlowOutcome.canceled, tab: tab)
                 }
                 try await auth.completeSignIn(code: grant.code, verifier: grant.verifier)
                 purchases.start()
-                UserDefaults.standard.set(false, forKey: "forceLogin")
+                UserDefaults.standard.set(false, forKey: "devForceLogin")
                 signInEnded(HostProtocol.AuthFlowOutcome.signedIn, tab: tab)
                 for other in allTabs where other !== tab { other.refresh() }
                 tab?.load(path.flatMap { WebOrigin.isInAppPath($0) ? $0 : nil } ?? "/")

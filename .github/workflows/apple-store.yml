@@ -75,8 +75,8 @@ jobs:
     needs: build
     if: >-
       vars.APPLE_TEAM_ID != '' && github.event_name != 'pull_request' &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')) &&
-      (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag')
+      github.ref == 'refs/heads/codex/apple-iap-dev-testflight' &&
+      github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     environment: ${{ matrix.platform == 'ios' && 'ios-release' || 'desktop-release' }}
     timeout-minutes: 45
@@ -143,8 +143,8 @@ jobs:
         uses: apple-actions/xcodebuild@v1.3.0
         with:
           project: apps/ios/Cohub.xcodeproj
-          scheme: Cohub
-          configuration: Release
+          scheme: Cohub Dev
+          configuration: Release Dev
           destination: generic/platform=iOS
           action: archive
           archive-path: ${{ runner.temp }}/Cohub.xcarchive
@@ -152,6 +152,7 @@ jobs:
           export-path: ${{ runner.temp }}/cohub-ios-export
           build-number: ${{ github.run_number }}.${{ github.run_attempt }}
           build-settings: |
+            COHUB_BUNDLE_ID=live.cohub.ios
             CODE_SIGN_STYLE=Manual
             CODE_SIGN_IDENTITY=Apple Distribution
             DEVELOPMENT_TEAM=${{ vars.APPLE_TEAM_ID }}
@@ -168,6 +169,27 @@ jobs:
           APP_PROFILE_PATH: ${{ steps.signing.outputs.profile-path }}
           COHUB_ICON_MODULES: ${{ runner.temp }}/cohub-icons/node_modules
         run: bash apps/desktop/macos/scripts/bundle-app-store.sh "$VERSION" "$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT"
+      - name: Verify TestFlight app environment
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          if [[ "$PLATFORM" == ios ]]; then
+            artifacts=("$RUNNER_TEMP/cohub-ios-export/"*.ipa)
+            unzip -q "${artifacts[0]}" -d "$RUNNER_TEMP/dev-check"
+            app="$RUNNER_TEMP/dev-check/Payload/Cohub.app"
+            info="$app/Info.plist"
+            test "$(plutil -extract CohubApiOrigin raw "$info")" = https://api-dev.cohub.live
+            test "$(plutil -extract CohubLogtoEndpoint raw "$info")" = https://dev-auth.neta.art/
+          else
+            app=apps/desktop/macos/dist/app-store/Cohub.app
+            info="$app/Contents/Info.plist"
+          fi
+          test "$(plutil -extract CFBundleIdentifier raw "$info")" = live.cohub.ios
+          test "$(plutil -extract CohubEnvironment raw "$info")" = dev
+          test "$(plutil -extract CohubWebOrigin raw "$info")" = https://dev.cohub.live
+          codesign -d --entitlements :- "$app" > "$RUNNER_TEMP/dev-entitlements.plist"
+          grep -q 'webcredentials:dev.cohub.live' "$RUNNER_TEMP/dev-entitlements.plist"
       - uses: actions/upload-artifact@v7
         with:
           name: cohub-${{ matrix.platform }}-app-store
