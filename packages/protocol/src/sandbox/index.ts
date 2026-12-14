@@ -23,6 +23,7 @@ export type SandboxStatus = (typeof SANDBOX_STATUSES)[number];
 
 export const RPC_METHODS = [
   "fs.read",
+  "fs.readChunk",
   "fs.write",
   "fs.edit",
   "fs.mkdir",
@@ -343,6 +344,8 @@ export type FsStatResult = {
   mtimeMs?: number;
   /** Metadata change time in epoch milliseconds when available. */
   ctimeMs?: number;
+  /** Opaque version for bounded fs.readChunk reads. Absent on older Runtimes. */
+  readVersion?: string;
   isFile?: boolean;
 };
 
@@ -534,6 +537,10 @@ export type RpcRequestMap = {
   "fs.read": {
     params: FsReadParams;
     result: FsReadResult;
+  };
+  "fs.readChunk": {
+    params: { path: string; version: string; offset: number; length: number };
+    result: { contentBase64: string };
   };
   "fs.write": {
     params: FsWriteParams;

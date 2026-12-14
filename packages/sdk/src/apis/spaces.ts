@@ -636,7 +636,7 @@ export class SpaceFilesApi {
     const deadline = createSpaceFileDeadlineSignal(options.signal, timeoutMs);
     const read = () => this.read(path, options.fetch, deadline.signal).catch((error: unknown) => {
       // Too large to read inline (local runtimes): stream the bytes instead.
-      if (error instanceof SpaceFsError && error.status === 413) return null;
+      if (isHttpErrorCode(error, "file_too_large")) return null;
       throw error;
     });
     let file: SpaceFileRead | null;

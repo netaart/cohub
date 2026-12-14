@@ -30,6 +30,23 @@ test("a file still being prepared at the deadline throws instead of reading as m
   await assert.rejects(files.get("v.mp4", { timeoutMs: 300 }), (error) => error instanceof HttpError && error.code === "file_preparing");
 });
 
+test("saving an oversized Local Space file uses the authenticated download instead of the inline viewer", async () => {
+  const bytes = new Uint8Array(10 * 1024 * 1024 + 1);
+  bytes[bytes.length - 1] = 255;
+  const files = setup({
+    "GET /api/spaces/s/fs/file": () => ({ status: 413, body: { code: "file_too_large" } }),
+    "GET /api/spaces/s/fs/download": (url, init) => {
+      assert.equal(url.searchParams.get("path"), "videos/a & b.mp4");
+      assert.equal(new Headers(init?.headers).get("authorization"), "Bearer token");
+      return new Response(bytes, { headers: { "content-type": "video/mp4" } });
+    },
+  });
+  const saved = await files.saveSource("videos/a & b.mp4");
+  assert.equal(saved.kind, "blob");
+  assert.equal(saved.filename, "a & b.mp4");
+  assert.deepEqual(await saved.blob.bytes(), bytes);
+});
+
 test("get returns null only when the file is missing", async () => {
   const files = setup({
     "GET /api/spaces/s/fs/file": (url) => {
