@@ -270,8 +270,8 @@ cohub references aggregate <space-id> --group-by day --days 30
   - 在非交互脚本中执行 `cohub spaces invites revoke <code>` 必须加 `-y` / `--yes`。
   - 访问或接受不存在、已过期、已撤销或已达使用上限的邀请链接会返回 HTTP `410`。
 - **访问策略角色校验（HTTP 400）：**
-  - Space 级与 Chat 级的 `anonymous_user` 均只允许 `guest` 或 `null`（`access role must be guest or null`）。尽管 `cohub spaces sessions access set --help` 提示列出 `host|builder|guest|null`，服务端接口会拒绝匿名访客设为 `host` 或 `builder`。
-  - `signed_in_user` 只允许 `builder`、`guest` 或 `null`（不能通过默认策略授予 `host`）。
+  - Space 级与 Chat 级的 `anonymous_user` 均只允许 `guest` 或 `null`（`access role must be guest or null`）。
+  - Space 级策略的 `signed_in_user` 允许 `builder`、`guest` 或 `null`（不能通过默认策略授予 `host`）。Chat 级策略的两个字段都只允许 `guest` 或 `null`（`session access role must be guest or null`）：分享出去的 Chat 对非成员只读。
   - 执行 `cohub spaces access set` 时若未提供任何标志，会报错 `Nothing to update`。
 - **访客页 App 不符合条件（HTTP 400）：** `cohub spaces config <space> --guest-app <app>` 要求目标 App 属于当前 Space、已发布且可见性为 `public`，否则返回 `guest_app_invalid`。若已绑定的访客页 App 后续被下架或改为 `space` 可见性，访客会自动回退到默认页，设置页显示 **App 不可用**。
 - **应用长期访问接口限制（HTTP 403 / 404）：** App Action 执行令牌本身无权调用 `spaces app-access ls` 或 `revoke`。非 Host 成员只能撤销自己创建的长期访问授权，尝试撤销他人授权返回 `403`。

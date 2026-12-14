@@ -1070,6 +1070,7 @@ export type SessionMessagesPaginatedResponse = {
 
 export type SessionTurnsPaginatedResponse = {
   session: SessionRecord;
+  access?: SpaceAccess;
   turns: SessionTurnRecord[];
   hasMore: boolean;
   nextCursor: number | undefined;

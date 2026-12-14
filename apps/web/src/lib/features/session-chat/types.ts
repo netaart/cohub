@@ -1,3 +1,4 @@
+import type { Permission } from "@neta-art/cohub";
 import type { ResolveWorkspaceAsset } from "#lib/workspace-assets.ts";
 import type { WorkspaceFileLinkTarget } from "#lib/workspace-file-links.ts";
 
@@ -10,6 +11,8 @@ export type SessionChatRoute =
 export type SessionChatAccess = {
 	spaceLoadError: string;
 	spaceHasMinimalAccess: boolean;
+	workspaceDataAllowed: boolean;
+	spacePermissions: readonly Permission[] | undefined;
 	canCreateSession: boolean;
 	bootstrapping: boolean;
 };

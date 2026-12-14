@@ -257,11 +257,18 @@ async function resolveNonMemberRole(input: {
 }): Promise<SpaceRole | null> {
   const audience = resolveAudience(input.user);
   const sessionPolicy = input.sessionId ? await input.store.getAccessPolicy("session", input.sessionId) : null;
-  const effectivePolicy = sessionPolicy ?? await input.store.getAccessPolicy("space", input.spaceId);
-  if (!effectivePolicy) return null;
-  return audience === "signed_in_user"
-    ? (effectivePolicy.signedInUserRole ?? effectivePolicy.anonymousUserRole ?? null)
-    : (effectivePolicy.anonymousUserRole ?? null);
+  if (sessionPolicy) return nonMemberRole(audience, sessionPolicy, null);
+  return nonMemberRole(audience, null, await input.store.getAccessPolicy("space", input.spaceId));
+}
+
+/** A shared session is read-only for non-members, including rows written before that rule. */
+function nonMemberRole(audience: Audience, sessionPolicy: AccessPolicy | null | undefined, spacePolicy: AccessPolicy | null): SpaceRole | null {
+  const policy = sessionPolicy ?? spacePolicy;
+  if (!policy) return null;
+  const role = audience === "signed_in_user"
+    ? (policy.signedInUserRole ?? policy.anonymousUserRole ?? null)
+    : (policy.anonymousUserRole ?? null);
+  return sessionPolicy && role ? "guest" : role;
 }
 
 export async function hasPermission(input: {
@@ -321,11 +328,7 @@ export async function filterSessionsByPermission<TSession extends SpaceSessionLi
   const sessionPolicyMap = new Map(sessionPolicyEntries);
 
   return input.sessions.filter((session) => {
-    const effective = sessionPolicyMap.get(session.id) ?? resolvedSpacePolicy;
-    if (!effective) return false;
-    const role = audience === "signed_in_user"
-      ? (effective.signedInUserRole ?? effective.anonymousUserRole ?? null)
-      : (effective.anonymousUserRole ?? null);
+    const role = nonMemberRole(audience, sessionPolicyMap.get(session.id), resolvedSpacePolicy);
     return role !== null && roleHasPermission(role, input.permission);
   });
 }
@@ -418,11 +421,7 @@ export function createBatchDrizzlePermissionStore(db: DrizzlePermissionDb): Perm
       const sessionPolicyMap = new Map(sessionPolicyRows.map((policy) => [policy.resourceId, policy]));
 
       return input.sessions.filter((session) => {
-        const effective = sessionPolicyMap.get(session.id) ?? resolvedSpacePolicy;
-        if (!effective) return false;
-        const role = audience === "signed_in_user"
-          ? (effective.signedInUserRole ?? effective.anonymousUserRole ?? null)
-          : (effective.anonymousUserRole ?? null);
+        const role = nonMemberRole(audience, sessionPolicyMap.get(session.id), resolvedSpacePolicy);
         return role !== null && roleHasPermission(role, input.permission);
       });
     },
@@ -465,10 +464,7 @@ export function createBatchDrizzlePermissionStore(db: DrizzlePermissionDb): Perm
             ),
           );
         for (const policy of policies) {
-          const role =
-            audience === "signed_in_user"
-              ? (policy.signedInUserRole ?? policy.anonymousUserRole ?? null)
-              : (policy.anonymousUserRole ?? null);
+          const role = nonMemberRole(audience, null, policy);
           if (role && roleHasPermission(role, input.permission)) allowed.add(policy.resourceId);
         }
       }

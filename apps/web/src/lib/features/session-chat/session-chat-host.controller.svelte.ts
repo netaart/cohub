@@ -29,10 +29,12 @@ import {
 	extractBillingPayload,
 	type HarnessKind,
 	HttpError,
+	type Permission,
 	type SessionRecord,
 } from "@neta-art/cohub";
 import { tick, untrack } from "svelte";
 import { classifyAccessError } from "#lib/access/access-state.ts";
+import { resolveSessionCapabilities } from "#lib/access/session-capabilities.ts";
 import type { SessionListForkRecord } from "#lib/cache/db.ts";
 import { getCacheUserKey } from "#lib/cache/keys.ts";
 import { sessionTurnsRepo } from "#lib/cache/repositories/session-turns-repo.ts";
@@ -288,9 +290,11 @@ setSpaceGenerationLastReleaseHandler((spaceId) => {
 export function createSessionChatHost(options: SessionChatHostOptions) {
 	let spaceId = $state("");
 	let route = $state<SessionChatRoute>({ kind: "none" });
-	let access = $state<SessionChatAccess>({
+	let access = $state.raw<SessionChatAccess>({
 		spaceLoadError: "",
 		spaceHasMinimalAccess: false,
+		workspaceDataAllowed: false,
+		spacePermissions: undefined,
 		canCreateSession: false,
 		bootstrapping: false,
 	});
@@ -388,6 +392,18 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			: activeSessionId
 				? (sessionStateById[activeSessionId] ?? null)
 				: null,
+	);
+	const workspaceDataAllowed = $derived(access.workspaceDataAllowed);
+	const spacePermissions = $derived(access.spacePermissions);
+	let sessionPermissionsById = $state.raw<
+		Record<string, readonly Permission[]>
+	>({});
+	const activeSessionCapabilities = $derived(
+		resolveSessionCapabilities(
+			spacePermissions,
+			activeSessionId ? sessionPermissionsById[activeSessionId] : undefined,
+			authStore.isAuthenticated,
+		),
 	);
 	const activeSessionInitialLoadingVisible = $derived.by(() =>
 		Boolean(
@@ -530,13 +546,20 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	}
 	$effect(() => {
 		const target = spaceId;
-		if (!target) return;
+		if (!target || !workspaceDataAllowed) return;
 		void loadRuntimeCatalog();
 		const refresh = () => {
 			if (document.visibilityState === "visible") void loadRuntimeCatalog();
 		};
 		window.addEventListener("focus", refresh);
 		return () => window.removeEventListener("focus", refresh);
+	});
+	$effect(() => {
+		if (!spaceId || !workspaceDataAllowed) return;
+		untrack(() => {
+			void loadGenerationModelsCatalog();
+			void loadPromptTemplates();
+		});
 	});
 	const composerMode = $derived(composerSelection.mode);
 	const composerRunsLlm = $derived(
@@ -644,6 +667,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	$effect(() => {
 		const shouldLoad =
 			authStore.loaded &&
+			workspaceDataAllowed &&
 			(composerMode === "generate" ||
 				activeSessionLastGenerationModelId !== null);
 		const authIdentity = authStore.userUuid ?? authStore.claims?.sub ?? "guest";
@@ -1999,6 +2023,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	}
 
 	async function refreshSessionsList() {
+		if (!workspaceDataAllowed) return;
 		if (refreshSessionsListInFlight) {
 			refreshSessionsListQueued = true;
 			return refreshSessionsListInFlight;
@@ -2278,6 +2303,11 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 						limit: 30,
 					});
 				if (!guard.isCurrent()) return;
+				if (response.access)
+					sessionPermissionsById = {
+						...sessionPermissionsById,
+						[sessionId]: response.access.permissions,
+					};
 				await syncGenerationStateFromTail(
 					sessionId,
 					response.turns,
@@ -5206,7 +5236,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		draftSessionModelManuallySelected = false;
 		promptTemplatesCtrl.restore(nextSpaceId);
 		skillsCtrl.restore(nextSpaceId);
-		void loadPromptTemplates();
 		loadSessionScrollAnchors();
 		route = { kind: "none" };
 	}
@@ -5215,6 +5244,8 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		return (
 			current.spaceLoadError === next.spaceLoadError &&
 			current.spaceHasMinimalAccess === next.spaceHasMinimalAccess &&
+			current.workspaceDataAllowed === next.workspaceDataAllowed &&
+			current.spacePermissions === next.spacePermissions &&
 			current.canCreateSession === next.canCreateSession &&
 			current.bootstrapping === next.bootstrapping
 		);
@@ -5447,6 +5478,12 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		},
 		get access() {
 			return access;
+		},
+		get workspaceDataAllowed() {
+			return workspaceDataAllowed;
+		},
+		get activeSessionCapabilities() {
+			return activeSessionCapabilities;
 		},
 		get isNewSessionRoute() {
 			return isNewSessionRoute;

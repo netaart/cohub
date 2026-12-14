@@ -47,6 +47,10 @@ import {
 	pauseLayoutTweensOnWindowResize,
 	type ResizeStart,
 } from "#lib/layout/pointer-resize.ts";
+import {
+	readShellChrome,
+	readSpaceAccessLevel,
+} from "#lib/layout/shell-chrome.svelte.ts";
 import { startLiveLists } from "#lib/lists/live-lists.ts";
 import { resolveAppArea, shouldHideMobileTabBar } from "#lib/mobile-nav.ts";
 import { DURATION_PANEL } from "#lib/motion.ts";
@@ -63,7 +67,7 @@ import { authStore } from "#lib/stores/auth.svelte.ts";
 import { initSpacePinRealtime } from "#lib/stores/space-pins.svelte.ts";
 import { LEFT_SIDEBAR_RAIL, uiState } from "#lib/stores/ui.svelte.ts";
 import { installViewportOffsetGuard } from "#lib/viewport-offset-guard.ts";
-import { resolveWorkspaceSpaceId } from "#lib/workspace-route.ts";
+import { resolveWorkspaceRouteContext } from "#lib/workspace-route.ts";
 
 const VCONSOLE_DISABLED_STORAGE_KEY = "cohub:vconsole-disabled";
 
@@ -83,19 +87,33 @@ onNavigate((navigation) => {
 const currentPath = $derived(page.url.pathname);
 const isNarrowShell = $derived(useNarrowShell());
 const isMediumShell = $derived(useMediumShell());
-const showMobileTabBar = $derived(
-	isNarrowShell && !shouldHideMobileTabBar(currentPath),
-);
 const sidebarArea = $derived(resolveAppArea(currentPath));
 // Per-space layout prefs (sidebar width/collapsed) and the page-wide Space
 // theme. Workspace space only — never sessions-inbox draft targets (those use
 // newChatSpaceId, not spaceId).
-const currentLayoutSpaceId = $derived(
-	resolveWorkspaceSpaceId({
+const currentLayoutRoute = $derived(
+	resolveWorkspaceRouteContext({
 		pathname: currentPath,
-		pageData: page.data as { spaceId?: unknown },
+		pageData: page.data as { spaceId?: unknown; sessionId?: unknown },
 		params: { id: page.params.id },
 	}),
+);
+const currentLayoutSpaceId = $derived(currentLayoutRoute.spaceId);
+const readerChrome = $derived(
+	readShellChrome(currentLayoutRoute, {
+		isAuthenticated: authStore.isAuthenticated,
+		userUuid: authStore.userUuid,
+	}) === "reader",
+);
+const themeSpaceId = $derived(
+	readerChrome &&
+		currentLayoutSpaceId &&
+		readSpaceAccessLevel(currentLayoutSpaceId) !== "full"
+		? null
+		: currentLayoutSpaceId,
+);
+const showMobileTabBar = $derived(
+	isNarrowShell && !readerChrome && !shouldHideMobileTabBar(currentPath),
 );
 let showHelpPanel = $state(false);
 let showAbout = $state(false);
@@ -258,7 +276,8 @@ $effect(() => {
 	const swipe = attachDrawerSwipe(document, {
 		viewportWidth: () => window.innerWidth,
 		paused: () => pointerDrag.active || mediaLightbox.open,
-		hasDrawer: (side) => side === "left" || uiState.mobileRightDrawerAvailable,
+		hasDrawer: (side) =>
+			side === "left" ? !readerChrome : uiState.mobileRightDrawerAvailable,
 		isOpen: (side) =>
 			side === "left"
 				? uiState.mobileDrawerOpen
@@ -372,11 +391,12 @@ onMount(() => {
     <CenteredLoading label={m.shell_loading({}, { locale })} size="page" />
   </main>
 {:else}
-  <CustomThemeLayers spaceId={currentLayoutSpaceId} />
+  <CustomThemeLayers spaceId={themeSpaceId} />
   <div
     class="app-shell safe-area-top h-full min-h-0 overflow-hidden flex flex-col min-[680px]:flex-row text-text-primary font-sans text-[13px] leading-[1.6] {showMobileTabBar ? 'max-[679px]:[--safe-area-bottom:0px]' : ''}"
-    style:--shell-rail-width={`${isNarrowShell ? 0 : leftSidebarShellWidth}px`}
+    style:--shell-rail-width={`${isNarrowShell || readerChrome ? 0 : leftSidebarShellWidth}px`}
   >
+    {#if !readerChrome}
     <!-- Desktop & medium foldable sidebar — icon rail at 680–959px, full sidebar at >= 960px -->
     <!-- z-30 keeps collapsed rail flyouts above main workspace stacking contexts.
          Width-only panel-shell: the icon rail stays interactive (no --collapsed). -->
@@ -395,6 +415,7 @@ onMount(() => {
     {#if !effectiveLeftSidebarCollapsed}
       <ResizeHandle label={m.nav_resize_sidebar({}, { locale })} resize={resizeLeftSidebar} />
     {/if}
+    {/if}
 
     <!-- Main content area — named VT surface only while session nav is active -->
     <main class="flex-1 min-h-0 flex flex-col min-w-0 overflow-hidden mobile-drawer-gesture-surface mobile-session-vt-surface">
@@ -411,11 +432,13 @@ onMount(() => {
   </div>
 
   <!-- Mobile left drawer — outside flex container to avoid stacking context issues -->
-  <MobileSidebarDrawer
-    dragOffsetPx={leftDragOffsetPx ?? 0}
-    isDragging={isLeftDragging}
-    {isDrawerVisible}
-  />
+  {#if !readerChrome}
+    <MobileSidebarDrawer
+      dragOffsetPx={leftDragOffsetPx ?? 0}
+      isDragging={isLeftDragging}
+      {isDrawerVisible}
+    />
+  {/if}
 
   <!-- Global media lightbox -->
   <MediaLightbox />

@@ -434,6 +434,14 @@ const sidebarSessionItems = $derived.by(() =>
 const currentSpace = $derived(
 	currentSpaceId ? (spaces.find((s) => s.id === currentSpaceId) ?? null) : null,
 );
+const canStartChat = $derived(
+	!currentSpace?.access ||
+		currentSpace.access.permissions.includes("session.prompt.readonly"),
+);
+const canSaveCheckpoint = $derived(
+	!currentSpace?.access ||
+		currentSpace.access.permissions.includes("checkpoint.edit"),
+);
 const canAssignLabels = $derived(
 	Boolean(currentSpace?.access?.permissions?.includes("space.label.assign")),
 );
@@ -3261,6 +3269,7 @@ $effect(() => {
             {/if}
           </button>
           {#if currentSpace}
+            {#if canStartChat}
             <button
               type="button"
               class="new-chat-collapsed primary-key relative flex h-8 w-8 items-center justify-center rounded-[6px] bg-transparent text-brand transition-colors duration-100 hover:bg-brand-muted hover:text-brand"
@@ -3275,6 +3284,7 @@ $effect(() => {
                 <Plus class="h-4 w-4" />
               {/if}
             </button>
+            {/if}
             <button
               type="button"
               class="flex h-8 w-8 items-center justify-center rounded-[6px] transition-colors duration-100 {currentSpacePath === toSpaceIdPath(buildSpaceSettingsRoute(currentSpaceId!)) ? 'bg-bg-active text-text-primary' : 'text-text-tertiary hover:bg-bg-hover hover:text-text-secondary'}"
@@ -3293,6 +3303,7 @@ $effect(() => {
             >
               <Activity class="h-4 w-4" />
             </button>
+            {#if canSaveCheckpoint}
             <button
               type="button"
               class="flex h-8 w-8 items-center justify-center rounded-[6px] text-text-tertiary transition-colors duration-100 hover:bg-bg-hover hover:text-text-secondary"
@@ -3302,6 +3313,7 @@ $effect(() => {
             >
               <Save class="h-4 w-4" />
             </button>
+            {/if}
           {/if}
         </div>
 
@@ -3542,6 +3554,7 @@ $effect(() => {
     <!-- Action Buttons -->
     {#if currentSpace}
       <div class="px-1.5 py-1.5 shrink-0 space-y-[2px]">
+        {#if canStartChat}
         <button
           type="button"
           class="primary-key flex w-full items-center gap-2 rounded-[var(--sidebar-primary-action-radius)] border border-[color:var(--sidebar-primary-action-border)] bg-[var(--sidebar-primary-action-bg)] px-1.5 py-1.5 text-[var(--sidebar-primary-action-fg)] transition-colors duration-100 hover:bg-[var(--sidebar-primary-action-bg-hover)] disabled:cursor-not-allowed disabled:opacity-50"
@@ -3559,6 +3572,7 @@ $effect(() => {
             <span class="ml-auto hidden rounded-[4px] border border-[color:var(--sidebar-primary-action-fg)]/20 px-1.5 py-px font-mono text-[10px] text-[color:var(--sidebar-primary-action-fg)]/80 xl:inline">⌘O</span>
           {/if}
         </button>
+        {/if}
         <button
           type="button"
           class="flex items-center gap-2 w-full px-1.5 py-1.5 rounded-[5px] text-text-tertiary hover:text-text-primary hover:bg-bg-hover transition-colors duration-100 disabled:opacity-50"
@@ -3577,6 +3591,7 @@ $effect(() => {
           <Activity class="w-3.5 h-3.5 shrink-0" />
           <span class="text-[12px] font-medium">{m.nav_activity({}, { locale })}</span>
         </button>
+        {#if canSaveCheckpoint}
         <button
           type="button"
           class="flex items-center gap-2 w-full px-1.5 py-1.5 rounded-[5px] text-text-tertiary hover:text-text-primary hover:bg-bg-hover transition-colors duration-100 disabled:opacity-50"
@@ -3586,6 +3601,7 @@ $effect(() => {
           <Save class="w-3.5 h-3.5 shrink-0" />
           <span class="text-[12px] font-medium">{m.sidebar_new_save({}, { locale })}</span>
         </button>
+        {/if}
         {#if createSessionError}
           <div class="px-2 py-1 text-[11px] text-error-soft">{createSessionError}</div>
         {/if}

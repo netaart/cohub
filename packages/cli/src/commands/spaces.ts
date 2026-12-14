@@ -2389,13 +2389,13 @@ function registerSessionAccess(sessionsCmd: Command): void {
   accessCmd
     .command("set <id>")
     .description("Set session anonymous access")
-    .option("--anonymous <role>", "Anonymous role (host|builder|guest|null)")
+    .option("--anonymous <role>", "Anonymous role (guest|null)")
     .option("--json", "Output as JSON")
     .action(async (id: string, opts: { anonymous?: string; json?: boolean }) => {
       const client = createClient();
       try {
         const policy = await client.sessionAccess.set(id, {
-          anonymous_user: parseNullableRole(opts.anonymous, "anonymous role"),
+          anonymous_user: opts.anonymous === undefined || opts.anonymous === "null" ? null : parseChoice(opts.anonymous, "anonymous role", ["guest"] as const),
         });
         if (jsonRequested(opts)) return outJson(policy);
         ok("Session access updated");

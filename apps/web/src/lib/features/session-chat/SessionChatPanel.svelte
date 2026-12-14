@@ -14,7 +14,7 @@ import {
 	Upload,
 } from "lucide-svelte";
 import type { Snippet } from "svelte";
-import { onMount, untrack } from "svelte";
+import { untrack } from "svelte";
 import {
 	createBackgroundCommands,
 	provideBackgroundCommands,
@@ -97,8 +97,8 @@ let {
 const locale = $derived(getLocale());
 
 // Only the chat needs model catalogs.
-onMount(() => {
-	void host.loadModelsCatalog();
+$effect(() => {
+	if (host.workspaceDataAllowed) untrack(() => void host.loadModelsCatalog());
 });
 
 // Chat markdown resolves workspace-relative images and media to workspace
@@ -108,7 +108,7 @@ provideSessionRelations(untrack(() => host.relations));
 provideBackgroundCommands(
 	createBackgroundCommands(
 		() => host.spaceId,
-		() => host.activeSessionId,
+		() => (host.workspaceDataAllowed ? host.activeSessionId : null),
 	),
 );
 provideDisplayReplay(() => host.spaceId);
@@ -116,6 +116,7 @@ provideTurnSpeech(() => host.spaceId);
 provideHookLogs(() => host.spaceId);
 
 const access = $derived(host.access);
+const capabilities = $derived(host.activeSessionCapabilities);
 const activeSessionState = $derived(host.activeSessionState);
 const activeSessionId = $derived(host.activeSessionId);
 const isNewSessionRoute = $derived(host.isNewSessionRoute);
@@ -287,7 +288,7 @@ $effect(() => {
 });
 
 const canAcceptDraftDrop = $derived(
-	Boolean(activeSessionState || isNewSessionRoute),
+	capabilities.prompt && Boolean(activeSessionState || isNewSessionRoute),
 );
 
 const canAskAboutMedia = $derived(
@@ -518,7 +519,7 @@ async function handleDraftDrop(event: DragEvent) {
 					onRequestIntermediateSync={host.onRequestIntermediateSync}
 					onMarkdownRenderStart={host.handleTimelineMarkdownRenderStart}
 					onMarkdownRendered={host.handleTimelineMarkdownRendered}
-					onForkTurn={host.handleForkTurn}
+					onForkTurn={capabilities.edit ? host.handleForkTurn : undefined}
 					forkingTurnId={host.forkingTurnId}
 					generationActions={host.generationActions}
 					generationModels={generationModelsCatalog}
@@ -539,6 +540,7 @@ async function handleDraftDrop(event: DragEvent) {
 			class:bg-chat-panel={!hasCustomPage}
 			class:chat-chrome--overlay={hasCustomPage}
 		>
+			{#if capabilities.prompt}
 			{#if followupQueue.length > 0}
 				<div class="chat-gutter-x">
 					<div
@@ -677,6 +679,7 @@ async function handleDraftDrop(event: DragEvent) {
 					generation={host.composerGeneration}
 				/>
 			</div>
+			{/if}
 		</div>
 		<TurnRail
 			turns={activeTurnRailItems}
@@ -719,7 +722,7 @@ async function handleDraftDrop(event: DragEvent) {
 		{#if host.hasUnread || !shouldAutoFollow || activeTurnRailItems.length > 1}
 			<div
 				class={`feedback-in pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 ${!host.hasUnread && host.shouldAutoFollow ? "lg:hidden" : ""}`}
-				style:bottom={`${Math.max(host.chatChromeHeight + 12, 96)}px`}
+				style:bottom={`${Math.max(host.chatChromeHeight + 12, capabilities.prompt ? 96 : 24)}px`}
 			>
 				<div
 					class="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border-subtle/80 bg-bg-primary/95 p-1 shadow-[0_4px_18px_rgba(0,0,0,0.16)] backdrop-blur-sm"

@@ -270,8 +270,8 @@ cohub references aggregate <space-id> --group-by day --days 30
   - `cohub spaces invites revoke <code>` requires `-y` / `--yes` when stdin/stdout is not a TTY.
   - Opening or accepting a missing, expired, revoked, or exhausted invite returns HTTP `410`.
 - **Role validation on access policies (HTTP 400):**
-  - `anonymous_user` only accepts `guest` or `null` on both Space and Chat policies (`access role must be guest or null`). Although `cohub spaces sessions access set --help` mentions `host|builder|guest|null`, the API rejects `host` and `builder` for anonymous visitors.
-  - `signed_in_user` only accepts `builder`, `guest`, or `null` (you cannot grant `host` via default policy).
+  - `anonymous_user` only accepts `guest` or `null` on both Space and Chat policies (`access role must be guest or null`).
+  - On Space policies, `signed_in_user` accepts `builder`, `guest`, or `null` (you cannot grant `host` via default policy). On Chat policies both fields accept only `guest` or `null` (`session access role must be guest or null`): a shared Chat is read-only for non-members.
   - Running `cohub spaces access set` with neither `--signed-in` nor `--anonymous` fails with `Nothing to update`.
 - **Invalid or unavailable guest App (HTTP 400):** `cohub spaces config <space> --guest-app <app>` fails with `guest_app_invalid` unless the App belongs to the same Space, is `published`, and has `public` visibility. If a configured guest App is later unpublished or changed to `space` visibility, visitors fall back to the default guest page and settings show **Unavailable App**.
 - **Offline App access restrictions (HTTP 403 / 404):** App Action execution tokens cannot call `spaces app-access ls` or `revoke`. Non-hosts can only revoke offline grants they personally created; other grants return `403`.

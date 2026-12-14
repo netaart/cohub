@@ -24,7 +24,10 @@ import {
 	TextCursorInput,
 	X,
 } from "lucide-svelte";
+import type { SessionCapabilities } from "#lib/access/session-capabilities.ts";
 import { floatNear } from "#lib/actions/portal.ts";
+import { appHomeHref } from "#lib/app-entry.ts";
+import { redirectToSignIn } from "#lib/auth-redirect.ts";
 import ColumnHeader from "#lib/components/ColumnHeader.svelte";
 import SessionStatsDetails from "#lib/components/SessionStatsDetails.svelte";
 import SpaceAvatar from "#lib/components/SpaceAvatar.svelte";
@@ -74,6 +77,10 @@ export type SpaceWorkspaceHeaderContext = {
 	canManageSessionAccess: boolean;
 	isActiveSessionPublic: boolean;
 	spaceHasMinimalAccess: boolean;
+	readerView: boolean;
+	signedIn: boolean;
+	workspaceDataAllowed: boolean;
+	capabilities: SessionCapabilities;
 	rightSidebarAvailable: boolean;
 	rightSidebarCollapsed: boolean;
 	/** Chats inbox only; a null `href` picks another Space for a draft. */
@@ -213,14 +220,16 @@ function handleSessionRenameKeydown(event: KeyboardEvent) {
 {/snippet}
 
 {#snippet HeaderActions()}
-	<SpaceRuntimeStatus
-		spaceId={context.spaceId}
-		canManage={context.space?.access?.permissions.includes("sandbox.manage") === true}
-		canView={context.space?.access?.permissions.includes("sandbox.view") === true}
-		canControl={context.space?.access?.permissions.includes("command.execute") === true}
-		people={context.onlineUsers}
-		onOpenDisplay={actions.openDisplay}
-	/>
+	{#if context.workspaceDataAllowed}
+		<SpaceRuntimeStatus
+			spaceId={context.spaceId}
+			canManage={context.space?.access?.permissions.includes("sandbox.manage") === true}
+			canView={context.space?.access?.permissions.includes("sandbox.view") === true}
+			canControl={context.space?.access?.permissions.includes("command.execute") === true}
+			people={context.onlineUsers}
+			onOpenDisplay={actions.openDisplay}
+		/>
+	{/if}
 	{#if context.activeSessionId && context.canManageSessionAccess}
 		<button
 			type="button"
@@ -267,28 +276,32 @@ function handleSessionRenameKeydown(event: KeyboardEvent) {
 						zIndex: 120,
 					}}
 				>
-					<button
-						type="button"
-						class="menu-item"
-						onclick={() => {
-							void actions.labelHeaderResource(resourceActionsRootEl);
-							actions.closeResourceActionMenu();
-						}}
-						role="menuitem"
-					>
-						<ListTree class="h-3.5 w-3.5" />
-						<span>{m.inline_label_as({}, { locale })}</span>
-					</button>
+					{#if context.capabilities.label}
+						<button
+							type="button"
+							class="menu-item"
+							onclick={() => {
+								void actions.labelHeaderResource(resourceActionsRootEl);
+								actions.closeResourceActionMenu();
+							}}
+							role="menuitem"
+						>
+							<ListTree class="h-3.5 w-3.5" />
+							<span>{m.inline_label_as({}, { locale })}</span>
+						</button>
+					{/if}
 					{#if context.routeView === "session" && context.activeSession}
 						<button type="button" class="menu-item" role="menuitem" onclick={() => { actions.closeResourceActionMenu(); statsOpen = true; }}>
 							<Gauge class="h-3.5 w-3.5" />
 							<span>{m.stats_menu({}, { locale })}</span>
 						</button>
 					{/if}
-					<button type="button" class="menu-item" onclick={actions.insertHeaderReference} role="menuitem">
-						<TextCursorInput class="h-3.5 w-3.5" />
-						<span>{m.space_header_insert_reference({}, { locale })}</span>
-					</button>
+					{#if context.capabilities.prompt}
+						<button type="button" class="menu-item" onclick={actions.insertHeaderReference} role="menuitem">
+							<TextCursorInput class="h-3.5 w-3.5" />
+							<span>{m.space_header_insert_reference({}, { locale })}</span>
+						</button>
+					{/if}
 					{#if context.routeView === "session" && context.activeSession}
 						{@const session = context.activeSession}
 						{@const pinned = sessionPins.isPinned(session.id)}
@@ -306,20 +319,22 @@ function handleSessionRenameKeydown(event: KeyboardEvent) {
 							{#if pinned}<PinOff class="h-3.5 w-3.5" />{:else}<Pin class="h-3.5 w-3.5" />{/if}
 							<span class="truncate">{pinned ? m.session_unpin({}, { locale }) : m.session_pin({}, { locale })}</span>
 						</button>
-						<button
-							type="button"
-							class="menu-item"
-							role="menuitem"
-							disabled={!archived && context.activeSessionRunning}
-							title={!archived && context.activeSessionRunning ? m.session_archive_running({}, { locale }) : undefined}
-							onclick={() => {
-								actions.closeResourceActionMenu();
-								runAction(actions.toggleSessionArchive);
-							}}
-						>
-							{#if archived}<ArchiveRestore class="h-3.5 w-3.5" />{:else}<Archive class="h-3.5 w-3.5" />{/if}
-							<span class="truncate">{archived ? m.session_unarchive({}, { locale }) : m.session_archive({}, { locale })}</span>
-						</button>
+						{#if context.capabilities.edit}
+							<button
+								type="button"
+								class="menu-item"
+								role="menuitem"
+								disabled={!archived && context.activeSessionRunning}
+								title={!archived && context.activeSessionRunning ? m.session_archive_running({}, { locale }) : undefined}
+								onclick={() => {
+									actions.closeResourceActionMenu();
+									runAction(actions.toggleSessionArchive);
+								}}
+							>
+								{#if archived}<ArchiveRestore class="h-3.5 w-3.5" />{:else}<Archive class="h-3.5 w-3.5" />{/if}
+								<span class="truncate">{archived ? m.session_unarchive({}, { locale }) : m.session_archive({}, { locale })}</span>
+							</button>
+						{/if}
 					{/if}
 				</div>
 			{/if}
@@ -352,17 +367,32 @@ function handleSessionRenameKeydown(event: KeyboardEvent) {
 <ColumnHeader inset="list">
 		{#snippet left()}
 			<div class="flex min-w-0 items-center gap-1.5 overflow-hidden">
-				<button
-					type="button"
-					class="header-action min-[680px]:hidden"
-					onclick={() => (uiState.mobileDrawerOpen = !uiState.mobileDrawerOpen)}
-					aria-label={m.space_header_toggle_nav({}, { locale })}
-				>
-					<Menu />
-				</button>
+				{#if context.readerView}
+					<a href={appHomeHref()} class="reader-mark" aria-label={m.sidebar_cohub_home({}, { locale })} title={m.sidebar_home({}, { locale })}>C</a>
+				{:else}
+					<button
+						type="button"
+						class="header-action min-[680px]:hidden"
+						onclick={() => (uiState.mobileDrawerOpen = !uiState.mobileDrawerOpen)}
+						aria-label={m.space_header_toggle_nav({}, { locale })}
+					>
+						<Menu />
+					</button>
+				{/if}
 				{#if showSessionTitle}
 					{#if context.spaceIdentity}
 						{@render SpaceCrumb(context.spaceIdentity)}
+					{:else if context.readerView}
+						<svelte:element
+							this={context.spaceHasMinimalAccess ? "span" : "a"}
+							href={context.spaceHasMinimalAccess ? undefined : buildSpaceRootRoute(context.spaceId)}
+							class="space-crumb"
+							title={spaceTitle}
+						>
+							<SpaceAvatar name={spaceTitle} profile={context.space?.publicProfile} seed={context.spaceId} size="xs" />
+							<span class="truncate max-sm:hidden">{spaceTitle}</span>
+						</svelte:element>
+						<span class="shrink-0 text-text-placeholder" aria-hidden="true">/</span>
 					{:else}
 						<a
 							href={buildSpaceRootRoute(context.spaceId)}
@@ -395,6 +425,8 @@ function handleSessionRenameKeydown(event: KeyboardEvent) {
 							<button type="button" class="shrink-0 rounded p-0.5 text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary" disabled={sessionRename.saving} onclick={actions.cancelSessionRename} title={m.common_cancel({}, { locale })}>
 								<X class="h-3.5 w-3.5" />
 							</button>
+						{:else if context.activeSession && !context.capabilities.edit}
+							<span class="min-w-0 flex-1 truncate text-[13px] text-text-secondary">{getSessionTitle(context.activeSession)}</span>
 						{:else}
 							<button
 								type="button"
@@ -429,6 +461,11 @@ function handleSessionRenameKeydown(event: KeyboardEvent) {
 		{#snippet right()}
 			<SpacePresenceStack users={context.onlineUsers} spaceId={context.spaceId} />
 			{@render HeaderActions()}
+			{#if context.readerView && !context.signedIn}
+				<button type="button" class="reader-sign-in" onclick={() => void redirectToSignIn()}>
+					{m.access_sign_in({}, { locale })}
+				</button>
+			{/if}
 		{/snippet}
 	</ColumnHeader>
 	{#if sessionRename.renaming && sessionRename.failed}
@@ -461,8 +498,43 @@ function handleSessionRenameKeydown(event: KeyboardEvent) {
 		transition: background-color 100ms;
 	}
 
-	.space-crumb:hover {
+	a.space-crumb:hover,
+	button.space-crumb:hover {
 		background: var(--bg-hover);
+	}
+
+	.reader-mark {
+		display: inline-flex;
+		width: 24px;
+		height: 24px;
+		flex-shrink: 0;
+		align-items: center;
+		justify-content: center;
+		border-radius: 6px;
+		background: var(--color-brand);
+		color: var(--color-brand-contrast-fg);
+		font-size: 11px;
+		font-weight: 700;
+		transition: background-color 100ms;
+	}
+
+	.reader-mark:hover {
+		background: var(--color-brand-hover);
+	}
+
+	.reader-sign-in {
+		flex-shrink: 0;
+		border-radius: 6px;
+		padding: 4px 10px;
+		font-size: 12px;
+		font-weight: 500;
+		background: var(--color-brand);
+		color: var(--color-brand-contrast-fg);
+		transition: background-color 100ms;
+	}
+
+	.reader-sign-in:hover {
+		background: var(--color-brand-hover);
 	}
 
 	.header-action.is-shared {

@@ -118,6 +118,10 @@ import {
 	useCompactShell,
 } from "#lib/layout/compact-shell.svelte.ts";
 import type { ResizeSession, ResizeStart } from "#lib/layout/pointer-resize.ts";
+import {
+	publishSpaceAccess,
+	readShellChrome,
+} from "#lib/layout/shell-chrome.svelte.ts";
 import { DURATION_PANEL } from "#lib/motion.ts";
 import { m } from "#lib/paraglide/messages.js";
 import {
@@ -348,13 +352,35 @@ function hasAccessPermission(permission: Permission): boolean {
 const canManageSessionAccess = $derived(
 	hasAccessPermission("session.access.manage"),
 );
+const NO_PERMISSIONS: readonly Permission[] = [];
 // True when the backend returned only minimal info (session-level access only)
 const spaceHasMinimalAccess = $derived(space?.accessLevel === "minimal");
+const spaceAccessLevel = $derived(
+	space ? (spaceHasMinimalAccess ? "minimal" : "full") : null,
+);
+const readerView = $derived(
+	readShellChrome(
+		{ spaceId, sessionId: routeView === "session" ? routeSessionId : null },
+		{
+			isAuthenticated: authStore.isAuthenticated,
+			userUuid: authStore.userUuid,
+		},
+		spaceAccessLevel,
+	) === "reader",
+);
+const workspaceDataAllowed = $derived(
+	!spaceHasMinimalAccess &&
+		!readerView &&
+		(authStore.isAuthenticated || Boolean(space)),
+);
+$effect(() => {
+	publishSpaceAccess(spaceId, spaceAccessLevel, authStore.userUuid);
+});
 // Right sidebar (files panel) is only available when the user has full space
 // access. While the space is still loading or the user only has session-level
 // access, the sidebar stays collapsed to prevent layout jumps.
 const rightSidebarAvailable = $derived(
-	Boolean(space) && !spaceHasMinimalAccess,
+	Boolean(space) && !spaceHasMinimalAccess && !readerView,
 );
 const canEditFiles = $derived(hasAccessPermission("file.edit"));
 const canEditSpace = $derived(hasAccessPermission("space.edit"));
@@ -662,7 +688,8 @@ async function resolveDefaultFileApp(path: string) {
 
 // File opens consult the installed Apps; warm the cache so the first stays instant.
 $effect(() => {
-	if (spaceId) void readInstalledApps(spaceId).catch(() => {});
+	if (spaceId && workspaceDataAllowed)
+		void readInstalledApps(spaceId).catch(() => {});
 });
 
 $effect(() => {
@@ -1435,7 +1462,9 @@ $effect(() => {
 
 let appliedPreviewContextKey: string | null = null;
 let appliedPreviewSessionKey: string | null = null;
-const spacePresence = createSpacePresenceController(() => spaceId);
+const spacePresence = createSpacePresenceController(() =>
+	workspaceDataAllowed ? spaceId : "",
+);
 const danmakuController = createSpaceDanmakuController();
 let danmakuCatchupTimer: ReturnType<typeof setTimeout> | null = null;
 let danmakuCatchupGeneration = 0;
@@ -1453,6 +1482,7 @@ function canRunDanmakuCatchup() {
 	return (
 		inSpaceScope &&
 		pageMounted &&
+		workspaceDataAllowed &&
 		typeof document !== "undefined" &&
 		document.visibilityState === "visible" &&
 		document.hasFocus() &&
@@ -1565,6 +1595,12 @@ $effect(() => {
 		access: {
 			spaceLoadError,
 			spaceHasMinimalAccess,
+			workspaceDataAllowed,
+			spacePermissions: space
+				? (space.access?.permissions ?? NO_PERMISSIONS)
+				: readerView
+					? NO_PERMISSIONS
+					: undefined,
 			canCreateSession,
 			bootstrapping,
 		},
@@ -2639,7 +2675,7 @@ function editResourceLabels(
 
 function hasResourceActions() {
 	// Session header actions are always session-scoped.
-	return Boolean(activeSessionState?.session);
+	return Boolean(activeSessionState?.session) && !readerView;
 }
 
 function closeResourceActionMenu() {
@@ -2789,9 +2825,6 @@ onMount(() => {
 			void sessionChat.applyBackgroundComposerPayload(payload);
 		},
 	);
-	// The chat panel owns the agent catalog.
-	void sessionChat.loadGenerationModelsCatalog();
-	void sessionChat.loadPromptTemplates();
 	const handleAppNavigationRequest = (event: Event) => {
 		const request = (event as CustomEvent<AppNavigationOpenRequest>).detail;
 		if (!request || request.spaceId !== spaceId) return;
@@ -2973,7 +3006,6 @@ function resetSpaceScopedState(currentSpaceId: string) {
 	sessionChat.enterSpace(currentSpaceId);
 	space = null;
 	spaceConfig = null;
-	activateSpaceConfig(currentSpaceId);
 	spaceStatus.reset();
 	newChatProfileExpanded = false;
 	newChatProfileCanExpand = false;
@@ -3027,9 +3059,11 @@ async function bootstrapSpace(currentSpaceId: string) {
 			await spaceLoad;
 		}
 		if (spaceId !== currentSpaceId) return;
-		void sessionChat.refreshSessions();
-		void loadPreviewEndpoints();
-		void loadFileTree();
+		if (workspaceDataAllowed) {
+			void sessionChat.refreshSessions();
+			void loadPreviewEndpoints();
+			void loadFileTree();
+		}
 		if (routeSession) {
 			await sessionLoad;
 			void sessionChat.loadTurnIndex(routeSession);
@@ -3043,6 +3077,14 @@ async function bootstrapSpace(currentSpaceId: string) {
 $effect(() => {
 	spaceBootstrap.runForCurrentSpace();
 });
+$effect(() => {
+	const currentSpaceId = spaceId;
+	const allowed = workspaceDataAllowed;
+	untrack(() => {
+		if (allowed) activateSpaceConfig(currentSpaceId);
+		else deactivateSpaceConfig();
+	});
+});
 // Close mobile right drawer when the sidebar becomes unavailable (e.g.
 // entering a minimal-access space) so it doesn't linger from a previous space.
 $effect(() => {
@@ -3055,7 +3097,8 @@ $effect(() => {
 });
 $effect(() => {
 	if (!pageMounted) return;
-	const enabled = inSpaceScope && danmakuEnabled && !mainPanelHidden;
+	const enabled =
+		inSpaceScope && workspaceDataAllowed && danmakuEnabled && !mainPanelHidden;
 	void spaceId;
 	void danmakuUserKey();
 	resetDanmakuCatchup();
@@ -3397,6 +3440,10 @@ const headerContext = $derived({
 		? sessionChat.share.hasPermission(activeSessionId)
 		: false,
 	spaceHasMinimalAccess,
+	readerView,
+	signedIn: authStore.isAuthenticated,
+	workspaceDataAllowed,
+	capabilities: sessionChat.activeSessionCapabilities,
 	rightSidebarAvailable,
 	// Icon tracks effective hide (column folded or empty rail with no preview).
 	rightSidebarCollapsed: filesChromeEffectivelyHidden,
