@@ -53,6 +53,7 @@ const llm = $derived(mode === "agent" || mode === "chat");
 const hasPanel = $derived(
 	(llm && runtime && cloud) || (mode === "generate" && generation),
 );
+const fullSize = $derived(hasPanel || mode === "note");
 
 let trigger = $state<HTMLButtonElement | null>(null);
 let panel = $state<HTMLDivElement | null>(null);
@@ -85,7 +86,6 @@ function toggle() {
 
 function chooseMode(next: ComposerMode) {
 	if (next !== mode) onmodechange?.(next);
-	if (next === "note") close();
 }
 
 function onPanelKeydown(event: KeyboardEvent) {
@@ -105,7 +105,7 @@ function onPanelKeydown(event: KeyboardEvent) {
 	<ComposerModelTrigger bind:element={trigger} {icon} label={modeLabel(mode)} ariaLabel={m.composer_mode_current({ mode: modeLabel(mode) }, { locale })} {disabled} expanded={open} onclick={toggle} />
 {/if}
 
-<Dialog {open} onClose={close} scrollable={false} maxWidth={hasPanel ? "540px" : "360px"} height={hasPanel ? "min(70vh, 520px)" : undefined}>
+<Dialog {open} onClose={close} scrollable={false} maxWidth={fullSize ? "540px" : "360px"} height={fullSize ? "min(70vh, 520px)" : undefined}>
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div bind:this={panel} class="flex h-full min-h-0 flex-col" onkeydown={onPanelKeydown}>
 		<div class="header" class:roomy={narrow}>
@@ -124,6 +124,11 @@ function onPanelKeydown(event: KeyboardEvent) {
 			{#key mode}<ComposerRuntimePanel {runtime} {cloud} agent={mode === "agent"} onclose={close} />{/key}
 		{:else if mode === "generate" && generation}
 			<ComposerGenerationPanel {generation} />
+		{:else if mode === "note"}
+			<div class="note">
+				<PenLine class="h-5 w-5" />
+				<p>{m.composer_note_description({}, { locale })}</p>
+			</div>
 		{/if}
 	</div>
 </Dialog>
@@ -179,6 +184,18 @@ function onPanelKeydown(event: KeyboardEvent) {
 	.close:hover {
 		background: var(--bg-hover);
 		color: var(--text-secondary);
+	}
+	.note {
+		display: flex;
+		flex: 1;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 8px;
+		padding: 24px;
+		color: var(--text-tertiary);
+		font-size: 13px;
+		text-align: center;
 	}
 	.roomy {
 		padding: 4px 12px;

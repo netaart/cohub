@@ -646,6 +646,7 @@
 	"composer_generate": "Generate",
 	"composer_agent": "Agent",
 	"composer_note": "Note",
+	"composer_note_description": "Saved to the chat. No model runs.",
 	"composer_chat": "Chat",
 	"system_prompt": "System prompt",
 	"system_prompt_add": "Add system prompt",

@@ -646,6 +646,7 @@
 	"composer_generate": "生成",
 	"composer_agent": "Agent",
 	"composer_note": "记录",
+	"composer_note_description": "只记录到对话里，不会调用模型。",
 	"composer_chat": "对话",
 	"system_prompt": "系统提示词",
 	"system_prompt_add": "添加系统提示词",
