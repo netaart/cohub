@@ -2,25 +2,19 @@
 import {
 	type Connection,
 	type Connector,
-	feishuScopeImport,
 	scopesForAccess,
 } from "@neta-art/cohub";
-import {
-	Check,
-	ChevronDown,
-	CircleAlert,
-	Copy,
-	ExternalLink,
-} from "lucide-svelte";
-import { copyTextToClipboard } from "#lib/clipboard.ts";
+import { ChevronDown, CircleAlert, ExternalLink } from "lucide-svelte";
 import Segmented from "#lib/components/Segmented.svelte";
 import Spinner from "#lib/components/Spinner.svelte";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import CapabilityList from "./CapabilityList.svelte";
-import { accessOf, accessSummary } from "./capabilities.ts";
+import CopyButton from "./CopyButton.svelte";
+import { accessSummary, heldAccess } from "./capabilities.ts";
 import { brandName, connectorName, connectorSetup } from "./connector-copy.ts";
 import { feishuConsole } from "./connector-guide.ts";
+import ScopeImport from "./ScopeImport.svelte";
 import ScopesNotEnabled from "./ScopesNotEnabled.svelte";
 
 const {
@@ -66,16 +60,11 @@ const choices = $derived(connector.fields.filter((field) => field.options));
 const inputs = $derived(connector.fields.filter((field) => !field.options));
 const setup = $derived(connectorSetup(connector.id, locale));
 const feishu = $derived(feishuConsole(values));
-const grant = $derived(
-	feishu.grant(connector.scopes.supported, oauth ? "user" : "tenant"),
-);
-const bundle = $derived(feishuScopeImport(connectors).scopes);
-const bundled = $derived([...new Set([...bundle.user, ...bundle.tenant])]);
 
 const capabilities = $derived(oauth ? connector.capabilities : []);
 const granted = $derived(connection?.scopes ?? []);
 let access = $derived(
-	accessOf(capabilities, connection ? granted : connector.scopes.default),
+	heldAccess(capabilities, connection ? granted : connector.scopes.default),
 );
 let choosing = $state(false);
 const summary = $derived(accessSummary(capabilities, access, locale));
@@ -87,22 +76,6 @@ function fieldLabel(key: string) {
 	if (key === "token") return m.connections_field_bot_token({}, { locale });
 	if (key === "brand") return m.connections_brand_label({}, { locale });
 	return key;
-}
-
-let copied = $state<{ item: string; ok: boolean } | null>(null);
-let copyTimer: ReturnType<typeof setTimeout> | undefined;
-
-async function copy(item: string, text: string) {
-	clearTimeout(copyTimer);
-	copied = null;
-	let ok = true;
-	try {
-		await copyTextToClipboard(text);
-	} catch {
-		ok = false;
-	}
-	copied = { item, ok };
-	copyTimer = setTimeout(() => (copied = null), 2000);
 }
 
 function focusFirstEmpty(form: HTMLFormElement) {
@@ -122,27 +95,6 @@ function submit(event: SubmitEvent) {
 	);
 }
 </script>
-
-{#snippet copyButton(item: string, label: string, text: string)}
-	{@const state = copied?.item === item ? copied : null}
-	<span class="relative inline-flex shrink-0">
-		<button
-			type="button"
-			class="flex h-8 min-w-8 items-center justify-center rounded-[5px] text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand/50"
-			aria-label={label}
-			title={label}
-			onclick={() => void copy(item, text)}
-		>
-			{#if state?.ok}<Check class="h-3.5 w-3.5 text-success" />{:else}<Copy class="h-3.5 w-3.5" />{/if}
-		</button>
-		<span
-			class="pointer-events-none absolute right-0 bottom-full mb-1 rounded-[4px] bg-bg-elevated px-1.5 py-0.5 text-[11px] whitespace-nowrap text-text-secondary shadow-sm transition-opacity {state ? 'opacity-100' : 'opacity-0'}"
-			role="status"
-		>
-			{state ? (state.ok ? m.connections_copied({}, { locale }) : m.copy_failed({}, { locale })) : ""}
-		</span>
-	</span>
-{/snippet}
 
 <form
 	{id}
@@ -203,7 +155,7 @@ function submit(event: SubmitEvent) {
 						</p>
 						<div class="mt-1 flex items-center gap-1 rounded-[5px] border border-border-subtle bg-bg-input pl-2.5">
 							<code class="min-w-0 flex-1 truncate font-mono text-[12px] text-text-primary" title={redirectUri}>{redirectUri}</code>
-							{@render copyButton("redirect", m.connections_copy_redirect({}, { locale }), redirectUri)}
+							<CopyButton label={m.connections_copy_redirect({}, { locale })} text={redirectUri} {locale} />
 						</div>
 					</div>
 				</li>
@@ -211,21 +163,8 @@ function submit(event: SubmitEvent) {
 			<li class="flex gap-2">
 				<span class="step">{oauth ? 3 : 2}</span>
 				<div class="min-w-0 flex-1">
-					<p>
-						{oauth ? m.connections_setup_import({}, { locale }) : m.connections_setup_import_bot({}, { locale })}
-						{#if grant}
-							<a href={grant} target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-0.5 text-brand hover:underline">{m.connections_setup_grant({}, { locale })}<ExternalLink class="h-3 w-3" /></a>
-						{/if}
-					</p>
-					<div class="mt-1 flex items-start gap-1 rounded-[5px] border border-border-subtle bg-bg-input pl-2.5">
-						<details class="min-w-0 flex-1">
-							<summary class="flex h-8 cursor-pointer items-center text-[12px] text-text-primary">{m.connections_setup_import_count({ count: bundled.length }, { locale })}</summary>
-							<ul class="flex flex-wrap gap-x-2 gap-y-0.5 pb-2 font-mono text-[11px] text-text-secondary">
-								{#each bundled as scope (scope)}<li class="break-all">{scope}</li>{/each}
-							</ul>
-						</details>
-						{@render copyButton("scopes", m.connections_copy_import({}, { locale }), JSON.stringify({ scopes: bundle }, null, 2))}
-					</div>
+					<p>{m.connections_setup_import({}, { locale })}</p>
+					<div class="mt-1"><ScopeImport {connectors} {locale} /></div>
 				</div>
 			</li>
 			{#if !oauth}
@@ -283,7 +222,7 @@ function submit(event: SubmitEvent) {
 	{/if}
 
 	{#if notEnabled}
-		<ScopesNotEnabled {connector} scopes={notEnabled} settings={values} {locale} />
+		<ScopesNotEnabled {connector} {connectors} scopes={notEnabled} {locale} />
 	{:else if error}
 		<p class="flex items-start gap-2 text-[12px] leading-5 text-error-soft" role="alert">
 			<CircleAlert class="mt-0.5 h-3.5 w-3.5 shrink-0" />

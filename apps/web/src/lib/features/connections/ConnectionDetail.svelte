@@ -232,7 +232,7 @@ $effect(() => {
 	{/if}
 
 	{#if flow.notEnabled && connector && !flow.step}
-		<div class="mb-4"><ScopesNotEnabled {connector} scopes={flow.notEnabled} settings={connection.settings} {locale} /></div>
+		<div class="mb-4"><ScopesNotEnabled {connector} {connectors} scopes={flow.notEnabled} {locale} /></div>
 	{:else if failure}
 		<p class="mb-4 text-[12px] leading-5 break-words text-error-soft" role="alert">{failure}</p>
 	{/if}
@@ -283,6 +283,7 @@ $effect(() => {
 			<ConnectionAccess
 				{connection}
 				{connector}
+				{connectors}
 				{locale}
 				pending={flow.pending}
 				onGrant={(scopes) => reconnect({ scopes })}

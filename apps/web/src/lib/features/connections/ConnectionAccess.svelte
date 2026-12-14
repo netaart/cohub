@@ -5,22 +5,22 @@ import {
 	capabilityAccess,
 	scopesForAccess,
 } from "@neta-art/cohub";
-import { ExternalLink } from "lucide-svelte";
 import Spinner from "#lib/components/Spinner.svelte";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import CapabilityList from "./CapabilityList.svelte";
 import {
-	accessOf,
 	capabilityName,
 	everything,
+	heldAccess,
 	isWhole,
 } from "./capabilities.ts";
-import { feishuConsole } from "./connector-guide.ts";
+import ScopeImport from "./ScopeImport.svelte";
 
 const {
 	connection,
 	connector,
+	connectors,
 	pending,
 	locale,
 	onGrant,
@@ -29,6 +29,7 @@ const {
 }: {
 	connection: Connection;
 	connector: Connector;
+	connectors: readonly Connector[];
 	pending: boolean;
 	locale: Locale;
 	onGrant: (scopes: string[]) => void;
@@ -39,13 +40,7 @@ const {
 const oauth = $derived(connector.connect === "oauth");
 const capabilities = $derived(connector.capabilities);
 const grouped = $derived(capabilities.length > 0);
-const feishu = $derived(
-	connector.id === "feishu" || connector.id === "feishu_bot"
-		? feishuConsole(connection.settings)
-		: null,
-);
-
-let access = $derived(accessOf(capabilities, connection.scopes));
+let access = $derived(heldAccess(capabilities, connection.scopes));
 
 const missing = $derived(
 	connector.scopes.supported.filter(
@@ -63,14 +58,7 @@ const requested = $derived(
 			)
 		: wanted,
 );
-const userGrant = $derived(oauth ? feishu?.grant(requested, "user") : null);
-
 const reported = $derived(!oauth && connection.scopes.length > 0);
-const tenantGrant = $derived(
-	oauth
-		? null
-		: feishu?.grant(reported ? missing : connector.scopes.supported, "tenant"),
-);
 
 function toggle(scope: string, on: boolean) {
 	wanted = on ? [...wanted, scope] : wanted.filter((item) => item !== scope);
@@ -85,10 +73,6 @@ function toggle(scope: string, on: boolean) {
 	</ul>
 {/snippet}
 
-{#snippet consoleLink(href: string, label: string)}
-	<a {href} target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-0.5 text-brand hover:underline">{label}<ExternalLink class="h-3 w-3" /></a>
-{/snippet}
-
 <div class="flex flex-col gap-3">
 	{#if oauth && grouped}
 		<div class="flex flex-col">
@@ -99,12 +83,6 @@ function toggle(scope: string, on: boolean) {
 			</div>
 			<CapabilityList {capabilities} {access} granted={connection.scopes} {locale} disabled={pending} onchange={(id, level) => (access = { ...access, [id]: level })} />
 		</div>
-		{#if userGrant && requested.length > 0}
-			<p class="text-[12px] leading-[18px] text-text-tertiary">
-				{m.connections_scopes_enable_first({}, { locale })}
-				{@render consoleLink(userGrant, m.connections_setup_grant({}, { locale }))}
-			</p>
-		{/if}
 		<div class="flex flex-wrap items-start gap-3">
 			<button type="button" class="{requested.length > 0 ? 'primary-key' : 'secondary-key'} h-10 px-3 text-[12px] sm:h-8" disabled={pending} onclick={() => onGrant(requested)}>
 				{#if pending}<Spinner class="text-[12px]" />{/if}
@@ -146,31 +124,27 @@ function toggle(scope: string, on: boolean) {
 				{#each capabilities as capability (capability.id)}
 					{@const whole = reported && isWhole(capability, connection.scopes)}
 					{@const level = reported ? capabilityAccess(capability, connection.scopes) : null}
-					{@const link = whole ? null : feishu?.grant(connector.scopes.supported.filter((scope) => !connection.scopes.includes(scope) && (capability.write ?? capability.read ?? []).includes(scope)), "tenant")}
 					<li class="flex min-h-10 items-center justify-between gap-3 border-b border-border-subtle py-1 text-[13px] last:border-b-0">
 						<span class="min-w-0 truncate text-text-primary">{capabilityName(capability.id, locale)}</span>
-						<span class="flex shrink-0 items-center gap-3 text-[12px]">
-							{#if reported}
-								<span class={whole ? "text-success-soft" : "text-text-tertiary"}>
-									{whole ? m.connections_access_on({}, { locale }) : level ? m.connections_access_partly({}, { locale }) : m.connections_access_not_on({}, { locale })}
-								</span>
-							{/if}
-							{#if link}{@render consoleLink(link, m.connections_access_turn_on({}, { locale }))}{/if}
-						</span>
+						{#if reported}
+							<span class="shrink-0 text-[12px] {whole ? 'text-success-soft' : 'text-text-tertiary'}">
+								{whole ? m.connections_access_on({}, { locale }) : level ? m.connections_access_partly({}, { locale }) : m.connections_access_not_on({}, { locale })}
+							</span>
+						{/if}
 					</li>
 				{/each}
 			</ul>
 		{/if}
-		<p class="text-[12px] leading-[18px] text-text-tertiary">
-			{#if grouped && !reported && feishu}
-				{m.connections_access_unknown({}, { locale })}
-			{:else}
+		{#if grouped && (!reported || missing.length > 0)}
+			<div class="flex flex-col gap-1">
+				<p class="text-[12px] leading-[18px] text-text-tertiary">{m.connections_setup_import({}, { locale })}</p>
+				<ScopeImport {connectors} {locale} />
+			</div>
+		{:else}
+			<p class="text-[12px] leading-[18px] text-text-tertiary">
 				{connector.connect === "qr" ? m.connections_access_qr({}, { locale }) : m.connections_access_console({}, { locale })}
-			{/if}
-			{#if tenantGrant && (!reported || missing.length > 0)}
-				{@render consoleLink(tenantGrant, grouped ? m.connections_setup_grant({}, { locale }) : m.connections_manage_permissions({}, { locale }))}
-			{/if}
-		</p>
+			</p>
+		{/if}
 		<div class="flex flex-wrap gap-2">
 			{#if connector.fields.length > 0}
 				<button type="button" class="secondary-key h-10 px-3 text-[12px] sm:h-8" disabled={pending} onclick={onEdit}>

@@ -3,10 +3,8 @@ import * as z from "zod";
 import {
   capabilityOf,
   defineAction,
-  downloadOf,
   requireUpload,
   scopesOf,
-  ServiceResponseError,
   uploadBlob,
   type ConnectorActionDefinition,
   type ConnectorContext,
@@ -15,40 +13,13 @@ import {
   type ConnectorUpload,
   type ListedChat,
 } from "../connector.js";
-import { APP_SCOPES_SCOPE, appScopes, FEISHU_APP_FIELDS, feishuCall, feishuData, feishuFile, issueTenantToken, pageOf } from "./api.js";
+import { APP_SCOPES_SCOPE, appScopes, FEISHU_APP_FIELDS, feishuCall, feishuData, issueTenantToken, pageOf } from "./api.js";
+import { downloadResource, getMessage, historyInput, listMessages, message, messageId, RECEIVER_TYPES, resourceInput, sent, withMessage } from "./im.js";
 
 type BotInfo = { app_name?: string; avatar_url?: string; open_id?: string };
 
 const CHAT_PAGES = 5;
 const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
-const RECEIVER_TYPES = ["chat_id", "open_id", "union_id", "user_id", "email"] as const;
-const MESSAGE_TYPES = ["text", "post", "interactive", "image", "file", "share_chat", "share_user"] as const;
-
-const messageBody = {
-  text: z.string().min(1).max(30_000).optional().describe("Plain text to send; shorthand for msgType text"),
-  msgType: z.enum(MESSAGE_TYPES).optional(),
-  content: z.union([z.string().min(1), z.record(z.string(), z.unknown())]).optional()
-    .describe("Feishu message content for msgType, as an object or JSON string, e.g. a card for interactive"),
-};
-
-type MessageInput = { text?: string; msgType?: string; content?: unknown };
-
-const isOneMessage = ({ text, msgType, content }: MessageInput) =>
-  text !== undefined ? msgType === undefined && content === undefined : msgType !== undefined && content !== undefined;
-
-const withMessage = <T extends z.ZodRawShape>(shape: T) => z.object({ ...shape, ...messageBody })
-  .refine((input) => isOneMessage(input as MessageInput), "Pass either text, or msgType with content");
-
-function message(input: { text?: string; msgType?: string; content?: string | Record<string, unknown> }) {
-  if (input.text !== undefined) return { msg_type: "text", content: JSON.stringify({ text: input.text }) };
-  return { msg_type: input.msgType, content: typeof input.content === "string" ? input.content : JSON.stringify(input.content) };
-}
-
-function sent(data: Record<string, unknown>) {
-  return { messageId: data.message_id ?? null, chatId: data.chat_id ?? null, createTime: data.create_time ?? null };
-}
-
-const messageId = z.string().min(1).describe("The message id (om_…)");
 
 const FILE_TYPES: Record<string, string> = { opus: "opus", mp4: "mp4", pdf: "pdf", doc: "doc", docx: "doc", xls: "xls", xlsx: "xls", ppt: "ppt", pptx: "ppt" };
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "heic"]);
@@ -72,16 +43,6 @@ async function uploadMessageMedia(context: ConnectorContext, file: ConnectorUplo
   return { msg_type: msgType, content: JSON.stringify({ file_key: data.file_key }) };
 }
 
-function messageOf(item: Record<string, unknown>) {
-  const raw = (item.body as { content?: unknown } | undefined)?.content;
-  let content: unknown = raw ?? null;
-  if (typeof raw === "string") {
-    try {
-      content = JSON.parse(raw);
-    } catch {}
-  }
-  return { ...item, content };
-}
 
 const EVENTS = {
   message: {
@@ -194,27 +155,9 @@ const actions = {
     description: "Messages in a chat the bot is in, newest first by default, with parsed content. Times are Unix seconds.",
     effect: "read",
     scopes: ["im:message:readonly", "im:message.group_msg"],
-    input: z.object({
-      chatId: z.string().min(1).describe("The chat id (oc_…)"),
-      startTime: z.number().int().nonnegative().optional(),
-      endTime: z.number().int().nonnegative().optional(),
-      order: z.enum(["newest", "oldest"]).default("newest"),
-      pageSize: z.number().int().min(1).max(50).optional(),
-      pageToken: z.string().min(1).optional(),
-    }),
+    input: historyInput,
     async run(context, input) {
-      const page = pageOf(await feishuData(context, "/im/v1/messages", {
-        query: {
-          container_id_type: "chat",
-          container_id: input.chatId,
-          start_time: input.startTime,
-          end_time: input.endTime,
-          sort_type: input.order === "newest" ? "ByCreateTimeDesc" : "ByCreateTimeAsc",
-          page_size: input.pageSize,
-          page_token: input.pageToken,
-        },
-      }));
-      return { ...page, items: (page.items as Array<Record<string, unknown>>).map(messageOf) };
+      return listMessages(context, input);
     },
   }),
   get_message: defineAction({
@@ -223,11 +166,7 @@ const actions = {
     scopes: ["im:message:readonly"],
     input: z.object({ messageId }),
     async run(context, input) {
-      const data = await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}`);
-      const items = (Array.isArray(data.items) ? data.items : []) as Array<Record<string, unknown>>;
-      const [message, ...forwarded] = items.map(messageOf);
-      if (!message) throw new ServiceResponseError(404, `Message ${input.messageId} was not found`, data);
-      return { ...message, forwarded };
+      return getMessage(context, input.messageId);
     },
   }),
   edit_message: defineAction({
@@ -320,15 +259,9 @@ const actions = {
     effect: "read",
     scopes: ["im:resource"],
     file: "download",
-    input: z.object({
-      messageId,
-      key: z.string().min(1).describe("image_key (img_…) or file_key (file_…)"),
-      type: z.enum(["image", "file"]).optional().describe("Defaults from the key: img_ is an image"),
-    }),
+    input: resourceInput,
     async run(context, input) {
-      const type = input.type ?? (input.key.startsWith("img_") ? "image" : "file");
-      const response = await feishuFile(context, `/im/v1/messages/${encodeURIComponent(input.messageId)}/resources/${encodeURIComponent(input.key)}`, { type });
-      return downloadOf(response, input.key);
+      return downloadResource(context, input);
     },
   }),
 } satisfies Record<string, ConnectorActionDefinition>;

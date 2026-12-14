@@ -13,6 +13,7 @@ import { m } from "#lib/paraglide/messages.js";
 export type Access = Record<string, ConnectorAccessLevel | null>;
 
 const NAMES: Record<string, (locale: Locale) => string> = {
+	messages: (locale) => m.connections_capability_messages({}, { locale }),
 	docs: (locale) => m.connections_capability_docs({}, { locale }),
 	wiki: (locale) => m.connections_capability_wiki({}, { locale }),
 	base: (locale) => m.connections_capability_base({}, { locale }),
@@ -45,30 +46,38 @@ export const levelName = (
 const top = (capability: ConnectorCapability) =>
 	capabilityLevels(capability).at(-1) ?? null;
 
-export function accessOf(
+export const heldAccess = (
 	capabilities: readonly ConnectorCapability[],
 	scopes: readonly string[],
-): Access {
+): Access =>
+	Object.fromEntries(
+		capabilities.map((capability) => [
+			capability.id,
+			capabilityAccess(capability, scopes),
+		]),
+	);
+
+export function outdated(
+	capabilities: readonly ConnectorCapability[],
+	scopes: readonly string[],
+): Set<string> {
 	const shared = new Map<string, number>();
 	for (const capability of capabilities)
 		for (const scope of capabilityScopes(capability, "write"))
 			shared.set(scope, (shared.get(scope) ?? 0) + 1);
-	return Object.fromEntries(
-		capabilities.map((capability) => {
-			const full = capabilityAccess(capability, scopes);
-			const levels = capabilityLevels(capability);
-			const partly = levels.find((level) =>
-				capabilityScopes(capability, level).some(
-					(scope) => shared.get(scope) === 1 && scopes.includes(scope),
-				),
-			);
-			const rank = (level: ConnectorAccessLevel | null | undefined) =>
-				level ? levels.indexOf(level) : -1;
-			return [
-				capability.id,
-				rank(partly) > rank(full) ? (partly ?? null) : full,
-			];
-		}),
+	return new Set(
+		capabilities
+			.filter((capability) => {
+				const held = capabilityAccess(capability, scopes);
+				const covered = held ? capabilityScopes(capability, held) : [];
+				return capabilityScopes(capability, "write").some(
+					(scope) =>
+						shared.get(scope) === 1 &&
+						scopes.includes(scope) &&
+						!covered.includes(scope),
+				);
+			})
+			.map((capability) => capability.id),
 	);
 }
 

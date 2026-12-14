@@ -20,10 +20,6 @@ export function feishuConsole(settings: Record<string, string | undefined>) {
 		appId,
 		security: appId ? `${app}/safe` : null,
 		events: appId ? `${app}/event` : null,
-		grant: (scopes: readonly string[], identity: "tenant" | "user") =>
-			appId && scopes.length > 0
-				? `${app}/auth?${new URLSearchParams({ q: scopes.join(","), op_from: "openapi", token_type: identity })}`
-				: null,
 	};
 }
 

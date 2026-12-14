@@ -4,6 +4,7 @@ import { appScopes, FEISHU_APP_FIELDS, feishuData, feishuHosts } from "./api.js"
 import { baseActions } from "./base.js";
 import { calendarActions } from "./calendar.js";
 import { docsActions } from "./docs.js";
+import { messagesActions } from "./im.js";
 import { driveActions } from "./drive.js";
 import { minutesActions } from "./minutes.js";
 import { sheetsActions } from "./sheets.js";
@@ -23,6 +24,7 @@ type FeishuUser = {
 const REQUIRED_SCOPES = ["offline_access", "auth:user.id:read"];
 
 const CAPABILITY_ACTIONS: Record<string, Record<string, ConnectorActionDefinition>> = {
+  messages: messagesActions,
   docs: docsActions,
   wiki: wikiActions,
   base: baseActions,
@@ -71,7 +73,7 @@ export const feishuConnector: ConnectorDefinition = {
     tokenRequest: "json",
     pkce: true,
   },
-  scopes: scopesOf(REQUIRED_SCOPES, capabilities, { docs: "read", wiki: "read", base: "read" }),
+  scopes: scopesOf(REQUIRED_SCOPES, capabilities, { messages: "read", docs: "read", wiki: "read", base: "read" }),
   capabilities,
   enabledScopes: (context) => appScopes(context, "user"),
   exclusive: false,

@@ -95,18 +95,20 @@ export async function issueTenantToken({ fields, fetch, signal }: AppContext): P
 
 export const APP_SCOPES_SCOPE = "application:application:self_manage";
 
+/** Without APP_SCOPES_SCOPE, falls back to the app's scope list, which does not tell identities apart. */
 export async function appScopes(context: AppContext & { accessToken?: string }, identity: "user" | "tenant"): Promise<string[]> {
   const accessToken = context.accessToken ?? (await issueTenantToken(context)).accessToken;
-  const data = await feishuData(
-    { settings: context.fields, fetch: context.fetch, signal: context.signal, accessToken },
-    `/application/v6/applications/${encodeURIComponent(context.fields.appId ?? "")}`,
-    { query: { lang: "en_us" } },
-  );
-  const scopes = (data.app as { scopes?: Array<{ scope?: unknown; token_types?: unknown }> } | undefined)?.scopes;
-  if (!Array.isArray(scopes) || !scopes.some((item) => Array.isArray(item.token_types))) {
-    throw new ServiceResponseError(502, "The app's scopes came back in an unknown shape", data);
+  const call = { settings: context.fields, fetch: context.fetch, signal: context.signal, accessToken };
+  const data = await feishuData(call, `/application/v6/applications/${encodeURIComponent(context.fields.appId ?? "")}`, { query: { lang: "en_us" } }).catch(() => null);
+  const detailed = (data?.app as { scopes?: Array<{ scope?: unknown; token_types?: unknown }> } | undefined)?.scopes;
+  if (Array.isArray(detailed) && detailed.some((item) => Array.isArray(item.token_types))) {
+    return detailed
+      .filter((item) => typeof item.scope === "string" && Array.isArray(item.token_types) && item.token_types.includes(identity))
+      .map((item) => item.scope as string);
   }
-  return scopes
-    .filter((item) => typeof item.scope === "string" && Array.isArray(item.token_types) && item.token_types.includes(identity))
-    .map((item) => item.scope as string);
+  const listed = (await feishuData(call, "/application/v6/scopes")).scopes as Array<{ scope_name?: unknown; grant_status?: unknown }> | undefined;
+  if (!Array.isArray(listed)) throw new ServiceResponseError(502, "The app's scopes came back in an unknown shape", listed);
+  return listed
+    .filter((item) => typeof item.scope_name === "string" && (identity === "user" || item.grant_status === 1))
+    .map((item) => item.scope_name as string);
 }

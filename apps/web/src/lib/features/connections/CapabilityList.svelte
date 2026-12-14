@@ -7,7 +7,12 @@ import {
 } from "@neta-art/cohub";
 import Segmented from "#lib/components/Segmented.svelte";
 import type { Locale } from "#lib/i18n/locale.ts";
-import { type Access, capabilityName, levelName } from "./capabilities.ts";
+import {
+	type Access,
+	capabilityName,
+	levelName,
+	outdated,
+} from "./capabilities.ts";
 
 const {
 	capabilities,
@@ -26,6 +31,8 @@ const {
 } = $props();
 
 type Choice = ConnectorAccessLevel | "off";
+
+const stale = $derived(outdated(capabilities, granted));
 </script>
 
 <ul class="flex flex-col">
@@ -34,7 +41,7 @@ type Choice = ConnectorAccessLevel | "off";
 		{@const held = capabilityAccess(capability, granted)}
 		{@const lowest = choices.indexOf(held ?? "off")}
 		{@const name = capabilityName(capability.id, locale)}
-		{@const changed = granted.length > 0 && (access[capability.id] ?? null) !== held}
+		{@const changed = stale.has(capability.id) || (granted.length > 0 && (access[capability.id] ?? null) !== held)}
 		<li class="flex min-h-10 items-center justify-between gap-3 border-b border-border-subtle py-1 last:border-b-0">
 			<span class="flex min-w-0 items-center gap-1.5 text-[13px] text-text-primary">
 				<span>{name}</span>
