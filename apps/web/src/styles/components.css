@@ -517,6 +517,31 @@
 		background: var(--border-subtle);
 	}
 
+	:is(.icon-key, .tab-key, .menu-item, [role="switch"], .segmented-item, .tool-key):focus-visible {
+		outline: 2px solid var(--brand);
+		outline-offset: -2px;
+	}
+
+	.copy-feedback.copied { color: var(--success-700); }
+
+	.icon-key {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		min-width: 24px;
+		min-height: 24px;
+		cursor: pointer;
+		&:active:not(:disabled) { background-color: var(--bg-active); }
+	}
+
+	@media (pointer: coarse) {
+		.composer-submit {
+			min-width: 44px;
+			min-height: 44px;
+			margin: -4px;
+		}
+	}
+
 	.toggle-track {
 		position: relative;
 		display: inline-block;
@@ -592,9 +617,15 @@
 	}
 }
 
-.feedback-in,
-.copy-feedback.copied > svg:last-child {
-	animation: feedback-in var(--motion-fast) var(--ease-out);
+@media (prefers-reduced-motion: no-preference) {
+	.feedback-in,
+	.copy-feedback.copied > svg:last-child {
+		animation: feedback-in var(--motion-fast) var(--ease-out);
+	}
+}
+
+:is(.primary-key, .secondary-key, .danger-key, .tool-key, .icon-key)[aria-busy="true"]:not(:disabled) {
+	cursor: progress;
 }
 
 @keyframes spinner-turn {

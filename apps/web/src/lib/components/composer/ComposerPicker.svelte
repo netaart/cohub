@@ -112,11 +112,11 @@ function onPanelKeydown(event: KeyboardEvent) {
 			{#if onmodechange}
 				<div class="modes" role="group" aria-label={m.composer_mode({}, { locale })}>
 					{#each COMPOSER_MODES as item (item)}
-						<button type="button" class="mode" aria-pressed={item === mode} onclick={() => chooseMode(item)}>{modeLabel(item)}</button>
+						<button type="button" class="tab-key mode" aria-pressed={item === mode} onclick={() => chooseMode(item)}>{modeLabel(item)}</button>
 					{/each}
 				</div>
 			{/if}
-			<button type="button" class="close" title={m.dialog_close({}, { locale })} aria-label={m.dialog_close({}, { locale })} onclick={close}>
+			<button type="button" class="icon-key close" title={m.dialog_close({}, { locale })} aria-label={m.dialog_close({}, { locale })} onclick={close}>
 				<X class="h-3.5 w-3.5" />
 			</button>
 		</div>

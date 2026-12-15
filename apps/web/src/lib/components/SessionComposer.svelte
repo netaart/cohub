@@ -1842,7 +1842,7 @@ const hideQuickActionsForShortViewport = $derived(
 							{#if onpickattachment}
 								<button
 									type="button"
-									class="-ml-2 flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
+									class="icon-key -ml-2 flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
 									onclick={() => fileInputEl?.click()}
 									disabled={disabled || sending}
 									title={m.composer_add_attachment({}, { locale })}
@@ -1935,7 +1935,7 @@ const hideQuickActionsForShortViewport = $derived(
 							{#if hasTextareaOverflow || isComposerExpanded}
 								<button
 									type="button"
-									class="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/40"
+									class="icon-key flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/40"
 									title={isComposerExpanded ? m.composer_collapse({}, { locale }) : m.composer_expand({}, { locale })}
 									aria-label={isComposerExpanded ? m.composer_collapse({}, { locale }) : m.composer_expand({}, { locale })}
 									aria-expanded={isComposerExpanded}
@@ -1966,7 +1966,7 @@ const hideQuickActionsForShortViewport = $derived(
 								<Mic class="h-4 w-4" />
 							</button>
 							<ComposerSubmitButton
-								label={showAbort ? "Stop generation" : "Send"}
+								label={showAbort ? m.composer_stop_generation({}, { locale }) : m.composer_send({}, { locale })}
 								stop={showAbort}
 								loading={showAbort ? aborting : sending}
 								disabled={showAbort ? disabled || aborting : submitDisabled}

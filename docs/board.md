@@ -647,7 +647,7 @@ cohub boards export map.board --view 1300,3400,0.7,35 -o tower.png
 ```
 
 `--theme` picks any built-in Cohub theme (`dark`, `light`, `solarized-dark`,
-`solarized-light`, `neta-studio`, `neta-pixel`, `neta-pixel-dark`), with its colors and
+`solarized-light`, `neta-studio`, `neta-pixel`, `neta-pixel-dark`, `riot`), with its colors and
 card style; exports use the app's fonts. Previews are drawn as the app shows them,
 including video covers: Cohub-hosted media (OSS and Cloudflare R2) provide resized images
 and video first frames, so only what the export needs is downloaded and decoded. The web

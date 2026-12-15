@@ -55,7 +55,7 @@ export function createSpaceStatusController(options: {
 	let walletLoadedFor: string | null = null;
 	let sandbox = $state<SpaceSandboxSnapshot | null>(null);
 	let sandboxLoadedFor = $state<string | null>(null);
-	let notice = $state("");
+	let restored = $state(false);
 	let noticeTimer: ReturnType<typeof setTimeout> | null = null;
 	let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 	const requests = createRequestDedupe();
@@ -66,11 +66,11 @@ export function createSpaceStatusController(options: {
 		noticeTimer = null;
 	}
 
-	function showNotice(message: string) {
-		notice = message;
+	function showRestoreNotice() {
+		restored = true;
 		clearNoticeTimer();
 		noticeTimer = setTimeout(() => {
-			notice = "";
+			restored = false;
 			noticeTimer = null;
 		}, 2800);
 	}
@@ -204,9 +204,10 @@ export function createSpaceStatusController(options: {
 		options.onSpaceLoaded(nextSpace);
 		if (
 			previousBootstrapStatus !== "ready" &&
+			nextSpace.meta?.bootstrap?.source.type === "checkpoint" &&
 			readBootstrapStatus(nextSpace) === "ready"
 		) {
-			showNotice("Workspace prepared");
+			showRestoreNotice();
 		}
 	}
 
@@ -239,7 +240,7 @@ export function createSpaceStatusController(options: {
 		walletLoadedFor = null;
 		sandbox = null;
 		sandboxLoadedFor = null;
-		notice = "";
+		restored = false;
 		clearNoticeTimer();
 	}
 
@@ -281,8 +282,8 @@ export function createSpaceStatusController(options: {
 		get sandboxLoadedFor() {
 			return sandboxLoadedFor;
 		},
-		get notice() {
-			return notice;
+		get restored() {
+			return restored;
 		},
 		loadSpace,
 		loadMembers,
@@ -290,7 +291,6 @@ export function createSpaceStatusController(options: {
 		loadOverview,
 		loadWallet,
 		loadSandbox,
-		showNotice,
 		refreshStatus,
 		scheduleRefresh,
 		reset,

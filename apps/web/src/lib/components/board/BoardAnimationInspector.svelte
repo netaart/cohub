@@ -242,7 +242,7 @@ const round = (value: number) => Number(value.toFixed(3));
 	{/if}
 	<span class="spacer"></span>
 	{#if selection.type !== "segment"}
-		<button type="button" class="icon-key icon-key--danger" title={m.board_delete({}, { locale })} aria-label={m.board_delete({}, { locale })} onclick={remove}>
+		<button type="button" class="icon-key" data-tone="danger" title={m.board_delete({}, { locale })} aria-label={m.board_delete({}, { locale })} onclick={remove}>
 			<Trash2 class="h-3.5 w-3.5" />
 		</button>
 	{/if}
@@ -310,7 +310,7 @@ const round = (value: number) => Number(value.toFixed(3));
 		color: var(--text-tertiary);
 	}
 	.icon-key:hover { background: var(--bg-hover); color: var(--text-primary); }
-	.icon-key--danger:hover { background: var(--color-error-bg); color: var(--error-700); }
+	.icon-key[data-tone="danger"]:hover { background: var(--color-error-bg); color: var(--error-700); }
 
 	@media (pointer: coarse) {
 		.input { height: 32px; font-size: 12px; }

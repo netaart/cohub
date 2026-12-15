@@ -15,6 +15,7 @@ import {
 	Sun,
 	Upload,
 	X,
+	Zap,
 } from "lucide-svelte";
 import { onMount } from "svelte";
 import { ensureAuth } from "#lib/auth.ts";
@@ -94,6 +95,7 @@ const themeIcon = {
 	light: Sun,
 	"solarized-dark": Palette,
 	"solarized-light": Palette,
+	riot: Zap,
 	"neta-studio": Palette,
 	"neta-pixel": Palette,
 	"neta-pixel-dark": Palette,

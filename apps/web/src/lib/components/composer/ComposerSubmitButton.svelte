@@ -33,7 +33,8 @@ $effect(() => {
 <button
 	type={stop ? "button" : buttonType}
 	{disabled}
-	class={`primary-key flex h-9 w-9 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/40 disabled:cursor-not-allowed disabled:bg-bg-hover-strong disabled:text-text-disabled ${stop ? "bg-text-primary text-bg-primary hover:bg-text-secondary" : "bg-brand text-brand-contrast-fg hover:bg-brand-hover"}`}
+	data-stop={stop || undefined}
+	class={`composer-submit primary-key flex h-9 w-9 shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand/40 disabled:cursor-not-allowed disabled:bg-bg-hover-strong disabled:text-text-disabled ${stop ? "bg-text-primary text-bg-primary hover:bg-text-secondary" : "bg-brand text-brand-contrast-fg hover:bg-brand-hover"}`}
 	title={label}
 	aria-label={label}
 	aria-busy={loading}
@@ -43,7 +44,7 @@ $effect(() => {
 		<Spinner class="h-4 w-4" />
 	{:else}
 		<span class="grid size-4 place-items-center" aria-hidden="true">
-			<ArrowUp class="col-start-1 row-start-1 size-4 transition-opacity {stop ? 'opacity-0' : ''}" />
+			<ArrowUp class="submit-arrow col-start-1 row-start-1 size-4 transition-opacity {stop ? 'opacity-0' : ''}" />
 			<Square class="col-start-1 row-start-1 size-3.5 fill-current transition-opacity {stop ? '' : 'opacity-0'}" />
 		</span>
 	{/if}

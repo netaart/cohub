@@ -64,7 +64,7 @@ const pixel = $derived<PixelArt | undefined>(
 );
 </script>
 
-<span class="entity-icon {className}" aria-hidden="true">
+<span data-entity={name} class="entity-icon {className}" aria-hidden="true">
 	<icon.line class="entity-icon-line" {strokeWidth} />
 	{#if pixel}
 		<img

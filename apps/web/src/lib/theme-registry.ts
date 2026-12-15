@@ -8,6 +8,7 @@ export const RESOLVED_THEMES = [
 	"neta-studio",
 	"neta-pixel",
 	"neta-pixel-dark",
+	"riot",
 ] as const;
 
 export type ResolvedTheme = (typeof RESOLVED_THEMES)[number];
@@ -91,6 +92,14 @@ export const THEME_REGISTRY = {
 		label: "Neta Pixel Dark",
 		description: "Neta Pixel on Ink, with white pixel keys",
 		themeColor: "#0B0C0D",
+		isDark: true,
+		shikiTheme: "github-dark",
+	},
+	riot: {
+		value: "riot",
+		label: "Riot",
+		description: "Cut paper, orange ink and yellow sparks on black",
+		themeColor: "#090909",
 		isDark: true,
 		shikiTheme: "github-dark",
 	},

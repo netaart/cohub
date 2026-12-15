@@ -19,6 +19,8 @@ export function localizedThemeLabel(theme: ThemeMode, locale: Locale): string {
 			return m.settings_theme_neta_pixel({}, options);
 		case "neta-pixel-dark":
 			return m.settings_theme_neta_pixel_dark({}, options);
+		case "riot":
+			return m.settings_theme_riot({}, options);
 		case "system":
 			return m.settings_language_system({}, options);
 	}
@@ -44,6 +46,8 @@ export function localizedThemeDescription(
 			return m.settings_theme_neta_pixel_description({}, options);
 		case "neta-pixel-dark":
 			return m.settings_theme_neta_pixel_dark_description({}, options);
+		case "riot":
+			return m.settings_theme_riot_description({}, options);
 		case "system":
 			return m.settings_theme_system_description({}, options);
 	}

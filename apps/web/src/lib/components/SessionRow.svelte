@@ -200,10 +200,10 @@ const actionCount = $derived(
 );
 const HOVER_ROOM = [
 	"",
-	"hover:pr-8 focus-within:pr-8",
-	"hover:pr-12 focus-within:pr-12",
-	"hover:pr-16 focus-within:pr-16",
-	"hover:pr-20 focus-within:pr-20",
+	"hover:pr-[34px] focus-within:pr-[34px]",
+	"hover:pr-15 focus-within:pr-15",
+	"hover:pr-[86px] focus-within:pr-[86px]",
+	"hover:pr-28 focus-within:pr-28",
 ] as const;
 const hoverRoomClass = $derived(HOVER_ROOM[actionCount] ?? "");
 

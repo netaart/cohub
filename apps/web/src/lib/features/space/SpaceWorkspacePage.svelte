@@ -3571,6 +3571,10 @@ const headerActions = {
 	<div class="workspace-notice toast-surface pointer-events-none">
 		{workspaceNotice}
 	</div>
+{:else if spaceStatus.restored}
+	<div role="status" class="workspace-notice toast-surface restore-feedback pointer-events-none">
+		{m.cp_restore_ready({}, { locale: getLocale() })}
+	</div>
 {/if}
 <div
 	bind:this={workspaceBodyEl}
