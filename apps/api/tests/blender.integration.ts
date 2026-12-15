@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
+import { promisify } from "node:util";
 import { Redis } from "ioredis";
 import { brokerSettings, RenderBroker } from "../src/blender/dramatiq.js";
 
-test("RedisBroker consumes one render, rejects an invalid project and honors revocation", async (t) => {
+test("RedisBroker leaves renders queued when the assigned GPU is unavailable", async (t) => {
   const url = new URL(process.env.BLENDER_REDIS_URL ?? "");
   assert.equal(url.hostname, "127.0.0.1", "Use a disposable local Redis");
   const redis = new Redis(url.href, { maxRetriesPerRequest: 1 });
@@ -23,32 +24,37 @@ test("RedisBroker consumes one render, rejects an invalid project and honors rev
   await assert.rejects(attempt.enqueue({}, Date.now() - 1), /expired/);
   const submissions = await Promise.all([attempt.enqueue({}, deadline), attempt.enqueue({}, deadline)]);
   assert.equal(submissions.filter(Boolean).length, 1);
+  const scratch = await mkdtemp(join(tmpdir(), "blender-worker-"));
+  t.after(() => rm(scratch, { recursive: true }));
+  const cwd = new URL("../../blender/", import.meta.url);
+  const env = { PATH: process.env.PATH, TMPDIR: scratch, BLENDER_SCRATCH: scratch, BLENDER_REDIS_URL: url.href, ...settings };
+  await promisify(execFile)("python3", ["check_capacity.py"], {
+    cwd, env: { ...env, BLENDER_GPU_INDEX: "2147483647" },
+  });
   assert.deepEqual(await redis.lrange(queue, 0, -1), [id]);
   await attempt.revoke();
   assert.equal(await redis.llen(queue), 0);
   assert.equal(await redis.hlen(`${queue}.msgs`), 0);
   assert.equal(await attempt.progress(), null);
 
-  const scratch = await mkdtemp(join(tmpdir(), "blender-worker-"));
-  const worker = spawn("dramatiq", ["worker:broker", "--processes", "1", "--threads", "1"], {
-    cwd: new URL("../../blender/", import.meta.url),
-    env: { PATH: process.env.PATH, TMPDIR: scratch, BLENDER_SCRATCH: scratch, BLENDER_REDIS_URL: url.href, ...settings },
-    stdio: "inherit",
+  const gpu = process.env.BLENDER_GPU_INDEX;
+  await t.test("an available GPU consumes and rejects an invalid project", { skip: gpu === undefined }, async (t) => {
+    const worker = spawn("dramatiq", ["worker:broker", "--processes", "1", "--threads", "1"], {
+      cwd, env: { ...env, BLENDER_GPU_INDEX: gpu }, stdio: "inherit",
+    });
+    const exited = once(worker, "exit");
+    t.after(async () => {
+      worker.kill();
+      await exited;
+    });
+    const invalid = broker.attempt(task, crypto.randomUUID());
+    await invalid.enqueue({ spec: { scene: "scene.blend", first: 1 }, inputs: [{ path: "../outside", parts: [] }] }, deadline);
+    await t.waitFor(async () => {
+      assert.deepEqual(await invalid.progress(), { phase: "failed", done: 0 });
+      assert.equal(await redis.hlen(`${queue}.msgs`), 0);
+    }, { timeout: 15_000, interval: 100 });
+    assert.equal(await invalid.enqueue({}, deadline), false);
+    assert.equal(await redis.llen(queue), 0);
+    await invalid.revoke();
   });
-  const exited = once(worker, "exit");
-  t.after(async () => {
-    worker.kill();
-    await exited;
-    await rm(scratch, { recursive: true });
-  });
-  const invalid = broker.attempt(task, crypto.randomUUID());
-  await invalid.enqueue({ spec: { scene: "scene.blend", first: 1 }, inputs: [{ path: "../outside", parts: [] }] }, deadline);
-  await t.waitFor(async () => {
-    assert.deepEqual(await invalid.progress(), { phase: "failed", done: 0 });
-    assert.equal(await redis.hlen(`${queue}.msgs`), 0);
-  }, { timeout: 15_000, interval: 100 });
-  assert.equal(await invalid.enqueue({}, deadline), false);
-  assert.deepEqual(await invalid.progress(), { phase: "failed", done: 0 });
-  assert.equal(await redis.llen(queue), 0);
-  await invalid.revoke();
 });

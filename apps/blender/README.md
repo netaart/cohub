@@ -28,17 +28,19 @@ Set `BLENDER_REDIS_URL` on the dispatcher and the render workers to the same ded
 
 ### Reference Dramatiq worker
 
-Run on an isolated Linux host with Blender 5.2.2 at `/opt/blender/blender`, Python 3.11+, Bubblewrap, FFmpeg with libx264 and OptiX drivers discoverable by the system loader. Set `BLENDER_SCRATCH` to an existing private, writable directory with space for inputs and output. Run one consumer per assigned GPU with the appropriate device access. The worker needs access to the broker and the signed storage endpoints. Blender runs with a clean environment, isolated network, read-only project and writable output.
+Run on an isolated Linux host with Blender 5.2.2 at `/opt/blender/blender`, Python 3.11+, Bubblewrap, FFmpeg with libx264, NVML and OptiX drivers. Set `BLENDER_SCRATCH` to a private, writable directory. The worker needs access to Redis and the signed storage endpoints. Blender runs with an isolated network, read-only project and writable output.
+
+Start one process per GPU, assigning each a distinct `BLENDER_GPU_INDEX` (NVML index, default `0`). The worker exposes only that GPU to Blender and limits prefetch to one. Before claiming work it requires at least `BLENDER_MIN_FREE_MIB` (default `8192`) of free memory and at most `BLENDER_MAX_GPU_LOAD` (default `20`) percent GPU utilization. Busy workers leave jobs in Redis for other workers. These thresholds apply only to new work.
 
 ```sh
 cd apps/blender
 python -m pip install -r requirements.txt
-dramatiq worker:broker --processes 1 --threads 1
+BLENDER_GPU_INDEX=0 dramatiq worker:broker --processes 1 --threads 1
 ```
 
 ### Local checks
 
-From the repository root, with the worker dependencies on `PATH`, use a disposable local Redis to test producer/consumer interoperability. The integration test submits an invalid project that the worker must reject before invoking Blender. The CPU render check needs Blender, FFmpeg and ffprobe.
+From the repository root, use a disposable local Redis and put the worker dependencies on `PATH`. The integration test checks capacity limits, prefetch and unavailable-device behavior. Set `BLENDER_GPU_INDEX` to an idle device to also test live delivery and invalid project rejection. The CPU check needs Blender, FFmpeg and ffprobe.
 
 ```sh
 BLENDER_REDIS_URL=redis://127.0.0.1:6379/0 node --import tsx --test apps/api/tests/blender.integration.ts

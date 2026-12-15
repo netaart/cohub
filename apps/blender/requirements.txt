@@ -1,2 +1,3 @@
 dramatiq[redis]==2.2.1
+nvidia-ml-py>=12,<14
 requests>=2.32,<3
