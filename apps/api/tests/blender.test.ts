@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { BLENDER_RENDER, blenderRenderSchema } from "@cohub/protocol/task";
-import { brokerSettings, queueLimit, renderMessage } from "../src/blender/dramatiq.js";
-import { inspectInputs, publishOutput, readVersion } from "../src/blender/files.js";
+import { inspectInputs, publishOutput, readVersion } from "@cohub/core/blender";
 import { sanitizeTaskRunPricingForViewer } from "../src/task-run-privacy.js";
 
 test("only explicit Space files and bounded Cycles settings enter a render", () => {
@@ -52,26 +51,5 @@ test("task projections expose progress but no worker or input details", () => {
   for (const user of ["guest", "host"]) {
     assert.deepEqual(sanitizeTaskRunPricingForViewer(run, user, { canViewSpaceData: user !== "host" }).result,
       { phase: "completed", done: 4, total: 4 });
-  }
-});
-
-test("Dramatiq messages contain only task and attempt identifiers", () => {
-  const task = crypto.randomUUID();
-  const attempt = crypto.randomUUID();
-  const now = Date.now();
-  const message = renderMessage("renders", task, attempt, now);
-  assert.deepEqual(message, {
-    queue_name: "renders", actor_name: "render_blender", args: [],
-    kwargs: { task_id: task, params: { attempt_id: attempt } },
-    message_id: task, message_timestamp: now,
-    options: { redis_message_id: attempt, max_age: queueLimit, max_retries: 0 },
-  });
-});
-
-test("render queue and namespace are deployment settings", () => {
-  assert.deepEqual(brokerSettings.parse({}), { BLENDER_NAMESPACE: "dramatiq", BLENDER_QUEUE: "cohub_blender" });
-  assert.equal(brokerSettings.parse({ BLENDER_QUEUE: "gpu.blender" }).BLENDER_QUEUE, "gpu.blender");
-  for (const key of ["BLENDER_NAMESPACE", "BLENDER_QUEUE"]) {
-    for (const value of ["", "other:queue", "a b"]) assert.equal(brokerSettings.safeParse({ [key]: value }).success, false);
   }
 });

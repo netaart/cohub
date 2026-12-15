@@ -45,7 +45,8 @@
     "ignore": "^7.0.16",
     "ioredis": "6.0.0",
     "postgres": "^4.1.1",
-    "yaml": "^2.9.1"
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@biomejs/biome": "catalog:",

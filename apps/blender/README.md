@@ -13,18 +13,18 @@ cohub tasks stop <task-id>
 
 ## Connecting a render queue
 
-Rendering is disabled by default. Set `BLENDER_GRANTS` to a comma-separated list of explicit `spaceUUID/ownerID` pairs on both the API and the dispatcher. Only cloud Space owners with command and file permissions can submit. Each account may submit 20 jobs in 24 hours, with three outstanding and one in flight. `BLENDER_MAX_IN_FLIGHT` limits the dispatcher's concurrent attempts across accounts (default 2).
+Rendering is disabled by default. Set `BLENDER_GRANTS` to a comma-separated list of explicit `spaceUUID/ownerID` pairs on the API and Cohub system workers. Only cloud Space owners with command and file permissions can submit. Each account may submit 20 jobs in 24 hours with up to three outstanding.
 
-Run `node dist/blender/main.js` from the built API package as a supervised process. Give it the API's database, realtime Redis and Linux Space mounts (`DATABASE_URL`, `REDIS_URL`, `SPACE_STORAGE_ROOT`), plus a session-affine `BLENDER_DIRECT_DATABASE_URL` for a Postgres leadership lock. Configure `BLENDER_S3_ENDPOINT`, `BLENDER_S3_REGION`, `BLENDER_S3_BUCKET`, `BLENDER_S3_ACCESS_KEY_ID` and `BLENDER_S3_SECRET_ACCESS_KEY` only on this process. Use a private HTTPS virtual-host-style S3 bucket supporting conditional PUT and lifecycle expiration of staging and cache objects.
+Each Task has one BullMQ job on the existing `cohub-system` queue. The system worker stages files and moves the job to delayed while the GPU is busy. Every four seconds a worker checks progress and saves a completed result. Configure `BLENDER_S3_ENDPOINT`, `BLENDER_S3_REGION`, `BLENDER_S3_BUCKET`, `BLENDER_S3_ACCESS_KEY_ID` and `BLENDER_S3_SECRET_ACCESS_KEY` on system workers. Use a private HTTPS virtual-host-style S3 bucket supporting conditional PUT and lifecycle expiration of staging and cache objects.
 
-Set `BLENDER_REDIS_URL` on the dispatcher and the render workers to the same dedicated Redis 6.2+ broker. Both read `BLENDER_NAMESPACE` (default `dramatiq`) and `BLENDER_QUEUE` (default `cohub_blender`). Use a private network, authenticated TLS for remote connections and a no-eviction policy. Protect this Redis as a trusted service: it holds expiring signed requests. The operator controls the number, hardware and lifetime of workers independently of Cohub.
+Set `BLENDER_REDIS_URL` on the system workers and render workers to the same dedicated Redis 6.2+ broker. Both read `BLENDER_NAMESPACE` (default `dramatiq`) and `BLENDER_QUEUE` (default `cohub_blender`). Use a private network, authenticated TLS for remote connections and a no-eviction policy. Protect this Redis as a trusted service: it holds expiring signed requests. The operator controls the number, hardware and lifetime of workers independently of Cohub.
 
 ### Worker protocol
 
-- The dispatcher verifies input versions, stages up to 16 GiB in reusable 64 MiB SHA-256 parts scoped to the Space, and enqueues a Dramatiq RedisBroker message. The `render_blender` actor receives only `task_id` and `params: {attempt_id}`. Each ID is a UUID. The task ID is the Dramatiq message ID and the attempt ID is the Redis message ID.
-- The worker uses `GETDEL` on `<namespace>:render:<task_id>:<attempt_id>:manifest`. A missing manifest means the delivery has already been claimed, expired or cancelled. The JSON contains `spec` (scene, first, optional last and samples), `inputs` (paths and ordered parts with URL, byte count and digest), a conditional output PUT ticket and a deadline in Unix milliseconds. Signed URLs must stay out of logs. Files travel over HTTPS.
-- The worker writes JSON to the sibling `:progress` key with `SET XX KEEPTTL`. Report `phase` (`downloading`, `rendering`, `encoding`, `uploaded` or `failed`) and `done` (frame count). For `uploaded` include the byte count as `bytes` and the lowercase SHA-256 `digest`. The dispatcher verifies up to 2 GiB and publishes the file in the original Space. Revocation removes the manifest and progress key. Workers stop on a missing progress key.
-- Admission and broker wait each have a 15-minute limit. The reference actor has a 45-minute time limit; the attempt expires 55 minutes after admission. A dispatcher restart follows the persisted attempt. Rendering is not automatically retried. A lost worker can leave a task waiting until its deadline.
+- The system worker verifies input versions, stages up to 16 GiB in reusable 64 MiB SHA-256 parts scoped to the Space, and enqueues a Dramatiq RedisBroker message. The `render_blender` actor receives only `task_id` and `params: {attempt_id}`. Each ID is a UUID. The task ID is the Dramatiq message ID and the attempt ID is the Redis message ID.
+- The worker uses `GETDEL` on `<namespace>:render:<task_id>:<attempt_id>:manifest`. A missing manifest means the delivery has already been claimed, expired or cancelled. The JSON contains `spec` (scene, first, optional last and samples), `inputs` (paths and ordered parts with URL, byte count and digest) and a conditional output PUT ticket. Signed URLs must stay out of logs. Files travel over HTTPS.
+- The worker writes JSON to the sibling `:progress` key with `SET XX KEEPTTL`. Report `phase` (`downloading`, `rendering`, `encoding`, `uploaded` or `failed`) and `done` (frame count). For `uploaded` include the byte count as `bytes` and the lowercase SHA-256 `digest`. The system worker verifies up to 2 GiB and publishes the file in the original Space. Revocation removes the manifest and progress key. Workers stop on a missing progress key.
+- Admission and broker wait each have a 15-minute limit. The reference actor has a 45-minute time limit; the attempt expires 55 minutes after admission. BullMQ recovery resumes the persisted attempt. Rendering is not automatically retried. A lost worker can leave a task waiting until its deadline.
 
 ### Reference Dramatiq worker
 
@@ -43,6 +43,6 @@ dramatiq worker:broker --processes 1 --threads 1
 From the repository root, use a disposable local Redis and put the worker dependencies on `PATH`. The integration test checks the host lock, single-message prefetch, revocation and invalid project rejection. The CPU check needs Blender, FFmpeg and ffprobe.
 
 ```sh
-BLENDER_REDIS_URL=redis://127.0.0.1:6379/0 node --import tsx --test apps/api/tests/blender.integration.ts
+BLENDER_REDIS_URL=redis://127.0.0.1:6379/0 node --import tsx --test apps/worker/tests/blender.integration.ts
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python apps/blender/check_render.py
 ```

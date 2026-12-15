@@ -2,21 +2,39 @@ import { createHash } from "node:crypto";
 import { BLENDER_RENDER, type BlenderRenderSpec } from "@cohub/protocol/task";
 import { taskRuns } from "@cohub/db";
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
+import type { FileVersion } from "@cohub/core/blender";
+import { COHUB_SYSTEM_QUEUE, createBullmqQueue, defaultCriticalJobOptions } from "@cohub/infra/bullmq";
+import { config } from "../config.js";
 import { db } from "../db/index.js";
 import { dispatchTaskCreated, dispatchTaskUpdated } from "../realtime-events.js";
-import type { FileVersion } from "./files.js";
 
-export type Run = typeof taskRuns.$inferSelect;
-export const renderQueue = eq(taskRuns.taskType, BLENDER_RENDER);
-export const live = inArray(taskRuns.status, ["pending", "running"]);
-export const enabled = (space: string, actor: string) =>
-  process.env.BLENDER_GRANTS?.split(",").some((pair) => pair.trim() === `${space}/${actor}`) === true;
+type Run = typeof taskRuns.$inferSelect;
+const renderQueue = eq(taskRuns.taskType, BLENDER_RENDER);
+const live = inArray(taskRuns.status, ["pending", "running"]);
+let systemQueue: ReturnType<typeof createBullmqQueue> | undefined;
+
+export async function enqueueRender(run: Run) {
+  if (run.status !== "pending") return;
+  systemQueue ??= createBullmqQueue(COHUB_SYSTEM_QUEUE, {
+    redisUrl: config.bullmqRedisUrl, telemetryServiceName: "cohub-api",
+  });
+  try {
+    await systemQueue.add(BLENDER_RENDER, { taskRunId: run.id }, { ...defaultCriticalJobOptions, jobId: run.jobId });
+  } catch {
+    const [failed] = await db.update(taskRuns).set({
+      status: "failed", result: { phase: "failed" }, errorMessage: "Render queue unavailable",
+      finishedAt: new Date(), updatedAt: new Date(),
+    }).where(and(eq(taskRuns.id, run.id), eq(taskRuns.status, "pending"))).returning();
+    if (failed) await notify(failed);
+    throw new Error("Render queue unavailable");
+  }
+}
 
 export function renderKey(space: string, actor: string, requestId: string) {
   return `render-${createHash("sha256").update(JSON.stringify([space, actor, requestId])).digest("hex")}`;
 }
 
-export async function notify(run: Run, created = false) {
+async function notify(run: Run, created = false) {
   const sent = created ? dispatchTaskCreated(run) : dispatchTaskUpdated({ task: run, changed: ["status", "result", "finishedAt", "errorMessage"] });
   await sent.catch(() => console.warn("Blender task notification failed", run.id));
 }
@@ -32,7 +50,7 @@ export async function submit(spaceId: string, userId: string, jobId: string, spe
     const [run] = await tx.insert(taskRuns).values({
       jobId, taskType: BLENDER_RENDER, spaceId, userUuid: userId,
       payload: { type: BLENDER_RENDER, spaceId, userId, data: { spec, files } },
-      result: { phase: "queued", total: (spec.last ?? spec.first) - spec.first + 1 },
+      result: { phase: "queued", total: (spec.last ?? spec.first) - spec.first + 1, attempt: crypto.randomUUID() },
     }).returning();
     if (!run) throw new Error("Render could not be enqueued");
     return { run, created: true };

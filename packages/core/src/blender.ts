@@ -4,6 +4,9 @@ import { join } from "node:path";
 import type { BlenderRenderSpec } from "@cohub/protocol/task";
 import * as z from "zod";
 
+export const blenderEnabled = (space: string, actor: string) =>
+  process.env.BLENDER_GRANTS?.split(",").some((pair) => pair.trim() === `${space}/${actor}`) === true;
+
 export const fileVersion = z.object({ path: z.string(), bytes: z.number().int().positive(), stamp: z.string() });
 export type FileVersion = z.infer<typeof fileVersion>;
 export const MAX_BYTES = 16 * 1024 ** 3;

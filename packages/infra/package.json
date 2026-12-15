@@ -8,6 +8,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./object-presign": {
+      "types": "./dist/object-presign.d.ts",
+      "default": "./dist/object-presign.js"
+    },
     "./bullmq": {
       "types": "./dist/bullmq/index.d.ts",
       "default": "./dist/bullmq/index.js"

@@ -1,3 +1,4 @@
+import "./blender/index.js";
 import "./byok-refresh/index.js";
 import "./checkpoint-compact/index.js";
 import "./connections-renew/index.js";

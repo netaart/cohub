@@ -8,6 +8,10 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
+    "./blender": {
+      "types": "./dist/blender.d.ts",
+      "default": "./dist/blender.js"
+    },
     "./board": {
       "types": "./dist/board/index.d.ts",
       "default": "./dist/board/index.js"

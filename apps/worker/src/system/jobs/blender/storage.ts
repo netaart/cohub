@@ -3,8 +3,8 @@ import { createWriteStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import { DeleteObjectCommand, GetObjectCommand, HeadObjectCommand, PutObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
-import { createPresignedGetObjectUrl, createPresignedPutObjectUrl } from "../object-presign.js";
-import { type FileVersion, readVersion } from "./files.js";
+import { createPresignedGetObjectUrl, createPresignedPutObjectUrl } from "@cohub/infra/object-presign";
+import { type FileVersion, readVersion } from "@cohub/core/blender";
 
 export const MAX_OUTPUT = 2 * 1024 ** 3;
 const PART = 64 * 1024 ** 2;

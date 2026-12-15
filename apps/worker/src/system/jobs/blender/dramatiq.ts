@@ -17,7 +17,7 @@ export function renderMessage(queue: string, taskId: string, attempt: string, no
 }
 
 // Atomically publish the Dramatiq RedisBroker envelope and a single-use manifest.
-// The progress key survives GETDEL and guards against enqueue after a dispatcher restart.
+// The progress key survives GETDEL and prevents duplicate delivery after BullMQ recovery.
 const enqueue = `
   if redis.call('exists', KEYS[1]) == 1 then return 0 end
   redis.call('set', KEYS[1], ARGV[1], 'PXAT', ARGV[2])
@@ -49,7 +49,7 @@ export class RenderBroker {
         const expires = Math.min(deadline, now + queueLimit);
         const waiting = { phase: "waiting", done: 0, expires };
         const added = await this.redis.eval(enqueue, keys.length, ...keys, JSON.stringify(waiting), deadline,
-          JSON.stringify({ ...manifest, deadline }), expires, id, JSON.stringify(renderMessage(queue, taskId, id, now)));
+          JSON.stringify(manifest), expires, id, JSON.stringify(renderMessage(queue, taskId, id, now)));
         return added === 1;
       },
       progress: async (): Promise<unknown> => {
