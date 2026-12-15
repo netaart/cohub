@@ -53,6 +53,7 @@ type Props = {
 	modelsCatalog?: ModelCatalogItem[];
 	onMarkdownRenderStart?: (message: ChatMessage) => void;
 	onMarkdownRendered?: (message: ChatMessage) => void;
+	onBodyToggle?: () => void;
 	onLoadIntermediate?: (
 		turn: SessionTurnRecord,
 	) => Promise<StoredIntermediateMessage[]>;
@@ -82,6 +83,7 @@ let {
 	modelsCatalog,
 	onMarkdownRenderStart,
 	onMarkdownRendered,
+	onBodyToggle,
 	onLoadIntermediate,
 	onRequestIntermediateSync,
 	onLoadToolCalls,
@@ -339,6 +341,7 @@ $effect(() => {
 							{modelsCatalog}
 							{onMarkdownRenderStart}
 							{onMarkdownRendered}
+							{onBodyToggle}
 							{onOpenFile}
 							{onOpenUrl}
 							onForkTurn={onForkTurn && forkTurn ? () => onForkTurn(forkTurn) : undefined}

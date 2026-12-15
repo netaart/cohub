@@ -1492,6 +1492,7 @@
 	"usage_limit_resets": "Resets {time} ({relative})",
 	"chat_error_header": "Error",
 	"chat_copy_message": "Copy message",
+	"chat_expand_message": "Show full message",
 	"chat_fork_here": "Fork from here",
 	"chat_read_aloud": "Read aloud",
 	"chat_read_aloud_preparing": "Preparing audio… Click to cancel",

@@ -524,6 +524,7 @@ async function handleDraftDrop(event: DragEvent) {
 					onRequestIntermediateSync={host.onRequestIntermediateSync}
 					onMarkdownRenderStart={host.handleTimelineMarkdownRenderStart}
 					onMarkdownRendered={host.handleTimelineMarkdownRendered}
+					onBodyToggle={host.scroll.updateAutoFollow}
 					onForkTurn={capabilities.edit ? host.handleForkTurn : undefined}
 					forkingTurnId={host.forkingTurnId}
 					generationActions={host.generationActions}

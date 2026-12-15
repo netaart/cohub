@@ -1492,6 +1492,7 @@
 	"usage_limit_resets": "{time} 重置（{relative}）",
 	"chat_error_header": "错误",
 	"chat_copy_message": "复制消息",
+	"chat_expand_message": "展开全文",
 	"chat_fork_here": "从此处派生",
 	"chat_read_aloud": "朗读",
 	"chat_read_aloud_preparing": "正在准备语音…点击取消",
