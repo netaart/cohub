@@ -1,9 +1,8 @@
 import type { Context } from "hono";
-import { notSuspended } from "../space-suspension.js";
 import { and, eq } from "drizzle-orm";
 import { apps, appVersions, userProfiles } from "@cohub/db";
 import { createAppAssetPublicUrl, isConfiguredAppAssetPublicUrl } from "../app-asset-storage.js";
-import { ALL_PERMISSIONS, type Permission } from "@cohub/core/permissions";
+import { ALL_PERMISSIONS, notSuspended, type Permission } from "@cohub/core/permissions";
 import { db } from "../db/index.js";
 import { getSandboxPublicEndpoints } from "../sandbox-public-network.js";
 import { SANDBOX_PUBLIC_PORTS } from "@cohub/protocol/ports";

@@ -95,6 +95,7 @@ type WsConnectionContext = {
   userName?: string;
   userAvatarUrl?: string;
   token?: string;
+  sourceSpaceId?: string;
   capabilities: Set<string>;
   rooms: Set<RealtimeRoom>;
   presenceMetaBySpace: Map<string, Record<string, unknown> | null>;
@@ -301,6 +302,7 @@ const resetConnectionIdentity = async (ctx: WsConnectionContext) => {
   ctx.userName = undefined;
   ctx.userAvatarUrl = undefined;
   ctx.token = undefined;
+  ctx.sourceSpaceId = undefined;
 };
 
 const adoptAnonymousIdentity = async (ctx: WsConnectionContext, socket: WebSocket, requestId?: string) => {
@@ -718,7 +720,7 @@ const authorizeRooms = async (authToken: string | null, rooms: RealtimeRoom[]) =
 
   for (const room of rooms) {
     if (suspendedRooms.has(room)) {
-      rejected.push({ room, code: "FORBIDDEN", message: "Space suspended" });
+      rejected.push({ room, code: "UNAVAILABLE", message: "Space suspended" });
       continue;
     }
     const cached = getCachedRoomAuth(authToken, room);
@@ -778,9 +780,19 @@ async function syncSuspensions() {
           domain: "space", type: "space.list.changed", spaceId, payload: { spaceId, revision: new Date().toISOString() },
         }));
         unsubscribeConnectionFromRoom(ctx, room);
+        if (ctx.anonymous && !ctx.rooms.size) ctx.anonymous.idleSince = Date.now();
+        void persistWsConnection(ctx).catch(() => undefined);
+        if (socket) sendWsEnvelope(socket, buildRealtimeEnvelope({
+          domain: "system", type: "system.subscribe.error", requestId: null,
+          payload: { rejected: [{ room, code: "UNAVAILABLE", message: "Space suspended" }] },
+        }));
       }
     }
     for (const ctx of wsConnections.values()) {
+      if (ctx.sourceSpaceId && suspendedSpaces.has(ctx.sourceSpaceId)) {
+        wsSockets.get(ctx.connectionId)?.close(4001, "access revoked");
+        continue;
+      }
       for (const [roomId, membership] of ctx.appRooms) {
         const socket = wsSockets.get(ctx.connectionId);
         if (socket && suspendedSpaces.has(membership.spaceId)) await closeAppRoomMembership(ctx, socket, roomId, "revoked");
@@ -1284,6 +1296,7 @@ async function main() {
           ctx.userName = typeof result.user.nick_name === "string" ? result.user.nick_name : undefined;
           ctx.userAvatarUrl = typeof result.user.avatar_url === "string" ? result.user.avatar_url : undefined;
           ctx.token = token;
+          ctx.sourceSpaceId = result.sourceSpaceId;
           ctx.capabilities = new Set(
             Array.isArray(message.payload.capabilities)
               ? message.payload.capabilities.filter((value) => typeof value === "string" && value.trim())

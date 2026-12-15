@@ -7,6 +7,8 @@ import {
 	type UserSessionSpaceSummary,
 } from "@neta-art/cohub";
 import { untrack } from "svelte";
+import { SvelteSet } from "svelte/reactivity";
+import { spaceSuspension } from "#lib/access/access-state.ts";
 import { resolveSpaceEntryRoute } from "#lib/app-entry.ts";
 import type { SessionListForkRecord } from "#lib/cache/db.ts";
 import { getCacheUserKeyAsync } from "#lib/cache/keys.ts";
@@ -137,6 +139,21 @@ class ChatsInbox {
 	filter = $state<ChatsFilter>(DEFAULT_CHATS_FILTER);
 	recentSpaces = $state.raw<UserSessionSpaceSummary[]>([]);
 
+	readonly suspendedSpaces = new SvelteSet<string>();
+
+	markAvailable(spaceId: string) {
+		if (this.suspendedSpaces.delete(spaceId)) {
+			this.list.invalidate(
+				(filter) => !filter.space || filter.space.id === spaceId,
+			);
+		}
+	}
+
+	markSuspended(spaceId: string) {
+		this.suspendedSpaces.add(spaceId);
+		if (this.filter.space?.id === spaceId) this.showAll();
+	}
+
 	readonly list = new LiveList<ChatsFilter, UserSessionListItem, Forks>({
 		name: "chats",
 		pageSize: PAGE_SIZE,
@@ -147,7 +164,14 @@ class ChatsInbox {
 		emptyExtra: () => [],
 		mergeExtra: mergeSessionForks,
 		fetch: async (filter, cursor) => {
-			const page = await this.#fetchPage(filter, cursor);
+			const page = await this.#fetchPage(filter, cursor).catch((error) => {
+				if (!filter.space || !spaceSuspension(error)) throw error;
+				this.markSuspended(filter.space.id);
+				return null;
+			});
+			if (!page) return { items: [], hasMore: false, cursor: null, extra: [] };
+			for (const session of page.sessions)
+				this.suspendedSpaces.delete(session.spaceId);
 			sessionStore.mergeAll(page.sessions.map(sessionOf));
 			return {
 				items: page.sessions.filter(
@@ -255,7 +279,9 @@ class ChatsInbox {
 	viewOf(filter: ChatsFilter): ChatsView {
 		const view = this.list.view(filter);
 		return {
-			sessions: view.items.map(liveRow),
+			sessions: view.items
+				.filter((session) => !this.suspendedSpaces.has(session.spaceId))
+				.map(liveRow),
 			forks: view.extra,
 			loading: view.loading,
 			loadingMore: view.loadingMore,
@@ -355,6 +381,7 @@ class ChatsInbox {
 		const userKey = await getCacheUserKeyAsync();
 		if (userKey === this.#userKey) return;
 		this.#userKey = userKey;
+		this.suspendedSpaces.clear();
 		this.filter = readChatsFilter(userKey);
 		this.recentSpaces = [];
 		this.#chipsSettled = false;
@@ -399,7 +426,10 @@ class ChatsInbox {
 		if (previous)
 			this.list.invalidate((filter) => filter.space?.id === previous);
 		if (!spaceId) return;
-		this.#stopRoom = subscribeSpaceChannel(spaceId, () => undefined);
+		this.#stopRoom = subscribeSpaceChannel(spaceId, (event) => {
+			if (event.type === "space.list.changed")
+				this.list.invalidate((filter) => filter.space?.id === spaceId);
+		});
 	}
 
 	#handleEvent(event: ChannelEnvelope) {

@@ -11,7 +11,7 @@ import { db } from "./db/index.js";
 import { createAppPublicUrl } from "./lib/app-public-url.js";
 import { filterSpaceIdsByPermission, listAccessibleSpaceIds } from "./permissions.js";
 import { serializeAppRecord } from "./routes/apps-wire.js";
-import { notSuspended } from "./space-suspension.js";
+import { notSuspended } from "@cohub/core/permissions";
 import { spaceAudienceUserIds } from "./space-list-events.js";
 import { attachSpaceSummaries, toSpaceSummary } from "./space-sessions.js";
 import { fallbackPublicUserProfile, getProfilesByUuids } from "./user-profiles.js";

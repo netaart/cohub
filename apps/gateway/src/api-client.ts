@@ -16,6 +16,7 @@ export type RealtimeAuthResult =
   | {
       ok: true;
       user: GatewayAuthUser & { uuid: string };
+      sourceSpaceId?: string;
     }
   | {
       ok: false;
@@ -65,6 +66,7 @@ export const authenticateRealtimeToken = async (input: { token: string }): Promi
   }
 
   const response = await fetch(`${gatewayConfig.apiBaseUrl}/api/me`, {
+    signal: AbortSignal.timeout(5_000),
     headers: {
       authorization: `Bearer ${input.token}`,
       ...buildTraceHeaders(),
@@ -91,8 +93,20 @@ export const authenticateRealtimeToken = async (input: { token: string }): Promi
       },
     };
   }
+  // The API verified this exact bearer. Its Space claim is only used to revoke, never to grant access.
+  const payload = input.token.split(".")[1];
+  let sourceSpaceId: string | undefined;
+  if (payload) {
+    try {
+      const claims: unknown = JSON.parse(Buffer.from(payload, "base64url").toString());
+      if (isRecord(claims) && typeof claims.spaceId === "string") sourceSpaceId = claims.spaceId;
+    } catch {
+      // Account credentials may be opaque.
+    }
+  }
   return {
     ok: true,
+    sourceSpaceId,
     user: {
       uuid: data.uuid,
       nick_name: data.profile?.displayName ?? undefined,

@@ -101,7 +101,7 @@ const isPreviewHost = (host: string | undefined) => {
 app.use(async (c, next) => {
   const onPreviewHost = isPreviewHost(c.req.header("host"));
   const previewQueryToken =
-    onPreviewHost && c.req.path.startsWith("/s/")
+    onPreviewHost && (c.req.path.startsWith("/s/") || c.req.path === "/__session")
       ? c.req.query("token")?.trim() || null
       : null;
   const token =

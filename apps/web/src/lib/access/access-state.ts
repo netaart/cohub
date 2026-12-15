@@ -16,6 +16,13 @@ export type AccessState =
 	| { kind: "unauthorized"; resource?: string }
 	| { kind: "error"; message: string; resource?: string };
 
+export function spaceSuspension(error: unknown) {
+	if (!(error instanceof HttpError) || error.code !== "space_suspended")
+		return null;
+	const id = (error.body as { spaceId?: unknown } | null)?.spaceId;
+	return { spaceId: typeof id === "string" ? id : null };
+}
+
 export type ClassifyOptions = {
 	isAuthenticated?: boolean;
 	resource?: string;
@@ -33,7 +40,7 @@ export function classifyAccessError(
 ): AccessState {
 	const { isAuthenticated = false, resource } = options;
 	if (error instanceof HttpError) {
-		if (error.code === "space_suspended") return { kind: "suspended" };
+		if (spaceSuspension(error)) return { kind: "suspended" };
 		if (error.status === 401) return { kind: "unauthorized", resource };
 		if (error.status === 403)
 			return { kind: "forbidden", isAuthenticated, resource };

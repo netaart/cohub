@@ -6,7 +6,7 @@ import { eq, and, isNull, desc, lt, or } from "drizzle-orm";
 import { sanitizePostgresJsonValue } from "@cohub/core/content/sanitize";
 import { getOptionalAuth, useAuth, requireValidId, authzDenied, getAppSessionPrincipal, type RequestPrincipal } from "../lib/middleware.js";
 import type { Context } from "hono";
-import { notSuspended } from "../space-suspension.js";
+import { notSuspended } from "@cohub/core/permissions";
 import { hasPermission } from "../permissions.js";
 import { disableCronJob, enableCronJob, removeCronJob, updateCronJob } from "../tasks.js";
 import { fallbackPublicUserProfile, getProfilesByUuids } from "../user-profiles.js";

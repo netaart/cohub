@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { sql, and, gte, lt, ne } from "drizzle-orm";
+import { sql, and, gte, inArray, isNull, lt, ne } from "drizzle-orm";
 import { db } from "../db/index.js";
 import * as schema from "@cohub/db";
 import { getSpacePublicProfile } from "../lib/middleware.js";
@@ -16,7 +16,6 @@ import { redisCommandClient } from "../redis.js";
 import { asUsageCredential, GENERATION_TRENDING_SCOPE, LLM_TRENDING_SCOPE, publicUsageLabel } from "../usage-aggregation.js";
 import { resolveHarness } from "@cohub/protocol/runtime";
 
-import { withoutSuspendedSpaces } from "../space-suspension.js";
 const router = new Hono();
 
 const TRENDING_HTTP_CACHE_MAX_AGE_SECONDS = 5 * 60;
@@ -392,7 +391,11 @@ async function loadGenerationTrendingModels() {
 // ─── Routes ───────────────────────────────────────────────────────────
 
 async function visibleRankings<T extends { spaceId: string }>(rows: T[]) {
-  const ids = new Set(await withoutSuspendedSpaces(rows.map((r) => r.spaceId)));
+  if (!rows.length) return [];
+  const { spaces } = schema;
+  const active = await db.select({ id: spaces.id }).from(spaces)
+    .where(and(inArray(spaces.id, rows.map((row) => row.spaceId)), isNull(spaces.suspendedAt)));
+  const ids = new Set(active.map((row) => row.id));
   return rows.filter((r) => ids.has(r.spaceId)).map((row, i) => ({ ...row, rank: i + 1 }));
 }
 

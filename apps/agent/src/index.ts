@@ -39,7 +39,7 @@ const connection = createBullmqRedisConnection(env.BULLMQ_REDIS_URL);
 
 const processor: Processor<AgentJobData> = async (job) => {
   if (job.name === AGENT_SESSION_ARCHIVE_JOB_NAME) return evictArchivedSessionRuntime(job.data as AgentSessionArchiveJobData);
-  if (job.name !== AGENT_TURN_JOB_NAME && await isSpaceSuspended(db, job.data.spaceId)) {
+  if (await isSpaceSuspended(db, job.data.spaceId)) {
     throw new UnrecoverableError("Space suspended");
   }
   if (job.name === AGENT_RUNTIME_RECOVERY_JOB_NAME) return recoverRuntime(job.data as AgentRuntimeRecoveryJobData);

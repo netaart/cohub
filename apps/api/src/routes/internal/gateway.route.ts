@@ -12,7 +12,7 @@ import { Hono } from "hono";
 import { handleInboundEvent, resolveChannelInboundForEventWithLock } from "../../channels.js";
 import { syncListeners } from "../../channel-listeners.js";
 import { connections } from "../../connections.js";
-import type { Permission } from "@cohub/core/permissions";
+import { notSuspended, type Permission } from "@cohub/core/permissions";
 import { hasPermission } from "../../permissions.js";
 import { type BoardAccess, canAccessBoard, readBoardSpace } from "../../board-access.js";
 import { ensureInternalRequest, getOptionalAuth, getAppSessionPrincipal, requireValidId, useAccountPrincipal } from "../../lib/middleware.js";
@@ -65,7 +65,7 @@ import { consumeUploadQuota, UploadRateLimitError, uploadRateLimitedResponse } f
 import { enqueueSandboxUploadFilesJob } from "../../sandbox-bash-queue.js";
 import { db } from "../../db/index.js";
 import { and, eq, isNotNull } from "drizzle-orm";
-import { isSpaceSuspended, notSuspended, spaceSuspended } from "../../space-suspension.js";
+import { isSpaceSuspended, spaceSuspended } from "../../space-suspension.js";
 import { getAppRoomById, serializeAppRoom, verifyAppRoomTicket, verifyHostedRoomTicket } from "../../app-rooms.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
@@ -435,7 +435,6 @@ router.post("/attachments/plan", async (c) => {
 
   const resolved = await resolveChannelInboundForEventWithLock(parsed.data);
   if (!resolved) return c.json({ message: "gateway inbound already processed" }, 409);
-  if (await isSpaceSuspended(resolved.spaceId)) return spaceSuspended(c);
 
   const requestedImages = Array.isArray(body?.images) ? body.images : [];
   const requestedFiles = Array.isArray(body?.files) ? body.files : [];

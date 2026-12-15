@@ -1,4 +1,4 @@
-import { createBatchDrizzlePermissionStore, hasPermission as hasSharedPermission, intersectPermissionScopes, isUserLevelPermission, roleHasPermission, normalizeAppPublisherScopes, normalizePermissionScopes, resolvePermissionAccess as resolveSharedPermissionAccess, scopeListHasPermission } from "@cohub/core/permissions";
+import { createBatchDrizzlePermissionStore, hasPermission as hasSharedPermission, intersectPermissionScopes, isUserLevelPermission, roleHasPermission, normalizeAppPublisherScopes, normalizePermissionScopes, notSuspended, resolvePermissionAccess as resolveSharedPermissionAccess, scopeListHasPermission } from "@cohub/core/permissions";
 import { db } from "./db/index.js";
 import type { AuthUserProfile } from "./auth.js";
 import { apps, appViewerGrants, spaceMembers, spaces, type SpaceRole } from "@cohub/db";
@@ -7,7 +7,7 @@ import type { PreviewSessionPrincipal } from "./preview-sessions.js";
 import { hasPreviewSessionPermission } from "./preview-sessions.js";
 import type { SpaceFsVisibility } from "@cohub/core/space-fs";
 import type { AppSessionPrincipal } from "./app-sessions.js";
-import { isSpaceSuspended, notSuspended } from "./space-suspension.js";
+import { isSpaceSuspended } from "./space-suspension.js";
 import { and, eq, isNull } from "drizzle-orm";
 import { listOfflineAppGrants } from "@cohub/core/apps";
 import { APP_ACTION_EXECUTION_SOURCE } from "@cohub/protocol/task";

@@ -68,7 +68,9 @@ class SessionPins {
 	#stop: (() => void) | null = null;
 
 	get sessions(): UserSessionListItem[] {
-		return this.#rows.map(liveRow);
+		return this.#rows
+			.filter((row) => !chatsInbox.suspendedSpaces.has(row.spaceId))
+			.map(liveRow);
 	}
 
 	isPinned(sessionId: string) {

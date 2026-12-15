@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { notSuspended } from "./space-suspension.js";
+import { notSuspended } from "@cohub/core/permissions";
 import type { Context } from "hono";
 import { apps, spaces, userProfiles } from "@cohub/db";
 import { AppRoomStore, type AppRoomSeat } from "@cohub/infra/app-room";
@@ -76,15 +76,17 @@ async function publishedApp(appId: string) {
 async function liveRoom(roomId: string) {
   const room = await getAppRoomById(roomId);
   if (!room) throw new HostedRoomError(410, "ROOM_EXPIRED", "This room has expired.");
+  if (!(await publishedApp(room.appId))) throw new HostedRoomError(410, "ROOM_EXPIRED", "This room's App is no longer published.");
   return room;
 }
 
 export async function requireSeat(roomId: string, caller: HostedCaller) {
+  const room = await liveRoom(roomId);
   const seat = seatOf(roomId, caller);
   const status = await store.renew(seat);
   if (status === "expired") throw new HostedRoomError(410, "ROOM_EXPIRED", "This room has expired.");
   if (status !== "active") throw notInRoom();
-  return seat;
+  return { seat, room };
 }
 
 async function view(room: AppRoomRecord, seat: AppRoomSeat) {
@@ -105,7 +107,7 @@ export async function joinRoom(caller: HostedCaller, input: { invite: string; pr
   const invite = verifyAppRoomInvite(input.invite);
   if (!invite) throw new HostedRoomError(403, "INVALID_INVITE", "This invite is invalid or has expired.");
   const room = await liveRoom(invite.roomId);
-  if (room.appId !== invite.appId || !(await publishedApp(room.appId))) {
+  if (room.appId !== invite.appId) {
     throw new HostedRoomError(410, "ROOM_EXPIRED", "This room's App is no longer published.");
   }
   const seat = seatOf(room.id, caller);
@@ -129,14 +131,12 @@ export async function joinRoom(caller: HostedCaller, input: { invite: string; pr
 }
 
 export async function getRoom(caller: HostedCaller, roomId: string) {
-  const seat = await requireSeat(roomId, caller);
-  return view(await liveRoom(roomId), seat);
+  const { room, seat } = await requireSeat(roomId, caller);
+  return view(room, seat);
 }
 
 export async function connectToRoom(caller: HostedCaller, roomId: string) {
-  const seat = await requireSeat(roomId, caller);
-  const room = await liveRoom(roomId);
-  if (!(await publishedApp(room.appId))) throw new HostedRoomError(410, "ROOM_EXPIRED", "This room's App is no longer published.");
+  const { room, seat } = await requireSeat(roomId, caller);
   return {
     room: serializeAppRoom(room),
     appId: room.appId,
@@ -152,19 +152,21 @@ export async function connectToRoom(caller: HostedCaller, roomId: string) {
 }
 
 export async function publishToRoom(caller: HostedCaller, roomId: string, input: { type: string; data: unknown }) {
+  await liveRoom(roomId);
   const seat = seatOf(roomId, caller);
   const { sequence, eventId } = await store.publish(seat, { event: input.type, data: input.data, record: true });
   return { sequence, eventId };
 }
 
 export async function setRoomPresence(caller: HostedCaller, roomId: string, presence: Record<string, unknown> | null) {
+  await liveRoom(roomId);
   const { member, sequence } = await store.setPresence(seatOf(roomId, caller), presence);
   return { member, sequence };
 }
 
 export async function inviteToRoom(caller: HostedCaller, roomId: string, expiresInSeconds?: number) {
-  await requireSeat(roomId, caller);
-  return createAppRoomInvite(await liveRoom(roomId), expiresInSeconds);
+  const { room } = await requireSeat(roomId, caller);
+  return createAppRoomInvite(room, expiresInSeconds);
 }
 
 export async function leaveRoom(caller: HostedCaller, roomId: string) {
@@ -183,7 +185,7 @@ export async function readRoomEvents(
   roomId: string,
   input: { after?: number; types: string[]; waitMs: number; limit?: number; signal?: AbortSignal },
 ) {
-  const seat = await requireSeat(roomId, caller);
+  const { seat } = await requireSeat(roomId, caller);
   if (input.limit !== undefined && input.limit <= 0) return { events: [], cursor: input.after ?? 0, truncated: false };
   const matches = typeMatcher(input.types);
   const deadline = Date.now() + Math.min(Math.max(0, input.waitMs), HOSTED_EVENTS_MAX_WAIT_MS);
@@ -201,6 +203,7 @@ export async function readRoomEvents(
     if (woken || events.length >= (input.limit ?? Number.POSITIVE_INFINITY) || input.waitMs <= 0 || Date.now() >= deadline || input.signal?.aborted) break;
     if (advanced && page.events.length > 0) continue;
     await new Promise((resolve) => setTimeout(resolve, HOSTED_EVENTS_POLL_MS));
+    await liveRoom(roomId);
   }
   return { events, cursor: cursor ?? 0, truncated };
 }

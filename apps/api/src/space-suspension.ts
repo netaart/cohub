@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { spaces } from "@cohub/db";
 import { isUuidOrShortUuid } from "@cohub/protocol/identifiers";
 import { isSpaceSuspended as checkSuspension } from "@cohub/core/permissions";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import type { Context, Hono, MiddlewareHandler } from "hono";
 import { db } from "./db/index.js";
 import type { RequestPrincipal } from "./lib/middleware.js";
@@ -16,15 +16,6 @@ export function isSpaceSuspended(spaceId: string): Promise<boolean> {
   const check = checkSuspension(db, spaceId);
   cache?.set(spaceId, check);
   return check;
-}
-
-export { notSuspended } from "@cohub/core/permissions";
-
-export async function withoutSuspendedSpaces(ids: readonly string[]) {
-  if (!ids.length) return [];
-  const rows = await db.select({ id: spaces.id }).from(spaces).where(and(inArray(spaces.id, ids), isNull(spaces.suspendedAt)));
-  const allowed = new Set(rows.map((row) => row.id));
-  return ids.filter((id) => allowed.has(id));
 }
 
 export function spaceSuspended(c: Context, spaceId?: string) {

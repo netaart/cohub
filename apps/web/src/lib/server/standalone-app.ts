@@ -1,5 +1,7 @@
 import { SANDBOX_PUBLIC_PORTS } from "@cohub/protocol";
 import type { AppDetailResponse } from "@neta-art/cohub";
+import { resolvePreferredLocale } from "#lib/i18n/locale.ts";
+import { m } from "#lib/paraglide/messages.js";
 
 const APP_CACHE_CONTROL = "public, no-cache";
 const FORWARDED_REQUEST_HEADERS = [
@@ -16,7 +18,7 @@ const FORWARDED_RESPONSE_HEADERS = [
 	"last-modified",
 ];
 
-const STANDALONE_DETAIL_CACHE_TTL_MS = 30_000;
+const STANDALONE_DETAIL_CACHE_TTL_MS = 5_000;
 const STANDALONE_DETAIL_CACHE_MAX_ENTRIES = 128;
 const standaloneDetailCache = new Map<
 	string,
@@ -56,6 +58,7 @@ export function isSandboxUpstream(value: string, policy: PortUpstreamPolicy) {
 
 type StandaloneDetailResult =
 	| { status: "ok"; detail: AppDetailResponse }
+	| { status: "suspended" }
 	| { status: "not_found" }
 	| { status: "unavailable" };
 
@@ -140,6 +143,10 @@ async function fetchStandaloneAppDetail(
 		})
 		.catch(() => null);
 	if (!response) return { status: "unavailable" };
+	if (response.status === 403) {
+		standaloneDetailCache.delete(input.origin);
+		return { status: "suspended" };
+	}
 	if (response.status === 404) {
 		if (input.cacheMisses) writeCachedDetail(input.origin, null);
 		else standaloneDetailCache.delete(input.origin);
@@ -153,7 +160,7 @@ async function fetchStandaloneAppDetail(
 	return { status: "ok", detail };
 }
 
-// Only static subresources may reuse routing metadata.
+// Always resolve document navigations; assets share the five-second reconciliation window.
 export async function loadStandaloneAppDetail(
 	input: DetailRequest & { waitUntil: WaitUntil },
 ): Promise<StandaloneDetailResult> {
@@ -161,8 +168,7 @@ export async function loadStandaloneAppDetail(
 	if (!request.apiOrigin) return { status: "unavailable" };
 	const cached = readCachedDetail(input.origin);
 	if (cached === null) return { status: "not_found" };
-	if (!cached || input.recordView || cached.content?.kind === "port")
-		return fetchStandaloneAppDetail(request);
+	if (!cached || input.recordView) return fetchStandaloneAppDetail(request);
 	return { status: "ok", detail: cached };
 }
 
@@ -255,7 +261,11 @@ export function isDocumentRequest(request: Request, url: URL) {
 	if (!request.headers.get("accept")?.includes("text/html")) return false;
 	if (url.pathname === "/" || url.pathname === "/index.html") return true;
 	const lastSegment = url.pathname.split("/").at(-1) ?? "";
-	return !lastSegment.includes(".");
+	return (
+		!lastSegment.includes(".") ||
+		/\.html?$/i.test(lastSegment) ||
+		request.headers.get("sec-fetch-dest") === "document"
+	);
 }
 
 const notFound = (body: string) =>
@@ -273,7 +283,19 @@ export function methodNotAllowed() {
 
 export function detailFailureResponse(
 	result: Exclude<StandaloneDetailResult, { status: "ok" }>,
+	request?: Request,
 ) {
+	if (result.status === "suspended") {
+		const languages = request?.headers
+			.get("accept-language")
+			?.split(",")
+			.map((v) => v.split(";")[0]?.trim() ?? "");
+		const locale = resolvePreferredLocale("system", languages);
+		return new Response(m.access_space_suspended({}, { locale }), {
+			status: 403,
+			headers: { "Cache-Control": "no-store" },
+		});
+	}
 	if (result.status === "not_found") return notFound("App not found");
 	return new Response("App metadata unavailable", {
 		status: 502,
@@ -298,7 +320,8 @@ export async function serveStandaloneApp(input: {
 		waitUntil: input.waitUntil,
 		recordView: isDocumentRequest(input.request, input.url),
 	});
-	if (detailResult.status !== "ok") return detailFailureResponse(detailResult);
+	if (detailResult.status !== "ok")
+		return detailFailureResponse(detailResult, input.request);
 	const content = detailResult.detail.content;
 	if (content?.kind !== "web") return notFound("App not found");
 	return serveWebContent({ ...input, content });

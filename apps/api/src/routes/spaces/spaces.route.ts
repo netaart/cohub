@@ -510,7 +510,6 @@ router.get("/:id", async (c) => {
   const [space] = await db.select().from(spaces).where(eq(spaces.id, spaceId)).limit(1);
   if (!space) return c.json({ message: "space not found" }, 404);
 
-  if (space.suspendedAt) return spaceSuspended(c, space.id);
   if (await hasPermission(user, "space.view", { spaceId })) {
     return c.json(await buildSpaceResponse(c, space, user));
   }

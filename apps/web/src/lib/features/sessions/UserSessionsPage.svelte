@@ -5,6 +5,7 @@ import {
 	type UserSessionListItem,
 } from "@neta-art/cohub";
 import { onMount, untrack } from "svelte";
+import { spaceSuspension } from "#lib/access/access-state.ts";
 import { createWorkspaceAccess } from "#lib/access/workspace-access.svelte.ts";
 import AccessStateView from "#lib/components/AccessStateView.svelte";
 import { useSpaceTheme } from "#lib/custom-theme/page-space.svelte.ts";
@@ -147,7 +148,7 @@ async function confirmSession(seq: number, cached: SessionRecord) {
 	try {
 		await adoptServerSession(seq, cached.id);
 	} catch (error) {
-		if (error instanceof HttpError && error.code === "space_suspended") return;
+		if (spaceSuspension(error)) return;
 		// Only a definite 403/404 drops local data.
 		const gone =
 			error instanceof HttpError &&
@@ -159,11 +160,8 @@ async function confirmSession(seq: number, cached: SessionRecord) {
 }
 
 async function leaveFailedSession(sessionId: string, error: unknown) {
-	if (error instanceof HttpError && error.code === "space_suspended") {
-		const spaceId = (error.body as { spaceId?: unknown }).spaceId;
-		if (typeof spaceId === "string")
-			return openInSpace(buildSpaceSessionRoute(spaceId, sessionId));
-	}
+	const spaceId = spaceSuspension(error)?.spaceId;
+	if (spaceId) return openInSpace(buildSpaceSessionRoute(spaceId, sessionId));
 	console.warn("[sessions] failed to open session", error);
 	failedOpenIds.add(sessionId);
 	resolving = false;
@@ -214,8 +212,15 @@ $effect(() => {
 $effect(() => {
 	const sessionId = routeSessionId;
 	const userUuid = authStore.userUuid;
-	if (!sessionId || !userUuid || routeIsNew) return;
-	setLastUserSessionId(userUuid, sessionId);
+	if (!sessionId || !userUuid || routeIsNew || target?.sessionId !== sessionId)
+		return;
+	if (workspaceAccess.state.kind === "full")
+		setLastUserSessionId(userUuid, sessionId);
+	else if (
+		workspaceAccess.state.kind === "suspended" &&
+		getLastUserSessionId(userUuid) === sessionId
+	)
+		clearLastUserSessionId(userUuid);
 });
 
 $effect(() => {
@@ -226,17 +231,39 @@ $effect(() => {
 	}
 	const userUuid = authStore.userUuid;
 	const remembered = userUuid ? getLastUserSessionId(userUuid) : null;
-	const targetId =
-		(remembered && !failedOpenIds.has(remembered) ? remembered : null) ??
-		list.sessions.find((session) => !failedOpenIds.has(session.id))?.id ??
-		null;
-	if (!targetId) return;
-	untrack(() => {
-		void goto(buildUserSessionRoute(targetId), {
-			replace: true,
-			reset: false,
-		});
-	});
+	const candidates = new Set([
+		remembered,
+		...list.sessions.map((session) => session.id),
+	]);
+	let disposed = false;
+	void (async () => {
+		for (const id of candidates) {
+			if (!id || failedOpenIds.has(id)) continue;
+			const spaceId = list.findById(id)?.spaceId;
+			if (spaceId && list.suspendedSpaces.has(spaceId)) continue;
+			try {
+				await sdk.user.getSession(id);
+			} catch (error) {
+				if (disposed) return;
+				if (!(error instanceof HttpError) || ![403, 404].includes(error.status))
+					break;
+				const suspension = spaceSuspension(error);
+				if (suspension) {
+					const blocked = spaceId ?? suspension.spaceId;
+					if (blocked) list.markSuspended(blocked);
+				}
+				failedOpenIds.add(id);
+				if (id === remembered && userUuid) clearLastUserSessionId(userUuid);
+				continue;
+			}
+			if (!disposed)
+				void goto(buildUserSessionRoute(id), { replace: true, reset: false });
+			return;
+		}
+	})();
+	return () => {
+		disposed = true;
+	};
 });
 
 onMount(() => list.retain());

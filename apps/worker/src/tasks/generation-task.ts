@@ -297,6 +297,7 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
   });
 
   try {
+    if (runnable === false) throw new Error("Generation turn is no longer runnable.");
     const declaration = await loader.loadGenerationDeclaration(userId, data.model);
     if (!declaration) throw new Error(`Generation model is unavailable: ${data.model}`);
 
@@ -306,7 +307,7 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
     // must not be charged, and its quota has already gone back to the user.
     const drewQuota = (pricing.quota?.covered ?? 0) > 0;
     if ((data.reserveHold || drewQuota) && runnable !== true) {
-      throw new Error(runnable === false ? "Generation turn is no longer runnable." : "Generation turn state could not be verified.");
+      throw new Error("Generation turn state could not be verified.");
     }
     // The submission hold already proved the balance; the gate would re-check a balance the hold reserved.
     const billingDecision = data.reserveHold || isPricingSnapshotFree(pricing)

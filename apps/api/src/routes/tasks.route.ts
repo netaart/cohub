@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { db } from "../db/index.js";
-import { isSpaceSuspended, notSuspended, spaceSuspended } from "../space-suspension.js";
+import { notSuspended } from "@cohub/core/permissions";
+import { isSpaceSuspended, spaceSuspended } from "../space-suspension.js";
 import { taskRuns } from "@cohub/db";
 import { eq, and, desc, inArray, lt, or, type SQL } from "drizzle-orm";
 import { getOptionalAuth, useAuth, requireValidId, authzDenied } from "../lib/middleware.js";

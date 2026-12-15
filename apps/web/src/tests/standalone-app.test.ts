@@ -125,7 +125,7 @@ describe("standalone App serving", () => {
 				null,
 			],
 			[
-				"750e8400-e29b-41d4-a716-446655440000",
+				"950e8400-e29b-41d4-a716-446655440000",
 				async (input) => {
 					if (String(input).includes("/api/apps/by-origin"))
 						return Response.json(detail);
@@ -192,7 +192,7 @@ describe("standalone App serving", () => {
 		const originRequests: string[] = [];
 		const fetcher: typeof fetch = async (input) => {
 			const url = String(input);
-			if (!url.includes("/api/apps/by-origin"))
+			if (!url.startsWith(API_ORIGIN))
 				return new Response("<main>App</main>", {
 					headers: { "Content-Type": "text/html" },
 				});
@@ -238,6 +238,17 @@ describe("standalone App serving", () => {
 		await serve(url, fetcher, htmlNavigation);
 
 		published = false;
+		const page = await serve(
+			new URL("/help.html", url),
+			async (input) => {
+				if (String(input).includes("/api/apps/by-origin"))
+					return new Response(null, { status: 403 });
+				return fetcher(input);
+			},
+			htmlNavigation,
+		);
+		assert.equal(page.status, 403);
+		assert.match(await page.text(), /suspended/);
 		const gone = await serve(url, fetcher, htmlNavigation);
 		assert.equal(gone.status, 404);
 		assert.match(await gone.text(), /App not found/);

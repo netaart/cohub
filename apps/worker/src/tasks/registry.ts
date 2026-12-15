@@ -12,7 +12,7 @@ import { failGenerationSession } from "./generation-session.js";
 import { settleTurnSpeechTask } from "./turn-speech.js";
 import { parseGenerationReserveHold } from "@cohub/core/generation-billing";
 import { GENERATION_BILLING_RETRY_TASK_TYPE, isGenerationTaskType } from "@cohub/protocol/generation";
-import { generationReserveHolds } from "../generation-billing.js";
+import { generationReserveHolds, releaseSuspendedGeneration } from "../generation-billing.js";
 
 
 const logger = createLogger({ serviceName: "cohub-worker" });
@@ -161,7 +161,8 @@ export const registerTask = (type: string, handler: TaskHandler) => {
     } catch (error) {
       if (isGenerationTaskType(job.name)) {
         const hold = parseGenerationReserveHold(payload.data?.reserveHold);
-        if (hold) await generationReserveHolds.release(taskRunId, hold.payer, "task_failed");
+        if (suspended) await releaseSuspendedGeneration(taskRunId, payload);
+        else if (hold) await generationReserveHolds.release(taskRunId, hold.payer, "task_failed");
         await failGenerationSession({ taskRunId, payload, error }).catch((sessionError) => {
           logger.warn("[GenerationSession] failed to persist failure", sessionError);
         });

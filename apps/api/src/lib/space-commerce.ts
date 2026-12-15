@@ -1,5 +1,5 @@
 import { and, eq } from "drizzle-orm";
-import { notSuspended } from "../space-suspension.js";
+import { notSuspended } from "@cohub/core/permissions";
 import { spaceCommerceBusinesses, spaces, apps } from "@cohub/db";
 import { db } from "../db/index.js";
 import {

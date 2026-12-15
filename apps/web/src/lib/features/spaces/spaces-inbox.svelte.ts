@@ -4,6 +4,7 @@ import type {
 	SpaceRecord,
 } from "@neta-art/cohub";
 import { HttpError } from "@neta-art/cohub";
+import { spaceSuspension } from "#lib/access/access-state.ts";
 import {
 	getCachedSpacePage,
 	setCachedSpacePage,
@@ -261,7 +262,7 @@ class SpacesInbox {
 				merge: (current) => ({ ...current, ...fields }),
 			});
 		} catch (error) {
-			if (error instanceof HttpError && error.code === "space_suspended") {
+			if (spaceSuspension(error)) {
 				this.list.invalidate();
 				return;
 			}
