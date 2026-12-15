@@ -9,6 +9,7 @@ import {
   createQueueTelemetry,
 } from "@cohub/infra/bullmq";
 import { env } from "./env.js";
+import { refreshTurnLimits } from "./turn-limits.js";
 import { AGENT_SANDBOX_BASH_JOB_NAME, AGENT_SANDBOX_BASH_ATOMIC_JOB_NAME, AGENT_RUN_COMMAND_JOB_NAME, AGENT_SESSION_FORK_JOB_NAME, AGENT_TURN_JOB_NAME, AGENT_TURN_QUEUE_NAME, AGENT_SANDBOX_FS_MUTATION_JOB_NAME, AGENT_SANDBOX_FS_INSTALL_JOB_NAME, AGENT_PROMPT_HOOK_JOB_NAME, type AgentJobData, type AgentPromptHookJobData, type AgentTurnJobData, type AgentSessionForkJobData, type AgentSandboxBashUploadJobData, type AgentRunCommandJobData, type AgentSandboxFsMutationJobData, type AgentSandboxFsInstallJobData } from "./queue.js";
 import { processAgentTurnJob, disposeAllSessionHandles } from "./processor.js";
 import { AGENT_RUNTIME_RECOVERY_JOB_NAME, AGENT_SESSION_ARCHIVE_JOB_NAME, type AgentRuntimeRecoveryJobData, type AgentSessionArchiveJobData } from "@cohub/infra/agent-queue";
@@ -62,6 +63,12 @@ const processor: Processor<AgentJobData> = async (job) => {
   }
   throw new Error(`Unknown agent job: ${job.name}`);
 };
+
+async function watchTurnLimits() {
+  await refreshTurnLimits();
+  setTimeout(watchTurnLimits, 5000).unref();
+}
+await watchTurnLimits();
 
 const worker = new Worker<AgentJobData>(AGENT_TURN_QUEUE_NAME, processor, {
   connection,
@@ -150,7 +157,6 @@ await subscribeSandboxLifecycleEvents((event) => {
 logger.info("[AgentWorker] Starting BullMQ agent worker...");
 logger.info("[AgentWorker] Queue:", AGENT_TURN_QUEUE_NAME);
 logger.info("[AgentWorker] Concurrency:", env.AGENT_WORKER_CONCURRENCY);
-logger.info("[AgentWorker] Turn limits", { space: env.AGENT_SPACE_CONCURRENCY, global: env.AGENT_GLOBAL_CONCURRENCY });
 
 let shuttingDown = false;
 async function shutdown(signal: string, options?: { exitCode?: number }) {

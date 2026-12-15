@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { redis } from "./redis.js";
 import { env } from "./env.js";
+import { getTurnLimits } from "./turn-limits.js";
 import { turnCapacity, type CapacityLimit } from "./turn-capacity.js";
 import { monitorSessionLease } from "./session-lease.js";
 import { createLogger } from "@cohub/infra/logging";
@@ -50,7 +51,8 @@ export async function acquireSessionLock(sessionId: string, turnSpaceId?: string
   };
   if (capacity) {
     try {
-      const limit = await capacity.acquire(env.AGENT_SPACE_CONCURRENCY, env.AGENT_GLOBAL_CONCURRENCY);
+      const { perSpace, global } = getTurnLimits();
+      const limit = await capacity.acquire(perSpace, global);
       if (limit) {
         await release();
         return limit;

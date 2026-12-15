@@ -22,7 +22,7 @@ export const EnvSchema = z.object({
   DATABASE_URL: z.string().min(1),
   AGENT_WORKER_CONCURRENCY: z.coerce.number().int().positive().default(DEFAULT_AGENT_WORKER_CONCURRENCY),
   AGENT_SPACE_CONCURRENCY: z.coerce.number().int().positive().default(8),
-  AGENT_GLOBAL_CONCURRENCY: z.coerce.number().int().positive().default(128),
+  AGENT_GLOBAL_CONCURRENCY: z.coerce.number().int().positive().default(192),
   AGENT_JOB_LOCK_DURATION_MS: z.coerce.number().int().positive().default(120_000),
   AGENT_JOB_LOCK_RENEW_TIME_MS: z.coerce.number().int().positive().default(45_000),
   AGENT_JOB_STALLED_INTERVAL_MS: z.coerce.number().int().positive().default(60_000),
