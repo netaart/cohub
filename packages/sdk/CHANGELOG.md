@@ -1,5 +1,17 @@
 # @neta-art/cohub
 
+## 13.47.0
+
+### Minor Changes
+
+- 63d9b7d: Add `connections.repositoryAccess(id)`: whether a GitHub connection's installation covers all or only selected repositories, how many the user can reach, and where to change it on GitHub.
+- 0bc316e: Add the Riot theme to built-in Board rendering and exports.
+- 8a38a99: Add `voice.startCall({ spaceId, sessionId, ... })`: a full-duplex voice call in a Session with live captions, barge-in and mute. Each finished round is recorded as a `voice` Turn of the Session.
+
+### Patch Changes
+
+- 3eefd26: Expose `readVersion` and `urlExpiresAt` on streamed Local Space files so previews can keep playing across filesystem resyncs without reusing expired URLs.
+
 ## 13.46.0
 
 ### Minor Changes
