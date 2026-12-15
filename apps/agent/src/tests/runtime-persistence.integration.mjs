@@ -41,8 +41,9 @@ const db = new Proxy(database, { get(target, key) {
 mock.module("../db.js", { namedExports: { db } });
 mock.module("../env.js", { namedExports: { env: { ENV: "test", AGENT_STALE_ACTIVE_TURN_MS: 60_000 } } });
 mock.module("../logger.js", { namedExports: { logger: { info() {}, warn() {}, error() {}, debug() {} } } });
+const clearStreamSnapshot = mock.fn(async () => {});
 mock.module("../redis.js", { namedExports: {
-  redis: { hget: async () => "gateway-node" }, publishRealtimeEnvelope: async (event) => { publications.push(event); }, clearPersistedSessionStreamSnapshot: async () => {}, getGatewayNodeOutboundStreamKey: () => "test",
+  redis: { hget: async () => "gateway-node" }, publishRealtimeEnvelope: async (event) => { publications.push(event); }, clearPersistedSessionStreamSnapshot: clearStreamSnapshot, getGatewayNodeOutboundStreamKey: () => "test",
   xaddWithMaxlen: async (_redis, _key, ...args) => { if (gatewayUnavailable) throw new Error("gateway unavailable"); gatewayCommands.push(JSON.parse(args.at(-1))); },
 } });
 mock.module("../queue.js", { namedExports: { agentTurnQueue: { add: async () => {} }, enqueueAgentTurnJob: async (job) => { if (queueUnavailable) throw new Error("queue unavailable"); wakes.push(job); } } });
@@ -53,7 +54,7 @@ mock.module("../reference-index.js", { namedExports: { indexTurnReferences: () =
 mock.module("../turn-object-storage.js", { namedExports: { buildTurnObjectPrefix: () => "test/", writeTurnObjectJson: async () => ({ sizeBytes: 0 }) } });
 mock.module("../session-lock.js", { namedExports: { acquireSessionLock: async () => null } });
 mock.module("../runtime/remote-runtime.js", { namedExports: { executeRemoteHarnessTurn: async () => {}, markRuntimeRecovery: async () => {} } });
-const { persistAssistantMessage, persistBatchUserMessages, persistCompactionEvent, persistUserMessage } = await import("../persistence.js");
+const { abortSessionTurn, persistAssistantMessage, persistBatchUserMessages, persistCompactionEvent, persistUserMessage } = await import("../persistence.js");
 const { claimNextTurnBatch, loadClaimedTurnBatch, resolveBatchAccessMode } = await import("../batch.js");
 const { createRuntimeContextReader } = await import("../runtime/context-reader.js");
 const { scheduleSessionSnapshot } = await import("../session-snapshot.js");
@@ -124,6 +125,25 @@ for (const harness of ["cohub", "pi", "codex"]) test(`${harness} follow-ups use 
   assert.equal(next.batch.turns.length, 1);
   const history = await load({ spaceId, sessionId, beforeSequence: newer.sequence });
   assert.deepEqual(history.messages.map((message) => message.id), turns.map((turn) => turn.meta.userMessageId));
+});
+
+test("aborting before dispatch keeps the whole unsent batch out of the next context, but retains earlier inputs", async () => {
+  const { spaceId, sessionId, turnId } = await setup();
+  await abortSessionTurn({ spaceId, sessionId, turnId });
+  const queued = ["first unsent", "second unsent"].map((text, index) => ({
+    id: crypto.randomUUID(), sessionId, sequence: index + 2, executionKind: "agent", intent: "followup", status: "queued",
+    userContent: [{ type: "text", text }], meta: {},
+  }));
+  await database.insert(schema.sessionTurns).values(queued);
+  const { batch } = await claimNextTurnBatch({ sessionId });
+  assert.equal(batch.turns.length, 2);
+  clearStreamSnapshot.mock.mockImplementationOnce(async () => { throw new Error("snapshot cleanup failed"); });
+  await abortSessionTurn({ spaceId, sessionId, turnId: batch.ownerTurn.id, beforeDispatch: true });
+  const stopped = await readTurn(batch.ownerTurn.id);
+  assert.equal(stopped.status, "interrupted");
+  assert.equal(stopped.summary.abortedBeforeDispatch, true);
+  const context = await createRuntimeContextReader(database)({ spaceId, sessionId });
+  assert.deepEqual(context.messages.map((message) => message.content[0].text), ["input"]);
 });
 
 const promote = (target) => database.transaction(async (tx) => {

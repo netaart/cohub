@@ -685,7 +685,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
           if (abortEvent.reason === "interrupt" && abortEvent.continuedByTurnId) {
             await interruptSessionTurn({ ...target, continuedByTurnId: abortEvent.continuedByTurnId });
           } else {
-            await abortSessionTurn({ ...target, abortEvent });
+            await abortSessionTurn({ ...target, abortEvent, beforeDispatch: abortEvent.reason === "abort" });
           }
           terminalHandled = true;
           drainAfterRelease = { spaceId: data.spaceId, sessionId: data.sessionId, reason: "abort_preparation" };

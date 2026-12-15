@@ -38,6 +38,7 @@ function connect(failingMethod: RpcMethod, disconnected = false) {
     activeRun: null, connection: null, resolveWaiters: [], pendingByRequestId: new Map(), requestIdByOpId: new Map(),
   };
   const socket = {
+    readyState: WebSocket.OPEN,
     send(data: string) {
       const request = JSON.parse(data);
       if (request.method === failingMethod && disconnected) {

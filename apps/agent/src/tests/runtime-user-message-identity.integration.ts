@@ -41,7 +41,8 @@ function textOf(content: unknown) {
 }
 
 const unavailable = () => { throw new Error("db unavailable in test"); };
-mock.module("../db.js", { exports: { db: new Proxy({}, { get: () => unavailable }) } });
+const query = { from: () => query, innerJoin: () => query, where: () => query, orderBy: async () => [] };
+mock.module("../db.js", { exports: { db: { select: () => query } } });
 mock.module("../redis.js", { exports: { redis: {}, sendOutput: async () => {}, publishRealtimeEnvelope: async () => {} } });
 mock.module("../api.js", { exports: {
   getSpace: async () => ({ space: { userUuid: null } }),
@@ -57,7 +58,9 @@ mock.module("../persistence.js", { exports: {
   interruptSessionTurn: async (input: { turnId: string; continuedByTurnId: string }) => {
     calls.push({ kind: "interrupt", turnId: input.turnId, continuedByTurnId: input.continuedByTurnId });
   },
-  abortSessionTurn: async (input: { turnId: string }) => { calls.push({ kind: "abort", turnId: input.turnId }); },
+  abortSessionTurn: async (input: { turnId: string; beforeDispatch?: boolean }) => {
+    calls.push({ kind: input.beforeDispatch ? "abort-preparation" : "abort", turnId: input.turnId });
+  },
   failSessionTurn: async (input: { turnId: string; errorMessage: string }) => { calls.push({ kind: "fail", turnId: input.turnId, text: input.errorMessage }); },
   publishSessionTurnsUpdated: async () => {},
   persistCompactionEvent: unavailable,
@@ -90,7 +93,7 @@ let connectionId = 0;
 let localRpc: ((connectionId: number, method: string, signal: AbortSignal) => unknown) | null = null;
 mock.module("../sandbox-pool.js", { exports: { ensureSandboxConnection: async () => ({ connectionId: ++connectionId, capabilities: { mounts: true } }) } });
 mock.module("../sandbox/tools.js", { exports: {
-  createSandboxCodingTools: () => [readTool], resolveSandboxProvider: async () => localRpc ? "local" : "cloud",
+  createSandboxCodingTools: () => [readTool, { ...readTool, name: "write" }], resolveSandboxProvider: async () => localRpc ? "local" : "cloud",
   tracedRpc: async (connection: { connectionId: number }, method: string, _params: unknown, { signal }: { signal: AbortSignal }) => localRpc?.(connection.connectionId, method, signal),
 } });
 mock.module("../execution-grants.js", { exports: { createAgentExecutionToken: async () => null } });
@@ -100,7 +103,7 @@ mock.module("../runtime/env-cache.js", { exports: { loadSpaceEnvSnapshot: async 
 mock.module("../runtime/cross-space-query-access.js", { exports: { resolveSpaceFileVisibility: async () => "full", assertSpaceFileViewAccess: async () => {} } });
 mock.module("../runtime/remote-runtime.js", { exports: { executeRemoteHarnessTurn: unavailable, markRuntimeRecovery: unavailable, RuntimeExecutionUncertainError: class extends Error {} } });
 mock.module("../runtime/context-store.js", { exports: {
-  loadRuntimeContext: async (input: { sessionId: string }) => ({ complete: true, revision: "r1", throughTurnId: null, messages: contextMessages.get(input.sessionId) ?? [], resolvedTurnIds: [], settledTurnIds: [] }),
+  loadRuntimeContext: async (input: { sessionId: string }) => ({ complete: true, revision: `r${contextMessages.get(input.sessionId)?.length ?? 0}`, throughTurnId: null, messages: contextMessages.get(input.sessionId) ?? [], resolvedTurnIds: [], settledTurnIds: [] }),
   loadRequestedThinkingLevel: async () => null,
   loadRequestedContextWindow: async () => null,
   loadSystemPrompt: async (turnId: string) => { systemPromptLoads.push(turnId); return storedSystemPrompt; },
@@ -219,18 +222,30 @@ test("the production timeline keeps every message on its own Turn", async () => 
   await run(sessionId, [t139]);
   beforePrompt = null;
   clearActiveAbortEvent(t139.id);
-  assert.deepEqual(kinds("abort", "interrupt", "user"), [{ kind: "abort", turnId: t139.id }]);
+  assert.deepEqual(kinds("abort-preparation", "interrupt", "user"), [{ kind: "abort-preparation", turnId: t139.id }]);
   assert.equal(upstream.length, 0);
   assert.deepEqual(handleOf(sessionId).pendingUserMessages, []);
 
   for (const turn of [t140, t143]) {
     assert.equal(await run(sessionId, [turn]), null);
+    assert.doesNotMatch(JSON.stringify(upstream[0]?.body.messages), /message 139/);
     assert.deepEqual(upstream.map((request) => request.lastUserText), [turn.userText]);
     assert.deepEqual(kinds("user", "assistant", "interrupt", "fail"), [
       { kind: "user", turnId: turn.id, userMessageId: idOf(turn), text: turn.userText },
       { kind: "assistant", turnId: turn.id, userMessageId: idOf(turn), stopReason: "stop" },
     ]);
   }
+});
+
+test("refreshing durable history on a reused read-only handle preserves its tool selection", async () => {
+  const sessionId = crypto.randomUUID();
+  assert.equal(await run(sessionId, [makeTurn(sessionId, "first")]), null);
+  const original = handleOf(sessionId);
+  contextMessages.set(sessionId, [{ id: "other", turnId: "other", role: "user", content: [{ type: "text", text: "durable note" }] }]);
+  assert.equal(await run(sessionId, [makeTurn(sessionId, "next")]), null);
+  assert.equal(handleOf(sessionId), original);
+  assert.match(JSON.stringify(upstream[0]?.body.messages), /durable note/);
+  assert.deepEqual(upstream[0]?.body.tools?.map((tool) => (tool as { name: string }).name), ["read"]);
 });
 
 test("a stale pending message does not take over the current message", async () => {
@@ -445,7 +460,7 @@ test("stopping during mount sync settles the Turn and releases the queue before 
   assert.equal(cancelled, true);
   assert.equal(findHandle(sessionId), undefined);
   assert.equal(upstream.length, 0);
-  assert.deepEqual(calls, [{ kind: "abort", turnId: owner.id }, { kind: "release" }, { kind: "drain" }]);
+  assert.deepEqual(calls, [{ kind: "abort-preparation", turnId: owner.id }, { kind: "release" }, { kind: "drain" }]);
 });
 
 test("stopping the running Turn reaches its execution", async () => {

@@ -383,12 +383,16 @@ async function finalizeInterruptedTurn(input: { spaceId: string; sessionId: stri
 async function publishInterruptedResult(spaceId: string, result: Awaited<ReturnType<typeof finalizeInterruptedTurn>>) {
   const { turn, messages, changed, finalized } = result;
   if (!turn || !changed) return;
-  if (messages.length) indexTurnReferences({ spaceId, sessionId: turn.sessionId, turnId: turn.id, messages });
-  if (finalized) await publishTurnFinalized(spaceId, turn);
-  else {
-    void scheduleSessionSnapshot(turn.sessionId, turn.sequence);
-    await publishRealtimeEnvelope({ domain: "session", type: "session.turn.updated", spaceId, sessionId: turn.sessionId, payload: { turn } });
-    await publishTurnState(spaceId, turn);
+  try {
+    if (messages.length) indexTurnReferences({ spaceId, sessionId: turn.sessionId, turnId: turn.id, messages });
+    if (finalized) await publishTurnFinalized(spaceId, turn);
+    else {
+      void scheduleSessionSnapshot(turn.sessionId, turn.sequence);
+      await publishRealtimeEnvelope({ domain: "session", type: "session.turn.updated", spaceId, sessionId: turn.sessionId, payload: { turn } });
+      await publishTurnState(spaceId, turn);
+    }
+  } catch (error) {
+    logger.warn("[Realtime] failed to publish committed interruption", { turnId: turn.id, error });
   }
 }
 
@@ -398,10 +402,10 @@ export async function interruptSessionTurn(input: { spaceId: string; sessionId: 
   return result.turn;
 }
 
-export async function abortSessionTurn(input: { spaceId: string; sessionId: string; turnId: string; actorUserId?: string | null; abortEvent?: AgentTurnAbortEvent | null }) {
+export async function abortSessionTurn(input: { spaceId: string; sessionId: string; turnId: string; actorUserId?: string | null; abortEvent?: AgentTurnAbortEvent | null; beforeDispatch?: boolean }) {
   const summary = input.abortEvent?.reason === "billing"
     ? { finishReason: "interrupted", reason: "billing", billing: input.abortEvent.billing ?? null }
-    : { finishReason: "interrupted", reason: "abort" };
+    : { finishReason: "interrupted", reason: "abort", ...(input.beforeDispatch ? { abortedBeforeDispatch: true } : {}) };
   const result = await finalizeInterruptedTurn({ ...input, stopReason: "aborted", summary });
   await publishInterruptedResult(input.spaceId, result);
   return result.turn;

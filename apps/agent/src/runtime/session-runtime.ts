@@ -465,7 +465,7 @@ export async function createCohubAgentSession(options: CreateCohubAgentSessionOp
       agent.state.tools = effectiveTools() as never;
     },
     async reload() {
-      await configureToolsState(options.tools, { force: true });
+      await configureToolsState(runtimeTools, { force: true });
     },
     async abort() {
       retryCancelled = true;
