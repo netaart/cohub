@@ -1,5 +1,23 @@
 [
 	{
+		"version": "2.135",
+		"date": "2026-12-15",
+		"tags": ["v2.135.0"],
+		"highlights": [
+			"**Full-duplex voice calls in Sessions**: Hold the microphone button to start a call with Doubao Seeduplex. You can interrupt replies, mute the microphone and follow live captions. Each round becomes a `voice` Turn that agents can read later. Calls end after 30 minutes or 5 minutes of silence.",
+			"**Space suspension**: a database flag now suspends a Space's access and execution, revoking scoped connections and hosted room access, cancelling queued generations with their billing reservations released, refreshing cloud Mod mounts, and blocking cached navigation and deep links to suspended content.",
+			"**Agent concurrency and queues**: Platform Config can now limit concurrent Agent turns per Space or globally. Both limits are off by default. In `.cohub/agent.json`, `agentFollowupDelivery` lets you batch messages from Agents separately from human messages.",
+			"**Reworked chat navigation and readability**: the desktop turn rail is replaced by a floating turn list button with a searchable turn list and jump-to-bottom arrow on all screen sizes, long replies and user messages collapse inline, and a new Riot theme restyles shared controls and Board exports.",
+			"**GitHub repository access on connections**: the connection page shows live whether the GitHub App installation covers all or selected repositories, how many repositories the user can reach, and links to its GitHub settings; exposed via `GET /api/me/connections/:id/repository-access` and `connections.repositoryAccess()` in the SDK."
+		],
+		"fixes": [
+			"Local Space media keeps playing across filesystem resyncs by comparing Runtime read versions before replacing stream URLs.",
+			"Local Runtimes can now receive skills and Mods larger than 16 MiB through staged uploads.",
+			"Disconnected sandbox RPCs no longer block turn preparation, and stopped inputs are excluded when resuming.",
+			"Atomic uploads are staged relative to the bound workspace, preventing misplaced files."
+		]
+	},
+	{
 		"version": "2.134",
 		"date": "2026-12-15",
 		"tags": ["v2.134.0"],
