@@ -29,6 +29,7 @@ import { acquireSessionLock } from "./session-lock.js";
 import { enqueueRuntimeRecovery } from "@cohub/infra/agent-queue";
 import { agentTurnQueue, enqueueAgentTurnJob, type AgentTurnJobData } from "./queue.js";
 import { getAbortEvent } from "./abort.js";
+import { awaitPreparation } from "./turn-preparation.js";
 import { setActiveAbortController, clearActiveAbortController, getActiveAbortEvent, setActiveAbortEvent } from "./active-turns.js";
 import { logger } from "./logger.js";
 import { executionSourceOf, isApprovalMode, isChatTurn, isLocalHarness, readChatSampling, readPromptCacheControl, readSystemPromptTurnId, readTurnSystemMessage, resolveHarness } from "@cohub/protocol";
@@ -166,6 +167,7 @@ async function runWithRoundAutoCompaction<T>(
 }
 
 async function prepareHandle(input: {
+  signal: AbortSignal;
   spaceId: string;
   sessionId: string;
   actorUserId: string;
@@ -174,14 +176,15 @@ async function prepareHandle(input: {
   requestedContextWindow?: number | null;
   beforeTurnSequence?: number | null;
 }) {
-  const [modelRegistry, imageToTextConfig] = await Promise.all([
+  const [modelRegistry, imageToTextConfig] = await awaitPreparation(input.signal, () => Promise.all([
     getModelRegistryForUser(input.actorUserId, input.spaceId),
     loadImageToTextConfig(input.actorUserId).catch((error) => {
       logger.warn("[ImageToText] config unavailable; continuing without fallback", error);
       return null;
     }),
-  ]);
+  ]));
   const handle = await loadOrCreateSessionHandle({
+    signal: input.signal,
     spaceId: input.spaceId,
     sessionId: input.sessionId,
     userId: input.actorUserId,
@@ -193,6 +196,7 @@ async function prepareHandle(input: {
     sessionHandles,
   });
 
+  if (input.signal.aborted) return handle;
   await handle.session.configureRuntimeIdentity({
     userId: input.actorUserId,
     spaceOwnerUserId: handle.spaceOwnerUserId,
@@ -279,8 +283,8 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
       logger.info(`[Agent] session locked; skipped wakeup sessionId=${data.sessionId} reason=${data.reason ?? "prompt"}`);
       return { skipped: "session_locked", jobId: job.id ?? null };
     }
-    let activeTurn: { id: string; controller: AbortController } | null = null;
-    const onLeaseLost = () => activeTurn?.controller.abort();
+    let activeTurn: { id: string; controller: AbortController; preparing: boolean } | null = null;
+    const onLeaseLost = () => activeTurn?.controller.abort(lock.signal.reason);
     lock.signal.addEventListener("abort", onLeaseLost, { once: true });
     let claimedBatch: ClaimedTurnBatch | null = null;
     let handle: SessionHandle | null = null;
@@ -310,10 +314,24 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
       clearRetryState(data);
       const { batch } = claim;
       claimedBatch = batch;
-      await publishSessionTurnsUpdated({
+      const abortController = new AbortController();
+      const { signal } = abortController;
+      activeTurn = { id: batch.ownerTurn.id, controller: abortController, preparing: true };
+      setActiveAbortController(activeTurn.id, abortController, "steer");
+      lock.signal.throwIfAborted();
+      await awaitPreparation(signal, () => publishSessionTurnsUpdated({
         sessionId: data.sessionId,
         turnIds: batch.turns.map((turn) => turn.id),
-      }).catch((error) => logger.warn("[Realtime] failed to publish claimed turn updates", error));
+      }).catch((error) => logger.warn("[Realtime] failed to publish claimed turn updates", error)));
+      const checkAbort = async () => {
+        const event = await awaitPreparation(signal, () => getAbortEvent(batch.ownerTurn.id));
+        if (event) {
+          setActiveAbortEvent(event);
+          abortController.abort();
+        }
+        signal.throwIfAborted();
+      };
+      await checkAbort();
       const ownerMeta = (batch.ownerTurn.meta && typeof batch.ownerTurn.meta === "object" && !Array.isArray(batch.ownerTurn.meta)
         ? batch.ownerTurn.meta as Record<string, unknown>
         : {});
@@ -323,77 +341,45 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
       const promptContext = ownerMeta.context && typeof ownerMeta.context === "object" && !Array.isArray(ownerMeta.context)
         ? ownerMeta.context as Record<string, unknown>
         : null;
-      const fileVisibility = await resolveSpaceFileVisibility({
+      const fileVisibility = await awaitPreparation(signal, () => resolveSpaceFileVisibility({
         actorUserId,
         spaceId: data.spaceId,
         promptAuth: promptContext?.auth,
-      });
+      }));
       const accessMode = resolveBatchAccessMode(batch);
       const generationPolicy = normalizeGenerationPolicy(ownerMeta.generationPolicy);
       const promptEnv = resolvePromptEnv(ownerMeta);
-      const abortEvent = await getAbortEvent(batch.ownerTurn.id);
-      if (abortEvent) {
-        if (abortEvent.reason === "interrupt" && abortEvent.continuedByTurnId) {
-          await interruptSessionTurn({
-            spaceId: data.spaceId,
-            sessionId: data.sessionId,
-            turnId: batch.ownerTurn.id,
-            continuedByTurnId: abortEvent.continuedByTurnId,
-          });
-        } else {
-          await abortSessionTurn({
-            spaceId: data.spaceId,
-            sessionId: data.sessionId,
-            turnId: batch.ownerTurn.id,
-            actorUserId,
-            abortEvent,
-          });
-        }
-        terminalHandled = true;
-        drainAfterRelease = { spaceId: data.spaceId, sessionId: data.sessionId, reason: "abort_precheck" };
-        return { skipped: "abort_requested", turnId: batch.ownerTurn.id };
-      }
-      lock.signal.throwIfAborted();
       const requestedHarness = resolveHarness(ownerMeta);
       if (isLocalHarness(requestedHarness)) {
         if (fileVisibility !== "full") throw new Error("Local Harness requires full workspace access");
-        const remoteController = new AbortController();
-        activeTurn = { id: batch.ownerTurn.id, controller: remoteController };
-        setActiveAbortController(batch.ownerTurn.id, remoteController, "steer");
-        const remoteAbort = await getAbortEvent(batch.ownerTurn.id);
-        if (remoteAbort) {
-          setActiveAbortEvent(remoteAbort);
-          remoteController.abort();
-        }
-        try {
-          await executeRemoteHarnessTurn({
-            spaceId: data.spaceId,
-            sessionId: data.sessionId,
-            batch,
-            actorUserId,
-            accessMode,
-            requestedThinkingLevel: resolveRequestedThinkingLevel(ownerMeta),
-            approvalMode: isApprovalMode(ownerMeta.approvalMode) ? ownerMeta.approvalMode : undefined,
-            requestedServiceTier: typeof ownerMeta.requestedServiceTier === "string" ? ownerMeta.requestedServiceTier : null,
-            harness: requestedHarness,
-            provider: typeof ownerMeta.provider === "string" ? ownerMeta.provider : null,
-            model: typeof ownerMeta.model === "string" ? ownerMeta.model : null,
-            requestId,
-            abortSignal: remoteController.signal,
-            leaseSignal: lock.signal,
-          });
-          terminalHandled = true;
-          drainAfterRelease = { spaceId: data.spaceId, sessionId: data.sessionId, reason: "remote_turn_complete" };
-          return { ownerTurnId: batch.ownerTurn.id, mergedTurnIds: batch.mergedTurns.map((turn) => turn.id), userMessageCount: batch.turns.length };
-        } finally {
-          clearActiveAbortController(batch.ownerTurn.id, remoteController);
-        }
+        await checkAbort();
+        activeTurn.preparing = false;
+        await executeRemoteHarnessTurn({
+          spaceId: data.spaceId,
+          sessionId: data.sessionId,
+          batch,
+          actorUserId,
+          accessMode,
+          requestedThinkingLevel: resolveRequestedThinkingLevel(ownerMeta),
+          approvalMode: isApprovalMode(ownerMeta.approvalMode) ? ownerMeta.approvalMode : undefined,
+          requestedServiceTier: typeof ownerMeta.requestedServiceTier === "string" ? ownerMeta.requestedServiceTier : null,
+          harness: requestedHarness,
+          provider: typeof ownerMeta.provider === "string" ? ownerMeta.provider : null,
+          model: typeof ownerMeta.model === "string" ? ownerMeta.model : null,
+          requestId,
+          abortSignal: signal,
+          leaseSignal: lock.signal,
+        });
+        terminalHandled = true;
+        drainAfterRelease = { spaceId: data.spaceId, sessionId: data.sessionId, reason: "remote_turn_complete" };
+        return { ownerTurnId: batch.ownerTurn.id, mergedTurnIds: batch.mergedTurns.map((turn) => turn.id), userMessageCount: batch.turns.length };
       }
 
-      const spaceInfo = await getSpace({ spaceId: data.spaceId }).catch(() => null);
+      const spaceInfo = await awaitPreparation(signal, () => getSpace({ spaceId: data.spaceId }).catch(() => null));
       logSpaceBootstrapWarning(data.spaceId, spaceInfo?.space?.meta);
-      const spaceEnv = await loadSpaceEnvSnapshot(data.spaceId);
+      const spaceEnv = await awaitPreparation(signal, () => loadSpaceEnvSnapshot(data.spaceId));
       handle = await prepareHandle({
+        signal,
         spaceId: data.spaceId,
         sessionId: data.sessionId,
         actorUserId,
@@ -402,6 +388,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
         requestedContextWindow: resolveBatchContextWindow(batch.turns),
         beforeTurnSequence: batch.turns[0]?.sequence ?? batch.ownerTurn.sequence,
       });
+      signal.throwIfAborted();
       const activeHandle = handle;
       const chat = isChatTurn(ownerMeta);
       try {
@@ -409,16 +396,18 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
         activeHandle.session.configureProfile(chat
           ? {
               mode: "chat",
-              systemPrompt: await loadPinnedSystemPrompt(ownerMeta),
+              systemPrompt: await awaitPreparation(signal, () => loadPinnedSystemPrompt(ownerMeta)),
               sampling: readChatSampling(ownerMeta),
               turn: { systemMessage: readTurnSystemMessage(ownerMeta), cacheControl: readPromptCacheControl(ownerMeta) },
             }
           : { mode: "agent", systemMessage: readTurnSystemMessage(ownerMeta) });
       } catch (error) {
+        signal.throwIfAborted();
         logger.error(`[Agent] failed to configure tools sessionId=${data.sessionId} turnId=${batch.ownerTurn.id} accessMode=${accessMode}:`, error);
         throw error;
       }
 
+      signal.throwIfAborted();
       if (accessMode === "full_access" && !chat) warmupSandboxConnection(data.spaceId);
 
       const executionModel = {
@@ -464,15 +453,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
       });
       const turnMetrics = { llmRoundCount: 0, toolCallCount: 0 };
       const assistantMessageTiming = { startedAt: null as string | null };
-      const abortController = new AbortController();
-      activeTurn = { id: batch.ownerTurn.id, controller: abortController };
-      if (lock.signal.aborted) abortController.abort();
-      setActiveAbortController(batch.ownerTurn.id, abortController, "round");
-      const pendingAbortEvent = await getAbortEvent(batch.ownerTurn.id);
-      if (pendingAbortEvent) {
-        setActiveAbortEvent(pendingAbortEvent);
-        abortController.abort();
-      }
+      await checkAbort();
 
       setActiveTurnContext(activeHandle, {
         turnId: batch.ownerTurn.id,
@@ -489,6 +470,9 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
         .filter((item) => !hasSessionUserMessage(activeHandle, item.userMessageId))
         .map((item) => contentToAgentMessage(item.content, normalizeTurnUserMeta(item)));
 
+      signal.throwIfAborted();
+      activeTurn.preparing = false;
+      setActiveAbortController(activeTurn.id, abortController, "round");
       const directShellItem = accessMode === "full_access" && turnUserMessages.length === 1 ? turnUserMessages[0] : null;
       const directShellCommand = directShellItem ? getShellCommandBlock(directShellItem.content) : null;
       if (directShellItem && directShellCommand) {
@@ -694,6 +678,20 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
         userMessageCount: turnUserMessages.length,
       };
     } catch (error) {
+      if (activeTurn?.preparing && activeTurn.controller.signal.aborted) {
+        const abortEvent = getActiveAbortEvent(activeTurn.id);
+        if (abortEvent) {
+          const target = { spaceId: data.spaceId, sessionId: data.sessionId, turnId: activeTurn.id };
+          if (abortEvent.reason === "interrupt" && abortEvent.continuedByTurnId) {
+            await interruptSessionTurn({ ...target, continuedByTurnId: abortEvent.continuedByTurnId });
+          } else {
+            await abortSessionTurn({ ...target, abortEvent, beforeDispatch: abortEvent.reason === "abort" });
+          }
+          terminalHandled = true;
+          drainAfterRelease = { spaceId: data.spaceId, sessionId: data.sessionId, reason: "abort_preparation" };
+          return { skipped: "abort_requested", turnId: activeTurn.id };
+        }
+      }
       if (error instanceof RuntimeExecutionUncertainError) {
         // The Runtime may already have changed local files. Surface the uncertain
         // Session immediately and wait for reconnect or explicit confirmation.
@@ -767,7 +765,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
           await handle.sessionManager.close().catch(() => undefined);
           handle.session.dispose();
         } else {
-          await settleSessionHandle(handle, terminalHandled ? "strict" : "best_effort");
+          await settleSessionHandle(handle, terminalHandled && !activeTurn?.preparing ? "strict" : "best_effort");
         }
       }
       // Abort exits before the prompt settle normally but never consume their pending messages.
@@ -776,7 +774,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
           removePendingUserMessage(handle, userMessageId);
         }
       }
-      if (handle && claimedBatch && terminalHandled) {
+      if (handle && claimedBatch && terminalHandled && !activeTurn?.preparing) {
         try {
           // Cloud sessions rebuild from durable platform data, so only the resume marker
           // is persisted alongside the native log — no native snapshot is archived.

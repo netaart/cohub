@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, mock, test } from "node:test";
+import { after, afterEach, mock, test } from "node:test";
 import type { Job } from "bullmq";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { resolveRuntimeModelsConfig } from "@cohub/infra/config-runtime/models";
 import type { AgentTurnAbortEvent, RuntimeContextMessage } from "@cohub/protocol";
+import { SandboxRpcError } from "@cohub/sandbox-client";
 import type { ClaimedTurnBatch } from "../batch.js";
 
 const root = await mkdtemp(join(tmpdir(), "cohub-agent-identity-"));
@@ -40,7 +41,8 @@ function textOf(content: unknown) {
 }
 
 const unavailable = () => { throw new Error("db unavailable in test"); };
-mock.module("../db.js", { exports: { db: new Proxy({}, { get: () => unavailable }) } });
+const query = { from: () => query, innerJoin: () => query, where: () => query, orderBy: async () => [] };
+mock.module("../db.js", { exports: { db: { select: () => query } } });
 mock.module("../redis.js", { exports: { redis: {}, sendOutput: async () => {}, publishRealtimeEnvelope: async () => {} } });
 mock.module("../api.js", { exports: {
   getSpace: async () => ({ space: { userUuid: null } }),
@@ -56,7 +58,9 @@ mock.module("../persistence.js", { exports: {
   interruptSessionTurn: async (input: { turnId: string; continuedByTurnId: string }) => {
     calls.push({ kind: "interrupt", turnId: input.turnId, continuedByTurnId: input.continuedByTurnId });
   },
-  abortSessionTurn: async (input: { turnId: string }) => { calls.push({ kind: "abort", turnId: input.turnId }); },
+  abortSessionTurn: async (input: { turnId: string; beforeDispatch?: boolean }) => {
+    calls.push({ kind: input.beforeDispatch ? "abort-preparation" : "abort", turnId: input.turnId });
+  },
   failSessionTurn: async (input: { turnId: string; errorMessage: string }) => { calls.push({ kind: "fail", turnId: input.turnId, text: input.errorMessage }); },
   publishSessionTurnsUpdated: async () => {},
   persistCompactionEvent: unavailable,
@@ -85,8 +89,14 @@ mock.module("../abort.js", { exports: {
     return abortEvents.get(turnId) ?? null;
   },
 } });
-mock.module("../sandbox-pool.js", { exports: { ensureSandboxConnection: async () => {} } });
-mock.module("../sandbox/tools.js", { exports: { createSandboxCodingTools: () => [readTool], resolveSandboxProvider: async () => "cloud", tracedRpc: unavailable } });
+let connectionId = 0;
+let localRpc: ((connectionId: number, method: string, signal: AbortSignal) => unknown) | null = null;
+afterEach(() => { localRpc = null; connectionId = 0; });
+mock.module("../sandbox-pool.js", { exports: { ensureSandboxConnection: async () => ({ connectionId: ++connectionId, capabilities: { mounts: true } }) } });
+mock.module("../sandbox/tools.js", { exports: {
+  createSandboxCodingTools: () => [readTool, { ...readTool, name: "write" }], resolveSandboxProvider: async () => localRpc ? "local" : "cloud",
+  tracedRpc: async (connection: { connectionId: number }, method: string, _params: unknown, { signal }: { signal: AbortSignal }) => localRpc?.(connection.connectionId, method, signal),
+} });
 mock.module("../execution-grants.js", { exports: { createAgentExecutionToken: async () => null } });
 mock.module("../runtime/models-loader.js", { exports: { loadRuntimeModelsConfigs: async () => [modelsConfig] } });
 mock.module("../runtime/model-tasks-config.js", { exports: { loadImageToTextConfig: async () => null, loadContextCompactionConfig: async () => null } });
@@ -94,7 +104,7 @@ mock.module("../runtime/env-cache.js", { exports: { loadSpaceEnvSnapshot: async 
 mock.module("../runtime/cross-space-query-access.js", { exports: { resolveSpaceFileVisibility: async () => "full", assertSpaceFileViewAccess: async () => {} } });
 mock.module("../runtime/remote-runtime.js", { exports: { executeRemoteHarnessTurn: unavailable, markRuntimeRecovery: unavailable, RuntimeExecutionUncertainError: class extends Error {} } });
 mock.module("../runtime/context-store.js", { exports: {
-  loadRuntimeContext: async (input: { sessionId: string }) => ({ complete: true, revision: "r1", throughTurnId: null, messages: contextMessages.get(input.sessionId) ?? [], resolvedTurnIds: [], settledTurnIds: [] }),
+  loadRuntimeContext: async (input: { sessionId: string }) => ({ complete: true, revision: `r${contextMessages.get(input.sessionId)?.length ?? 0}`, throughTurnId: null, messages: contextMessages.get(input.sessionId) ?? [], resolvedTurnIds: [], settledTurnIds: [] }),
   loadRequestedThinkingLevel: async () => null,
   loadRequestedContextWindow: async () => null,
   loadSystemPrompt: async (turnId: string) => { systemPromptLoads.push(turnId); return storedSystemPrompt; },
@@ -213,18 +223,30 @@ test("the production timeline keeps every message on its own Turn", async () => 
   await run(sessionId, [t139]);
   beforePrompt = null;
   clearActiveAbortEvent(t139.id);
-  assert.deepEqual(kinds("abort", "interrupt", "user"), [{ kind: "abort", turnId: t139.id }]);
+  assert.deepEqual(kinds("abort-preparation", "interrupt", "user"), [{ kind: "abort-preparation", turnId: t139.id }]);
   assert.equal(upstream.length, 0);
   assert.deepEqual(handleOf(sessionId).pendingUserMessages, []);
 
   for (const turn of [t140, t143]) {
     assert.equal(await run(sessionId, [turn]), null);
+    assert.doesNotMatch(JSON.stringify(upstream[0]?.body.messages), /message 139/);
     assert.deepEqual(upstream.map((request) => request.lastUserText), [turn.userText]);
     assert.deepEqual(kinds("user", "assistant", "interrupt", "fail"), [
       { kind: "user", turnId: turn.id, userMessageId: idOf(turn), text: turn.userText },
       { kind: "assistant", turnId: turn.id, userMessageId: idOf(turn), stopReason: "stop" },
     ]);
   }
+});
+
+test("refreshing durable history on a reused read-only handle preserves its tool selection", async () => {
+  const sessionId = crypto.randomUUID();
+  assert.equal(await run(sessionId, [makeTurn(sessionId, "first")]), null);
+  const original = handleOf(sessionId);
+  contextMessages.set(sessionId, [{ id: "other", turnId: "other", role: "user", content: [{ type: "text", text: "durable note" }] }]);
+  assert.equal(await run(sessionId, [makeTurn(sessionId, "next")]), null);
+  assert.equal(handleOf(sessionId), original);
+  assert.match(JSON.stringify(upstream[0]?.body.messages), /durable note/);
+  assert.deepEqual(upstream[0]?.body.tools?.map((tool) => (tool as { name: string }).name), ["read"]);
 });
 
 test("a stale pending message does not take over the current message", async () => {
@@ -366,6 +388,65 @@ test("a steer lets the running tool finish and continues with the steer Turn", a
     { kind: "user", turnId: steer.id, userMessageId: idOf(steer), text: "steer" },
     { kind: "assistant", turnId: steer.id, userMessageId: idOf(steer), stopReason: "stop" },
   ]);
+});
+
+for (const [scenario, disconnectAgain] of [
+  ["uses the replacement workspace", false],
+  ["discards partial reads after a second disconnect", true],
+] as const) {
+  test(`mount sync reconnects once and ${scenario}`, async () => {
+    const sessionId = crypto.randomUUID();
+    const requests: string[] = [];
+    localRpc = (id, method) => {
+      requests.push(`${id}:${method}`);
+      if (id === 1 || (disconnectAgain && method === "fs.stat")) throw new SandboxRpcError("Sandbox connection lost.", {
+        method, rpcErrorCode: "IO_ERROR", retryable: false, transportReason: "connection closed",
+      });
+      if (method === "mounts.sync") return { mounts: [] };
+      if (method === "fs.ls") return { entries: [] };
+      if (method === "fs.stat") return { path: "/host" };
+      return { content: `Workspace ${id}` };
+    };
+    assert.equal(await run(sessionId, [makeTurn(sessionId, "reconnect")]), null);
+    assert.equal(connectionId, 2);
+    assert.deepEqual(requests.filter((item) => item.startsWith("1:")), ["1:mounts.sync"]);
+    assert.equal(requests[1], "2:mounts.sync");
+    assert.equal(JSON.stringify(upstream[0]?.body.system).includes("Workspace 2"), !disconnectAgain);
+  });
+}
+
+test("a preparation deadline cancels pending reads and does not cache a partial prompt", async (t) => {
+  const sessionId = crypto.randomUUID();
+  const deadline = new AbortController();
+  const timeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => ms === 20_000 ? deadline.signal : timeout(ms));
+  const reads: AbortSignal[] = [];
+  localRpc = (_id, method, signal) => {
+    if (method === "mounts.sync") return { mounts: [] };
+    reads.push(signal);
+    if (reads.length === 1) queueMicrotask(() => deadline.abort());
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  };
+  assert.equal(await run(sessionId, [makeTurn(sessionId, "offline")]), null);
+  assert.ok(reads.length > 1 && reads.every((signal) => signal.aborted));
+  assert.equal(handleOf(sessionId).promptWorkspace, "local:offline");
+  assert.equal(upstream.length, 1);
+});
+
+test("stopping during mount sync settles the Turn and releases the queue before creating a session", async (t) => {
+  const sessionId = crypto.randomUUID();
+  const owner = makeTurn(sessionId, "stop during preparation");
+  t.after(() => clearActiveAbortEvent(owner.id));
+  let cancelled = false;
+  localRpc = (_id, _method, signal) => new Promise((_, reject) => {
+    signal.addEventListener("abort", () => { cancelled = true; reject(signal.reason); }, { once: true });
+    requestActiveTurnStop({ spaceId, sessionId, turnId: owner.id, reason: "abort", actorUserId: "owner" } as AgentTurnAbortEvent);
+  });
+  assert.equal(await run(sessionId, [owner]), null);
+  assert.equal(cancelled, true);
+  assert.equal(findHandle(sessionId), undefined);
+  assert.equal(upstream.length, 0);
+  assert.deepEqual(calls, [{ kind: "abort-preparation", turnId: owner.id }, { kind: "release" }, { kind: "drain" }]);
 });
 
 test("stopping the running Turn reaches its execution", async () => {

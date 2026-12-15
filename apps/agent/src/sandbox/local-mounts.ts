@@ -99,6 +99,7 @@ async function uploadMount(rpc: RpcCall, path: string, { revision, files }: Scan
  */
 export async function syncLocalMounts(input: {
   rpc: RpcCall;
+  signal?: AbortSignal;
   capabilities: SandboxCapabilities | undefined;
   spaceId: string;
   sources: LocalMountSource[];
@@ -112,12 +113,14 @@ export async function syncLocalMounts(input: {
   const revisions: Record<string, string> = {};
   const files = new Set<string>();
   for (const { path, scan } of scanned) {
+    input.signal?.throwIfAborted();
     const mount = holding.get(path);
     if (!mount) continue;
     if (mount.revision !== scan.revision) {
       try {
         await uploadMount(input.rpc, path, scan);
       } catch (error) {
+        input.signal?.throwIfAborted();
         logger.warn(`[LocalMounts] failed to sync ${path} spaceId=${input.spaceId}`, error);
         continue;
       }

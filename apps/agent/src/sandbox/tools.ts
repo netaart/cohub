@@ -112,6 +112,7 @@ type ToolTraceContext = {
 };
 
 type TracedRpcOptions = {
+  signal?: AbortSignal;
   onEvent?: (event: import("@cohub/protocol/sandbox").RpcEventPayload) => void;
   context?: ToolRpcContext;
 };
@@ -317,6 +318,7 @@ export async function tracedRpc<M extends RpcMethod>(
       requestId: randomUUID(),
       spaceId,
       sandboxId: connection.sandboxId,
+      signal: options?.signal,
       onEvent: options?.onEvent,
     });
   });

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, inArray, lt, lte, ne, sql, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { sessionMessages, sessionTurns, sessionTurnSegments, spaceSessions } from "@cohub/db";
 import { findLatestCompactionIndex, harnessArchiveIndexSchema, isLocalHarness, LOCAL_HARNESSES, selectRuntimeContextMessages, SYSTEM_PROMPT_MESSAGE_KIND, type HarnessKind, type RuntimeContext, type RuntimeContextMessage } from "@cohub/protocol";
 import type { db } from "../db.js";
@@ -73,13 +74,22 @@ async function loadTurnPage(database: ContextDatabase, sessionId: string, turns:
     .sort((left, right) => (turnSequence(left.turnId) - turnSequence(right.turnId)) || left.sequence - right.sequence);
   const present = new Set(rows.map((row) => row.turnId));
   const missing = turns.filter((turn) => !present.has(turn.id) && turn.status !== "cancelled").map((turn) => turn.id);
+  // A stopped batch retains its Turn records, but its unsent inputs are not fallback messages.
+  const owner = alias(sessionTurns, "batch_owner");
   const fallback = missing.length ? await database.select({
     id: sessionTurns.id, sequence: sessionTurns.sequence, intent: sessionTurns.intent, executionKind: sessionTurns.executionKind, userContent: sessionTurns.userContent,
     assistantContent: sessionTurns.assistantContent, provider: sessionTurns.provider, model: sessionTurns.model, createdAt: sessionTurns.createdAt,
     userMessageId: sql<unknown>`${sessionTurns.meta}->'userMessageId'`.mapWith(sessionTurns.meta),
     compaction: sql<unknown>`${sessionTurns.meta}->'compaction'`.mapWith(sessionTurns.meta),
     filename: sql<string | null>`${sessionTurns.meta}->>'filename'`,
-  }).from(sessionTurns).where(and(eq(sessionTurns.sessionId, sessionId), inArray(sessionTurns.id, missing))).orderBy(asc(sessionTurns.sequence)) : [];
+  }).from(sessionTurns).leftJoin(owner, and(
+    eq(owner.sessionId, sessionTurns.sessionId),
+    eq(owner.id, sql`case when ${sessionTurns.status} = 'merged' then (${sessionTurns.summary}->>'mergedIntoTurnId')::uuid end`),
+  )).where(and(
+    eq(sessionTurns.sessionId, sessionId), inArray(sessionTurns.id, missing),
+    sql`${sessionTurns.summary}->>'abortedBeforeDispatch' is distinct from 'true'`,
+    sql`${owner.summary}->>'abortedBeforeDispatch' is distinct from 'true'`,
+  )).orderBy(asc(sessionTurns.sequence)) : [];
   return { turns, rows, fallback };
 }
 
