@@ -42,18 +42,26 @@ test("Runtime diagnostics persist ordered, redacted JSONL events", async () => {
   }
 });
 
+async function waitForPersisted(root: string, sequence: number) {
+  for (const deadline = Date.now() + 5_000; Date.now() < deadline; await delay(5)) {
+    const events = await readRuntimeDiagnosticEvents(root, { limit: 1 });
+    if (events.at(-1)?.sequence === sequence) return;
+  }
+  throw new Error(`diagnostic event ${sequence} was not persisted`);
+}
+
 test("incremental diagnostics reader never loses bursts beyond the display limit", async () => {
   const root = await mkdtemp(join(tmpdir(), "cohub-runtime-diagnostics-follow-"));
   try {
     const diagnostics = new RuntimeDiagnostics({ root, spaceId, runtimeId, logFlushIntervalMs: 5 });
     for (let sequence = 0; sequence < 5; sequence += 1) diagnostics.log("info", "fixture", { sequence });
-    await delay(20);
+    await waitForPersisted(root, 4);
 
     const reader = new RuntimeDiagnosticReader(root);
     assert.deepEqual((await reader.read({ limit: 2 })).map((event) => event.sequence), [3, 4]);
 
     for (let sequence = 5; sequence < 25; sequence += 1) diagnostics.log("info", "fixture", { sequence });
-    await delay(20);
+    await waitForPersisted(root, 24);
     assert.deepEqual(
       (await reader.read({ limit: 2 })).map((event) => event.sequence),
       Array.from({ length: 20 }, (_, index) => index + 5),

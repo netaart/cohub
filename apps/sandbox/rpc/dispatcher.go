@@ -183,6 +183,10 @@ func (d *Dispatcher) handle(ctx context.Context, request protocol.RPCRequest, ow
 		return accepted, d.complete(request, accepted.OpID, d.handleMountsSync(request))
 	case "mounts.write":
 		return accepted, d.complete(request, accepted.OpID, d.handleMountsWrite(request))
+	case "mounts.put":
+		return accepted, d.complete(request, accepted.OpID, d.handleMountsPut(request))
+	case "mounts.commit":
+		return accepted, d.complete(request, accepted.OpID, d.handleMountsCommit(request))
 	case "process.start":
 		return accepted, d.handleProcessStart(request, accepted.OpID, ownerIdentity)
 	case "process.abort":
