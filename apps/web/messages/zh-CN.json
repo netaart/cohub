@@ -1883,7 +1883,6 @@
 	"notif_open_new_tab": "在新标签页打开",
 	"notif_dismiss": "关闭通知",
 	"notif_not_now": "稍后",
-	"turnrail_scroll": "滚动会话",
 	"turnrail_load_older_n": "加载较早的 {count} 个回合",
 	"turnrail_load_newer_n": "加载较新的 {count} 个回合",
 	"turnrail_jump_turn": "跳转到回合 {n}",

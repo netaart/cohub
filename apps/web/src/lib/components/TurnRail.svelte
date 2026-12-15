@@ -6,13 +6,7 @@ import type {
 import { Loader2 } from "lucide-svelte";
 import { onDestroy } from "svelte";
 import TurnNavigatorPanel from "#lib/components/TurnNavigatorPanel.svelte";
-import {
-	buildTurnRailLayout,
-	scrollTopForTurnRailThumbTop,
-	stickyTurnMarkerTop,
-	type TurnRailGeometry,
-	turnRailThumb,
-} from "#lib/features/session-chat/turn-rail-markers.ts";
+import { layoutTurnRailDots } from "#lib/features/session-chat/turn-rail-markers.ts";
 import { toIntlTag } from "#lib/i18n/format.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -20,7 +14,6 @@ import { m } from "#lib/paraglide/messages.js";
 type Marker = {
 	turn: SessionTurnIndexItem;
 	top: number;
-	height: number;
 	loaded: boolean;
 	current: boolean;
 };
@@ -28,10 +21,6 @@ type Marker = {
 type Props = {
 	turns: SessionTurnIndexItem[];
 	loadedTurns?: SessionTurnRecord[];
-	geometry: TurnRailGeometry;
-	scrollTop?: number;
-	scrollHeight?: number;
-	clientHeight?: number;
 	bottomOffset?: number;
 	olderCount?: number;
 	newerCount?: number;
@@ -42,8 +31,6 @@ type Props = {
 	currentSequence?: number | null;
 	loadingSequence?: number | null;
 	onJump?: (sequence: number) => void;
-	onScrollTo?: (scrollTop: number) => void;
-	onScrollCommit?: () => void;
 	onLoadOlder?: () => void;
 	onLoadNewer?: () => void;
 };
@@ -51,10 +38,6 @@ type Props = {
 let {
 	turns,
 	loadedTurns = [],
-	geometry,
-	scrollTop = 0,
-	scrollHeight = 0,
-	clientHeight = 0,
 	bottomOffset = 0,
 	olderCount = 0,
 	newerCount = 0,
@@ -65,8 +48,6 @@ let {
 	currentSequence = null,
 	loadingSequence = null,
 	onJump,
-	onScrollTo,
-	onScrollCommit,
 	onLoadOlder,
 	onLoadNewer,
 }: Props = $props();
@@ -75,14 +56,11 @@ const locale = $derived(getLocale());
 
 let navigatorOpen = $state(false);
 let railEl = $state<HTMLDivElement | null>(null);
-let trackEl = $state<HTMLElement | null>(null);
-let thumbEl = $state<HTMLDivElement | null>(null);
 let navigatorEl = $state<HTMLDivElement | null>(null);
-let dragging = $state(false);
+let railHeight = $state(0);
 let hoveredSequence = $state<number | null>(null);
 let navigatorTop = $state(8);
 let navigatorAnchorOffset = $state(42);
-let dragOffsetPx = 0;
 let closeTimer: ReturnType<typeof setTimeout> | null = null;
 
 const loadedSequences = $derived(
@@ -92,47 +70,24 @@ const effectiveCurrent = $derived.by(() => {
 	if (currentSequence != null) return currentSequence;
 	return loadedTurns.at(-1)?.sequence ?? null;
 });
-const sequences = $derived(turns.map((turn) => turn.sequence));
-const layout = $derived(buildTurnRailLayout(sequences, geometry));
+const dots = $derived(layoutTurnRailDots(turns.length, railHeight));
 const markers = $derived.by<Marker[]>(() =>
-	turns.map((turn) => {
-		const placement = layout.markers.get(turn.sequence);
-		return {
-			turn,
-			top: placement?.top ?? 0,
-			height: placement?.height ?? 8,
-			loaded: loadedSequences.has(turn.sequence),
-			current: effectiveCurrent === turn.sequence,
-		};
-	}),
+	turns.map((turn, index) => ({
+		turn,
+		top: dots.start + index * dots.pitch,
+		loaded: loadedSequences.has(turn.sequence),
+		current: effectiveCurrent === turn.sequence,
+	})),
 );
-const maxScroll = $derived(Math.max(0, scrollHeight - clientHeight));
-const canScroll = $derived(maxScroll > 1 && clientHeight > 0);
-const thumb = $derived(
-	canScroll
-		? turnRailThumb(layout, { scrollTop, clientHeight })
-		: { top: 0, height: 100 },
-);
-const currentMarkerTop = $derived(
-	effectiveCurrent == null
-		? null
-		: stickyTurnMarkerTop(layout, sequences, effectiveCurrent, thumb.top),
-);
+const dotHeight = $derived(clamp(dots.pitch - 4, 2, 8));
 const shouldShow = $derived(
-	canScroll ||
-		markers.length > 1 ||
-		hasMoreOlder ||
-		hasMoreNewer ||
-		loadingOlder,
+	markers.length > 1 || hasMoreOlder || hasMoreNewer || loadingOlder,
 );
 const navigatorSequence = $derived(hoveredSequence ?? effectiveCurrent);
-const navigatorAnchorPercent = $derived.by(() => {
-	if (navigatorSequence == null) return 0;
-	return (
-		markers.find((marker) => marker.turn.sequence === navigatorSequence)?.top ??
-		0
-	);
-});
+const navigatorAnchorY = $derived(
+	markers.find((marker) => marker.turn.sequence === navigatorSequence)?.top ??
+		0,
+);
 
 function clamp(value: number, min: number, max: number) {
 	return Math.min(max, Math.max(min, value));
@@ -140,64 +95,15 @@ function clamp(value: number, min: number, max: number) {
 
 function updateNavigatorPosition() {
 	if (!railEl || !navigatorEl) return;
-	const railHeight = railEl.getBoundingClientRect().height;
 	const panelHeight = navigatorEl.getBoundingClientRect().height;
 	if (railHeight <= 0 || panelHeight <= 0) return;
 
-	const anchorY = (railHeight * navigatorAnchorPercent) / 100;
+	const anchorY = navigatorAnchorY;
 	const minTop = 8;
 	const maxTop = Math.max(minTop, railHeight - panelHeight - 8);
 	const nextTop = clamp(anchorY - panelHeight * 0.34, minTop, maxTop);
 	navigatorTop = nextTop;
 	navigatorAnchorOffset = clamp(anchorY - nextTop, 18, panelHeight - 18);
-}
-
-function trackScrollTopForClientY(clientY: number, offsetPx: number) {
-	if (!trackEl || !canScroll) return scrollTop;
-	const rect = trackEl.getBoundingClientRect();
-	if (rect.height <= 0) return scrollTop;
-	const thumbHeightPx = (rect.height * thumb.height) / 100;
-	const thumbTopPx = clamp(
-		clientY - rect.top - offsetPx,
-		0,
-		rect.height - thumbHeightPx,
-	);
-	return scrollTopForTurnRailThumbTop(
-		layout,
-		(thumbTopPx / rect.height) * 100,
-		{ scrollTop, clientHeight, scrollHeight },
-	);
-}
-
-function handleScrollPointerMove(event: PointerEvent) {
-	onScrollTo?.(trackScrollTopForClientY(event.clientY, dragOffsetPx));
-}
-
-function endScrollDrag() {
-	if (!dragging) return;
-	dragging = false;
-	window.removeEventListener("pointermove", handleScrollPointerMove);
-	window.removeEventListener("pointerup", endScrollDrag);
-	window.removeEventListener("pointercancel", endScrollDrag);
-	onScrollCommit?.();
-}
-
-function startScrollDrag(event: PointerEvent, fromThumb: boolean) {
-	if (!canScroll) return;
-	event.preventDefault();
-	event.stopPropagation();
-	closeNavigator();
-	dragging = true;
-	if (fromThumb && thumbEl) {
-		dragOffsetPx = event.clientY - thumbEl.getBoundingClientRect().top;
-	} else if (trackEl) {
-		dragOffsetPx =
-			(trackEl.getBoundingClientRect().height * thumb.height) / 200;
-	}
-	onScrollTo?.(trackScrollTopForClientY(event.clientY, dragOffsetPx));
-	window.addEventListener("pointermove", handleScrollPointerMove);
-	window.addEventListener("pointerup", endScrollDrag);
-	window.addEventListener("pointercancel", endScrollDrag);
 }
 
 function statusClass(status: SessionTurnIndexItem["status"]) {
@@ -223,7 +129,6 @@ function clearCloseTimer() {
 }
 
 function openNavigatorForSequence(sequence: number) {
-	if (dragging) return;
 	clearCloseTimer();
 	hoveredSequence = sequence;
 	navigatorOpen = true;
@@ -268,10 +173,10 @@ function handleKeydown(event: KeyboardEvent) {
 }
 
 $effect(() => {
-	const anchorPercent = navigatorAnchorPercent;
-	if (!navigatorOpen || dragging) return;
+	const anchorY = navigatorAnchorY;
+	if (!navigatorOpen) return;
 	const frame = requestAnimationFrame(() => {
-		void anchorPercent;
+		void anchorY;
 		updateNavigatorPosition();
 	});
 	return () => cancelAnimationFrame(frame);
@@ -283,52 +188,32 @@ $effect(() => {
 	return () => window.removeEventListener("resize", updateNavigatorPosition);
 });
 
-onDestroy(() => {
-	clearCloseTimer();
-	window.removeEventListener("pointermove", handleScrollPointerMove);
-	window.removeEventListener("pointerup", endScrollDrag);
-	window.removeEventListener("pointercancel", endScrollDrag);
-});
+onDestroy(clearCloseTimer);
 </script>
 
 {#if shouldShow}
 	<div
 		bind:this={railEl}
-		class="group/rail pointer-events-none absolute right-1 top-0 z-10 hidden w-7 isolate lg:block"
+		bind:clientHeight={railHeight}
+		class="group/rail pointer-events-none absolute right-3 top-0 z-10 hidden w-7 isolate lg:block"
 		role="presentation"
 		style:bottom={`${bottomOffset}px`}
 		onmouseleave={scheduleNavigatorClose}
 		onfocusout={handleFocusOut}
 		onkeydown={handleKeydown}
 	>
-		<div class="absolute right-[13.5px] top-0 h-full w-px bg-border-subtle/65 transition-colors duration-150 group-hover/rail:bg-border-subtle"></div>
-		{#if canScroll}
-			<button
-				type="button"
-				bind:this={trackEl}
-				class="group/scroll pointer-events-auto absolute right-[4px] top-0 z-0 h-full w-5 cursor-pointer rounded-full border-0 bg-transparent p-0 outline-none focus-visible:ring-2 focus-visible:ring-brand/25"
-				aria-label={m.turnrail_scroll({}, { locale })}
-				tabindex="-1"
-				onpointerdown={(event) =>
-					startScrollDrag(
-						event,
-						event.target instanceof HTMLElement &&
-							Boolean(event.target.closest('[data-scroll-thumb]')),
-					)}
-			>
-				<div
-					bind:this={thumbEl}
-					data-scroll-thumb
-					class={`absolute right-[8.5px] w-[3px] rounded-full bg-text-placeholder/35 shadow-[0_0_0_1px_rgba(0,0,0,0.04)] transition-[width,background-color,opacity,box-shadow] duration-150 group-hover/scroll:right-[7.5px] group-hover/scroll:w-[5px] group-hover/scroll:bg-text-tertiary/45 ${dragging ? 'right-[7.5px] w-[5px] bg-brand/70 opacity-100 shadow-[0_0_0_1px_rgba(255,62,0,0.28)]' : 'opacity-80'}`}
-					style:top={`${thumb.top}%`}
-					style:height={`${thumb.height}%`}
-				></div>
-			</button>
+		{#if railHeight > 0 && markers.length > 1}
+			<div
+				class="absolute right-[13.5px] w-px bg-border-subtle/65 transition-colors duration-150 group-hover/rail:bg-border-subtle"
+				style:top={`${dots.start}px`}
+				style:height={`${dots.pitch * (markers.length - 1)}px`}
+			></div>
 		{/if}
 		{#if hasMoreOlder || olderCount > 0 || loadingOlder}
 			<button
 				type="button"
-				class="group pointer-events-auto absolute -top-0.5 right-[2px] flex h-6 w-6 items-center justify-center"
+				class="group pointer-events-auto absolute right-[2px] flex h-6 w-6 items-center justify-center"
+				style:top={`${dots.start - 30}px`}
 				aria-label={olderCount > 0
 								? m.turnrail_load_older_n({ count: olderCount }, { locale })
 								: m.turnrail_load_older({}, { locale })}
@@ -347,25 +232,21 @@ onDestroy(() => {
 				</span>
 			</button>
 		{/if}
-		{#each markers as marker (`${marker.turn.sequence}:${marker.turn.id}`)}
-			{@const top = marker.current ? (currentMarkerTop ?? marker.top) : marker.top}
+		{#each railHeight > 0 ? markers : [] as marker (`${marker.turn.sequence}:${marker.turn.id}`)}
 			<button
 				type="button"
-				class={`group absolute right-[2px] z-20 flex h-6 w-6 items-start justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-brand/35 ${top === marker.top ? 'pointer-events-auto' : 'pointer-events-none'}`}
-				style:top={`${top}%`}
+				class="group pointer-events-auto absolute right-[2px] z-20 flex w-6 -translate-y-1/2 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-brand/35"
+				style:top={`${marker.top}px`}
+				style:height={`${dots.hitHeight}px`}
 				aria-label={m.turnrail_jump_turn({ n: marker.turn.sequence }, { locale })}
 				onfocus={() => openNavigatorForSequence(marker.turn.sequence)}
 				onmouseenter={() => openNavigatorForSequence(marker.turn.sequence)}
-				onpointerdown={(event) => event.stopPropagation()}
-				onclick={(event) => {
-					event.stopPropagation();
-					jumpFromMarker(marker.turn.sequence);
-				}}
+				onclick={() => jumpFromMarker(marker.turn.sequence)}
 			>
 				<span
 					role="presentation"
 					class={`pointer-events-none block rounded-full ring-1 ring-bg-content/90 transition-[width,opacity,background-color,box-shadow] duration-150 ${marker.current ? 'w-3 bg-brand opacity-100 shadow-[0_0_0_3px_rgba(255,62,0,0.20)]' : `w-1.5 group-hover:w-2.5 group-hover:opacity-100 ${statusClass(marker.turn.status)} ${marker.loaded ? 'opacity-85' : 'opacity-35'}`}`}
-					style:height={`${marker.current ? Math.max(12, marker.height) : marker.height}px`}
+					style:height={`${marker.current ? dotHeight + 4 : dotHeight}px`}
 				></span>
 				{#if loadingSequence === marker.turn.sequence}
 					<Loader2 class="absolute h-3 w-3 animate-spin text-brand" />
@@ -375,7 +256,8 @@ onDestroy(() => {
 		{#if hasMoreNewer || newerCount > 0}
 			<button
 				type="button"
-				class="group pointer-events-auto absolute -bottom-0.5 right-[2px] flex h-6 w-6 items-center justify-center"
+				class="group pointer-events-auto absolute right-[2px] flex h-6 w-6 items-center justify-center"
+				style:top={`${dots.start + dots.pitch * Math.max(0, markers.length - 1) + 12}px`}
 				aria-label={newerCount > 0
 								? m.turnrail_load_newer_n({ count: newerCount }, { locale })
 								: m.turnrail_load_newer({}, { locale })}
@@ -390,7 +272,7 @@ onDestroy(() => {
 				</span>
 			</button>
 		{/if}
-		{#if navigatorOpen && !dragging}
+		{#if navigatorOpen}
 			<div
 				bind:this={navigatorEl}
 				class="pointer-events-auto absolute right-8 z-50"

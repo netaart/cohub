@@ -305,7 +305,7 @@ $effect(() => {
 <div
 	bind:this={bindListEl}
 	data-session-id={sessionId ?? undefined}
-	class="chat-timeline-scroll relative flex-1 min-h-0 overflow-y-auto bg-bg-content chat-gutter-x"
+	class="chat-timeline-scroll scrollbar-quiet relative flex-1 min-h-0 overflow-y-auto bg-bg-content chat-gutter-x"
 >
 	<div class={`mx-auto max-w-[var(--chat-content-max-width)] flex flex-col [&>*]:mt-2 pt-6 pb-6`}>
 		{#if loading && timeline.length === 0}
@@ -405,8 +405,6 @@ $effect(() => {
 	.chat-timeline-scroll {
 		/* overflow-y alone computes overflow-x to auto; iOS then rubber-bands sideways. */
 		overflow-x: hidden;
-		scrollbar-width: none;
-		-ms-overflow-style: none;
 		/*
 		 * Mobile WebKit paints native text selection outside overflow:auto bounds,
 		 * so long selections can bleed into the header/composer while scrolling.
@@ -421,10 +419,6 @@ $effect(() => {
 		.chat-timeline-scroll {
 			overscroll-behavior-x: none;
 		}
-	}
-
-	.chat-timeline-scroll::-webkit-scrollbar {
-		display: none;
 	}
 
 	.chat-timeline-scroll :global([data-far]) {

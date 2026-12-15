@@ -200,7 +200,6 @@ import { createSessionGenerationPolicyController } from "./session-generation-po
 import { createSessionGenerationRealtimeController } from "./session-generation-realtime-controller.svelte.ts";
 import {
 	createSessionScrollController,
-	EMPTY_TURN_RAIL_GEOMETRY,
 	isSessionScrollAnchorKind,
 	isSessionScrollAnchorTurnLoaded,
 	resolveSessionScrollAnchorTargetIndex,
@@ -709,14 +708,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	const loadingTurnSequence = $derived(turnLoading.loadingTurnSequence);
 	let currentTurnSequence = $state<number | null>(null);
 	let highlightedTurnSequence = $state<number | null>(null);
-	const turnRailGeometry = $derived(
-		scroll.turnRailGeometry.sessionId === activeSessionId
-			? scroll.turnRailGeometry
-			: EMPTY_TURN_RAIL_GEOMETRY,
-	);
-	const timelineScrollTop = $derived(scroll.timelineScrollTop);
-	const timelineScrollHeight = $derived(scroll.timelineScrollHeight);
-	const timelineClientHeight = $derived(scroll.timelineClientHeight);
 	let showTurnBottomSheet = $state(false);
 	let appliedRouteTurnKey = $state<string | null>(null);
 	let revealTurn = $state<{ sessionId: string; sequence: number } | null>(null);
@@ -1235,7 +1226,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	// Covers prepends, content reflows above the viewport, and emptied
 	// timelines — none of which reliably fire a scroll event.
 	$effect(() => {
-		void scroll.turnRailGeometry;
+		void scroll.turnAnchorGeometry;
 		untrack(() => updateCurrentTurnSequence());
 	});
 
@@ -2412,28 +2403,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				`[data-turn-anchor="user"][data-turn-sequence="${sequence}"]`,
 			) ?? null
 		);
-	}
-
-	function snapScrollToNearestTurn(threshold = 32) {
-		if (!listEl) return false;
-		const anchors = Array.from(
-			listEl.querySelectorAll<HTMLElement>('[data-turn-anchor="user"]'),
-		);
-		let nearest: { sequence: number; distance: number } | null = null;
-		for (const anchor of anchors) {
-			const sequence = Number(anchor.dataset.turnSequence);
-			if (!Number.isFinite(sequence)) continue;
-			const targetTop = Math.max(
-				0,
-				getMessageElementAbsoluteTop(anchor) - TURN_SCROLL_ANCHOR_OFFSET,
-			);
-			const distance = Math.abs(targetTop - listEl.scrollTop);
-			if (!nearest || distance < nearest.distance) {
-				nearest = { sequence, distance };
-			}
-		}
-		if (!nearest || nearest.distance > threshold) return false;
-		return scrollToTurnAnchor(nearest.sequence);
 	}
 
 	function scrollToTurnAnchor(sequence: number) {
@@ -5695,18 +5664,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		set chatChromeHeight(v: number) {
 			scroll.chatChromeHeight = v;
 		},
-		get turnRailGeometry() {
-			return turnRailGeometry;
-		},
-		get timelineScrollTop() {
-			return timelineScrollTop;
-		},
-		get timelineScrollHeight() {
-			return timelineScrollHeight;
-		},
-		get timelineClientHeight() {
-			return timelineClientHeight;
-		},
 		get activeTurnRailItems() {
 			return activeTurnRailItems;
 		},
@@ -5788,7 +5745,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		persistSessionScrollAnchorsNow,
 		jumpToTurnAndUpdateUrl,
 		setProgrammaticScrollTop,
-		snapScrollToNearestTurn,
 		forceScrollToBottom,
 		loadOlderTurns,
 		syncSessionNewer,

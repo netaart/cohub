@@ -684,10 +684,6 @@ async function handleDraftDrop(event: DragEvent) {
 		<TurnRail
 			turns={activeTurnRailItems}
 			loadedTurns={activeSessionState.turns}
-			geometry={host.turnRailGeometry}
-			scrollTop={host.timelineScrollTop}
-			scrollHeight={host.timelineScrollHeight}
-			clientHeight={host.timelineClientHeight}
 			bottomOffset={host.chatChromeHeight}
 			olderCount={host.unloadedOlderTurnCount}
 			newerCount={host.unloadedNewerTurnCount}
@@ -699,12 +695,6 @@ async function handleDraftDrop(event: DragEvent) {
 			loadingSequence={host.loadingTurnSequence}
 			onJump={(sequence) => {
 				void host.jumpToTurnAndUpdateUrl(sequence);
-			}}
-			onScrollTo={(scrollTop) => {
-				host.setProgrammaticScrollTop(scrollTop);
-			}}
-			onScrollCommit={() => {
-				host.snapScrollToNearestTurn();
 			}}
 			onLoadOlder={() => {
 				if (activeSessionId) void host.loadOlderTurns(activeSessionId);

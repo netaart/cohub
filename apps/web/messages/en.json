@@ -1883,7 +1883,6 @@
 	"notif_open_new_tab": "Open in new tab",
 	"notif_dismiss": "Dismiss notification",
 	"notif_not_now": "Not now",
-	"turnrail_scroll": "Scroll session",
 	"turnrail_load_older_n": "Load {count} older turns",
 	"turnrail_load_newer_n": "Load {count} newer turns",
 	"turnrail_jump_turn": "Jump to turn {n}",

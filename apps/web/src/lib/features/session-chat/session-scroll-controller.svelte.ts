@@ -1,18 +1,13 @@
-import {
-	measureMountedTurnHeights,
-	type TurnRailGeometry,
-	type TurnRailMarkerAnchor,
-} from "./turn-rail-markers.ts";
+import type { TurnRailMarkerAnchor } from "./turn-rail-markers.ts";
 
-export type SessionTurnRailGeometry = TurnRailGeometry & {
+type TurnAnchorGeometry = {
 	sessionId: string | null;
+	anchors: TurnRailMarkerAnchor[];
 };
 
-export const EMPTY_TURN_RAIL_GEOMETRY: SessionTurnRailGeometry = {
+const EMPTY_TURN_ANCHOR_GEOMETRY: TurnAnchorGeometry = {
 	sessionId: null,
 	anchors: [],
-	scrollHeight: 0,
-	knownHeights: new Map(),
 };
 
 export type SessionScrollAnchorKind =
@@ -120,20 +115,15 @@ export function shouldFollowSessionTail(input: {
 const SESSION_SCROLL_ANCHOR_PERSIST_DEBOUNCE_MS = 500;
 const MAX_SESSION_SCROLL_ANCHORS = 200;
 const TURN_MARKER_CONTENT_MEASURE_MS = 500;
-const MAX_KNOWN_TURN_HEIGHT_SESSIONS = 50;
 
 export function createSessionScrollController() {
 	let listEl = $state<HTMLDivElement | null>(null);
 	let composerHeight = $state(0);
 	let chatChromeHeight = $state(0);
 	let shouldAutoFollow = $state(true);
-	let turnRailGeometry = $state.raw<SessionTurnRailGeometry>(
-		EMPTY_TURN_RAIL_GEOMETRY,
+	let turnAnchorGeometry = $state.raw<TurnAnchorGeometry>(
+		EMPTY_TURN_ANCHOR_GEOMETRY,
 	);
-	const knownTurnHeightsBySession = new Map<
-		string,
-		{ width: number; heights: Map<number, number> }
-	>();
 	let turnMarkerMeasureFrame: number | null = null;
 	let turnMarkerMeasureTimer: ReturnType<typeof setTimeout> | null = null;
 	let timelineScrollTop = $state(0);
@@ -290,31 +280,9 @@ export function createSessionScrollController() {
 		// A no-op clear must stay reactively silent or repeated timeline effect
 		// runs (listEl / hasTimelineItems invalidation) ping-pong until Svelte's
 		// depth guard throws.
-		if (turnRailGeometry !== EMPTY_TURN_RAIL_GEOMETRY) {
-			turnRailGeometry = EMPTY_TURN_RAIL_GEOMETRY;
+		if (turnAnchorGeometry !== EMPTY_TURN_ANCHOR_GEOMETRY) {
+			turnAnchorGeometry = EMPTY_TURN_ANCHOR_GEOMETRY;
 		}
-	}
-
-	function rememberTurnHeights(
-		sessionId: string,
-		width: number,
-		heights: Map<number, number>,
-	) {
-		let entry = knownTurnHeightsBySession.get(sessionId);
-		if (!entry || Math.abs(entry.width - width) > 1) {
-			entry = { width, heights: new Map() };
-		}
-		knownTurnHeightsBySession.delete(sessionId);
-		knownTurnHeightsBySession.set(sessionId, entry);
-		for (const [sequence, height] of heights)
-			entry.heights.set(sequence, height);
-		for (const key of knownTurnHeightsBySession.keys()) {
-			if (knownTurnHeightsBySession.size <= MAX_KNOWN_TURN_HEIGHT_SESSIONS) {
-				break;
-			}
-			knownTurnHeightsBySession.delete(key);
-		}
-		return new Map(entry.heights);
 	}
 
 	function measureTurnMarkerPositions() {
@@ -338,16 +306,10 @@ export function createSessionScrollController() {
 				absoluteTop: getMessageElementAbsoluteTop(node),
 			});
 		}
-		const sessionId = scrollContainer.dataset.sessionId ?? null;
-		const scrollHeight = scrollContainer.scrollHeight;
-		const knownHeights = sessionId
-			? rememberTurnHeights(
-					sessionId,
-					scrollContainer.clientWidth,
-					measureMountedTurnHeights(anchors, scrollHeight),
-				)
-			: new Map<number, number>();
-		turnRailGeometry = { sessionId, anchors, scrollHeight, knownHeights };
+		turnAnchorGeometry = {
+			sessionId: scrollContainer.dataset.sessionId ?? null,
+			anchors,
+		};
 	}
 
 	/** Measure on the next frame; coalesces bursts of layout triggers. */
@@ -393,8 +355,8 @@ export function createSessionScrollController() {
 	 * stay write-free.
 	 */
 	function getTurnAnchorGeometry(sessionId: string) {
-		return turnRailGeometry.sessionId === sessionId
-			? turnRailGeometry.anchors
+		return turnAnchorGeometry.sessionId === sessionId
+			? turnAnchorGeometry.anchors
 			: [];
 	}
 
@@ -504,8 +466,8 @@ export function createSessionScrollController() {
 		set shouldAutoFollow(value: boolean) {
 			shouldAutoFollow = value;
 		},
-		get turnRailGeometry() {
-			return turnRailGeometry;
+		get turnAnchorGeometry() {
+			return turnAnchorGeometry;
 		},
 		clearTurnMarkers,
 		get timelineScrollTop() {
