@@ -19,7 +19,25 @@ b64_decode() {
   fi
 }
 
+# Check the nearest existing ancestor before mkdir can follow a link outside the root.
+check_stage_dir() {
+  local dir="$1" boundary="$2"
+  while [ ! -d "$dir" ]; do
+    dir="$(dirname "$dir")"
+  done
+  case "$(cd -P "$dir" && pwd -P)" in
+    "$boundary"|"$boundary"/*) ;;
+    *) echo "target escapes upload root" >&2; exit 2 ;;
+  esac
+}
+
+if [ "$MATERIALIZE_MODE" = "stage" ]; then
+  check_stage_dir "$UPLOAD_ROOT" "$(pwd -P)"
+fi
 root_real="$(mkdir -p "$UPLOAD_ROOT" && cd "$UPLOAD_ROOT" && pwd -P)"
+if [ "$MATERIALIZE_MODE" = "replace" ]; then
+  UPLOAD_ROOT="$root_real"
+fi
 tmp=""
 # Atomic workspace uploads hand these files to fs.write after the download
 # completes. Keep every staged path until the agent has installed it.
@@ -45,8 +63,11 @@ while IFS=$'\t' read -r rel_b64 expected_size url_b64; do
       ;;
   esac
 
-  target="$root_real/$relative_path"
+  target="$UPLOAD_ROOT/$relative_path"
   parent="$(dirname "$target")"
+  if [ "$MATERIALIZE_MODE" = "stage" ]; then
+    check_stage_dir "$parent" "$root_real"
+  fi
   mkdir -p "$parent"
   parent_real="$(cd "$parent" && pwd -P)"
   case "$parent_real" in
@@ -85,7 +106,7 @@ while IFS=$'\t' read -r rel_b64 expected_size url_b64; do
 
   if [ "$MATERIALIZE_MODE" = "stage" ]; then
     staged+=("$tmp")
-    printf 'staged\t%s\t%s\t%s\n' "$relative_path" "$target" "$tmp"
+    printf 'staged\t%s\t%s/%s\n' "$relative_path" "$parent" "${tmp##*/}"
     tmp=""
   else
     mv -f "$tmp" "$target"
@@ -97,5 +118,5 @@ done
 # The agent owns staged files after this point and will remove each source as it
 # is installed (or clean the remaining paths on a conflict).
 if [ "$MATERIALIZE_MODE" = "stage" ]; then
-  staged=()
+  trap - EXIT
 fi
