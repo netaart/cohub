@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 530 214">
+<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 530 214">
  <defs>
   <pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(18)"><circle r="1.8" cx="3" cy="3" fill="#090909"/></pattern>
   <pattern id="hatch" width="5" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(-26)"><path stroke="#fff4db" stroke-width="2" d="M0 0H5"/></pattern>

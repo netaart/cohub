@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 100">
+<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 100">
  <path fill="#ff490a" d="M5 86 24 4l69 11 19 59-53 19Z"/>
  <g transform="rotate(-9 60 50)">
   <path fill="#090909" stroke="#fff8e7" stroke-width="5" d="M8 18h103v65H8z"/>

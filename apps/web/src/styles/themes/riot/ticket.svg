@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 68 82">
+<svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 68 82">
  <path fill="#faf5e8" stroke="#090909" stroke-width="4" d="M4 3h60v18c-9 1-9 13 0 14v44H4V35c9-1 9-13 0-14Z"/>
  <path fill="#090909" d="M14 10h40v5H14Zm0 33h40v6H14Zm0 10h27v4H14Zm0 9h3v10h-3Zm6 0h6v10h-6Zm9 0h2v10h-2Zm5 0h4v10h-4Zm7 0h2v10h-2Zm5 0h8v10h-8Z"/>
  <path fill="#ff480b" d="m34 16 4 8 10 1-8 6 3 10-9-6-9 6 3-10-8-6 10-1Z"/>
