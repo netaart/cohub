@@ -34,7 +34,10 @@ import {
 } from "@neta-art/cohub";
 import { tick, untrack } from "svelte";
 import { classifyAccessError } from "#lib/access/access-state.ts";
-import { resolveSessionCapabilities } from "#lib/access/session-capabilities.ts";
+import {
+	resolveSessionCapabilities,
+	resolveSettledSessionPrompt,
+} from "#lib/access/session-capabilities.ts";
 import type { SessionListForkRecord } from "#lib/cache/db.ts";
 import { getCacheUserKey } from "#lib/cache/keys.ts";
 import { sessionTurnsRepo } from "#lib/cache/repositories/session-turns-repo.ts";
@@ -208,6 +211,12 @@ import {
 	type SessionScrollAnchorTarget,
 	shouldFollowSessionTail,
 } from "./session-scroll-controller.svelte.ts";
+import {
+	isSessionScrollHead,
+	resolveSessionScrollDefault,
+	resolveSessionScrollEntry,
+	type SessionScrollRestoreTarget,
+} from "./session-scroll-policy.ts";
 import { createSessionShareController } from "./session-share-controller.svelte.ts";
 import { createSessionTaskController } from "./session-task-controller.svelte.ts";
 import { createSessionTurnLoadingController } from "./session-turn-loading-controller.svelte.ts";
@@ -295,6 +304,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		spaceHasMinimalAccess: false,
 		workspaceDataAllowed: false,
 		spacePermissions: undefined,
+		spaceMember: false,
 		canCreateSession: false,
 		bootstrapping: false,
 	});
@@ -405,6 +415,18 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			authStore.isAuthenticated,
 		),
 	);
+	function resolveSessionDefaultScroll(sessionId: string) {
+		const state = sessionStateById[sessionId];
+		return resolveSessionScrollDefault({
+			canPrompt: resolveSettledSessionPrompt({
+				space: spacePermissions,
+				session: sessionPermissionsById[sessionId],
+				isAuthenticated: authStore.isAuthenticated,
+				spaceMember: access.spaceMember,
+			}),
+			headLoaded: Boolean(state?.loaded && !state.hasMore),
+		});
+	}
 	const activeSessionInitialLoadingVisible = $derived.by(() =>
 		Boolean(
 			activeSessionId && visibleInitialLoadingSessionIds[activeSessionId],
@@ -1290,49 +1312,64 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			scrollRestoreGeneration === restoreGeneration &&
 			scroll.pendingRestoreSessionId === targetId;
 		beginAnchorRestoreWait();
-		// Read the anchor untracked: scroll-capture writes to the anchor Map
+		// Read the record untracked: scroll-capture writes to the record Map
 		// must not re-trigger this effect.
-		const anchor = untrack(() => getSessionScrollAnchor(targetId));
-		if (!anchor) {
+		const entry = resolveSessionScrollEntry(
+			untrack(() => getSessionScrollRecord(targetId)),
+			resolveSessionDefaultScroll(targetId),
+		);
+		if (entry.kind === "pending") return;
+		if (entry.kind === "tail") {
 			// Deferred: the bottom restore cancels this restore by writing state
 			// this effect reads — running it synchronously would self-invalidate.
 			void tick().then(() => restoreSessionScrollToBottom(targetId));
 			return;
 		}
-		if (!isSessionScrollAnchorTurnLoaded(anchor, state.turns)) {
-			const loadKey = `${targetId}:${anchor.turnSequence}:${anchor.updatedAt}`;
-			if (!scrollAnchorWindowLoads.has(loadKey)) {
-				scrollAnchorWindowLoads.add(loadKey);
-				untrack(() => {
-					void ensureTurnWindowLoaded(targetId, anchor.turnSequence)
-						.catch((error) => {
-							console.warn(
-								"[session-scroll] Failed to load the saved turn window:",
-								error,
-							);
-						})
-						.then(() => {
-							if (!isRestoreTargetCurrent()) {
-								return;
-							}
-							const currentAnchor = getSessionScrollAnchor(targetId);
-							const currentState = sessionStateById[targetId];
-							if (
-								areSessionScrollAnchorsEqual(currentAnchor, anchor) &&
-								currentState &&
-								!isSessionScrollAnchorTurnLoaded(anchor, currentState.turns)
-							) {
-								clearSessionScrollAnchor(targetId);
-							}
-						})
-						.finally(() => scrollAnchorWindowLoads.delete(loadKey));
-				});
+		let restore: SessionScrollRestoreTarget;
+		if (entry.kind === "head") {
+			const headSequence = state.turns[0]?.sequence;
+			if (headSequence == null) {
+				void tick().then(() => restoreSessionScrollToHead(targetId));
+				return;
 			}
-			return;
+			restore = { head: true, turnSequence: headSequence, sessionId: targetId };
+		} else {
+			const anchor = entry.anchor;
+			if (!isSessionScrollAnchorTurnLoaded(anchor, state.turns)) {
+				const loadKey = `${targetId}:${anchor.turnSequence}:${anchor.updatedAt}`;
+				if (!scrollAnchorWindowLoads.has(loadKey)) {
+					scrollAnchorWindowLoads.add(loadKey);
+					untrack(() => {
+						void ensureTurnWindowLoaded(targetId, anchor.turnSequence)
+							.catch((error) => {
+								console.warn(
+									"[session-scroll] Failed to load the saved turn window:",
+									error,
+								);
+							})
+							.then(() => {
+								if (!isRestoreTargetCurrent()) {
+									return;
+								}
+								const currentAnchor = getSessionScrollAnchor(targetId);
+								const currentState = sessionStateById[targetId];
+								if (
+									areSessionScrollAnchorsEqual(currentAnchor, anchor) &&
+									currentState &&
+									!isSessionScrollAnchorTurnLoaded(anchor, currentState.turns)
+								) {
+									clearSessionScrollAnchor(targetId);
+								}
+							})
+							.finally(() => scrollAnchorWindowLoads.delete(loadKey));
+					});
+				}
+				return;
+			}
+			restore = { ...anchor, sessionId: targetId };
 		}
-		const restore = { ...anchor, sessionId: targetId };
 		untrack(() => {
-			revealTurn = { sessionId: targetId, sequence: anchor.turnSequence };
+			revealTurn = { sessionId: targetId, sequence: restore.turnSequence };
 		});
 		// Write untracked: this effect must not depend on the signal it writes
 		// (isSameActiveAnchorRestore reads scroll.activeAnchorRestore — a
@@ -1807,6 +1844,10 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		return scroll.getSessionScrollAnchor(sessionId);
 	}
 
+	function getSessionScrollRecord(sessionId: string) {
+		return scroll.getSessionScrollRecord(sessionId);
+	}
+
 	function clearSessionScrollAnchor(sessionId: string) {
 		scroll.clearSessionScrollAnchor(
 			SESSION_SCROLL_ANCHOR_STORAGE_KEY,
@@ -1926,7 +1967,14 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	}
 
 	function markSessionFollowingTail(sessionId: string) {
-		clearSessionScrollAnchor(sessionId);
+		if (untrack(() => resolveSessionDefaultScroll(sessionId)) === "head") {
+			scroll.markSessionScrollTail(
+				SESSION_SCROLL_ANCHOR_STORAGE_KEY,
+				sessionId,
+			);
+		} else {
+			clearSessionScrollAnchor(sessionId);
+		}
 		const state = sessionStateById[sessionId];
 		unreadTracker.markViewed(sessionId, state?.session?.lastMessageId ?? null);
 	}
@@ -2076,9 +2124,12 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		applySessionGenerationPolicy(sessionId);
 		// Do not let early layout growth follow the tail before the saved anchor
 		// cache has been loaded and classified.
-		scroll.shouldAutoFollow = sessionScrollAnchorsLoaded
-			? !getSessionScrollAnchor(sessionId)
-			: false;
+		scroll.shouldAutoFollow =
+			sessionScrollAnchorsLoaded &&
+			resolveSessionScrollEntry(
+				getSessionScrollRecord(sessionId),
+				resolveSessionDefaultScroll(sessionId),
+			).kind === "tail";
 		// Always restore local generation UI. Re-fetch tail only when switching
 		// back into a fully loaded session (mid-send leave / dual-host return).
 		void sessionGenerationStore
@@ -4429,9 +4480,24 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			scheduleAnchorRestoreRetry();
 			return;
 		}
-		// The saved target never became restorable: default to the latest turn.
+		// The saved target never became restorable: fall back to the default.
 		clearSessionScrollAnchor(sessionId);
-		restoreSessionScrollToBottom(sessionId);
+		if (resolveSessionDefaultScroll(sessionId) === "head") {
+			restoreSessionScrollToHead(sessionId);
+		} else {
+			restoreSessionScrollToBottom(sessionId);
+		}
+	}
+
+	function restoreSessionScrollToHead(sessionId: string) {
+		if (disposed || activeSessionId !== sessionId) return;
+		if (!getSessionScrollList(sessionId)) return;
+		cancelSessionScrollRestore(sessionId);
+		scroll.shouldAutoFollow = false;
+		requestAnimationFrame(() => {
+			if (activeSessionId !== sessionId) return;
+			setProgrammaticScrollTop(0);
+		});
 	}
 
 	function restoreSessionScrollToBottom(sessionId: string) {
@@ -4449,17 +4515,19 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		});
 	}
 
-	function isSameActiveAnchorRestore(
-		restore: SessionScrollAnchor & { sessionId: string },
-	) {
+	function isSameActiveAnchorRestore(restore: SessionScrollRestoreTarget) {
 		const current = scroll.activeAnchorRestore;
-		return Boolean(
-			current &&
-				current.sessionId === restore.sessionId &&
-				current.itemKey === restore.itemKey &&
-				current.turnSequence === restore.turnSequence &&
-				current.kind === restore.kind,
-		);
+		if (
+			!current ||
+			current.sessionId !== restore.sessionId ||
+			current.turnSequence !== restore.turnSequence
+		) {
+			return false;
+		}
+		if (isSessionScrollHead(current) || isSessionScrollHead(restore)) {
+			return isSessionScrollHead(current) && isSessionScrollHead(restore);
+		}
+		return current.itemKey === restore.itemKey && current.kind === restore.kind;
 	}
 
 	/** Scroll events fire many times per gesture; capture once per frame. */
@@ -4637,8 +4705,18 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			return "missing" as const;
 		}
 		const list = getSessionScrollList(restore.sessionId);
+		if (!list) return "missing" as const;
+		if (isSessionScrollHead(restore)) {
+			const headMounted = list.querySelector(
+				`[data-turn-sequence="${restore.turnSequence}"]`,
+			);
+			if (!headMounted) return "missing" as const;
+			scroll.shouldAutoFollow = false;
+			setProgrammaticScrollTop(0);
+			return "complete" as const;
+		}
 		const node = findSessionScrollAnchorNode(restore.sessionId, restore);
-		if (!list || !node) return "missing" as const;
+		if (!node) return "missing" as const;
 		const target = resolveSessionScrollRestore({
 			anchorTop: getMessageElementAbsoluteTop(node),
 			anchorOffset: restore.offset,
@@ -5207,6 +5285,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			current.spaceHasMinimalAccess === next.spaceHasMinimalAccess &&
 			current.workspaceDataAllowed === next.workspaceDataAllowed &&
 			current.spacePermissions === next.spacePermissions &&
+			current.spaceMember === next.spaceMember &&
 			current.canCreateSession === next.canCreateSession &&
 			current.bootstrapping === next.bootstrapping
 		);

@@ -1602,6 +1602,7 @@ $effect(() => {
 				: readerView
 					? NO_PERMISSIONS
 					: undefined,
+			spaceMember: space?.relation === "owner" || space?.relation === "member",
 			canCreateSession,
 			bootstrapping,
 		},

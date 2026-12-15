@@ -1,3 +1,8 @@
+import {
+	isSessionScrollTail,
+	type SessionScrollRecord,
+	type SessionScrollRestoreTarget,
+} from "./session-scroll-policy.ts";
 import type { TurnRailMarkerAnchor } from "./turn-rail-markers.ts";
 
 type TurnAnchorGeometry = {
@@ -130,12 +135,10 @@ export function createSessionScrollController() {
 	let timelineScrollHeight = $state(0);
 	let timelineClientHeight = $state(0);
 	let scrollAnchorBySession = $state.raw(
-		new Map<string, SessionScrollAnchor>(),
+		new Map<string, SessionScrollRecord>(),
 	);
 	let pendingRestoreSessionId = $state<string | null>(null);
-	let activeAnchorRestore = $state<
-		(SessionScrollAnchor & { sessionId: string }) | null
-	>(null);
+	let activeAnchorRestore = $state<SessionScrollRestoreTarget | null>(null);
 	let pendingTimelineMarkdownRenders = $state(0);
 	let persistSessionScrollAnchorsTimer: ReturnType<typeof setTimeout> | null =
 		null;
@@ -158,8 +161,8 @@ export function createSessionScrollController() {
 			scrollAnchorBySession = trimSessionScrollAnchors(
 				new Map(
 					Object.entries(parsed).filter(
-						(entry): entry is [string, SessionScrollAnchor] =>
-							isSessionScrollAnchor(entry[1]),
+						(entry): entry is [string, SessionScrollRecord] =>
+							isSessionScrollAnchor(entry[1]) || isSessionScrollTail(entry[1]),
 					),
 				),
 			);
@@ -202,7 +205,7 @@ export function createSessionScrollController() {
 	}
 
 	/** Bound growth: stale positions are not worth unbounded storage writes. */
-	function trimSessionScrollAnchors(map: Map<string, SessionScrollAnchor>) {
+	function trimSessionScrollAnchors(map: Map<string, SessionScrollRecord>) {
 		if (map.size <= MAX_SESSION_SCROLL_ANCHORS) return map;
 		const entries = [...map.entries()].sort(
 			(a, b) => a[1].updatedAt - b[1].updatedAt,
@@ -212,21 +215,42 @@ export function createSessionScrollController() {
 		return map;
 	}
 
-	function setSessionScrollAnchor(
+	function setSessionScrollRecord(
 		storageKey: string,
 		sessionId: string,
-		anchor: SessionScrollAnchor,
+		record: SessionScrollRecord,
 	) {
 		const next = new Map(scrollAnchorBySession);
-		next.set(sessionId, anchor);
+		next.set(sessionId, record);
 		trimSessionScrollAnchors(next);
 		// Reassign so `$state.raw` consumers observe the write.
 		scrollAnchorBySession = next;
 		scheduleSessionScrollAnchorsPersist(storageKey);
 	}
 
-	function getSessionScrollAnchor(sessionId: string) {
+	function setSessionScrollAnchor(
+		storageKey: string,
+		sessionId: string,
+		anchor: SessionScrollAnchor,
+	) {
+		setSessionScrollRecord(storageKey, sessionId, anchor);
+	}
+
+	function markSessionScrollTail(storageKey: string, sessionId: string) {
+		if (isSessionScrollTail(scrollAnchorBySession.get(sessionId))) return;
+		setSessionScrollRecord(storageKey, sessionId, {
+			tail: true,
+			updatedAt: Date.now(),
+		});
+	}
+
+	function getSessionScrollRecord(sessionId: string) {
 		return scrollAnchorBySession.get(sessionId);
+	}
+
+	function getSessionScrollAnchor(sessionId: string) {
+		const record = scrollAnchorBySession.get(sessionId);
+		return record && !isSessionScrollTail(record) ? record : undefined;
 	}
 
 	function clearSessionScrollAnchor(storageKey: string, sessionId: string) {
@@ -491,7 +515,7 @@ export function createSessionScrollController() {
 		get scrollAnchorBySession() {
 			return scrollAnchorBySession;
 		},
-		set scrollAnchorBySession(value: Map<string, SessionScrollAnchor>) {
+		set scrollAnchorBySession(value: Map<string, SessionScrollRecord>) {
 			scrollAnchorBySession = value;
 		},
 		get pendingRestoreSessionId() {
@@ -503,9 +527,7 @@ export function createSessionScrollController() {
 		get activeAnchorRestore() {
 			return activeAnchorRestore;
 		},
-		set activeAnchorRestore(value:
-			| (SessionScrollAnchor & { sessionId: string })
-			| null,) {
+		set activeAnchorRestore(value: SessionScrollRestoreTarget | null) {
 			activeAnchorRestore = value;
 		},
 		get pendingTimelineMarkdownRenders() {
@@ -520,6 +542,8 @@ export function createSessionScrollController() {
 		loadSessionScrollAnchors,
 		persistSessionScrollAnchorsNow,
 		setSessionScrollAnchor,
+		markSessionScrollTail,
+		getSessionScrollRecord,
 		getSessionScrollAnchor,
 		clearSessionScrollAnchor,
 		getMessageElementAbsoluteTop,

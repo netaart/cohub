@@ -21,3 +21,19 @@ export function resolveSessionCapabilities(
 		label: space.includes("space.label.assign"),
 	};
 }
+
+export function resolveSettledSessionPrompt(input: {
+	space: readonly Permission[] | undefined;
+	session: readonly Permission[] | undefined;
+	isAuthenticated: boolean;
+	spaceMember: boolean;
+}): boolean | null {
+	if (!input.space && input.isAuthenticated) return null;
+	const { prompt } = resolveSessionCapabilities(
+		input.space,
+		input.session,
+		input.isAuthenticated,
+	);
+	if (prompt && !input.session && !input.spaceMember) return null;
+	return prompt;
+}

@@ -13,6 +13,7 @@ export type SessionChatAccess = {
 	spaceHasMinimalAccess: boolean;
 	workspaceDataAllowed: boolean;
 	spacePermissions: readonly Permission[] | undefined;
+	spaceMember: boolean;
 	canCreateSession: boolean;
 	bootstrapping: boolean;
 };
