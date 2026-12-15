@@ -30,23 +30,17 @@ vim secrets.yaml
 
 ## Agent 执行并发
 
-在 Platform Config Space 编辑 `.cohub/agent/concurrency.yaml`，保存 checkpoint 后发布到 `/configs/platform/.cohub/agent/concurrency.yaml`。仅修改工作区不会生效。每个 Agent Worker 启动时读取一次，随后每 5 秒重新检查，调整文件无需重启。
+**默认不启用 Space 或全局限制。** 在 Platform Config Space 编辑 `.cohub/agent/concurrency.yaml`，保存 checkpoint 后发布到 `/configs/platform/.cohub/agent/concurrency.yaml`。每个 Agent Worker 在启动时读取，随后每 5 秒重新检查，无需重启。以下数值仅供示例。
 
 ```yaml
 perSpace: 8
 global: 192
 ```
 
-- `perSpace` 限制同一 Space 同时执行的 Agent 批次，`global` 限制共享 Redis 的所有 Worker 同时执行的 Agent 批次。独立命令、文件操作和结果恢复不占名额。
-- 两项可分别设置，值为正整数。缺省项或文件删除时采用下表的部署配置。格式错误、未知字段和非法值会使整份配置失效，各进程继续使用最近一次有效配置，冷启动时回退到部署配置。用户空间配置无法覆盖这两项。
-- 降低上限时已有批次继续执行。达到任一上限时，消息保持 queued，原任务在 BullMQ 延迟重试。提高上限后，等待中的任务在下一次重试时重新检查名额。
-- 各副本应使用相同部署配置。首次升级时旧版本已在执行的批次不计入新配额，待旧 Pod 排空后再核验。查看各副本的 `[AgentWorker] Turn limits` 日志确认生效值，追踪事件 `agent.capacity.deferred` 的 `scope` 标明哪一层触发排队。
-
-| values.yaml | 环境变量 | 默认值 | 范围 |
-| --- | --- | ---: | --- |
-| `agentSpaceConcurrency` | `AGENT_SPACE_CONCURRENCY` | 8 | `perSpace` 兜底 |
-| `agentGlobalConcurrency` | `AGENT_GLOBAL_CONCURRENCY` | 192 | `global` 兜底 |
-| `agentWorkerConcurrency` | `AGENT_WORKER_CONCURRENCY` | 8 | 每个 Worker 的所有 BullMQ 任务，只能通过部署配置调整 |
+- `perSpace` 限制同一 Space 同时执行的 Agent 批次，`global` 限制共享 Redis 的所有 Worker 同时执行的 Agent 批次。只写一项时另一项不限。独立命令、文件操作和结果恢复不占名额。
+- 删除文件、清空文件或写入 `{}` 并保存 checkpoint 可关闭两项限制。值须为正整数，未知字段、格式错误或非法值会使进程继续使用上次有效配置。冷启动时无有效配置则不限。用户空间配置无法覆盖这两项。
+- 两项均未启用时跳过配额登记。首次开启时，已在执行的批次不会补登记。调低上限不打断执行中的任务，等待中的任务在下次重试时检查最新配置。查看各副本的 `[AgentWorker] Turn limits` 日志确认生效值，追踪事件 `agent.capacity.deferred` 的 `scope` 标明哪一层触发排队。
+- 每个 Worker 仍按 `AGENT_WORKER_CONCURRENCY` 消费混合队列。达到任一上限时，消息保持 queued，BullMQ 将原任务转入 delayed 并释放 Worker 槽。按 active 和 waiting 扩缩容时，延迟期间不计入积压。到期重试时可能短暂计入。
 
 ## Values files
 

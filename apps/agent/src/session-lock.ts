@@ -42,7 +42,10 @@ export async function acquireSessionLock(sessionId: string, turnSpaceId?: string
   const acquired = await redis.set(key, token, "PX", env.AGENT_SESSION_LOCK_TTL_MS, "NX");
   if (acquired !== "OK") return null;
 
-  const capacity = turnSpaceId === undefined ? null : turnCapacity(redis, turnSpaceId, token, env.AGENT_SESSION_LOCK_TTL_MS);
+  const { perSpace, global } = getTurnLimits();
+  const capacity = turnSpaceId !== undefined && (perSpace !== undefined || global !== undefined)
+    ? turnCapacity(redis, turnSpaceId, token, env.AGENT_SESSION_LOCK_TTL_MS)
+    : null;
   const release = async () => {
     await Promise.all([
       redis.eval(RELEASE_SCRIPT, 1, key, token),
@@ -51,7 +54,6 @@ export async function acquireSessionLock(sessionId: string, turnSpaceId?: string
   };
   if (capacity) {
     try {
-      const { perSpace, global } = getTurnLimits();
       const limit = await capacity.acquire(perSpace, global);
       if (limit) {
         await release();

@@ -26,9 +26,6 @@ sessionsSubpath: sessions/dev
 configsSubpath: configs/dev
 sessionsNamespace: cohub-sessions-dev
 agentWorkerConcurrency: "8"
-# Fallbacks when the platform .cohub/agent/concurrency.yaml omits a limit.
-agentSpaceConcurrency: "8"
-agentGlobalConcurrency: "192"
 agentShutdownDrainTimeoutMs: "86400000"
 resourceRequestCpu: "0.1"
 resourceRequestMemory: "256Mi"

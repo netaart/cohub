@@ -53,6 +53,16 @@ test("Redis atomically limits competing workers and fences expired owners", {
   assert.equal(await blocked.acquire(1, 1), null);
   await blocked.release();
 
+  const one = slot("a", 70), two = slot("a", 71);
+  assert.equal(await one.acquire(1, undefined), null);
+  assert.equal(await two.acquire(1, undefined), "space");
+  assert.equal(await blocked.acquire(1, undefined), null);
+  await Promise.all([one.release(), blocked.release()]);
+  assert.equal(await one.acquire(undefined, 2), null);
+  assert.equal(await two.acquire(undefined, 2), null);
+  assert.equal(await blocked.acquire(undefined, 2), "global");
+  await Promise.all([one.release(), two.release()]);
+
   const abandoned = slot("a", 67, 50);
   assert.equal(await abandoned.acquire(1, 1), null);
   await wait(100);

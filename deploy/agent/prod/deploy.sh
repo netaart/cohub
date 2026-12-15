@@ -44,8 +44,6 @@ SESSIONS_SUBPATH=$(get_value "sessionsSubpath")
 CONFIGS_SUBPATH=$(get_value "configsSubpath")
 SESSIONS_NAMESPACE=$(get_value "sessionsNamespace")
 AGENT_WORKER_CONCURRENCY=$(get_value "agentWorkerConcurrency")
-AGENT_SPACE_CONCURRENCY=$(get_value "agentSpaceConcurrency")
-AGENT_GLOBAL_CONCURRENCY=$(get_value "agentGlobalConcurrency")
 AGENT_SHUTDOWN_DRAIN_TIMEOUT_MS=$(get_value "agentShutdownDrainTimeoutMs")
 TURN_OBJECT_S3_ENDPOINT=$(get_value "TURN_OBJECT_S3_ENDPOINT")
 TURN_OBJECT_S3_REGION=$(get_value "TURN_OBJECT_S3_REGION")
@@ -142,8 +140,6 @@ sed -i.bak \
   -e "s|{{SESSIONS_DIR}}|${SESSIONS_DIR}|g" \
   -e "s|{{SESSIONS_NAMESPACE}}|${SESSIONS_NAMESPACE}|g" \
   -e "s|{{AGENT_WORKER_CONCURRENCY}}|${AGENT_WORKER_CONCURRENCY}|g" \
-  -e "s|{{AGENT_SPACE_CONCURRENCY}}|${AGENT_SPACE_CONCURRENCY:-8}|g" \
-  -e "s|{{AGENT_GLOBAL_CONCURRENCY}}|${AGENT_GLOBAL_CONCURRENCY:-192}|g" \
   -e "s|{{AGENT_SHUTDOWN_DRAIN_TIMEOUT_MS}}|${AGENT_SHUTDOWN_DRAIN_TIMEOUT_MS}|g" \
   -e "s|{{PLATFORM_CONFIG_ROOT}}|${PLATFORM_CONFIG_ROOT}|g" \
   -e "s|{{TURN_OBJECT_S3_ENDPOINT}}|${TURN_OBJECT_S3_ENDPOINT}|g" \

@@ -19,12 +19,20 @@ test("only published platform limits apply, invalid edits keep the last valid pa
   const file = join(dir, "concurrency.yaml");
   await writeFile(file, "perSpace: 4\nglobal: 100");
   assert.deepEqual(await load(), { perSpace: 4, global: 100 });
-  const invalid = ["", "{}", "perSpace: 1\nglobal: 0", "global: -1", "global: 1.5", "global: '8'", "perSession: 1", "global: ["];
+  const invalid = ["null", "perSpace: 1\nglobal: 0", "global: -1", "global: 1.5", "global: '8'", "perSession: 1", "global: ["];
   for (const text of invalid) {
     await writeFile(file, text);
     assert.deepEqual(await load(), { perSpace: 4, global: 100 });
   }
   assert.equal(errors.length, invalid.length);
+  await writeFile(file, "global: 200");
+  assert.deepEqual(await load(), { global: 200 });
+  await writeFile(file, "{}");
+  assert.deepEqual(await load(), {});
+  await writeFile(file, "perSpace: 5");
+  assert.deepEqual(await load(), { perSpace: 5 });
+  await writeFile(file, "");
+  assert.deepEqual(await load(), {});
   await writeFile(file, "global: 200");
   assert.deepEqual(await load(), { global: 200 });
   await rm(file);

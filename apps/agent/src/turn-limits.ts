@@ -2,20 +2,21 @@ import { loadAgentConcurrency, type AgentConcurrency } from "@cohub/infra/config
 import { env } from "./env.js";
 import { logger } from "./logger.js";
 
-const defaults = { perSpace: env.AGENT_SPACE_CONCURRENCY, global: env.AGENT_GLOBAL_CONCURRENCY };
 let current: AgentConcurrency | undefined;
 
 export function getTurnLimits(): Readonly<AgentConcurrency> {
-  return current ?? defaults;
+  return current ?? {};
 }
 
 // Read the published file outside the job path, before the Worker starts and on changes.
 export async function refreshTurnLimits() {
-  const overrides = await loadAgentConcurrency(env.PLATFORM_CONFIG_ROOT, (error) => {
+  const limits = await loadAgentConcurrency(env.PLATFORM_CONFIG_ROOT, (error) => {
     logger.warn("[AgentWorker] Failed to load platform Agent concurrency", error);
   });
-  const limits = { ...defaults, ...overrides };
-  if (current?.perSpace === limits.perSpace && current.global === limits.global) return;
+  if (current && current.perSpace === limits.perSpace && current.global === limits.global) return;
   current = limits;
-  logger.info("[AgentWorker] Turn limits", limits);
+  logger.info("[AgentWorker] Turn limits", {
+    perSpace: limits.perSpace ?? "unlimited",
+    global: limits.global ?? "unlimited",
+  });
 }
