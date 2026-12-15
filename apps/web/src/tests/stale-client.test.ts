@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { leaveStaleClient } from "../lib/stale-client.ts";
+import { leaveStaleClient, trackUnsavedWork } from "../lib/stale-client.ts";
 
-test("leaves a stale build once per build", () => {
+test("leaves each stale build once, never over unsaved work", () => {
 	const store = new Map<string, string>();
 	const visits: string[] = [];
 	const env = {
@@ -12,8 +12,10 @@ test("leaves a stale build once per build", () => {
 		}),
 		assign: (href: string) => void visits.push(href),
 	};
+	const release = trackUnsavedWork(() => true);
+	assert.equal(leaveStaleClient("v1", "/a", env), false);
+	release();
 	assert.equal(leaveStaleClient("v1", "/a", env), true);
 	assert.equal(leaveStaleClient("v1", "/b", env), false);
-	assert.equal(leaveStaleClient("v2", "/b", env), true);
-	assert.deepEqual(visits, ["/a", "/b"]);
+	assert.deepEqual(visits, ["/a"]);
 });

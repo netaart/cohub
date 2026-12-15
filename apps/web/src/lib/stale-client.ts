@@ -26,8 +26,23 @@ type LeaveEnv = {
 
 const browserEnv: LeaveEnv = {
 	storage: () => globalThis.sessionStorage,
-	assign: (href) => globalThis.location.assign(href),
+	assign: (href) =>
+		href === globalThis.location.href
+			? globalThis.location.replace(href)
+			: globalThis.location.assign(href),
 };
+
+const unsavedChecks = new Set<() => boolean>();
+
+export function trackUnsavedWork(unsaved: () => boolean): () => void {
+	unsavedChecks.add(unsaved);
+	return () => unsavedChecks.delete(unsaved);
+}
+
+export function hasUnsavedWork(): boolean {
+	for (const unsaved of unsavedChecks) if (unsaved()) return true;
+	return false;
+}
 
 /** At most once per build, so a stale page served again cannot loop. */
 export function leaveStaleClient(
@@ -35,6 +50,7 @@ export function leaveStaleClient(
 	href: string,
 	env: LeaveEnv = browserEnv,
 ): boolean {
+	if (hasUnsavedWork()) return false;
 	try {
 		const storage = env.storage();
 		if (storage?.getItem(LEFT_BUILD_KEY) === build) return false;

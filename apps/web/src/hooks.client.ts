@@ -3,6 +3,7 @@ import type { HandleClientError } from "@sveltejs/kit/hooks";
 import { installCohubDebuggerConsoleExports } from "#lib/debugger.ts";
 import { loadGoogleTagWhenIdle } from "#lib/google-tag.ts";
 import {
+	hasUnsavedWork,
 	isFailedDynamicImport,
 	leaveStaleClient,
 	staleClient,
@@ -39,4 +40,8 @@ window.addEventListener("error", (event) => {
 
 window.addEventListener("unhandledrejection", (event) => {
 	if (recoverFromStaleImport(event.reason)) event.preventDefault();
+});
+
+window.addEventListener("beforeunload", (event) => {
+	if (hasUnsavedWork()) event.preventDefault();
 });

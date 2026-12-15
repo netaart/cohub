@@ -149,6 +149,7 @@ import {
 	buildSpaceSessionRoute,
 	buildSpaceTaskRoute,
 } from "#lib/space-routes.ts";
+import { trackUnsavedWork } from "#lib/stale-client.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import { insertComposerSnippet } from "#lib/stores/composer-insert.ts";
 import { sessionStore, startSessionSync } from "#lib/stores/session-store.ts";
@@ -2358,6 +2359,7 @@ const unsavedWork = $derived(
 	appPreview.hasDirty() || fileWorkspace.hasDirtyInlineFiles(),
 );
 $effect(() => setHostTabDirty(unsavedWork));
+onMount(() => trackUnsavedWork(() => unsavedWork));
 
 function resizeFilesTree(): ResizeSession | null {
 	if (isMobile || effectiveRightSidebarCollapsed || !workspaceBodyEl)
