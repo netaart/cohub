@@ -88,10 +88,10 @@ test("Antigravity Turns hand over history, resume by conversation, enforce read-
   });
   const storage = await archiveStorageFixture();
   const stateRoot = join(root, "state");
+  const diagnostics = new RuntimeDiagnostics({ root: stateRoot, spaceId });
   const native = new NativeRuntime({
     spaceId, root, stateRoot, harnesses: ["antigravity"], executables: {}, identity: "test", config: null,
-    archives: new RuntimeArchiveStore(join(stateRoot, "archives"), storage.transport), projectionSource: source,
-    diagnostics: new RuntimeDiagnostics({ root: stateRoot, spaceId }),
+    archives: new RuntimeArchiveStore(join(stateRoot, "archives"), storage.transport), projectionSource: source, diagnostics,
   });
   const turn = (throughTurnId: string | null, content: RuntimeTurnInput["messages"][number]["content"], options: Partial<RuntimeTurnInput> = {}): RuntimeTurnInput => {
     const turnId = randomUUID();
@@ -169,6 +169,7 @@ test("Antigravity Turns hand over history, resume by conversation, enforce read-
     assert.equal(stopped.event.message.errorMessage, null);
   } finally {
     await native.close(AbortSignal.timeout(2_000));
+    await diagnostics.close();
   }
 }));
 
