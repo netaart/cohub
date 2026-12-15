@@ -204,6 +204,7 @@ import { createSessionGenerationPolicyController } from "./session-generation-po
 import { createSessionGenerationRealtimeController } from "./session-generation-realtime-controller.svelte.ts";
 import {
 	createSessionScrollController,
+	EMPTY_TURN_ANCHOR_GEOMETRY,
 	isSessionScrollAnchorKind,
 	isSessionScrollAnchorTurnLoaded,
 	resolveSessionScrollAnchorTargetIndex,
@@ -1259,6 +1260,8 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		const ownerSessionId = container.dataset.sessionId;
 		function handleScrollTrack() {
 			if (!ownerSessionId || activeSessionId !== ownerSessionId) return;
+			if (!scroll.shouldAutoFollow && scroll.isTurnAnchorGeometryStale())
+				scroll.scheduleTurnMarkerMeasure();
 			const isProgrammatic =
 				programmaticScrollActive ||
 				(programmaticScrollTarget != null &&
@@ -4671,6 +4674,17 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		});
 	}
 
+	function dragTimelineTo(scrollTop: number) {
+		if (!activeSessionId) return;
+		const list = getSessionScrollList(activeSessionId);
+		if (!list) return;
+		beginUserScroll();
+		list.scrollTop = Math.min(
+			Math.max(0, list.scrollHeight - list.clientHeight),
+			Math.max(0, scrollTop),
+		);
+	}
+
 	function beginUserScroll() {
 		if (!activeSessionId) return;
 		userScrollActive = true;
@@ -5761,6 +5775,18 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		get activeTurnRailItems() {
 			return activeTurnRailItems;
 		},
+		get turnRailGeometry() {
+			const geometry = scroll.turnAnchorGeometry;
+			return activeSessionId && geometry.sessionId === activeSessionId
+				? geometry
+				: EMPTY_TURN_ANCHOR_GEOMETRY;
+		},
+		get timelineScrollTop() {
+			return scroll.timelineScrollTop;
+		},
+		get timelineClientHeight() {
+			return scroll.timelineClientHeight;
+		},
 		get revealTurnSequence() {
 			return revealTurn?.sessionId === activeSessionId
 				? revealTurn.sequence
@@ -5830,6 +5856,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		persistSessionScrollAnchorsNow,
 		jumpToTurnAndUpdateUrl,
 		setProgrammaticScrollTop,
+		dragTimelineTo,
 		forceScrollToBottom,
 		loadOlderTurns,
 		syncSessionNewer,

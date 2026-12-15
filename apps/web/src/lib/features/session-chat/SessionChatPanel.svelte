@@ -30,7 +30,7 @@ import PricingNotice, {
 } from "#lib/components/pricing/PricingNotice.svelte";
 import SessionComposer from "#lib/components/SessionComposer.svelte";
 import TurnBottomSheet from "#lib/components/TurnBottomSheet.svelte";
-import TurnListPopover from "#lib/components/TurnListPopover.svelte";
+import TurnRail from "#lib/components/TurnRail.svelte";
 import { provideDisplayReplay } from "#lib/display-replay-context.ts";
 import {
 	type ChatDraftDropKind,
@@ -41,10 +41,7 @@ import { setSessionArchived } from "#lib/features/sessions/session-archive.ts";
 import { provideHookLogs } from "#lib/hook-logs.ts";
 import { takeHostShare } from "#lib/host-share.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
-import {
-	useCompactShell,
-	useShortViewport,
-} from "#lib/layout/compact-shell.svelte.ts";
+import { useShortViewport } from "#lib/layout/compact-shell.svelte.ts";
 import { provideMarkdownWorkspaceAsset } from "#lib/markdown-asset-context.ts";
 import { mediaAsk } from "#lib/media/media-ask.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -154,8 +151,7 @@ let chatChromeEl = $state<HTMLDivElement | null>(null);
 let composerInput = $state("");
 let shouldAutoFollow = $state(true);
 let showTurnList = $state(false);
-let turnListAnchor = $state<HTMLButtonElement | null>(null);
-const compactShell = $derived(useCompactShell());
+let railDragging = $state(false);
 let showModelSelector = $state(false);
 let draftDropKind = $state<ChatDraftDropKind | null>(null);
 let draftDropCounter = 0;
@@ -525,6 +521,7 @@ async function handleDraftDrop(event: DragEvent) {
 					sessionId={activeSessionId}
 					timeline={timeline}
 					revealTurnSequence={host.revealTurnSequence}
+					holdFill={railDragging}
 					onReachOldest={host.preloadOlderTurns}
 					onLoadToolCalls={host.onLoadToolCalls}
 					onLoadIntermediate={host.onLoadIntermediate}
@@ -694,6 +691,31 @@ async function handleDraftDrop(event: DragEvent) {
 			</div>
 			{/if}
 		</div>
+		<TurnRail
+			turns={activeTurnRailItems}
+			geometry={host.turnRailGeometry}
+			scrollTop={host.timelineScrollTop}
+			clientHeight={host.timelineClientHeight}
+			bottomOffset={host.chatChromeHeight}
+			currentSequence={host.currentTurnSequence}
+			hasMoreOlder={activeSessionState.hasMore}
+			hasMoreNewer={activeSessionState.hasMoreNewer}
+			loadingOlder={activeSessionState.loadingOlder}
+			loadingNewer={activeSessionState.loadingNewer}
+			onJump={(sequence) => {
+				void host.jumpToTurnAndUpdateUrl(sequence);
+			}}
+			onDrag={host.dragTimelineTo}
+			onDraggingChange={(value) => {
+				railDragging = value;
+			}}
+			onLoadOlder={() => {
+				if (activeSessionId) void host.loadOlderTurns(activeSessionId);
+			}}
+			onLoadNewer={() => {
+				if (activeSessionId) void host.syncSessionNewer(activeSessionId, null);
+			}}
+		/>
 		{#if host.highlightedTurnSequence}
 			<div
 				class="pointer-events-none absolute left-0 right-0 top-0 z-10 h-px bg-brand/70"
@@ -701,91 +723,59 @@ async function handleDraftDrop(event: DragEvent) {
 		{/if}
 		{#if host.hasUnread || !shouldAutoFollow || activeTurnRailItems.length > 1}
 			<div
-				class="feedback-in chat-gutter-x pointer-events-none absolute inset-x-0 z-20"
+				class={`feedback-in pointer-events-none absolute left-1/2 z-20 -translate-x-1/2 ${!host.hasUnread && shouldAutoFollow ? "lg:hidden" : ""}`}
 				style:bottom={`${Math.max(host.chatChromeHeight + 12, capabilities.prompt ? 96 : 24)}px`}
 			>
 				<div
-					class="mx-auto flex max-w-[var(--chat-content-max-width)] justify-end"
+					class="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border-subtle/80 bg-bg-primary/95 p-1 shadow-[0_4px_18px_rgba(0,0,0,0.16)] backdrop-blur-sm"
 				>
-					<div
-						class="pointer-events-auto flex items-center rounded-full border border-border-subtle/60 bg-bg-primary/80 p-0.5 shadow-[0_1px_6px_rgba(0,0,0,0.08)] backdrop-blur-sm"
-					>
-						{#if host.hasUnread || !shouldAutoFollow}
-							<button
-								type="button"
-								aria-label={host.hasUnread
-									? m.chat_jump_new({}, { locale })
-									: m.chat_jump_bottom({}, { locale })}
-								class="relative flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary active:bg-bg-hover-strong"
-								onclick={() => {
-									shouldAutoFollow = true;
-									void host.forceScrollToBottom();
-								}}
-							>
-								<ArrowDown class="h-3.5 w-3.5" />
-								{#if host.hasUnread}
-									<span
-										class="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-brand ring-2 ring-bg-primary"
-									></span>
-								{/if}
-							</button>
-						{/if}
-						{#if activeTurnRailItems.length > 1}
-							<button
-								bind:this={turnListAnchor}
-								type="button"
-								aria-label={m.chat_open_turn_list({}, { locale })}
-								aria-haspopup="dialog"
-								aria-expanded={showTurnList}
-								class="flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary active:bg-bg-hover-strong"
-								onclick={() => {
-									showTurnList = !showTurnList;
-									if (showTurnList && activeSessionId)
-										void host.loadTurnIndex(activeSessionId, true);
-								}}
-							>
-								<ListTree class="h-3.5 w-3.5" />
-							</button>
-						{/if}
-					</div>
+					{#if host.hasUnread || !shouldAutoFollow}
+						<button
+							type="button"
+							aria-label={host.hasUnread
+								? m.chat_jump_new({}, { locale })
+								: m.chat_jump_bottom({}, { locale })}
+							class="relative flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary active:bg-bg-hover-strong"
+							onclick={() => {
+								shouldAutoFollow = true;
+								void host.forceScrollToBottom();
+							}}
+						>
+							<ArrowDown class="h-4 w-4" />
+							{#if host.hasUnread}
+								<span
+									class="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-brand ring-2 ring-bg-primary"
+								></span>
+							{/if}
+						</button>
+					{/if}
+					{#if activeTurnRailItems.length > 1}
+						<button
+							type="button"
+							aria-label={m.chat_open_turn_list({}, { locale })}
+							class="flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary active:bg-bg-hover-strong lg:hidden"
+							onclick={() => {
+								showTurnList = true;
+								if (activeSessionId) void host.loadTurnIndex(activeSessionId, true);
+							}}
+						>
+							<ListTree class="h-4 w-4" />
+						</button>
+					{/if}
 				</div>
 			</div>
 		{/if}
-		{#if compactShell}
-			<TurnBottomSheet
-				open={showTurnList}
-				turns={activeTurnRailItems}
-				currentSequence={host.currentTurnSequence}
-				onClose={() => {
-					showTurnList = false;
-				}}
-				onJump={(sequence) => {
-					void host.jumpToTurnAndUpdateUrl(sequence);
-				}}
-			/>
-		{:else if showTurnList && activeTurnRailItems.length > 1}
-			<TurnListPopover
-				anchor={turnListAnchor}
-				turns={activeTurnRailItems}
-				currentSequence={host.currentTurnSequence}
-				hasMoreOlder={activeSessionState.hasMore}
-				hasMoreNewer={activeSessionState.hasMoreNewer}
-				loadingOlder={activeSessionState.loadingOlder}
-				loadingNewer={activeSessionState.loadingNewer}
-				onClose={() => {
-					showTurnList = false;
-				}}
-				onJump={(sequence) => {
-					void host.jumpToTurnAndUpdateUrl(sequence);
-				}}
-				onLoadOlder={() => {
-					if (activeSessionId) void host.loadOlderTurns(activeSessionId);
-				}}
-				onLoadNewer={() => {
-					if (activeSessionId) void host.syncSessionNewer(activeSessionId, null);
-				}}
-			/>
-		{/if}
+		<TurnBottomSheet
+			open={showTurnList}
+			turns={activeTurnRailItems}
+			currentSequence={host.currentTurnSequence}
+			onClose={() => {
+				showTurnList = false;
+			}}
+			onJump={(sequence) => {
+				void host.jumpToTurnAndUpdateUrl(sequence);
+			}}
+		/>
 	</div>
 {/if}
 

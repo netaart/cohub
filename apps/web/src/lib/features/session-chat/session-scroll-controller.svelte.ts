@@ -5,14 +5,16 @@ import {
 } from "./session-scroll-policy.ts";
 import type { TurnRailMarkerAnchor } from "./turn-rail-markers.ts";
 
-type TurnAnchorGeometry = {
+export type TurnAnchorGeometry = {
 	sessionId: string | null;
 	anchors: TurnRailMarkerAnchor[];
+	contentHeight: number;
 };
 
-const EMPTY_TURN_ANCHOR_GEOMETRY: TurnAnchorGeometry = {
+export const EMPTY_TURN_ANCHOR_GEOMETRY: TurnAnchorGeometry = {
 	sessionId: null,
 	anchors: [],
+	contentHeight: 0,
 };
 
 export type SessionScrollAnchorKind =
@@ -333,6 +335,7 @@ export function createSessionScrollController() {
 		turnAnchorGeometry = {
 			sessionId: scrollContainer.dataset.sessionId ?? null,
 			anchors,
+			contentHeight: scrollContainer.scrollHeight,
 		};
 	}
 
@@ -382,6 +385,17 @@ export function createSessionScrollController() {
 		return turnAnchorGeometry.sessionId === sessionId
 			? turnAnchorGeometry.anchors
 			: [];
+	}
+
+	function isTurnAnchorGeometryStale() {
+		const first = turnAnchorGeometry.anchors[0];
+		if (!listEl || !first) return false;
+		const node = listEl.querySelector<HTMLElement>("[data-turn-sequence]");
+		if (!node) return false;
+		return (
+			Number(node.dataset.turnSequence) !== first.sequence ||
+			Math.abs(getMessageElementAbsoluteTop(node) - first.absoluteTop) > 1
+		);
 	}
 
 	function stopVimScroll() {
@@ -555,6 +569,7 @@ export function createSessionScrollController() {
 		scheduleTurnMarkerMeasureThrottled,
 		cancelTurnMarkerMeasure,
 		getTurnAnchorGeometry,
+		isTurnAnchorGeometryStale,
 		stopVimScroll,
 		scrollTimelineByLines,
 		clearPendingVimG,

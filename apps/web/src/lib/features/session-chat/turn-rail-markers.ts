@@ -42,3 +42,79 @@ export function findCurrentTurnAnchorSequence(
 	}
 	return anchors[Math.max(candidate, 0)].sequence;
 }
+
+export type TurnRailSegment = {
+	sequence: number;
+	top: number;
+	height: number;
+};
+
+const SEGMENT_MIN_PX = 3;
+const SEGMENT_GAP_PX = 2;
+const THUMB_MIN_PX = 24;
+
+export function layoutTurnRailSegments(
+	anchors: TurnRailMarkerAnchor[],
+	contentHeight: number,
+	trackHeight: number,
+): TurnRailSegment[] {
+	if (anchors.length === 0 || contentHeight <= 0 || trackHeight <= 0) return [];
+	const scale = trackHeight / contentHeight;
+	return anchors.map((anchor, index) => {
+		const start = Math.max(0, anchor.absoluteTop);
+		const end = Math.max(
+			start,
+			Math.min(contentHeight, anchors[index + 1]?.absoluteTop ?? contentHeight),
+		);
+		const top = Math.min(trackHeight - SEGMENT_MIN_PX, start * scale);
+		const span = (end - start) * scale;
+		return {
+			sequence: anchor.sequence,
+			top,
+			height: Math.max(
+				SEGMENT_MIN_PX,
+				span > SEGMENT_GAP_PX * 2 ? span - SEGMENT_GAP_PX : span,
+			),
+		};
+	});
+}
+
+function turnRailThumbHeight(
+	clientHeight: number,
+	contentHeight: number,
+	trackHeight: number,
+) {
+	return Math.min(
+		trackHeight,
+		Math.max(THUMB_MIN_PX, (clientHeight / contentHeight) * trackHeight),
+	);
+}
+
+export function layoutTurnRailThumb(
+	viewport: { scrollTop: number; clientHeight: number },
+	contentHeight: number,
+	trackHeight: number,
+): { top: number; height: number } | null {
+	const maxScroll = contentHeight - viewport.clientHeight;
+	if (trackHeight <= 0 || maxScroll <= 1) return null;
+	const height = turnRailThumbHeight(
+		viewport.clientHeight,
+		contentHeight,
+		trackHeight,
+	);
+	const progress = Math.min(1, Math.max(0, viewport.scrollTop / maxScroll));
+	return { top: progress * (trackHeight - height), height };
+}
+
+export function turnRailScrollTopAt(
+	thumbTop: number,
+	clientHeight: number,
+	contentHeight: number,
+	trackHeight: number,
+) {
+	const travel =
+		trackHeight - turnRailThumbHeight(clientHeight, contentHeight, trackHeight);
+	if (travel <= 0) return 0;
+	const progress = Math.min(1, Math.max(0, thumbTop / travel));
+	return progress * Math.max(0, contentHeight - clientHeight);
+}

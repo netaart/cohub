@@ -1,6 +1,7 @@
 <script lang="ts">
 import type { SessionTurnIndexItem } from "@cohub/protocol/model";
 import { Search } from "lucide-svelte";
+import SessionSkyline from "#lib/components/SessionSkyline.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import {
@@ -46,6 +47,9 @@ let scrollEl = $state<HTMLDivElement | null>(null);
 let lastScrolledSequence: number | null = null;
 
 const showAuthors = $derived(shouldShowTurnNavAuthors(turns));
+const sequenceWidth = $derived(
+	`max(1.65rem, ${String(turns.at(-1)?.sequence ?? 1).length + 1}ch)`,
+);
 
 const filteredTurns = $derived.by(() => {
 	const value = query.trim().toLowerCase();
@@ -85,6 +89,11 @@ $effect(() => {
 	aria-label={m.navigator_turns_aria({}, { locale })}
 >
 	<div class="shrink-0 border-b border-border-subtle/70 px-2 py-2">
+		{#if turns.length > 1}
+			<div class="px-1 pb-2.5 pt-1">
+				<SessionSkyline {turns} {currentSequence} {onJump} />
+			</div>
+		{/if}
 		<label class="flex h-8 items-center gap-2 rounded-md border border-border-subtle bg-bg-input px-2 text-text-placeholder transition-colors duration-150 focus-within:border-border-strong focus-within:text-text-tertiary">
 			<Search class="h-3.5 w-3.5 shrink-0" />
 			<input
@@ -127,7 +136,7 @@ $effect(() => {
 						class={`group/sidebar-flyout-item sidebar-flyout-item flex w-full gap-1 rounded-md px-2 py-1.5 text-left outline-none transition-colors duration-100 focus-visible:ring-2 focus-visible:ring-brand/35 ${currentSequence === turn.sequence ? 'bg-bg-active text-text-primary' : 'text-text-secondary hover:bg-bg-hover hover:text-text-primary'}`}
 						onclick={() => onJump?.(turn.sequence)}
 					>
-						<span class={`w-[1.65rem] shrink-0 font-mono text-[11px] leading-relaxed ${currentSequence === turn.sequence ? 'text-brand' : 'text-text-placeholder group-hover/sidebar-flyout-item:text-text-tertiary'}`}>#{turn.sequence}</span>
+						<span style:width={sequenceWidth} class={`shrink-0 font-mono text-[11px] leading-relaxed ${currentSequence === turn.sequence ? 'text-brand' : 'text-text-placeholder group-hover/sidebar-flyout-item:text-text-tertiary'}`}>#{turn.sequence}</span>
 						<span class="min-w-0 flex-1">
 							{#if preview}
 								<span

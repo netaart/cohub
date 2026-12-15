@@ -44,6 +44,7 @@ type Props = {
 	bindListEl?: HTMLDivElement | null;
 	/** Lowest turn that must be mounted, e.g. a jump or scroll-restore target. */
 	revealTurnSequence?: number | null;
+	holdFill?: boolean;
 	/** Every loaded turn is mounted and the reader is near the top. */
 	onReachOldest?: () => void;
 	/** Whether the initial/tail turn window is loading */
@@ -77,6 +78,7 @@ let {
 	timeline,
 	bindListEl = $bindable(null),
 	revealTurnSequence = null,
+	holdFill = false,
 	onReachOldest,
 	loading = false,
 	loadingOlder = false,
@@ -241,7 +243,12 @@ function scheduleFill() {
 async function fillAbove() {
 	fillFrame = 0;
 	const list = bindListEl;
-	if (!list || list.scrollTop > list.clientHeight * PRELOAD_VIEWPORTS) return;
+	if (
+		holdFill ||
+		!list ||
+		list.scrollTop > list.clientHeight * PRELOAD_VIEWPORTS
+	)
+		return;
 	if (mountStart < 0) return;
 	if (mountStart === 0) {
 		onReachOldest?.();
@@ -258,7 +265,7 @@ async function fillAbove() {
 }
 
 $effect(() => {
-	void [oldestTurnSequence, mountStart];
+	void [oldestTurnSequence, mountStart, holdFill];
 	scheduleFill();
 });
 
@@ -421,6 +428,16 @@ $effect(() => {
 	@media (pointer: coarse) {
 		.chat-timeline-scroll {
 			overscroll-behavior-x: none;
+		}
+	}
+
+	@media (min-width: 64rem) {
+		.chat-timeline-scroll {
+			scrollbar-width: none;
+		}
+
+		.chat-timeline-scroll::-webkit-scrollbar {
+			display: none;
 		}
 	}
 
