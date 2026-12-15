@@ -1,5 +1,12 @@
 # @neta-art/cohub-cli
 
+## 10.52.1
+
+### Patch Changes
+
+- 000417e: Show the Feishu `upload_file` action in `cohub connections run` help.
+- fe0dd82: Download sandboxd v2.133.0.
+
 ## 10.52.0
 
 ### Minor Changes
