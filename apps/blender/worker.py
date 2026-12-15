@@ -1,5 +1,5 @@
 import asyncio
-from functools import cache
+import fcntl
 import hashlib
 import json
 import os
@@ -12,7 +12,6 @@ from uuid import UUID
 import dramatiq
 from dramatiq.brokers.redis import RedisBroker
 from dramatiq.middleware.time_limit import TimeLimitExceeded
-import pynvml as nvml
 from redis import Redis
 import requests
 
@@ -20,35 +19,15 @@ import requests
 namespace = os.environ.get('BLENDER_NAMESPACE', 'dramatiq')
 queue = os.environ.get('BLENDER_QUEUE', 'cohub_blender')
 scratch = Path(os.environ['BLENDER_SCRATCH']).resolve(strict=True)
-min_free_mib = int(os.environ.get('BLENDER_MIN_FREE_MIB', '8192'))
-max_load = int(os.environ.get('BLENDER_MAX_GPU_LOAD', '20'))
-if min_free_mib <= 0 or not 0 <= max_load <= 100:
-    raise ValueError('Expected positive free MiB and GPU load between 0 and 100')
 
-
-@cache
-def gpu():
-    nvml.nvmlInit()
-    return nvml.nvmlDeviceGetHandleByIndex(int(os.environ.get('BLENDER_GPU_INDEX', '0')))
-
-
-def has_capacity(free_bytes, load):
-    return free_bytes >= min_free_mib * 1024**2 and load <= max_load
+# 每台机器只允许一个 Worker，进程退出时内核自动释放锁。
+worker_lock = os.open('/run/lock/cohub-blender.lock', os.O_RDONLY | os.O_CREAT | os.O_NOFOLLOW, 0o644)
+fcntl.flock(worker_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 
 
 class RenderBroker(RedisBroker):
     def consume(self, queue_name, prefetch=1, timeout=5000):
         return super().consume(queue_name, prefetch=1, timeout=timeout)
-
-    def do_fetch(self, queue_name, count):
-        # 在 Redis 领取消息之前检查显卡，忙碌时让其他节点领取任务。
-        if queue_name == queue:
-            device = gpu()
-            free = nvml.nvmlDeviceGetMemoryInfo(device).free
-            load = nvml.nvmlDeviceGetUtilizationRates(device).gpu
-            if not has_capacity(free, load):
-                return []
-        return self._dispatch('fetch')(queue_name, count)
 
 
 client = Redis.from_url(os.environ['BLENDER_REDIS_URL'], socket_connect_timeout=5, socket_timeout=10)
@@ -114,19 +93,16 @@ def upload(ticket, data):
 
 
 def command(project, out, spec):
-    device = gpu()
     args = ['bwrap', '--unshare-all', '--die-with-parent', '--new-session', '--clearenv',
-            '--setenv', 'CUDA_VISIBLE_DEVICES', nvml.nvmlDeviceGetUUID(device),
             '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'HOME', '/scratch', '--setenv', 'TMPDIR', '/scratch',
             '--tmpfs', '/scratch', '--dev', '/dev', '--proc', '/proc', '--cap-drop', 'ALL']
     for path in ['/usr', '/lib', '/lib64', '/bin', '/opt/blender', '/etc/ld.so.cache', '/etc/fonts']:
         if Path(path).exists():
             args.extend(['--ro-bind', path, path])
-    card = f'/dev/nvidia{nvml.nvmlDeviceGetMinorNumber(device)}'
-    args.extend(['--dev-bind', card, card])
-    for path in ['/dev/nvidiactl', '/dev/nvidia-uvm', '/dev/nvidia-uvm-tools']:
-        if Path(path).exists():
-            args.extend(['--dev-bind', path, path])
+    dev = Path('/dev')
+    for path in [*dev.glob('nvidia[0-9]*'), dev / 'nvidiactl', dev / 'nvidia-uvm', dev / 'nvidia-uvm-tools']:
+        if path.is_char_device():
+            args.extend(['--dev-bind', str(path), str(path)])
     return args + ['--ro-bind', str(project), '/project', '--bind', str(out), '/out',
                    '--ro-bind', str(Path(__file__).resolve().with_name('render.py')), '/render.py', '--chdir', '/project',
                    '/opt/blender/blender', '-b', '--factory-startup', '--disable-autoexec',
