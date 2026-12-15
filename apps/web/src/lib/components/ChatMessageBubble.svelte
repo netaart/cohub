@@ -22,12 +22,13 @@ import {
 	ArrowDownLeft,
 	ArrowLeftRight,
 	Check,
+	ChevronDown,
 	Copy,
 	GitFork,
 	Loader2,
 	TriangleAlert,
 } from "lucide-svelte";
-import { type Snippet, untrack } from "svelte";
+import { type Snippet, tick, untrack } from "svelte";
 import HarnessIcon from "#lib/components/composer/HarnessIcon.svelte";
 import MessageContentFlow from "#lib/components/MessageContentFlow.svelte";
 import RelatedSessionLink from "#lib/components/RelatedSessionLink.svelte";
@@ -85,6 +86,7 @@ type Props = {
 	modelsCatalog?: ModelCatalogItem[];
 	onMarkdownRenderStart?: (message: ChatMessage) => void;
 	onMarkdownRendered?: (message: ChatMessage) => void;
+	onBodyToggle?: () => void;
 	showToolCalls?: boolean;
 	showMeta?: boolean;
 	onOpenFile?: (target: OpenWorkspaceFileTarget) => void;
@@ -101,6 +103,7 @@ const {
 	modelsCatalog,
 	onMarkdownRenderStart,
 	onMarkdownRendered,
+	onBodyToggle,
 	showToolCalls = true,
 	showMeta = true,
 	onOpenFile,
@@ -650,6 +653,25 @@ function getTokenDisplayClass(percent: number | null) {
 	return `${base} text-error-soft/90`;
 }
 
+let bubble = $state<HTMLDivElement>();
+let bodyHeight = $state(0);
+let bodyExpanded = $state(false);
+const bodyCollapsible = $derived(bodyHeight > 400);
+
+async function toggleBody() {
+	bodyExpanded = !bodyExpanded;
+	await tick();
+	if (!bodyExpanded) bubble?.scrollIntoView({ block: "start" });
+	onBodyToggle?.();
+}
+
+async function revealFocusedControl(event: FocusEvent) {
+	const target = event.target as HTMLElement;
+	if (!target.matches(":focus-visible")) return;
+	await toggleBody();
+	target.scrollIntoView({ block: "center" });
+}
+
 function handleCopy(button: HTMLButtonElement) {
 	const text =
 		(reply?.body ?? displayContent)
@@ -702,7 +724,7 @@ function handleCopy(button: HTMLButtonElement) {
   </div>
 {:else}
   <div class={`min-w-0 ${messageContainerClass}`}>
-    <div class={messageBubbleClass}>
+    <div bind:this={bubble} class={messageBubbleClass}>
       {#if reply}
         <div class="mb-1 flex min-w-0 items-center gap-1.5 text-[12px] leading-5 text-text-tertiary">
           <ArrowDownLeft class="h-3.5 w-3.5 shrink-0 text-brand/70" aria-hidden="true" />
@@ -724,22 +746,50 @@ function handleCopy(button: HTMLButtonElement) {
           <p class="text-[13px] text-text-placeholder">{m.reply_empty({}, { locale })}</p>
         {/if}
       {/if}
-      <MessageContentFlow
-        content={reply ? reply.body : displayContent?.length ? displayContent : [{ type: 'text', text: message.text }]}
-        {isUserMessage}
-        {thinkingExpanded}
-        {isStreaming}
-        {showToolCalls}
-        defaultExpandToolCalls={defaultExpandToolCalls}
-        onToggleThinking={toggleThinking}
-        onMarkdownSegmentRendered={handleMarkdownSegmentRendered}
-        onMarkdownSegmentStart={handleMarkdownSegmentStart}
-        onLoadToolCalls={message.toolCallsLoader ?? undefined}
-        turnId={message.meta?.turnId ?? message.meta?.turn?.id ?? null}
-        harness={sourceHarness}
-        onOpenFile={reply ? undefined : onOpenFile}
-        {onOpenUrl}
-      />
+      {#snippet messageBody()}
+        <MessageContentFlow
+          content={reply ? reply.body : displayContent?.length ? displayContent : [{ type: 'text', text: message.text }]}
+          {isUserMessage}
+          {thinkingExpanded}
+          {isStreaming}
+          {showToolCalls}
+          defaultExpandToolCalls={defaultExpandToolCalls}
+          onToggleThinking={toggleThinking}
+          onMarkdownSegmentRendered={handleMarkdownSegmentRendered}
+          onMarkdownSegmentStart={handleMarkdownSegmentStart}
+          onLoadToolCalls={message.toolCallsLoader ?? undefined}
+          turnId={message.meta?.turnId ?? message.meta?.turn?.id ?? null}
+          harness={sourceHarness}
+          onOpenFile={reply ? undefined : onOpenFile}
+          {onOpenUrl}
+        />
+      {/snippet}
+      {#if message.role === 'user'}
+        {@const collapsed = bodyCollapsible && !bodyExpanded}
+        <div
+          class={collapsed ? 'max-h-[300px] overflow-clip mask-b-from-[calc(100%-64px)]' : ''}
+          onfocusin={collapsed ? revealFocusedControl : undefined}
+        >
+          <div bind:clientHeight={bodyHeight}>
+            {@render messageBody()}
+          </div>
+        </div>
+        {#if bodyCollapsible}
+          <button
+            type="button"
+            class="group mt-1 flex min-h-7 cursor-pointer items-center rounded-full text-[12px] font-medium text-text-secondary focus-visible:outline-2 focus-visible:outline-brand/60 touch:min-h-11 {bodyExpanded ? 'sticky bottom-1' : ''}"
+            aria-expanded={bodyExpanded}
+            onclick={toggleBody}
+          >
+            <span class="flex h-7 items-center gap-1 rounded-full px-2.5 group-hover:bg-bg-surface-hover group-hover:text-text-primary group-active:bg-bg-surface-hover {bodyExpanded ? 'bg-bg-surface ring-1 ring-inset ring-border-subtle' : ''}">
+              <ChevronDown class="size-3.5 group-aria-expanded:rotate-180" aria-hidden="true" />
+              {bodyExpanded ? m.common_collapse({}, { locale }) : m.chat_expand_message({}, { locale })}
+            </span>
+          </button>
+        {/if}
+      {:else}
+        {@render messageBody()}
+      {/if}
 
       {#if assistantErrorMessage}
         <div class="mt-3 rounded-lg border border-status-error/30 bg-status-error/8 px-3 py-2 text-[12px] text-status-error whitespace-pre-wrap break-words">
