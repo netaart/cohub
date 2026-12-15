@@ -700,7 +700,7 @@ async function handleDraftDrop(event: DragEvent) {
 					class="mx-auto flex max-w-[var(--chat-content-max-width)] justify-end"
 				>
 					<div
-						class="pointer-events-auto flex items-center gap-0.5 rounded-full border border-border-subtle/80 bg-bg-primary/95 p-1 shadow-[0_4px_18px_rgba(0,0,0,0.16)] backdrop-blur-sm"
+						class="pointer-events-auto flex items-center rounded-full border border-border-subtle/60 bg-bg-primary/80 p-0.5 shadow-[0_1px_6px_rgba(0,0,0,0.08)] backdrop-blur-sm"
 					>
 						{#if host.hasUnread || !shouldAutoFollow}
 							<button
@@ -708,13 +708,13 @@ async function handleDraftDrop(event: DragEvent) {
 								aria-label={host.hasUnread
 									? m.chat_jump_new({}, { locale })
 									: m.chat_jump_bottom({}, { locale })}
-								class="relative flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary active:bg-bg-hover-strong"
+								class="relative flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary active:bg-bg-hover-strong"
 								onclick={() => {
 									shouldAutoFollow = true;
 									void host.forceScrollToBottom();
 								}}
 							>
-								<ArrowDown class="w-4 h-4" />
+								<ArrowDown class="h-3.5 w-3.5" />
 								{#if host.hasUnread}
 									<span
 										class="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-brand ring-2 ring-bg-primary"
@@ -729,14 +729,14 @@ async function handleDraftDrop(event: DragEvent) {
 								aria-label={m.chat_open_turn_list({}, { locale })}
 								aria-haspopup="dialog"
 								aria-expanded={showTurnList}
-								class="flex h-7 min-w-7 items-center justify-center rounded-full px-1.5 text-text-secondary transition-colors hover:bg-bg-hover hover:text-text-primary active:bg-bg-hover-strong"
+								class="flex h-6 min-w-6 items-center justify-center rounded-full px-1 text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary active:bg-bg-hover-strong"
 								onclick={() => {
 									showTurnList = !showTurnList;
 									if (showTurnList && activeSessionId)
 										void host.loadTurnIndex(activeSessionId, true);
 								}}
 							>
-								<ListTree class="w-4 h-4" />
+								<ListTree class="h-3.5 w-3.5" />
 							</button>
 						{/if}
 					</div>
