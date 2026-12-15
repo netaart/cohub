@@ -1,19 +1,11 @@
-import { COHUB_AGENT_TURNS_QUEUE, createBullmqQueue, defaultJobRetention } from "@cohub/infra/bullmq";
-import { agentWakeupOptions } from "@cohub/infra/agent-queue";
+import { COHUB_AGENT_TURNS_QUEUE, defaultJobRetention } from "@cohub/infra/bullmq";
+import { AGENT_TURN_JOB_NAME, type AgentTurnJobData, agentWakeupOptions, createAgentTurnsQueue } from "@cohub/infra/agent-queue";
 import type { JobsOptions } from "bullmq";
 import { config } from "./config.js";
 
 export const AGENT_TURN_QUEUE_NAME = COHUB_AGENT_TURNS_QUEUE;
-export const AGENT_TURN_JOB_NAME = "agent_turns";
+export { AGENT_TURN_JOB_NAME, type AgentTurnJobData };
 export const AGENT_SESSION_FORK_JOB_NAME = "agent_session_fork";
-
-export type AgentTurnJobData = {
-  spaceId: string;
-  sessionId: string;
-  reason?: "prompt" | "steer" | "drain" | "retry" | "recovery";
-  requestId?: string | null;
-  trace?: Record<string, unknown>;
-};
 
 export type AgentSessionForkJobData = {
   spaceId: string;
@@ -28,10 +20,7 @@ export type AgentSessionForkJobData = {
 
 export type AgentJobData = AgentTurnJobData | AgentSessionForkJobData;
 
-export const agentTurnQueue = createBullmqQueue<AgentJobData>(AGENT_TURN_QUEUE_NAME, {
-  redisUrl: config.bullmqRedisUrl,
-  telemetryServiceName: "cohub-api-agent-turns",
-});
+export const agentTurnQueue = createAgentTurnsQueue<AgentJobData>(config.bullmqRedisUrl, "cohub-api-agent-turns");
 
 export async function enqueueAgentTurnJob(
   data: AgentTurnJobData,

@@ -74,8 +74,9 @@ mock.module("../session-lock.js", { exports: {
     return capacityLimit ?? { signal: new AbortController().signal, release: async () => { calls.push({ kind: "release" }); } };
   },
 } });
+const nextQueuedTurnId = mock.fn(async () => claims[0]?.ownerTurn.id);
 mock.module("../batch.js", { exports: {
-  nextQueuedTurnId: async () => claims[0]?.ownerTurn.id,
+  nextQueuedTurnId,
   claimNextTurnBatch: async () => {
     const batch = claims.shift();
     return batch ? { kind: "claimed", batch } : { kind: "noop" };
@@ -84,11 +85,13 @@ mock.module("../batch.js", { exports: {
     turnId: turn.id, turnSeq: turn.sequence, userMessageId: (turn.meta as { userMessageId: string }).userMessageId, content: turn.userContent, meta: turn.meta,
   })),
   resolveBatchAccessMode: () => "read_only",
-  enqueueNextRunnableTurn: async () => { calls.push({ kind: "drain" }); return null; },
 } });
 mock.module("../logger.js", { exports: { logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} } } });
 mock.module("../board-session-sync.js", { exports: { syncSessionBoardsLater: async () => {} } });
-mock.module("../queue.js", { exports: { agentTurnQueue: {}, enqueueAgentTurnJob: async () => {} } });
+mock.module("../queue.js", { exports: {
+  agentTurnQueue: {},
+  enqueueAgentTurnJob: async ({ reason }: { reason: string }) => { calls.push({ kind: reason }); },
+} });
 mock.module("../abort.js", { exports: {
   getAbortEvent: async (turnId: string) => {
     beforePrompt?.(turnId);
@@ -328,6 +331,7 @@ test("an unidentified external message fails the run without persisting under a 
     },
     () => textReply("after stray"),
   ];
+  nextQueuedTurnId.mock.mockImplementationOnce(async () => "followup");
   const error = await run(sessionId, [owner]);
   assert.match(String(error), /without a pending identity/);
   assert.deepEqual(kinds("user", "assistant", "interrupt"), [
@@ -448,6 +452,7 @@ test("stopping during mount sync settles the Turn and releases the queue before 
     signal.addEventListener("abort", () => { cancelled = true; reject(signal.reason); }, { once: true });
     requestActiveTurnStop({ spaceId, sessionId, turnId: owner.id, reason: "abort", actorUserId: "owner" } as AgentTurnAbortEvent);
   });
+  nextQueuedTurnId.mock.mockImplementationOnce(async () => "followup");
   assert.equal(await run(sessionId, [owner]), null);
   assert.equal(cancelled, true);
   assert.equal(findHandle(sessionId), undefined);

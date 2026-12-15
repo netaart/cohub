@@ -267,23 +267,14 @@ export async function loadClaimedTurnBatch(owner: TurnRow): Promise<ClaimedTurnB
 }
 
 export async function nextQueuedTurnId(input: Pick<AgentTurnJobData, "sessionId">) {
-  const rows = await db.execute(sql`
+  const [turn] = await db.execute<{ id: string }>(sql`
     select id
     from v2.session_turns
     where session_id = ${input.sessionId} and execution_kind = 'agent' and status = 'queued' and intent in ('steer', 'followup')
     order by case when intent = 'steer' then 0 else 1 end, updated_at asc, sequence asc
     limit 1
   `);
-  return rows
-    .map((row) => (row as Record<string, unknown>).id)
-    .find((value): value is string => typeof value === "string" && value.trim().length > 0);
-}
-
-export async function enqueueNextRunnableTurn(input: { spaceId: string; sessionId: string; enqueue: (data: AgentTurnJobData) => Promise<unknown> }) {
-  const turnId = await nextQueuedTurnId(input);
-  if (!turnId) return null;
-  await input.enqueue({ spaceId: input.spaceId, sessionId: input.sessionId, reason: "drain" });
-  return turnId;
+  return turn?.id;
 }
 
 export function resolveBatchAccessMode(batch: { turns: Array<{ meta: unknown }> }): "read_only" | "full_access" {

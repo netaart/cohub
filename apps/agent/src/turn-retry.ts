@@ -1,36 +1,50 @@
-import type { Job } from "bullmq";
-import { defaultJobRetention } from "@cohub/infra/bullmq";
-import { enqueueAgentTurnJob, type AgentTurnJobData } from "./queue.js";
+import { DelayedError, type Job } from "bullmq";
+import type { Span } from "@opentelemetry/api";
+import { nextQueuedTurnId, type ClaimResult } from "./batch.js";
 import { env } from "./env.js";
+import { logger } from "./logger.js";
+import { enqueueAgentTurnJob, type AgentTurnJobData } from "./queue.js";
+import type { CapacityLimit } from "./turn-capacity.js";
 
-type RetryReason = "session_busy";
-
-const retryAttemptsByKey = new Map<string, number>();
-const BUSY_RETRY_BASE_DELAY_MS = env.AGENT_BUSY_RETRY_BASE_DELAY_MS;
-export const BUSY_RETRY_MAX_DELAY_MS = env.AGENT_BUSY_RETRY_MAX_DELAY_MS;
-
-function getRetryKey(data: AgentTurnJobData, reason: RetryReason) {
-  return `${reason}:${data.sessionId}`;
-}
-
-function nextRetryDelayMs(key: string) {
-  const attempt = (retryAttemptsByKey.get(key) ?? 0) + 1;
-  retryAttemptsByKey.set(key, attempt);
-  return Math.min(BUSY_RETRY_MAX_DELAY_MS, BUSY_RETRY_BASE_DELAY_MS * 2 ** Math.min(attempt - 1, 12));
-}
+const busyAttempts = new Map<string, number>();
 
 export function clearRetryState(data: AgentTurnJobData) {
-  retryAttemptsByKey.delete(getRetryKey(data, "session_busy"));
+  busyAttempts.delete(data.sessionId);
 }
 
-export async function requeueTurnJob(data: AgentTurnJobData, reason: RetryReason, job?: Job<AgentTurnJobData>, meta?: Record<string, unknown>) {
-  const retryKey = getRetryKey(data, reason);
-  const delay = nextRetryDelayMs(retryKey);
-  await enqueueAgentTurnJob({ ...data, reason: "retry" }, {
-    jobId: `agent-session-retry-${reason}-${data.sessionId}-${Math.max(1, Math.ceil(Date.now() / delay))}`,
+export async function deferTurnJob(job: Job<AgentTurnJobData>, scope: CapacityLimit | "session", span: Span) {
+  // Archival also holds the Session lock. Only stop retrying on a confirmed empty queue.
+  if (job.attemptsStarted > 1) {
+    try {
+      if (!await nextQueuedTurnId(job.data)) {
+        clearRetryState(job.data);
+        return { skipped: "noop" };
+      }
+    } catch (error) {
+      logger.warn(`[Agent] failed to check queued turns sessionId=${job.data.sessionId}:`, error);
+    }
+  }
+  const backoff = Math.min(10_000, 1000 * 2 ** (job.attemptsStarted - 1));
+  const delayMs = Math.round(backoff * (0.5 + Math.random() * 0.5));
+  span.addEvent(scope === "session" ? "agent.session_locked.deferred" : "agent.capacity.deferred", { scope, delayMs });
+  await job.moveToDelayed(Date.now() + delayMs, job.token);
+  return new DelayedError();
+}
+
+export async function retryBusyTurn(job: Job<AgentTurnJobData>, claim: Extract<ClaimResult, { kind: "busy" }>) {
+  const { sessionId } = job.data;
+  const attempt = busyAttempts.get(sessionId) ?? 0;
+  busyAttempts.set(sessionId, attempt + 1);
+  const delay = Math.min(env.AGENT_BUSY_RETRY_MAX_DELAY_MS, env.AGENT_BUSY_RETRY_BASE_DELAY_MS * 2 ** Math.min(attempt, 12));
+  await enqueueAgentTurnJob({ ...job.data, reason: "retry" }, {
+    jobId: `agent-session-retry-session_busy-${sessionId}-${Math.max(1, Math.ceil(Date.now() / delay))}`,
     delay,
-    removeOnComplete: true,
-    removeOnFail: defaultJobRetention.removeOnFail,
   });
-  return { skipped: reason, retryInMs: delay, jobId: job?.id ?? null, ...meta };
+  if (delay >= env.AGENT_BUSY_RETRY_MAX_DELAY_MS) {
+    logger.warn(`[Agent] session busy retry delayed sessionId=${sessionId} activeTurnId=${claim.activeTurnId} delayMs=${delay}`);
+  }
+  return {
+    skipped: "session_busy", retryInMs: delay, jobId: job.id ?? null,
+    activeTurnId: claim.activeTurnId, activeStatus: claim.activeStatus, activeUpdatedAt: claim.activeUpdatedAt?.toISOString() ?? null,
+  };
 }

@@ -1,5 +1,4 @@
-import { COHUB_AGENT_TURNS_QUEUE, createBullmqQueue } from "@cohub/infra/bullmq";
-import { agentWakeupOptions } from "@cohub/infra/agent-queue";
+import { AGENT_TURN_JOB_NAME, type AgentTurnJobData, agentWakeupOptions, createAgentTurnsQueue } from "@cohub/infra/agent-queue";
 import { injectTrace } from "@cohub/infra/tracing/propagator";
 import { createLocalHarnessValidator, createSessionServices } from "@cohub/core/sessions";
 import { parseRuntimeRegistration, runtimeRegistrationKey } from "@cohub/protocol";
@@ -17,20 +16,8 @@ import { promptHooks } from "./prompt-hooks.js";
 import { spaceWalletBilling } from "./space-wallet-billing.js";
 import { onTurnSettled, onTurnWritten } from "./turn-settled.js";
 
-const AGENT_TURN_JOB_NAME = "agent_turns";
-
 const billingUsageGate = spaceWalletBilling.gate;
-
-const agentTurnQueue = createBullmqQueue<{
-  spaceId: string;
-  sessionId: string;
-  reason?: "prompt" | "steer" | "drain" | "retry" | "recovery" | "generation_complete" | "generation_failed";
-  requestId?: string | null;
-  trace?: Record<string, unknown>;
-}>(COHUB_AGENT_TURNS_QUEUE, {
-  redisUrl: config.bullmqRedisUrl,
-  telemetryServiceName: "cohub-worker-agent-turns",
-});
+const agentTurnQueue = createAgentTurnsQueue<AgentTurnJobData>(config.bullmqRedisUrl, "cohub-worker-agent-turns");
 
 export async function wakeAgentSession(spaceId: string, sessionId: string, reason: "generation_complete" | "generation_failed" = "generation_complete") {
   await agentTurnQueue.add(AGENT_TURN_JOB_NAME, { spaceId, sessionId, reason }, agentWakeupOptions(sessionId));
@@ -75,13 +62,7 @@ export function getSessionDomainServices(input: {
       await dispatchLabelAssignmentsUpdated({ spaceId, resourceType: "session", resourceRef: sessionId, sessionId, affectedLabelIds: [labelId] });
     },
     agentTurnQueue: {
-      enqueue: (job) => agentTurnQueue.add(AGENT_TURN_JOB_NAME, {
-        spaceId: job.spaceId,
-        sessionId: job.sessionId,
-        reason: job.reason,
-        requestId: job.requestId,
-        trace: job.trace,
-      }, agentWakeupOptions(job.sessionId, job.jobId)),
+      enqueue: ({ jobId, ...data }) => agentTurnQueue.add(AGENT_TURN_JOB_NAME, data, agentWakeupOptions(data.sessionId, jobId)),
     },
     logger: console,
   });

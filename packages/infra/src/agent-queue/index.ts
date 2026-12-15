@@ -167,6 +167,15 @@ export type AgentRunCommandJobResult = {
 
 export type AgentBashJobData = AgentSandboxBashUploadJobData | AgentRunCommandJobData | AgentSandboxFsMutationJobData | AgentSandboxFsInstallJobData;
 
+export const AGENT_TURN_JOB_NAME = "agent_turns";
+export type AgentTurnJobData = {
+  spaceId: string;
+  sessionId: string;
+  reason?: "prompt" | "steer" | "drain" | "retry" | "recovery" | "generation_complete" | "generation_failed";
+  requestId?: string | null;
+  trace?: Record<string, unknown>;
+};
+
 // A prompt can arrive after the last queue check but before the active job finishes.
 export function agentWakeupOptions(sessionId: string, jobId?: string): JobsOptions {
   return {
