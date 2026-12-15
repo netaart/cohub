@@ -22,6 +22,7 @@ import {
 	ArrowDownLeft,
 	ArrowLeftRight,
 	Check,
+	ChevronDown,
 	Copy,
 	GitFork,
 	Loader2,
@@ -776,11 +777,14 @@ function handleCopy(button: HTMLButtonElement) {
         {#if bodyCollapsible}
           <button
             type="button"
-            class="mt-1 block min-h-7 cursor-pointer rounded-sm text-[12px] text-text-secondary transition-colors hover:text-text-primary touch:min-h-11 {bodyExpanded ? 'sticky bottom-0 bg-bg-content px-1.5' : ''}"
+            class="group mt-1 flex min-h-7 cursor-pointer items-center rounded-full text-[12px] font-medium text-text-secondary focus-visible:outline-2 focus-visible:outline-brand/60 touch:min-h-11 {bodyExpanded ? 'sticky bottom-1' : ''}"
             aria-expanded={bodyExpanded}
             onclick={toggleBody}
           >
-            {bodyExpanded ? m.common_collapse({}, { locale }) : m.chat_expand_message({}, { locale })}
+            <span class="flex h-7 items-center gap-1 rounded-full px-2.5 group-hover:bg-bg-surface-hover group-hover:text-text-primary group-active:bg-bg-surface-hover {bodyExpanded ? 'bg-bg-surface ring-1 ring-inset ring-border-subtle' : ''}">
+              <ChevronDown class="size-3.5 group-aria-expanded:rotate-180" aria-hidden="true" />
+              {bodyExpanded ? m.common_collapse({}, { locale }) : m.chat_expand_message({}, { locale })}
+            </span>
           </button>
         {/if}
       {:else}
