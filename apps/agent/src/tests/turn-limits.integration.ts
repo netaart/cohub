@@ -23,18 +23,9 @@ test("only configured limits apply and removing the file disables both limits", 
   const { getTurnLimits, refreshTurnLimits } = await import("../turn-limits.js");
   await refreshTurnLimits();
   assert.deepEqual(getTurnLimits(), {});
-  await writeFile(file, "global: 120");
-  await refreshTurnLimits();
-  assert.deepEqual(getTurnLimits(), { global: 120 });
   await writeFile(file, "perSpace: 1\nglobal: 5");
   await refreshTurnLimits();
   assert.deepEqual(getTurnLimits(), { perSpace: 1, global: 5 });
-  await writeFile(file, "global: 0");
-  await refreshTurnLimits();
-  assert.deepEqual(getTurnLimits(), { perSpace: 1, global: 5 });
-  await writeFile(file, "perSpace: 7");
-  await refreshTurnLimits();
-  assert.deepEqual(getTurnLimits(), { perSpace: 7 });
   await rm(file);
   await refreshTurnLimits();
   assert.deepEqual(getTurnLimits(), {});

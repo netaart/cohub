@@ -177,13 +177,14 @@ export type AgentTurnJobData = {
 };
 
 // A prompt can arrive after the last queue check but before the active job finishes.
-export function agentWakeupOptions(sessionId: string, jobId?: string): JobsOptions {
+export function agentWakeupOptions(sessionId: string, options: JobsOptions = {}): JobsOptions {
   return {
-    ...(jobId ? { jobId } : { deduplication: { id: `agent-session-wakeup-${sessionId}`, keepLastIfActive: true } }),
+    ...(!options.jobId && { deduplication: { id: `agent-session-wakeup-${sessionId}`, keepLastIfActive: true } }),
     attempts: 2,
     backoff: { type: "fixed", delay: 1000 },
     removeOnComplete: true,
     removeOnFail: defaultJobRetention.removeOnFail,
+    ...options,
   };
 }
 

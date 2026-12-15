@@ -83,10 +83,7 @@ export async function enqueueAgentTurnJob(data: AgentTurnJobData, options: JobsO
     ...data,
     requestId: getCurrentRequestId() ?? data.requestId ?? null,
     trace: Object.keys(trace).length > 0 ? trace : data.trace,
-  }, {
-    ...agentWakeupOptions(data.sessionId, options.jobId),
-    ...options,
-  });
+  }, agentWakeupOptions(data.sessionId, options));
 }
 
 export async function enqueueAgentSessionForkJob(data: AgentSessionForkJobData, options: JobsOptions = {}) {

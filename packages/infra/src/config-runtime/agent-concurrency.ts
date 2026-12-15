@@ -7,7 +7,7 @@ export const AGENT_CONCURRENCY_PATH = ".cohub/agent/concurrency.yaml";
 
 export function parseAgentConcurrency(text: string): AgentConcurrency {
   const value: unknown = parse(text);
-  if (value === null && !text.trim()) return {};
+  if (value === null && text.split(/\r?\n/).every((line) => /^\s*(#.*)?$/.test(line))) return {};
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Agent concurrency config must be a mapping");
   }

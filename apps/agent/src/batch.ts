@@ -266,6 +266,16 @@ export async function loadClaimedTurnBatch(owner: TurnRow): Promise<ClaimedTurnB
   return { ownerTurn: owner, turns, mergedTurns: turns.slice(0, -1), executionBatch: createExecutionBatch(turns) };
 }
 
+export async function hasPendingAgentTurn({ sessionId }: AgentTurnJobData) {
+  const [turn] = await db.execute(sql`
+    select 1 from v2.session_turns
+    where session_id = ${sessionId} and execution_kind = 'agent'
+      and (status in ('running', 'abort_requested') or (status = 'queued' and intent in ('steer', 'followup')))
+    limit 1
+  `);
+  return Boolean(turn);
+}
+
 export async function nextQueuedTurnId(input: Pick<AgentTurnJobData, "sessionId">) {
   const [turn] = await db.execute<{ id: string }>(sql`
     select id

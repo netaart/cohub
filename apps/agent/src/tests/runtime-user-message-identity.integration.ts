@@ -75,7 +75,9 @@ mock.module("../session-lock.js", { exports: {
   },
 } });
 const nextQueuedTurnId = mock.fn(async () => claims[0]?.ownerTurn.id);
+const hasPendingAgentTurn = mock.fn(async () => claims.length > 0);
 mock.module("../batch.js", { exports: {
+  hasPendingAgentTurn,
   nextQueuedTurnId,
   claimNextTurnBatch: async () => {
     const batch = claims.shift();
@@ -528,7 +530,10 @@ test("a deferred wakeup survives Session lock contention and stops after cancell
   assert.equal(claims.length, 0);
   assert.equal(delayed.length, 3);
   capacityLimit = "global";
+  hasPendingAgentTurn.mock.mockImplementationOnce(async () => true);
+  await assert.rejects(processAgentTurnJob(job as unknown as Job<never>), DelayedError);
+  assert.equal(delayed.length, 4, "a running turn without queued prompts still needs a recovery wakeup");
   const result = await processAgentTurnJob(job as unknown as Job<never>);
   assert.deepEqual(result, { skipped: "noop" });
-  assert.equal(delayed.length, 3);
+  assert.equal(delayed.length, 4);
 });

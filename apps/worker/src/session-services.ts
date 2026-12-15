@@ -62,7 +62,7 @@ export function getSessionDomainServices(input: {
       await dispatchLabelAssignmentsUpdated({ spaceId, resourceType: "session", resourceRef: sessionId, sessionId, affectedLabelIds: [labelId] });
     },
     agentTurnQueue: {
-      enqueue: ({ jobId, ...data }) => agentTurnQueue.add(AGENT_TURN_JOB_NAME, data, agentWakeupOptions(data.sessionId, jobId)),
+      enqueue: ({ jobId, ...data }) => agentTurnQueue.add(AGENT_TURN_JOB_NAME, data, agentWakeupOptions(data.sessionId, { jobId })),
     },
     logger: console,
   });

@@ -1,6 +1,6 @@
 import { DelayedError, type Job } from "bullmq";
 import type { Span } from "@opentelemetry/api";
-import { nextQueuedTurnId, type ClaimResult } from "./batch.js";
+import { hasPendingAgentTurn, type ClaimResult } from "./batch.js";
 import { env } from "./env.js";
 import { logger } from "./logger.js";
 import { enqueueAgentTurnJob, type AgentTurnJobData } from "./queue.js";
@@ -13,10 +13,10 @@ export function clearRetryState(data: AgentTurnJobData) {
 }
 
 export async function deferTurnJob(job: Job<AgentTurnJobData>, scope: CapacityLimit | "session", span: Span) {
-  // Archival also holds the Session lock. Only stop retrying on a confirmed empty queue.
+  // A stalled worker can leave only a running turn for claimNextTurnBatch to reconcile.
   if (job.attemptsStarted > 1) {
     try {
-      if (!await nextQueuedTurnId(job.data)) {
+      if (!await hasPendingAgentTurn(job.data)) {
         clearRetryState(job.data);
         return { skipped: "noop" };
       }

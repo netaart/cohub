@@ -26,10 +26,7 @@ export async function enqueueAgentTurnJob(
   data: AgentTurnJobData,
   options: JobsOptions = {},
 ) {
-  return agentTurnQueue.add(AGENT_TURN_JOB_NAME, data, {
-    ...agentWakeupOptions(data.sessionId, options.jobId),
-    ...options,
-  });
+  return agentTurnQueue.add(AGENT_TURN_JOB_NAME, data, agentWakeupOptions(data.sessionId, options));
 }
 
 export async function enqueueAgentSessionForkJob(

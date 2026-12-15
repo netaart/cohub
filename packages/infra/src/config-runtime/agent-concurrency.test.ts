@@ -27,6 +27,8 @@ test("only published platform limits apply, invalid edits keep the last valid pa
   assert.equal(errors.length, invalid.length);
   await writeFile(file, "global: 200");
   assert.deepEqual(await load(), { global: 200 });
+  await writeFile(file, "  # global: 200\n# perSpace: 5\n");
+  assert.deepEqual(await load(), {});
   await writeFile(file, "{}");
   assert.deepEqual(await load(), {});
   await writeFile(file, "perSpace: 5");
