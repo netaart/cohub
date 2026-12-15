@@ -1,4 +1,5 @@
 import { COHUB_AGENT_TURNS_QUEUE, createBullmqQueue, defaultJobRetention } from "@cohub/infra/bullmq";
+import { agentWakeupOptions } from "@cohub/infra/agent-queue";
 import type { JobsOptions } from "bullmq";
 import { config } from "./config.js";
 
@@ -37,11 +38,7 @@ export async function enqueueAgentTurnJob(
   options: JobsOptions = {},
 ) {
   return agentTurnQueue.add(AGENT_TURN_JOB_NAME, data, {
-    jobId: `agent-session-wakeup-${data.sessionId}`,
-    attempts: 2,
-    backoff: { type: "fixed", delay: 1000 },
-    removeOnComplete: true,
-    removeOnFail: defaultJobRetention.removeOnFail,
+    ...agentWakeupOptions(data.sessionId, options.jobId),
     ...options,
   });
 }

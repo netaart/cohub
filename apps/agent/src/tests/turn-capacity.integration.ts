@@ -5,28 +5,63 @@ import { existsSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
+import { agentWakeupOptions } from "@cohub/infra/agent-queue";
+import { Queue, Worker } from "bullmq";
 import { Redis } from "ioredis";
 import { turnCapacity } from "../turn-capacity.js";
 
 // Opt in with COHUB_TEST_ALLOW_NETWORK=1 and redis-server on PATH. Never use a shared database.
-test("Redis atomically limits competing workers and fences expired owners", {
-  skip: process.env.COHUB_TEST_ALLOW_NETWORK !== "1",
-  timeout: 10_000,
-}, async (t) => {
+const redisTest = { skip: process.env.COHUB_TEST_ALLOW_NETWORK !== "1", timeout: 10_000 };
+
+async function startRedis(t: TestContext) {
   const dir = await mkdtemp(join(tmpdir(), "cohub-turns-"));
   const path = join(dir, "redis.sock");
   const server = spawn("redis-server", ["--port", "0", "--unixsocket", path, "--save", "", "--dir", dir]);
-  const clients: Redis[] = [];
   t.after(async () => {
-    for (const client of clients) client.disconnect();
     if (server.kill()) await once(server, "exit");
     await rm(dir, { recursive: true, force: true });
   });
   await once(server, "spawn");
   for (let i = 0; i < 200 && !existsSync(path); i++) await wait(10);
   assert.ok(existsSync(path), "Redis socket unavailable");
+  return path;
+}
+
+test("delayed wakeups coalesce but new prompts racing completion keep one wakeup", redisTest, async (t) => {
+  const connection = { path: await startRedis(t) };
+  const queue = new Queue("turns", { connection });
+  const worker = new Worker("turns", null, { connection });
+  try {
+    const add = (prompt: string) => queue.add("agent_turns", { prompt }, agentWakeupOptions("session"));
+    await add("first");
+    const first = await worker.getNextJob("a", { block: false });
+    await first.moveToDelayed(Date.now() + 60_000, "a");
+    await add("while delayed");
+    assert.equal(await queue.getDelayedCount(), 1);
+    assert.equal(await queue.getWaitingCount(), 0);
+    await first.promote();
+    const retry = await worker.getNextJob("b", { block: false });
+    assert.equal(retry.id, first.id);
+    assert.equal(retry.attemptsMade, 0);
+    await add("after empty check");
+    await add("latest");
+    await retry.moveToCompleted(null, "b", false);
+    const next = await worker.getNextJob("c", { block: false });
+    assert.equal(next.data.prompt, "latest");
+    await next.moveToCompleted(null, "c", false);
+    assert.equal(await queue.getWaitingCount(), 0);
+  } finally {
+    await worker.close();
+    await queue.close();
+  }
+});
+
+test("Redis atomically limits competing workers and fences expired owners", redisTest, async (t) => {
+  const path = await startRedis(t);
+  const clients: Redis[] = [];
+  t.after(() => { for (const client of clients) client.disconnect(); });
   for (let i = 0; i < 4; i++) {
     const client = new Redis({ path, lazyConnect: true, retryStrategy: () => 20 });
     clients.push(client);
@@ -71,5 +106,9 @@ test("Redis atomically limits competing workers and fences expired owners", {
   assert.equal(await abandoned.renew(), 0);
   await abandoned.release();
   assert.equal(await blocked.acquire(1, 1), "global");
+  assert.equal(await successor.renew(), 1);
+  assert.equal(await abandoned.acquire(2, 2), null);
+  await wait(100);
+  assert.equal(await blocked.acquire(1, 1), "global", "a shorter lease cannot expire another worker's reservation");
   assert.equal(await successor.renew(), 1);
 });

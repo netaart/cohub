@@ -66,14 +66,16 @@ mock.module("../persistence.js", { exports: {
   persistCompactionEvent: unavailable,
   persistBatchUserMessages: unavailable,
 } });
-let capacityLimit: "space" | "global" | null = null;
+let capacityLimit: "space" | "global" | "locked" | null = null;
 mock.module("../session-lock.js", { exports: {
   acquireSessionLock: async (_session: string, turnSpace: string) => {
     assert.equal(turnSpace, spaceId);
+    if (capacityLimit === "locked") return null;
     return capacityLimit ?? { signal: new AbortController().signal, release: async () => { calls.push({ kind: "release" }); } };
   },
 } });
 mock.module("../batch.js", { exports: {
+  nextQueuedTurnId: async () => claims[0]?.ownerTurn.id,
   claimNextTurnBatch: async () => {
     const batch = claims.shift();
     return batch ? { kind: "claimed", batch } : { kind: "noop" };
@@ -494,7 +496,8 @@ test("a chat Turn runs without tools under the System prompt, and the next agent
   assert.notEqual(agentRequest.body.temperature, 0.3);
 });
 
-test("capacity delays the same wakeup without claiming the Turn until admitted", async () => {
+test("a deferred wakeup survives Session lock contention and stops after cancellation", async (t) => {
+  t.after(() => { capacityLimit = null; claims.length = 0; });
   const sessionId = crypto.randomUUID();
   const batch = batchOf([makeTurn(sessionId, "queued")]);
   claims.push(batch);
@@ -506,7 +509,7 @@ test("capacity delays the same wakeup without claiming the Turn until admitted",
       delayed.push(at);
     },
   };
-  for (const scope of ["space", "global"] as const) {
+  for (const scope of ["space", "locked", "global"] as const) {
     capacityLimit = scope;
     const start = Date.now();
     await assert.rejects(processAgentTurnJob(job as unknown as Job<never>), DelayedError);
@@ -518,5 +521,9 @@ test("capacity delays the same wakeup without claiming the Turn until admitted",
   capacityLimit = null;
   await processAgentTurnJob(job as unknown as Job<never>);
   assert.equal(claims.length, 0);
-  assert.equal(delayed.length, 2);
+  assert.equal(delayed.length, 3);
+  capacityLimit = "global";
+  const result = await processAgentTurnJob(job as unknown as Job<never>);
+  assert.deepEqual(result, { skipped: "noop" });
+  assert.equal(delayed.length, 3);
 });

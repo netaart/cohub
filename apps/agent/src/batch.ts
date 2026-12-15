@@ -266,7 +266,7 @@ export async function loadClaimedTurnBatch(owner: TurnRow): Promise<ClaimedTurnB
   return { ownerTurn: owner, turns, mergedTurns: turns.slice(0, -1), executionBatch: createExecutionBatch(turns) };
 }
 
-export async function enqueueNextRunnableTurn(input: { spaceId: string; sessionId: string; enqueue: (data: AgentTurnJobData) => Promise<unknown> }) {
+export async function nextQueuedTurnId(input: Pick<AgentTurnJobData, "sessionId">) {
   const rows = await db.execute(sql`
     select id
     from v2.session_turns
@@ -274,9 +274,13 @@ export async function enqueueNextRunnableTurn(input: { spaceId: string; sessionI
     order by case when intent = 'steer' then 0 else 1 end, updated_at asc, sequence asc
     limit 1
   `);
-  const turnId = rows
+  return rows
     .map((row) => (row as Record<string, unknown>).id)
     .find((value): value is string => typeof value === "string" && value.trim().length > 0);
+}
+
+export async function enqueueNextRunnableTurn(input: { spaceId: string; sessionId: string; enqueue: (data: AgentTurnJobData) => Promise<unknown> }) {
+  const turnId = await nextQueuedTurnId(input);
   if (!turnId) return null;
   await input.enqueue({ spaceId: input.spaceId, sessionId: input.sessionId, reason: "drain" });
   return turnId;

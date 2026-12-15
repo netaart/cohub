@@ -3,6 +3,7 @@ import type { JobsOptions } from "bullmq";
 import { getCurrentRequestId } from "@cohub/infra/tracing";
 import { injectTrace } from "@cohub/infra/tracing/propagator";
 import {
+  agentWakeupOptions,
   createAgentTurnsQueue,
   type AgentRuntimeRecoveryJobData,
   type AgentSessionArchiveJobData,
@@ -84,18 +85,12 @@ export const buildSandboxFsMutationJobId = buildAgentSandboxFsMutationJobId;
 
 export async function enqueueAgentTurnJob(data: AgentTurnJobData, options: JobsOptions = {}) {
   const trace = injectTrace();
-  const jobId = options.jobId ?? (data.reason === "drain" ? null : `agent-session-wakeup-${data.sessionId}`);
   return agentTurnQueue.add(AGENT_TURN_JOB_NAME, {
     ...data,
     requestId: getCurrentRequestId() ?? data.requestId ?? null,
     trace: Object.keys(trace).length > 0 ? trace : data.trace,
   }, {
-    ...(jobId ? { jobId } : {}),
-    // Covers queue/DB failures before claim; claimed LLM turns retry in session-runtime.
-    attempts: 2,
-    backoff: { type: "fixed", delay: 1000 },
-    removeOnComplete: true,
-    removeOnFail: defaultJobRetention.removeOnFail,
+    ...agentWakeupOptions(data.sessionId, options.jobId),
     ...options,
   });
 }

@@ -24,7 +24,7 @@ import { createImageInputCache } from "@cohub/model-runtime/image-content";
 import { loadOrCreateSessionHandle } from "./session.js";
 import { ensurePendingUserMessage, hasSessionUserMessage, removePendingUserMessage, refreshSessionHandleFileSignature, getSessionKey, type SessionHandle } from "./session-handle.js";
 import { resetStreamState, drainStreamStateBeforeReset, persistInterruptedAssistantSnapshot } from "./session-stream.js";
-import { claimNextTurnBatch, buildUserMessagesForBatch, enqueueNextRunnableTurn, resolveBatchAccessMode, type ClaimedTurnBatch } from "./batch.js";
+import { claimNextTurnBatch, buildUserMessagesForBatch, enqueueNextRunnableTurn, nextQueuedTurnId, resolveBatchAccessMode, type ClaimedTurnBatch } from "./batch.js";
 import { acquireSessionLock } from "./session-lock.js";
 import { enqueueRuntimeRecovery } from "@cohub/infra/agent-queue";
 import { agentTurnQueue, enqueueAgentTurnJob, type AgentTurnJobData } from "./queue.js";
@@ -280,17 +280,23 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
     if (queueWaitMs != null) jobSpan.addEvent("agent.queue.dequeued", { "agent.queue.wait_ms": queueWaitMs });
     if (!data.spaceId) throw new UnrecoverableError("Agent turn requires a Space ID");
     const lock = await acquireSessionLock(data.sessionId, data.spaceId);
-    if (typeof lock === "string") {
-      // Keep the original wakeup ID, so prompts deduplicate while the Turn stays queued.
+    if (!lock || typeof lock === "string") {
+      // Archival can hold the Session lock without draining the queue. Only stop on a confirmed empty queue.
+      if (job.attemptsStarted > 1) {
+        try {
+          if (!await nextQueuedTurnId(data)) {
+            clearRetryState(data);
+            return { skipped: "noop" };
+          }
+        } catch (error) {
+          logger.warn(`[Agent] failed to check queued turns sessionId=${data.sessionId}:`, error);
+        }
+      }
       const backoff = Math.min(10_000, 1000 * 2 ** Math.min(job.attemptsStarted - 1, 4));
       const delayMs = Math.round(backoff * (0.5 + Math.random() * 0.5));
-      jobSpan.addEvent("agent.capacity.deferred", { scope: lock, delayMs });
+      jobSpan.addEvent(lock ? "agent.capacity.deferred" : "agent.session_locked.deferred", { scope: lock ?? "session", delayMs });
       await job.moveToDelayed(Date.now() + delayMs, job.token);
       return new DelayedError();
-    }
-    if (!lock) {
-      logger.info(`[Agent] session locked; skipped wakeup sessionId=${data.sessionId} reason=${data.reason ?? "prompt"}`);
-      return { skipped: "session_locked", jobId: job.id ?? null };
     }
     let activeTurn: { id: string; controller: AbortController; preparing: boolean } | null = null;
     const onLeaseLost = () => activeTurn?.controller.abort(lock.signal.reason);

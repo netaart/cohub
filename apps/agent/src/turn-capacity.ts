@@ -17,10 +17,11 @@ else
   if spaceLimit > 0 and redis.call("ZCARD", KEYS[1]) >= spaceLimit then return "space" end
   if globalLimit > 0 and redis.call("ZCARD", KEYS[2]) >= globalLimit then return "global" end
 end
-redis.call("ZADD", KEYS[1], now + ttl, token)
-redis.call("ZADD", KEYS[2], now + ttl, token)
-redis.call("PEXPIRE", KEYS[1], ttl)
-redis.call("PEXPIRE", KEYS[2], ttl)
+for _, key in ipairs(KEYS) do
+  redis.call("ZADD", key, now + ttl, token)
+  -- Workers can have different lease durations during a rollout.
+  if redis.call("PTTL", key) < ttl then redis.call("PEXPIRE", key, ttl) end
+end
 return 1
 `;
 

@@ -167,6 +167,17 @@ export type AgentRunCommandJobResult = {
 
 export type AgentBashJobData = AgentSandboxBashUploadJobData | AgentRunCommandJobData | AgentSandboxFsMutationJobData | AgentSandboxFsInstallJobData;
 
+// A prompt can arrive after the last queue check but before the active job finishes.
+export function agentWakeupOptions(sessionId: string, jobId?: string): JobsOptions {
+  return {
+    ...(jobId ? { jobId } : { deduplication: { id: `agent-session-wakeup-${sessionId}`, keepLastIfActive: true } }),
+    attempts: 2,
+    backoff: { type: "fixed", delay: 1000 },
+    removeOnComplete: true,
+    removeOnFail: defaultJobRetention.removeOnFail,
+  };
+}
+
 export function createAgentTurnsQueue<DataType = AgentBashJobData, ResultType = unknown>(redisUrl: string, telemetryServiceName: string) {
   return createBullmqQueue<DataType, ResultType>(COHUB_AGENT_TURNS_QUEUE, {
     redisUrl,

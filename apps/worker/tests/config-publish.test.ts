@@ -5,6 +5,27 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { publishConfigFromWorkspace } from "../src/config-publish.js";
 
+test("invalid platform limits never replace the last published configuration", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "cohub-limits-publish-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const workspaceDir = join(root, "workspace");
+  const targetDir = join(root, "platform");
+  const path = ".cohub/agent/concurrency.yaml";
+  const publish = (sourceLabel = "platform") => publishConfigFromWorkspace({
+    workspaceDir, targetDir: join(root, sourceLabel), checkpointId: "checkpoint", sourceLabel, whitelist: [".cohub"],
+  });
+  await mkdir(join(workspaceDir, ".cohub/agent"), { recursive: true });
+  await writeFile(join(workspaceDir, path), "global: 1");
+  await publish();
+  await writeFile(join(workspaceDir, path), "global: -2");
+  await assert.rejects(publish(), /concurrency\.yaml: .*positive integer/);
+  assert.equal(await readFile(join(targetDir, path), "utf8"), "global: 1");
+  await publish("user");
+  await rm(join(workspaceDir, path));
+  await publish();
+  await assert.rejects(stat(join(targetDir, path)), { code: "ENOENT" });
+});
+
 test("sandbox setup projection exposes only the script and removes stale scripts without replacing its mount root", async () => {
   const root = await mkdtemp(join(tmpdir(), "cohub-setup-publish-"));
   try {

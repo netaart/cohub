@@ -3,7 +3,9 @@ import { createPlatformConfigFile } from "./platform-config-file.js";
 
 export type AgentConcurrency = { perSpace?: number; global?: number };
 
-function parseConfig(text: string): AgentConcurrency {
+export const AGENT_CONCURRENCY_PATH = ".cohub/agent/concurrency.yaml";
+
+export function parseAgentConcurrency(text: string): AgentConcurrency {
   const value: unknown = parse(text);
   if (value === null && !text.trim()) return {};
   if (!value || typeof value !== "object" || Array.isArray(value)) {
@@ -19,8 +21,8 @@ function parseConfig(text: string): AgentConcurrency {
 }
 
 const file = createPlatformConfigFile({
-  path: "platform/.cohub/agent/concurrency.yaml",
-  parse: parseConfig,
+  path: `platform/${AGENT_CONCURRENCY_PATH}`,
+  parse: parseAgentConcurrency,
   empty: {},
 });
 

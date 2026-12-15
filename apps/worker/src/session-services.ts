@@ -1,4 +1,5 @@
-import { COHUB_AGENT_TURNS_QUEUE, createBullmqQueue, defaultJobRetention } from "@cohub/infra/bullmq";
+import { COHUB_AGENT_TURNS_QUEUE, createBullmqQueue } from "@cohub/infra/bullmq";
+import { agentWakeupOptions } from "@cohub/infra/agent-queue";
 import { injectTrace } from "@cohub/infra/tracing/propagator";
 import { createLocalHarnessValidator, createSessionServices } from "@cohub/core/sessions";
 import { parseRuntimeRegistration, runtimeRegistrationKey } from "@cohub/protocol";
@@ -32,13 +33,7 @@ const agentTurnQueue = createBullmqQueue<{
 });
 
 export async function wakeAgentSession(spaceId: string, sessionId: string, reason: "generation_complete" | "generation_failed" = "generation_complete") {
-  await agentTurnQueue.add(AGENT_TURN_JOB_NAME, { spaceId, sessionId, reason }, {
-    jobId: `agent-generation-wakeup-${sessionId}-${crypto.randomUUID()}`,
-    attempts: 2,
-    backoff: { type: "fixed", delay: 1000 },
-    removeOnComplete: true,
-    removeOnFail: defaultJobRetention.removeOnFail,
-  });
+  await agentTurnQueue.add(AGENT_TURN_JOB_NAME, { spaceId, sessionId, reason }, agentWakeupOptions(sessionId));
 }
 
 export function getSessionDomainServices(input: {
@@ -86,13 +81,7 @@ export function getSessionDomainServices(input: {
         reason: job.reason,
         requestId: job.requestId,
         trace: job.trace,
-      }, {
-        jobId: job.jobId ?? `agent-session-wakeup-${job.sessionId}`,
-        attempts: 2,
-        backoff: { type: "fixed", delay: 1000 },
-        removeOnComplete: true,
-        removeOnFail: defaultJobRetention.removeOnFail,
-      }),
+      }, agentWakeupOptions(job.sessionId, job.jobId)),
     },
     logger: console,
   });

@@ -1,4 +1,5 @@
-import { COHUB_AGENT_TURNS_QUEUE, createBullmqQueue, defaultJobRetention } from "@cohub/infra/bullmq";
+import { COHUB_AGENT_TURNS_QUEUE, createBullmqQueue } from "@cohub/infra/bullmq";
+import { agentWakeupOptions } from "@cohub/infra/agent-queue";
 import { getCurrentRequestId, getOrCreateRequestId } from "@cohub/infra/tracing";
 import { injectTrace } from "@cohub/infra/tracing/propagator";
 import { createLocalHarnessValidator, createSessionServices } from "@cohub/core/sessions";
@@ -127,13 +128,7 @@ export function getSessionDomainServices(input?: {
         reason: job.reason,
         requestId: getOrCreateRequestId(job.requestId),
         trace: job.trace,
-      }, {
-        jobId: job.jobId ?? `agent-session-wakeup-${job.sessionId}`,
-        attempts: 2,
-        backoff: { type: "fixed", delay: 1000 },
-        removeOnComplete: true,
-        removeOnFail: defaultJobRetention.removeOnFail,
-      }),
+      }, agentWakeupOptions(job.sessionId, job.jobId)),
     },
     logger: console,
   });
