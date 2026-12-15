@@ -11,6 +11,7 @@ import {
 	TerminalSquare,
 } from "lucide-svelte";
 import { untrack } from "svelte";
+import { askTitle } from "#lib/ask-answers.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
@@ -84,7 +85,7 @@ const decisionLabel = (decision: ApprovalDecision) =>
 
 const title = (item: Item) =>
 	item.kind === "ask"
-		? (item.ask.title ?? m.ask_title_default({}, { locale }))
+		? askTitle(item.ask, m.ask_title_default({}, { locale }))
 		: (item.approval.kind === "command"
 				? m.runtime_approval_request_command
 				: m.runtime_approval_request_file_change)(
@@ -196,8 +197,10 @@ const step = (delta: number) => {
 
 {#if current}
 	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+	<div class="chat-gutter-x">
+	<div class="mx-auto max-w-[var(--chat-content-max-width)] px-5">
 	<div
-		class="border-t border-border-subtle bg-bg-elevated px-3 py-2.5 text-sm"
+		class="relative -mb-2 rounded-t-[20px] border border-b-0 border-[color:var(--chat-composer-border)] bg-[var(--chat-composer-bg)] px-3.5 pb-4 pt-2 text-sm backdrop-blur-md"
 		role="group"
 		aria-label={title(current)}
 		onkeydown={(event) => {
@@ -207,10 +210,13 @@ const step = (delta: number) => {
 			}
 		}}
 	>
-		<div class="mx-auto flex max-w-3xl flex-col gap-2">
-			<div class="flex min-w-0 items-center gap-2 text-text-primary">
-				{#if current.kind === "ask"}<MessageCircleQuestion class="h-4 w-4 shrink-0 text-text-tertiary" />{:else if current.approval.kind === "command"}<TerminalSquare class="h-4 w-4 shrink-0 text-text-tertiary" />{:else}<FileDiff class="h-4 w-4 shrink-0 text-text-tertiary" />{/if}
-				<span class="min-w-0 flex-1 truncate font-medium">{title(current)}</span>
+		<div class="flex flex-col gap-2">
+			<div class="flex min-w-0 items-start gap-2 text-text-primary">
+				<span class="flex h-7 shrink-0 items-center text-text-tertiary">
+					{#if current.kind === "ask"}<MessageCircleQuestion class="h-4 w-4" />{:else if current.approval.kind === "command"}<TerminalSquare class="h-4 w-4" />{:else}<FileDiff class="h-4 w-4" />{/if}
+				</span>
+				<span class="max-h-[20dvh] min-w-0 flex-1 overflow-y-auto break-words py-1 font-medium leading-5">{title(current)}</span>
+				<span class="flex shrink-0 items-center gap-2">
 				{#if items.length > 1}
 					<button type="button" class="icon-key size-7" aria-label={m.ask_previous({}, { locale })} onclick={() => step(-1)}><ChevronLeft class="h-4 w-4" /></button>
 					<span class="text-[12px] tabular-nums text-text-tertiary">{index + 1}/{items.length}</span>
@@ -223,8 +229,10 @@ const step = (delta: number) => {
 					aria-label={collapsed ? m.chat_expand_message({}, { locale }) : m.common_collapse({}, { locale })}
 					onclick={() => (collapsed = !collapsed)}
 				><ChevronDown class="h-4 w-4 {collapsed ? 'rotate-180' : ''}" /></button>
+				</span>
 			</div>
 			{#if !collapsed}
+			<div class="-mx-1 flex max-h-[min(50dvh,28rem)] flex-col gap-2 overflow-y-auto px-1 pb-0.5">
 				{#if current.kind === "ask"}
 					{@const askId = current.id}
 					{#key askId}
@@ -257,7 +265,10 @@ const step = (delta: number) => {
 					{/if}
 					{#if error}<p role="alert" class="break-words text-[12px] text-error-soft">{error}</p>{/if}
 				{/if}
+			</div>
 			{/if}
 		</div>
+	</div>
+	</div>
 	</div>
 {/if}

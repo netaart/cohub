@@ -1,29 +1,12 @@
 <script lang="ts">
-import type {
-	AskAnswer,
-	AskAnswerRecord,
-	DecisionQuestion,
-} from "@neta-art/cohub";
+import type { AskAnswerRecord } from "@neta-art/cohub";
 import { MessageCircleQuestion } from "lucide-svelte";
+import { askAnswerLabel } from "#lib/ask-answers.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 
 const { record }: { record: AskAnswerRecord } = $props();
 const locale = $derived(getLocale());
-
-const label = (question: DecisionQuestion, answer: AskAnswer) => {
-	if (answer.type === "noul")
-		return answer.noul ? m.ask_yes({}, { locale }) : m.ask_no({}, { locale });
-	if (answer.type === "choice")
-		return question.type === "choice"
-			? (question.criteria[answer.choice] ?? answer.choice)
-			: answer.choice;
-	if (answer.type === "score")
-		return question.type === "score"
-			? (question.criteria[answer.score] ?? String(answer.score))
-			: String(answer.score);
-	return answer.text;
-};
 </script>
 
 <div class="flex min-w-0 flex-col gap-1 text-[13px]">
@@ -37,7 +20,7 @@ const label = (question: DecisionQuestion, answer: AskAnswer) => {
 		{#if answer}
 			<p class="min-w-0 break-words">
 				<span class="text-text-tertiary">{question.instructions}</span>
-				<span class="text-text-primary">{label(question, answer)}</span>
+				<span class="text-text-primary">{askAnswerLabel(question, answer, locale)}</span>
 				{#if answer.type !== "text" && answer.text}<span class="text-text-secondary"> — {answer.text}</span>{/if}
 			</p>
 		{/if}
