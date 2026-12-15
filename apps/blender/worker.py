@@ -1,17 +1,54 @@
-import base64
+import asyncio
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
-import subprocess
-import sys
 import tempfile
 import time
+from uuid import UUID
 
+import dramatiq
+from dramatiq.brokers.redis import RedisBroker
+from dramatiq.middleware.time_limit import TimeLimitExceeded
+from redis import Redis
 import requests
 
 
-def download(inputs, root):
+namespace = os.environ.get('BLENDER_NAMESPACE', 'dramatiq')
+queue = os.environ.get('BLENDER_QUEUE', 'cohub_blender')
+scratch = Path(os.environ['BLENDER_SCRATCH']).resolve(strict=True)
+client = Redis.from_url(os.environ['BLENDER_REDIS_URL'], socket_connect_timeout=5, socket_timeout=10)
+broker = RedisBroker(client=client, namespace=namespace)
+dramatiq.set_broker(broker)
+
+
+class Cancelled(Exception):
+    pass
+
+
+class Attempt:
+    def __init__(self, task_id, attempt_id):
+        self.key = f'{namespace}:render:{UUID(task_id)}:{UUID(attempt_id)}'
+
+    def claim(self):
+        raw = client.getdel(f'{self.key}:manifest')
+        if raw is None:
+            return None
+        return json.loads(raw)
+
+    def check(self):
+        if not client.exists(f'{self.key}:progress'):
+            raise Cancelled()
+
+    def report(self, phase, done=0, **extra):
+        value = json.dumps({'phase': phase, 'done': done, **extra})
+        if not client.set(f'{self.key}:progress', value, xx=True, keepttl=True):
+            raise Cancelled()
+
+
+def download(inputs, root, attempt):
+    checked = time.monotonic()
     for item in inputs:
         dest = (root / item['path']).resolve()
         if not dest.is_relative_to(root):
@@ -20,10 +57,14 @@ def download(inputs, root):
         with dest.open('xb') as target:
             for part in item['parts']:
                 with requests.get(part['url'], timeout=90, stream=True, allow_redirects=False) as response:
-                    response.raise_for_status()
+                    if response.status_code != 200:
+                        raise RuntimeError('Asset download failed')
                     digest = hashlib.sha256()
                     size = 0
                     for chunk in response.iter_content(1024 * 1024):
+                        if time.monotonic() - checked >= 2:
+                            attempt.check()
+                            checked = time.monotonic()
                         size += len(chunk)
                         if size > part['bytes']:
                             raise ValueError('Oversized input')
@@ -50,12 +91,45 @@ def command(project, out, spec):
         if Path(device).exists():
             args.extend(['--dev-bind', device, device])
     return args + ['--ro-bind', str(project), '/project', '--bind', str(out), '/out',
-                   '--ro-bind', '/opt/render/render.py', '/render.py', '--chdir', '/project',
+                   '--ro-bind', str(Path(__file__).resolve().with_name('render.py')), '/render.py', '--chdir', '/project',
                    '/opt/blender/blender', '-b', '--factory-startup', '--disable-autoexec',
                    '/project/' + spec['scene'], '--python-exit-code', '1', '--python', '/render.py', '--', json.dumps(spec)]
 
 
-def execute(job, root):
+async def run_blender(attempt, args, total):
+    attempt.report('rendering')
+    process = await asyncio.create_subprocess_exec(
+        *args, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        env={'PATH': '/usr/bin:/bin'},
+    )
+    done = 0
+    checked = updated = time.monotonic()
+    try:
+        while True:
+            if time.monotonic() - checked >= 2:
+                attempt.check()
+                checked = time.monotonic()
+            try:
+                line = await asyncio.wait_for(process.stdout.readline(), 2)
+            except TimeoutError:
+                continue
+            if not line:
+                break
+            if line.startswith(b'COHUB_FRAME '):
+                done = int(line.split()[1])
+                if time.monotonic() - updated >= 4 or done == total:
+                    phase = 'encoding' if total > 1 and done == total else 'rendering'
+                    attempt.report(phase, done)
+                    updated = time.monotonic()
+        if await process.wait() or done != total:
+            raise RuntimeError('Blender failed')
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+
+
+def execute(job, root, attempt):
     spec = job['spec']
     project, out = root / 'project', root / 'out'
     project.mkdir()
@@ -64,45 +138,32 @@ def execute(job, root):
     required = sum(p['bytes'] for item in job['inputs'] for p in item['parts'])
     if required + 5 * 1024**3 > shutil.disk_usage(root).free:
         raise RuntimeError('Insufficient scratch space')
-    download(job['inputs'], project)
-    upload(job['progress'], json.dumps({'phase': 'rendering', 'done': 0}))
-    done = 0
-    last_update = 0
-    with subprocess.Popen(command(project, out, spec), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
-        for line in process.stdout:
-            if line.startswith(b'COHUB_FRAME '):
-                done = int(line.split()[1])
-                if time.monotonic() - last_update >= 4 or done == total:
-                    phase = 'encoding' if total > 1 and done == total else 'rendering'
-                    upload(job['progress'], json.dumps({'phase': phase, 'done': done}))
-                    last_update = time.monotonic()
-        if process.wait() or done != total:
-            raise RuntimeError('Blender failed')
+    download(job['inputs'], project, attempt)
+    asyncio.run(run_blender(attempt, command(project, out, spec), total))
     path = out / ('frame.png' if total == 1 else 'movie.mp4')
     if path.is_symlink() or not path.is_file() or not 0 < path.stat().st_size <= 2 * 1024**3:
         raise ValueError('Invalid output')
     with path.open('rb') as file:
         digest = hashlib.file_digest(file, 'sha256').hexdigest()
         file.seek(0)
+        attempt.check()
         upload(job['output'], file)
-    upload(job['progress'], json.dumps({'phase': 'uploaded', 'done': done, 'digest': digest, 'bytes': path.stat().st_size}))
+    attempt.report('uploaded', total, digest=digest, bytes=path.stat().st_size)
 
 
-def main(ticket):
-    url = base64.urlsafe_b64decode(ticket + '=' * (-len(ticket) % 4)).decode()
-    response = requests.get(url, timeout=60, allow_redirects=False)
-    response.raise_for_status()
-    job = response.json()
-    upload(job['progress'], json.dumps({'phase': 'downloading', 'done': 0}))
+@dramatiq.actor(queue_name=queue, max_retries=0, time_limit=45 * 60 * 1000)
+def render_blender(*, task_id, params):
+    attempt = Attempt(task_id, params['attempt_id'])
+    job = attempt.claim()
+    if job is None:
+        return
     try:
-        with tempfile.TemporaryDirectory(dir='/root/autodl-tmp') as work:
-            execute(job, Path(work))
-    except Exception:
-        upload(job['progress'], json.dumps({'phase': 'failed', 'done': 0}))
-        raise
-
-
-if __name__ == '__main__':
-    # 禁止在容器日志中输出带有签名地址的异常详情。
-    sys.excepthook = lambda kind, value, trace: print(kind.__name__, file=sys.stderr)
-    main(sys.argv[1])
+        attempt.report('downloading')
+        with tempfile.TemporaryDirectory(dir=scratch) as work:
+            execute(job, Path(work), attempt)
+    except Cancelled:
+        return
+    except (Exception, TimeLimitExceeded) as error:
+        # 请求异常可能包含签名地址，只记录异常类型。
+        client.set(f'{attempt.key}:progress', json.dumps({'phase': 'failed', 'done': 0}), xx=True, keepttl=True)
+        raise RuntimeError(f'Render failed: {type(error).__name__}') from None

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { BLENDER_RENDER, blenderRenderSchema } from "@cohub/protocol/task";
-import { AllocationRejected, containerRequest, machineProfile, providerData } from "../src/blender/autodl.js";
+import { brokerSettings, queueLimit, renderMessage } from "../src/blender/dramatiq.js";
 import { inspectInputs, publishOutput, readVersion } from "../src/blender/files.js";
 import { sanitizeTaskRunPricingForViewer } from "../src/task-run-privacy.js";
 
@@ -55,20 +55,23 @@ test("task projections expose progress but no worker or input details", () => {
   }
 });
 
-test("only explicit allocation refusals can release a slot without reconciliation", () => {
-  for (const code of [400, 401, 403, 422]) assert.throws(() => providerData(code, null, true), AllocationRejected);
-  assert.throws(() => providerData(200, { code: "BadRequest" }, true), AllocationRejected);
-  for (const code of [200, 408, 500, 502]) {
-    assert.throws(() => providerData(code, null, true), /Unconfirmed/);
-  }
-  assert.throws(() => providerData(403, null, false), /Unconfirmed/);
+test("Dramatiq messages contain only task and attempt identifiers", () => {
+  const task = crypto.randomUUID();
+  const attempt = crypto.randomUUID();
+  const now = Date.now();
+  const message = renderMessage("renders", task, attempt, now);
+  assert.deepEqual(message, {
+    queue_name: "renders", actor_name: "render_blender", args: [],
+    kwargs: { task_id: task, params: { attempt_id: attempt } },
+    message_id: task, message_timestamp: now,
+    options: { redis_message_id: attempt, max_age: queueLimit, max_retries: 0 },
+  });
 });
 
-test("the GPU command is fixed and the allocation cannot reuse tenant disks", () => {
-  const profile = machineProfile.parse({ image: "blender", regions: ["westDC2"], cards: ["RTX 4090D"], maxPrice: 1880, cuda: 128 });
-  const request = containerRequest("render", profile, "https://example.org/manifest?key=a&part=1");
-  assert.equal(request.deployment_type, "Container");
-  assert.equal(request.reuse_container, false);
-  assert.equal(request.container_template.gpu_num, 1);
-  assert.match(request.container_template.cmd, /^exec timeout -k 10s 2700s \/usr\/bin\/python3 \/opt\/render\/worker.py [a-zA-Z0-9_-]+$/);
+test("render queue and namespace are deployment settings", () => {
+  assert.deepEqual(brokerSettings.parse({}), { BLENDER_NAMESPACE: "dramatiq", BLENDER_QUEUE: "cohub_blender" });
+  assert.equal(brokerSettings.parse({ BLENDER_QUEUE: "gpu.blender" }).BLENDER_QUEUE, "gpu.blender");
+  for (const key of ["BLENDER_NAMESPACE", "BLENDER_QUEUE"]) {
+    for (const value of ["", "other:queue", "a b"]) assert.equal(brokerSettings.safeParse({ [key]: value }).success, false);
+  }
 });

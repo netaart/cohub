@@ -1,12 +1,17 @@
 import "dotenv/config";
+import { Redis } from "ioredis";
 import postgres from "postgres";
 import * as z from "zod";
-import { AutoDL, machineProfile } from "./autodl.js";
+import { brokerSettings, RenderBroker } from "./dramatiq.js";
 import { RenderStorage } from "./storage.js";
 import { schedule } from "./scheduler.js";
 
 const env = (key: string) => z.string().trim().min(1).parse(process.env[key]);
-const gpu = new AutoDL(env("AUTODL_TOKEN"), machineProfile.parse(JSON.parse(env("BLENDER_PROFILE"))));
+const redis = new Redis(env("BLENDER_REDIS_URL"), {
+  commandTimeout: 10_000, maxRetriesPerRequest: 1, autoResendUnfulfilledCommands: false,
+});
+const broker = new RenderBroker(redis, brokerSettings.parse(process.env));
+const maxInFlight = z.coerce.number().int().min(1).max(128).default(2).parse(process.env.BLENDER_MAX_IN_FLIGHT);
 const storage = new RenderStorage({
   endpoint: env("BLENDER_S3_ENDPOINT"), region: env("BLENDER_S3_REGION"), bucket: env("BLENDER_S3_BUCKET"),
   accessKeyId: env("BLENDER_S3_ACCESS_KEY_ID"), secretAccessKey: env("BLENDER_S3_SECRET_ACCESS_KEY"),
@@ -20,4 +25,5 @@ const leader = postgres(env("BLENDER_DIRECT_DATABASE_URL"), {
 });
 const [lock] = await leader`select pg_try_advisory_lock(hashtext('cohub-blender-dispatcher')) as acquired`;
 if (!lock?.acquired) throw new Error("A Blender dispatcher is already running");
-await schedule(gpu, storage);
+await redis.ping();
+await schedule(broker, storage, maxInFlight);

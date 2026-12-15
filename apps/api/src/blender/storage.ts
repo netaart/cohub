@@ -62,23 +62,8 @@ export class RenderStorage {
     return createPresignedGetObjectUrl(this.settings, key).downloadUrl;
   }
 
-  async issue(prefix: string, input: object) {
-    const output = createPresignedPutObjectUrl(this.settings, `${prefix}/output`, undefined, undefined, undefined, { forbidOverwrite: true });
-    const progress = createPresignedPutObjectUrl(this.settings, `${prefix}/progress`);
-    const command = `${prefix}/manifest`;
-    await this.client.send(new PutObjectCommand({ ...this.object(command), Body: JSON.stringify({ ...input, output, progress }) }));
-    return this.download(command);
-  }
-
-  async progress(prefix: string): Promise<unknown> {
-    try {
-      const response = await this.client.send(new GetObjectCommand({ ...this.object(`${prefix}/progress`), Range: "bytes=0-1023" }));
-      if (!response.Body) throw new Error("Missing progress body");
-      return JSON.parse(await response.Body.transformToString());
-    } catch (error) {
-      if (error instanceof S3ServiceException && error.$metadata.httpStatusCode === 404) return null;
-      throw error;
-    }
+  output(prefix: string) {
+    return createPresignedPutObjectUrl(this.settings, `${prefix}/output`, undefined, undefined, undefined, { forbidOverwrite: true });
   }
 
   async collect(prefix: string, file: string, bytes: number, digest: string) {
@@ -97,6 +82,6 @@ export class RenderStorage {
   }
 
   async clear(prefix: string) {
-    await Promise.all(["manifest", "progress", "output"].map((name) => this.client.send(new DeleteObjectCommand(this.object(`${prefix}/${name}`)))));
+    await this.client.send(new DeleteObjectCommand(this.object(`${prefix}/output`)));
   }
 }

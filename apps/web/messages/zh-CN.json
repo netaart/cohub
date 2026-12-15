@@ -2182,7 +2182,7 @@
 			"match": {
 				"phase=queued": "正在排队",
 				"phase=preparing": "正在准备工程文件",
-				"phase=starting": "正在启动显卡",
+				"phase=waiting": "等待渲染节点接收任务",
 				"phase=downloading": "正在下载素材",
 				"phase=rendering": "正在渲染",
 				"phase=encoding": "正在合成视频",

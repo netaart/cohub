@@ -11,20 +11,36 @@ cohub tasks stop <task-id>
 
 `client.tasks.renderBlender(spaceId, { scene, assets, first, last, samples, output }, requestId)` returns `{ taskRunId }`. Pass the same UUID with `--request-id` to retry a submission. A new request ID creates a new task. `output` defaults to a new file in the Space root. Its parent must exist. Tasks reports phase, frame counts and the saved path; the destination is never overwritten. Video uses the scene frame rate, H.264 and no audio. The renderer does not run user scripts, install plugins or render video editor strips. Missing or unbaked dependencies, unsupported drivers and non-file dependencies can prevent a render.
 
-## Operator boundary
+## Connecting a render queue
 
-Disabled by default. Only allow trusted projects after confirming data residency, commercial-use terms, worker isolation and spend limits. Each entry in `BLENDER_GRANTS` is an explicit `spaceUUID/ownerID` pair (comma separated), required in both API and dispatcher. The API checks cloud Space ownership and command/file permissions. Limits: 20 submissions per actor in 24 hours, 3 outstanding, 1 running per actor, 2 running globally. Each attempt uses its own single-GPU ESD Container. Queue and allocation windows are 15 minutes each; the worker has a 45-minute wall limit and the dispatcher stops processing results 55 minutes after claim. The operator pays the provider. No end-user billing or automatic paid retries.
+Rendering is disabled by default. Set `BLENDER_GRANTS` to a comma-separated list of explicit `spaceUUID/ownerID` pairs on both the API and the dispatcher. Only cloud Space owners with command and file permissions can submit. Each account may submit 20 jobs in 24 hours, with three outstanding and one in flight. `BLENDER_MAX_IN_FLIGHT` limits the dispatcher's concurrent attempts across accounts (default 2).
 
-Run `node dist/blender/main.js` from the built API package as a separate supervised process with the same database, Redis and Linux Space storage mounts as the API. Supply `BLENDER_DIRECT_DATABASE_URL` for a session-affine Postgres leadership lock. Only this process receives `AUTODL_TOKEN`, `BLENDER_PROFILE` (JSON with `image`, `regions`, `cards`, `cuda` as an integer, and `maxPrice` in thousandths of CNY/hour), `BLENDER_S3_ENDPOINT`, `BLENDER_S3_REGION`, `BLENDER_S3_BUCKET`, `BLENDER_S3_ACCESS_KEY_ID`, `BLENDER_S3_SECRET_ACCESS_KEY`. Require a private HTTPS virtual-host-style S3 bucket with conditional PUT and lifecycle expiry of staging and cache objects. Use a dedicated AutoDL account with shared storage disabled. Restrict access to the deployment list and command logs: the launch command contains an encoded short-lived manifest URL. Never log signed URLs.
+Run `node dist/blender/main.js` from the built API package as a supervised process. Give it the API's database, realtime Redis and Linux Space mounts (`DATABASE_URL`, `REDIS_URL`, `SPACE_STORAGE_ROOT`), plus a session-affine `BLENDER_DIRECT_DATABASE_URL` for a Postgres leadership lock. Configure `BLENDER_S3_ENDPOINT`, `BLENDER_S3_REGION`, `BLENDER_S3_BUCKET`, `BLENDER_S3_ACCESS_KEY_ID` and `BLENDER_S3_SECRET_ACCESS_KEY` only on this process. Use a private HTTPS virtual-host-style S3 bucket supporting conditional PUT and lifecycle expiration of staging and cache objects.
 
-Input versions are checked at submission and again during staging. The dispatcher streams at most 16 GiB of input in 64 MiB SHA-256 parts, reusing unchanged parts within a Space. The worker downloads all required parts for its attempt, writes progress and a single result (up to 2 GiB) through object-scoped signed requests. No inbound worker ports or SSH are required. After a restart the dispatcher resumes the recorded attempt. Ambiguous creates are never repeated. Inspect allocation reconciliation alerts before intervening; a slot remains occupied while shutdown is unconfirmed. Configure independent provider budget alerts and object expiry.
+Set `BLENDER_REDIS_URL` on the dispatcher and the render workers to the same dedicated Redis 6.2+ broker. Both read `BLENDER_NAMESPACE` (default `dramatiq`) and `BLENDER_QUEUE` (default `cohub_blender`). Use a private network, authenticated TLS for remote connections and a no-eviction policy. Protect this Redis as a trusted service: it holds expiring signed requests. The operator controls the number, hardware and lifetime of workers independently of Cohub.
 
-## Worker image contract
+### Worker protocol
 
-The private ESD image needs Blender 5.2.2 at `/opt/blender/blender`, these two scripts at `/opt/render/{worker,render}.py`, Python 3.11+ with `requests`, GNU timeout, Bubblewrap, FFmpeg with libx264, and NVIDIA driver libraries discoverable by the system loader. The selected host must support the required device nodes and namespaces. The worker downloads into `/root/autodl-tmp`. Blender runs with a fresh environment and isolated network, read-only project and writable output. Missing isolation or OptiX fails the job. Verify this on a dedicated GPU before enabling access. Test a missing dependency, cancellation during allocation, concurrent submissions, result checksum, worker exit and confirmed provider shutdown.
+- The dispatcher verifies input versions, stages up to 16 GiB in reusable 64 MiB SHA-256 parts scoped to the Space, and enqueues a Dramatiq RedisBroker message. The `render_blender` actor receives only `task_id` and `params: {attempt_id}`. Each ID is a UUID. The task ID is the Dramatiq message ID and the attempt ID is the Redis message ID.
+- The worker uses `GETDEL` on `<namespace>:render:<task_id>:<attempt_id>:manifest`. A missing manifest means the delivery has already been claimed, expired or cancelled. The JSON contains `spec` (scene, first, optional last and samples), `inputs` (paths and ordered parts with URL, byte count and digest), a conditional output PUT ticket and a deadline in Unix milliseconds. Signed URLs must stay out of logs. Files travel over HTTPS.
+- The worker writes JSON to the sibling `:progress` key with `SET XX KEEPTTL`. Report `phase` (`downloading`, `rendering`, `encoding`, `uploaded` or `failed`) and `done` (frame count). For `uploaded` include the byte count as `bytes` and the lowercase SHA-256 `digest`. The dispatcher verifies up to 2 GiB and publishes the file in the original Space. Revocation removes the manifest and progress key. Workers stop on a missing progress key.
+- Admission and broker wait each have a 15-minute limit. The reference actor has a 45-minute time limit; the attempt expires 55 minutes after admission. A dispatcher restart follows the persisted attempt. Rendering is not automatically retried. A lost worker can leave a task waiting until its deadline.
 
-For the local CPU render and encoding check (requires `ffmpeg` and `ffprobe`), run from the repository root:
+### Reference Dramatiq worker
+
+Run on an isolated Linux host with Blender 5.2.2 at `/opt/blender/blender`, Python 3.11+, Bubblewrap, FFmpeg with libx264 and OptiX drivers discoverable by the system loader. Set `BLENDER_SCRATCH` to an existing private, writable directory with space for inputs and output. Run one consumer per assigned GPU with the appropriate device access. The worker needs access to the broker and the signed storage endpoints. Blender runs with a clean environment, isolated network, read-only project and writable output.
 
 ```sh
+cd apps/blender
+python -m pip install -r requirements.txt
+dramatiq worker:broker --processes 1 --threads 1
+```
+
+### Local checks
+
+From the repository root, with the worker dependencies on `PATH`, use a disposable local Redis to test producer/consumer interoperability. The integration test submits an invalid project that the worker must reject before invoking Blender. The CPU render check needs Blender, FFmpeg and ffprobe.
+
+```sh
+BLENDER_REDIS_URL=redis://127.0.0.1:6379/0 node --import tsx --test apps/api/tests/blender.integration.ts
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python apps/blender/check_render.py
 ```

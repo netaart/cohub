@@ -2180,9 +2180,9 @@
 			"declarations": ["input phase"],
 			"selectors": ["phase"],
 			"match": {
-				"phase=queued": "Waiting for a GPU slot",
+				"phase=queued": "Queued",
 				"phase=preparing": "Preparing project files",
-				"phase=starting": "Starting GPU",
+				"phase=waiting": "Waiting for a render worker",
 				"phase=downloading": "Downloading assets",
 				"phase=rendering": "Rendering",
 				"phase=encoding": "Encoding video",
