@@ -1,5 +1,16 @@
 # @neta-art/cohub-cli
 
+## 10.52.2
+
+### Patch Changes
+
+- 6dd2ca2: Local Runtimes receive user skills and Mods larger than 16 MiB: the agent now uploads them in pieces and swaps them in once complete.
+- Updated dependencies [63d9b7d]
+- Updated dependencies [3eefd26]
+- Updated dependencies [0bc316e]
+- Updated dependencies [8a38a99]
+  - @neta-art/cohub@13.47.0
+
 ## 10.52.1
 
 ### Patch Changes
