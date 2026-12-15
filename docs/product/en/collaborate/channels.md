@@ -291,12 +291,20 @@ cohub -s <space> spaces channels run feishu_bot reply_message \
 
 | Connector | Actions |
 | --- | --- |
-| `feishu_bot` | `send_message`, `reply_message`, `get_message`, `edit_message`, `recall_message`, `list_messages`, `add_reaction`, `remove_reaction`, `list_chats`, `get_chat`, `list_chat_members`, `send_file`, `download_resource` |
+| `feishu_bot` | `send_message`, `reply_message`, `get_message`, `edit_message`, `recall_message`, `list_messages`, `add_reaction`, `remove_reaction`, `list_chats`, `get_chat`, `list_chat_members`, `send_file`, `upload_file`, `download_resource` |
 | `discord_bot` | `send_message`, `edit_message`, `delete_message`, `list_messages`, `add_reaction`, `remove_reaction`, `list_channels`, `get_channel`, `create_thread`, `send_file`, `download_attachment` |
 | `dingtalk_bot` | `send_message`, `send_file`, `recall_message`, `download_file` |
 | `slack_bot` | `send_message`, `update_message`, `delete_message`, `add_reaction`, `remove_reaction`, `list_messages`, `get_thread`, `list_channels`, `get_user`, `send_file`, `download_file` |
 | `telegram_bot` | `send_message`, `edit_message`, `delete_message`, `set_reaction`, `pin_message`, `get_chat`, `get_chat_member`, `send_file`, `download_file` |
 | `qq_bot`, `wechat` | None |
+
+Feishu's `upload_file` uploads without sending and returns `imageKey` or `fileKey`, so one rich-text message can carry several images or a video:
+
+```bash
+key=$(cohub spaces channels run feishu_bot upload_file --file cover.png | jq -r .imageKey)
+cohub spaces channels run feishu_bot reply_message --input "$(jq -n --arg key "$key" \
+  '{messageId:"om_x",msgType:"post",content:{zh_cn:{content:[[{tag:"text",text:"Cover"}],[{tag:"img",image_key:$key}]]}}}')"
+```
 
 `cohub connections actions <connector>` lists the connector's actions and events, one line each; `cohub connections actions <connector> <action>` prints an action's input. Actions that take or return a file use `--file <path>` and `--output <path>`, as in `cohub connections run`. `spaces channels run` accepts members who can run commands in the Space (`command.execute`) and the Space's own Agent turns, scheduled prompts, and hooks. Apps and Chats opened by channel messages cannot call it.
 

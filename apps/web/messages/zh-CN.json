@@ -3224,6 +3224,7 @@
 	"connections_action_list_releases": "列出发布版本",
 	"connections_action_create_release": "创建和发布版本",
 	"connections_action_send_file": "发送文件",
+	"connections_action_upload_file": "上传文件",
 	"connections_action_download_file": "下载文件",
 	"connections_action_recall_message": "撤回消息",
 	"connections_action_update_message": "更新消息",

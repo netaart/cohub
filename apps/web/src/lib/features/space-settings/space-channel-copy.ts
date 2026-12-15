@@ -118,6 +118,7 @@ const ACTION_LABELS: Record<string, (locale: Locale) => string> = {
 	create_release: (locale) =>
 		m.connections_action_create_release({}, { locale }),
 	send_file: (locale) => m.connections_action_send_file({}, { locale }),
+	upload_file: (locale) => m.connections_action_upload_file({}, { locale }),
 	download_file: (locale) => m.connections_action_download_file({}, { locale }),
 	recall_message: (locale) =>
 		m.connections_action_recall_message({}, { locale }),

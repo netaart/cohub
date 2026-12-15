@@ -143,6 +143,8 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
         if (recorded) recorded.body = { file_type: form.get("file_type"), file_name: form.get("file_name"), size: file.size };
         return ok({ data: { file_key: "file_v3_up" } });
       }
+      case "/im/v1/images":
+        return ok({ data: { image_key: "img_v3_up" } });
       case "/im/v1/messages/om_1/resources/file_v3_up":
         return new Response("report bytes", { headers: { "content-type": "application/pdf", "content-disposition": "attachment; filename=\"q3 report.pdf\"" } });
       case "/authen/v2/oauth/token":
@@ -387,6 +389,12 @@ test("actions take a file as multipart and hand one back to callers that accept 
   assert.deepEqual(await sent.json(), { result: { messageId: "om_1", chatId: "oc_1", createTime: "1700000000000" } });
   assert.deepEqual(feishuCalls.at(-2)?.body, { file_type: "pdf", file_name: "q3.pdf", size: 8 });
   assert.deepEqual(feishuCalls.at(-1)?.body, { receive_id: "oc_1", msg_type: "file", content: "{\"file_key\":\"file_v3_up\"}" });
+
+  const image = new FormData();
+  image.set("input", "{}");
+  image.set("file", new File(["png"], "cover.png", { type: "image/png" }));
+  const uploaded = await app.request(`/api/me/connections/${bot.id}/actions/upload_file`, { method: "POST", headers: { "x-principal": JSON.stringify(asUser("user-u")) }, body: image });
+  assert.deepEqual(await uploaded.json(), { result: { type: "image", imageKey: "img_v3_up" } });
 
   const missing = await call(asUser("user-u"), "POST", `/api/me/connections/${bot.id}/actions/send_file`, { input: { receiveId: "oc_1" } });
   assert.equal(missing.status, 400);

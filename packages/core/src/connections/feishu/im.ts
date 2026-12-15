@@ -3,7 +3,7 @@ import { type ConnectorActionDefinition, type ConnectorContext, defineAction, do
 import { feishuData, feishuFile, pageOf } from "./api.js";
 
 export const RECEIVER_TYPES = ["chat_id", "open_id", "union_id", "user_id", "email"] as const;
-const MESSAGE_TYPES = ["text", "post", "interactive", "image", "file", "share_chat", "share_user"] as const;
+const MESSAGE_TYPES = ["text", "post", "interactive", "image", "media", "audio", "file", "share_chat", "share_user"] as const;
 
 const messageBody = {
   text: z.string().min(1).max(30_000).optional().describe("Plain text to send; shorthand for msgType text"),

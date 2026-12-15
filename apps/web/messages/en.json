@@ -3344,6 +3344,7 @@
 	"connections_action_list_releases": "List releases",
 	"connections_action_create_release": "Create and publish releases",
 	"connections_action_send_file": "Send files",
+	"connections_action_upload_file": "Upload files",
 	"connections_action_download_file": "Download files",
 	"connections_action_recall_message": "Recall messages",
 	"connections_action_update_message": "Update messages",

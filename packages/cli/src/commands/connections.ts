@@ -323,6 +323,7 @@ Examples:
   cohub connections run discord get_guild_member --input '{"guildId":"1234567890123456789"}'
   cohub connections run google read_range --input '{"spreadsheet":"<URL>","range":"Sheet1!A1:F20"}'
   cohub connections run feishu_bot send_file --input '{"receiveId":"oc_x"}' --file report.pdf
+  cohub connections run feishu_bot upload_file --file cover.png   # imageKey/fileKey for post content
   cohub connections run feishu_bot download_resource --input '{"messageId":"om_x","key":"file_v3_x"}' --output ./
 `)
     .action(async (ref: string, action: string, opts: { input?: string } & ActionFileOptions) => {

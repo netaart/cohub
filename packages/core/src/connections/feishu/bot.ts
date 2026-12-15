@@ -24,7 +24,9 @@ const IMAGE_MAX_BYTES = 10 * 1024 * 1024;
 const FILE_TYPES: Record<string, string> = { opus: "opus", mp4: "mp4", pdf: "pdf", doc: "doc", docx: "doc", xls: "xls", xlsx: "xls", ppt: "ppt", pptx: "ppt" };
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "heic"]);
 
-async function uploadMessageMedia(context: ConnectorContext, file: ConnectorUpload, as: "auto" | "image" | "file") {
+type UploadedMedia = { type: "image"; imageKey: string } | { type: "media" | "audio" | "file"; fileKey: string };
+
+async function uploadMedia(context: ConnectorContext, file: ConnectorUpload, as: "auto" | "image" | "file"): Promise<UploadedMedia> {
   const extension = file.name.split(".").pop()?.toLowerCase() ?? "";
   const image = as === "image" || (as === "auto" && (file.mediaType.startsWith("image/") || IMAGE_EXTENSIONS.has(extension)) && file.bytes.byteLength <= IMAGE_MAX_BYTES);
   const form = new FormData();
@@ -32,17 +34,22 @@ async function uploadMessageMedia(context: ConnectorContext, file: ConnectorUplo
     form.set("image_type", "message");
     form.set("image", uploadBlob(file), file.name);
     const data = await feishuData(context, "/im/v1/images", { method: "POST", body: form });
-    return { msg_type: "image", content: JSON.stringify({ image_key: data.image_key }) };
+    return { type: "image", imageKey: data.image_key as string };
   }
   const fileType = FILE_TYPES[extension] ?? "stream";
   form.set("file_type", fileType);
   form.set("file_name", file.name);
   form.set("file", uploadBlob(file), file.name);
   const data = await feishuData(context, "/im/v1/files", { method: "POST", body: form });
-  const msgType = fileType === "opus" ? "audio" : fileType === "mp4" ? "media" : "file";
-  return { msg_type: msgType, content: JSON.stringify({ file_key: data.file_key }) };
+  return { type: fileType === "opus" ? "audio" : fileType === "mp4" ? "media" : "file", fileKey: data.file_key as string };
 }
 
+const mediaMessage = (media: UploadedMedia) => ({
+  msg_type: media.type,
+  content: JSON.stringify(media.type === "image" ? { image_key: media.imageKey } : { file_key: media.fileKey }),
+});
+
+const uploadAs = z.enum(["auto", "image", "file"]).default("auto");
 
 const EVENTS = {
   message: {
@@ -237,10 +244,10 @@ const actions = {
       receiveId: z.string().min(1).optional().describe("The chat id (oc_…), or the user's id or email per receiveIdType; omit when replying"),
       replyTo: z.string().min(1).optional().describe("A message to reply to instead"),
       inThread: z.boolean().optional(),
-      as: z.enum(["auto", "image", "file"]).default("auto"),
+      as: uploadAs,
     }).refine((input) => Boolean(input.receiveId) !== Boolean(input.replyTo), "Pass receiveId or replyTo"),
     async run(context, input, file) {
-      const media = await uploadMessageMedia(context, requireUpload(file), input.as);
+      const media = mediaMessage(await uploadMedia(context, requireUpload(file), input.as));
       if (input.replyTo) {
         return sent(await feishuData(context, `/im/v1/messages/${encodeURIComponent(input.replyTo)}/reply`, {
           method: "POST",
@@ -252,6 +259,16 @@ const actions = {
         query: { receive_id_type: input.receiveIdType },
         body: { receive_id: input.receiveId, ...media },
       }));
+    },
+  }),
+  upload_file: defineAction({
+    description: "Upload a file without sending it, to use its key in a message: imageKey for img in post content or an image message, fileKey for media in post content or a media, audio or file message. Same types and limits as send_file.",
+    effect: "write",
+    scopes: ["im:resource"],
+    file: "upload",
+    input: z.object({ as: uploadAs }),
+    async run(context, input, file) {
+      return uploadMedia(context, requireUpload(file), input.as);
     },
   }),
   download_resource: defineAction({
@@ -271,7 +288,7 @@ const pick = <T extends Record<string, unknown>, K extends keyof T>(from: T, ...
 
 const CAPABILITIES = {
   chat: {
-    actions: pick(actions, "send_message", "reply_message", "send_file", "get_message", "download_resource", "list_chats", "get_chat"),
+    actions: pick(actions, "send_message", "reply_message", "send_file", "upload_file", "get_message", "download_resource", "list_chats", "get_chat"),
     events: pick(EVENTS, "message", "message.deleted", "interaction", "bot.added", "bot.removed", "direct.opened", "document.edited", "base.records_changed", "calendar.changed"),
   },
   group_messages: { actions: pick(actions, "list_messages"), events: {} },

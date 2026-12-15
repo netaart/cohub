@@ -290,12 +290,20 @@ cohub -s <space> spaces channels run feishu_bot reply_message \
 
 | 连接器 | 动作 |
 | --- | --- |
-| `feishu_bot` | `send_message`、`reply_message`、`get_message`、`edit_message`、`recall_message`、`list_messages`、`add_reaction`、`remove_reaction`、`list_chats`、`get_chat`、`list_chat_members`、`send_file`、`download_resource` |
+| `feishu_bot` | `send_message`、`reply_message`、`get_message`、`edit_message`、`recall_message`、`list_messages`、`add_reaction`、`remove_reaction`、`list_chats`、`get_chat`、`list_chat_members`、`send_file`、`upload_file`、`download_resource` |
 | `discord_bot` | `send_message`、`edit_message`、`delete_message`、`list_messages`、`add_reaction`、`remove_reaction`、`list_channels`、`get_channel`、`create_thread`、`send_file`、`download_attachment` |
 | `dingtalk_bot` | `send_message`、`send_file`、`recall_message`、`download_file` |
 | `slack_bot` | `send_message`、`update_message`、`delete_message`、`add_reaction`、`remove_reaction`、`list_messages`、`get_thread`、`list_channels`、`get_user`、`send_file`、`download_file` |
 | `telegram_bot` | `send_message`、`edit_message`、`delete_message`、`set_reaction`、`pin_message`、`get_chat`、`get_chat_member`、`send_file`、`download_file` |
 | `qq_bot`、`wechat` | 无 |
+
+飞书的 `upload_file` 只上传不发送，返回 `imageKey` 或 `fileKey`，一条富文本消息里就能放多张图片或视频：
+
+```bash
+key=$(cohub spaces channels run feishu_bot upload_file --file cover.png | jq -r .imageKey)
+cohub spaces channels run feishu_bot reply_message --input "$(jq -n --arg key "$key" \
+  '{messageId:"om_x",msgType:"post",content:{zh_cn:{content:[[{tag:"text",text:"Cover"}],[{tag:"img",image_key:$key}]]}}}')"
+```
 
 `cohub connections actions <connector>` 会逐行列出该连接器的动作和事件；`cohub connections actions <connector> <action>` 会显示某个动作的输入参数。需要传入或返回文件的动作与 `cohub connections run` 一样使用 `--file <path>` 和 `--output <path>`。能调用 `spaces channels run` 的有：在该 Space 中可执行命令（`command.execute`）的成员，以及 Space 自身的 Agent 回合、定时提示与 Hook。App 和由渠道消息创建的 Chat 不能调用。
 
