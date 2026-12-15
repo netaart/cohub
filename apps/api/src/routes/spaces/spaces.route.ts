@@ -10,7 +10,8 @@ import {
 import { db } from "../../db/index.js";
 import { getPostgresErrorConstraint, isPostgresUniqueViolation } from "../../db/postgres-error.js";
 import { spaces, spaceSandboxes, checkpoints } from "@cohub/db";
-import { eq, and, inArray, sql } from "drizzle-orm";
+import { eq, and, inArray, isNull, sql } from "drizzle-orm";
+import { spaceSuspended } from "../../space-suspension.js";
 import { isSpaceLikeStickerUrl } from "../../public-asset-storage.js";
 import { mayUseConnections } from "../../lib/connection-authority.js";
 import { useAuth, getExecutionPrincipal, getOptionalAuth, requireValidId, authzDenied, normalizePublicAvatarUrl } from "../../lib/middleware.js";
@@ -78,11 +79,11 @@ async function findOwnedHomeSpace(userUuid: string): Promise<SpaceRow | null> {
 
 async function findLandingSpace(userUuid: string): Promise<SpaceRow | null> {
   const home = await findOwnedHomeSpace(userUuid);
-  if (home) return home;
+  if (home && !home.suspendedAt) return home;
   const [recent] = await db
     .select()
     .from(spaces)
-    .where(eq(spaces.userUuid, userUuid))
+    .where(and(eq(spaces.userUuid, userUuid), isNull(spaces.suspendedAt)))
     .orderBy(sql`${spaces.lastActivityAt} desc nulls last`, sql`${spaces.createdAt} desc nulls last`)
     .limit(1);
   return recent ?? null;
@@ -225,6 +226,7 @@ async function ensureHomeSpace(
     if (error instanceof LogtoUserRequiredError) return c.json({ message: error.message }, 403);
     throw error;
   }
+  if (ensured?.space.suspendedAt) return spaceSuspended(c);
   return ensured ?? c.json({
     code: "home_space_name_taken",
     message: `Another Space is named ${HOME_SPACE_NAME}. Set its slug to ${HOME_SPACE_SLUG} to make it your Home Space.`,
@@ -241,7 +243,8 @@ async function toSpaceListItems(rows: SpaceListRow[], viewerUuid: string, option
     lastActivityAt: row.last_activity_at ? new Date(row.last_activity_at).toISOString() : null,
     publicProfile: { avatarUrl: normalizePublicAvatarUrl(row.avatar_url) },
     ownerProfile: { userUuid: row.user_uuid, username: row.owner_username, displayName: row.owner_display_name, avatarUrl: normalizePublicAvatarUrl(row.owner_avatar_url) },
-    sandboxStatus: sandboxBySpace.get(row.id) ?? null, isPinned: row.is_pinned, isArchived: row.is_archived,
+    suspendedAt: row.suspended_at,
+    sandboxStatus: row.suspended_at ? null : sandboxBySpace.get(row.id) ?? null, isPinned: row.is_pinned, isArchived: row.is_archived,
     relation: row.user_uuid === viewerUuid ? "owner" : "member",
     joinedAt: new Date(row.joined_at).toISOString(),
     ...(options.personalActivity ? { personalActivityAt: new Date(row.sort_at).toISOString() } : {}),
@@ -507,6 +510,7 @@ router.get("/:id", async (c) => {
   const [space] = await db.select().from(spaces).where(eq(spaces.id, spaceId)).limit(1);
   if (!space) return c.json({ message: "space not found" }, 404);
 
+  if (space.suspendedAt) return spaceSuspended(c, space.id);
   if (await hasPermission(user, "space.view", { spaceId })) {
     return c.json(await buildSpaceResponse(c, space, user));
   }
@@ -526,6 +530,7 @@ router.get("/by-slug/:username/:slug", async (c) => {
   const resolved = await resolvePublicSpace(username, slug);
   if (!resolved) return c.json({ message: "space not found" }, 404);
   const { space } = resolved;
+  if (space.suspendedAt) return spaceSuspended(c, space.id);
   const redirect = resolved.redirected
     ? { redirectTo: redirectTarget(c.req.url, publicSpacePath(resolved.owner.username, space.slug)) }
     : {};
@@ -555,6 +560,7 @@ meSpacesRouter.get("/spaces/by-slug/:slug", async (c) => {
     .where(and(eq(spaces.userUuid, identity.uuid), eq(spaces.slug, slug)))
     .limit(1);
   if (!space) return c.json({ message: "space not found" }, 404);
+  if (space.suspendedAt) return spaceSuspended(c);
   return c.json(await buildSpaceResponse(c, space, user));
 });
 
@@ -566,6 +572,7 @@ meSpacesRouter.post("/spaces/home", async (c) => {
   if (!identity) return authzDenied(c);
 
   const home = await findOwnedHomeSpace(identity.uuid);
+  if (home?.suspendedAt) return spaceSuspended(c);
   if (home) return c.json(await buildSpaceResponse(c, home, user));
 
   const body = await c.req.json<{ appId?: unknown }>().catch(() => null);

@@ -145,6 +145,7 @@ export const spaces = v2.table(
     storageRepoName: varchar("storage_repo_name", { length: 255 }),
     baseCheckpointId: uuid("base_checkpoint_id"),
     headCheckpointId: uuid("head_checkpoint_id"),
+    suspendedAt: timestamp("suspended_at", { withTimezone: true }),
     meta: jsonb("meta"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
@@ -152,6 +153,7 @@ export const spaces = v2.table(
   },
   (table) => ({
     userActivityIdx: index("v2_idx_spaces_user_activity").on(table.userUuid, table.lastActivityAt.desc().nullsLast(), table.createdAt.desc().nullsLast()),
+    suspendedIdx: index("v2_idx_spaces_suspended").on(table.id).where(sql`${table.suspendedAt} is not null`),
     baseCheckpointIdx: index("v2_idx_spaces_base_checkpoint_id").on(table.baseCheckpointId),
     headCheckpointIdx: index("v2_idx_spaces_head_checkpoint_id").on(table.headCheckpointId),
     lastActivityIdx: index("v2_idx_spaces_last_activity_at").on(table.lastActivityAt.desc().nullsLast(), table.createdAt.desc().nullsLast()),

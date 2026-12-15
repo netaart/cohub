@@ -1,4 +1,5 @@
 import type { Context } from "hono";
+import { notSuspended } from "../space-suspension.js";
 import { and, eq } from "drizzle-orm";
 import { apps, appVersions, userProfiles } from "@cohub/db";
 import { createAppAssetPublicUrl, isConfiguredAppAssetPublicUrl } from "../app-asset-storage.js";
@@ -59,7 +60,7 @@ const isAllowedAppContentUrl = (url: string, kind: "asset" | "port") => {
 };
 
 export async function getAppById(id: string) {
-  const [app] = await db.select().from(apps).where(eq(apps.id, id)).limit(1);
+  const [app] = await db.select().from(apps).where(and(eq(apps.id, id), notSuspended(apps.spaceId))).limit(1);
   return app ?? null;
 }
 

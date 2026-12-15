@@ -392,6 +392,7 @@ async function loadUserWorkRankings(userId: string, startDate: Date, endDate: Da
     .innerJoin(schema.spaces, eq(schema.spaces.id, schema.apps.spaceId))
     .innerJoin(schema.appViewStatsHourly, eq(schema.appViewStatsHourly.appId, schema.apps.id))
     .where(and(
+      sql`${schema.spaces.suspendedAt} is null`,
       eq(schema.apps.userUuid, userId),
       gte(schema.appViewStatsHourly.bucketStartAt, startDate),
       lt(schema.appViewStatsHourly.bucketStartAt, endDate),

@@ -715,6 +715,13 @@
       "when": 1797075256898,
       "tag": "0101_space_sessions_user_space_last_message",
       "breakpoints": true
+    },
+    {
+      "idx": 102,
+      "version": "7",
+      "when": 1797311033571,
+      "tag": "0102_space_suspension",
+      "breakpoints": true
     }
   ]
 }

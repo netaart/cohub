@@ -24,6 +24,7 @@ import { mimeTypeForPath } from "@cohub/protocol/fs";
 import { collectBoardPublishReferences } from "./board-dependencies.js";
 import type { Job } from "bullmq";
 import { captureBoardSnapshots } from "@cohub/core/board";
+import { isSpaceSuspended } from "@cohub/core/permissions";
 import { db } from "../../../db.js";
 import { config } from "../../../config.js";
 import { registerSystemJob } from "../../registry.js";
@@ -1098,6 +1099,7 @@ async function prepareUploadedSource(sourceRef: string, jobId: string, expectedT
 
 async function processWorkPublishAsset(job: Job<AppPublishAssetJobData>): Promise<AppPublishAssetJobResult> {
   const { spaceId, slug, targetType, targetRef, sourceType, sourceRef, sourceOwner } = job.data;
+  if (await isSpaceSuspended(db, spaceId)) return { ok: false, status: 403, code: "space_suspended", message: "Space suspended" };
   const tempJobId = job.id ?? randomUUID();
   let sourceRoot: string | undefined;
   try {

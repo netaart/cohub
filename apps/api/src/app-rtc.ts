@@ -1,4 +1,5 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { notSuspended } from "./space-suspension.js";
 import { apps } from "@cohub/db";
 import { AppRtcService, AppRtcStore, SfuClient } from "@cohub/core/app-rtc";
 import { createLogger } from "@cohub/infra/logging";
@@ -17,6 +18,6 @@ export const appRtc = new AppRtcService({
 });
 
 export async function loadAppForRtc(appId: string) {
-  const [app] = await db.select({ status: apps.status, spaceId: apps.spaceId }).from(apps).where(eq(apps.id, appId)).limit(1);
+  const [app] = await db.select({ status: apps.status, spaceId: apps.spaceId }).from(apps).where(and(eq(apps.id, appId), notSuspended(apps.spaceId))).limit(1);
   return app ?? null;
 }

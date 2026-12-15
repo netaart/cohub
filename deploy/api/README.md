@@ -1,5 +1,20 @@
 # Cohub API 部署
 
+## Space 封禁
+
+先应用迁移 `0102_space_suspension`，再部署 API、FS API、Gateway、Agent、Task Worker、System Worker 和 Web。确认 System Worker 的 `space.enforce_suspensions` 周期任务正在执行。无管理 API。核对 ID 后在目标环境执行以下参数化语句之一：
+
+```sql
+-- $1 = Space UUID
+UPDATE v2.spaces SET suspended_at = now() WHERE id = $1 AND suspended_at IS NULL RETURNING id, name, suspended_at;
+-- 解封，不重放中止的任务
+UPDATE v2.spaces SET suspended_at = NULL WHERE id = $1 AND suspended_at IS NOT NULL RETURNING id, name, suspended_at;
+```
+
+新请求读取数据库；Gateway 和 System Worker 每 5 秒检查一次，队列积压及 Pod 退出可能延迟实际停止。保留成员、存储和 Cron 配置，跳过封禁期间的调度。已下载的副本和不受 Cohub 控制的本地进程无法收回。
+
+封禁不撤销已发出的 CDN 直链，持有链接的人仍可能直接访问对应资源。
+
 ## 目录结构
 
 ```

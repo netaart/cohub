@@ -97,7 +97,7 @@ export function visibleSpacesSql(viewerUuid: string, spaceId: string | null) {
     LEFT JOIN v2.space_members sm
       ON sm.space_id = s.id AND sm.user_id = ${viewerUuid}
     WHERE
-      (${spaceId}::uuid IS NULL OR s.id = ${spaceId}::uuid)
+      s.suspended_at IS NULL AND (${spaceId}::uuid IS NULL OR s.id = ${spaceId}::uuid)
       AND (
         s.user_uuid = ${viewerUuid}
         OR sm.user_id IS NOT NULL

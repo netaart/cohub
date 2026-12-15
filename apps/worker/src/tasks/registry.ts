@@ -1,5 +1,6 @@
 import { serializeBillingBlocked, isBillingAccessBlockedError } from "@cohub/billing";
-import type { Job } from "bullmq";
+import { isSpaceSuspended } from "@cohub/core/permissions";
+import { UnrecoverableError, type Job } from "bullmq";
 import { recordJobFailure } from "@cohub/infra/bullmq";
 import type { TaskPayload } from "@cohub/protocol/task";
 import { and, eq, ne } from "drizzle-orm";
@@ -10,7 +11,7 @@ import { createLogger } from "@cohub/infra/logging";
 import { failGenerationSession } from "./generation-session.js";
 import { settleTurnSpeechTask } from "./turn-speech.js";
 import { parseGenerationReserveHold } from "@cohub/core/generation-billing";
-import { isGenerationTaskType } from "@cohub/protocol/generation";
+import { GENERATION_BILLING_RETRY_TASK_TYPE, isGenerationTaskType } from "@cohub/protocol/generation";
 import { generationReserveHolds } from "../generation-billing.js";
 
 
@@ -72,6 +73,7 @@ export const registerTask = (type: string, handler: TaskHandler) => {
     if (!jobId) throw new Error("Job has no id");
 
     const payload = job.data as TaskPayload;
+    const suspended = payload.spaceId && job.name !== GENERATION_BILLING_RETRY_TASK_TYPE && await isSpaceSuspended(db, payload.spaceId);
     const now = new Date();
 
     // UPSERT: insert if cron-spawned, or update pending → running
@@ -81,6 +83,7 @@ export const registerTask = (type: string, handler: TaskHandler) => {
       .where(eq(taskRuns.jobId, jobId))
       .limit(1);
 
+    if (suspended && payload.cronJobId && !existing.length) return { skipped: "space_suspended" };
     let taskRunId = existing[0]?.id ?? crypto.randomUUID();
 
     if (existing.length > 0) {
@@ -134,6 +137,7 @@ export const registerTask = (type: string, handler: TaskHandler) => {
     }
 
     try {
+      if (suspended) throw new UnrecoverableError("Space suspended");
       const result = await handler(job, { taskRunId });
 
       const [taskRun] = await db

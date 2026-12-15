@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { spaceMods, spaces } from "@cohub/db";
 import { parseModelsConfig, type ModelsConfigModLayer } from "@cohub/infra/config-runtime/models";
@@ -72,7 +72,7 @@ export async function listSpaceMods(db: SpaceModsDb, spaceId: string): Promise<S
     })
     .from(spaceMods)
     .leftJoin(spaces, eq(spaceMods.modSpaceId, spaces.id))
-    .where(eq(spaceMods.spaceId, spaceId))
+    .where(and(eq(spaceMods.spaceId, spaceId), isNull(spaces.suspendedAt)))
     .orderBy(asc(spaceMods.sortOrder), asc(spaceMods.createdAt));
 
   return rows.map((row) => ({

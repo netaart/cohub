@@ -1,5 +1,5 @@
 import { context, trace, SpanStatusCode } from "@opentelemetry/api";
-import { apps } from "@cohub/db";
+import { apps, boards, spaces } from "@cohub/db";
 import { AppRoomStore } from "@cohub/infra/app-room";
 import { createLogger } from "@cohub/infra/logging";
 import { getTracer, extractTrace } from "@cohub/infra/tracing/propagator";
@@ -64,12 +64,21 @@ import {
 import { consumeUploadQuota, UploadRateLimitError, uploadRateLimitedResponse } from "../../upload-quota.js";
 import { enqueueSandboxUploadFilesJob } from "../../sandbox-bash-queue.js";
 import { db } from "../../db/index.js";
-import { eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
+import { isSpaceSuspended, notSuspended, spaceSuspended } from "../../space-suspension.js";
 import { getAppRoomById, serializeAppRoom, verifyAppRoomTicket, verifyHostedRoomTicket } from "../../app-rooms.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 const tracer = getTracer("cohub-api");
 const router = new Hono();
+
+router.post("/suspensions", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const rows = await db.select({ spaceId: spaces.id, boardId: boards.id }).from(spaces)
+    .leftJoin(boards, eq(boards.spaceId, spaces.id)).where(isNotNull(spaces.suspendedAt));
+  return c.json({ spaceIds: [...new Set(rows.map((row) => row.spaceId))], boardIds: rows.flatMap((row) => row.boardId ?? []) });
+});
 
 const MAX_GATEWAY_ATTACHMENT_IMAGES = 8;
 const MAX_GATEWAY_ATTACHMENT_FILES = 20;
@@ -254,7 +263,7 @@ router.post("/authorize-app-room", async (c) => {
   }
   const [app] = await db.select({ status: apps.status, spaceId: apps.spaceId })
     .from(apps)
-    .where(eq(apps.id, ticketPayload.appId))
+    .where(and(eq(apps.id, ticketPayload.appId), notSuspended(apps.spaceId)))
     .limit(1);
   const available = principal ? app?.spaceId === principal.spaceId : await canViewPublishedApp(account, ticketPayload.appId);
   if (app?.status !== "published" || !available) {
@@ -264,6 +273,7 @@ router.post("/authorize-app-room", async (c) => {
   return c.json({
     ok: true,
     room: serializeAppRoom(room),
+    spaceId: app.spaceId,
     participantId: ticketPayload.participantId,
     userKey: ticketPayload.userKey,
   });
@@ -285,11 +295,12 @@ router.post("/authorize-hosted-room", async (c) => {
   if (await store.renew(seat) !== "active") return c.json({ ok: false, message: "room seat is no longer active" }, 403);
   const room = await getAppRoomById(roomId);
   if (!room || room.appId !== ticket.appId) return c.json({ ok: false, message: "room not found" }, 404);
-  const [app] = await db.select({ status: apps.status, spaceId: apps.spaceId }).from(apps).where(eq(apps.id, room.appId)).limit(1);
+  const [app] = await db.select({ status: apps.status, spaceId: apps.spaceId }).from(apps).where(and(eq(apps.id, room.appId), notSuspended(apps.spaceId))).limit(1);
   if (app?.status !== "published") return c.json({ ok: false, message: "app is unavailable" }, 403);
   return c.json({
     ok: true,
     room: serializeAppRoom(room),
+    spaceId: app.spaceId,
     participantId: ticket.participantId,
   });
 });
@@ -328,6 +339,7 @@ router.post("/native-runtime-event", async (c) => {
   const ownerUserId = typeof body?.ownerUserId === "string" ? body.ownerUserId.trim() : "";
   const parsed = nativeRuntimeEventSchema.safeParse(body?.event);
   if (!requireValidId(spaceId) || !ownerUserId) return c.json({ message: "invalid native runtime event" }, 400);
+  if (await isSpaceSuspended(spaceId)) return spaceSuspended(c);
   // Earlier CLIs send `start` / `complete` / `heartbeat`; they keep running Cohub Turns, and this says why their native sync stopped.
   if (!parsed.success) return c.json({ message: "Unsupported native sync event; upgrade the Cohub CLI" }, 400);
   const event = parsed.data;
@@ -423,6 +435,7 @@ router.post("/attachments/plan", async (c) => {
 
   const resolved = await resolveChannelInboundForEventWithLock(parsed.data);
   if (!resolved) return c.json({ message: "gateway inbound already processed" }, 409);
+  if (await isSpaceSuspended(resolved.spaceId)) return spaceSuspended(c);
 
   const requestedImages = Array.isArray(body?.images) ? body.images : [];
   const requestedFiles = Array.isArray(body?.files) ? body.files : [];
@@ -557,6 +570,7 @@ router.post("/attachments/materialize", async (c) => {
   const userId = body?.userId?.trim() || null;
   const files = Array.isArray(body?.files) ? body.files : [];
   if (!spaceId || !requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
+  if (await isSpaceSuspended(spaceId)) return spaceSuspended(c);
   if (files.length === 0) return c.json({ message: "files are required" }, 400);
   if (files.length > MAX_GATEWAY_ATTACHMENT_FILES + MAX_GATEWAY_ATTACHMENT_IMAGES) {
     return c.json({ message: "too many files" }, 413);
@@ -653,7 +667,8 @@ router.post("/attachments/complete", async (c) => {
   const spaceId = body?.spaceId?.trim();
   const uploadId = body?.uploadId?.trim();
   const entryIds = Array.isArray(body?.entryIds) ? body.entryIds.filter((id): id is string => typeof id === "string" && id.trim().length > 0) : [];
-  if (!spaceId || !uploadId || entryIds.length === 0) return c.json({ message: "spaceId, uploadId and entryIds are required" }, 400);
+  if (!spaceId || !requireValidId(spaceId) || !uploadId || entryIds.length === 0) return c.json({ message: "spaceId, uploadId and entryIds are required" }, 400);
+  if (await isSpaceSuspended(spaceId)) return spaceSuspended(c);
 
   const completeState = await beginSpaceUploadComplete(spaceId, uploadId);
   if (!completeState.acquired) return c.json({ message: "upload is already being completed" }, 409);

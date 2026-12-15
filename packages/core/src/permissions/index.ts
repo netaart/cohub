@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql, type SQLWrapper } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { accessPolicies, spaceMembers, spaceSessions, spaces } from "@cohub/db";
 import type { AccessPolicyResourceType, SpaceRole } from "@cohub/db";
@@ -94,6 +94,7 @@ export type PermissionAccess = {
 };
 
 export type PermissionStore = {
+  isSpaceSuspended?(spaceId: string): Promise<boolean>;
   getSpaceMemberRole(spaceId: string, userId: string): Promise<SpaceRole | null>;
   getAccessPolicy(resourceType: AccessPolicyResourceType, resourceId: string): Promise<AccessPolicy | null>;
   getSessionSpaceId(sessionId: string): Promise<string | null>;
@@ -220,6 +221,7 @@ export async function resolvePermissionAccess(input: {
   user: PermissionSubject | null;
   context: { spaceId: string; sessionId?: string };
 }): Promise<PermissionAccess> {
+  if (await input.store.isSpaceSuspended?.(input.context.spaceId)) return { role: null, permissions: [] };
   if (input.user?.uuid) {
     const memberRole = await input.store.getSpaceMemberRole(input.context.spaceId, input.user.uuid);
     if (memberRole) {
@@ -277,6 +279,7 @@ export async function hasPermission(input: {
   permission: Permission;
   context: { spaceId: string; sessionId?: string };
 }): Promise<boolean> {
+  if (await input.store.isSpaceSuspended?.(input.context.spaceId)) return false;
   if (input.user?.uuid) {
     const memberRole = await input.store.getSpaceMemberRole(input.context.spaceId, input.user.uuid);
     if (memberRole) return roleHasPermission(memberRole, input.permission);
@@ -311,7 +314,7 @@ export async function filterSessionsByPermission<TSession extends SpaceSessionLi
   sessions: TSession[];
   spacePolicy?: AccessPolicy | null;
 }): Promise<TSession[]> {
-  if (input.sessions.length === 0) return [];
+  if (input.sessions.length === 0 || await input.store.isSpaceSuspended?.(input.spaceId)) return [];
 
   if (input.user?.uuid && (await input.store.getSpaceMemberRole(input.spaceId, input.user.uuid)) !== null) {
     throw new Error(
@@ -335,8 +338,18 @@ export async function filterSessionsByPermission<TSession extends SpaceSessionLi
 
 type DrizzlePermissionDb = PostgresJsDatabase<Record<string, unknown>>;
 
-export function createDrizzlePermissionStore(db: DrizzlePermissionDb): PermissionStore {
+export const notSuspended = (id: SQLWrapper) => sql`not exists (
+  select 1 from v2.spaces suspended where suspended.suspended_at is not null and suspended.id = ${id}
+)`;
+
+export async function isSpaceSuspended(db: DrizzlePermissionDb, spaceId: string) {
+  const [space] = await db.select({ suspendedAt: spaces.suspendedAt }).from(spaces).where(eq(spaces.id, spaceId)).limit(1);
+  return space?.suspendedAt != null;
+}
+
+export function createDrizzlePermissionStore(db: DrizzlePermissionDb, check?: (spaceId: string) => Promise<boolean>): PermissionStore {
   return {
+    isSpaceSuspended: check ?? ((spaceId) => isSpaceSuspended(db, spaceId)),
     async getSpaceMemberRole(spaceId, userId) {
       const [member] = await db
         .select({ role: spaceMembers.role })
@@ -380,7 +393,7 @@ export async function listSpaceAudienceUserIds(
   return [...new Set([space.userUuid, ...members.map((member) => member.userId), ...extraUserIds])];
 }
 
-export function createBatchDrizzlePermissionStore(db: DrizzlePermissionDb): PermissionStore & {
+export function createBatchDrizzlePermissionStore(db: DrizzlePermissionDb, check?: (spaceId: string) => Promise<boolean>): PermissionStore & {
   filterSessionsByPermission<TSession extends SpaceSessionLike>(input: Omit<Parameters<typeof filterSessionsByPermission<TSession>>[0], "store">): Promise<TSession[]>;
   /**
    * Decide `permission` for many spaces in at most two queries: one membership
@@ -393,13 +406,13 @@ export function createBatchDrizzlePermissionStore(db: DrizzlePermissionDb): Perm
     spaceIds: readonly string[];
   }): Promise<string[]>;
 } {
-  const store = createDrizzlePermissionStore(db);
+  const store = createDrizzlePermissionStore(db, check);
   const queryDb = db;
 
   return {
     ...store,
     async filterSessionsByPermission<TSession extends SpaceSessionLike>(input: Omit<Parameters<typeof filterSessionsByPermission<TSession>>[0], "store">) {
-      if (input.sessions.length === 0) return [];
+      if (input.sessions.length === 0 || await store.isSpaceSuspended?.(input.spaceId)) return [];
       if (input.user?.uuid && (await store.getSpaceMemberRole(input.spaceId, input.user.uuid)) !== null) {
         throw new Error(
           "filterSessionsByPermission must not be called for space members. " +
@@ -435,6 +448,7 @@ export function createBatchDrizzlePermissionStore(db: DrizzlePermissionDb): Perm
         const members = await queryDb
           .select({ spaceId: spaceMembers.spaceId, role: spaceMembers.role })
           .from(spaceMembers)
+          .innerJoin(spaces, and(eq(spaces.id, spaceMembers.spaceId), isNull(spaces.suspendedAt)))
           .where(
             and(eq(spaceMembers.userId, input.user.uuid), inArray(spaceMembers.spaceId, unique)),
           );
@@ -457,6 +471,7 @@ export function createBatchDrizzlePermissionStore(db: DrizzlePermissionDb): Perm
             anonymousUserRole: accessPolicies.anonymousUserRole,
           })
           .from(accessPolicies)
+          .innerJoin(spaces, and(eq(spaces.id, accessPolicies.resourceId), isNull(spaces.suspendedAt)))
           .where(
             and(
               eq(accessPolicies.resourceType, "space"),

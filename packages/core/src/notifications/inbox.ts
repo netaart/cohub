@@ -1,5 +1,6 @@
 import { and, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { inboxItems } from "@cohub/db";
+import { notSuspended } from "../permissions/index.js";
 import {
   NOTIFICATION_KINDS,
   type InboxItem,
@@ -83,7 +84,7 @@ export async function toInboxItems(db: NotificationDb, rows: readonly InboxItemR
 export async function readInboxSummary(db: NotificationDb, recipientId: string): Promise<InboxSummary> {
   const unread = db.select({ id: inboxItems.id })
     .from(inboxItems)
-    .where(and(eq(inboxItems.recipientId, recipientId), isNull(inboxItems.readAt), knownKind))
+    .where(and(eq(inboxItems.recipientId, recipientId), isNull(inboxItems.readAt), knownKind, notSuspended(inboxItems.spaceId)))
     .limit(UNREAD_SCAN_LIMIT)
     .as("unread");
   const [row] = await db.select({ count: sql<number>`count(*)::int` }).from(unread);
@@ -97,7 +98,7 @@ export async function listInboxItems(db: NotificationDb, recipientId: string, op
   cursor?: string | null;
   limit: number;
 }) {
-  const conditions: SQL[] = [eq(inboxItems.recipientId, recipientId), knownKind];
+  const conditions: SQL[] = [eq(inboxItems.recipientId, recipientId), knownKind, notSuspended(inboxItems.spaceId)];
   if (options.unread) conditions.push(isNull(inboxItems.readAt));
   if (options.cursor) {
     const [at, id] = options.cursor.split("|");

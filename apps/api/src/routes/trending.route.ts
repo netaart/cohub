@@ -16,6 +16,7 @@ import { redisCommandClient } from "../redis.js";
 import { asUsageCredential, GENERATION_TRENDING_SCOPE, LLM_TRENDING_SCOPE, publicUsageLabel } from "../usage-aggregation.js";
 import { resolveHarness } from "@cohub/protocol/runtime";
 
+import { withoutSuspendedSpaces } from "../space-suspension.js";
 const router = new Hono();
 
 const TRENDING_HTTP_CACHE_MAX_AGE_SECONDS = 5 * 60;
@@ -390,9 +391,14 @@ async function loadGenerationTrendingModels() {
 
 // ─── Routes ───────────────────────────────────────────────────────────
 
+async function visibleRankings<T extends { spaceId: string }>(rows: T[]) {
+  const ids = new Set(await withoutSuspendedSpaces(rows.map((r) => r.spaceId)));
+  return rows.filter((r) => ids.has(r.spaceId)).map((row, i) => ({ ...row, rank: i + 1 }));
+}
+
 router.get("/spaces", async (c) => {
-  setTrendingCacheHeaders(c);
-  return c.json(await getCachedTrending("spaces", loadTrendingSpaces));
+  c.header("Cache-Control", "no-cache");
+  return c.json(await visibleRankings(await getCachedTrending("spaces", loadTrendingSpaces)));
 });
 
 router.get("/users", async (c) => {
@@ -406,8 +412,8 @@ router.get("/models", async (c) => {
 });
 
 router.get("/generations/spaces", async (c) => {
-  setTrendingCacheHeaders(c);
-  return c.json(await getCachedTrending("generations-spaces", loadGenerationTrendingSpaces));
+  c.header("Cache-Control", "no-cache");
+  return c.json(await visibleRankings(await getCachedTrending("generations-spaces", loadGenerationTrendingSpaces)));
 });
 
 router.get("/generations/users", async (c) => {

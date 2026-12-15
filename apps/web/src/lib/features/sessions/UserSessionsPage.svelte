@@ -5,6 +5,8 @@ import {
 	type UserSessionListItem,
 } from "@neta-art/cohub";
 import { onMount, untrack } from "svelte";
+import { createWorkspaceAccess } from "#lib/access/workspace-access.svelte.ts";
+import AccessStateView from "#lib/components/AccessStateView.svelte";
 import { useSpaceTheme } from "#lib/custom-theme/page-space.svelte.ts";
 import ChatsPane from "#lib/features/sessions/ChatsPane.svelte";
 import {
@@ -75,7 +77,14 @@ const workspaceData = $derived(
 			}
 		: null,
 );
-useSpaceTheme(() => workspaceData?.spaceId ?? null);
+const workspaceAccess = createWorkspaceAccess(
+	() => workspaceData?.spaceId ?? null,
+);
+useSpaceTheme(() =>
+	workspaceAccess.state.kind === "full"
+		? (workspaceData?.spaceId ?? null)
+		: null,
+);
 const showEmpty = $derived(
 	!target && !resolving && !routeSessionId && !list.view.loading,
 );
@@ -138,6 +147,7 @@ async function confirmSession(seq: number, cached: SessionRecord) {
 	try {
 		await adoptServerSession(seq, cached.id);
 	} catch (error) {
+		if (error instanceof HttpError && error.code === "space_suspended") return;
 		// Only a definite 403/404 drops local data.
 		const gone =
 			error instanceof HttpError &&
@@ -149,6 +159,11 @@ async function confirmSession(seq: number, cached: SessionRecord) {
 }
 
 async function leaveFailedSession(sessionId: string, error: unknown) {
+	if (error instanceof HttpError && error.code === "space_suspended") {
+		const spaceId = (error.body as { spaceId?: unknown }).spaceId;
+		if (typeof spaceId === "string")
+			return openInSpace(buildSpaceSessionRoute(spaceId, sessionId));
+	}
 	console.warn("[sessions] failed to open session", error);
 	failedOpenIds.add(sessionId);
 	resolving = false;
@@ -231,7 +246,9 @@ onMount(() => list.retain());
 	{#if !workspaceData}<title>Chats · Cohub</title>{/if}
 </svelte:head>
 
-{#if workspaceData}
+{#if workspaceData && workspaceAccess.state.kind !== "full"}
+	<AccessStateView state={workspaceAccess.state} retry={workspaceAccess.retry} />
+{:else if workspaceData}
 	<SpaceWorkspacePage data={workspaceData} scope={chatsWorkspaceScope} />
 {:else if !isDesktop}
 	<div class="h-full min-h-0 w-full overflow-hidden bg-bg-primary">

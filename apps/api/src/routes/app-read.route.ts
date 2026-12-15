@@ -99,10 +99,10 @@ async function resolvePublishedAppBySlug(c: Context) {
     .innerJoin(apps, and(eq(apps.spaceId, spaces.id), eq(apps.slug, appSlug), eq(apps.status, "published")))
     .where(eq(userProfiles.username, username))
     .limit(1);
-  if (row) return { ...row, redirectTo: undefined };
+  if (row) return row.space.suspendedAt ? null : { ...row, redirectTo: undefined };
 
   const resolved = await resolvePublicSpace(username, spaceSlug);
-  if (!resolved?.redirected) return null;
+  if (!resolved?.redirected || resolved.space.suspendedAt) return null;
   const [app] = await db
     .select()
     .from(apps)

@@ -8,6 +8,7 @@ import {
 } from "@cohub/sandbox-controller";
 import { createSandboxRpcNonce, createSandboxRpcToken } from "@cohub/sandbox-client";
 import { db } from "./db/index.js";
+import { isSpaceSuspended } from "@cohub/core/permissions";
 import { getSpaceModMountSignature } from "@cohub/core/space-mods";
 import { spaceSandboxes, spaces } from "@cohub/db";
 import { sessionsNamespace, config } from "./config.js";
@@ -488,6 +489,7 @@ async function reconcileSpaceSandboxLocked(
   lease: SandboxProvisioningLease,
   recovery?: { reason: string; source: string },
 ) {
+  if (await isSpaceSuspended(db, input.spaceId)) throw new Error("Space suspended");
   const resolved = await resolveSpaceSandboxPreferences(input.spaceId, undefined, true);
   const configuredSpec = resolved.requested.spec;
   const allowedSpec = resolved.allowedSpec;

@@ -1,7 +1,7 @@
 import { SANDBOX_PUBLIC_PORTS } from "@cohub/protocol";
 import type { AppDetailResponse } from "@neta-art/cohub";
 
-const APP_CACHE_CONTROL = "public, max-age=60, stale-while-revalidate=300";
+const APP_CACHE_CONTROL = "public, no-cache";
 const FORWARDED_REQUEST_HEADERS = [
 	"if-modified-since",
 	"if-none-match",
@@ -153,14 +153,7 @@ async function fetchStandaloneAppDetail(
 	return { status: "ok", detail };
 }
 
-/**
- * Resolves the App behind a standalone origin, serving from the short-lived
- * cache when possible.
- *
- * A document navigation records a view through the same API call. On a cache
- * hit that call runs after the response via `waitUntil`, so recording views
- * never delays the page; it also refreshes the cached detail.
- */
+// Only static subresources may reuse routing metadata.
 export async function loadStandaloneAppDetail(
 	input: DetailRequest & { waitUntil: WaitUntil },
 ): Promise<StandaloneDetailResult> {
@@ -168,8 +161,8 @@ export async function loadStandaloneAppDetail(
 	if (!request.apiOrigin) return { status: "unavailable" };
 	const cached = readCachedDetail(input.origin);
 	if (cached === null) return { status: "not_found" };
-	if (!cached) return fetchStandaloneAppDetail(request);
-	if (input.recordView) input.waitUntil(fetchStandaloneAppDetail(request));
+	if (!cached || input.recordView || cached.content?.kind === "port")
+		return fetchStandaloneAppDetail(request);
 	return { status: "ok", detail: cached };
 }
 

@@ -1,4 +1,5 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { notSuspended } from "./space-suspension.js";
 import { apps } from "@cohub/db";
 import { db } from "./db/index.js";
 import type { AuthUser } from "./lib/middleware.js";
@@ -11,7 +12,7 @@ export async function canViewPublishedApp(user: AuthUser | null, appId: string):
   const [app] = await db
     .select({ spaceId: apps.spaceId, status: apps.status, visibility: apps.visibility })
     .from(apps)
-    .where(eq(apps.id, appId))
+    .where(and(eq(apps.id, appId), notSuspended(apps.spaceId)))
     .limit(1);
   if (app?.status !== "published") return false;
   return !requiresSpaceAppAccess(app) || hasPermission(user, "space.view", { spaceId: app.spaceId });

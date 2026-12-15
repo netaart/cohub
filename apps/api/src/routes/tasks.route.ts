@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { db } from "../db/index.js";
+import { isSpaceSuspended, notSuspended, spaceSuspended } from "../space-suspension.js";
 import { taskRuns } from "@cohub/db";
 import { eq, and, desc, inArray, lt, or, type SQL } from "drizzle-orm";
 import { getOptionalAuth, useAuth, requireValidId, authzDenied } from "../lib/middleware.js";
@@ -152,6 +153,7 @@ router.get("/", async (c) => {
   } else {
     conditions = [eq(taskRuns.userUuid, userId), inArray(taskRuns.spaceId, appTaskSpaces)];
   }
+  conditions.push(notSuspended(taskRuns.spaceId));
   applyTaskFilters({ conditions, taskRunIds, sessionId, cronJobId, taskType, status, cursor: cursorValue });
   const rows = await db
     .select()
@@ -190,6 +192,7 @@ router.get("/:taskId", async (c) => {
   if (!run) return c.json({ message: "task run not found" }, 404);
 
   if (run.spaceId) {
+    if (await isSpaceSuspended(run.spaceId)) return spaceSuspended(c);
     const owner = isTaskRunOwner(user, run);
     const perSpace = owner
       || await hasPermission(user, "taskrun.view", { spaceId: run.spaceId, sessionId: run.sessionId ?? undefined });

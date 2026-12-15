@@ -35,7 +35,7 @@ async function loadInvitationSpace(spaceId: string) {
     .leftJoin(userProfiles, eq(userProfiles.userUuid, spaces.userUuid))
     .where(eq(spaces.id, spaceId))
     .limit(1);
-  return space ?? null;
+  return space?.space.suspendedAt ? null : space ?? null;
 }
 
 const location = (space: typeof spaces.$inferSelect, ownerUsername: string | null) => ({

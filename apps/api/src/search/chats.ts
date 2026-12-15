@@ -138,7 +138,7 @@ export function buildChatSearchQuery(input: ChatSearchInput) {
       w.start > 1 AS "snippetClippedStart",
       w.start + ${SNIPPET_WINDOW} <= length(t.user_text) AS "snippetClippedEnd"
     FROM ranked r
-    JOIN v2.spaces sp ON sp.id = r.space_id
+    JOIN v2.spaces sp ON sp.id = r.space_id AND sp.suspended_at IS NULL
     LEFT JOIN v2.session_turns t ON t.id = r.turn_id
     LEFT JOIN LATERAL (
       SELECT greatest(1, strpos(lower(t.user_text), lower(${q})) - ${SNIPPET_LEAD}) AS start

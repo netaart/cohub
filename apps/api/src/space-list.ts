@@ -16,6 +16,7 @@ export type SpaceListRow = {
   description: string | null;
   created_at: Date | string;
   updated_at: Date | string;
+  suspended_at: Date | string | null;
   last_activity_at: Date | string | null;
   avatar_url: string | null;
   owner_display_name: string | null;
@@ -128,7 +129,7 @@ function membershipPage(input: {
       ${filter === "mine" ? sql`and s.user_uuid = ${userUuid}` : sql``}
       ${exactName ? sql`and s.name = ${exactName}` : sql``}
       ${query
-        ? sql`and (s.name ilike ${pattern} or s.description ilike ${pattern} or s.slug ilike ${pattern} or o.display_name ilike ${pattern} or o.username ilike ${pattern})`
+        ? sql`and (s.name ilike ${pattern} or (s.suspended_at is null and s.description ilike ${pattern}) or s.slug ilike ${pattern} or o.display_name ilike ${pattern} or o.username ilike ${pattern})`
         : sql``}
       ${cursor ? sql`and (sm.created_at, sm.space_id) < (${cursor.at}::timestamptz, ${cursor.id}::uuid)` : sql``}
     order by sm.created_at desc nulls last, sm.space_id desc nulls last
@@ -139,10 +140,10 @@ function membershipPage(input: {
 function hydrateQuery(userUuid: string, page: SQL) {
   return sql`
     with page as (${page})
-    select s.id, s.user_uuid, s.name, s.slug,
-      nullif(left(regexp_replace(coalesce(s.description, ''), '\\s+', ' ', 'g'), 220), '') description,
+    select s.id, s.user_uuid, s.name, s.slug, s.suspended_at,
+      case when s.suspended_at is null then nullif(left(regexp_replace(coalesce(s.description, ''), '\\s+', ' ', 'g'), 220), '') end description,
       s.created_at, s.updated_at, s.last_activity_at,
-      nullif(trim(coalesce(s.meta #>> '{publicProfile,avatarUrl}', '')), '') avatar_url,
+      case when s.suspended_at is null then nullif(trim(coalesce(s.meta #>> '{publicProfile,avatarUrl}', '')), '') end avatar_url,
       up.display_name owner_display_name, up.username owner_username, up.avatar_url owner_avatar_url,
       ${hasUserLabel(userUuid, PINNED, sql`s.id`)} is_pinned,
       ${hasUserLabel(userUuid, ARCHIVED, sql`s.id`)} is_archived,

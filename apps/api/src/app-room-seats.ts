@@ -1,4 +1,5 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { notSuspended } from "./space-suspension.js";
 import type { Context } from "hono";
 import { apps, spaces, userProfiles } from "@cohub/db";
 import { AppRoomStore, type AppRoomSeat } from "@cohub/infra/app-room";
@@ -68,7 +69,7 @@ export const seatOf = (roomId: string, caller: HostedCaller): AppRoomSeat => {
 };
 
 async function publishedApp(appId: string) {
-  const [app] = await db.select({ id: apps.id, status: apps.status, spaceId: apps.spaceId, slug: apps.slug }).from(apps).where(eq(apps.id, appId)).limit(1);
+  const [app] = await db.select({ id: apps.id, status: apps.status, spaceId: apps.spaceId, slug: apps.slug }).from(apps).where(and(eq(apps.id, appId), notSuspended(apps.spaceId))).limit(1);
   return app?.status === "published" ? app : null;
 }
 

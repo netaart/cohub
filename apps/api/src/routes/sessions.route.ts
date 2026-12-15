@@ -5,6 +5,7 @@ import { createLogger } from "@cohub/infra/logging";
 import { randomUUID } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { SessionRunningError } from "@cohub/core/labels";
+import { isSpaceSuspended, spaceSuspended } from "../space-suspension.js";
 import { hasPermission, resolvePermissionAccess } from "../permissions.js";
 import { getAppSessionAppId, getOptionalAuth, useAuth, requireValidId, authzDenied } from "../lib/middleware.js";
 import {
@@ -162,6 +163,7 @@ router.get("/:id", async (c) => {
 
   const session = await getSpaceSessionById(sessionId);
   if (!session) return c.json({ message: "session not found" }, 404);
+  if (await isSpaceSuspended(session.spaceId)) return spaceSuspended(c, session.spaceId);
   if (!(await hasPermission(user, "session.view", { spaceId: session.spaceId, sessionId: session.id }))) {
     return authzDenied(c);
   }

@@ -128,7 +128,7 @@ function handleRowClick(event: MouseEvent, id: string) {
 }
 
 function menuFor(space: SpaceRecord, target: HTMLElement) {
-	return selecting ? null : menu(space, target);
+	return selecting || space.suspendedAt ? null : menu(space, target);
 }
 
 function onScroll(event: Event) {
@@ -217,7 +217,9 @@ function onScroll(event: Event) {
 						>
 							<ListRowText title={name}>
 								{#snippet meta()}
-									{#if space.isPinned && filter !== "pinned"}
+									{#if space.suspendedAt}
+										<span class="tag text-error-700">{m.space_suspended_label({}, { locale })}</span>
+									{:else if space.isPinned && filter !== "pinned"}
 										<Pin class="h-3 w-3" aria-label={m.spaces_section_pinned({}, { locale })} />
 									{/if}
 									{#if space.lastActivityAt}
@@ -225,12 +227,14 @@ function onScroll(event: Event) {
 									{/if}
 								{/snippet}
 								{#snippet subtitle()}
-									<span class={second.quiet ? "text-text-placeholder" : ""} title={second.quiet ? undefined : second.text}>{second.text}</span>
+									{#if !space.suspendedAt}
+										<span class={second.quiet ? "text-text-placeholder" : ""} title={second.quiet ? undefined : second.text}>{second.text}</span>
+									{/if}
 								{/snippet}
 							</ListRowText>
 						</a>
 						{#snippet trailing()}
-							{#if !compact}
+							{#if !compact && !space.suspendedAt}
 								<button
 									type="button"
 									class="flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-text-tertiary transition-[opacity,background-color,color] duration-100 hover:bg-bg-active hover:text-text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 data-[context-open]:bg-bg-active data-[context-open]:text-text-primary data-[context-open]:opacity-100 {selecting ? 'pointer-events-none opacity-0' : 'opacity-0 group-hover/row:opacity-100'}"

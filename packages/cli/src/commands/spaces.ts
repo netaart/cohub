@@ -882,7 +882,7 @@ export function registerSpaces(program: Command): void {
           return true;
         });
         if (jsonRequested(opts)) return outJson(filtered);
-        table(filtered, [
+        table(filtered.map((space) => space.suspendedAt ? { ...space, name: `${space.name ?? space.id} [suspended]` } : space), [
           { key: "id", label: "ID" },
           { key: "name", label: "Name" },
           { key: "description", label: "Description", format: (value) => truncateText(value, SPACE_DESCRIPTION_COLUMN_WIDTH) },

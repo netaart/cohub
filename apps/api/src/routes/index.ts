@@ -40,8 +40,11 @@ import referencesRouter from "./references.route.js";
 import desktopCommandsRouter from "./desktop-commands.route.js";
 import roomsRouter from "./rooms.route.js";
 import previewRouter from "./preview.route.js";
+import { installSpaceChecks } from "../space-suspension.js";
 
 const router = new Hono();
+
+installSpaceChecks(router);
 
 router.route("/", healthRouter);
 router.route("/api/models/status", modelsStatusRouter);

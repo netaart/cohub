@@ -63,6 +63,10 @@ export function confirmSpaceAddress(
 			if (error instanceof HttpError && error.status === 404)
 				forgetUnconfirmedAddress(address);
 			settleAddress(address);
+			if (error instanceof HttpError && error.code === "space_suspended") {
+				const id = (error.body as { spaceId?: unknown }).spaceId;
+				if (typeof id === "string") return id;
+			}
 			return null;
 		})
 		.finally(() => verifying.delete(key));

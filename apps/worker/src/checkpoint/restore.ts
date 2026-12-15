@@ -276,7 +276,7 @@ export async function restoreWorkspaceFromCheckpoint(input: {
   const [checkpoint] = await db.select().from(checkpoints).where(eq(checkpoints.id, input.checkpointId)).limit(1);
   if (!checkpoint) throw new Error("checkpoint not found");
   const [sourceSpace] = await db.select().from(spaces).where(eq(spaces.id, checkpoint.spaceId)).limit(1);
-  if (!sourceSpace) throw new Error("checkpoint source space not found");
+  if (!sourceSpace || sourceSpace.suspendedAt) throw new Error("checkpoint source space unavailable");
   await timed("restoreObjects", () => prepareCheckpointRepo({ sourceSpaceId: sourceSpace.id, targetRepoDir: input.targetRepoDir, commitHash: checkpoint.commitHash, compact: false }));
   await timed("restoreArchive", () => archiveCommit({ repoDir: input.targetRepoDir, commitHash: checkpoint.commitHash, restoreTmpDir: input.restoreTmpDir }));
   const assetManifest = await readJson<AssetManifest>(join(input.restoreTmpDir, CHECKPOINT_ASSET_MANIFEST_PATH), { version: 1, assets: [] });

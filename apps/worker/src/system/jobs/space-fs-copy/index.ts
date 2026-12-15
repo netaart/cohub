@@ -20,6 +20,8 @@ import {
 import { COHUB_AGENT_TURNS_QUEUE, createBullmqConnectionOptions } from "@cohub/infra/bullmq";
 import { createLogger } from "@cohub/infra/logging";
 import type { SpaceFsCopyResult, SpaceFsCopyStats } from "@cohub/protocol/fs";
+import { isSpaceSuspended } from "@cohub/core/permissions";
+import { db } from "../../../db.js";
 import { config } from "../../../config.js";
 import { getSpaceWorkspaceDir } from "../../../git.js";
 import { redisCommandClient } from "../../../redis.js";
@@ -62,6 +64,7 @@ function getAgentQueueEvents() {
 }
 
 async function openRoot(spaceId: string, visibility: "full" | "filtered"): Promise<CopyRoot> {
+  if (await isSpaceSuspended(db, spaceId)) throw new CopyRequestError(403, "space_suspended", "Space suspended");
   const root = await realpath(getSpaceWorkspaceDir(spaceId)).catch(() => {
     throw new CopyRequestError(404, "space_not_found", "space directory not found");
   });

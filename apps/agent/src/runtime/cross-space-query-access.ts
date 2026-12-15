@@ -24,6 +24,7 @@ export async function resolveSpaceFileVisibility(input: {
   const spaceId = assertValidSpaceId(input.spaceId);
   const [space] = await db.select().from(spaces).where(eq(spaces.id, spaceId)).limit(1);
   if (!space) throw new Error("Space not found.");
+  if (space.suspendedAt) throw new Error("Space suspended.");
 
   const promptAuthVisibility = visibilityFromPromptAuth(input.promptAuth, spaceId);
   if (promptAuthVisibility) return promptAuthVisibility;

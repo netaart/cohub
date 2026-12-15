@@ -7,7 +7,8 @@ import type { PreviewSessionPrincipal } from "./preview-sessions.js";
 import { hasPreviewSessionPermission } from "./preview-sessions.js";
 import type { SpaceFsVisibility } from "@cohub/core/space-fs";
 import type { AppSessionPrincipal } from "./app-sessions.js";
-import { and, eq } from "drizzle-orm";
+import { isSpaceSuspended, notSuspended } from "./space-suspension.js";
+import { and, eq, isNull } from "drizzle-orm";
 import { listOfflineAppGrants } from "@cohub/core/apps";
 import { APP_ACTION_EXECUTION_SOURCE } from "@cohub/protocol/task";
 
@@ -30,7 +31,7 @@ type ScopedExecutionPrincipal = {
 
 type OfflineGrant = { viewerUserUuid: string; scopes: Permission[] };
 
-const permissionStore = createBatchDrizzlePermissionStore(db);
+const permissionStore = createBatchDrizzlePermissionStore(db, isSpaceSuspended);
 
 export type { Audience, Permission } from "@cohub/core/permissions";
 
@@ -136,11 +137,11 @@ export async function listAccessibleSpaceIds(userUuid: string): Promise<string[]
   const owned = await db
     .select({ id: spaces.id })
     .from(spaces)
-    .where(eq(spaces.userUuid, userUuid));
+    .where(and(eq(spaces.userUuid, userUuid), isNull(spaces.suspendedAt)));
   const member = await db
     .select({ id: spaceMembers.spaceId })
     .from(spaceMembers)
-    .where(eq(spaceMembers.userId, userUuid));
+    .where(and(eq(spaceMembers.userId, userUuid), notSuspended(spaceMembers.spaceId)));
   return Array.from(new Set([...owned.map((item) => item.id), ...member.map((item) => item.id)]));
 }
 
@@ -232,7 +233,7 @@ const getActiveAppState = (appSession: CachedAppSessionPrincipal): Promise<Resol
     const [app] = await db
       .select({ status: apps.status, spaceId: apps.spaceId, appScopes: apps.appScopes })
       .from(apps)
-      .where(eq(apps.id, appSession.appId))
+      .where(and(eq(apps.id, appSession.appId), notSuspended(apps.spaceId)))
       .limit(1);
     if (app?.status !== "published" || app.spaceId !== appSession.spaceId) return null;
     return { appScopes: normalizeAppPublisherScopes(app.appScopes as string[]) };
@@ -342,6 +343,7 @@ export async function hasPermission(
     return Boolean(user?.uuid);
   }
 
+  if (await isSpaceSuspended(context.spaceId)) return false;
   const appSession = getUserAppSession(user);
   if (appSession) return hasAppSessionScopedPermission(appSession, permission, context);
   const previewSession = getUserPreviewSession(user);
@@ -377,6 +379,7 @@ export async function resolvePermissionAccess(
   user: AuthUserProfile | null,
   context: { spaceId: string; sessionId?: string },
 ): Promise<PermissionAccess> {
+  if (await isSpaceSuspended(context.spaceId)) return { role: null, permissions: [] };
   const appSession = getUserAppSession(user);
   if (appSession) return { role: null, permissions: await resolveAppSessionScopes(appSession, context.spaceId) };
   const previewSession = getUserPreviewSession(user);
@@ -437,6 +440,7 @@ export async function filterSessionsByPermission(
   sessions: SpaceSessionRow[],
   spacePolicy?: AccessPolicyRow,
 ): Promise<SpaceSessionRow[]> {
+  if (await isSpaceSuspended(spaceId)) return [];
   const appSession = getUserAppSession(user);
   if (appSession) {
     return await hasAppSessionScopedPermission(appSession, permission, { spaceId }) ? sessions : [];
@@ -498,7 +502,7 @@ export async function filterSpaceIdsByPermission(
 
   const previewSession = getUserPreviewSession(user);
   if (previewSession) {
-    return hasPreviewSessionPermission(previewSession, permission, previewSession.spaceId)
+    return !await isSpaceSuspended(previewSession.spaceId) && hasPreviewSessionPermission(previewSession, permission, previewSession.spaceId)
       ? spaceIds.filter((id) => id === previewSession.spaceId)
       : [];
   }
@@ -510,6 +514,6 @@ export async function filterSpaceIdsByPermission(
   }
   return Array.from(new Set([
     ...userAllowed,
-    ...(spaceIds.includes(execution.spaceId) ? [execution.spaceId] : []),
+    ...(spaceIds.includes(execution.spaceId) && !await isSpaceSuspended(execution.spaceId) ? [execution.spaceId] : []),
   ])).sort((a, b) => spaceIds.indexOf(a) - spaceIds.indexOf(b));
 }

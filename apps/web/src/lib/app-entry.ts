@@ -37,9 +37,14 @@ const PUBLIC_HOME = "/";
 function localSpaceEntryRoute(): string | null {
 	const userKey = authStore.userUuid;
 	const recent = userKey ? getRecentSpace(userKey) : null;
-	if (recent?.spaceId) return buildSpaceLandingRoute(recent.spaceId);
 	const cached = getCachedSpaceList();
-	return cached?.[0]?.id ? buildSpaceLandingRoute(cached[0].id) : null;
+	if (
+		recent?.spaceId &&
+		!cached?.find((item) => item.id === recent.spaceId)?.suspendedAt
+	)
+		return buildSpaceLandingRoute(recent.spaceId);
+	const first = cached?.find((item) => !item.suspendedAt);
+	return first ? buildSpaceLandingRoute(first.id) : null;
 }
 
 /** Local recent/cache first, then GET /api/spaces/default (ensures Home). */

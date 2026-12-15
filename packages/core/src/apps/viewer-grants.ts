@@ -1,6 +1,6 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import { apps, appViewerGrants } from "@cohub/db";
+import { apps, appViewerGrants, spaces } from "@cohub/db";
 import {
   createDrizzlePermissionStore,
   intersectPermissionScopes,
@@ -55,6 +55,7 @@ export async function resolveDelegatedAppScopesAtUseTime(input: {
   const [app] = await input.db
     .select({ status: apps.status, spaceId: apps.spaceId, appScopes: apps.appScopes })
     .from(apps)
+    .innerJoin(spaces, and(eq(spaces.id, apps.spaceId), isNull(spaces.suspendedAt)))
     .where(eq(apps.id, input.appId))
     .limit(1);
   const decision = delegatedAppAuthorization(app, input.spaceId);
@@ -140,6 +141,7 @@ export async function listOfflineAppGrants(input: {
   const [app] = await input.db
     .select({ status: apps.status, spaceId: apps.spaceId })
     .from(apps)
+    .innerJoin(spaces, and(eq(spaces.id, apps.spaceId), isNull(spaces.suspendedAt)))
     .where(eq(apps.id, input.appId))
     .limit(1);
   if (app?.status !== "published" || app.spaceId !== input.executionSpaceId) return [];

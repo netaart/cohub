@@ -40,6 +40,7 @@ function recentVisits() {
 function listFields(space: SpaceRecord): Partial<SpaceRecord> {
 	return {
 		name: space.name,
+		suspendedAt: space.suspendedAt ?? null,
 		slug: space.slug,
 		description: space.description,
 		publicProfile: space.publicProfile,
@@ -260,6 +261,10 @@ class SpacesInbox {
 				merge: (current) => ({ ...current, ...fields }),
 			});
 		} catch (error) {
+			if (error instanceof HttpError && error.code === "space_suspended") {
+				this.list.invalidate();
+				return;
+			}
 			if (
 				error instanceof HttpError &&
 				(error.status === 403 || error.status === 404)
