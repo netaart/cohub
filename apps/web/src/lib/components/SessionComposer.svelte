@@ -9,7 +9,7 @@ import type {
 	SpaceMember,
 } from "@neta-art/cohub";
 import { Maximize2, Mic, Minimize2, Plus, ScrollText, X } from "lucide-svelte";
-import { flushSync, onMount, type Snippet, untrack } from "svelte";
+import { flushSync, onDestroy, onMount, type Snippet, untrack } from "svelte";
 import ComposerModeMenu from "#lib/components/composer/ComposerModeMenu.svelte";
 import ComposerPicker from "#lib/components/composer/ComposerPicker.svelte";
 import ComposerSubmitButton from "#lib/components/composer/ComposerSubmitButton.svelte";
@@ -63,6 +63,12 @@ import {
 import { connectionService } from "#lib/features/connections/connector-copy.ts";
 import * as account from "#lib/features/settings/account-data.ts";
 import type { PromptQuickAction } from "#lib/features/space/modules/prompt-template-controller.svelte.ts";
+import VoiceCallBar from "#lib/features/voice-call/VoiceCallBar.svelte";
+import {
+	type VoiceCallError,
+	VoiceCallSession,
+} from "#lib/features/voice-call/voice-call.svelte.ts";
+import { haptic } from "#lib/haptics.ts";
 import {
 	canOpenHostPermissionSettings,
 	openHostPermissionSettings,
@@ -330,6 +336,11 @@ let voiceDraft = "";
 let voiceButtonEl = $state<HTMLButtonElement | null>(null);
 let voiceError = $state<string | null>(null);
 let voiceDenied = $state(false);
+let voiceCall = $state<VoiceCallSession | null>(null);
+let voiceCallOrb = $state<HTMLElement | null>(null);
+let voiceCallArmed = $state(false);
+let voiceCallHoldTimer: number | null = null;
+let swallowVoiceClick = false;
 const composerInsertRanges = new Map<
 	string,
 	{ start: number; end: number; text: string }
@@ -783,8 +794,13 @@ function renderVoiceText() {
 
 $effect(() => {
 	void sessionId;
-	untrack(closeVoiceInput);
+	untrack(() => {
+		closeVoiceInput();
+		voiceCall?.end();
+	});
 });
+
+onDestroy(() => voiceCall?.end());
 
 async function startVoiceInput() {
 	if (disabled || sending || voiceState !== "idle") return;
@@ -877,6 +893,92 @@ function stopVoiceIndicator() {
 	voiceLatest = null;
 	voiceState = "idle";
 	setVoiceLevel(0);
+}
+
+const VOICE_CALL_HOLD_MS = 600;
+
+function armVoiceCall(event: PointerEvent) {
+	prewarmVoiceInput();
+	cancelVoiceCallHold();
+	if (event.button !== 0 || !sessionId || !currentSpaceId || voiceCall) return;
+	if (disabled || voiceState !== "idle") return;
+	voiceCallHoldTimer = window.setTimeout(() => {
+		voiceCallHoldTimer = null;
+		voiceCallArmed = true;
+		haptic("confirm");
+	}, VOICE_CALL_HOLD_MS);
+}
+
+function cancelVoiceCallHold() {
+	if (voiceCallHoldTimer != null) window.clearTimeout(voiceCallHoldTimer);
+	voiceCallHoldTimer = null;
+	voiceCallArmed = false;
+}
+
+function releaseVoiceCallHold() {
+	const armed = voiceCallArmed;
+	cancelVoiceCallHold();
+	if (!armed) return;
+	swallowVoiceClick = true;
+	window.setTimeout(() => {
+		swallowVoiceClick = false;
+	}, 400);
+	startVoiceCall();
+}
+
+function handleVoiceButtonClick() {
+	if (swallowVoiceClick) {
+		swallowVoiceClick = false;
+		return;
+	}
+	toggleVoiceInput();
+}
+
+function startVoiceCall() {
+	if (!sessionId || !currentSpaceId || voiceCall) return;
+	closeVoiceInput();
+	voiceError = null;
+	voiceDenied = false;
+	try {
+		const call: VoiceCallSession = new VoiceCallSession({
+			spaceId: currentSpaceId,
+			sessionId,
+			onLevel: (level) =>
+				voiceCallOrb?.style.setProperty(
+					"--voice-level",
+					Math.min(1, Math.sqrt(level) * 2.5).toFixed(3),
+				),
+			onEnded: (error) => {
+				if (voiceCall === call) voiceCall = null;
+				if (!error) return;
+				voiceDenied = error.code === "microphone_denied";
+				voiceError = voiceCallErrorMessage(error);
+			},
+		});
+		voiceCall = call;
+	} catch {
+		voiceError = m.voice_call_error_unavailable({}, { locale });
+	}
+}
+
+function voiceCallErrorMessage(error: VoiceCallError) {
+	switch (error.code) {
+		case "microphone_denied":
+			return m.permission_microphone_denied({}, { locale });
+		case "unauthorized":
+			return m.voice_call_error_unauthorized({}, { locale });
+		case "forbidden":
+		case "not_found":
+			return m.voice_call_error_forbidden({}, { locale });
+		case "time_limit":
+			return m.voice_call_error_time_limit({}, { locale });
+		case "idle":
+			return m.voice_call_error_idle({}, { locale });
+		case "replaced":
+			return m.voice_call_error_replaced({}, { locale });
+		default:
+			return m.voice_call_error_unavailable({}, { locale });
+	}
 }
 
 function closeVoiceInput() {
@@ -1575,6 +1677,9 @@ const hideQuickActionsForShortViewport = $derived(
 			{/if}
 		{/if}
 
+		{#if voiceCall}
+			<VoiceCallBar call={voiceCall} bind:orb={voiceCallOrb} />
+		{:else}
 		<ComposerSurface bind:element={surfaceEl} onsubmit={submitDraft}>
 			{#if viewportContexts.length > 0}
 				<div class="mb-1.5 px-3 pt-1" data-drawer-swipe-ignore>
@@ -1952,16 +2057,19 @@ const hideQuickActionsForShortViewport = $derived(
 							<button
 								type="button"
 								bind:this={voiceButtonEl}
-								class={`voice-record-button relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border disabled:cursor-not-allowed disabled:opacity-50 ${voiceState === 'listening' ? 'voice-record-button-live border-brand/45 bg-brand text-brand-contrast-fg' : voiceState === 'idle' ? 'border-transparent text-text-tertiary hover:bg-bg-hover hover:text-text-primary' : 'border-border-subtle bg-bg-hover-strong text-text-secondary'}`}
+								class={`voice-record-button relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border disabled:cursor-not-allowed disabled:opacity-50 ${voiceState === 'listening' || voiceCallArmed ? 'voice-record-button-live border-brand/45 bg-brand text-brand-contrast-fg' : voiceState === 'idle' ? 'border-transparent text-text-tertiary hover:bg-bg-hover hover:text-text-primary' : 'border-border-subtle bg-bg-hover-strong text-text-secondary'}`}
 								disabled={voiceState === "idle" && (disabled || sending)}
 								title={voiceState === "idle" ? m.composer_start_voice({}, { locale }) : m.composer_stop_voice({}, { locale })}
 								aria-label={voiceState === "idle" ? m.composer_start_voice({}, { locale }) : m.composer_stop_voice({}, { locale })}
 								aria-pressed={voiceState !== "idle"}
 								oncontextmenu={(event) => event.preventDefault()}
 								onpointerenter={prewarmVoiceInput}
-								onpointerdown={prewarmVoiceInput}
+								onpointerdown={armVoiceCall}
+								onpointerup={releaseVoiceCallHold}
+								onpointerleave={cancelVoiceCallHold}
+								onpointercancel={cancelVoiceCallHold}
 								onfocus={prewarmVoiceInput}
-								onclick={toggleVoiceInput}
+								onclick={handleVoiceButtonClick}
 							>
 								<Mic class="h-4 w-4" />
 							</button>
@@ -1977,6 +2085,7 @@ const hideQuickActionsForShortViewport = $derived(
 				</div>
 			</div>
 		</ComposerSurface>
+		{/if}
 	</div>
 </div>
 
@@ -2006,7 +2115,7 @@ const hideQuickActionsForShortViewport = $derived(
 	}
 
 	.voice-record-button {
-		touch-action: manipulation;
+		touch-action: none;
 		-webkit-user-select: none;
 		user-select: none;
 		-webkit-touch-callout: none;

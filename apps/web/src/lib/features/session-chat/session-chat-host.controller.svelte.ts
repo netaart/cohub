@@ -684,7 +684,11 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		const latestTurn = mergeComposerTurnSources(
 			activeSessionState?.turns ?? [],
 			activeTurnIndex,
-		).findLast((turn) => readSessionTurnOrigin(turn.meta)?.kind !== "reply");
+		).findLast(
+			(turn) =>
+				readSessionTurnOrigin(turn.meta)?.kind !== "reply" &&
+				turn.executionKind !== "voice",
+		);
 		const modeKey = `${sessionKey}:${latestTurn ? getTurnRenderKey(latestTurn) : "none"}:${latestTurn?.executionKind ?? "agent"}`;
 		if (restoredComposerModeKey === modeKey) return;
 		untrack(() => {

@@ -1,5 +1,6 @@
 import type { CohubEnvironment } from "./environment.js";
-import { resolveVoiceInputWebsocketUrl } from "./environment.js";
+import { resolveVoiceCallWebsocketUrl, resolveVoiceInputWebsocketUrl } from "./environment.js";
+import { VoiceCall, type VoiceCallCallbacks } from "./voice-call.js";
 
 export type VoiceInputEvent = {
   type: string;
@@ -596,6 +597,16 @@ export class VoiceInputClient {
 
 export class VoiceApi {
   constructor(private readonly defaults: VoiceInputCreateOptions = {}) {}
+
+  /** Starts a voice call in a Session. Call it from a user gesture so the browser allows audio. */
+  startCall(options: VoiceCallCallbacks & { spaceId: string; sessionId: string }) {
+    const { getAccessToken } = this.defaults;
+    return new VoiceCall({
+      ...options,
+      url: resolveVoiceCallWebsocketUrl({ env: this.defaults.env, url: this.defaults.url }),
+      getAccessToken: () => getAccessToken?.() ?? null,
+    });
+  }
 
   createInputClient(callbacks: VoiceInputCallbacks = {}, options: VoiceInputCreateOptions = {}) {
     return new VoiceInputClient({

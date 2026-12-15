@@ -1,5 +1,6 @@
 import { createLogger } from "@cohub/infra/logging";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import * as z from "zod";
 import { BillingAccessBlockedError, serializeBillingBlocked } from "@cohub/billing";
 import { attachSandboxPublicEndpoints } from "../../sandbox-public-network.js";
 import type {
@@ -20,6 +21,7 @@ import {
 import { abortSessionTurn, failSessionTurn, interruptSessionTurn } from "../../session-turns.js";
 import { hasPermission } from "../../permissions.js";
 import { dispatchTurnFinalized, dispatchTurnUpdated } from "../../session-output.js";
+import { openVoiceCall, recordVoiceCallTurn, VoiceCallError } from "../../session-voice.js";
 import { submitSessionPrompt, type PromptAccessMode, type SubmitSessionPromptContext } from "../../session-prompts.js";
 import { hostPromptImages } from "../../session-images.js";
 import { normalizeContentBlocks } from "@cohub/core/content/normalize";
@@ -340,6 +342,55 @@ router.post("/:spaceId/sessions/:sessionId/messages", async (c) => {
   });
 
   return c.json({ ok: true, message: messageNode });
+});
+
+const voiceCallOpenSchema = z.object({ userId: z.string().min(1) });
+const voiceCallTurnSchema = z.object({
+  userId: z.string().min(1),
+  clientMessageId: z.string().min(1).max(255),
+  userText: z.string().trim().min(1).max(20_000),
+  assistantText: z.string().max(20_000),
+  interrupted: z.boolean(),
+  startedAt: z.iso.datetime(),
+  provider: z.string().min(1).max(100),
+  model: z.string().min(1).max(255),
+});
+
+const voiceCallFailure = (c: Context, error: unknown) => {
+  if (error instanceof VoiceCallError) return c.json({ message: error.message }, error.status);
+  throw error;
+};
+
+// POST /internal/spaces/:spaceId/sessions/:sessionId/voice-call
+router.post("/:spaceId/sessions/:sessionId/voice-call", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const spaceId = c.req.param("spaceId");
+  const sessionId = c.req.param("sessionId");
+  if (!requireValidId(spaceId) || !requireValidId(sessionId)) return c.json({ message: "session not found" }, 404);
+  const body = voiceCallOpenSchema.safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ message: "userId is required" }, 400);
+  try {
+    return c.json(await openVoiceCall({ spaceId, sessionId, userId: body.data.userId }));
+  } catch (error) {
+    return voiceCallFailure(c, error);
+  }
+});
+
+// POST /internal/spaces/:spaceId/sessions/:sessionId/voice-call/turns
+router.post("/:spaceId/sessions/:sessionId/voice-call/turns", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const spaceId = c.req.param("spaceId");
+  const sessionId = c.req.param("sessionId");
+  if (!requireValidId(spaceId) || !requireValidId(sessionId)) return c.json({ message: "session not found" }, 404);
+  const body = voiceCallTurnSchema.safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ message: "invalid voice call turn" }, 400);
+  try {
+    return c.json(await recordVoiceCallTurn({ ...body.data, spaceId, sessionId, startedAt: new Date(body.data.startedAt) }));
+  } catch (error) {
+    return voiceCallFailure(c, error);
+  }
 });
 
 // POST /internal/spaces/:spaceId/sessions/:sessionId/turns/:turnId/interrupt

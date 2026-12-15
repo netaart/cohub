@@ -121,6 +121,8 @@ export { CohubClient, createCohubClient } from "./client.js";
 export { WebsocketClient, createWebsocketClient } from "./websocket.js";
 export type { WebsocketClientState } from "./websocket.js";
 export { VoiceApi, VoiceInputClient, createVoiceInputClient } from "./voice-input.js";
+export { VoiceCall } from "./voice-call.js";
+export type { VoiceCallCallbacks, VoiceCallErrorCode, VoiceCallOptions, VoiceCallState } from "./voice-call.js";
 export { UsersApi } from "./apis/users.js";
 export { AppsApi } from "./apis/apps.js";
 export { DesktopCommandsApi } from "./apis/desktop-commands.js";
@@ -353,12 +355,14 @@ export {
   COHUB_ENVIRONMENTS,
   getCohubContext,
   normalizeBaseUrl,
+  normalizeVoiceCallWebsocketUrl,
   normalizeVoiceInputWebsocketUrl,
   normalizeWebsocketUrl,
   resolveApiBaseUrl,
   resolveCohubEnvironment,
   resolveExecutionAppId,
   resolveExecutionToken,
+  resolveVoiceCallWebsocketUrl,
   resolveVoiceInputWebsocketUrl,
   resolveWebBaseUrl,
   resolveWebsocketUrl,

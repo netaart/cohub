@@ -3,7 +3,7 @@ import { AuthorizationError, verifyUserAccessToken } from "@cohub/identity";
 import { buildTraceHeaders, getTraceResponseHeaders, type TraceIdentifiers } from "@cohub/infra/tracing";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { RealtimeRoom, RealtimeRoomDescriptor, RealtimeRoomRejection } from "@cohub/protocol/realtime";
-import type { ApprovalMode, BillingPayload, HarnessKind } from "@cohub/protocol";
+import type { ApprovalMode, BillingPayload, HarnessKind, VoiceCallContextItem } from "@cohub/protocol";
 import type { GatewayAuthUser } from "./config.js";
 import { gatewayConfig } from "./config.js";
 import { verifyLocalSandboxAccessToken } from "./local-sandbox-auth.js";
@@ -503,4 +503,40 @@ export const reportLocalSandboxStatus = async (input: {
     const text = await response.text().catch(() => "");
     throw new Error(`Local sandbox status report failed ${response.status}: ${text}`);
   }
+};
+
+export class VoiceCallApiError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+const postVoiceCall = async <T>(path: string, body: Record<string, unknown>): Promise<T> => {
+  const response = await fetch(`${gatewayConfig.apiBaseUrl}/internal/spaces/${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-worker-secret": gatewayConfig.workerSecret, ...buildTraceHeaders() },
+    body: JSON.stringify(body),
+  });
+  const data = await parseJson<T & { message?: string }>(response);
+  if (!response.ok || !data) throw new VoiceCallApiError(response.status, data?.message ?? `Voice call request failed ${response.status}`);
+  return data;
+};
+
+export const openVoiceCall = (input: { spaceId: string; sessionId: string; userId: string }) =>
+  postVoiceCall<{ context: VoiceCallContextItem[] }>(`${input.spaceId}/sessions/${input.sessionId}/voice-call`, { userId: input.userId });
+
+export const recordVoiceCallTurn = (input: {
+  spaceId: string;
+  sessionId: string;
+  userId: string;
+  clientMessageId: string;
+  userText: string;
+  assistantText: string;
+  interrupted: boolean;
+  startedAt: string;
+  provider: string;
+  model: string;
+}) => {
+  const { spaceId, sessionId, ...body } = input;
+  return postVoiceCall<{ turnId: string }>(`${spaceId}/sessions/${sessionId}/voice-call/turns`, body);
 };

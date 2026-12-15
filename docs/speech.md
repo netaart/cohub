@@ -69,3 +69,17 @@ Each segment is a `generation.speech` task in the turn's Session: a generation t
 - Web: the speaker button under a reply plays the segments in order and starts as soon as the first is ready. One reply plays at a time.
 - SDK: `client.space(spaceId).session(sessionId).turn(turnId).speak()`.
 - CLI: `cohub spaces sessions turns speak <sessionId> <turnId>` waits for the audio and prints its URLs. Pass `--no-wait` to return at once. The exit code is 1 unless every segment completed.
+
+## Voice calls
+
+Holding the microphone button in a Session's composer starts a full-duplex voice call with Doubao Seeduplex. Releasing it after the haptic tick connects the call; a short press is still voice input.
+
+The browser talks to the gateway at `/voice-call/ws`: JSON text frames for control and captions, binary frames for audio (16 kHz PCM16 up, 24 kHz PCM16 down). The gateway reuses `VOLC_ASR_API_KEY`.
+
+- A call needs the right to write notes in the Session (`session.prompt.readonly`).
+- It starts from the Session's latest finished rounds that have both a question and an answer: at most 20, newest first within about 4,000 characters, since this context is billed as input on every spoken round.
+- Each round, an utterance and the reply to it, is recorded as a `voice` Turn: settled at once, never run by an agent, and read by later agent Turns as ordinary context. A reply the user talks over is recorded as `interrupted`.
+- One call per user: a new call ends the previous one. A call lasts at most 30 minutes and hangs up after 5 minutes without speech.
+- Calls are not billed. Token usage is logged when a call ends.
+
+SDK: `client.voice.startCall({ spaceId, sessionId, ...callbacks })`, called from a user gesture.

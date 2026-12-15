@@ -53,6 +53,7 @@ export * from "./platform/default-space-mods.js";
 export * from "./space-style.js";
 export * from "./space-config.js";
 export * from "./speech.js";
+export * from "./voice-call.js";
 export * from "./space-hooks.js";
 export * from "./prompt-hooks.js";
 export * from "./system-jobs.js";

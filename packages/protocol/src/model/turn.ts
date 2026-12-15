@@ -17,9 +17,9 @@ export type SessionTurnStatus =
   | "merged"
   | "cancelled";
 export type SessionTurnIntent = "steer" | "followup" | "compact";
-export type SessionTurnExecutionKind = "agent" | "direct_generation" | "note" | "system_prompt";
+export type SessionTurnExecutionKind = "agent" | "direct_generation" | "note" | "system_prompt" | "voice";
 
-export const RECORD_ONLY_TURN_KINDS = ["note", "system_prompt"] as const satisfies readonly SessionTurnExecutionKind[];
+export const RECORD_ONLY_TURN_KINDS = ["note", "system_prompt", "voice"] as const satisfies readonly SessionTurnExecutionKind[];
 export const isRecordOnlyTurn = (turn: { executionKind?: string | null }) =>
   (RECORD_ONLY_TURN_KINDS as readonly string[]).includes(turn.executionKind ?? "agent");
 

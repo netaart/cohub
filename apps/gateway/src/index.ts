@@ -64,6 +64,7 @@ import {
 } from "./board-awareness-admission.js";
 import { markChannelDegraded, touchChannelOutbound } from "./channel-health.js";
 import { handleAsrWebSocketConnection } from "./asr/session.js";
+import { handleVoiceCallConnection } from "./voice-call/session.js";
 import { handleRelayControlConnection, handleRelayDataConnection, handleRelayDataForwardConnection, handleRelayPeerConnection } from "./relay/index.js";
 import { closeRuntimeRelay, handleRuntimeConnection, handleRuntimePeer, startRuntimeStopSubscriber } from "./relay/runtime.js";
 import {
@@ -1149,6 +1150,7 @@ async function main() {
   const server = serve({ fetch: app.fetch, port: gatewayConfig.port }) as unknown as import("node:http").Server;
   const wss = new WebSocketServer({ noServer: true });
   const asrWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
+  const voiceCallWss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
   // Local sandbox relay: control (runner⇒gateway), data (runner dial-out), and
   // peer (agent/worker⇒gateway) channels. Large payloads flow on data channels.
   const relayControlWss = new WebSocketServer({ noServer: true, maxPayload: 1024 * 1024 });
@@ -1159,6 +1161,7 @@ async function main() {
   const websocketRoutes = new Map<string, WebSocketServer>([
     ["/ws", wss],
     ["/asr/ws", asrWss],
+    ["/voice-call/ws", voiceCallWss],
     ["/sandbox/relay", relayControlWss],
     ["/sandbox/relay/data", relayDataWss],
     ["/runtime/relay", runtimeWss],
@@ -1214,6 +1217,7 @@ async function main() {
 
   runtimeWss.on("connection", (socket, request) => handleRuntimeConnection(socket, request));
   asrWss.on("connection", handleAsrWebSocketConnection);
+  voiceCallWss.on("connection", handleVoiceCallConnection);
   relayControlWss.on("connection", (socket, request) => void handleRelayControlConnection(socket, request));
   relayDataWss.on("connection", (socket, request) => handleRelayDataConnection(socket, request));
 
