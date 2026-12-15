@@ -67,11 +67,15 @@ const filteredTurns = $derived.by(() => {
 $effect(() => {
 	if (!scrollEl || currentSequence == null) return;
 	if (lastScrolledSequence === currentSequence) return;
-	lastScrolledSequence = currentSequence;
-	const item = scrollEl.querySelector<HTMLElement>(
-		`[data-turn-sequence="${currentSequence}"]`,
-	);
-	item?.scrollIntoView({ block: "nearest" });
+	const list = scrollEl;
+	const sequence = currentSequence;
+	const frame = requestAnimationFrame(() => {
+		lastScrolledSequence = sequence;
+		list
+			.querySelector<HTMLElement>(`[data-turn-sequence="${sequence}"]`)
+			?.scrollIntoView({ block: "nearest" });
+	});
+	return () => cancelAnimationFrame(frame);
 });
 </script>
 

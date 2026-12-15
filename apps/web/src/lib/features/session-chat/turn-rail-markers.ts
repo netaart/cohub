@@ -12,9 +12,6 @@ export type TurnRailViewport = {
 const CURRENT_TURN_PROBE_RATIO = 0.35;
 const CURRENT_TURN_PROBE_MAX_PX = 160;
 const BOTTOM_PIN_PX = 2;
-const DOT_MAX_PITCH_PX = 16;
-const DOT_EDGE_PX = 36;
-const DOT_HIT_PX = 24;
 
 export function findCurrentTurnAnchorSequence(
 	anchors: TurnRailMarkerAnchor[],
@@ -44,15 +41,4 @@ export function findCurrentTurnAnchorSequence(
 		}
 	}
 	return anchors[Math.max(candidate, 0)].sequence;
-}
-
-export function layoutTurnRailDots(count: number, railHeight: number) {
-	const available = Math.max(0, railHeight - DOT_EDGE_PX * 2);
-	const pitch =
-		count > 1 ? Math.min(DOT_MAX_PITCH_PX, available / (count - 1)) : 0;
-	return {
-		start: DOT_EDGE_PX,
-		pitch,
-		hitHeight: pitch > 0 ? Math.min(DOT_HIT_PX, pitch) : DOT_HIT_PX,
-	};
 }

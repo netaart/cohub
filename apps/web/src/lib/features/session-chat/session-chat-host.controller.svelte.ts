@@ -705,10 +705,9 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	const chatChromeHeight = $derived(scroll.chatChromeHeight);
 	const listEl = $derived(scroll.listEl);
 	const turnIndexBySessionId = $derived(turnLoading.turnIndexBySessionId);
-	const loadingTurnSequence = $derived(turnLoading.loadingTurnSequence);
 	let currentTurnSequence = $state<number | null>(null);
 	let highlightedTurnSequence = $state<number | null>(null);
-	let showTurnBottomSheet = $state(false);
+	let showTurnList = $state(false);
 	let appliedRouteTurnKey = $state<string | null>(null);
 	let revealTurn = $state<{ sessionId: string; sequence: number } | null>(null);
 	let lastTurnIndexRefreshKey = "";
@@ -872,23 +871,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			});
 		}
 		return [...bySequence.values()].sort((a, b) => a.sequence - b.sequence);
-	});
-	const loadedTurnSequences = $derived.by(() =>
-		(activeSessionState?.turns ?? [])
-			.map((turn) => turn.sequence)
-			.sort((a, b) => a - b),
-	);
-	const loadedMinTurnSequence = $derived(loadedTurnSequences.at(0) ?? null);
-	const loadedMaxTurnSequence = $derived(loadedTurnSequences.at(-1) ?? null);
-	const unloadedOlderTurnCount = $derived.by(() => {
-		if (loadedMinTurnSequence == null) return 0;
-		return activeTurnIndex.filter((t) => t.sequence < loadedMinTurnSequence)
-			.length;
-	});
-	const unloadedNewerTurnCount = $derived.by(() => {
-		if (loadedMaxTurnSequence == null) return 0;
-		return activeTurnIndex.filter((t) => t.sequence > loadedMaxTurnSequence)
-			.length;
 	});
 	const EMPTY_INTERMEDIATE_MESSAGES: ReturnType<
 		typeof buildStreamingStoredIntermediateMessages
@@ -2085,7 +2067,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		userScrollActive = false;
 		clearProgrammaticScroll();
 		currentTurnSequence = null;
-		showTurnBottomSheet = false;
+		showTurnList = false;
 		ensureSessionModelLoaded(sessionId);
 		applySessionGenerationPolicy(sessionId);
 		// Do not let early layout growth follow the tail before the saved anchor
@@ -5126,7 +5108,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				pendingTailReconcileSessionId = null;
 				clearProgrammaticScroll();
 				currentTurnSequence = null;
-				showTurnBottomSheet = false;
+				showTurnList = false;
 				scroll.shouldAutoFollow = true;
 				focusComposerSoon();
 			})
@@ -5160,7 +5142,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			clearProgrammaticScroll();
 			scrollAnchorWindowLoads.clear();
 			lastTurnIndexRefreshKey = "";
-			showTurnBottomSheet = false;
+			showTurnList = false;
 			appliedRouteTurnKey = null;
 			share.reset();
 			tasks.reset();
@@ -5201,7 +5183,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		clearProgrammaticScroll();
 		scrollAnchorWindowLoads.clear();
 		lastTurnIndexRefreshKey = "";
-		showTurnBottomSheet = false;
+		showTurnList = false;
 		appliedRouteTurnKey = null;
 		share.reset();
 		tasks.reset();
@@ -5315,7 +5297,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				clearProgrammaticScroll();
 				pendingTailReconcileSessionId = null;
 				currentTurnSequence = null;
-				showTurnBottomSheet = false;
+				showTurnList = false;
 			}
 			appliedRouteTurnKey = null;
 			return;
@@ -5338,7 +5320,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			clearProgrammaticScroll();
 			pendingTailReconcileSessionId = null;
 			currentTurnSequence = null;
-			showTurnBottomSheet = false;
+			showTurnList = false;
 		}
 		appliedRouteTurnKey = null;
 	}
@@ -5672,26 +5654,17 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				? revealTurn.sequence
 				: null;
 		},
-		get unloadedOlderTurnCount() {
-			return unloadedOlderTurnCount;
-		},
-		get unloadedNewerTurnCount() {
-			return unloadedNewerTurnCount;
-		},
 		get currentTurnSequence() {
 			return currentTurnSequence;
-		},
-		get loadingTurnSequence() {
-			return loadingTurnSequence;
 		},
 		get highlightedTurnSequence() {
 			return highlightedTurnSequence;
 		},
-		get showTurnBottomSheet() {
-			return showTurnBottomSheet;
+		get showTurnList() {
+			return showTurnList;
 		},
-		set showTurnBottomSheet(v: boolean) {
-			showTurnBottomSheet = v;
+		set showTurnList(v: boolean) {
+			showTurnList = v;
 		},
 		get followupQueue() {
 			return followupQueue;
