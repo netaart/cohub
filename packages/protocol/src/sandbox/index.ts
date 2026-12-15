@@ -36,6 +36,8 @@ export const RPC_METHODS = [
   "fs.search",
   "mounts.sync",
   "mounts.write",
+  "mounts.put",
+  "mounts.commit",
   "process.start",
   "process.abort",
   "display.list",
@@ -180,6 +182,8 @@ export type SandboxCapabilities = {
   rtc?: boolean;
   /** mounts.sync / mounts.write mirror the cloud read-only mounts into a local sandbox. */
   mounts?: boolean;
+  /** mounts.put / mounts.commit stage a mount over several messages, so it is not bound by one frame. */
+  mountsStaged?: boolean;
 };
 
 export type SandboxFilesystemRoot = {
@@ -364,6 +368,20 @@ export type MountsWriteParams = {
   path: string;
   revision: string;
   files: Array<{ path: string; contentBase64: string; executable?: boolean }>;
+};
+
+/** Writes file content into an upload's staging area; `offset` (at most the staged size) continues a file a previous put started. */
+export type MountsPutParams = {
+  upload: string;
+  files: Array<{ path: string; contentBase64: string; offset?: number }>;
+};
+
+/** Replaces a mount atomically with an upload whose staged files match `files` exactly. */
+export type MountsCommitParams = {
+  upload: string;
+  path: string;
+  revision: string;
+  files: Array<{ path: string; size: number; executable?: boolean }>;
 };
 
 export type FsLsParams = {
@@ -585,6 +603,14 @@ export type RpcRequestMap = {
   };
   "mounts.write": {
     params: MountsWriteParams;
+    result: MountStatus;
+  };
+  "mounts.put": {
+    params: MountsPutParams;
+    result: Record<string, never>;
+  };
+  "mounts.commit": {
+    params: MountsCommitParams;
     result: MountStatus;
   };
   "process.start": {

@@ -246,6 +246,7 @@ func (s *Server) sendHeartbeat(session *connectionSession, includeSnapshot bool)
 			Display:            true,
 			RTC:                true,
 			Mounts:             s.cfg.IsLocal() && s.cfg.CacheDir != "",
+			MountsStaged:       s.cfg.IsLocal() && s.cfg.CacheDir != "",
 		}
 		message.Filesystem = &protocol.SandboxFilesystem{
 			DefaultCwd: s.cfg.WorkspaceDir,
