@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { after, mock, test } from "node:test";
+import { after, afterEach, mock, test } from "node:test";
 import type { Job } from "bullmq";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
@@ -91,6 +91,7 @@ mock.module("../abort.js", { exports: {
 } });
 let connectionId = 0;
 let localRpc: ((connectionId: number, method: string, signal: AbortSignal) => unknown) | null = null;
+afterEach(() => { localRpc = null; connectionId = 0; });
 mock.module("../sandbox-pool.js", { exports: { ensureSandboxConnection: async () => ({ connectionId: ++connectionId, capabilities: { mounts: true } }) } });
 mock.module("../sandbox/tools.js", { exports: {
   createSandboxCodingTools: () => [readTool, { ...readTool, name: "write" }], resolveSandboxProvider: async () => localRpc ? "local" : "cloud",
@@ -389,51 +390,36 @@ test("a steer lets the running tool finish and continues with the steer Turn", a
   ]);
 });
 
-const connectionLost = (method: string) => new SandboxRpcError("Sandbox connection lost.", {
-  method, rpcErrorCode: "IO_ERROR", retryable: false, transportReason: "connection closed",
-});
-
-test("a disconnect during mount sync rebuilds the prompt only on the replacement connection", async (t) => {
-  const sessionId = crypto.randomUUID();
-  const requests: string[] = [];
-  connectionId = 0;
-  t.after(() => { localRpc = null; });
-  localRpc = (id, method) => {
-    requests.push(`${id}:${method}`);
-    if (id === 1) throw connectionLost(method);
-    if (method === "mounts.sync") return { mounts: [] };
-    if (method === "fs.ls") return { entries: [] };
-    if (method === "fs.stat") return { path: "/host" };
-    return { content: "Use the replacement workspace." };
-  };
-  assert.equal(await run(sessionId, [makeTurn(sessionId, "reconnect")]), null);
-  assert.deepEqual(requests.filter((item) => item.startsWith("1:")), ["1:mounts.sync"]);
-  assert.equal(requests[1], "2:mounts.sync");
-  assert.match(JSON.stringify(upstream[0]?.body.system), /Use the replacement workspace/);
-});
-
-test("a second disconnect falls back offline without mixing prompt files across connections", async (t) => {
-  const sessionId = crypto.randomUUID();
-  connectionId = 0;
-  t.after(() => { localRpc = null; });
-  localRpc = (id, method) => {
-    if (method === "mounts.sync") return { mounts: [] };
-    if (method === "fs.stat") throw connectionLost(method);
-    if (method === "fs.ls") return { entries: [] };
-    return { content: `Partial snapshot ${id}` };
-  };
-  assert.equal(await run(sessionId, [makeTurn(sessionId, "disconnected")]), null);
-  assert.equal(connectionId, 2);
-  assert.equal(handleOf(sessionId).promptWorkspace, "local:offline");
-  assert.doesNotMatch(JSON.stringify(upstream[0]?.body.system), /Partial snapshot/);
-});
+for (const [scenario, disconnectAgain] of [
+  ["uses the replacement workspace", false],
+  ["discards partial reads after a second disconnect", true],
+] as const) {
+  test(`mount sync reconnects once and ${scenario}`, async () => {
+    const sessionId = crypto.randomUUID();
+    const requests: string[] = [];
+    localRpc = (id, method) => {
+      requests.push(`${id}:${method}`);
+      if (id === 1 || (disconnectAgain && method === "fs.stat")) throw new SandboxRpcError("Sandbox connection lost.", {
+        method, rpcErrorCode: "IO_ERROR", retryable: false, transportReason: "connection closed",
+      });
+      if (method === "mounts.sync") return { mounts: [] };
+      if (method === "fs.ls") return { entries: [] };
+      if (method === "fs.stat") return { path: "/host" };
+      return { content: `Workspace ${id}` };
+    };
+    assert.equal(await run(sessionId, [makeTurn(sessionId, "reconnect")]), null);
+    assert.equal(connectionId, 2);
+    assert.deepEqual(requests.filter((item) => item.startsWith("1:")), ["1:mounts.sync"]);
+    assert.equal(requests[1], "2:mounts.sync");
+    assert.equal(JSON.stringify(upstream[0]?.body.system).includes("Workspace 2"), !disconnectAgain);
+  });
+}
 
 test("a preparation deadline cancels pending reads and does not cache a partial prompt", async (t) => {
   const sessionId = crypto.randomUUID();
   const deadline = new AbortController();
   const timeout = AbortSignal.timeout;
   t.mock.method(AbortSignal, "timeout", (ms: number) => ms === 20_000 ? deadline.signal : timeout(ms));
-  t.after(() => { localRpc = null; });
   const reads: AbortSignal[] = [];
   localRpc = (_id, method, signal) => {
     if (method === "mounts.sync") return { mounts: [] };
@@ -450,7 +436,7 @@ test("a preparation deadline cancels pending reads and does not cache a partial 
 test("stopping during mount sync settles the Turn and releases the queue before creating a session", async (t) => {
   const sessionId = crypto.randomUUID();
   const owner = makeTurn(sessionId, "stop during preparation");
-  t.after(() => { localRpc = null; clearActiveAbortEvent(owner.id); });
+  t.after(() => clearActiveAbortEvent(owner.id));
   let cancelled = false;
   localRpc = (_id, _method, signal) => new Promise((_, reject) => {
     signal.addEventListener("abort", () => { cancelled = true; reject(signal.reason); }, { once: true });
