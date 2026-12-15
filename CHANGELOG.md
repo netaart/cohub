@@ -4,6 +4,19 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.134 — 2026-12-15
+
+- **Feishu media uploads**: The Feishu bot's new `upload_file` action uploads an image or file without sending it and returns its `imageKey` or `fileKey`, so one rich-text message can carry several images or a video. `cohub connections run` lists the action in its help.
+- **Text filters for connection hooks**: `connection.message` hooks accept `on.contains`, a list of text fragments matched ignoring case. Messages that match none of them are skipped without writing a task run.
+- **Connection avatars**: The mention menu, Space channel rows and the new-Space channel picker show the connected account's picture with a service badge. Token renewal refreshes a changed avatar, and Google connections now request the profile scope to carry one.
+
+### Bug Fixes
+
+- Feishu no longer requests the nonexistent `auth:user.id:read` scope, which the platform rejected and which blocked scope import and the missing-scope check.
+- The turn rail in long sessions places markers, the thumb and thumb dragging on one scale, so older turns no longer appear below the highlighted one.
+- Switching to Note in the composer mode picker keeps the dialog open at the same size, like every other mode.
+- A tab left open across a deploy now opens the destination instead of reloading the current page mid-navigation, never leaves a stale build while App or file work is unsaved, and prompts before unload.
+
 ## v2.133 — 2026-12-14
 
 - **New connectors**: Add Slack, Telegram and DingTalk bots as Space channels. Connect a GitHub App to receive repository events in Space hooks without opening Chats. Choose Google access separately for Drive, Docs, Sheets, Calendar and Gmail. Feishu now checks permissions before authorization and guides you through enabling missing scopes for both users and bots.
