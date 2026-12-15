@@ -10,6 +10,8 @@ export type SpaceFile = {
   readonly mimeType: string | null;
   readonly mtimeMs: number;
   readonly url: string | null;
+  readonly readVersion?: string;
+  readonly urlExpiresAt?: number;
   readonly media?: MediaFacts;
   bytes(): Promise<Uint8Array<ArrayBuffer>>;
   text(): Promise<string>;
@@ -22,7 +24,7 @@ export type GetSpaceFileOptions = {
   signal?: AbortSignal;
 };
 
-type FileMeta = Pick<SpaceFile, "path" | "name" | "size" | "mimeType" | "mtimeMs"> & { url?: string | null; media?: MediaFacts };
+type FileMeta = Pick<SpaceFile, "path" | "name" | "size" | "mimeType" | "mtimeMs" | "readVersion" | "urlExpiresAt" | "media"> & { url?: string | null };
 type Body = string | Uint8Array<ArrayBuffer>;
 
 const SPACE_FILE_TIMEOUT_MS = 15_000;
@@ -48,6 +50,8 @@ export function spaceFile(meta: FileMeta, load: () => Promise<Body>): SpaceFile 
     mimeType: meta.mimeType,
     mtimeMs: meta.mtimeMs,
     url: meta.url ?? null,
+    readVersion: meta.readVersion,
+    urlExpiresAt: meta.urlExpiresAt,
     ...(meta.media ? { media: meta.media } : {}),
     bytes: async () => {
       const content = await read();

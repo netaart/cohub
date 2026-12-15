@@ -104,6 +104,7 @@ test("local video previews seek without reading the whole file and downloads pre
 
   const meta = await readSpaceFile(spaceId, path, { stream: true });
   assert.equal(meta.delivery, "url");
+  assert.equal(meta.readVersion, version);
   assert.ok(meta.url && meta.downloadUrl && meta.urlExpiresAt);
   const token = new URL(meta.url).searchParams.get("ticket");
   assert.ok(token);
@@ -111,6 +112,7 @@ test("local video previews seek without reading the whole file and downloads pre
   assert.equal(readLocalFileTicket("other", token), null);
   const batch = await readSpaceFiles(spaceId, [path], { stream: true });
   assert.equal(batch.files[0]?.delivery, "url");
+  assert.equal(batch.files[0]?.readVersion, version);
   assert.deepEqual(ranges, []);
   await assert.rejects(downloadSpaceFile(spaceId, path, { version: "old" }), { code: "file_conflict" });
   const file = await downloadSpaceFile(spaceId, path, { version });

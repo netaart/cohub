@@ -241,6 +241,7 @@ export function createSandboxSpaceFs(options: SandboxSpaceFsOptions) {
         encoding: text ? "utf-8" : "base64",
         content: "",
         delivery: "url",
+        readVersion: stat.readVersion,
         ...options.streamUrls(path, stat.readVersion),
       };
       return { inlineBytes: 0, file };

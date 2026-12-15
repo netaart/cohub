@@ -11,6 +11,8 @@ export type FileView = {
 	media?: MediaFacts;
 	text: string | null;
 	url: string | null;
+	readVersion?: string;
+	urlExpiresAt?: number;
 };
 
 export const MAX_INLINE_VIEW_BYTES = 10 * 1024 * 1024;
@@ -53,6 +55,10 @@ export async function fileText(file: SpaceFile): Promise<string | null> {
 	return looksLikeUtf8Text(bytes) ? new TextDecoder().decode(bytes) : null;
 }
 
+export function isFileUrlExpired(view: FileView | null) {
+	return view?.urlExpiresAt !== undefined && view.urlExpiresAt <= Date.now();
+}
+
 export const isTooLargeToView = (view: FileView) =>
 	view.text === null &&
 	view.size > MAX_INLINE_VIEW_BYTES &&
@@ -84,5 +90,7 @@ export async function viewFile(
 		...(file.media ? { media: file.media } : {}),
 		text,
 		url: text === null ? await previewUrl(file, resolveUrl) : null,
+		readVersion: file.readVersion,
+		urlExpiresAt: file.urlExpiresAt,
 	};
 }

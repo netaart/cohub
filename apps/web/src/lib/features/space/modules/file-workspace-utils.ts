@@ -1,5 +1,6 @@
 import type { SpaceFsChangedPayload } from "@cohub/protocol/fs";
 import type { SpaceFsEntry } from "@neta-art/cohub";
+import { type FileView, isFileUrlExpired } from "#lib/space-file-text.ts";
 import type { SpaceFsNode } from "#lib/space-fs.ts";
 
 export function makeFsNode(entry: SpaceFsEntry): SpaceFsNode {
@@ -209,10 +210,24 @@ export function hasSameFileVersion(
 	);
 }
 
+export function canKeepStreamPreview(current: FileView, fresh: FileView) {
+	return Boolean(
+		current.url &&
+			fresh.url &&
+			current.urlExpiresAt !== undefined &&
+			fresh.urlExpiresAt !== undefined &&
+			!isFileUrlExpired(current) &&
+			current.path === fresh.path &&
+			current.mimeType === fresh.mimeType &&
+			current.readVersion === fresh.readVersion &&
+			hasSameFileVersion(current, fresh),
+	);
+}
+
 /** Decide whether an open file needs reconciliation without reading it first. */
 export function classifyInlineFileFsChange(input: {
 	change: InlineFileFsChange;
-	current: { mtimeMs: number; size: number } | null;
+	current: Pick<FileView, "mtimeMs" | "size" | "readVersion"> | null;
 	dirty: boolean;
 	ownMutation: boolean;
 }): InlineFileFsChangeDisposition {
@@ -220,6 +235,7 @@ export function classifyInlineFileFsChange(input: {
 	if (input.change.kind === "delete") return "deleted";
 	if (
 		(input.change.kind === "create" || input.change.kind === "modify") &&
+		!input.current?.readVersion &&
 		hasSameFileVersion(input.current, input.change)
 	)
 		return "acknowledged";

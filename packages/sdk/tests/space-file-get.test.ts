@@ -47,6 +47,18 @@ test("saving an oversized Local Space file uses the authenticated download inste
   assert.deepEqual(await saved.blob.bytes(), bytes);
 });
 
+test("get exposes the stream version and expiry without downloading media bytes", async () => {
+  const files = setup({
+    "GET /api/spaces/s/fs/file": () => ({ body: {
+      ...meta("v.mp4"), mimeType: "video/mp4", kind: "binary", encoding: "base64", content: "",
+      delivery: "url", url: "https://api.test/stream", urlExpiresAt: 123456, readVersion: "v1",
+    } }),
+  });
+  const file = await files.get("v.mp4");
+  assert.equal(file?.urlExpiresAt, 123456);
+  assert.equal(file?.readVersion, "v1");
+});
+
 test("get returns null only when the file is missing", async () => {
   const files = setup({
     "GET /api/spaces/s/fs/file": (url) => {
