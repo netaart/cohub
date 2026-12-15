@@ -1,4 +1,5 @@
 <script lang="ts">
+import { BLENDER_RENDER } from "@cohub/protocol/task";
 import type { TaskRunRecord, UserProfile } from "@neta-art/cohub";
 import { toGenerationTaskView } from "@neta-art/cohub/generation-task";
 import { mediaPreviewCandidates } from "@neta-art/cohub/media";
@@ -17,6 +18,7 @@ import { mediaLightbox } from "#lib/components/media-lightbox.ts";
 import UserIdentity from "#lib/components/UserIdentity.svelte";
 import VideoPlayer from "#lib/components/VideoPlayer.svelte";
 import { generationModelCards } from "#lib/generation/generation-model-cards.ts";
+import { asRecord } from "#lib/resource-kit/core.ts";
 import MediaImage from "#lib/resource-kit/MediaImage.svelte";
 import {
 	appActionInput,
@@ -43,10 +45,13 @@ import {
 	taskTypeLabel,
 } from "#lib/resource-kit/task-run.ts";
 import { formatDateTime } from "#lib/resource-kit/time.ts";
+import { sdk } from "#lib/sdk.ts";
 import {
 	buildSpaceCheckpointRoute,
 	buildSpaceCronjobRoute,
+	buildSpaceFileRoute,
 } from "#lib/space-routes.ts";
+import { authStore } from "#lib/stores/auth.svelte.ts";
 import { goto } from "$app/navigation";
 import { displayUserName } from "../space-utils.ts";
 import {
@@ -153,6 +158,21 @@ $effect(() => {
 	);
 });
 
+let stopId = $state("");
+let stopError = $state("");
+async function cancelRender(id: string) {
+	stopId = id;
+	stopError = "";
+	try {
+		await sdk.tasks.stop(id);
+		if (taskId === id) await taskDetail.refresh(id);
+	} catch {
+		if (taskId === id) stopError = id;
+	} finally {
+		stopId = "";
+	}
+}
+
 onDestroy(() => {
 	taskDetail.dispose();
 });
@@ -252,7 +272,22 @@ function userTitle(
 					</div>
 				</header>
 
-				{#if taskIsStreaming(taskRunDetail) && taskRunProgress !== null && taskRunProgress !== undefined}
+				{#if taskRunDetail.taskType === BLENDER_RENDER}
+					{@const render = asRecord(taskRunDetail.result)}
+					{@const phase = String(render?.phase ?? "queued")}
+					<section class="space-y-2 text-sm text-text-secondary">
+						<p role="status">{m.blender_phase({ phase }, { locale })}</p>
+						{#if typeof render?.total === "number" && render.total > 1}
+							<p>{m.blender_count({ done: String(render.done ?? 0), total: String(render.total) }, { locale })}</p>
+						{/if}
+						{#if phase === "completed" && typeof render?.output === "string"}
+							<a class="inline-block break-all text-brand hover:underline" href={withCurrentWindow(buildSpaceFileRoute(spaceId, render.output))}>{render.output}</a>
+						{:else if taskIsStreaming(taskRunDetail) && phase !== "publishing" && phase !== "cancelled" && taskRunDetail.userUuid === authStore.userUuid}
+							<button type="button" class="min-h-11 rounded-md border border-border-subtle px-3 hover:bg-bg-elevated disabled:opacity-50" disabled={!!stopId} onclick={() => cancelRender(taskRunDetail!.id)}>{m.blender_stop({}, { locale })}</button>
+							{#if stopError === taskRunDetail.id}<p role="alert" class="text-error-soft">{m.tool_command_stop_failed({}, { locale })}</p>{/if}
+						{/if}
+					</section>
+				{:else if taskIsStreaming(taskRunDetail) && taskRunProgress !== null && taskRunProgress !== undefined}
 					<section class="space-y-2">
 						<div class="text-[11px] font-medium uppercase tracking-wider text-text-placeholder">{m.task_section_progress({}, { locale })}</div>
 						<pre class="max-h-[42vh] overflow-auto rounded-[7px] bg-bg-elevated/35 p-3 text-[12px] font-mono leading-relaxed text-text-secondary whitespace-pre-wrap break-all sm:max-h-80">{displaySafeJson(taskRunProgress, { maxStringLength: 12_000, locale })}</pre>

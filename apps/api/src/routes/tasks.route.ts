@@ -4,7 +4,7 @@ import { notSuspended } from "@cohub/core/permissions";
 import { isSpaceSuspended, spaceSuspended } from "../space-suspension.js";
 import { taskRuns } from "@cohub/db";
 import { eq, and, desc, inArray, lt, or, type SQL } from "drizzle-orm";
-import { getOptionalAuth, useAuth, requireValidId, authzDenied } from "../lib/middleware.js";
+import { authzDenied, getExecutionPrincipal, getOptionalAuth, requireValidId, useAccountPrincipal, useAuth } from "../lib/middleware.js";
 import {
   canAccessUnscopedTaskRun,
   canViewOwnTaskRunsAccountWide,
@@ -22,7 +22,9 @@ import {
   sanitizeTaskRunPricingForViewer,
   sanitizeTaskRunProgressForViewer,
 } from "../task-run-privacy.js";
-import { sanitizeTaskRunForList } from "@cohub/protocol/task";
+import { BLENDER_RENDER, sanitizeTaskRunForList } from "@cohub/protocol/task";
+import { cancelRender } from "../blender/queue.js";
+import { mayUseConnections } from "../lib/connection-authority.js";
 import { listTaskBoards } from "@cohub/core/board";
 import { canAccessBoard } from "../board-access.js";
 import type { TaskRunBoard } from "@cohub/protocol/task";
@@ -225,6 +227,14 @@ router.post("/:taskId/stop", async (c) => {
   const taskId = c.req.param("taskId");
   if (!requireValidId(taskId)) return c.json({ message: "task run not found" }, 404);
   const [run] = await db.select().from(taskRuns).where(eq(taskRuns.id, taskId)).limit(1);
+  if (run?.taskType === BLENDER_RENDER && run.spaceId) {
+    const actor = useAccountPrincipal(c);
+    if (actor instanceof Response) return actor;
+    const execution = getExecutionPrincipal(c);
+    if (actor.uuid !== run.userUuid || (execution && (execution.spaceId !== run.spaceId || !mayUseConnections(execution)))) return authzDenied(c);
+    if (!await cancelRender(run.id)) return c.json({ message: "Render has finished or is being published" }, 409);
+    return c.json({ stopping: true }, 202);
+  }
   const sessionId = run ? backgroundCommandSession(run) : null;
   if (!run?.spaceId || !sessionId) return c.json({ message: "Only a background command can be stopped" }, run ? 409 : 404);
   if (!(await hasPermission(user, "session.prompt.fullaccess", { spaceId: run.spaceId, sessionId }))) return authzDenied(c);

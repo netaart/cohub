@@ -75,6 +75,7 @@ app.use(
       "Authorization",
       "X-Git-Token",
       "X-Request-Id",
+      "Idempotency-Key",
       SPACE_HOOK_WEBHOOK_SECRET_HEADER,
       // Derived, so a new provenance header cannot be added without being allowed
       // here — a missing one fails every cross-origin browser request.

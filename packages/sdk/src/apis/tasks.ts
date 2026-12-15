@@ -1,3 +1,4 @@
+import { blenderRenderSchema, type BlenderRenderInput } from "@cohub/protocol/task";
 import { getRealtimeSpaceRoom } from "@cohub/protocol/realtime/types";
 import { ensureRealtimeConnected } from "../realtime.js";
 import type { WebsocketClient, WebsocketEventPayload } from "../websocket.js";
@@ -33,6 +34,14 @@ export class TasksApi {
     const query = options?.include?.length ? `?include=${options.include.join(",")}` : "";
     return this.transport.request<TaskRunDetailResponse>(`/api/tasks/${taskRunId}${query}`, {
       signal: options?.signal,
+    });
+  }
+
+  renderBlender(spaceId: string, input: BlenderRenderInput, requestId: string = crypto.randomUUID()) {
+    return this.transport.request<{ taskRunId: string }>(`/api/spaces/${encodeURIComponent(spaceId)}/blender/renders`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Idempotency-Key": requestId },
+      body: JSON.stringify(blenderRenderSchema.parse(input)),
     });
   }
 

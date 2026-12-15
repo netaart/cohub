@@ -371,6 +371,7 @@ export {
 } from "./environment.js";
 export type { CohubClientOptions, Fetch, HttpTraceContext, UnauthorizedContext } from "./transport.js";
 export type { CohubContext, CohubEnvironment, CohubExecutionContext, CohubRuntimeKind } from "./environment.js";
+export type { BlenderRenderInput } from "@cohub/protocol/task";
 export type { TaskWaitOptions } from "./apis/tasks.js";
 export type {
   VoiceInputCallbacks,

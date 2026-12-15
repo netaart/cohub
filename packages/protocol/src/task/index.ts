@@ -1,3 +1,5 @@
+export { BLENDER_RENDER, blenderRenderSchema, type BlenderRenderInput, type BlenderRenderSpec } from "./blender.js";
+
 export const APP_ACTION_EXECUTION_SOURCE = "app_action" as const;
 
 export type TaskType = string;

@@ -80,7 +80,7 @@ export function registerTasks(program: Command, dependencies: RegisterTasksDepen
 
   cmd
     .command("stop <id>")
-    .description("Stop a background command; it ends as aborted without waking the model")
+    .description("Stop a background command or Blender render")
     .action(async (id: string) => {
       const client = getClient();
       try {

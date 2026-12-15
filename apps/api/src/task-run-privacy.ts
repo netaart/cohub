@@ -1,3 +1,4 @@
+import { BLENDER_RENDER } from "@cohub/protocol/task";
 import { isGenerationTaskType } from "@cohub/protocol/generation";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -69,6 +70,13 @@ export function sanitizeTaskRunPricingForViewer<T extends TaskRunView>(
   viewerUserId: string | null | undefined,
   options?: { canViewSpaceData?: boolean },
 ): T {
+  if (run.taskType === BLENDER_RENDER) {
+    const result = isRecord(run.result) ? run.result : {};
+    const { phase, total, done } = result;
+    return { ...run, payload: { type: BLENDER_RENDER }, result: {
+      phase, total, done, ...(viewerUserId && viewerUserId === run.userUuid && options?.canViewSpaceData !== false ? { output: result.output } : {}),
+    } };
+  }
   let next = run;
   if (run.taskType === "create_space" && isRecord(run.payload) && isRecord(run.payload.data)) {
     const data = { ...run.payload.data };

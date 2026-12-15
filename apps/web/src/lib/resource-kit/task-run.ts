@@ -1,11 +1,15 @@
 import type { ContentBlock } from "@cohub/protocol/core";
 import { TURN_SPEECH_TASK_TYPE } from "@cohub/protocol/generation";
-import { APP_ACTION_EXECUTION_SOURCE } from "@cohub/protocol/task";
+import {
+	APP_ACTION_EXECUTION_SOURCE,
+	BLENDER_RENDER,
+} from "@cohub/protocol/task";
 import type { TaskRunRecord } from "@neta-art/cohub";
 import { m } from "../paraglide/messages.js";
 import { asRecord, intlTag, type Locale } from "./core.ts";
 
 export function taskTypeLabel(taskType: string, locale?: Locale) {
+	if (taskType === BLENDER_RENDER) return m.task_type_blender({}, { locale });
 	if (taskType === "run_command")
 		return m.task_type_run_command({}, { locale });
 	if (taskType === "save_checkpoint")
@@ -454,6 +458,16 @@ export function backgroundCommandStatus(
 }
 
 export function taskRunStatusBadge(run: TaskRunRecord, locale?: Locale) {
+	if (
+		run.taskType === BLENDER_RENDER &&
+		asRecord(run.result)?.phase === "cancelled"
+	) {
+		return {
+			label: m.task_status_stopped({}, { locale }),
+			color: "text-text-tertiary",
+			dot: "bg-text-placeholder",
+		};
+	}
 	const termination = runCommandTermination(run);
 	if (termination === "aborted" || termination === "timed_out")
 		return {

@@ -2174,6 +2174,28 @@
 	"board_ellipse": "椭圆",
 	"board_diamond": "菱形",
 	"board_triangle": "三角形",
+	"task_type_blender": "Blender GPU 渲染",
+	"blender_phase": [
+		{
+			"declarations": ["input phase"],
+			"selectors": ["phase"],
+			"match": {
+				"phase=queued": "正在排队",
+				"phase=preparing": "正在准备工程文件",
+				"phase=starting": "正在启动显卡",
+				"phase=downloading": "正在下载素材",
+				"phase=rendering": "正在渲染",
+				"phase=encoding": "正在合成视频",
+				"phase=publishing": "正在保存到空间",
+				"phase=cancelled": "已取消",
+				"phase=completed": "已保存",
+				"phase=failed": "渲染失败",
+				"phase=*": "正在准备"
+			}
+		}
+	],
+	"blender_count": "已渲染 {done} / {total} 帧",
+	"blender_stop": "取消渲染",
 	"task_type_run_command": "运行命令",
 	"task_type_app_action": "App Action: {action}",
 	"task_type_save_checkpoint": "保存检查点",
