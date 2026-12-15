@@ -35,7 +35,7 @@ import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { createLazyModuleLoader, pending } from "#lib/lazy-module.ts";
 import { m } from "#lib/paraglide/messages.js";
 import type { FileViewMode } from "#lib/resource-kit/diff.ts";
-import type { FileView } from "#lib/space-file-text.ts";
+import { type FileView, isFileUrlExpired } from "#lib/space-file-text.ts";
 import type { ResolveWorkspaceAsset } from "#lib/workspace-assets.ts";
 import type {
 	OpenWorkspaceFileTarget,
@@ -506,7 +506,13 @@ $effect(() => {
 	})}
 {/snippet}
 
-<div class="inline-file-preview relative flex h-full min-w-0 flex-col bg-bg-content">
+<div
+	class="inline-file-preview relative flex h-full min-w-0 flex-col bg-bg-content"
+	onerrorcapture={(event) => {
+		if (!inlineFile.error && event.target instanceof HTMLMediaElement && isFileUrlExpired(inlineFile.response))
+			void onRetryInlineFile?.();
+	}}
+>
 	<PreviewHeader
 		{windows}
 		variant={isMobile ? "mobile" : "dock"}

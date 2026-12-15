@@ -19,7 +19,11 @@ import {
 	type FileViewMode,
 } from "#lib/resource-kit/diff.ts";
 import { sdk } from "#lib/sdk.ts";
-import { type FileView, isTooLargeToView } from "#lib/space-file-text.ts";
+import {
+	type FileView,
+	isFileUrlExpired,
+	isTooLargeToView,
+} from "#lib/space-file-text.ts";
 import type { SpaceFsNode } from "#lib/space-fs.ts";
 
 import {
@@ -37,6 +41,7 @@ import {
 import { createFileAutosaveCoordinator } from "./file-autosave-coordinator.ts";
 import {
 	buildFsEntry,
+	canKeepStreamPreview,
 	classifySaveConflict,
 	getParentDirPath,
 	hasSameFileVersion,
@@ -574,6 +579,7 @@ export function createFileWorkspaceController(
 				return;
 			}
 			const file = loaded.view;
+			if (!latest.error && canKeepStreamPreview(latest.response, file)) return;
 			if (
 				!hasSameFileVersion(latest.response, baseline) &&
 				!hasSameFileVersion(latest.response, file)
@@ -897,11 +903,11 @@ export function createFileWorkspaceController(
 			options.onActivateFilePreview?.();
 		}
 		if (existingTab) {
-			// Re-fetch when forced, errored, or content was never loaded.
 			const needsReload =
 				optionsArg.forceReload ||
 				Boolean(existingTab.error) ||
-				!existingTab.response;
+				!existingTab.response ||
+				isFileUrlExpired(existingTab.response);
 			setInlineFileTab(path, (tab) => ({
 				...tab,
 				position: optionsArg.position ?? tab.position,
@@ -1747,6 +1753,10 @@ export function createFileWorkspaceController(
 				response: tab.response
 					? {
 							...tab.response,
+							// A stream ticket is bound to the old path even if the bytes didn't change.
+							...(tab.response.urlExpiresAt !== undefined
+								? { urlExpiresAt: 0 }
+								: {}),
 							path: nextPath,
 							name: nextPath.split("/").pop() ?? nextPath,
 						}
@@ -1915,8 +1925,15 @@ export function createFileWorkspaceController(
 		activateInlineFile: (path: string) => {
 			if (activeInlineFilePath && activeInlineFilePath !== path)
 				void fileAutosave.flush(activeInlineFilePath);
-			activeInlineFilePath = path;
 			const tab = inlineFileTabs.find((item) => item.path === path);
+			if (tab && !tab.loading && isFileUrlExpired(tab.response)) {
+				void openInlineFile(path, {
+					preserveHistory: true,
+					skipHistoryPush: true,
+				});
+				return;
+			}
+			activeInlineFilePath = path;
 			if (tab?.viewMode === "diff") void ensureInlineFileDiff();
 			else if (inlineFileDiff.path !== path) clearFileDiff();
 			options.onActivateFilePreview?.();
