@@ -97,7 +97,7 @@ vim secrets.yaml
 
 ## Sandbox 专用节点池
 
-API 通过 `SANDBOX_NODE_SELECTOR` 和 `SANDBOX_TOLERATIONS` 控制新建 sandbox Pod 的调度位置。当前 CI 发布 API 时只更新 Deployment image，因此不要把这两个参数写进 `deploy.sh`；在 live Deployment 上设置 env，后续 `kubectl set image` 会保留这些 env。
+基础调度配置由 API ConfigMap 的 `SANDBOX_NODE_SELECTOR` 和 `SANDBOX_TOLERATIONS` 提供，预热脚本读取同一份配置。已有 Deployment 中的显式 env 优先于 ConfigMap；迁移时先把现有值写入 ConfigMap，再用 `kubectl set env deployment/<部署名> -n <命名空间> SANDBOX_NODE_SELECTOR- SANDBOX_TOLERATIONS-` 移除显式覆盖。只更新 ConfigMap 时需重启 API 才能加载新值。
 
 对应节点池需要配置同名 label 和 taint。优先在云厂商的节点池配置里设置；临时验证时可以对节点执行：
 
@@ -109,40 +109,42 @@ kubectl taint node <node> cohub.run/workload=sandbox:NoSchedule
 启用 dev：
 
 ```bash
-kubectl set env deployment/cohub-api-dev -n cohub-dev \
-  SANDBOX_NODE_SELECTOR=cohub.run/workload=sandbox \
-  SANDBOX_TOLERATIONS=cohub.run/workload=sandbox:NoSchedule
+kubectl patch configmap cohub-api-dev-config -n cohub-dev --type=merge \
+  -p '{"data":{"SANDBOX_NODE_SELECTOR":"cohub.run/workload=sandbox","SANDBOX_TOLERATIONS":"cohub.run/workload=sandbox:NoSchedule"}}'
+kubectl rollout restart deployment/cohub-api-dev -n cohub-dev
 kubectl rollout status deployment/cohub-api-dev -n cohub-dev --timeout=300s
 ```
 
 启用 prod：
 
 ```bash
-kubectl set env deployment/cohub-api -n cohub \
-  SANDBOX_NODE_SELECTOR=cohub.run/workload=sandbox \
-  SANDBOX_TOLERATIONS=cohub.run/workload=sandbox:NoSchedule
+kubectl patch configmap cohub-api-config -n cohub --type=merge \
+  -p '{"data":{"SANDBOX_NODE_SELECTOR":"cohub.run/workload=sandbox","SANDBOX_TOLERATIONS":"cohub.run/workload=sandbox:NoSchedule"}}'
+kubectl rollout restart deployment/cohub-api -n cohub
 kubectl rollout status deployment/cohub-api -n cohub --timeout=300s
 ```
 
 回滚 dev：
 
 ```bash
-kubectl set env deployment/cohub-api-dev -n cohub-dev \
-  SANDBOX_NODE_SELECTOR- SANDBOX_TOLERATIONS-
+kubectl patch configmap cohub-api-dev-config -n cohub-dev --type=merge \
+  -p '{"data":{"SANDBOX_NODE_SELECTOR":null,"SANDBOX_TOLERATIONS":null}}'
+kubectl rollout restart deployment/cohub-api-dev -n cohub-dev
 kubectl rollout status deployment/cohub-api-dev -n cohub-dev --timeout=300s
 ```
 
 回滚 prod：
 
 ```bash
-kubectl set env deployment/cohub-api -n cohub \
-  SANDBOX_NODE_SELECTOR- SANDBOX_TOLERATIONS-
+kubectl patch configmap cohub-api-config -n cohub --type=merge \
+  -p '{"data":{"SANDBOX_NODE_SELECTOR":null,"SANDBOX_TOLERATIONS":null}}'
+kubectl rollout restart deployment/cohub-api -n cohub
 kubectl rollout status deployment/cohub-api -n cohub --timeout=300s
 ```
 
 Recover/recreate 会删除旧 Pod 并用当前模板创建新 Pod，因此配置生效后的新 sandbox 或被 recover 的旧 sandbox 会自然落到专用节点池。
 
-如需调整默认节点池（`default`），或把指定用户放到其他节点池并调整 request 比例，在 platform config space 中编辑 `.cohub/sandbox/placements.yaml`，格式见 `docs/sandbox-environments.md` 的 Node pool placement。save checkpoint 后 worker 会发布到 `/configs/platform`，API 自动重新加载，无需重启。
+如需调整默认节点池（`default`），或把指定用户放到其他节点池并调整 request 比例，在 platform config space 中编辑 `.cohub/sandbox/placements.yaml`，格式见 `docs/sandbox-environments.md` 的 Node pool placement。save checkpoint 后 Worker 发布到 `/configs/platform`，API 自动重新加载，无需重启。Worker 同时将预热所需的调度字段写入 `sandbox-prewarm-targets`，不含用户映射。首次上线前需先应用 `deploy/worker/<环境>/rbac.yaml`，再更新 User Worker 镜像。
 
 ## 可选 Billing 配置
 

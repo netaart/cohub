@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import re
 import signal
 import sys
 import subprocess
@@ -70,36 +71,35 @@ def load_settings(namespace, deployment):
     return settings
 
 
-# Parsed by the API's own module inside its Pod, so prewarming sees exactly what provisioning sees.
-PLACEMENT_SCRIPT = """
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
-import { parseSandboxPlacementConfig } from "@cohub/infra/config-runtime/sandbox-placement";
-const path = join(process.env.PLATFORM_CONFIG_ROOT || "/configs", "platform/.cohub/sandbox/placements.yaml");
-let text = null;
-try { text = await readFile(path, "utf8"); } catch (error) { if (error.code !== "ENOENT") throw error; }
-const config = text === null ? null : parseSandboxPlacementConfig(text);
-const used = new Set(["default", ...(config ? config.users.values() : [])]);
-console.log(JSON.stringify(config ? [...config.pools.values()].filter((pool) => used.has(pool.name)) : []));
-"""
+def load_placement_pools(namespace):
+    resource = json.loads(kubectl(namespace, "get", "configmap", "sandbox-prewarm-targets", "-o", "json"))
+    raw = (resource.get("data") or {}).get("pools.json")
+    if not raw:
+        raise ValueError("sandbox-prewarm-targets has no pools.json; check the user worker sync")
+    pools = json.loads(raw)
+    if not isinstance(pools, list):
+        raise ValueError("Expected a list in sandbox-prewarm-targets/pools.json")
+    for pool in pools:
+        name = pool.get("name") if isinstance(pool, dict) else None
+        if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?", name):
+            raise ValueError("Invalid prewarm pool name")
+        if "nodeSelector" in pool and (not isinstance(pool["nodeSelector"], dict) or not pool["nodeSelector"]):
+            raise ValueError("Invalid prewarm nodeSelector")
+        if "tolerations" in pool and not isinstance(pool["tolerations"], list):
+            raise ValueError("Invalid prewarm tolerations")
+    return pools
 
 
-def load_placement_pools(namespace, deployment):
-    try:
-        output = kubectl(
-            namespace,
-            "exec",
-            f"deployment/{deployment}",
-            "--",
-            "node",
-            "--input-type=module",
-            "-e",
-            PLACEMENT_SCRIPT,
-        )
-    except RuntimeError as error:
-        detail = str(error).rpartition(" failed: ")[2]
-        raise RuntimeError(f"kubectl exec deployment/{deployment} failed: {detail}") from None
-    return json.loads(output.strip().splitlines()[-1])
+def summary(line):
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a", encoding="utf-8") as output:
+            print(line, file=output)
+
+
+def warn(message):
+    prefix = "::warning::" if os.environ.get("GITHUB_ACTIONS") else "Warning: "
+    print(prefix + " ".join(message.splitlines()), file=sys.stderr, flush=True)
 
 
 def pairs(value):
@@ -229,6 +229,9 @@ def is_settled_empty(resource):
 def prewarm(jobs, timeout):
     pending = {manifest["metadata"]["name"]: (pool, manifest) for pool, manifest in jobs}
     created = []
+    started = time.monotonic()
+    counts = {}
+    summary("| Pool | Ready nodes | Elapsed | Status |\n|---|---:|---:|---|")
     try:
         for _, manifest in jobs:
             print(kubectl(manifest["metadata"]["namespace"], "create", "-f", "-", manifest=manifest), flush=True)
@@ -239,16 +242,18 @@ def prewarm(jobs, timeout):
                 namespace = manifest["metadata"]["namespace"]
                 resource = json.loads(kubectl(namespace, "get", "daemonset", name, "-o", "json"))
                 status = resource.get("status", {})
-                print(
-                    f"Prewarm {name} ({pool}): {status.get('numberReady', 0)}/{status.get('desiredNumberScheduled', 0)} nodes ready",
-                    flush=True,
-                )
+                counts[name] = f"{status.get('numberReady', 0)}/{status.get('desiredNumberScheduled', 0)}"
+                print(f"Prewarm {name} ({pool}): {counts[name]} nodes ready", flush=True)
                 if is_ready(resource):
                     print(kubectl(namespace, "get", "pods", "-l", f"cohub.run/prewarm={name}", "-o", "wide"), flush=True)
-                    del pending[name]
+                    result = "Ready"
                 elif pool != "default" and is_settled_empty(resource):
                     print(f"Prewarm {name} ({pool}): no matching nodes; skipped", flush=True)
-                    del pending[name]
+                    result = "Skipped (empty)"
+                else:
+                    continue
+                summary(f"| {pool} | {counts[name]} | {time.monotonic() - started:.0f}s | {result} |")
+                del pending[name]
             if pending:
                 time.sleep(5)
         if pending:
@@ -257,7 +262,8 @@ def prewarm(jobs, timeout):
                 f"Prewarming timed out after {timeout}s for {pools} (including zero matching nodes)"
             )
     except Exception:
-        for name, (_, manifest) in pending.items():
+        for name, (pool, manifest) in pending.items():
+            summary(f"| {pool} | {counts.get(name, '-')} | {time.monotonic() - started:.0f}s | Incomplete |")
             try:
                 print(kubectl(manifest["metadata"]["namespace"], "describe", "pods", "-l", f"cohub.run/prewarm={name}"), flush=True)
             except (OSError, RuntimeError, subprocess.SubprocessError) as error:
@@ -302,11 +308,13 @@ def main():
         parser.error("--timeout must be positive")
     suffix = "-dev" if args.env == "dev" else ""
     namespace, deployment = f"cohub{suffix}", f"cohub-api{suffix}"
+    summary("### Sandbox image prewarm\n")
     settings = load_settings(namespace, deployment)
     try:
-        pools = load_placement_pools(namespace, deployment)
+        pools = load_placement_pools(namespace)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as error:
-        print(f"Warning: unable to read sandbox placement pools; warming the default pool only: {error}", file=sys.stderr, flush=True)
+        warn(f"Cannot read sandbox-prewarm-targets; warming API defaults only: {error}")
+        summary("**Degraded: sandbox-prewarm-targets unavailable. Only API defaults were selected.**\n")
         pools = []
     base = f"sandbox-prewarm-{uuid.uuid4().hex[:12]}"
     jobs = [
@@ -334,4 +342,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        warn(f"Sandbox image prewarm failed: {error}")
+        raise

@@ -17,3 +17,59 @@ roleRef:
   kind: Role
   name: cohub-api-dev-sessions-manager
   apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sandbox-prewarm-targets
+  namespace: cohub-dev
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sandbox-prewarm-publisher
+  namespace: cohub-dev
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["sandbox-prewarm-targets"]
+    verbs: ["get", "update"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sandbox-prewarm-publisher
+  namespace: cohub-dev
+subjects:
+  - kind: ServiceAccount
+    name: cohub-worker-dev
+    namespace: cohub-dev
+roleRef:
+  kind: Role
+  name: sandbox-prewarm-publisher
+  apiGroup: rbac.authorization.k8s.io
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: sandbox-prewarm-reader
+  namespace: cohub-dev
+rules:
+  - apiGroups: [""]
+    resources: ["configmaps"]
+    resourceNames: ["sandbox-prewarm-targets"]
+    verbs: ["get"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: sandbox-prewarm-reader
+  namespace: cohub-dev
+subjects:
+  - kind: ServiceAccount
+    name: github-actions-dev
+    namespace: cohub-dev
+roleRef:
+  kind: Role
+  name: sandbox-prewarm-reader
+  apiGroup: rbac.authorization.k8s.io

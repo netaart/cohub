@@ -89,7 +89,17 @@ apps/sandbox/scripts/pin-checksums.sh
 
 ### Release-time image prewarming
 
-Before patching the prod API image configuration, CI runs `scripts/prewarm-sandbox.py` for both images; dev releases too often for prewarming to pay off. It creates a temporary DaemonSet in `cohub-sessions` on the API's `SANDBOX_NODE_SELECTOR` / `SANDBOX_TOLERATIONS` nodes, plus one per [placement pool](#node-pool-placement) assigned to at least one owner, waits until every node is ready, then deletes them. Placement pools are read by running the API's own parser in the API Pod (`kubectl exec`); if that fails, only the default pool is warmed. A placement pool with no matching nodes is skipped. Each Pod runs two unprivileged `/bin/sleep` containers with the exact images and `IfNotPresent`; no sandbox process or PVC is involved. The step is best-effort (`continue-on-error`) and times out after 600 seconds.
+Before patching the prod API image configuration, CI runs `scripts/prewarm-sandbox.py` for both images. Dev releases skip automatic prewarming. CI reads the API's base scheduling settings and `sandbox-prewarm-targets` in `cohub` (`cohub-dev` for a manual dev run). It never executes commands in API Pods.
+
+The user worker publishes `pools.json` on platform checkpoint save, at startup and every five minutes to recover from failed writes. Only the default override and pools assigned to owners are included, with names, selectors and tolerations only. An invalid placement file leaves the previous ConfigMap intact. Removing the file publishes `[]`, restoring API defaults. An unreadable or uninitialized ConfigMap triggers a GitHub Actions warning and a visible fallback to API defaults.
+
+CI creates one temporary DaemonSet per distinct scheduling target in `cohub-sessions`, waits for readiness, then deletes it. A non-default target with no matching nodes is skipped. Each Pod runs two unprivileged `/bin/sleep` containers with the exact images and `IfNotPresent`; no sandbox process or PVC is involved. The step is best-effort (`continue-on-error`), has a 600-second readiness timeout and reports node counts per target in the job summary.
+
+**First rollout:** apply `deploy/worker/prod/rbac.yaml` (or `deploy/worker/dev/rbac.yaml`) with an administrator identity before rolling out the user worker. The manifest pre-creates the map without owning its data and grants the worker `get`/`update` and CI `get` on this map only. Image-only rollouts do not apply RBAC. Verify `pools.json` is populated before the first sandbox release:
+
+```bash
+kubectl get configmap sandbox-prewarm-targets -n cohub -o jsonpath='{.data.pools\.json}'
+```
 
 ```bash
 python3 scripts/prewarm-sandbox.py --env dev \
@@ -97,7 +107,7 @@ python3 scripts/prewarm-sandbox.py --env dev \
   --image REGISTRY/cohub-sandbox-game:VERSION --dry-run
 ```
 
-Settings must come from ConfigMaps or literal env values; an empty node selector is rejected. The CI identity needs DaemonSet create/get/delete and Pod/event read access in the sessions namespace, and `pods/exec` on the API Deployment for placement pools. Nodes added later pull on first use. Use fresh tags or digests. If a killed runner leaves a DaemonSet, delete that printed name only.
+API settings come from ConfigMaps or literal Deployment env overrides; an empty node selector is rejected. CI needs read access to the API Deployment and its ConfigMaps, plus DaemonSet create/get/delete and Pod/event read access in the sessions namespace. Nodes added later pull on first use. Use fresh tags or digests. If a killed runner leaves a DaemonSet, delete that printed name only.
 
 ### Verification and rollout
 
