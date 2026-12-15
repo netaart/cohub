@@ -167,6 +167,27 @@ export type AgentRunCommandJobResult = {
 
 export type AgentBashJobData = AgentSandboxBashUploadJobData | AgentRunCommandJobData | AgentSandboxFsMutationJobData | AgentSandboxFsInstallJobData;
 
+export const AGENT_TURN_JOB_NAME = "agent_turns";
+export type AgentTurnJobData = {
+  spaceId: string;
+  sessionId: string;
+  reason?: "prompt" | "steer" | "drain" | "retry" | "recovery" | "generation_complete" | "generation_failed";
+  requestId?: string | null;
+  trace?: Record<string, unknown>;
+};
+
+// A prompt can arrive after the last queue check but before the active job finishes.
+export function agentWakeupOptions(sessionId: string, options: JobsOptions = {}): JobsOptions {
+  return {
+    ...(!options.jobId && { deduplication: { id: `agent-session-wakeup-${sessionId}`, keepLastIfActive: true } }),
+    attempts: 2,
+    backoff: { type: "fixed", delay: 1000 },
+    removeOnComplete: true,
+    removeOnFail: defaultJobRetention.removeOnFail,
+    ...options,
+  };
+}
+
 export function createAgentTurnsQueue<DataType = AgentBashJobData, ResultType = unknown>(redisUrl: string, telemetryServiceName: string) {
   return createBullmqQueue<DataType, ResultType>(COHUB_AGENT_TURNS_QUEUE, {
     redisUrl,

@@ -1,4 +1,4 @@
-import { UnrecoverableError, type Job } from "bullmq";
+import { DelayedError, UnrecoverableError, type Job } from "bullmq";
 import { ModelUnavailableError, getPromptAuthScopes, readRuntimeRecovery, type PromptAccessMode } from "@cohub/core/sessions";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { context, trace } from "@opentelemetry/api";
@@ -24,7 +24,7 @@ import { createImageInputCache } from "@cohub/model-runtime/image-content";
 import { loadOrCreateSessionHandle } from "./session.js";
 import { ensurePendingUserMessage, hasSessionUserMessage, removePendingUserMessage, refreshSessionHandleFileSignature, getSessionKey, type SessionHandle } from "./session-handle.js";
 import { resetStreamState, drainStreamStateBeforeReset, persistInterruptedAssistantSnapshot } from "./session-stream.js";
-import { claimNextTurnBatch, buildUserMessagesForBatch, enqueueNextRunnableTurn, resolveBatchAccessMode, type ClaimedTurnBatch } from "./batch.js";
+import { claimNextTurnBatch, buildUserMessagesForBatch, nextQueuedTurnId, resolveBatchAccessMode, type ClaimedTurnBatch } from "./batch.js";
 import { acquireSessionLock } from "./session-lock.js";
 import { enqueueRuntimeRecovery } from "@cohub/infra/agent-queue";
 import { agentTurnQueue, enqueueAgentTurnJob, type AgentTurnJobData } from "./queue.js";
@@ -36,7 +36,7 @@ import { executionSourceOf, isApprovalMode, isChatTurn, isLocalHarness, readChat
 import { executeRemoteHarnessTurn, markRuntimeRecovery, RuntimeExecutionUncertainError } from "./runtime/remote-runtime.js";
 import { loadRuntimeContext, loadSystemPrompt } from "./runtime/context-store.js";
 import { createTurnExecutionToken, getQueueWaitMs, logSpaceBootstrapWarning, resolveActorUserId, resolvePromptEnv, resolveRequestedModel, resolveRequestedThinkingLevel, resolveSourceClientId } from "./turn-job-meta.js";
-import { BUSY_RETRY_MAX_DELAY_MS, clearRetryState, requeueTurnJob } from "./turn-retry.js";
+import { clearRetryState, deferTurnJob, retryBusyTurn } from "./turn-retry.js";
 import { type TurnUserMessage, clearActiveTurnContext, contentToAgentMessage, normalizeTurnUserMeta, setActiveTurnContext } from "./turn-context.js";
 import { getShellCommandBlock, runDirectShellCommandTurn } from "./shell-command-turn.js";
 import { normalizeUsageAttribution } from "@cohub/protocol/model-usage";
@@ -44,8 +44,6 @@ import { normalizeUsageAttribution } from "@cohub/protocol/model-usage";
 const sessionHandles = new Map<string, SessionHandle>();
 const tools = createSandboxCodingTools();
 const agentTracer = getAgentTracer();
-
-type DrainNextQueuedResult = { enqueued: boolean; turnId: string | null };
 
 type SessionSettleMode = "strict" | "best_effort";
 
@@ -73,19 +71,14 @@ async function settleSessionHandle(handle: SessionHandle, mode: SessionSettleMod
   });
 }
 
-async function drainNextQueuedTurn(input: { spaceId: string; sessionId: string; reason: string }): Promise<DrainNextQueuedResult> {
+async function drainNextQueuedTurn({ spaceId, sessionId }: AgentTurnJobData, reason: string) {
   try {
-    const turnId = await enqueueNextRunnableTurn({
-      spaceId: input.spaceId,
-      sessionId: input.sessionId,
-      enqueue: enqueueAgentTurnJob,
-    });
-    if (turnId) {
-      logger.info(`[Agent] enqueued next runnable turn sessionId=${input.sessionId} turnId=${turnId} reason=${input.reason}`);
-    }
-    return { enqueued: Boolean(turnId), turnId: turnId ?? null };
+    const turnId = await nextQueuedTurnId({ sessionId });
+    if (!turnId) return;
+    await enqueueAgentTurnJob({ spaceId, sessionId, reason: "drain" });
+    logger.info(`[Agent] enqueued next runnable turn sessionId=${sessionId} turnId=${turnId} reason=${reason}`);
   } catch (error) {
-    logger.warn(`[Agent] failed to enqueue next queued turn spaceId=${input.spaceId} sessionId=${input.sessionId} reason=${input.reason}:`, error);
+    logger.warn(`[Agent] failed to enqueue next queued turn spaceId=${spaceId} sessionId=${sessionId} reason=${reason}:`, error);
     throw error;
   }
 }
@@ -256,14 +249,12 @@ async function failActiveTurn(input: {
   }
 }
 
-type PostReleaseDrain = { spaceId: string; sessionId: string; reason: string } | null;
-
 export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
   const data = job.data;
   const requestId = getOrCreateRequestId(data.requestId);
   const queueWaitMs = getQueueWaitMs(job);
   const parentCtx = extractTrace((data.trace ?? data) as Record<string, unknown>);
-  return runInActiveSpan(agentTracer, "agent.turn_job.process", {
+  const result = await runInActiveSpan(agentTracer, "agent.turn_job.process", {
     attributes: {
       "cohub.request_id": requestId,
       "cohub.space_id": data.spaceId,
@@ -278,11 +269,9 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
   }, parentCtx, async (jobSpan) => {
     setRequestContextAttributes(jobSpan, getActiveTraceIdentifiers(requestId, trace.setSpan(context.active(), jobSpan)));
     if (queueWaitMs != null) jobSpan.addEvent("agent.queue.dequeued", { "agent.queue.wait_ms": queueWaitMs });
-    const lock = await acquireSessionLock(data.sessionId);
-    if (!lock) {
-      logger.info(`[Agent] session locked; skipped wakeup sessionId=${data.sessionId} reason=${data.reason ?? "prompt"}`);
-      return { skipped: "session_locked", jobId: job.id ?? null };
-    }
+    if (!data.spaceId) throw new UnrecoverableError("Agent turn requires a Space ID");
+    const lock = await acquireSessionLock(data.sessionId, data.spaceId);
+    if (!lock || typeof lock === "string") return deferTurnJob(job, lock ?? "session", jobSpan);
     let activeTurn: { id: string; controller: AbortController; preparing: boolean } | null = null;
     const onLeaseLost = () => activeTurn?.controller.abort(lock.signal.reason);
     lock.signal.addEventListener("abort", onLeaseLost, { once: true });
@@ -291,27 +280,14 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
     let handleSettled = false;
     let terminalHandled = false;
     let caughtError: unknown = null;
-    let drainAfterRelease: PostReleaseDrain = null;
+    let drainReason: string | undefined;
 
     try {
+      lock.signal.throwIfAborted();
       const claim = await claimNextTurnBatch(data);
-      if (claim.kind === "noop") {
-        clearRetryState(data);
-        return { skipped: "noop" };
-      }
-      if (claim.kind === "busy") {
-        const result = await requeueTurnJob(data, "session_busy", job, {
-          activeTurnId: claim.activeTurnId,
-          activeStatus: claim.activeStatus,
-          activeUpdatedAt: claim.activeUpdatedAt?.toISOString() ?? null,
-        });
-        if ((result.retryInMs ?? 0) >= BUSY_RETRY_MAX_DELAY_MS) {
-          logger.warn(`[Agent] session busy retry delayed sessionId=${data.sessionId} activeTurnId=${claim.activeTurnId} delayMs=${result.retryInMs}`);
-        }
-        return result;
-      }
-
+      if (claim.kind === "busy") return await retryBusyTurn(job, claim);
       clearRetryState(data);
+      if (claim.kind === "noop") return { skipped: "noop" };
       const { batch } = claim;
       claimedBatch = batch;
       const abortController = new AbortController();
@@ -371,7 +347,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
           leaseSignal: lock.signal,
         });
         terminalHandled = true;
-        drainAfterRelease = { spaceId: data.spaceId, sessionId: data.sessionId, reason: "remote_turn_complete" };
+        drainReason = "remote_turn_complete";
         return { ownerTurnId: batch.ownerTurn.id, mergedTurnIds: batch.mergedTurns.map((turn) => turn.id), userMessageCount: batch.turns.length };
       }
 
@@ -537,8 +513,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
         await settleSessionHandle(activeHandle, "strict");
         handleSettled = true;
         if (!abortController.signal.aborted) terminalHandled = true;
-        drainAfterRelease = { spaceId: data.spaceId, sessionId: data.sessionId, reason: "direct_shell_complete" };
-        clearRetryState(data);
+        drainReason = "direct_shell_complete";
         return {
           ownerTurnId: batch.ownerTurn.id,
           mergedTurnIds: batch.mergedTurns.map((turn) => turn.id),
@@ -670,8 +645,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
       await settleSessionHandle(activeHandle, "strict");
       handleSettled = true;
       if (!abortController.signal.aborted) terminalHandled = true;
-      drainAfterRelease = { spaceId: data.spaceId, sessionId: data.sessionId, reason: "turn_complete" };
-      clearRetryState(data);
+      drainReason = "turn_complete";
       return {
         ownerTurnId: batch.ownerTurn.id,
         mergedTurnIds: batch.mergedTurns.map((turn) => turn.id),
@@ -688,7 +662,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
             await abortSessionTurn({ ...target, abortEvent, beforeDispatch: abortEvent.reason === "abort" });
           }
           terminalHandled = true;
-          drainAfterRelease = { spaceId: data.spaceId, sessionId: data.sessionId, reason: "abort_preparation" };
+          drainReason = "abort_preparation";
           return { skipped: "abort_requested", turnId: activeTurn.id };
         }
       }
@@ -730,13 +704,23 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
           turnId: ownerTurnId,
           error,
         });
-        drainAfterRelease = { spaceId: data.spaceId, sessionId: data.sessionId, reason: "turn_failed" };
+        drainReason = "turn_failed";
       }
       if (error instanceof ModelUnavailableError) {
         throw new UnrecoverableError(error.message);
       }
       throw error;
     } finally {
+      try {
+        await settleTurn();
+      } finally {
+        lock.signal.removeEventListener("abort", onLeaseLost);
+        await lock.release();
+        if (drainReason) await drainNextQueuedTurn(data, drainReason);
+      }
+    }
+
+    async function settleTurn() {
       if (activeTurn) clearActiveAbortController(activeTurn.id, activeTurn.controller);
       const ownerTurnId = claimedBatch?.ownerTurn.id ?? null;
       if (ownerTurnId && !terminalHandled) {
@@ -746,7 +730,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
           turnId: ownerTurnId,
           error: caughtError ?? new Error("Agent turn exited without terminal state."),
         });
-        if (reconciled) drainAfterRelease = drainAfterRelease ?? { spaceId: data.spaceId, sessionId: data.sessionId, reason: "turn_reconciled" };
+        if (reconciled) drainReason ??= "turn_reconciled";
       }
       // Reset residual per-turn state to prevent leakage into the next turn
       // on the same reused session handle. handleSettled is true only on
@@ -785,12 +769,11 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
           await refreshSessionHandleFileSignature(handle);
         } catch (error) { logger.warn("[SessionContext] failed to record the resume marker", error); }
       }
-      if (claimedBatch) clearRetryState(data);
-      lock.signal.removeEventListener("abort", onLeaseLost);
-      await lock.release();
-      if (drainAfterRelease) await drainNextQueuedTurn(drainAfterRelease);
     }
   });
+  // BullMQ uses this sentinel for manual delays. Capacity waits are successful spans.
+  if (result instanceof DelayedError) throw result;
+  return result;
 }
 
 export function getActiveSessionHandles() {

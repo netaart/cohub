@@ -266,20 +266,25 @@ export async function loadClaimedTurnBatch(owner: TurnRow): Promise<ClaimedTurnB
   return { ownerTurn: owner, turns, mergedTurns: turns.slice(0, -1), executionBatch: createExecutionBatch(turns) };
 }
 
-export async function enqueueNextRunnableTurn(input: { spaceId: string; sessionId: string; enqueue: (data: AgentTurnJobData) => Promise<unknown> }) {
-  const rows = await db.execute(sql`
+export async function hasPendingAgentTurn({ sessionId }: AgentTurnJobData) {
+  const [turn] = await db.execute(sql`
+    select 1 from v2.session_turns
+    where session_id = ${sessionId} and execution_kind = 'agent'
+      and (status in ('running', 'abort_requested') or (status = 'queued' and intent in ('steer', 'followup')))
+    limit 1
+  `);
+  return Boolean(turn);
+}
+
+export async function nextQueuedTurnId(input: Pick<AgentTurnJobData, "sessionId">) {
+  const [turn] = await db.execute<{ id: string }>(sql`
     select id
     from v2.session_turns
     where session_id = ${input.sessionId} and execution_kind = 'agent' and status = 'queued' and intent in ('steer', 'followup')
     order by case when intent = 'steer' then 0 else 1 end, updated_at asc, sequence asc
     limit 1
   `);
-  const turnId = rows
-    .map((row) => (row as Record<string, unknown>).id)
-    .find((value): value is string => typeof value === "string" && value.trim().length > 0);
-  if (!turnId) return null;
-  await input.enqueue({ spaceId: input.spaceId, sessionId: input.sessionId, reason: "drain" });
-  return turnId;
+  return turn?.id;
 }
 
 export function resolveBatchAccessMode(batch: { turns: Array<{ meta: unknown }> }): "read_only" | "full_access" {

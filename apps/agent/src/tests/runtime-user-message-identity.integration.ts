@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, mock, test } from "node:test";
-import type { Job } from "bullmq";
+import { DelayedError, type Job } from "bullmq";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { resolveRuntimeModelsConfig } from "@cohub/infra/config-runtime/models";
@@ -66,10 +66,19 @@ mock.module("../persistence.js", { exports: {
   persistCompactionEvent: unavailable,
   persistBatchUserMessages: unavailable,
 } });
+let capacityLimit: "space" | "global" | "locked" | null = null;
 mock.module("../session-lock.js", { exports: {
-  acquireSessionLock: async () => ({ signal: new AbortController().signal, release: async () => { calls.push({ kind: "release" }); } }),
+  acquireSessionLock: async (_session: string, turnSpace: string) => {
+    assert.equal(turnSpace, spaceId);
+    if (capacityLimit === "locked") return null;
+    return capacityLimit ?? { signal: new AbortController().signal, release: async () => { calls.push({ kind: "release" }); } };
+  },
 } });
+const nextQueuedTurnId = mock.fn(async () => claims[0]?.ownerTurn.id);
+const hasPendingAgentTurn = mock.fn(async () => claims.length > 0);
 mock.module("../batch.js", { exports: {
+  hasPendingAgentTurn,
+  nextQueuedTurnId,
   claimNextTurnBatch: async () => {
     const batch = claims.shift();
     return batch ? { kind: "claimed", batch } : { kind: "noop" };
@@ -78,11 +87,13 @@ mock.module("../batch.js", { exports: {
     turnId: turn.id, turnSeq: turn.sequence, userMessageId: (turn.meta as { userMessageId: string }).userMessageId, content: turn.userContent, meta: turn.meta,
   })),
   resolveBatchAccessMode: () => "read_only",
-  enqueueNextRunnableTurn: async () => { calls.push({ kind: "drain" }); return null; },
 } });
 mock.module("../logger.js", { exports: { logger: { debug: () => {}, info: () => {}, warn: () => {}, error: () => {} } } });
 mock.module("../board-session-sync.js", { exports: { syncSessionBoardsLater: async () => {} } });
-mock.module("../queue.js", { exports: { agentTurnQueue: {}, enqueueAgentTurnJob: async () => {} } });
+mock.module("../queue.js", { exports: {
+  agentTurnQueue: {},
+  enqueueAgentTurnJob: async ({ reason }: { reason: string }) => { calls.push({ kind: reason }); },
+} });
 mock.module("../abort.js", { exports: {
   getAbortEvent: async (turnId: string) => {
     beforePrompt?.(turnId);
@@ -322,6 +333,7 @@ test("an unidentified external message fails the run without persisting under a 
     },
     () => textReply("after stray"),
   ];
+  nextQueuedTurnId.mock.mockImplementationOnce(async () => "followup");
   const error = await run(sessionId, [owner]);
   assert.match(String(error), /without a pending identity/);
   assert.deepEqual(kinds("user", "assistant", "interrupt"), [
@@ -442,6 +454,7 @@ test("stopping during mount sync settles the Turn and releases the queue before 
     signal.addEventListener("abort", () => { cancelled = true; reject(signal.reason); }, { once: true });
     requestActiveTurnStop({ spaceId, sessionId, turnId: owner.id, reason: "abort", actorUserId: "owner" } as AgentTurnAbortEvent);
   });
+  nextQueuedTurnId.mock.mockImplementationOnce(async () => "followup");
   assert.equal(await run(sessionId, [owner]), null);
   assert.equal(cancelled, true);
   assert.equal(findHandle(sessionId), undefined);
@@ -488,4 +501,39 @@ test("a chat Turn runs without tools under the System prompt, and the next agent
   assert.doesNotMatch(JSON.stringify(agentRequest.body.system ?? ""), /pirate/);
   assert.match(JSON.stringify(agentRequest.body.messages), /<system_prompt file=\\"pirate.md\\">\\nAnswer like a pirate\./);
   assert.notEqual(agentRequest.body.temperature, 0.3);
+});
+
+test("a deferred wakeup survives Session lock contention and stops after cancellation", async (t) => {
+  t.after(() => { capacityLimit = null; claims.length = 0; });
+  const sessionId = crypto.randomUUID();
+  const batch = batchOf([makeTurn(sessionId, "queued")]);
+  claims.push(batch);
+  const delayed: number[] = [];
+  const job = {
+    id: "wakeup", token: "worker-token", data: { spaceId, sessionId }, attemptsMade: 0, attemptsStarted: 1,
+    moveToDelayed: async (at: number, token: string) => {
+      assert.equal(token, "worker-token");
+      delayed.push(at);
+    },
+  };
+  for (const scope of ["space", "locked", "global"] as const) {
+    capacityLimit = scope;
+    const start = Date.now();
+    await assert.rejects(processAgentTurnJob(job as unknown as Job<never>), DelayedError);
+    const due = delayed.at(-1);
+    assert.ok(due && due > start && due <= Date.now() + 10_000);
+    assert.equal(claims[0], batch);
+    job.attemptsStarted += 1;
+  }
+  capacityLimit = null;
+  await processAgentTurnJob(job as unknown as Job<never>);
+  assert.equal(claims.length, 0);
+  assert.equal(delayed.length, 3);
+  capacityLimit = "global";
+  hasPendingAgentTurn.mock.mockImplementationOnce(async () => true);
+  await assert.rejects(processAgentTurnJob(job as unknown as Job<never>), DelayedError);
+  assert.equal(delayed.length, 4, "a running turn without queued prompts still needs a recovery wakeup");
+  const result = await processAgentTurnJob(job as unknown as Job<never>);
+  assert.deepEqual(result, { skipped: "noop" });
+  assert.equal(delayed.length, 4);
 });
