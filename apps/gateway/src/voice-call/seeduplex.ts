@@ -7,15 +7,21 @@ const USAGE_GRACE_MS = 6_000;
 
 export type SeeduplexUsage = { inputText: number; inputAudio: number; inputCached: number; outputText: number; outputAudio: number };
 
+export type SeeduplexTool = { type: "function"; name: string; description: string; parameters: Record<string, unknown> };
+
+export type SeeduplexToolCall = { callId: string; name: string; arguments: string };
+
 export type SeeduplexEvent =
   | { type: "ready" }
   | { type: "user.started"; itemId: string }
   | { type: "user.text"; itemId: string; text: string; final: boolean }
   | { type: "user.failed"; itemId: string }
+  | { type: "reply.started"; questionId: string; spoken: boolean }
   | { type: "reply.delta"; questionId: string; text: string }
   | { type: "reply.text"; questionId: string; text: string }
   | { type: "reply.audio"; questionId: string; audio: Buffer }
   | { type: "reply.done"; questionId: string }
+  | { type: "tool.call"; calls: SeeduplexToolCall[] }
   | { type: "usage"; usage: SeeduplexUsage }
   | { type: "error"; code: string; message: string }
   | { type: "closed" };
@@ -26,7 +32,7 @@ export type SeeduplexOptions = {
   connectId: string;
   model: string;
   voice: string;
-  instructions: string;
+  tools: SeeduplexTool[];
   context: VoiceCallContextItem[];
 };
 
@@ -37,6 +43,8 @@ type ServerEvent = {
   delta?: string;
   text?: string;
   transcript?: string;
+  tts_type?: string;
+  items?: Array<{ call_id?: string; name?: string; arguments?: string }>;
   response?: {
     usage?: {
       input_token_details?: { text_tokens?: number; audio_tokens?: number; cached_tokens?: number };
@@ -77,11 +85,11 @@ export class SeeduplexSession {
       type: "session.create",
       session: {
         model: options.model,
-        instructions: options.instructions,
         audio: {
           input: { format: { type: "pcm", rate: 16_000 } },
           output: { format: { type: "pcm_s16le", rate: 24_000 }, voice: options.voice },
         },
+        ...(options.tools.length ? { tools: options.tools } : {}),
       },
       // Only `dialog_context` seeds history; context added with conversation.item.create is acknowledged but unused.
       ...(options.context.length ? { extension: { dialog: { dialog_context: options.context } } } : {}),
@@ -109,6 +117,14 @@ export class SeeduplexSession {
     this.muted = muted;
     this.pending = Buffer.alloc(0);
     if (this.ready) this.send({ type: muted ? "input_audio_mute.commit" : "input_audio_unmute.commit" });
+  }
+
+  returnToolResult(callId: string, text: string) {
+    this.send({ type: "conversation.item.create", items: [{ call_id: callId, role: "tool", content: [{ type: "input_text", text }] }] });
+  }
+
+  speak(text: string) {
+    this.send({ type: "speech_text_buffer.commit", text });
   }
 
   close() {
@@ -179,6 +195,7 @@ export class SeeduplexSession {
       case "response.output_audio.started":
         this.speakingQuestionId = questionId;
         this.usagePending = true;
+        this.onEvent({ type: "reply.started", questionId, spoken: event.tts_type === "chat_tts_text" });
         return;
       case "response.output_audio.delta":
         if (event.delta) this.onEvent({ type: "reply.audio", questionId: this.speakingQuestionId, audio: Buffer.from(event.delta, "base64") });
@@ -186,6 +203,12 @@ export class SeeduplexSession {
       case "response.output_audio.done":
         this.speakingQuestionId = "";
         this.onEvent({ type: "reply.done", questionId });
+        return;
+      case "response.function_call_arguments.done":
+        this.onEvent({
+          type: "tool.call",
+          calls: (event.items ?? []).flatMap((item) => item.call_id ? [{ callId: item.call_id, name: item.name ?? "", arguments: item.arguments ?? "" }] : []),
+        });
         return;
       case "response.done":
         this.usagePending = false;

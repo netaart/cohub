@@ -651,6 +651,8 @@
 	"voice_call_mute": "Mute",
 	"voice_call_unmute": "Unmute",
 	"voice_call_end": "End call",
+	"voice_call_agent_working": "Agent is working",
+	"voice_call_agent_failed": "The agent couldn't finish. See the session for details.",
 	"voice_call_error_unauthorized": "Sign in again to start a call.",
 	"voice_call_error_forbidden": "You can't talk in this session.",
 	"voice_call_error_unavailable": "Voice call is unavailable right now. Try again.",

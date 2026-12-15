@@ -79,7 +79,10 @@ The browser talks to the gateway at `/voice-call/ws`: JSON text frames for contr
 - A call needs the right to write notes in the Session (`session.prompt.readonly`).
 - It starts from the Session's latest finished rounds that have both a question and an answer: at most 20, newest first within about 4,000 characters, since this context is billed as input on every spoken round.
 - Each round, an utterance and the reply to it, is recorded as a `voice` Turn: settled at once, never run by an agent, and read by later agent Turns as ordinary context. A reply the user talks over is recorded as `interrupted`.
-- One call per user: a new call ends the previous one. A call lasts at most 30 minutes and hangs up after 5 minutes without speech.
+- Work for the agent goes through two tools offered to the voice model when the user may prompt the Session with full access (`session.prompt.fullaccess`). `ask_agent` submits the user's own words as an ordinary, billed agent Turn (source `voice_call`), after every earlier round is recorded; that round is not also recorded as a `voice` Turn. When the agent Turn settles, the first speech segment of its reply is read out verbatim once nobody is talking. `check_agent` answers progress questions from the tasks of this call, so asking "is it done?" does not start another Turn.
+- The voice model gets no instructions, only these tool descriptions and the Session context, so it keeps its own speaking style and follows the user's language.
+- Seeduplex tends to hand requests for long, detailed explanations to the agent whatever the tool description says; the agent then writes them into the Session.
+- One call per user: a new call ends the previous one. A call lasts at most 30 minutes and hangs up after 5 minutes without speech while no agent task is running.
 - Calls are not billed. Token usage is logged when a call ends.
 
 SDK: `client.voice.startCall({ spaceId, sessionId, ...callbacks })`, called from a user gesture.

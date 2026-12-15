@@ -16,7 +16,10 @@ export class VoiceCallSession {
 	speaking = $state(false);
 	muted = $state(false);
 	startedAt = $state<number | null>(null);
+	agentWorking = $state(false);
+	agentFailed = $state(false);
 	private readonly call: VoiceCall;
+	private readonly agentTurns = new Set<string>();
 	private answered = false;
 
 	constructor(input: {
@@ -40,6 +43,7 @@ export class VoiceCallSession {
 					this.assistantText = "";
 				}
 				this.userText = text;
+				this.agentFailed = false;
 			},
 			onAssistantText: (text, final) => {
 				this.assistantText = text;
@@ -50,6 +54,12 @@ export class VoiceCallSession {
 				this.answered = false;
 				this.userText = "";
 				this.assistantText = "";
+			},
+			onAgent: (turnId, status) => {
+				if (status === "running") this.agentTurns.add(turnId);
+				else this.agentTurns.delete(turnId);
+				this.agentWorking = this.agentTurns.size > 0;
+				if (status === "failed") this.agentFailed = true;
 			},
 			onSpeaking: (speaking) => {
 				this.speaking = speaking;

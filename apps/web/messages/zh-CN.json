@@ -651,6 +651,8 @@
 	"voice_call_mute": "静音",
 	"voice_call_unmute": "取消静音",
 	"voice_call_end": "挂断",
+	"voice_call_agent_working": "Agent 正在处理",
+	"voice_call_agent_failed": "Agent 没有完成，详情见会话。",
 	"voice_call_error_unauthorized": "请重新登录后再通话。",
 	"voice_call_error_forbidden": "你没有在这个会话里发言的权限。",
 	"voice_call_error_unavailable": "语音通话暂时不可用，请稍后再试。",

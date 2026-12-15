@@ -65,6 +65,7 @@ import {
 import { markChannelDegraded, touchChannelOutbound } from "./channel-health.js";
 import { handleAsrWebSocketConnection } from "./asr/session.js";
 import { handleVoiceCallConnection } from "./voice-call/session.js";
+import { observeTurnEvent } from "./turn-watch.js";
 import { handleRelayControlConnection, handleRelayDataConnection, handleRelayDataForwardConnection, handleRelayPeerConnection } from "./relay/index.js";
 import { closeRuntimeRelay, handleRuntimeConnection, handleRuntimePeer, startRuntimeStopSubscriber } from "./relay/runtime.js";
 import {
@@ -933,6 +934,7 @@ async function startSpaceOutputSubscriber() {
         logger.error("[Gateway] Invalid realtime payload:", parsed.error.issues);
         return;
       }
+      observeTurnEvent(parsed.data as RealtimeEnvelope);
       void fanOutBroadcastToLocalSockets(parsed.data as GatewayWsBroadcastPayload).catch((error) => {
         logger.error("[Gateway] Failed to fan out realtime payload:", error);
       });

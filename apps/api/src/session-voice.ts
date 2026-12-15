@@ -26,8 +26,9 @@ async function assertVoiceCallAccess(input: { spaceId: string; sessionId: string
 
 const clip = (text: string) => text.length > CONTEXT_TEXT_LIMIT ? `${text.slice(0, CONTEXT_TEXT_LIMIT)}…` : text;
 
-export async function openVoiceCall(input: { spaceId: string; sessionId: string; userId: string }): Promise<{ context: VoiceCallContextItem[] }> {
+export async function openVoiceCall(input: { spaceId: string; sessionId: string; userId: string }): Promise<{ context: VoiceCallContextItem[]; delegate: boolean }> {
   await assertVoiceCallAccess(input);
+  const delegate = await hasPermission({ uuid: input.userId }, "session.prompt.fullaccess", { spaceId: input.spaceId, sessionId: input.sessionId });
   const rows = await db.select({ userText: sessionTurns.userText, assistantText: sessionTurns.assistantText })
     .from(sessionTurns)
     .where(and(
@@ -49,7 +50,17 @@ export async function openVoiceCall(input: { spaceId: string; sessionId: string;
     if (budget < 0) break;
     rounds.push([{ role: "user", text: question }, { role: "assistant", text: answer }]);
   }
-  return { context: rounds.reverse().flat() };
+  return { context: rounds.reverse().flat(), delegate };
+}
+
+export async function readVoiceCallTurn(input: { spaceId: string; sessionId: string; userId: string; turnId: string }) {
+  await assertVoiceCallAccess(input);
+  const [turn] = await db.select({ id: sessionTurns.id, status: sessionTurns.status, assistantText: sessionTurns.assistantText, summary: sessionTurns.summary })
+    .from(sessionTurns)
+    .where(and(eq(sessionTurns.id, input.turnId), eq(sessionTurns.sessionId, input.sessionId)))
+    .limit(1);
+  if (!turn) throw new VoiceCallError(404, "turn not found");
+  return { ...turn, summary: { mergedIntoTurnId: turn.summary?.mergedIntoTurnId ?? null } };
 }
 
 export async function recordVoiceCallTurn(input: {

@@ -318,6 +318,7 @@ export const submitInternalSessionPrompt = async (input: {
   approvalMode?: ApprovalMode;
   serviceTier?: string;
   context?: Record<string, unknown> | null;
+  signal?: AbortSignal;
 }): Promise<{ ok: true; turnId: string; userMessageId: string; trace: TraceIdentifiers }> => {
   const requestId = typeof input.context?.requestId === "string" ? input.context.requestId : null;
   const response = await fetch(`${gatewayConfig.apiBaseUrl}/internal/spaces/${input.spaceId}/sessions/${input.sessionId}/prompt`, {
@@ -341,6 +342,7 @@ export const submitInternalSessionPrompt = async (input: {
       ...(input.serviceTier ? { serviceTier: input.serviceTier } : {}),
       context: input.context ?? null,
     }),
+    signal: input.signal,
   });
 
   if (!response.ok) {
@@ -511,11 +513,12 @@ export class VoiceCallApiError extends Error {
   }
 }
 
-const postVoiceCall = async <T>(path: string, body: Record<string, unknown>): Promise<T> => {
+const requestVoiceCall = async <T>(path: string, body?: Record<string, unknown>): Promise<T> => {
   const response = await fetch(`${gatewayConfig.apiBaseUrl}/internal/spaces/${path}`, {
-    method: "POST",
+    method: body ? "POST" : "GET",
     headers: { "content-type": "application/json", "x-worker-secret": gatewayConfig.workerSecret, ...buildTraceHeaders() },
-    body: JSON.stringify(body),
+    ...(body ? { body: JSON.stringify(body) } : {}),
+    signal: AbortSignal.timeout(10_000),
   });
   const data = await parseJson<T & { message?: string }>(response);
   if (!response.ok || !data) throw new VoiceCallApiError(response.status, data?.message ?? `Voice call request failed ${response.status}`);
@@ -523,7 +526,12 @@ const postVoiceCall = async <T>(path: string, body: Record<string, unknown>): Pr
 };
 
 export const openVoiceCall = (input: { spaceId: string; sessionId: string; userId: string }) =>
-  postVoiceCall<{ context: VoiceCallContextItem[] }>(`${input.spaceId}/sessions/${input.sessionId}/voice-call`, { userId: input.userId });
+  requestVoiceCall<{ context: VoiceCallContextItem[]; delegate: boolean }>(`${input.spaceId}/sessions/${input.sessionId}/voice-call`, { userId: input.userId });
+
+export const readVoiceCallTurn = (input: { spaceId: string; sessionId: string; userId: string; turnId: string }) =>
+  requestVoiceCall<{ id: string; status: string; assistantText: string | null; summary: { mergedIntoTurnId: string | null } }>(
+    `${input.spaceId}/sessions/${input.sessionId}/voice-call/turns/${input.turnId}?userId=${encodeURIComponent(input.userId)}`,
+  );
 
 export const recordVoiceCallTurn = (input: {
   spaceId: string;
@@ -538,5 +546,5 @@ export const recordVoiceCallTurn = (input: {
   model: string;
 }) => {
   const { spaceId, sessionId, ...body } = input;
-  return postVoiceCall<{ turnId: string }>(`${spaceId}/sessions/${sessionId}/voice-call/turns`, body);
+  return requestVoiceCall<{ turnId: string }>(`${spaceId}/sessions/${sessionId}/voice-call/turns`, body);
 };

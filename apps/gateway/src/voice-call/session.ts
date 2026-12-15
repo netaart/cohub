@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { WebSocket, type RawData } from "ws";
 import * as z from "zod";
-import type { VoiceCallContextItem, VoiceCallErrorCode, VoiceCallServerMessage } from "@cohub/protocol";
+import { toSpeechSegments, type VoiceCallAgentStatus, type VoiceCallContextItem, type VoiceCallErrorCode, type VoiceCallServerMessage } from "@cohub/protocol";
 import { createLogger } from "@cohub/infra/logging";
-import { authenticateRealtimeToken, openVoiceCall, recordVoiceCallTurn, VoiceCallApiError } from "../api-client.js";
+import { authenticateRealtimeToken, openVoiceCall, readVoiceCallTurn, recordVoiceCallTurn, submitInternalSessionPrompt, VoiceCallApiError } from "../api-client.js";
 import { gatewayConfig } from "../config.js";
 import { redisCommandClient } from "../redis.js";
+import { followTurn, type WatchedTurn } from "../turn-watch.js";
 import { VoiceCallRounds } from "./rounds.js";
+import { AGENT_STARTED, AGENT_TOOLS, AgentTasks } from "./agent-tools.js";
 import { SeeduplexSession, type SeeduplexUsage } from "./seeduplex.js";
 
 const logger = createLogger({ serviceName: "cohub-gateway" });
@@ -19,14 +21,10 @@ const CLAIM_CHECK_MS = 5_000;
 const RECORD_RETRY_DELAYS_MS = [1_000, 3_000];
 const PROVIDER = "volcengine";
 const MODEL = "seeduplex";
+const SUBMIT_TIMEOUT_MS = 10_000;
 
-const INSTRUCTIONS = [
-  "你正在 Cohub 里和用户语音通话，你是这个会话里的语音助手。",
-  "像打电话一样自然、口语化地回答，简洁直接，先说结论。",
-  "用户说什么语言就用什么语言回答。",
-  "不要念 Markdown、代码、链接或表格；需要时用一句话概括。",
-  "需要动手操作文件、写代码或执行任务时，告诉用户可以在这个会话里交给 Agent。",
-].join("\n");
+const agentStatus = (turn: WatchedTurn): VoiceCallAgentStatus =>
+  turn.status === "completed" ? "completed" : turn.status === "failed" ? "failed" : "stopped";
 
 const clientMessageSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("start"), token: z.string().min(1), spaceId: z.uuid(), sessionId: z.uuid() }),
@@ -62,6 +60,7 @@ export const handleVoiceCallConnection = (socket: WebSocket) => {
   const startedAt = Date.now();
   const usage: SeeduplexUsage = { inputText: 0, inputAudio: 0, inputCached: 0, outputText: 0, outputAudio: 0 };
   const timers: NodeJS.Timeout[] = [];
+  const tasks = new Set<() => void>();
   let call: { userId: string; spaceId: string; sessionId: string } | null = null;
   let provider: SeeduplexSession | null = null;
   let rounds: VoiceCallRounds | null = null;
@@ -72,7 +71,10 @@ export const handleVoiceCallConnection = (socket: WebSocket) => {
   let idleTimer: NodeJS.Timeout | undefined;
   const keepAlive = () => {
     clearTimeout(idleTimer);
-    idleTimer = setTimeout(() => void end({ code: "idle", message: "The call ended after a long silence" }), IDLE_MS);
+    idleTimer = setTimeout(() => {
+      if (tasks.size) keepAlive();
+      else void end({ code: "idle", message: "The call ended after a long silence" });
+    }, IDLE_MS);
   };
 
   const send = (message: VoiceCallServerMessage) => {
@@ -83,6 +85,8 @@ export const handleVoiceCallConnection = (socket: WebSocket) => {
     ending ??= (async () => {
       for (const timer of timers) clearTimeout(timer);
       clearTimeout(idleTimer);
+      for (const stop of tasks) stop();
+      tasks.clear();
       if (error) send({ type: "error", ...error });
       const recording = rounds?.end();
       send({ type: "ended" });
@@ -111,8 +115,9 @@ export const handleVoiceCallConnection = (socket: WebSocket) => {
     if (!auth.ok) return end({ code: "unauthorized", message: auth.error.message });
     const target = { userId: auth.user.uuid, spaceId: input.spaceId, sessionId: input.sessionId };
     let context: VoiceCallContextItem[];
+    let delegate: boolean;
     try {
-      ({ context } = await openVoiceCall(target));
+      ({ context, delegate } = await openVoiceCall(target));
     } catch (error) {
       return end({ code: apiErrorCode(error), message: error instanceof Error ? error.message : "Voice call is unavailable" });
     }
@@ -127,6 +132,30 @@ export const handleVoiceCallConnection = (socket: WebSocket) => {
       }).catch(() => undefined);
     }, CLAIM_CHECK_MS);
     timers.push(keepClaim, setTimeout(() => void end({ code: "time_limit", message: "The call reached its time limit" }), MAX_CALL_MS));
+
+    const agentTasks = new AgentTasks();
+    const announced = new Set<string>();
+    const followAgent = (turnId: string, prompt: string) => {
+      if (ending) return;
+      agentTasks.start(turnId, prompt);
+      send({ type: "agent", turnId, status: "running" });
+      const read = (id: string) => readVoiceCallTurn({ ...target, turnId: id }).catch((error: unknown) => {
+        if (error instanceof VoiceCallApiError && error.status < 500) return { id, status: "cancelled" };
+        throw error;
+      });
+      const stop = followTurn(turnId, read, (turn) => {
+        tasks.delete(stop);
+        keepAlive();
+        const status = agentStatus(turn);
+        const speech = status === "completed" ? toSpeechSegments(turn.assistantText ?? "")[0] ?? "" : "";
+        agentTasks.settle(turnId, status, speech);
+        send({ type: "agent", turnId, status });
+        if (!speech || announced.has(turn.id)) return;
+        announced.add(turn.id);
+        rounds?.speak(speech);
+      });
+      tasks.add(stop);
+    };
 
     rounds = new VoiceCallRounds({
       send,
@@ -144,8 +173,31 @@ export const handleVoiceCallConnection = (socket: WebSocket) => {
         model: MODEL,
       })),
       onRecordError: (error) => logger.warn("[VoiceCall] failed to record round", { callId, error: error instanceof Error ? error.message : String(error) }),
+      delegate: async ({ itemId, prompt }) => {
+        if (!prompt) return { delegated: false, result: "Nothing was handed off: the request was empty." };
+        try {
+          const { turnId } = await submitInternalSessionPrompt({
+            ...target,
+            authToken: input.token,
+            clientMessageId: `${callId}:${itemId}`,
+            content: [{ type: "text", text: prompt }],
+            source: "voice_call",
+            signal: AbortSignal.timeout(SUBMIT_TIMEOUT_MS),
+          });
+          followAgent(turnId, prompt);
+          return { delegated: true, result: AGENT_STARTED };
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error);
+          logger.warn("[VoiceCall] failed to hand off to the agent", { callId, error: message });
+          return { delegated: false, result: `The agent could not start: ${message}` };
+        }
+      },
+      callTool: (name) => agentTasks.answer(name),
+      returnToolResult: (toolCallId, text) => provider?.returnToolResult(toolCallId, text),
+      speak: (text) => provider?.speak(text),
     });
-    provider = new SeeduplexSession({ url, apiKey, connectId: callId, model, voice, instructions: INSTRUCTIONS, context }, (event) => {
+    const tools = delegate ? AGENT_TOOLS : [];
+    provider = new SeeduplexSession({ url, apiKey, connectId: callId, model, voice, tools, context }, (event) => {
       if (event.type === "ready") {
         ready = true;
         keepAlive();

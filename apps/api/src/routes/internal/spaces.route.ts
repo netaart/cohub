@@ -21,7 +21,7 @@ import {
 import { abortSessionTurn, failSessionTurn, interruptSessionTurn } from "../../session-turns.js";
 import { hasPermission } from "../../permissions.js";
 import { dispatchTurnFinalized, dispatchTurnUpdated } from "../../session-output.js";
-import { openVoiceCall, recordVoiceCallTurn, VoiceCallError } from "../../session-voice.js";
+import { openVoiceCall, readVoiceCallTurn, recordVoiceCallTurn, VoiceCallError } from "../../session-voice.js";
 import { submitSessionPrompt, type PromptAccessMode, type SubmitSessionPromptContext } from "../../session-prompts.js";
 import { hostPromptImages } from "../../session-images.js";
 import { normalizeContentBlocks } from "@cohub/core/content/normalize";
@@ -388,6 +388,21 @@ router.post("/:spaceId/sessions/:sessionId/voice-call/turns", async (c) => {
   if (!body.success) return c.json({ message: "invalid voice call turn" }, 400);
   try {
     return c.json(await recordVoiceCallTurn({ ...body.data, spaceId, sessionId, startedAt: new Date(body.data.startedAt) }));
+  } catch (error) {
+    return voiceCallFailure(c, error);
+  }
+});
+
+// GET /internal/spaces/:spaceId/sessions/:sessionId/voice-call/turns/:turnId?userId=
+router.get("/:spaceId/sessions/:sessionId/voice-call/turns/:turnId", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const { spaceId, sessionId, turnId } = c.req.param();
+  if (!requireValidId(spaceId) || !requireValidId(sessionId) || !requireValidId(turnId)) return c.json({ message: "turn not found" }, 404);
+  const body = voiceCallOpenSchema.safeParse({ userId: c.req.query("userId") });
+  if (!body.success) return c.json({ message: "userId is required" }, 400);
+  try {
+    return c.json(await readVoiceCallTurn({ spaceId, sessionId, turnId, userId: body.data.userId }));
   } catch (error) {
     return voiceCallFailure(c, error);
   }

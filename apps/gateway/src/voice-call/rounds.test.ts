@@ -15,6 +15,10 @@ const setup = () => {
       return { turnId: `turn-${recorded.length}` };
     },
     onRecordError: (error) => assert.fail(String(error)),
+    delegate: async () => ({ delegated: false, result: "" }),
+    callTool: () => "",
+    returnToolResult: () => undefined,
+    speak: () => undefined,
   });
   return { rounds, sent, audio, recorded };
 };
@@ -39,3 +43,4 @@ test("speaking over a reply interrupts it, flushes playback and drops its late a
     { itemId: "q2", userText: "停一下", replyText: "好的。", interrupted: false },
   ]);
 });
+

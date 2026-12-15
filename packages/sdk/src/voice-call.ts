@@ -1,12 +1,13 @@
 import {
   VOICE_CALL_INPUT_SAMPLE_RATE,
   VOICE_CALL_OUTPUT_SAMPLE_RATE,
+  type VoiceCallAgentStatus,
   type VoiceCallClientMessage,
   type VoiceCallErrorCode,
   type VoiceCallServerMessage,
 } from "@cohub/protocol";
 
-export type { VoiceCallErrorCode } from "@cohub/protocol";
+export type { VoiceCallAgentStatus, VoiceCallErrorCode } from "@cohub/protocol";
 
 export type VoiceCallState = "connecting" | "live" | "ended";
 
@@ -15,6 +16,7 @@ export type VoiceCallCallbacks = {
   onUserText?: (text: string, final: boolean) => void;
   onAssistantText?: (text: string, final: boolean) => void;
   onRecorded?: (turnId: string) => void;
+  onAgent?: (turnId: string, status: VoiceCallAgentStatus) => void;
   onSpeaking?: (speaking: boolean) => void;
   onLevel?: (level: number) => void;
   onError?: (error: { code: VoiceCallErrorCode | "microphone" | "microphone_denied" | "connection"; message: string }) => void;
@@ -183,6 +185,9 @@ export class VoiceCall {
         return;
       case "recorded":
         this.options.onRecorded?.(message.turnId);
+        return;
+      case "agent":
+        this.options.onAgent?.(message.turnId, message.status);
         return;
       case "error":
         this.report({ code: message.code, message: message.message });

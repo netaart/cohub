@@ -1,5 +1,5 @@
 <script lang="ts">
-import { Mic, MicOff, PhoneOff } from "lucide-svelte";
+import { LoaderCircle, Mic, MicOff, PhoneOff } from "lucide-svelte";
 import ComposerSurface from "#lib/components/composer/ComposerSurface.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -50,7 +50,10 @@ const elapsed = $derived.by(() => {
 			{/if}
 			{#if call.assistantText}
 				<p class="line-clamp-2 text-text-primary">{tail(call.assistantText)}</p>
-			{:else if !call.userText}
+			{/if}
+			{#if call.agentFailed}
+				<p class="truncate text-error">{m.voice_call_agent_failed({}, { locale })}</p>
+			{:else if !call.assistantText && !call.userText}
 				<p class="text-text-placeholder">
 					{call.state === "connecting"
 						? m.voice_call_connecting({}, { locale })
@@ -58,6 +61,16 @@ const elapsed = $derived.by(() => {
 				</p>
 			{/if}
 		</div>
+		{#if call.agentWorking}
+			<span
+				class="shrink-0 text-text-tertiary"
+				role="status"
+				title={m.voice_call_agent_working({}, { locale })}
+				aria-label={m.voice_call_agent_working({}, { locale })}
+			>
+				<LoaderCircle class="h-3.5 w-3.5 animate-spin" />
+			</span>
+		{/if}
 		{#if elapsed}
 			<span class="shrink-0 text-[11px] tabular-nums text-text-tertiary">{elapsed}</span>
 		{/if}
