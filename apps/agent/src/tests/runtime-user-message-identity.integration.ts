@@ -8,6 +8,7 @@ import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { resolveRuntimeModelsConfig } from "@cohub/infra/config-runtime/models";
 import type { AgentTurnAbortEvent, RuntimeContextMessage } from "@cohub/protocol";
+import { SandboxRpcError } from "@cohub/sandbox-client";
 import type { ClaimedTurnBatch } from "../batch.js";
 
 const root = await mkdtemp(join(tmpdir(), "cohub-agent-identity-"));
@@ -85,8 +86,13 @@ mock.module("../abort.js", { exports: {
     return abortEvents.get(turnId) ?? null;
   },
 } });
-mock.module("../sandbox-pool.js", { exports: { ensureSandboxConnection: async () => {} } });
-mock.module("../sandbox/tools.js", { exports: { createSandboxCodingTools: () => [readTool], resolveSandboxProvider: async () => "cloud", tracedRpc: unavailable } });
+let connectionId = 0;
+let localRpc: ((connectionId: number, method: string, signal: AbortSignal) => unknown) | null = null;
+mock.module("../sandbox-pool.js", { exports: { ensureSandboxConnection: async () => ({ connectionId: ++connectionId, capabilities: { mounts: true } }) } });
+mock.module("../sandbox/tools.js", { exports: {
+  createSandboxCodingTools: () => [readTool], resolveSandboxProvider: async () => localRpc ? "local" : "cloud",
+  tracedRpc: async (connection: { connectionId: number }, method: string, _params: unknown, { signal }: { signal: AbortSignal }) => localRpc?.(connection.connectionId, method, signal),
+} });
 mock.module("../execution-grants.js", { exports: { createAgentExecutionToken: async () => null } });
 mock.module("../runtime/models-loader.js", { exports: { loadRuntimeModelsConfigs: async () => [modelsConfig] } });
 mock.module("../runtime/model-tasks-config.js", { exports: { loadImageToTextConfig: async () => null, loadContextCompactionConfig: async () => null } });
@@ -366,6 +372,80 @@ test("a steer lets the running tool finish and continues with the steer Turn", a
     { kind: "user", turnId: steer.id, userMessageId: idOf(steer), text: "steer" },
     { kind: "assistant", turnId: steer.id, userMessageId: idOf(steer), stopReason: "stop" },
   ]);
+});
+
+const connectionLost = (method: string) => new SandboxRpcError("Sandbox connection lost.", {
+  method, rpcErrorCode: "IO_ERROR", retryable: false, transportReason: "connection closed",
+});
+
+test("a disconnect during mount sync rebuilds the prompt only on the replacement connection", async (t) => {
+  const sessionId = crypto.randomUUID();
+  const requests: string[] = [];
+  connectionId = 0;
+  t.after(() => { localRpc = null; });
+  localRpc = (id, method) => {
+    requests.push(`${id}:${method}`);
+    if (id === 1) throw connectionLost(method);
+    if (method === "mounts.sync") return { mounts: [] };
+    if (method === "fs.ls") return { entries: [] };
+    if (method === "fs.stat") return { path: "/host" };
+    return { content: "Use the replacement workspace." };
+  };
+  assert.equal(await run(sessionId, [makeTurn(sessionId, "reconnect")]), null);
+  assert.deepEqual(requests.filter((item) => item.startsWith("1:")), ["1:mounts.sync"]);
+  assert.equal(requests[1], "2:mounts.sync");
+  assert.match(JSON.stringify(upstream[0]?.body.system), /Use the replacement workspace/);
+});
+
+test("a second disconnect falls back offline without mixing prompt files across connections", async (t) => {
+  const sessionId = crypto.randomUUID();
+  connectionId = 0;
+  t.after(() => { localRpc = null; });
+  localRpc = (id, method) => {
+    if (method === "mounts.sync") return { mounts: [] };
+    if (method === "fs.stat") throw connectionLost(method);
+    if (method === "fs.ls") return { entries: [] };
+    return { content: `Partial snapshot ${id}` };
+  };
+  assert.equal(await run(sessionId, [makeTurn(sessionId, "disconnected")]), null);
+  assert.equal(connectionId, 2);
+  assert.equal(handleOf(sessionId).promptWorkspace, "local:offline");
+  assert.doesNotMatch(JSON.stringify(upstream[0]?.body.system), /Partial snapshot/);
+});
+
+test("a preparation deadline cancels pending reads and does not cache a partial prompt", async (t) => {
+  const sessionId = crypto.randomUUID();
+  const deadline = new AbortController();
+  const timeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => ms === 20_000 ? deadline.signal : timeout(ms));
+  t.after(() => { localRpc = null; });
+  const reads: AbortSignal[] = [];
+  localRpc = (_id, method, signal) => {
+    if (method === "mounts.sync") return { mounts: [] };
+    reads.push(signal);
+    if (reads.length === 1) queueMicrotask(() => deadline.abort());
+    return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+  };
+  assert.equal(await run(sessionId, [makeTurn(sessionId, "offline")]), null);
+  assert.ok(reads.length > 1 && reads.every((signal) => signal.aborted));
+  assert.equal(handleOf(sessionId).promptWorkspace, "local:offline");
+  assert.equal(upstream.length, 1);
+});
+
+test("stopping during mount sync settles the Turn and releases the queue before creating a session", async (t) => {
+  const sessionId = crypto.randomUUID();
+  const owner = makeTurn(sessionId, "stop during preparation");
+  t.after(() => { localRpc = null; clearActiveAbortEvent(owner.id); });
+  let cancelled = false;
+  localRpc = (_id, _method, signal) => new Promise((_, reject) => {
+    signal.addEventListener("abort", () => { cancelled = true; reject(signal.reason); }, { once: true });
+    requestActiveTurnStop({ spaceId, sessionId, turnId: owner.id, reason: "abort", actorUserId: "owner" } as AgentTurnAbortEvent);
+  });
+  assert.equal(await run(sessionId, [owner]), null);
+  assert.equal(cancelled, true);
+  assert.equal(findHandle(sessionId), undefined);
+  assert.equal(upstream.length, 0);
+  assert.deepEqual(calls, [{ kind: "abort", turnId: owner.id }, { kind: "release" }, { kind: "drain" }]);
 });
 
 test("stopping the running Turn reaches its execution", async () => {

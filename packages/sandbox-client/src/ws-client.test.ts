@@ -65,6 +65,7 @@ mock.module("ws", { exports: { default: FakeWebSocket } });
 const {
   disconnectSandboxWsClient,
   getSandboxClientConnection,
+  hasPendingSandboxRequests,
   startSandboxWsClient,
   waitForSandboxConnection,
 } = await import("./ws-client.js");
@@ -238,6 +239,79 @@ async function withAttachedConnection(spaceId: string, run: (socket: FakeWebSock
     await new Promise<void>((resolve) => setImmediate(resolve));
   }
 }
+
+test("cancelling one connection waiter leaves other callers attached", async () => {
+  const spaceId = "space-wait-abort";
+  FakeWebSocket.instances = [];
+  try {
+    await startSandboxWsClient({ spaceId, wsUrl: "ws://relay.test/sandbox", identity: "agent-test" });
+    const controller = new AbortController();
+    const cancelled = waitForSandboxConnection(spaceId, 1000, controller.signal);
+    const waiting = waitForSandboxConnection(spaceId, 1000);
+    controller.abort();
+    await assert.rejects(cancelled, { name: "AbortError" });
+    const socket = FakeWebSocket.instances[0];
+    assert.ok(socket);
+    attach(socket, spaceId, "connection-current");
+    assert.equal((await waiting).connectionId, "connection-current");
+  } finally {
+    disconnectSandboxWsClient(spaceId, "test cleanup");
+  }
+});
+
+test("a request on a disconnected socket fails without leaving a pending RPC", async () => {
+  const spaceId = "space-stale-rpc";
+  await withAttachedConnection(spaceId, async (socket) => {
+    const connection = getSandboxClientConnection(spaceId);
+    assert.ok(connection);
+    const options = { spaceId, sandboxId: connection.sandboxId };
+    const first = connection.request("fs.stat", { path: "." }, options);
+    socket.terminate();
+    await assert.rejects(first, { rpcErrorCode: "IO_ERROR" });
+    const stale = connection.request("fs.read", { path: "AGENTS.md" }, options);
+    assert.equal(hasPendingSandboxRequests(spaceId), false);
+    await assert.rejects(stale, { rpcErrorCode: "IO_ERROR", message: "Sandbox connection lost." });
+  });
+});
+
+test("send errors fail unsent requests but cannot discard an accepted operation", async () => {
+  const spaceId = "space-send-failure";
+  await withAttachedConnection(spaceId, async (socket) => {
+    const connection = getSandboxClientConnection(spaceId);
+    assert.ok(connection);
+    const options = { spaceId, sandboxId: connection.sandboxId };
+    let failSend: (() => void) | undefined;
+    socket.send = (_data: string, callback?: (error: Error) => void) => { failSend = () => callback?.(new Error("write failed")); };
+    const failed = connection.request("fs.stat", { path: "." }, options);
+    failSend?.();
+    assert.equal(hasPendingSandboxRequests(spaceId), false);
+    await assert.rejects(failed, { rpcErrorCode: "IO_ERROR", transportReason: "write failed" });
+    const ids = { requestId: "accepted", opId: "op" };
+    const accepted = connection.request("fs.stat", { path: "." }, { ...options, requestId: ids.requestId });
+    socket.receive({ type: "rpc.accepted", ...ids });
+    failSend?.();
+    socket.receive({ type: "rpc.completed", ...ids, result: { path: "." } });
+    assert.deepEqual(await accepted, { path: "." });
+  });
+});
+
+test("aborting a pending RPC cleans up without closing the shared connection", async () => {
+  const spaceId = "space-abort-rpc";
+  await withAttachedConnection(spaceId, async (socket) => {
+    const connection = getSandboxClientConnection(spaceId);
+    assert.ok(connection);
+    const controller = new AbortController();
+    const options = { spaceId, sandboxId: connection.sandboxId, signal: controller.signal, requestId: "cancel" };
+    const pending = connection.request("fs.stat", { path: "." }, options);
+    socket.receive({ type: "rpc.accepted", requestId: "cancel", opId: "op" });
+    controller.abort();
+    assert.equal(hasPendingSandboxRequests(spaceId), false);
+    await assert.rejects(pending, { name: "AbortError" });
+    await assert.rejects(connection.request("fs.stat", { path: "." }, options), { name: "AbortError" });
+    assert.equal(socket.readyState, FakeWebSocket.OPEN);
+    assert.equal(socket.sent.length, 2);
+  });
+});
 
 test("a half-open connection is pinged, then terminated, and its in-flight rpc fails instead of hanging", async () => {
   const spaceId = "space-half-open";

@@ -4,9 +4,8 @@ import { SessionManager } from "./runtime/local-session-manager.js";
 import { and, asc, eq, sql } from "drizzle-orm";
 import { sessionMessages, sessionTurns } from "@cohub/db";
 import { getSpace } from "./api.js";
-import { parseRuntimeRegistration, runtimeRegistrationKey } from "@cohub/protocol/runtime";
 import { interruptSessionTurn, persistAssistantMessage, persistUserMessage } from "./persistence.js";
-import { redis } from "./redis.js";
+import { awaitPreparation } from "./turn-preparation.js";
 import { logger } from "./logger.js";
 import { getAgentTracer } from "@cohub/infra/tracing/agent";
 import type { CohubModel, CohubModelRegistry } from "./runtime/model-registry.js";
@@ -18,7 +17,7 @@ import {
   getAgentWorkspacePath,
 } from "./runtime/paths.js";
 import { clearCurrentSessionExecutionAuth, setCurrentSessionExecutionAuth } from "./runtime/session-execution-auth.js";
-import { listEnabledSpaceMods, type SpaceModListItem } from "@cohub/core/space-mods";
+import { listEnabledSpaceMods } from "@cohub/core/space-mods";
 import { db } from "./db.js";
 import { createCohubAgentSession } from "./runtime/session-runtime.js";
 import type { ContextProjectionOptions } from "@cohub/protocol";
@@ -26,8 +25,7 @@ import { loadRequestedContextWindow, loadRequestedThinkingLevel, loadRuntimeCont
 import { appendTerminalGenerationMessages } from "./generation-session-sync.js";
 import { syncCloudContext } from "./runtime/cloud-context.js";
 import { resolveSandboxProvider, type createSandboxCodingTools } from "./sandbox/tools.js";
-import { connectLocalRuntime, createLocalRpc, loadLocalPromptWorkspace } from "./sandbox/local-workspace.js";
-import { localMountSources, syncLocalMounts } from "./sandbox/local-mounts.js";
+import { prepareLocalWorkspace } from "./sandbox/local-workspace.js";
 import {
   applyAssistantMessageEvent,
   applyToolExecutionEnd,
@@ -426,34 +424,8 @@ async function pathExists(path: string): Promise<boolean> {
   }
 }
 
-/** The Space owner's user skills are copied only onto the owner's own machine. */
-async function isOwnersRuntime(spaceId: string, ownerUserId: string | null) {
-  if (!ownerUserId) return false;
-  const raw = await redis.get(runtimeRegistrationKey(spaceId)).catch(() => null);
-  return Boolean(raw && parseRuntimeRegistration(raw)?.ownerUserId === ownerUserId);
-}
-
-async function prepareLocalRuntime(input: { spaceId: string; sessionId: string; ownerUserId: string | null; spaceMods: SpaceModListItem[] }) {
-  const [connection, ownersRuntime] = await Promise.all([connectLocalRuntime(input.spaceId), isOwnersRuntime(input.spaceId, input.ownerUserId)]);
-  const mounts = connection
-    ? await syncLocalMounts({
-      rpc: createLocalRpc(connection, input),
-      capabilities: connection.capabilities,
-      spaceId: input.spaceId,
-      sources: localMountSources({ ownerUserId: ownersRuntime ? input.ownerUserId : null, mods: input.spaceMods }),
-    })
-      .catch((error: unknown) => {
-        logger.warn(`[Agent] Failed to sync Local Runtime mounts for ${input.spaceId}`, error);
-        return null;
-      })
-    : null;
-  // Rebuild the prompt when the Runtime connection or a held mount's content changes.
-  const key = !connection ? "local:offline"
-    : `local:${connection.connectionId}:${mounts ? Object.entries(mounts.revisions).sort(([a], [b]) => a.localeCompare(b)).map((entry) => entry.join("@")).join(",") : "unmounted"}`;
-  return { connection, mounts, spaceMods: input.spaceMods, key };
-}
-
 export async function loadOrCreateSessionHandle(input: {
+  signal: AbortSignal;
   spaceId: string;
   sessionId: string;
   userId?: string | null;
@@ -474,19 +446,20 @@ export async function loadOrCreateSessionHandle(input: {
   const projectionOptions: ContextProjectionOptions = {
     resolveApi: ({ provider, model }) => provider && model ? input.modelRegistry.find(provider, model)?.api ?? null : null,
   };
-  const durableHead = await loadRuntimeContext({ spaceId: input.spaceId, sessionId: input.sessionId, beforeSequence: input.beforeTurnSequence ?? undefined, headOnly: true });
+  const contextQuery = { spaceId: input.spaceId, sessionId: input.sessionId, beforeSequence: input.beforeTurnSequence ?? undefined };
+  const durableHead = await awaitPreparation(input.signal, () => loadRuntimeContext({ ...contextQuery, headOnly: true }));
   // The session file's own marker says which durable revision it already holds, in memory or on disk
   // after a restart; history is read only when syncCloudContext would actually append something.
   const loadDurableContext = async (manager: SessionManager) => {
     const marker = manager.getCustomEntries("cohub.context").at(-1)?.data as { revision?: string } | undefined;
     if (marker?.revision === durableHead.revision) return durableHead;
     const startedAt = performance.now();
-    const context = await loadRuntimeContext({ spaceId: input.spaceId, sessionId: input.sessionId, beforeSequence: input.beforeTurnSequence ?? undefined });
+    const context = await awaitPreparation(input.signal, () => loadRuntimeContext(contextQuery));
     logger.info("[SessionContext] full load", { sessionId: input.sessionId, reason: marker ? "stale" : "missing", messages: context.messages.length, durationMs: Math.round(performance.now() - startedAt) });
     return context;
   };
 
-  const [spaceInfo, sandboxProvider] = await Promise.all([
+  const [spaceInfo, sandboxProvider] = await awaitPreparation(input.signal, () => Promise.all([
     getSpace({ spaceId: input.spaceId }).catch((error: unknown) => {
       logger.warn(`[Agent] Failed to load space info for ${input.spaceId}; falling back to platform config`, error);
       return null;
@@ -495,20 +468,25 @@ export async function loadOrCreateSessionHandle(input: {
       logger.warn(`[Agent] Failed to resolve sandbox provider for ${input.spaceId}; assuming a cloud sandbox`, error);
       return "cloud" as const;
     }),
-  ]);
+  ]));
   const spaceOwnerUserId = spaceInfo?.space?.userUuid?.trim() || null;
-  const loadSpaceMods = () => listEnabledSpaceMods(db, input.spaceId).catch((error: unknown) => {
+  const loadSpaceMods = () => awaitPreparation(input.signal, () => listEnabledSpaceMods(db, input.spaceId).catch((error: unknown) => {
     logger.warn(`[Agent] Failed to load space mods for ${input.spaceId}; continuing without mods`, error);
     return [];
-  });
-
-  // A Local Runtime's mounts are brought up to date every Turn, as a cloud Pod's mounts are always current.
-  const local = sandboxProvider === "local" ? await prepareLocalRuntime({ spaceId: input.spaceId, sessionId: input.sessionId, ownerUserId: spaceOwnerUserId, spaceMods: await loadSpaceMods() }) : null;
-  const promptWorkspace = local?.key ?? "cloud";
+  }));
 
   const existing = input.sessionHandles.get(sessionKey);
+  const reusableKey = existing && sameSessionFileSignature(existing.sessionFileSignature, fileSignature) ? existing.promptWorkspace : undefined;
+  const localMods = sandboxProvider === "local" ? await loadSpaceMods() : null;
+  const local = localMods ? await prepareLocalWorkspace({
+    spaceId: input.spaceId, sessionId: input.sessionId, ownerUserId: spaceOwnerUserId,
+    spaceMods: localMods, reusableKey, signal: input.signal,
+  }) : null;
+  input.signal.throwIfAborted();
+  const promptWorkspace = local?.key ?? "cloud";
+
   if (existing) {
-    if (sameSessionFileSignature(existing.sessionFileSignature, fileSignature) && existing.promptWorkspace === promptWorkspace) {
+    if (reusableKey === promptWorkspace) {
       existing.spaceOwnerUserId = spaceOwnerUserId;
       if (!existing.currentUserMessageId && syncCloudContext(existing.sessionManager, await loadDurableContext(existing.sessionManager), projectionOptions)) {
         await existing.session.reload();
@@ -526,10 +504,8 @@ export async function loadOrCreateSessionHandle(input: {
     input.sessionHandles.delete(sessionKey);
   }
 
-  const [spaceMods, localWorkspace] = await Promise.all([
-    local?.spaceMods ?? loadSpaceMods(),
-    local ? loadLocalPromptWorkspace({ rpc: local.connection && createLocalRpc(local.connection, input), spaceId: input.spaceId, mounts: local.mounts }) : null,
-  ]);
+  const spaceMods = localMods ?? await loadSpaceMods();
+  const localWorkspace = local?.workspace;
 
   let sessionManager: SessionManager;
   if (await pathExists(existingSessionFile)) {
@@ -542,7 +518,11 @@ export async function loadOrCreateSessionHandle(input: {
     sessionManager = tmpManager;
   }
 
-  syncCloudContext(sessionManager, await loadDurableContext(sessionManager), projectionOptions);
+  const durableContext = await loadDurableContext(sessionManager).catch(async (error) => {
+    await sessionManager.close();
+    throw error;
+  });
+  syncCloudContext(sessionManager, durableContext, projectionOptions);
   await syncGenerationMessagesToSessionFile(input.sessionId, sessionManager, input.beforeTurnSequence).catch((error) => {
     logger.warn(`[Session] failed to project generation messages sessionId=${input.sessionId}:`, error);
   });
