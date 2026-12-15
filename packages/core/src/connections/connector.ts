@@ -1,4 +1,4 @@
-import { type ConnectorAccessLevel, type ConnectorActionEffect, type ConnectorActionFile, type ConnectorId, scopesForAccess } from "@cohub/protocol";
+import { type ConnectionRepositoryAccess, type ConnectorAccessLevel, type ConnectorActionEffect, type ConnectorActionFile, type ConnectorId, scopesForAccess } from "@cohub/protocol";
 import type * as z from "zod";
 
 export type ConnectorFields = Record<string, string>;
@@ -150,6 +150,7 @@ export type ConnectorDefinition = {
   actions: Record<string, ConnectorActionDefinition>;
   events?: Record<string, ConnectorEventDefinition>;
   chats?(context: ConnectorContext): Promise<ListedChat[]>;
+  repositoryAccess?(context: ConnectorContext): Promise<ConnectionRepositoryAccess | null>;
   webhook?: ConnectorWebhook;
 };
 

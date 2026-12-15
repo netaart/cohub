@@ -8,6 +8,7 @@ import type {
   ConnectionAuthorizationStatus,
   ConnectionChat,
   ConnectionCreateInput,
+  ConnectionRepositoryAccess,
   ConnectionsResponse,
   ConnectionUpdateInput,
 } from "@cohub/protocol";
@@ -76,6 +77,11 @@ export class ConnectionsApi {
   /** Scope choices: recent conversations, or accessible repositories for GitHub. */
   async chats(id: string) {
     return (await this.transport.request<{ chats: ConnectionChat[] }>(`/api/me/connections/${encodeURIComponent(id)}/chats`)).chats;
+  }
+
+  /** GitHub repository access: all or selected, and how many you can reach. Null for other services. */
+  async repositoryAccess(id: string) {
+    return (await this.transport.request<{ access: ConnectionRepositoryAccess | null }>(`/api/me/connections/${encodeURIComponent(id)}/repository-access`)).access;
   }
 
   /** The scopes the connection's app has turned on, or null when its service does not say. */

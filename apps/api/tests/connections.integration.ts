@@ -175,7 +175,11 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     assert.equal(authorization, "Bearer ghu-example");
     const account = { id: 45, login: "Acme", avatar_url: "https://img.test/acme.png" };
     if (url.pathname === "/user") return json({ login: "carol", id: githubUserId });
-    if (url.pathname === "/user/installations") return json({ total_count: 2, installations: [{ id: 123, account }, { id: 987, account: { ...account, id: 19 } }] });
+    if (url.pathname === "/user/installations") {
+      const html_url = "https://github.com/organizations/Acme/settings/installations/123";
+      return json({ total_count: 2, installations: [{ id: 123, account, repository_selection: "selected", html_url }, { id: 987, account: { ...account, id: 19 } }] });
+    }
+    if (url.pathname === "/user/installations/123/repositories") return json({ total_count: 2, repository_selection: "selected", repositories: [] });
     if (url.pathname === "/repos/acme/demo") return json({ full_name: "acme/demo", owner: account, id: 88 });
     if (url.pathname === "/repos/acme/demo/issues/2/comments") return json({ id: 9 });
     return json({ message: "Not found" }, 404);
@@ -617,6 +621,8 @@ test("GitHub validates the installation, limits channel actions to its repositor
   assert.equal((await connections.get("user-gh", connection.id)).settings.userId, "4");
   githubUserId = 4;
   assert.equal(await connections.listenerSignIn(connection.id), null);
+  assert.deepEqual(await (await call(owner, "GET", `/api/me/connections/${connection.id}/repository-access`)).json(),
+    { access: { selection: "selected", count: 2, manageUrl: "https://github.com/organizations/Acme/settings/installations/123" } });
   assert.equal(await connections.mayHearRepository(connection.id, "acme/demo", 88), true);
   assert.equal(await connections.mayHearRepository(connection.id, "acme/demo", 99), false);
   const spaceId = (await client.query<{ id: string }>("insert into v2.spaces (user_uuid, name) values ('user-gh', 'Development') returning id")).rows[0]?.id as string;

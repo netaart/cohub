@@ -20,7 +20,8 @@ const events = {
 } satisfies Record<ConnectionEventType<"github">, string>;
 
 type Account = { id: number; login: string; avatar_url: string };
-type Installation = { id: number; account: Account; suspended_at: string | null };
+type Selection = "all" | "selected";
+type Installation = { id: number; account: Account; suspended_at: string | null; repository_selection: Selection; html_url: string };
 
 export const githubConnector: ConnectorDefinition = {
   id: "github", name: "GitHub", fields: [], exclusive: true,
@@ -49,6 +50,19 @@ export const githubConnector: ConnectorDefinition = {
   async chats(context) {
     const result = await repositories(context, 1, 100);
     return result.repositories.map(({ full_name }) => ({ id: full_name.toLowerCase(), name: full_name, direct: false }));
+  },
+  async repositoryAccess(context) {
+    const id = context.settings.installationId;
+    const [listed, result] = await Promise.all([
+      github<{ total_count: number; repository_selection?: Selection }>(context, `/user/installations/${id}/repositories?per_page=1`),
+      github<{ installations: Installation[] }>(context, "/user/installations?per_page=100").catch(() => null),
+    ]);
+    const installation = result?.installations.find((item) => String(item.id) === id);
+    const selection = listed.repository_selection ?? installation?.repository_selection;
+    if (!selection) return null;
+    const url = installation?.html_url;
+    const manageUrl = url && URL.parse(url)?.origin === "https://github.com" ? url : null;
+    return { selection, count: listed.total_count, manageUrl };
   },
   actions: githubActions,
   events: Object.fromEntries(Object.entries(events).map(([type, description]) => [type, { description, scopes: [] }])),

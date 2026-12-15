@@ -84,6 +84,7 @@ export type {
   ConnectionChat,
   ConnectionCreateInput,
   ConnectionErrorCode,
+  ConnectionRepositoryAccess,
   ConnectionHealthEvent,
   ConnectionSession,
   ConnectionsResponse,

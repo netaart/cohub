@@ -19,6 +19,7 @@ import {
 	isWhole,
 } from "./capabilities.ts";
 import EnableInApp from "./EnableInApp.svelte";
+import GitHubRepositoryAccess from "./GitHubRepositoryAccess.svelte";
 
 const {
 	connection,
@@ -133,6 +134,7 @@ function toggle(scope: string, on: boolean) {
 	{:else if oauth}
 		{#if connection.connector === "github"}
 			<p class="text-[12px] leading-5 text-text-secondary">{m.connections_github_identity({ login: connection.settings.login ?? connection.label }, { locale })}</p>
+			<GitHubRepositoryAccess id={connection.id} {locale} />
 		{/if}
 		{#if connection.scopes.length > 0}{@render scopeList(connection.scopes)}{/if}
 		{#if missing.length > 0}

@@ -13,6 +13,7 @@ import {
   type ChannelConnectorId,
   type Connection,
   type ConnectionChannel,
+  type ConnectionRepositoryAccess,
   type Connector,
   type ConnectorId,
 } from "@cohub/protocol";
@@ -731,6 +732,13 @@ export function createConnections(options: ConnectionsOptions) {
       const list = connector.chats;
       if (!list || row.status !== "active") return [];
       return call(row, connector, list);
+    },
+
+    async repositoryAccess(userId: string, id: string): Promise<ConnectionRepositoryAccess | null> {
+      const row = await findOwned(userId, id);
+      const connector = connectorOf(row.connector);
+      if (!connector.repositoryAccess || row.status !== "active") return null;
+      return call(row, connector, connector.repositoryAccess);
     },
 
     async appScopes(userId: string, id: string): Promise<string[] | null> {

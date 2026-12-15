@@ -187,6 +187,12 @@ export type ConnectionChat = {
   space: { id: string; name: string } | null;
 };
 
+export type ConnectionRepositoryAccess = {
+  selection: "all" | "selected";
+  count: number;
+  manageUrl: string | null;
+};
+
 export type ConnectionHealthEvent = {
   state: ChannelRuntimeState;
   reasonCode: ChannelHealthReasonCode | null;
