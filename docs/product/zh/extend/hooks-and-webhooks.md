@@ -32,11 +32,11 @@ seoDescription: 在 .cohub/hooks/ 中配置 YAML 或 JSON Space Hooks，匹配�
 | `app.version.published` | 发布了 Space App 版本 | 无 |
 | `task.updated` | 任务运行状态变更（排除 Hook 派生的子任务） | 无 |
 | `webhook` | 外部或 CLI 向 `/api/spaces/:id/webhooks/<name>` 发送 `POST`（不会被广播事件触发） | `secret`（可选共享密钥，最长 256 个字符） |
-| `connection.message` | 有人向 Space 用作渠道的机器人发送消息（见 [渠道消息](#渠道消息)） | `connections`（连接 ID 或连接器名称）、`chats`（外部会话 ID） |
+| `connection.message` | 有人向 Space 用作渠道的机器人发送消息（见 [渠道消息](#渠道消息)） | `connections`（连接 ID 或连接器名称）、`chats`（外部会话 ID）、`contains`（文本片段） |
 | `connection.event` | 渠道的机器人收到消息以外的动静：表情回复、按钮点击、成员加入、文档被编辑等（见 [渠道事件](#渠道事件)） | `connections`、`chats`、`types`（事件类型） |
 | `session.prompt.submit` | 消息成为回合之前；Hook 可以修改或拦截它（见下文） | `sessionIds`、`ignoreSessionIds`、`sources` |
 
-`on.labels` 仅适用于 `session.turn.finalized`，`on.secret` 仅适用于 `webhook`，`on.connections` / `on.chats` 仅适用于 `connection.message` 与 `connection.event`，`on.types` 仅适用于 `connection.event`。
+`on.labels` 仅适用于 `session.turn.finalized`，`on.secret` 仅适用于 `webhook`，`on.connections` / `on.chats` 仅适用于 `connection.message` 与 `connection.event`，`on.contains` 仅适用于 `connection.message`，`on.types` 仅适用于 `connection.event`。
 
 ## 动作类型：run、prompt 与 uses
 
@@ -187,6 +187,8 @@ on:
   connections: [feishu_bot]
   # 可选：外部会话（群聊、单聊）的 ID；省略表示全部。
   chats: [oc_1a2b3c]
+  # 可选：消息文本包含其中任意一项时才运行，不区分大小写；省略表示全部消息。
+  contains: ["://x.com/", twitter.com/, youtube.com/, youtu.be/]
 run: |
   text=$(jq -r .text <<<"$COHUB_HOOK_CONNECTION_MESSAGE")
   id=$(jq -r .messageId <<<"$COHUB_HOOK_CONNECTION_MESSAGE")
@@ -194,7 +196,7 @@ run: |
     --input "$(jq -n --arg id "$id" --arg text "Got it: $text" '{messageId:$id,text:$text}')"
 ```
 
-`COHUB_HOOK_CONNECTION_MESSAGE` 是一段 JSON：`{ connectionId, connector, chatId, messageId, sender: { id, name }, text }`，其中 `text` 最多保留 8,000 个字符。`on.chats` 只与消息自身的 `chatId` 精确匹配；它不同于渠道的应答范围，不会匹配该外部会话所属的子区、频道或服务器。
+`COHUB_HOOK_CONNECTION_MESSAGE` 是一段 JSON：`{ connectionId, connector, chatId, messageId, sender: { id, name }, text }`，其中 `text` 最多保留 8,000 个字符。`on.chats` 只与消息自身的 `chatId` 精确匹配；它不同于渠道的应答范围，不会匹配该外部会话所属的子区、频道或服务器。链接在 `text` 中会保留网址（飞书富文本为 `[文字](url)`），因此可以用 `on.contains` 只处理分享了链接的消息；被跳过的消息不会产生任务记录，也不会在 Sandbox 中运行任何内容。它只是粗筛：按普通子串匹配，所以应写 `://x.com/` 而不是 `x.com/`（`netflix.com/` 也包含它），具体链接仍由脚本自行识别。
 
 ### Hook 能对机器人做什么
 
@@ -268,7 +270,7 @@ run: |
 | `400 webhook body must be JSON` / `413 webhook body exceeds 65536 bytes` | 请求体不是合法 JSON 或超过 64 KB。 | 发送 64 KB 以内的合法 JSON（或空请求体）。 |
 | `429 too many webhook requests` | 当前 Space 超过每分钟 60 次的 Webhook 限流。 | 降低调用频率并在下一分钟窗口重试。 |
 | `unsupported hook schema ...; expected cohub.space-hook.v1` / `exactly one of run, prompt or uses is required` | `schema` 缺失或写错，或者同一文件声明了零个或多个动作。 | 设置 `schema: cohub.space-hook.v1`，并只保留 `run`、`prompt`、`uses` 之一。 |
-| `on.labels is only supported for session.turn.finalized` / `on.secret is only supported for webhook` / `on.connections and on.chats are only supported for connection.message and connection.event` / `on.types is only supported for connection.event` | 在不支持对应过滤器的事件上配置了 `labels`、`secret`、`connections`、`chats` 或 `types`。 | 移除该过滤字段，或切换到对应的 `on.event`。 |
+| `on.labels is only supported for session.turn.finalized` / `on.secret is only supported for webhook` / `on.connections and on.chats are only supported for connection.message and connection.event` / `on.contains is only supported for connection.message` / `on.types is only supported for connection.event` | 在不支持对应过滤器的事件上配置了 `labels`、`secret`、`connections`、`chats` 或 `types`。 | 移除该过滤字段，或切换到对应的 `on.event`。 |
 | `unknown on.types <type> …; known: …` | `on.types` 中写了任何连接器都不会发送的类型。 | 使用 [渠道事件](#渠道事件) 中列出的类型。 |
 | `cohub spaces channels run` 返回 `This channel does not allow <action>`（403） | 连接的所有者尚未在该渠道上允许这个动作。 | 请所有者在 **Space 设置 → 渠道** 中允许，或运行 `cohub spaces channels set <connection> --action <name...>`。 |
 | `connection.message` 或 `connection.event` Hook 中 `cohub connections …` 返回 403 | 处理渠道消息与事件的 Hook 不能直接使用连接。 | 改用 `cohub spaces channels run <connection> <action>` 运行已允许的动作。 |

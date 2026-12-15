@@ -1,6 +1,7 @@
 import { parse as parseYaml } from "yaml";
 import {
   CONNECTION_EVENT,
+  CONNECTION_MESSAGE_EVENT,
   CONNECTION_EVENT_TYPES,
   PLATFORM_HOOKS_DIR,
   isConnectionHookEvent,
@@ -151,11 +152,18 @@ export function parseSpaceHookDefinition(raw: string, path: string, options: { d
     labels: normalizeLabelFilter(on?.labels),
     connections: normalizeStringList(on?.connections),
     chats: normalizeStringList(on?.chats),
+    contains: normalizeStringList(on?.contains),
     types: normalizeStringList(on?.types),
     secret: parseWebhookSecret(on?.secret, normalizedPath),
   };
   if ((triggerFilters.connections || triggerFilters.chats) && !isConnectionHookEvent(eventValue)) {
     throw new Error(`on.connections and on.chats are only supported for connection.message and ${CONNECTION_EVENT} in ${normalizedPath}`);
+  }
+  if (on?.contains !== undefined && !triggerFilters.contains) {
+    throw new Error(`on.contains must be a non-empty list of text fragments in ${normalizedPath}`);
+  }
+  if (triggerFilters.contains && eventValue !== CONNECTION_MESSAGE_EVENT) {
+    throw new Error(`on.contains is only supported for ${CONNECTION_MESSAGE_EVENT} in ${normalizedPath}`);
   }
   if (triggerFilters.types) {
     if (eventValue !== CONNECTION_EVENT) throw new Error(`on.types is only supported for ${CONNECTION_EVENT} in ${normalizedPath}`);

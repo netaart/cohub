@@ -171,6 +171,10 @@ export function spaceHookMatchesEvent(
     if (hook.chats?.length && !hook.chats.includes(chatId as string)) {
       return { matched: false, reason: "chat_filter" };
     }
+    if (hook.contains?.length) {
+      const text = typeof event.payload.text === "string" ? event.payload.text.toLowerCase() : "";
+      if (!hook.contains.some((fragment) => text.includes(fragment.toLowerCase()))) return { matched: false, reason: "text_filter" };
+    }
     if (hook.types?.length && !hook.types.includes(type as string)) {
       return { matched: false, reason: "type_filter" };
     }

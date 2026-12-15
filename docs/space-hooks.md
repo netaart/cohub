@@ -120,7 +120,7 @@ Supported events:
 - `app.version.published`
 - `task.updated` — fires on task run state transitions (`pending`→`running`→`completed`/`failed`); payload carries the task record and `changed` fields. `space_hook` tasks and the `run_command` children they spawn are filtered out to prevent re-entrant loops.
 - `webhook` — an inbound HTTP trigger addressed by file name, see below.
-- `connection.message` — a message someone sent to a bot the Space listens on, see [Connection messages](#connection-messages). Optional `connections` / `chats` filters.
+- `connection.message` — a message someone sent to a bot the Space listens on, see [Connection messages](#connection-messages). Optional `connections` / `chats` / `contains` filters.
 - `connection.event` — anything else a connection's listener heard: a reaction, a button press, a member joining, a document edited, see [Connection events](#connection-events). Optional `connections` / `chats` / `types` filters.
 - `session.prompt.submit` — runs **before** a prompt becomes a Turn and may change or block it, see [Prompt hooks](#prompt-hooks).
 
@@ -163,6 +163,9 @@ on:
   connections: [feishu_bot]
   # Optional chat ids; omit = every chat.
   chats: [oc_1a2b3c]
+  # Optional text fragments, matched ignoring case; omit = every message.
+  # Skipped messages write no task run.
+  contains: ["://x.com/", twitter.com/, youtu.be/]
 
 run: |
   text=$(jq -r .text <<<"$COHUB_HOOK_CONNECTION_MESSAGE")

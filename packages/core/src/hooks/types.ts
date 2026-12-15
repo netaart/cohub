@@ -49,6 +49,8 @@ export type SpaceHookDefinition = {
   connections?: string[];
   /** Chat ids for `connection.message` and `connection.event`. Omit = every chat. */
   chats?: string[];
+  /** Case-insensitive text fragments for `connection.message`. Omit = every message. */
+  contains?: string[];
   /** Event types for `connection.event`, such as `reaction.added`. Omit = every type. */
   types?: string[];
   /** Optional shared secret for `webhook`; omit to accept any caller. */

@@ -32,11 +32,11 @@ Each hook is a top-level `.yml`, `.yaml`, or `.json` file directly inside `.cohu
 | `app.version.published` | A Space App version is published | None |
 | `task.updated` | A Task run changes state (excluding hook-generated child tasks) | None |
 | `webhook` | External or CLI `POST` to `/api/spaces/:id/webhooks/<name>` (never triggered by broadcast events) | `secret` (optional shared secret, max 256 characters) |
-| `connection.message` | Someone messages a bot the Space uses as a channel (see [Connection messages](#connection-messages)) | `connections` (connection ids or connector names), `chats` (chat ids) |
+| `connection.message` | Someone messages a bot the Space uses as a channel (see [Connection messages](#connection-messages)) | `connections` (connection ids or connector names), `chats` (chat ids), `contains` (text fragments) |
 | `connection.event` | A channel's bot hears something other than a message: a reaction, a button press, a member joining, a document edited (see [Connection events](#connection-events)) | `connections`, `chats`, `types` (event types) |
 | `session.prompt.submit` | Before a prompt becomes a Turn; the hook can change or block it (see below) | `sessionIds`, `ignoreSessionIds`, `sources` |
 
-`on.labels` is valid only for `session.turn.finalized`, `on.secret` only for `webhook`, `on.connections` / `on.chats` only for `connection.message` and `connection.event`, and `on.types` only for `connection.event`.
+`on.labels` is valid only for `session.turn.finalized`, `on.secret` only for `webhook`, `on.connections` / `on.chats` only for `connection.message` and `connection.event`, `on.contains` only for `connection.message`, and `on.types` only for `connection.event`.
 
 ## Actions: run, prompt, and uses
 
@@ -187,6 +187,8 @@ on:
   connections: [feishu_bot]
   # Optional chat ids; omit = every chat.
   chats: [oc_1a2b3c]
+  # Optional. Runs only when the text contains one of these, ignoring case; omit = every message.
+  contains: ["://x.com/", twitter.com/, youtube.com/, youtu.be/]
 run: |
   text=$(jq -r .text <<<"$COHUB_HOOK_CONNECTION_MESSAGE")
   id=$(jq -r .messageId <<<"$COHUB_HOOK_CONNECTION_MESSAGE")
@@ -194,7 +196,7 @@ run: |
     --input "$(jq -n --arg id "$id" --arg text "Got it: $text" '{messageId:$id,text:$text}')"
 ```
 
-`COHUB_HOOK_CONNECTION_MESSAGE` is JSON: `{ connectionId, connector, chatId, messageId, sender: { id, name }, text }`. `text` holds up to 8,000 characters. `on.chats` matches the message's own `chatId` exactly; unlike a channel's chats list, it does not match the thread, channel, or server that contains the chat.
+`COHUB_HOOK_CONNECTION_MESSAGE` is JSON: `{ connectionId, connector, chatId, messageId, sender: { id, name }, text }`. `text` holds up to 8,000 characters. `on.chats` matches the message's own `chatId` exactly; unlike a channel's chats list, it does not match the thread, channel, or server that contains the chat. Links keep their URL in `text` (Feishu rich text as `[label](url)`), so `on.contains` can pick out messages that share a link; messages it skips create no task run and start nothing in the sandbox. It is a coarse prefilter: plain substrings, so write `://x.com/` rather than `x.com/` (which `netflix.com/` also contains), and let the script pick out the links it handles.
 
 ### What the hook may do with the bot
 
@@ -268,7 +270,7 @@ run: |
 | `400 webhook body must be JSON` / `413 webhook body exceeds 65536 bytes` | Request body is not valid JSON or exceeds 64 KB. | Send valid JSON under 64 KB (or an empty body). |
 | `429 too many webhook requests` | Space exceeded 60 webhook requests per minute. | Back off and retry after the current minute window. |
 | `unsupported hook schema ...; expected cohub.space-hook.v1` / `exactly one of run, prompt or uses is required` | Missing/wrong `schema`, or zero/multiple actions defined in one file. | Set `schema: cohub.space-hook.v1` and keep exactly one of `run`, `prompt`, or `uses`. |
-| `on.labels is only supported for session.turn.finalized` / `on.secret is only supported for webhook` / `on.connections and on.chats are only supported for connection.message and connection.event` / `on.types is only supported for connection.event` | Filter used on an incompatible event type. | Remove the filter or switch `on.event` to the supported event. |
+| `on.labels is only supported for session.turn.finalized` / `on.secret is only supported for webhook` / `on.connections and on.chats are only supported for connection.message and connection.event` / `on.contains is only supported for connection.message` / `on.types is only supported for connection.event` | Filter used on an incompatible event type. | Remove the filter or switch `on.event` to the supported event. |
 | `unknown on.types <type> …; known: …` | `on.types` names a type no connector sends. | Use the types listed in [Connection events](#connection-events). |
 | `This channel does not allow <action>` (403) from `cohub spaces channels run` | The connection's owner has not allowed that action on the channel. | Ask the owner to allow it in **Space Settings → Channels** or with `cohub spaces channels set <connection> --action <name...>`. |
 | `cohub connections …` answers 403 in a `connection.message` or `connection.event` hook | Hooks for channel messages and events cannot use connections directly. | Use `cohub spaces channels run <connection> <action>` with an allowed action. |
