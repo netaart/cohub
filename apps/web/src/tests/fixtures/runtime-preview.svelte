@@ -227,21 +227,28 @@ const fixtureSpace = sdk.space(spaceId);
 fixtureSpace.getRuntime = async () => status;
 fixtureSpace.subscribe = () => () => {};
 const approvalAt = Date.now();
+const fixtureApproval = {
+	id: "33333333-3333-4333-8333-333333333333",
+	turnId: "44444444-4444-4444-8444-444444444444",
+	kind: "command" as const,
+	command: "/bin/bash -lc 'pnpm install && pnpm test'",
+	cwd: "/Users/me/project",
+	reason: "Needs network access to install packages",
+	decisions: [
+		"accept" as const,
+		"accept_for_session" as const,
+		"decline" as const,
+	],
+	requestedAt: new Date(approvalAt).toISOString(),
+	expiresAt: new Date(approvalAt + 30 * 60_000).toISOString(),
+};
+const previewCase = new URLSearchParams(location.search).get("case");
 fixtureSpace.getSessionApprovals = async () => ({
 	canDecide: true,
-	approvals: [
-		{
-			id: "33333333-3333-4333-8333-333333333333",
-			turnId: "44444444-4444-4444-8444-444444444444",
-			kind: "command",
-			command: "/bin/bash -lc 'pnpm install && pnpm test'",
-			cwd: "/Users/me/project",
-			reason: "Needs network access to install packages",
-			decisions: ["accept", "accept_for_session", "decline"],
-			requestedAt: new Date(approvalAt).toISOString(),
-			expiresAt: new Date(approvalAt + 30 * 60_000).toISOString(),
-		},
-	],
+	approvals:
+		!previewCase || previewCase === "approval" || previewCase === "mixed"
+			? [fixtureApproval]
+			: [],
 });
 fixtureSpace.decideApproval = async () => ({ accepted: true });
 const fixtureSessionId = "55555555-5555-4555-8555-555555555555";
@@ -281,73 +288,175 @@ const fixtureAsk: Ask = {
 	continuation: { kind: "followup", status: null, turnId: null, error: null },
 };
 const fixtureSession = fixtureSpace.session(fixtureSessionId);
-const fixtureAsks: Ask[] = [
-	fixtureAsk,
-	{
-		...fixtureAsk,
-		id: "66666666-6666-4666-8666-666666666667",
-		turnId: null,
-		title: "Send this message?",
-		initiator: "automation",
-		trigger: { event: "session.prompt.submit" },
-		held: {
-			kind: "prompt",
-			content: [
+const heldPrompt = (text: string) => ({
+	kind: "prompt" as const,
+	content: [{ type: "text" as const, text }],
+});
+const hookAsk: Partial<Ask> = {
+	turnId: null,
+	initiator: "automation",
+	trigger: { event: "session.prompt.submit" },
+	continuation: { kind: "resume", status: null, turnId: null, error: null },
+};
+const stalledAsk = (status: "failed" | "blocked", error: string): Ask => ({
+	...fixtureAsk,
+	...hookAsk,
+	id: `66666666-6666-4666-8666-6666666666${status === "failed" ? "70" : "71"}`,
+	title: "Send this message?",
+	status: "answered",
+	canAnswer: false,
+	canRetry: true,
+	held: heldPrompt("Render the full trailer in 4K."),
+	state: undefined,
+	questions: {
+		send: {
+			type: "noul",
+			instructions: "Send it with the premium model anyway?",
+		},
+	},
+	answers: { send: { type: "noul", noul: true } },
+	continuation: { kind: "resume", status, turnId: null, error },
+});
+const askCases: Record<string, Ask[]> = {
+	choice: [fixtureAsk],
+	noul: [
+		{
+			...fixtureAsk,
+			id: "66666666-6666-4666-8666-666666666672",
+			title: null,
+			state: undefined,
+			questions: {
+				go: {
+					type: "noul",
+					instructions: "Deploy the preview build to production now?",
+				},
+			},
+		},
+	],
+	held: [
+		{
+			...fixtureAsk,
+			...hookAsk,
+			id: "66666666-6666-4666-8666-666666666673",
+			title: "Send this message?",
+			held: heldPrompt("Render the full trailer in 4K with the premium model."),
+			state:
+				"The premium video model costs about 2,000 credits; you have 1,200.",
+			questions: { send: { type: "noul", instructions: "Send it anyway?" } },
+		} as Ask,
+	],
+	multi: [
+		{
+			...fixtureAsk,
+			...hookAsk,
+			id: "66666666-6666-4666-8666-666666666667",
+			title: "Send this message?",
+			held: heldPrompt("Render the full trailer in 4K with the premium model."),
+			state: {
+				model: "Premium video",
+				estimate: "≈ 2,000 credits",
+				balance: "1,200 credits",
+			},
+			questions: {
+				send: {
+					type: "noul",
+					instructions: "Send it with the premium model anyway?",
+				},
+				quality: {
+					type: "score",
+					instructions: "How much quality can you trade for cost?",
+					criteria: ["None", "Some", "A lot"],
+				},
+			},
+		} as Ask,
+	],
+	rich: [
+		{
+			...fixtureAsk,
+			id: "66666666-6666-4666-8666-666666666674",
+			title: "Which cover works best?",
+			state: [
 				{
-					type: "text",
-					text: "Render the full trailer in 4K with the premium model.",
+					type: "image_url",
+					image_url: {
+						url: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><rect width="160" height="100" fill="%23e8735a"/></svg>',
+					},
+				},
+				{
+					type: "image_url",
+					image_url: {
+						url: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><rect width="160" height="100" fill="%2330a39a"/></svg>',
+					},
+				},
+				{
+					type: "image_url",
+					image_url: {
+						url: 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="160" height="100"><rect width="160" height="100" fill="%232b2f3a"/></svg>',
+					},
 				},
 			],
-		},
-		state: {
-			model: "Premium video",
-			estimate: "≈ 2,000 credits",
-			balance: "1,200 credits",
-		},
-		questions: {
-			send: {
-				type: "noul",
-				instructions: "Send it with the premium model anyway?",
-			},
-			quality: {
-				type: "score",
-				instructions: "How much quality can you trade for cost?",
-				criteria: ["None", "Some", "A lot"],
+			questions: {
+				cover: {
+					type: "choice",
+					instructions: "Pick one for the release page",
+					criteria: { a: "Coral", b: "Teal", c: "Ink" },
+				},
+				fit: {
+					type: "score",
+					instructions: "How close is it to the brief?",
+					criteria: ["Off", "Close", "Spot on"],
+				},
 			},
 		},
-	},
-	{
-		...fixtureAsk,
-		id: "66666666-6666-4666-8666-666666666668",
-		title: "Pick a cover",
-		canAnswer: false,
-	},
-	{
-		...fixtureAsk,
-		id: "66666666-6666-4666-8666-666666666669",
-		title: "Send this message?",
-		status: "answered",
-		canAnswer: false,
-		canRetry: true,
-		held: {
-			kind: "prompt",
-			content: [{ type: "text", text: "Render the full trailer in 4K." }],
+	],
+	long: [
+		{
+			...fixtureAsk,
+			id: "66666666-6666-4666-8666-666666666675",
+			title:
+				"The migration touches 1,284 rows across three tenants, including two archived workspaces that still have scheduled exports — how should I proceed before the maintenance window closes?",
+			state:
+				"Dry run summary:\n- tenant-a: 812 rows, 3 conflicts\n- tenant-b: 401 rows, clean\n- tenant-c (archived): 71 rows, 2 scheduled exports would be cancelled\n\nThe window closes at 18:00 UTC. Rolling back after that needs a manual restore from last night's snapshot, which takes about 40 minutes and blocks writes for every tenant.",
+			questions: {
+				go: {
+					type: "choice",
+					instructions: "How should I proceed?",
+					criteria: {
+						all: "Migrate all three tenants now",
+						skip: "Skip the archived tenant and keep its exports",
+						pause: "Pause the exports first, then migrate everything",
+						dry: "Run another dry run with conflict resolution",
+						stop: "Stop",
+					},
+				},
+			},
 		},
-		answers: { go: { type: "choice", choice: "go" } },
-		continuation: {
-			kind: "resume",
-			status: "failed",
-			turnId: null,
-			error: "The selected model is not available right now.",
+	],
+	viewer: [
+		{
+			...fixtureAsk,
+			id: "66666666-6666-4666-8666-666666666668",
+			canAnswer: false,
 		},
-	},
-];
+	],
+	failed: [
+		stalledAsk("failed", "The selected model is not available right now."),
+	],
+	blocked: [
+		stalledAsk("blocked", "Over budget: needs 2,000 credits, 1,200 left."),
+	],
+	error: [{ ...fixtureAsk, id: "66666666-6666-4666-8666-666666666676" }],
+	mixed: [fixtureAsk],
+};
+const fixtureAsks: Ask[] = previewCase
+	? (askCases[previewCase] ?? [])
+	: [fixtureAsk, ...askCases.held, ...askCases.multi, ...askCases.failed];
 fixtureSession.asks = async () => fixtureAsks;
-fixtureSession.answerAsk = async (_id, answers) => ({
-	...fixtureAsk,
-	status: "answered",
-	answers,
-});
+fixtureSession.answerAsk = async (_id, answers) => {
+	if (previewCase === "error")
+		throw new Error("This question was answered on another device.");
+	return { ...fixtureAsk, status: "answered", answers };
+};
 fixtureSession.cancelAsk = async () => ({ ...fixtureAsk, status: "cancelled" });
 fixtureSpace.session = () => fixtureSession;
 sdk.space = () => fixtureSpace;
@@ -569,7 +678,9 @@ const cloud = $derived<Pick<CloudModels, "list" | "onOpen">>({
 		<output aria-label="Approval selection">{approvalMode ?? "unset"}</output>
 		<output aria-label="Model selection">{JSON.stringify(localModel)}</output>
 		<div class="ml-auto max-w-md rounded-2xl bg-bg-surface px-3.5 py-2.5"><AskAnswerRecord record={{ id: fixtureAsk.id, title: fixtureAsk.title, questions: fixtureAsk.questions, answers: { go: { type: "choice", choice: "cheaper", text: "draft quality is fine" } } }} /></div>
-		<SessionAwaiting {spaceId} sessionId="55555555-5555-4555-8555-555555555555" withApprovals asksKey={undefined} harnessOf={() => (harness === "cohub" ? "codex" : harness)} />
-		<SessionComposer bind:value={input} bind:modelOpen={showPicker} {mode} onmodechange={(next) => (mode = next)} {runtime} {cloud} {generation} currentModel={cloudModel} onsubmit={noop} onpickattachment={noop} onpicksystemprompt={noop} />
+		<div>
+			<SessionAwaiting {spaceId} sessionId="55555555-5555-4555-8555-555555555555" withApprovals asksKey={undefined} harnessOf={() => (harness === "cohub" ? "codex" : harness)} />
+			<SessionComposer bind:value={input} bind:modelOpen={showPicker} {mode} onmodechange={(next) => (mode = next)} {runtime} {cloud} {generation} currentModel={cloudModel} onsubmit={noop} onpickattachment={noop} onpicksystemprompt={noop} />
+		</div>
 	</main>
 </div>

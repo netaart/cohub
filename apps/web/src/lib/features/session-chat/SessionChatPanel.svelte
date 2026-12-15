@@ -604,9 +604,6 @@ async function handleDraftDrop(event: DragEvent) {
 					</div>
 				</div>
 			{/if}
-			{#if activeSessionId}
-				<SessionAwaiting spaceId={host.spaceId} sessionId={activeSessionId} withApprovals={host.runtimeCatalog?.kind === "local"} asksKey={asksKey(activeSessionState?.session?.awaitingInput)} harnessOf={(turnId) => resolveTurnHarness(activeSessionState?.turns.find((turn) => turn.id === turnId) ?? activeSessionState?.turns.findLast((turn) => resolveTurnHarness(turn) !== "cohub"))} />
-			{/if}
 			{#if activeSessionId && runtimeRecoveryTurn}
 				<SessionRuntimeRecovery spaceId={host.spaceId} sessionId={activeSessionId} turnId={runtimeRecoveryTurn.id} />
 			{/if}
@@ -642,6 +639,9 @@ async function handleDraftDrop(event: DragEvent) {
 						oncompactfirst={host.setCompactFirst}
 						ondismiss={host.dismissColdResend}
 					/>
+				{/if}
+				{#if activeSessionId}
+					<SessionAwaiting spaceId={host.spaceId} sessionId={activeSessionId} withApprovals={host.runtimeCatalog?.kind === "local"} asksKey={asksKey(activeSessionState?.session?.awaitingInput)} harnessOf={(turnId) => resolveTurnHarness(activeSessionState?.turns.find((turn) => turn.id === turnId) ?? activeSessionState?.turns.findLast((turn) => resolveTurnHarness(turn) !== "cohub"))} />
 				{/if}
 				<SessionComposer
 					bind:value={composerInput}

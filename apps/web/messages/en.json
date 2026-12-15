@@ -451,6 +451,7 @@
 	"ask_stalled_failed": "Couldn't continue.",
 	"ask_stalled_blocked": "A hook stopped it.",
 	"ask_retry": "Retry",
+	"ask_your_answer": "Your answer: {answer}",
 	"ask_restore": "Back to composer",
 	"common_cancel": "Cancel",
 	"common_delete": "Delete",
