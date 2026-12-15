@@ -13,8 +13,6 @@ export function localizedThemeLabel(theme: ThemeMode, locale: Locale): string {
 			return m.settings_theme_solarized_dark({}, options);
 		case "solarized-light":
 			return m.settings_theme_solarized_light({}, options);
-		case "neta-studio":
-			return m.settings_theme_neta_studio({}, options);
 		case "neta-pixel":
 			return m.settings_theme_neta_pixel({}, options);
 		case "neta-pixel-dark":
@@ -40,8 +38,6 @@ export function localizedThemeDescription(
 			return m.settings_theme_solarized_dark_description({}, options);
 		case "solarized-light":
 			return m.settings_theme_solarized_light_description({}, options);
-		case "neta-studio":
-			return m.settings_theme_neta_studio_description({}, options);
 		case "neta-pixel":
 			return m.settings_theme_neta_pixel_description({}, options);
 		case "neta-pixel-dark":

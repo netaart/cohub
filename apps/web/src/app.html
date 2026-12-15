@@ -81,7 +81,6 @@
           light: '#FFFFFF',
           'solarized-dark': '#011415',
           'solarized-light': '#FFFADE',
-          'neta-studio': '#050605',
           'neta-pixel': '#FFFFFF',
           'neta-pixel-dark': '#0B0C0D',
           'riot': '#090909'
@@ -97,10 +96,8 @@
           resolved = 'light';
         } else if (Object.hasOwn(themeColors, stored)) {
           resolved = stored;
-        } else if (stored === 'system' || !stored) {
-          resolved = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         } else {
-          resolved = 'dark';
+          resolved = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
         }
         document.documentElement.setAttribute('data-theme', resolved);
         document.querySelector('meta[name="theme-color"]')?.setAttribute(

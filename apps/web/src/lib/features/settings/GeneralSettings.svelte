@@ -96,7 +96,6 @@ const themeIcon = {
 	"solarized-dark": Palette,
 	"solarized-light": Palette,
 	riot: Zap,
-	"neta-studio": Palette,
 	"neta-pixel": Palette,
 	"neta-pixel-dark": Palette,
 	system: Monitor,

@@ -5,7 +5,6 @@ export const RESOLVED_THEMES = [
 	"light",
 	"solarized-dark",
 	"solarized-light",
-	"neta-studio",
 	"neta-pixel",
 	"neta-pixel-dark",
 	"riot",
@@ -70,14 +69,6 @@ export const THEME_REGISTRY = {
 		themeColor: "#FFFADE",
 		isDark: false,
 		shikiTheme: "solarized-light",
-	},
-	"neta-studio": {
-		value: "neta-studio",
-		label: "Neta Studio",
-		description: "A graphite studio theme with cream ink and teal accents",
-		themeColor: "#050605",
-		isDark: true,
-		shikiTheme: "github-dark",
 	},
 	"neta-pixel": {
 		value: "neta-pixel",

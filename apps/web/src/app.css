@@ -1575,15 +1575,9 @@ body.pointer-dragging {
 
 [data-theme="riot"] .markdown-content .shiki,
 [data-theme="riot"] .markdown-content .shiki span,
-[data-theme="neta-studio"] .markdown-content .shiki,
-[data-theme="neta-studio"] .markdown-content .shiki span,
 [data-theme="neta-pixel-dark"] .markdown-content .shiki,
 [data-theme="neta-pixel-dark"] .markdown-content .shiki span {
 	color: var(--shiki-dark);
-}
-
-[data-theme="neta-studio"] .markdown-content .shiki {
-	background-color: var(--shiki-dark-bg, var(--bg-code));
 }
 
 [data-theme="riot"] .markdown-content .shiki,
