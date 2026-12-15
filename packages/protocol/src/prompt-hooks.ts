@@ -2,6 +2,7 @@ import type { ContentBlock } from "./core/content.js";
 import type { GenerationPolicy } from "./generation/policy.js";
 import type { ChatSystemMessage } from "./model/chat.js";
 import type { ChannelMessageContext } from "./space-hooks.js";
+import type { AskAnswer, AskQuestionSet } from "./ask.js";
 
 export const PROMPT_HOOK_EVENT = "session.prompt.submit";
 export const PLATFORM_HOOKS_DIR = ".cohub/platform-hooks";
@@ -9,6 +10,7 @@ export const PROMPT_HOOK_DEFAULT_TIMEOUT_SECS = 10;
 export const PROMPT_HOOK_MAX_TIMEOUT_SECS = 60;
 export const PROMPT_HOOK_BLOCK_EXIT_CODE = 2;
 export const PROMPT_HOOK_EXECUTION_SOURCE = "prompt_hook";
+export const PROMPT_HOOK_DATA_MAX_BYTES = 16 * 1024;
 
 export type PromptHookScope = "space" | "platform";
 export type PromptHookOnError = "continue" | "block";
@@ -17,7 +19,7 @@ export type ChannelReplyAction = typeof CHANNEL_REPLY_ACTIONS[number];
 export const isChannelReplyAction = (value: unknown): value is ChannelReplyAction => CHANNEL_REPLY_ACTIONS.some((action) => action === value);
 const HOOK_FIELDS = ["content", "model", "thinkingLevel", "accessMode", "env", "generationPolicy", "systemMessage", "replyActions"] as const;
 export type PromptHookField = typeof HOOK_FIELDS[number];
-export type PromptHookRunStatus = "passed" | "changed" | "blocked" | "failed";
+export type PromptHookRunStatus = "passed" | "changed" | "asked" | "blocked" | "failed";
 
 export type PromptHookRequest = {
   content: ContentBlock[];
@@ -41,10 +43,14 @@ export type PromptHookContext = {
   channel: ChannelMessageContext | null;
 };
 
+export type PromptHookAsk = AskQuestionSet & { title?: string };
+
 export type PromptHookInput = {
   event: typeof PROMPT_HOOK_EVENT;
   context: PromptHookContext;
   request: PromptHookRequest;
+  submissionId: string;
+  ask?: { id: string; answers: Record<string, AskAnswer>; answeredBy: string; data: unknown };
 };
 
 export type PromptHookRun = {
@@ -62,12 +68,13 @@ export type TurnHooksMeta = {
   taskRunId?: string | null;
   original?: ContentBlock[];
   requested?: Pick<PromptHookRequest, "model" | "provider" | "thinkingLevel">;
+  askId?: string;
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   Boolean(value) && typeof value === "object" && !Array.isArray(value);
 const nullableText = (value: unknown) => (typeof value === "string" ? value : null);
-const RUN_STATUSES = new Set<PromptHookRunStatus>(["passed", "changed", "blocked", "failed"]);
+const RUN_STATUSES = new Set<PromptHookRunStatus>(["passed", "changed", "asked", "blocked", "failed"]);
 const FIELDS = new Set<PromptHookField>(HOOK_FIELDS);
 
 function readRun(value: unknown): PromptHookRun | null {
@@ -105,5 +112,6 @@ export function readTurnHooksMeta(meta: unknown): TurnHooksMeta | null {
     taskRunId: typeof hooks.taskRunId === "string" ? hooks.taskRunId : null,
     ...(Array.isArray(hooks.original) ? { original: hooks.original as ContentBlock[] } : {}),
     ...(requested ? { requested } : {}),
+    ...(typeof hooks.askId === "string" ? { askId: hooks.askId } : {}),
   };
 }

@@ -1,6 +1,6 @@
 import { createLogger } from "@cohub/infra/logging";
 import { BillingAccessBlockedError } from "@cohub/billing";
-import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, PromptBlockedError } from "@cohub/core/sessions";
+import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, PromptBlockedError, PromptHeldError } from "@cohub/core/sessions";
 import { notSuspended } from "@cohub/core/permissions";
 import { and, desc, eq } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
@@ -553,6 +553,9 @@ function channelPromptNotice(error: unknown) {
   }
   if (error instanceof HarnessUnavailableError || error instanceof ModelUnavailableError || error instanceof InvalidPromptError || error instanceof PromptBlockedError) {
     return { outcome: "prompt_rejected", text: error.message, meta: {} };
+  }
+  if (error instanceof PromptHeldError) {
+    return { outcome: "prompt_held", text: `Confirm this message in Cohub to send it: ${error.ask.title ?? "a question is waiting for you"}`, meta: { askId: error.ask.id } };
   }
   return null;
 }

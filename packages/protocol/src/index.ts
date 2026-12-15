@@ -29,6 +29,7 @@ export * from "./model/completion.js";
 export * from "./model/chat.js";
 export * from "./model/thinking.js";
 export * from "./model/decision.js";
+export * from "./ask.js";
 export * from "./model/status.js";
 export * from "./realtime/board-awareness.js";
 export * from "./realtime/stream.js";

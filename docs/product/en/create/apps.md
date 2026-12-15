@@ -78,7 +78,7 @@ cohub desktop open <app> --call selection.get
 cohub desktop open <app> --call board.focus --data '{"nodeId":"n1"}'
 ```
 
-Use `--as window` (default) or `--as overlay` to pick the surface role. If the originating desktop does not respond within 10 seconds, `cohub desktop open` fails fast with `no_active_client`.
+Use `--as window` (default) or `--as overlay` to pick the surface role. If the originating desktop does not respond within 10 seconds, `cohub desktop open` fails fast with `no_active_client`. When the App waits on a person, add `--reply`: the Agent's command returns at once and the outcome arrives in the Chat as a follow-up message; `cohub desktop get <commandId>` reads it on demand.
 
 ## Board Apps
 

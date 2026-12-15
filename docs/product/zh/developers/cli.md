@@ -116,6 +116,7 @@ COHUB_SPACE_ID=<spaceId> cohub spaces get
 | `cohub prompt` | 在 Space 里发送或定时一条 prompt |
 | `cohub completion` | 完全自定义消息的原始 LLM 补全 |
 | `cohub decision` | 针对文本或图片的肯定否定、单选、打分问题 |
+| `cohub ask` | 在 Chat 里向人提问，查看或给出回答 |
 | `cohub run` | 在 Space 工作区执行 shell 命令 |
 | `cohub generate` | 生成图片、视频、音频、音乐与 3D |
 | `cohub models` | 列出 LLM 与多模态模型及价格 |
@@ -164,6 +165,22 @@ cohub -s <spaceId> prompt --cron "0 9 * * 1" --timezone Asia/Shanghai "Weekly re
 ```
 
 之后用 `cohub cron-jobs` 管理：`ls`、`get <id>`、`update <id>`、`toggle <id> on|off`、`runs <id>`、`delete <id>`。
+
+## 向人提问
+
+`cohub ask` 在 Chat 里向你提问，并在那里等你回答。问题格式与 `cohub decision` 相同（`noul`、`choice`、`score`，最多 10 个）；每个问题也都可以用自己的话回答。
+
+```bash
+cohub ask 'Generating 10 videos costs about $20.' --title "Continue?" \
+  -q '{"go":{"type":"choice","instructions":"Generate them now?","criteria":{"go":"Generate","cheaper":"Use a cheaper model","stop":"Stop"}}}'
+cohub ask ls --all
+cohub ask get <askId> --wait
+cohub ask answer <askId> go=cheaper --text go="draft quality is fine"
+cohub ask retry <askId>
+cohub ask cancel <askId>
+```
+
+问题发给用自己凭据提问的那个人，默认发在当前 Chat（另一个 Chat 用 `--session`）。在 Agent 的 Turn 里，`cohub ask` 会立即返回，Agent 结束这一轮，或先做不依赖回答的事；回答稍后作为一条后续消息到达，并再次运行 Agent。`--wait` 则原地等待回答（默认 60 秒，在 Turn 里用 `--timeout-ms` 最多等 30 分钟）；如果这个 Turn 随后正常完成，回答不会再作为后续消息发送。回答后未能继续的问题（发送者失去权限，或 Hook 拦下了暂存的消息）会留在列表里：`cohub ask retry` 重试，`cohub ask cancel` 放弃。问题默认保留 24 小时，可用 `--expires` 调整（最长 `7d`）；一个 Chat 最多同时有 20 个未回答的问题。只有被问的人能回答，在 Cohub 里或用 `cohub ask answer`；Agent 和 App 都不能代答。由频道消息发起的 Turn 不能提问。Prompt Hook 在发送前提问时，`cohub prompt` 会打印发出这条消息所需的 `cohub ask answer` 命令。`cohub spaces ask` 是同一个命令。
 
 ## 其他模型调用
 
@@ -246,7 +263,11 @@ cohub -s <spaceId> spaces sessions ls --json
 cohub -s <spaceId> spaces sessions create "Planning"
 cohub -s <spaceId> spaces checkpoints create "Before refactor"
 cohub -s <spaceId> spaces checkpoints ls
+cohub -s <spaceId> spaces sessions approvals ls <sessionId>
+cohub -s <spaceId> spaces sessions approvals decide <sessionId> <approvalId> accept
 ```
+
+`sessions approvals` 列出 [本地 Harness](/zh/docs/workspace/local-runtime) 在某个 Chat 里等待批准的请求，并用 `accept`、`accept_for_session` 或 `decline` 作出决定，与输入框上方的卡片相同。作出决定需要该 Chat 的完全访问权限。
 
 邀请与访问控制：
 
@@ -355,9 +376,11 @@ cohub spaces displays record start
 cohub desktop open app://alice/studio/launch
 cohub desktop open <appId|url|username/space/app> --as overlay
 cohub desktop open <app-or-file> --call selection.get
+cohub desktop open <app> --call picker.choose --reply
+cohub desktop get <commandId> --wait
 ```
 
-命令只会到达发起当前工作的那个前端实例（由请求 provenance 决定），不提供 DOM 访问或脚本执行。
+命令只会到达发起当前工作的那个前端实例（由请求 provenance 决定），不提供 DOM 访问或脚本执行。App 需要等人操作时用 `--reply`：在 Agent 的 Turn 里命令会立即返回，结果（或超过 `--timeout-ms` 后的超时）作为一条后续消息回到 Chat。`cohub desktop get` 查看命令的结果。目标用 `app://` 或 `file://` 写明。
 
 `cohub runtime up` 把本地目录绑定到一个 Space，让它的文件和本地 Harness 由这台机器提供（详见 [本地 Runtime](/zh/docs/workspace/local-runtime)）：
 
@@ -386,7 +409,7 @@ cohub me sessions --limit 20
 cohub me billing
 ```
 
-`search` 搜 Space、Chat（标题或聊天内容）和标签条目；`--types chat,space,label` 限定类型，`--space-id` 限定单个 Space。`tasks ls` 支持 `--cron-job`、`--space`、`--session`、`--type`、`--status`（详见 [任务与定时提示](/zh/docs/extend/tasks-and-schedules)）。`inbox` 存放留给稍后读的通知；`notifications prefs` 按通知类型（`mention`、`turn.finished`）设置渠道（`inbox`、`push`、`email`），详见 [收件箱与通知](/zh/docs/account/inbox-and-notifications)。
+`search` 搜 Space、Chat（标题或聊天内容）和标签条目；`--types chat,space,label` 限定类型，`--space-id` 限定单个 Space。`tasks ls` 支持 `--cron-job`、`--space`、`--session`、`--type`、`--status`（详见 [任务与定时提示](/zh/docs/extend/tasks-and-schedules)）。`inbox` 存放留给稍后读的通知；`notifications prefs` 按通知类型（`mention`、`turn.finished`、`input.requested`）设置渠道（`inbox`、`push`、`email`），详见 [收件箱与通知](/zh/docs/account/inbox-and-notifications)。
 
 `cohub me` 汇总跨 Space 的账号数据：`sessions`、`billing`、`billing-activity`、`activity --days 7`。`cohub profile get <username>`、`cohub profile update`、`cohub profile avatar <path>` 管理公开资料。`cohub referrals ls` 和 `cohub referrals rotate` 管理邀请链接（详见 [个人资料、标签与推荐](/zh/docs/account/profile-labels-and-referrals)）。`cohub references query <turn:|session:|space:|checkpoint:...>` 查看 fork、提及、工具调用和文件访问关系。
 

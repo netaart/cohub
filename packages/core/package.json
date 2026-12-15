@@ -24,6 +24,14 @@
       "types": "./dist/security/execution-grants.d.ts",
       "default": "./dist/security/execution-grants.js"
     },
+    "./asks": {
+      "types": "./dist/asks/index.d.ts",
+      "default": "./dist/asks/index.js"
+    },
+    "./desktop-commands": {
+      "types": "./dist/desktop-commands/index.d.ts",
+      "default": "./dist/desktop-commands/index.js"
+    },
     "./sessions": {
       "types": "./dist/sessions/index.d.ts",
       "default": "./dist/sessions/index.js"

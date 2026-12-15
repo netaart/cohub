@@ -17,6 +17,7 @@ const GLYPHS: Record<
 	SessionStatusGlyph
 > = {
 	approval: { shape: "dot", tone: "warning" },
+	ask: { shape: "dot", tone: "warning" },
 	running: { shape: "dots", tone: "activity", motion: "active" },
 	queued: { shape: "dots", tone: "muted", soft: true },
 	stopping: { shape: "dots", tone: "muted", motion: "slow" },

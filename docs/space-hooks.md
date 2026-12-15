@@ -359,7 +359,7 @@ task_runs.payload.data.event
 
 `session.prompt.submit` is the one synchronous event. It runs while a prompt is
 submitted, before credentials, billing and the Turn, and can rewrite the prompt,
-switch its model or block it. Only `run` is supported.
+switch its model, ask the sender first, or block it. Only `run` is supported.
 
 ```yaml
 schema: cohub.space-hook.v1
@@ -381,14 +381,19 @@ The script reads JSON on stdin:
 {
   "event": "session.prompt.submit",
   "context": { "spaceId": "…", "sessionId": "…", "userId": "…", "source": "web_app", "harness": "cohub", "credential": "platform" },
-  "request": { "content": [{ "type": "text", "text": "…" }], "model": "…", "provider": "cohub", "thinkingLevel": null }
+  "request": { "content": [{ "type": "text", "text": "…" }], "model": "…", "provider": "cohub", "thinkingLevel": null },
+  "submissionId": "…"
 }
 ```
+
+`submissionId` identifies one sent message and stays the same when the chain resumes after an
+answer.
 
 | The script | Effect |
 | --- | --- |
 | exits 0, prints nothing | the prompt continues unchanged |
 | exits 0, prints `{ "request": { … } }` | the given fields replace the request; the next hook sees the result |
+| exits 0, prints `{ "ask": { … } }` | the prompt is held until the sender answers, see [Asking before sending](#asking-before-sending) |
 | exits 2 | the prompt is blocked; stderr is the reason shown to the sender |
 | fails, times out, or prints invalid output | `onError` decides: `continue` ignores the hook, `block` blocks |
 
@@ -408,6 +413,58 @@ unavailable model, a model a Local Harness Runtime does not offer, or moving a
 prompt from the sender's own provider key to platform credits rejects the prompt
 with a clear error. Direct `!` shell commands skip prompt hooks; text from a channel
 or a connection hook is never one, so it always reaches them.
+
+### Asking before sending
+
+A hook that needs the sender's confirmation prints an `ask` instead of a `request`:
+
+```json
+{
+  "ask": {
+    "title": "Generate 10 videos?",
+    "state": "This costs about $20.",
+    "questions": { "go": { "type": "noul", "instructions": "Send it anyway?" } }
+  },
+  "data": { "estimate": 20 }
+}
+```
+
+`ask` takes the [Ask](asks.md) shape: an optional `title`, an optional `state` and up to 10
+`questions`. `data` is any JSON (at most 16 KB) the hook hands itself; it is kept with the Ask, never
+shown. A `request` in the same output is ignored. The chain stops there and the message is held on
+the server: it does not reach the agent, and the prompt API answers `202`
+`{ mode: "held", askId, sessionId, ask }`. The sender sees the held message on the card above the
+composer and can answer or choose "Don't send", which puts the text back in the composer. A channel
+sender gets the reply "Confirm this message in Cohub to send it: …", and the connection owner
+confirms it in Cohub. The CLI prints the `cohub ask answer` command to run. Unanswered, the Ask
+expires after 24 hours and the message is dropped.
+
+Once answered, the chain resumes at the hook that asked: hooks before it are not run again, and the
+asking hook runs once more with the request it first saw and the answer on stdin:
+
+```json
+"ask": { "id": "…", "answers": { "go": { "type": "noul", "noul": true } }, "answeredBy": "…", "data": { "estimate": 20 } }
+```
+
+It then exits 0, prints a `request`, or exits 2 like any other run. The answer is input, not consent:
+a free-text reply or a note is the hook's to judge. The message goes out as one Turn with every hook's
+runs; see [Asks → Held prompts](asks.md#held-prompts) for storage and retries. A later hook may ask
+too; each hook asks at most once per message, and at most 5 times in all.
+
+The answer resumes the policy in force when it is sent, not when it was asked:
+
+- if the asking hook, or any hook that ran before it, changed or was removed meanwhile, the message
+  is blocked and the sender is asked to send it again;
+- a hook added meanwhile runs;
+- if the asking hook fails on its answer, the message is blocked whatever its `onError`;
+- the sender must still be allowed to send it.
+
+An `ask` never lets a message through unconfirmed. It blocks the message, even with
+`onError: continue`, when it is invalid (bad shape, over the limits, or `data` too large), when the
+hook asks again after being answered, or when nobody can answer: a prompt sent with an App's
+delegated authority, or the follow-up that delivers an answer to an agent's own Ask. The block reason
+is the ask's `title`, or why it was refused. A message blocked after its answer stays on the card,
+where the sender can put it back in the composer.
 
 ### Channel turns
 
@@ -472,7 +529,7 @@ its output goes to the service log.
 ### Records and display
 
 - The Turn stores what was sent. `session_turns.meta.hooks` keeps a summary:
-  each run's path, status (`passed`, `changed`, `blocked`, `failed`), changed
+  each run's path, status (`passed`, `changed`, `asked`, `blocked`, `failed`), changed
   fields, duration and short error; `original` (what the user wrote, when content
   changed); `requested` (the user's model and thinking level, when they changed);
   and `taskRunId`. The next Turn continues the user's own model choice.
@@ -486,7 +543,7 @@ its output goes to the service log.
   runs, failures and blocked prompts.
 - A blocked prompt creates no Turn. The API answers `422` with
   `{ code: "prompt_blocked", hook, reason, taskRunId }`; Web keeps the draft, and
-  channels reply with the reason.
+  channels reply with the reason. A held prompt creates no Turn until it is answered.
 - CLI prints one `hooks` line after sending when a hook changed, blocked or failed;
   `turns get` shows the original prompt (`--sent` for what was sent).
 

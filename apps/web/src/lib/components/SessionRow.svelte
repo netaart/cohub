@@ -120,7 +120,7 @@ const status = $derived(
 		session,
 		isUnread,
 		locale,
-		session.pendingApproval ? minuteClock.now : undefined,
+		session.awaitingInput ? minuteClock.now : undefined,
 	),
 );
 const glyph = $derived(sessionStatusGlyph(status.kind));
@@ -345,7 +345,7 @@ function visibleParticipants(list: Participant[], viewer: string | null) {
 {#snippet secondLine()}
 	{#if glyph}
 		<span class="inline-flex w-full min-w-0 items-center gap-1.5 align-top">
-			<span class="session-status" data-tone={glyph.tone} data-attention={status.kind === "approval" || undefined} title={statusText}>
+			<span class="session-status" data-tone={glyph.tone} data-attention={status.kind === "approval" || status.kind === "ask" || undefined} title={statusText}>
 				<StatusGlyph {...glyph} class="[--status-glyph-size:5px]" />
 				<span class="truncate">{statusText}</span>
 			</span>

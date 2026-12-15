@@ -579,6 +579,8 @@ client.app.surface.handle("image.open", async (input, { commandId }) => {
 - Only registered methods are callable. Delivery is at-least-once, so handlers should be idempotent.
 - Returning from the handler acknowledges receipt; report completion with `client.desktop.reportResult()` and persist `commandId` if the flow can cross a reload.
 - For self-hosted or custom Cohub host origins, explicitly allow them via `client.app.surface.allowHostOrigins(["https://cohub.internal"])`.
+- When a method waits on a person (a picker, a review), the Agent opens it with `cohub desktop open <app> --call <method> --reply`: the command returns at once and the result you report, or a timeout after `--timeout-ms`, arrives in the Chat as a follow-up message.
+- From code, `client.desktop.open({ type: "desktop.open", target: { kind: "app", appId }, call: { method, input } }, { wait, timeoutMs, reply })` sends the same command and by default waits for its outcome; `client.desktop.get(commandId, { wait: true })` reads it later.
 
 ### Window state, shortcuts, drops, composer chips, and navigation
 

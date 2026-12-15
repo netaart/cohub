@@ -23,6 +23,8 @@ function describe(item: InboxItem) {
       return `${actor} mentioned you${where ? ` in ${where}` : ""}${repeated}`;
     case "turn.finished":
       return `${where || "Your task"} ${item.payload.status === "failed" ? "failed" : "finished"}${repeated}`;
+    case "input.requested":
+      return item.payload.held ? `Confirm your message in ${where || "a chat"}` : `${where || "A chat"} needs your answer${item.payload.title ? `: ${item.payload.title}` : ""}`;
   }
 }
 
@@ -47,7 +49,7 @@ export function registerInbox(program: Command): void {
           id: item.id,
           state: item.readAt ? "" : "●",
           what: describe(item),
-          preview: ("preview" in item.payload ? item.payload.preview : item.payload.message) ?? "",
+          preview: ("preview" in item.payload ? item.payload.preview : "message" in item.payload ? item.payload.message : item.payload.title) ?? "",
           when: formatLocalDateTime(item.updatedAt),
           link: webUrl(notificationPath(item)),
         })), [

@@ -132,6 +132,11 @@ rejects it otherwise. CLI callers delegate with
 `cohub -s <spaceId> spaces prompt --reply "…"`, which needs the `COHUB_*` caller
 headers of a running Turn.
 
+Answers to an agent's [Ask](asks.md) (turn source `ask`, client message ID `ask:<askId>`) and the
+outcome of `cohub desktop open --reply` (turn source `desktop_reply`) reach the asking Session
+through the same `resumeSession` path: a follow-up that wakes the agent with the asking Turn's
+settings, or a note when it cannot be woken. Neither records an `origin`.
+
 ## Recovery and validation
 
 No DB schema migration is required. Index writes use the existing asynchronous queue;

@@ -1615,6 +1615,53 @@ export const inboxItems = v2.table(
   }),
 );
 
+export const sessionAsks = v2.table(
+  "session_asks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    spaceId: uuid("space_id").notNull(),
+    sessionId: uuid("session_id").notNull(),
+    turnId: uuid("turn_id"),
+    toolCallId: varchar("tool_call_id", { length: 255 }),
+    submissionId: varchar("submission_id", { length: 255 }),
+    requestSource: jsonb("request_source").$type<import("@cohub/protocol/provenance").RequestSource | null>(),
+    initiator: varchar("initiator", { length: 20 }).$type<import("@cohub/protocol").SessionInitiator>().notNull(),
+    trigger: jsonb("trigger").$type<{ event: string; path: string; scope: "space" | "platform" } | null>(),
+    requestedBy: varchar("requested_by", { length: 255 }).notNull(),
+    answererId: varchar("answerer_id", { length: 255 }).notNull(),
+    title: text("title"),
+    state: jsonb("state").$type<import("@cohub/protocol").DecisionState | null>(),
+    questions: jsonb("questions").$type<Record<string, import("@cohub/protocol").DecisionQuestion>>().notNull(),
+    status: varchar("status", { length: 20 }).$type<import("@cohub/protocol").AskStatus>().notNull().default("pending"),
+    answers: jsonb("answers").$type<Record<string, import("@cohub/protocol").AskAnswer> | null>(),
+    answeredBy: varchar("answered_by", { length: 255 }),
+    answeredAt: timestamp("answered_at", { withTimezone: true }),
+    cancelledBy: varchar("cancelled_by", { length: 255 }),
+    continuation: varchar("continuation", { length: 20 }).$type<import("@cohub/protocol").AskContinuation>().notNull(),
+    continuationStatus: varchar("continuation_status", { length: 20 }).$type<import("@cohub/protocol").AskContinuationStatus | null>(),
+    continuationTurnId: uuid("continuation_turn_id"),
+    continuationError: text("continuation_error"),
+    continuationAttempts: integer("continuation_attempts").notNull().default(0),
+    takenAt: timestamp("taken_at", { withTimezone: true }),
+    heldKind: varchar("held_kind", { length: 20 }).$type<"prompt" | null>(),
+    heldPayload: jsonb("held_payload").$type<Record<string, unknown> | null>(),
+    heldResume: jsonb("held_resume").$type<Record<string, unknown> | null>(),
+    heldPurgedAt: timestamp("held_purged_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    sessionPendingIdx: index("v2_idx_session_asks_session_pending").on(table.sessionId, table.createdAt).where(sql`${table.status} = 'pending'`),
+    sessionCreatedIdx: index("v2_idx_session_asks_session_created").on(table.sessionId, table.createdAt.desc()),
+    pendingExpiryIdx: index("v2_idx_session_asks_pending_expiry").on(table.expiresAt).where(sql`${table.status} = 'pending'`),
+    continuationPendingIdx: index("v2_idx_session_asks_continuation_pending").on(table.updatedAt).where(sql`${table.continuationStatus} = 'pending'`),
+    stalledIdx: index("v2_idx_session_asks_stalled").on(table.sessionId).where(sql`${table.continuationStatus} in ('blocked', 'failed')`),
+    pendingSubmissionIdx: uniqueIndex("v2_uidx_session_asks_pending_submission").on(table.sessionId, table.submissionId).where(sql`${table.status} = 'pending' and ${table.submissionId} is not null`),
+    heldPurgeIdx: index("v2_idx_session_asks_held_purge").on(table.updatedAt).where(sql`${table.heldPayload} is not null and ${table.status} <> 'pending'`),
+  }),
+);
+
 export const notificationPreferences = v2.table(
   "notification_preferences",
   {

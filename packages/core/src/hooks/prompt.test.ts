@@ -19,6 +19,8 @@ const ok = (stdout = ""): PromptHookExecution => ({ exitCode: 0, stdout, stderr:
 test("each hook sees the previous hook's request and changes are summarized", async () => {
   const seen: unknown[] = [];
   const result = await runPromptHookChain({
+    submissionId: "message-1",
+    canAsk: true,
     hooks: [space(hook("a")), space(hook("b")), space(hook("c"))],
     context,
     request,
@@ -42,6 +44,8 @@ test("each hook sees the previous hook's request and changes are summarized", as
 test("exit 2 blocks with stderr as the reason and stops the chain", async () => {
   const ran: string[] = [];
   const result = await runPromptHookChain({
+    submissionId: "message-1",
+    canAsk: true,
     hooks: [space(hook("a")), space(hook("b"))],
     context,
     request,

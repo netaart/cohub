@@ -18,6 +18,8 @@ const MESSAGES = {
     giftDelivered: (actor: string, amount: string) => `Your ${amount} gift reached ${actor}`,
     giftRefunded: (amount: string) => `Your ${amount} gift couldn't be completed and was returned`,
     aSession: "Your task",
+    needsAnswer: (where: string) => `${where} needs your answer`,
+    needsConfirm: (where: string) => `Confirm your message in ${where}`,
     digestSubject: (count: number) => count === 1 ? "1 new notification on Cohub" : `${count} new notifications on Cohub`,
     digestIntro: "Here is what you missed:",
     open: "Open Cohub",
@@ -36,6 +38,8 @@ const MESSAGES = {
     giftDelivered: (actor: string, amount: string) => `你送给 ${actor} 的 ${amount} 已送达`,
     giftRefunded: (amount: string) => `你的 ${amount} 礼物没能完成，已退回`,
     aSession: "你的任务",
+    needsAnswer: (where: string) => `${where} 需要你回答`,
+    needsConfirm: (where: string) => `请确认你在「${where}」的消息`,
     digestSubject: (count: number) => `Cohub 有 ${count} 条新通知`,
     digestIntro: "你错过了这些消息：",
     open: "打开 Cohub",
@@ -82,6 +86,14 @@ export function renderNotice(notice: Notice, locale: NotificationLocale) {
       return {
         title: notice.payload.status === "failed" ? t.failed(subject) : t.finished(subject),
         body: clip(notice.payload.preview, 240),
+        path: notificationPath(notice),
+      };
+    }
+    case "input.requested": {
+      const where = clip(notice.payload.sessionTitle || notice.payload.spaceTitle || t.aSession, 80);
+      return {
+        title: clip(notice.payload.held ? t.needsConfirm(where) : t.needsAnswer(where), 120),
+        body: clip(notice.payload.title, 240),
         path: notificationPath(notice),
       };
     }

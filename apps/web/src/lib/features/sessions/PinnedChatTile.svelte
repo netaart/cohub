@@ -40,7 +40,7 @@ const status = $derived(
 		session,
 		unreadTracker.isUnread(session, session.lastMessageId),
 		locale,
-		session.pendingApproval ? minuteClock.now : undefined,
+		session.awaitingInput ? minuteClock.now : undefined,
 	),
 );
 const glyph = $derived(sessionStatusGlyph(status.kind));

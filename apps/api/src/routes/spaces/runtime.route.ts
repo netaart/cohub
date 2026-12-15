@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { RUNTIME_CATALOG_REFRESH_CHANNEL, displaysSnapshotSchema, fileWatcherStatusSchema, runtimeDisplaysKey, isLocalHarness, runtimeStopConfirmationSchema, runtimeWorkspaceKey, approvalDecisionSchema, APPROVAL_DECISIONS, runtimeWorkspaceStatus } from "@cohub/protocol";
-import { useAuth, requireValidId, authzDenied } from "../../lib/middleware.js";
+import { useAuth, requireValidId, authzDenied, getAppSessionPrincipal, getExecutionPrincipal, getPreviewSessionPrincipal } from "../../lib/middleware.js";
 import { getSpaceSandboxBySpaceId } from "../../space-sandboxes.js";
 import { hasPermission } from "../../permissions.js";
 import { getRuntimeRegistration, getSessionRuntimeRecovery, confirmRuntimeStopped } from "../../runtime.js";
@@ -102,6 +102,10 @@ router.post("/:id/sessions/:sessionId/approvals/:approvalId", async (c) => {
   const sessionId = c.req.param("sessionId");
   const approvalId = c.req.param("approvalId");
   if (!requireValidId(spaceId) || !requireValidId(sessionId) || !requireValidId(approvalId)) return c.json({ message: "Approval not found" }, 404);
+  // An agent must not approve its own escalation, nor an App or hook on someone's behalf.
+  if (getExecutionPrincipal(c) || getAppSessionPrincipal(c) || getPreviewSessionPrincipal(c)) {
+    return c.json({ code: "approval_requires_person", message: "Approvals are decided by a person, not an agent" }, 403);
+  }
   if (!(await hasPermission(user, "session.prompt.fullaccess", { spaceId, sessionId }))) return authzDenied(c);
   const parsed = approvalDecisionSchema.safeParse((await c.req.json().catch(() => null) as { decision?: unknown } | null)?.decision);
   if (!parsed.success) return c.json({ message: `decision must be one of: ${APPROVAL_DECISIONS.join(", ")}` }, 400);

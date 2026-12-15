@@ -17,6 +17,7 @@ export type NotificationPayloads = {
     stepCount: number | null;
   };
   gift: { event: GiftNoticeEvent; amountUsd: number; message: string | null };
+  "input.requested": { spaceTitle: string | null; sessionTitle: string | null; title: string | null; held: boolean };
 };
 export type NotificationKind = keyof NotificationPayloads;
 
@@ -24,6 +25,7 @@ export const NOTIFICATION_DEFAULTS: Record<NotificationKind, NotificationChannel
   mention: { inbox: true, push: true, email: true },
   "turn.finished": { inbox: false, push: true, email: false },
   gift: { inbox: true, push: true, email: true },
+  "input.requested": { inbox: true, push: true, email: false },
 };
 export const NOTIFICATION_KINDS = Object.keys(NOTIFICATION_DEFAULTS) as NotificationKind[];
 
@@ -144,7 +146,16 @@ export type NotificationPushJobData = {
 };
 export const NOTIFICATION_SEND_JOB = "notifications.send";
 export type NotificationSendItem = {
-  [K in NotificationKind]: { recipientId: string; kind: K; groupKey: string; actorId?: string | null; payload: NotificationPayloads[K] };
+  [K in NotificationKind]: {
+    recipientId: string;
+    kind: K;
+    groupKey: string;
+    spaceId?: string | null;
+    sessionId?: string | null;
+    turnId?: string | null;
+    actorId?: string | null;
+    payload: NotificationPayloads[K];
+  };
 }[NotificationKind];
 export type NotificationSendJobData = { items: NotificationSendItem[] };
 export const NOTIFICATION_EMAIL_JOB = "notifications.email";

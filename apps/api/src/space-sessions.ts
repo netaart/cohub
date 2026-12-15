@@ -35,7 +35,8 @@ import {
   spaces,
 } from "@cohub/db";
 import { getSpaceSandboxBySpaceId, updateSpaceSandbox } from "./space-sandboxes.js";
-import { readPendingApprovals } from "./runtime-approvals.js";
+import { readAwaitingInput } from "@cohub/core/asks";
+import { redisBestEffortCommandClient } from "./redis.js";
 import { buildSessionOutputsForPersistedMessage, dispatchSessionOutputs, dispatchTurnFinalized, dispatchTurnUpdated } from "./session-output.js";
 import { dispatchLabelAssignmentsUpdated, dispatchSessionCreated, dispatchSessionUpdated, dispatchTurnCreated, messageRecordFromRow } from "./realtime-events.js";
 import { finalizeSessionTurnFromMessage, getSessionTurnById, hydrateTurnAuthorProfiles } from "./session-turns.js";
@@ -376,25 +377,17 @@ const sessionListOrderBy = [
 
 export async function attachActiveTurns<T extends { id: string; spaceId: string; meta?: unknown }>(sessions: T[]) {
   const states = await readSessionActiveTurns(db, sessions.map((session) => session.id));
-  const running = sessions.flatMap((session) => {
-    const turn = states.get(session.id)?.activeTurn;
-    return turn && turn.status !== "queued" ? [{ id: session.id, spaceId: session.spaceId, turnId: turn.id }] : [];
-  });
-  const pendingApprovalReadAt = new Date().toISOString();
-  const approvals = await readPendingApprovals(running).catch((error) => {
-    logger.warn("[Sessions] failed to read pending approvals", { error });
+  const awaiting = await readAwaitingInput(
+    { db, redis: redisBestEffortCommandClient },
+    sessions.map((session) => ({ id: session.id, spaceId: session.spaceId, activeTurn: states.get(session.id)?.activeTurn ?? null })),
+  ).catch((error) => {
+    logger.warn("[Sessions] failed to read awaiting input", { error });
     return null;
   });
-  const runningIds = new Set(running.map((session) => session.id));
-  const approvalOf = (id: string) => {
-    if (!runningIds.has(id)) return { pendingApproval: null, pendingApprovalReadAt };
-    const pendingApproval = approvals?.get(id);
-    return pendingApproval === undefined ? {} : { pendingApproval, pendingApprovalReadAt };
-  };
   return sessions.map((session) => ({
     ...sanitizeSessionRecordStats(session),
     ...(states.get(session.id) ?? { activeTurn: null, lastTurnIssue: null }),
-    ...approvalOf(session.id),
+    ...awaiting?.get(session.id),
   }));
 }
 

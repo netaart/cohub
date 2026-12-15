@@ -325,7 +325,13 @@ export function buildStatsViewModel(
 }
 
 export type StatsTimelinePart = {
-	key: "hookTime" | "queue" | "modelTime" | "toolTime" | "unsplitTime" | "otherTime";
+	key:
+		| "hookTime"
+		| "queue"
+		| "modelTime"
+		| "toolTime"
+		| "unsplitTime"
+		| "otherTime";
 	left: number;
 	width: number;
 	failed?: boolean;
@@ -511,7 +517,7 @@ export type StatsHookRow = {
 	key: string;
 	name: string;
 	path: string;
-	results: Array<PromptHookField | "passed" | "blocked" | "failed">;
+	results: Array<PromptHookField | "passed" | "asked" | "blocked" | "failed">;
 	error: string;
 	duration: string;
 	failed: boolean;

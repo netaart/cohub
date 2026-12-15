@@ -286,6 +286,44 @@ Use `spaces prompt --session <sessionId>` to send to a Chat.
 Archiving hides a Chat for every member and frees its runtime files after a
 short grace period. Sending a message to an archived Chat restores it.
 
+Decide what a local Harness waits on in a Chat, as the composer's approval card
+does. Deciding needs full access to the Chat:
+
+```bash
+cohub -s <spaceId> spaces sessions approvals ls <sessionId>
+cohub -s <spaceId> spaces sessions approvals decide <sessionId> <approvalId> accept|accept_for_session|decline
+```
+
+## Ask a person
+
+Ask the person whose credentials you use a question in a Chat. Questions take the
+`cohub decision` shape (`noul`, `choice`, `score`); every question can also be
+answered in their own words.
+
+```bash
+cohub ask 'Generating 10 videos costs about $20.' --title "Continue?" \
+  -q '{"go":{"type":"choice","instructions":"Generate them now?","criteria":{"go":"Generate","cheaper":"Use a cheaper model","stop":"Stop"}}}'
+cohub ask --input request.json --wait
+cohub ask ls --all
+cohub ask get <askId> --wait
+cohub ask answer <askId> go=cheaper --text go="draft quality is fine"
+cohub ask answer <askId> --answers answers.json
+cohub ask retry <askId>
+cohub ask cancel <askId>
+```
+
+`--session` picks the Chat (default `$COHUB_SESSION_ID`). Inside an agent's Turn,
+`cohub ask` returns at once; the agent ends its Turn or does independent work, and
+the answer arrives as a follow-up message that wakes it. `--wait` waits instead
+(default 60 seconds, `--timeout-ms` up to 30 minutes inside a Turn); if that Turn
+then completes, the answer is not delivered again. An answer that could not
+continue (lost access, a hook blocked the held message) stays listed until
+`cohub ask retry` or `cohub ask cancel`. Questions stay open 24 hours unless `--expires` (up to `7d`)
+says otherwise; a Chat holds up to 20 open. Only the person asked can answer, never
+an agent or App. A Turn started by a channel message cannot ask. `cohub spaces ask`
+is the same command. When a prompt hook asks before sending, `prompt` prints the
+`cohub ask answer` command that sends the held message.
+
 Read a reply aloud with the configured voice (see
 [speech](../../docs/speech.md)). The command waits for the audio and prints one
 URL per segment; `--no-wait` returns at once:
@@ -604,14 +642,20 @@ cohub desktop open app://alice/studio/launch
 cohub desktop open <app-or-file> --call selection.get
 cohub desktop open <app> --call board.focus --data '{"nodeId":"n1"}'
 cohub desktop open <app> --call report.build --input payload.json --json
+cohub desktop open <app> --call picker.choose --reply
+cohub desktop get <commandId> --wait
 ```
 
-`ui preview` accepts `file://` Space-relative paths, `app://` App references, and
-legacy bare targets. A bare target checks the current Space for a file first, then
+`desktop open` accepts `file://` Space-relative paths, `app://` App references, and
+bare targets. A bare target checks the current Space for a file first, then
 falls back to the same App references as `apps get`. Showing a preview is
 idempotent: repeating it re-activates the same tab and refreshes any launch state
 carried by the reference. With `--call`, the command waits for the App to announce readiness, invokes the method,
 and waits for the App to complete the same UI command with `client.desktop.reportResult()`.
+With `--reply`, an agent's Turn does not wait: the command returns at once, and the
+outcome, or a timeout after `--timeout-ms`, arrives in the chat as a follow-up
+message. Use it when the App waits on a person. `desktop get` reads a command and its
+outcome; `--wait` waits for it to settle.
 
 App authors decide what is callable by registering handlers inside the App:
 

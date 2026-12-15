@@ -1,18 +1,21 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import {
+  defaultDesktopCommandTimeoutMs,
   measureDesktopCommandPayload,
   parseDesktopCommand,
   parseDesktopCommandError,
   parseDesktopCommandId,
   DESKTOP_COMMAND_ID_MAX_LENGTH,
   DESKTOP_COMMAND_MAX_BYTES,
+  DESKTOP_COMMAND_MAX_TIMEOUT_MS,
   DESKTOP_COMMAND_PAYLOAD_MAX_BYTES,
   type DesktopCommandStatus,
 } from "@cohub/protocol/desktop-command";
 import { isRequestSourceClientId } from "@cohub/protocol/provenance";
 import { getAppSessionPrincipal, useAuth } from "../lib/middleware.js";
 import { getRequestSource } from "../lib/request-source.js";
+import { readCallerTurn } from "../caller-turn.js";
 import { canAppSessionSettleDesktopCommand } from "../desktop-command-auth.js";
 import {
   acceptDesktopCommand,
@@ -73,6 +76,17 @@ router.post("/", limitBody, async (c) => {
     commandId = parsedId;
   }
 
+  let reply = null;
+  if (body?.reply === true) {
+    const caller = await readCallerTurn(c);
+    if (!caller?.reachable) return c.json({ message: "reply needs an agent's Turn in a Cohub chat" }, 422);
+    const timeoutMs = body.timeoutMs === undefined ? defaultDesktopCommandTimeoutMs(parsed.command) : Number(body.timeoutMs);
+    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > DESKTOP_COMMAND_MAX_TIMEOUT_MS) {
+      return c.json({ message: `timeoutMs must be between 1 and ${DESKTOP_COMMAND_MAX_TIMEOUT_MS}` }, 400);
+    }
+    reply = { spaceId: caller.spaceId, sessionId: caller.sessionId, turnId: caller.turnId, by: new Date(Date.now() + timeoutMs).toISOString() };
+  }
+
   try {
     const { record } = await createDesktopCommand({
       commandId,
@@ -80,6 +94,7 @@ router.post("/", limitBody, async (c) => {
       command: parsed.command,
       targetClientId,
       source,
+      reply,
     });
     return c.json({ command: record });
   } catch (error) {

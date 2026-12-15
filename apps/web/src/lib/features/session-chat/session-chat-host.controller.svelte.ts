@@ -147,6 +147,7 @@ import {
 } from "#lib/stores/draft-session-model.ts";
 import { generationSettings } from "#lib/stores/generation-settings.svelte.ts";
 import { modelsCatalogStore } from "#lib/stores/models-catalog.svelte.ts";
+import { announceAsk } from "#lib/stores/session-asks.ts";
 import {
 	readSessionComposerDraftText,
 	removeSessionComposerDraftText,
@@ -3366,6 +3367,15 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				intent: "followup",
 				schedule: { mode: "immediate" },
 			});
+			if (result.mode === "held") {
+				if (optimistic)
+					removeOptimisticTurn(optimistic.sessionId, optimistic.id);
+				if (generationDraft?.sessionId === sessionId) generationDraft = null;
+				announceAsk(result.ask);
+				if (result.sessionId !== sessionId && spaceId === target.spaceId)
+					await options.router.toSession(result.sessionId);
+				return;
+			}
 			if (result.mode !== "immediate")
 				throw new Error("Expected immediate generation response");
 			noteViewerActivity();
@@ -4127,6 +4137,25 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 								schedule: { mode: "immediate" },
 							},
 			);
+			if (sendResult.mode === "held") {
+				if (sessionId) {
+					removeOptimisticTurn(sessionId, optimisticTurnId);
+					removeOptimisticTurn(sessionId, optimisticSystemPromptTurnId);
+					resetGeneration(sessionId);
+				}
+				announceAsk(sendResult.ask);
+				for (const attachment of pendingAttachments)
+					revokeComposerAttachmentPreview(attachment);
+				viewport.markSendSucceeded();
+				if (isNewChat && !disposed && spaceId === opSpaceId) {
+					resolvedNewSessionId = sendResult.sessionId;
+					workspace.activeSessionId = sendResult.sessionId;
+					void options.router
+						.toSession(sendResult.sessionId)
+						.catch(() => undefined);
+				}
+				return true;
+			}
 			if (sendResult.mode !== "immediate") {
 				throw new Error("Expected immediate prompt response");
 			}

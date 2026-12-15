@@ -21,8 +21,8 @@ type TurnState = Pick<
 	| "activeTurn"
 	| "activeTurnSequence"
 	| "lastTurnIssue"
-	| "pendingApproval"
-	| "pendingApprovalReadAt"
+	| "awaitingInput"
+	| "awaitingInputReadAt"
 >;
 type ActiveTurn = NonNullable<SessionRecord["activeTurn"]>;
 
@@ -75,14 +75,14 @@ function acceptsTurnState(
 		: turnAdvances(known, received);
 }
 
-function acceptsApproval(
+function acceptsAwaitingInput(
 	existing: SessionRecord | undefined | null,
 	incoming: SessionRecordInput,
 ) {
-	if (!hasOwn(incoming, "pendingApproval")) return false;
-	const known = existing?.pendingApprovalReadAt;
+	if (!hasOwn(incoming, "awaitingInput")) return false;
+	const known = existing?.awaitingInputReadAt;
 	if (!known) return true;
-	const read = incoming.pendingApprovalReadAt;
+	const read = incoming.awaitingInputReadAt;
 	return Boolean(read) && Date.parse(read as string) >= Date.parse(known);
 }
 
@@ -151,11 +151,12 @@ export function mergeSessionRecord(
 		: existing
 			? readTurnState(existing)
 			: {};
-	// Approval snapshots order by their own read time, not the Session row they carry.
-	const approval = acceptsApproval(existing, incoming) ? incoming : existing;
-	if (approval && hasOwn(approval, "pendingApproval")) {
-		turnState.pendingApproval = approval.pendingApproval;
-		turnState.pendingApprovalReadAt = approval.pendingApprovalReadAt;
+	const awaiting = acceptsAwaitingInput(existing, incoming)
+		? incoming
+		: existing;
+	if (awaiting && hasOwn(awaiting, "awaitingInput")) {
+		turnState.awaitingInput = awaiting.awaitingInput;
+		turnState.awaitingInputReadAt = awaiting.awaitingInputReadAt;
 	}
 	const result: SessionRecord & { stats?: unknown } =
 		existing && incomingIsOlder

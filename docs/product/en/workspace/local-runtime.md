@@ -107,7 +107,7 @@ cohub prompt "Refactor parser" --harness codex --service-tier priority
 | `full_access` | Full access | `danger-full-access`, `never` | `--permission-mode bypassPermissions` (refused by Claude Code as root) |
 | `read_only` | Read only | `read-only`, `on-request` | `plan` mode restricted to Read, Glob, and Grep with no MCP servers |
 
-- When Codex or Claude Code requests permission during a Cohub Turn, the web composer displays an approval card (**Allow**, **Allow for this chat**, or **Decline**). Answering requires `session.prompt.fullaccess`. Unanswered cards expire and decline after 30 minutes, and Cohub never auto-grants escalations.
+- When Codex or Claude Code requests permission during a Cohub Turn, the web composer displays an approval card (**Allow**, **Allow for this chat**, or **Decline**). Answering requires `session.prompt.fullaccess`. Unanswered cards expire and decline after 30 minutes, and Cohub never auto-grants escalations. From a terminal, `cohub spaces sessions approvals ls <sessionId>` lists open requests and `cohub spaces sessions approvals decide <sessionId> <approvalId> accept|accept_for_session|decline` answers one.
 - **Fast tier (`--service-tier priority`):** for Codex models whose catalog declares the `priority` service tier, the composer shows a **Fast** toggle next to the thinking level. It applies only to that Turn and does not alter later Turns or local terminal defaults.
 
 ### Harness commands and usage limits

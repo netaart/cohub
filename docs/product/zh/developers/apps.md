@@ -578,6 +578,8 @@ client.app.surface.handle("image.open", async (input, { commandId }) => {
 - 只有已注册的方法可被调用。调用采用至少一次投递，handler 应保持幂等。
 - handler 返回仅确认收到；最终结果通过 `client.desktop.reportResult()` 上报，若操作可能跨重载则持久化 `commandId`。
 - 自托管或自定义宿主 origin 需显式放行：`client.app.surface.allowHostOrigins(["https://cohub.internal"])`。
+- 方法需要等人操作时（选择器、审阅等），Agent 用 `cohub desktop open <app> --call <method> --reply` 打开：命令立即返回，你上报的结果（或超过 `--timeout-ms` 后的超时）作为一条后续消息回到 Chat。
+- 在代码中，`client.desktop.open({ type: "desktop.open", target: { kind: "app", appId }, call: { method, input } }, { wait, timeoutMs, reply })` 发送同样的命令，默认等待结果；`client.desktop.get(commandId, { wait: true })` 稍后读取结果。
 
 ### 窗口状态、快捷键、拖放、Composer chip 与导航
 

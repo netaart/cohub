@@ -12,8 +12,10 @@ import {
   promptHookMatches,
   runPromptHookChain,
   type PromptHookAudit,
+  type PromptHookAsked,
   type PromptHookExecution,
   type PromptHookRef,
+  type PromptHookResume,
 } from "./prompt.js";
 import type { SpaceHookDefinition } from "./types.js";
 
@@ -23,10 +25,19 @@ export type PromptHooksOutcome = {
   durationMs: number;
   taskRunId: string;
   blocked: { path: string; reason: string } | null;
+  asked: PromptHookAsked | null;
+};
+
+export type PromptHooksRunInput = {
+  context: PromptHookContext;
+  request: PromptHookRequest;
+  submissionId: string;
+  canAsk: boolean;
+  resume?: PromptHookResume | null;
 };
 
 export type PromptHooksRunner = {
-  run(input: { context: PromptHookContext; request: PromptHookRequest }): Promise<PromptHooksOutcome | null>;
+  run(input: PromptHooksRunInput): Promise<PromptHooksOutcome | null>;
 };
 
 export type PromptHookTaskRecord = {
@@ -59,7 +70,7 @@ export type PromptHooksServiceDependencies = {
 export function createPromptHooksService(deps: PromptHooksServiceDependencies): PromptHooksRunner {
   const logger = deps.logger ?? console;
   return {
-    async run({ context, request }) {
+    async run({ context, request, submissionId, canAsk, resume }) {
       const filter = { sessionId: context.sessionId, source: context.source };
       const [spaceDefinitions, platformDefinitions] = await Promise.all([
         deps.loadSpaceHooks(context.spaceId).catch((error: unknown) => {
@@ -105,6 +116,9 @@ export function createPromptHooksService(deps: PromptHooksServiceDependencies): 
         hooks,
         context,
         request,
+        submissionId,
+        canAsk,
+        resume,
         execute: ({ scope, definition }, input) => scope === "space"
           ? deps.runSpaceHook({
               spaceId: context.spaceId,
@@ -124,7 +138,7 @@ export function createPromptHooksService(deps: PromptHooksServiceDependencies): 
         }
       }
       const runs = chain.runs.filter((run) => run.scope === "space" || run.status !== "passed");
-      if (!runs.length) return null;
+      if (!runs.length && !resume) return null;
       void deps.recordTaskRun({
         taskRunId,
         event,
@@ -135,7 +149,7 @@ export function createPromptHooksService(deps: PromptHooksServiceDependencies): 
       }).catch((error: unknown) => {
         logger.warn(`[PromptHooks] failed to record task run ${taskRunId}: ${error instanceof Error ? error.message : String(error)}`);
       });
-      return { request: chain.request, runs, durationMs: chain.durationMs, taskRunId, blocked: chain.blocked };
+      return { request: chain.request, runs, durationMs: chain.durationMs, taskRunId, blocked: chain.blocked, asked: chain.asked };
     },
   };
 }

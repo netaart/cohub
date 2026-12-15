@@ -21,7 +21,7 @@ test("parseAppRef accepts ids, management URLs and public references with launch
   assert.deepEqual(parseAppRef(id), { id });
   assert.deepEqual(parseAppRef(`https://cohub.run/spaces/${id}/works/${id}`), { id });
   const expected = { username: "alice", spaceSlug: "studio", appSlug: "launch" };
-  for (const ref of ["alice/studio/launch", "cohub://apps/alice/studio/launch", "cohub://works/alice/studio/launch", "app://alice/studio/launch", "work://alice/studio/launch"]) {
+  for (const ref of ["alice/studio/launch", "cohub://apps/alice/studio/launch", "cohub://works/alice/studio/launch", "app://alice/studio/launch"]) {
     assert.deepEqual(parseAppRef(ref), expected, ref);
   }
   assert.deepEqual(parseAppRef("https://cohub.run/alice/studio/w/launch?view=one"), { ...expected, search: "?view=one" });

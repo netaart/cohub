@@ -18,6 +18,8 @@ import "./app-rtc-sweep/index.js";
 import "./app-domain-check/index.js";
 import "./board-session-sync/index.js";
 import "./session-turn-reply/index.js";
+import "./session-asks/index.js";
+import "./desktop-command-reply/index.js";
 import "./workspace-usage/index.js";
 import "./space-wallet-transfer-recover/index.js";
 import "./gift-recover/index.js";

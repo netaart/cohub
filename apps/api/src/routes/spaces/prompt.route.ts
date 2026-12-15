@@ -30,7 +30,8 @@ import type { AuthUser } from "../../lib/middleware.js";
 import { submitSessionPrompt } from "../../session-prompts.js";
 import { recordSessionNote } from "../../session-notes.js";
 import { onTurnSettled } from "../../turn-settled.js";
-import { generationTurnTaskIds, HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, parsePromptEnv, PromptBlockedError, PromptEnvValidationError, resolveSessionTurnOrigin, steerStopsTurnAtOnce } from "@cohub/core/sessions";
+import type { HeldPromptResponse } from "@cohub/protocol";
+import { generationTurnTaskIds, HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, parsePromptEnv, PromptBlockedError, PromptEnvValidationError, PromptHeldError, resolveSessionTurnOrigin, steerStopsTurnAtOnce } from "@cohub/core/sessions";
 import { delegatedPromptAuthFromAppSession, promptAuthContextFromAppSession } from "../../prompt-auth-context.js";
 import { buildSessionTurnResponse } from "../../session-turn-response.js";
 import { getSessionTurnById, hydrateTurnAuthorProfiles } from "../../session-turns.js";
@@ -710,6 +711,7 @@ router.post("/:id/prompt", async (c) => {
       }
       if (error instanceof HarnessUnavailableError) return c.json({ code: error.code, message: error.message, ...(createdSessionId ? { sessionId: createdSessionId } : {}) }, 503);
       if (error instanceof PromptBlockedError) return c.json({ ...error.toJSON(), ...(createdSessionId ? { sessionId: createdSessionId } : {}) }, 422);
+      if (error instanceof PromptHeldError) return c.json({ mode: "held", askId: error.ask.id, sessionId, ask: error.ask } satisfies HeldPromptResponse, 202);
       if (error instanceof ModelUnavailableError) {
         return c.json(
           { code: error.code, message: error.message, ...(createdSessionId ? { sessionId: createdSessionId } : {}) },

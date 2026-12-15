@@ -157,6 +157,7 @@ export function createSessionServices(input: {
   skillService?: SkillService;
   billingUsageGate?: BillingUsageGate;
   promptHooks: SessionPromptDependencies["promptHooks"] | null;
+  holdPrompt?: SessionPromptDependencies["holdPrompt"];
   validateLocalHarness?: (input: SubmitSessionPromptInput) => Promise<void>;
   resolvePromptModelCredential?: SessionPromptDependencies["resolvePromptModelCredential"];
   sandboxRecovery?: {
@@ -254,6 +255,7 @@ export function createSessionServices(input: {
     meta: Record<string, unknown>;
     recorded?: RecordedTurn;
     chat?: { systemPrompt?: SystemPrompt };
+    handedBack?: boolean;
   }) {
     const userContent = sanitizePostgresJsonValue(turnInput.userContent);
     const requestId = getRequestId();
@@ -271,6 +273,14 @@ export function createSessionServices(input: {
       const [sessionRow] = await tx.select({ meta: spaceSessions.meta, spaceId: spaceSessions.spaceId }).from(spaceSessions).where(eq(spaceSessions.id, turnInput.sessionId)).for("update").limit(1);
       if (!sessionRow) throw new Error("session not found");
       const touchedAt = new Date();
+      // One Turn per Ask, and per handed-back result: a retried or racing delivery finds the first.
+      const once = typeof meta.askId === "string" ? sql`${sessionTurns.meta}->>'askId' = ${meta.askId}`
+        : turnInput.handedBack && typeof meta.clientMessageId === "string" ? sql`${sessionTurns.meta}->>'clientMessageId' = ${meta.clientMessageId}`
+        : null;
+      if (once) {
+        const [existing] = await tx.select().from(sessionTurns).where(and(eq(sessionTurns.sessionId, turnInput.sessionId), once)).limit(1);
+        if (existing) return { row: existing, spaceId: sessionRow.spaceId, created: false, unarchivedLabelId: null, systemPromptRow: null };
+      }
       if (recorded) {
         const [existing] = await tx.select().from(sessionTurns).where(and(
           eq(sessionTurns.sessionId, turnInput.sessionId),
@@ -585,6 +595,7 @@ export function createSessionServices(input: {
       readSessionContinuation: (sessionId, harness, mode) => readSessionContinuation(input.db, sessionId, harness, mode),
       billingUsageGate: input.billingUsageGate,
       promptHooks: input.promptHooks ?? undefined,
+      holdPrompt: input.holdPrompt,
     }, promptInput, hooks, options);
   }
 

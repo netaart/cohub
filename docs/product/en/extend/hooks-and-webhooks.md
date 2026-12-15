@@ -128,14 +128,38 @@ run: node .cohub/hooks/rewrite.mjs
 onError: continue   # or block
 ```
 
-The script reads `{ event, context, request }` as JSON on stdin, where `request` holds `content`, `model`, `provider` and `thinkingLevel`.
+The script reads `{ event, context, request, submissionId }` as JSON on stdin, where `request` holds `content`, `model`, `provider` and `thinkingLevel`, and `submissionId` stays the same for one message, including after the sender answers a question.
 
 - Print nothing and exit 0 to send the prompt unchanged.
 - Print `{ "request": { … } }` to replace those fields; the next hook sees the result.
+- Print `{ "ask": { … } }` to ask the sender before the prompt is sent (see below).
 - Exit 2 to block the prompt; stderr is the reason the sender sees, and no Turn is created.
 - A failure or timeout follows `onError`: `continue` ignores the hook, `block` blocks the prompt.
 
 The hook runs in the Space sandbox as the Space owner, so prompts from collaborators pass through it too. Cohub still checks the final model and billing as if the sender had chosen them. In a Chat the sender sees what they wrote, with a button to show what was sent; the Turn's statistics list each hook with its result and time and link to its logs.
+
+### Ask the sender to confirm
+
+A hook can hold a message until the sender confirms it, for example before an expensive generation. Print an `ask` with the same questions as `cohub decision` (`noul`, `choice`, `score`; at most 10), plus optional `data` (any JSON up to 16 KB) the hook gets back later:
+
+```json
+{
+  "ask": {
+    "title": "Generate 10 videos?",
+    "state": "This costs about $20.",
+    "questions": { "go": { "type": "noul", "instructions": "Send it anyway?" } }
+  },
+  "data": { "estimate": 20 }
+}
+```
+
+The message does not reach the Agent. The sender sees it on a card above the composer and can answer, or choose **Don't send** to get the text back in the composer. From the CLI, `cohub prompt` prints the `cohub ask answer` command to run; a channel replies "Confirm this message in Cohub to send it", and the connection's owner answers in Cohub. Unanswered, the question expires after 24 hours and the message is not sent.
+
+After the answer, the hook chain continues from the hook that asked; hooks before it do not run again. That hook runs once more with the same `request` and an `ask` field on stdin: `{ id, answers, answeredBy, data }`. It can then let the message through, change it or block it, but not ask again. An answer is input, not consent: a free-text reply is the hook's to judge. A later hook may ask too, at most 5 confirmations per message.
+
+The answer applies the hooks in force when the message is sent. If the hook that asked, or one before it, was changed or removed meanwhile, the message is blocked and the sender is asked to send it again; a hook added meanwhile still runs. If the asking hook fails on its answer, the message is blocked whatever its `onError`. A message blocked after its answer stays on the card, where the sender can put it back in the composer.
+
+A question that cannot be shown blocks the message, even with `onError: continue`: an invalid `ask`, the same hook asking again after an answer, or a message nobody can confirm, such as one an App sends on someone's behalf or a reply another Chat hands back.
 
 ## Inbound webhooks
 

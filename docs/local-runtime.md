@@ -301,10 +301,14 @@ Use local settings replaces it, which then runs the Runtime's defaults.
 **Approval cards.** When Codex asks to run a command or change files during a Cohub Turn
 (`item/commandExecution/requestApproval`, `item/fileChange/requestApproval`), the Runtime sends an
 `approval` native event through the Gateway; the API keeps it in Redis (`runtime:approvals:*`) and
-publishes the Session's `pendingApproval` (Turn and times only) in a `session.updated` event. Chat
-lists show the Chat as needing approval, and the composer shows a card with the command or files,
-its reason and working directory. Allow, Allow for this chat (where Codex offers
-it) and Decline need `session.prompt.fullaccess`; the first answer wins and reaches the Runtime as
+publishes the Session's `awaitingInput.approval` (Turn and times only) in a `session.updated` event
+(`changed: ["awaitingInput"]`, see [Asks](asks.md#sessions-and-notifications)). Chat lists show the
+Chat as needing approval, and the composer shows a card with the command or files, its reason and
+working directory, sharing the card with the chat's open Asks. `cohub spaces sessions approvals ls
+<sessionId>` lists the same requests and `cohub spaces sessions approvals decide <sessionId>
+<approvalId> accept|accept_for_session|decline` answers one. Allow, Allow for this chat (where Codex offers
+it) and Decline need `session.prompt.fullaccess` and a person: an agent, App or hook token gets 403
+`approval_requires_person`. The first answer wins and reaches the Runtime as
 a `runtime.approval.decision` push from whichever Gateway holds its connection. A card nobody
 answers within 30 minutes, a Turn that ends or is stopped, and a Runtime that loses its connection
 decline the request. Platform read-only Turns are never widened: their requests are declined
@@ -793,7 +797,8 @@ Never infer that a disconnected execution has stopped.
 - Verified with Pi 1.0.0 and 1.5.2 and Codex 0.156.1; approval modes and Fast with Codex 0.162.1 and 0.166.0 (0.156.1 hides them). Codex rollout-path recovery is an upstream
   experimental API; incompatible versions fail explicitly.
 - Cohub never grants an escalation by itself: Codex and Claude Code approvals are answered on a web
-  card by a person (or by the Harness's own reviewer in Auto approval) and declined when nobody
+  card or with `cohub spaces sessions approvals decide` by a person (or by the Harness's own
+  reviewer in Auto approval) and declined when nobody
   answers; Allow for this chat only repeats a person's answer. Pi
   read-only execution is rejected because it cannot enforce the requested limit.
 - Unknown execution outcomes remain active and block automatic takeover. Local

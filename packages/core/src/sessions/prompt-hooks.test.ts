@@ -14,7 +14,7 @@ const input: SubmitSessionPromptInput = {
   provider: "cohub",
 };
 
-function setup(outcome: (request: PromptHooksOutcome["request"]) => Omit<PromptHooksOutcome, "request" | "durationMs" | "taskRunId"> & { request?: Partial<PromptHooksOutcome["request"]> }) {
+function setup(outcome: (request: PromptHooksOutcome["request"]) => Omit<PromptHooksOutcome, "request" | "durationMs" | "taskRunId" | "asked"> & { request?: Partial<PromptHooksOutcome["request"]>; asked?: PromptHooksOutcome["asked"] }) {
   const turns: Array<{ userContent: unknown; meta: Record<string, unknown> }> = [];
   const credentials: string[] = [];
   const deps: SessionPromptDependencies = {
@@ -33,7 +33,7 @@ function setup(outcome: (request: PromptHooksOutcome["request"]) => Omit<PromptH
     promptHooks: {
       run: async ({ request }) => {
         const result = outcome(request);
-        return { durationMs: 42, taskRunId: "task-1", ...result, request: { ...request, ...result.request } };
+        return { durationMs: 42, taskRunId: "task-1", asked: null, ...result, request: { ...request, ...result.request } };
       },
     },
   };

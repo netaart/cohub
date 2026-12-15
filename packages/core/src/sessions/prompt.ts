@@ -11,6 +11,10 @@ import { promptAuthAppId } from "./prompt-auth.js";
 import type { TurnRequest } from "./continuation.js";
 import type { PromptEnv } from "./prompt-env.js";
 import type { PromptHooksOutcome, PromptHooksRunner } from "../hooks/prompt-service.js";
+import { PROMPT_HOOKS_CHANGED_REASON, type PromptHookAsked } from "../hooks/prompt.js";
+import type { Ask, AskAnswer, PromptHookRun } from "@cohub/protocol";
+
+export const ASK_PROMPT_SOURCE = "ask";
 
 export type PromptSource =
   | "web_app"
@@ -176,6 +180,32 @@ export type SubmitSessionPromptInput = {
   intent?: SessionTurnIntent | null;
   context?: SubmitSessionPromptContext | null;
   attribution?: UsageAttribution | null;
+  askId?: string | null;
+  resumeAsk?: PromptResumeAsk | null;
+  handedBack?: boolean;
+};
+
+export type HeldPromptResume = {
+  path: string;
+  completed: string[];
+  revisions: Record<string, string>;
+  request: PromptHookRequest;
+  data: unknown;
+  runs: PromptHookRun[];
+  durationMs: number;
+  taskRunId: string;
+};
+
+export type PromptResumeAsk = HeldPromptResume & {
+  askId: string;
+  answers: Record<string, AskAnswer>;
+  answeredBy: string;
+};
+
+export type HoldPromptInput = {
+  input: SubmitSessionPromptInput;
+  asked: PromptHookAsked;
+  resume: HeldPromptResume;
 };
 
 export type SubmitSessionPromptResult = {
@@ -245,6 +275,7 @@ export type SessionPromptDependencies = {
     intent: SessionTurnIntent;
     meta: Record<string, unknown>;
     chat?: { systemPrompt?: SystemPrompt };
+    handedBack?: boolean;
   }): Promise<{ id: string; spaceId: string; systemPromptTurnId?: string | null }>;
   enqueueSpacePrompt(input: {
     spaceId: string;
@@ -264,6 +295,7 @@ export type SessionPromptDependencies = {
   readSessionContinuation?(sessionId: string, harness: HarnessKind | null, mode: PromptMode): Promise<TurnRequest | null>;
   billingUsageGate?: BillingUsageGate;
   promptHooks?: PromptHooksRunner;
+  holdPrompt?(input: HoldPromptInput): Promise<Ask>;
 };
 
 export class SubmitSessionPromptError extends Error {
@@ -305,6 +337,14 @@ export class PromptBlockedError extends Error {
 
   toJSON() {
     return { code: this.code, message: this.message, hook: this.hookPath, reason: this.reason, taskRunId: this.taskRunId };
+  }
+}
+
+export class PromptHeldError extends Error {
+  override name = "PromptHeldError";
+  readonly code = "prompt_held";
+  constructor(public readonly ask: Ask) {
+    super(`Waiting for an answer: ${ask.title ?? "confirm this message"}`);
   }
 }
 
@@ -603,14 +643,15 @@ export const submitSessionPrompt = async (
   }
 
   let hooksMeta: TurnHooksMeta | null = null;
-  const hookRequest: PromptHookRequest = {
+  const resumeAsk = requested.resumeAsk ?? null;
+  const originalRequest: PromptHookRequest = {
     content,
     model: modelProvider.model,
     provider: modelProvider.provider,
     thinkingLevel: input.thinkingLevel?.trim() || null,
     ...(channel && !localHarness && !chat ? { accessMode, generationPolicy: input.generationPolicy ?? undefined } : {}),
   };
-  const hooked = isDirectShellCommand ? null : await deps.promptHooks?.run({
+  const ran = isDirectShellCommand ? null : await deps.promptHooks?.run({
     context: {
       spaceId: input.spaceId,
       sessionId: input.sessionId,
@@ -620,14 +661,47 @@ export const submitSessionPrompt = async (
       credential: modelCredential,
       channel,
     },
-    request: hookRequest,
+    request: resumeAsk?.request ?? originalRequest,
+    submissionId: clientMessageId,
+    canAsk: Boolean(deps.holdPrompt) && !hasDelegatedAuth(input.context) && !input.handedBack,
+    resume: resumeAsk ? {
+      path: resumeAsk.path,
+      completed: resumeAsk.completed,
+      revisions: resumeAsk.revisions,
+      ask: { id: resumeAsk.askId, answers: resumeAsk.answers, answeredBy: resumeAsk.answeredBy, data: resumeAsk.data },
+    } : null,
   }) ?? null;
+  // The hook that asked is gone: its answer vouches for nothing now.
+  if (resumeAsk && !ran) throw new PromptBlockedError(resumeAsk.path, PROMPT_HOOKS_CHANGED_REASON, resumeAsk.taskRunId);
+  const hooked: PromptHooksOutcome | null = resumeAsk && ran
+    ? { ...ran, runs: [...resumeAsk.runs, ...ran.runs], durationMs: resumeAsk.durationMs + ran.durationMs }
+    : ran;
+  if (hooked?.asked) {
+    const asked = hooked.asked;
+    if (!deps.holdPrompt) throw new PromptBlockedError(asked.path, asked.ask.title ?? "Needs a confirmation", hooked.taskRunId);
+    const ask = await deps.holdPrompt({
+      input: { ...requested, resumeAsk: null },
+      asked,
+      resume: {
+        path: asked.path,
+        completed: asked.completed,
+        revisions: asked.revisions,
+        request: asked.request,
+        data: asked.data,
+        runs: hooked.runs,
+        durationMs: hooked.durationMs,
+        taskRunId: hooked.taskRunId,
+      },
+    });
+    throw new PromptHeldError(ask);
+  }
   if (hooked) {
     if (hooked.blocked) throw new PromptBlockedError(hooked.blocked.path, hooked.blocked.reason, hooked.taskRunId);
-    hooksMeta = buildTurnHooksMeta(hooked, hookRequest);
+    hooksMeta = buildTurnHooksMeta(hooked, originalRequest);
+    if (resumeAsk) hooksMeta.askId = resumeAsk.askId;
     content = hooked.request.content;
     input = { ...input, thinkingLevel: hooked.request.thinkingLevel };
-    if (hookRequest.accessMode) {
+    if (originalRequest.accessMode) {
       const { env, generationPolicy, systemMessage } = hooked.request;
       input = {
         ...input,
@@ -636,7 +710,7 @@ export const submitSessionPrompt = async (
         systemMessage,
       };
     }
-    if (hooksMeta.requested && (hooked.request.model !== hookRequest.model || hooked.request.provider !== hookRequest.provider)) {
+    if (hooksMeta.requested && (hooked.request.model !== originalRequest.model || hooked.request.provider !== originalRequest.provider)) {
       const previousCredential = modelCredential;
       input = { ...input, model: hooked.request.model, provider: hooked.request.provider };
       if (localHarness) {
@@ -698,6 +772,7 @@ export const submitSessionPrompt = async (
     userId,
     clientMessageId,
     userMessageId,
+    ...(requested.askId ? { askId: requested.askId } : {}),
     intent: inputIntent,
     dispatchIntent: turnIntent,
     llm: isDirectShellCommand ? false : undefined,
@@ -736,6 +811,7 @@ export const submitSessionPrompt = async (
     intent: turnIntent,
     meta: baseMeta,
     ...(chat ? { chat: input.systemPrompt ? { systemPrompt: input.systemPrompt } : {} } : {}),
+    ...(input.handedBack ? { handedBack: true } : {}),
   }).catch((error: unknown) => {
     throw new SubmitSessionPromptError("failed to create session turn", error);
   });

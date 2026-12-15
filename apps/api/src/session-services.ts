@@ -21,6 +21,7 @@ import { getRuntimeRegistration } from "./runtime.js";
 import { promptHooks } from "./prompt-hooks.js";
 import { spaceWalletBilling } from "./space-wallet-billing.js";
 import { onTurnSettled, onTurnWritten } from "./turn-settled.js";
+import { askService } from "./asks.js";
 
 
 const logger = createLogger({ serviceName: "cohub-api" });
@@ -62,6 +63,7 @@ export function getSessionDomainServices(input?: {
     skillService: input?.skillService ?? defaultSkillService,
     billingUsageGate,
     promptHooks,
+    holdPrompt: (hold) => askService.hold(hold),
     validateLocalHarness: createLocalHarnessValidator(getRuntimeRegistration),
     resolvePromptModelCredential,
     sandboxRecovery: {

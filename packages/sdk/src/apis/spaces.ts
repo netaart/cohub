@@ -4,7 +4,7 @@ import { readSessionStats, type SessionStats } from "@cohub/protocol/model";
 import type { SpacePublicEndpoints } from "@cohub/protocol/ports";
 import type { SandboxSetupInfo } from "@cohub/protocol/sandbox";
 import type { ContentBlock } from "@cohub/protocol/core";
-import { SESSION_TURN_SIGNED_URL_LIMIT, SPACE_HOOK_WEBHOOK_SECRET_HEADER, type ConnectionActionFile, type ConnectionActionResponse } from "@cohub/protocol";
+import { ASK_POLL_MAX_MS, ASK_WAIT_DEFAULT_MS, isAskSettled, SESSION_TURN_SIGNED_URL_LIMIT, SPACE_HOOK_WEBHOOK_SECRET_HEADER, type AnswerAskInput, type Ask, type AskAnswer, type ConnectionActionFile, type ConnectionActionResponse, type CreateAskInput } from "@cohub/protocol";
 import { connectionActionInit, downloadConnectionAction, type ConnectionActionOptions } from "./connection-action.js";
 import type {
   PublicFileCreateUploadInput,
@@ -1109,6 +1109,47 @@ export class SessionClient {
       id,
       () => this.turns.streamSnapshot(),
     );
+  }
+
+  private asksPath(askId?: string) {
+    return `/api/spaces/${this.spaceId}/sessions/${this.id}/asks${askId ? `/${askId}` : ""}`;
+  }
+
+  async ask(input: CreateAskInput, options: { wait?: boolean; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Ask> {
+    const { ask } = await this.transport.request<{ ask: Ask }>(this.asksPath(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+      signal: options.signal,
+    });
+    return options.wait ? this.getAsk(ask.id, { wait: true, timeoutMs: options.timeoutMs, claim: true, signal: options.signal }) : ask;
+  }
+
+  async asks(options: { status?: "pending" | "all"; signal?: AbortSignal } = {}): Promise<Ask[]> {
+    const query = options.status === "all" ? "?status=all" : "";
+    return (await this.transport.request<{ asks: Ask[] }>(`${this.asksPath()}${query}`, { signal: options.signal })).asks;
+  }
+
+  async getAsk(askId: string, options: { wait?: boolean; timeoutMs?: number; claim?: boolean; signal?: AbortSignal } = {}): Promise<Ask> {
+    const deadline = Date.now() + (options.timeoutMs ?? ASK_WAIT_DEFAULT_MS);
+    for (;;) {
+      const waitMs = options.wait ? Math.max(0, Math.min(ASK_POLL_MAX_MS, deadline - Date.now())) : 0;
+      const query = new URLSearchParams({ ...(waitMs ? { waitMs: String(waitMs) } : {}), ...(options.claim ? { claim: "1" } : {}) }).toString();
+      const { ask } = await this.transport.request<{ ask: Ask }>(`${this.asksPath(askId)}${query ? `?${query}` : ""}`, { signal: options.signal });
+      if (!options.wait || isAskSettled(ask) || Date.now() >= deadline) return ask;
+    }
+  }
+
+  async answerAsk(askId: string, answers: Record<string, AskAnswer>): Promise<Ask> {
+    return (await this.transport.request<{ ask: Ask }>(`${this.asksPath(askId)}/answer`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ answers } satisfies AnswerAskInput),
+    })).ask;
+  }
+
+  async cancelAsk(askId: string): Promise<Ask> {
+    return (await this.transport.request<{ ask: Ask }>(`${this.asksPath(askId)}/cancel`, { method: "POST" })).ask;
   }
 
   get(customFetch?: Fetch) {

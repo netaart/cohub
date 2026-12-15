@@ -116,6 +116,7 @@ Every top-level command from `cohub --help`:
 | `cohub prompt` | Send or schedule a prompt in a Space |
 | `cohub completion` | Raw LLM completion with full message control |
 | `cohub decision` | Yes/no, choice and score questions about text or images |
+| `cohub ask` | Ask a person in a Chat and read or give the answer |
 | `cohub run` | Run a shell command in the Space workspace |
 | `cohub generate` | Generate images, video, audio, music and 3D |
 | `cohub models` | List LLM and multimodal models and their prices |
@@ -164,6 +165,22 @@ cohub -s <spaceId> prompt --cron "0 9 * * 1" --timezone Asia/Shanghai "Weekly re
 ```
 
 `cohub cron-jobs` then manages those schedules: `ls`, `get <id>`, `update <id>`, `toggle <id> on|off`, `runs <id>`, `delete <id>`.
+
+## Ask a person
+
+`cohub ask` puts questions to you in a Chat and waits for your answer there. Questions use the `cohub decision` shape (`noul`, `choice`, `score`; at most 10); any question can also be answered in your own words.
+
+```bash
+cohub ask 'Generating 10 videos costs about $20.' --title "Continue?" \
+  -q '{"go":{"type":"choice","instructions":"Generate them now?","criteria":{"go":"Generate","cheaper":"Use a cheaper model","stop":"Stop"}}}'
+cohub ask ls --all
+cohub ask get <askId> --wait
+cohub ask answer <askId> go=cheaper --text go="draft quality is fine"
+cohub ask retry <askId>
+cohub ask cancel <askId>
+```
+
+The question goes to the person whose credentials ask it and targets the current Chat (`--session` for another). Inside an Agent's Turn, `cohub ask` returns at once and the Agent ends its Turn or does work that does not depend on the answer; the answer arrives later as a follow-up message that runs it again. `--wait` waits for the answer instead (60 seconds by default, `--timeout-ms` up to 30 minutes inside a Turn); if that Turn then completes, the answer is not sent again. If an answer cannot continue (the sender lost access, or a hook blocked the held message), the question stays listed: `cohub ask retry` tries again and `cohub ask cancel` lets it go. Questions stay open 24 hours unless `--expires` says otherwise (up to `7d`), and a Chat holds at most 20 open questions. Only the person asked can answer, in Cohub or with `cohub ask answer`; Agents and Apps cannot. A Turn started by a channel message cannot ask. When a prompt hook asks before sending, `cohub prompt` prints the `cohub ask answer` command that sends the message. `cohub spaces ask` is the same command.
 
 ## Other model calls
 
@@ -246,7 +263,11 @@ cohub -s <spaceId> spaces sessions ls --json
 cohub -s <spaceId> spaces sessions create "Planning"
 cohub -s <spaceId> spaces checkpoints create "Before refactor"
 cohub -s <spaceId> spaces checkpoints ls
+cohub -s <spaceId> spaces sessions approvals ls <sessionId>
+cohub -s <spaceId> spaces sessions approvals decide <sessionId> <approvalId> accept
 ```
+
+`sessions approvals` lists what a [local Harness](/docs/workspace/local-runtime) waits on in a Chat and decides it with `accept`, `accept_for_session` or `decline`, like the card in the composer. Deciding needs full access to the Chat.
 
 Invites and access:
 
@@ -355,9 +376,11 @@ Coordinates are pixels of your latest `capture`. Where a display has an element 
 cohub desktop open app://alice/studio/launch
 cohub desktop open <appId|url|username/space/app> --as overlay
 cohub desktop open <app-or-file> --call selection.get
+cohub desktop open <app> --call picker.choose --reply
+cohub desktop get <commandId> --wait
 ```
 
-Commands reach only the frontend instance that originated the work, resolved from request provenance; there is no DOM access or script evaluation.
+Commands reach only the frontend instance that originated the work, resolved from request provenance; there is no DOM access or script evaluation. Use `--reply` when the App waits on a person: inside an Agent's Turn the command returns at once, and the outcome, or a timeout after `--timeout-ms`, arrives in the Chat as a follow-up message. `cohub desktop get` reads a command's outcome. Name targets with `app://` or `file://`.
 
 `cohub runtime up` binds a local folder to a Space so its files and local harnesses are served from this machine (see [Local Runtime](/docs/workspace/local-runtime)):
 
@@ -386,7 +409,7 @@ cohub me sessions --limit 20
 cohub me billing
 ```
 
-`search` finds Spaces, Chats (by title or by the messages in them) and label items; `--types chat,space,label` narrows the result types and `--space-id` limits it to one Space. `tasks ls` filters by `--cron-job`, `--space`, `--session`, `--type` and `--status` (see [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules)). `inbox` keeps notifications for later; `notifications prefs` sets the channel for each kind (`mention`, `turn.finished`) per channel (`inbox`, `push`, `email`) — see [Inbox & Notifications](/docs/account/inbox-and-notifications).
+`search` finds Spaces, Chats (by title or by the messages in them) and label items; `--types chat,space,label` narrows the result types and `--space-id` limits it to one Space. `tasks ls` filters by `--cron-job`, `--space`, `--session`, `--type` and `--status` (see [Tasks & Scheduled prompts](/docs/extend/tasks-and-schedules)). `inbox` keeps notifications for later; `notifications prefs` sets the channel for each kind (`mention`, `turn.finished`, `input.requested`) per channel (`inbox`, `push`, `email`) — see [Inbox & Notifications](/docs/account/inbox-and-notifications).
 
 `cohub me` covers account-level data across Spaces: `sessions`, `billing`, `billing-activity` and `activity --days 7`. `cohub profile get <username>`, `cohub profile update` and `cohub profile avatar <path>` handle your public profile. `cohub referrals ls` and `cohub referrals rotate` handle your referral link (see [Profile, Labels & Referrals](/docs/account/profile-labels-and-referrals)). `cohub references query <turn:|session:|space:|checkpoint:...>` inspects forks, mentions, tool calls and file access.
 

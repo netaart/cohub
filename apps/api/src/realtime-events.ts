@@ -1,15 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { accessPolicies, type sessionMessages } from "@cohub/db";
 import { and, eq } from "drizzle-orm";
-import type { RealtimeMessageRecord, RealtimeSessionFork, RealtimeSessionRecord, RealtimeTaskRecord, RealtimeTurnRecord, SpacePresenceSnapshot } from "@cohub/protocol/realtime";
+import type { RealtimeMessageRecord, RealtimeSessionFork, RealtimeTaskRecord, RealtimeTurnRecord, SpacePresenceSnapshot } from "@cohub/protocol/realtime";
 import { getRealtimeSpaceRoom } from "@cohub/protocol/realtime";
-import { readSessionInitiator, type MessageRecord, type SessionActiveTurn, type SessionPendingApproval, type SessionRecord, type SessionTurnIssue, type SessionTurnRecord } from "@cohub/protocol/model";
+import type { MessageRecord, SessionTurnRecord } from "@cohub/protocol/model";
 import type { TaskRunStatus } from "@cohub/protocol/task";
 import { syncSessionBoardsLater } from "./board-session-sync.js";
 import { dispatchRealtimeEvent } from "./channels.js";
 import { buildResourceLabelSnapshot, type LabelResourceType } from "@cohub/core/labels/resource-events";
 import { createLogger } from "@cohub/infra/logging";
-import { publishSessionTurnStates, readSessionActiveTurn, readSessionParticipantUserUuids, resolveSessionAudienceRooms } from "@cohub/core/sessions";
+import { publishSessionTurnStates, readSessionActiveTurn, resolveSessionAudienceRooms, toRealtimeSessionRecord, type RealtimeSessionInput } from "@cohub/core/sessions";
 import { db } from "./db/index.js";
 import { toRealtimeSessionFork } from "./session-fork-visibility.js";
 
@@ -46,58 +46,7 @@ const pickRealtimeMessageMeta = (meta: Record<string, unknown> | null | undefine
   return Object.keys(picked).length > 0 ? picked : null;
 };
 
-type RealtimeSessionInput = SessionRecord | {
-  id: string;
-  spaceId: string;
-  userUuid?: string | null;
-  title: string | null;
-  source: string | null;
-  status: string | null;
-  externalSessionId: string | null;
-  latestMessageText?: string | null;
-  lastMessageAt: Date | string | null;
-  lastMessageId: string | null;
-  createdAt: Date | string | null;
-  updatedAt: Date | string | null;
-  activeTurn?: SessionActiveTurn | null;
-  activeTurnSequence?: number;
-  lastTurnIssue?: SessionTurnIssue | null;
-  pendingApproval?: SessionPendingApproval | null;
-  pendingApprovalReadAt?: string;
-  archivedAt?: string | null;
-  meta?: unknown;
-};
-
-export const toRealtimeSessionRecord = (session: RealtimeSessionInput): RealtimeSessionRecord => ({
-  id: session.id,
-  spaceId: session.spaceId,
-  userUuid: session.userUuid ?? null,
-  title: session.title,
-  source: session.source,
-  status: session.status,
-  ...(session.activeTurn !== undefined
-    ? { activeTurn: session.activeTurn }
-    : {}),
-  ...(session.activeTurnSequence !== undefined
-    ? { activeTurnSequence: session.activeTurnSequence }
-    : {}),
-  ...(session.lastTurnIssue !== undefined
-    ? { lastTurnIssue: session.lastTurnIssue }
-    : {}),
-  ...(session.pendingApproval !== undefined && session.pendingApprovalReadAt
-    ? { pendingApproval: session.pendingApproval, pendingApprovalReadAt: session.pendingApprovalReadAt }
-    : {}),
-  externalSessionId: session.externalSessionId,
-  latestMessageText: session.latestMessageText ?? null,
-  lastMessageAt: toIsoOrNull(session.lastMessageAt),
-  lastMessageId: session.lastMessageId,
-  ...(session.archivedAt !== undefined ? { archivedAt: session.archivedAt } : {}),
-  createdAt: toIso(session.createdAt),
-  updatedAt: toIso(session.updatedAt),
-  ...("meta" in session
-    ? { participantUserUuids: readSessionParticipantUserUuids(session.meta), initiator: readSessionInitiator(session) ?? undefined }
-    : {}),
-});
+export { toRealtimeSessionRecord };
 
 export const messageRecordFromRow = (message: typeof sessionMessages.$inferSelect): MessageRecord => ({
   ...message,

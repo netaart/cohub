@@ -78,7 +78,7 @@ cohub desktop open <app> --call selection.get
 cohub desktop open <app> --call board.focus --data '{"nodeId":"n1"}'
 ```
 
-可通过 `--as window`（默认）或 `--as overlay` 指定窗口或覆盖层形态。若发起对话的桌面端在 10 秒内无响应，命令会直接返回 `no_active_client`。
+可通过 `--as window`（默认）或 `--as overlay` 指定窗口或覆盖层形态。若发起对话的桌面端在 10 秒内无响应，命令会直接返回 `no_active_client`。App 需要等人操作时加 `--reply`：Agent 的命令立即返回，结果作为一条后续消息回到 Chat；`cohub desktop get <commandId>` 可随时查看结果。
 
 ## Board App
 

@@ -8,7 +8,7 @@ export const COMMANDS: ReadonlyArray<{ names: readonly string[]; load: () => Pro
   { names: ["boards"], load: async () => (await import("./commands/boards.js")).registerBoards },
   { names: ["profile"], load: async () => (await import("./commands/profile.js")).registerProfile },
   { names: ["me"], load: async () => (await import("./commands/me.js")).registerMe },
-  { names: ["prompt", "completion", "decision"], load: async () => (await import("./commands/spaces.js")).registerPrompt },
+  { names: ["prompt", "completion", "decision", "ask"], load: async () => (await import("./commands/spaces.js")).registerPrompt },
   { names: ["spaces", "labels"], load: async () => (await import("./commands/spaces.js")).registerSpaces },
   { names: ["runtime"], load: async () => (await import("./commands/runtime.js")).registerRuntime },
   { names: ["generate"], load: async () => (await import("./commands/generations.js")).registerGenerations },
@@ -30,7 +30,6 @@ export const COMMANDS: ReadonlyArray<{ names: readonly string[]; load: () => Pro
   { names: ["rooms"], load: async () => (await import("./commands/rooms.js")).registerRooms },
   { names: ["feedback"], load: async () => (await import("./commands/feedback.js")).registerFeedback },
   { names: ["desktop"], load: async () => (await import("./commands/desktop.js")).registerDesktop },
-  { names: ["ui"], load: async () => (await import("./commands/desktop.js")).registerLegacyUi },
   { names: ["host"], load: async () => (await import("./commands/host.js")).registerHost },
   { names: ["version"], load: async () => (await import("./commands/version.js")).registerVersion },
 ];

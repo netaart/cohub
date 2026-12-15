@@ -15,6 +15,7 @@ import { dispatchTurnCreated, dispatchTurnUpdated, scheduleSessionSnapshot } fro
 import { promptHooks } from "./prompt-hooks.js";
 import { spaceWalletBilling } from "./space-wallet-billing.js";
 import { onTurnSettled, onTurnWritten } from "./turn-settled.js";
+import { askService } from "./asks.js";
 
 const billingUsageGate = spaceWalletBilling.gate;
 const agentTurnQueue = createAgentTurnsQueue<AgentTurnJobData>(config.bullmqRedisUrl, "cohub-worker-agent-turns");
@@ -40,6 +41,7 @@ export function getSessionDomainServices(input: {
       const raw = await redisCommandClient.get(runtimeRegistrationKey(spaceId));
       return raw ? parseRuntimeRegistration(raw) : null;
     }),
+    holdPrompt: (hold) => askService.hold(hold),
     injectTrace,
     getRequestId: () => null,
     onSessionTurnCreated: dispatchTurnCreated,

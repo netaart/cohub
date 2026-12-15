@@ -5,8 +5,8 @@ import { parseSpaceSlug, parseUsername } from "@cohub/protocol/public-identifier
  * Accepts every way an app is named across Cohub — id, management URL, public
  * URL, `cohub://apps` URI, or `username/space/app` — and normalizes it.
  *
- * The legacy `work://` and `cohub://works` schemes stay accepted so existing
- * scripts keep working; new references use the `app://` spelling.
+ * The legacy `cohub://works` scheme stays accepted so existing mentions keep
+ * working; new references use the `app://` spelling.
  *
  * Public and mention forms may carry launch state (`?query#hash`); it is kept
  * separately so it can be forwarded to the app while the stable identity stays
@@ -64,7 +64,7 @@ function parseUrlRef(value: string): ParsedAppRef | null {
     const ref = publicRef(parts);
     return ref ? { ...ref, ...launchState(url) } : null;
   }
-  if (url.protocol === "app:" || url.protocol === "work:") {
+  if (url.protocol === "app:") {
     // `app://alice/studio/launch` parses as hostname=alice, path=/studio/launch.
     const ref = publicRef([url.hostname, ...parts]);
     return ref ? { ...ref, ...launchState(url) } : null;

@@ -30,6 +30,8 @@ import {
   type TurnWaitResult,
 } from "../turn-wait.js";
 import { registerDecisionCommand } from "./decision.js";
+import { registerApprovals } from "./approvals.js";
+import { registerAskCommand } from "./ask.js";
 import { registerSpaceCommerce } from "./space-commerce.js";
 import { exitOnClosedStdout, fileJson, formatBytes, registerSpaceFileTransfer, writeFileBody } from "./space-files.js";
 import { registerSpaceWallet } from "./space-wallet.js";
@@ -553,6 +555,11 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
       labelRefs: opts.label?.length ? opts.label : undefined,
       ...(opts.reply ? { reply: "prompt" as const } : {}),
     });
+    if (result.mode === "held") {
+      if (jsonRequested(opts)) return outJson(result);
+      const questions = Object.keys(result.ask.questions).map((key) => `${key}=…`).join(" ");
+      return ok(`${result.ask.title ?? "A prompt hook asks you first"} — the message is sent once you answer: \`cohub ask answer ${result.askId} ${questions} --session ${result.sessionId}\` (see it with \`cohub ask get ${result.askId} --session ${result.sessionId}\`)`);
+    }
     if (result.mode === "immediate" && !jsonRequested(opts)) writeHookSummary(result.turn);
     if (shouldWait && result.mode === "immediate") {
       const json = jsonRequested(opts);
@@ -756,6 +763,7 @@ export function registerPrompt(program: Command): void {
     .action((words: string[], opts: CompletionOptions) => runCompletionCommand(program, words, opts));
 
   registerDecisionCommand(program);
+  registerAskCommand(program);
 }
 
 export function registerSpaceCreate(
@@ -1111,6 +1119,7 @@ export function registerSpaces(program: Command): void {
     .action((words: string[], opts: CompletionOptions) => runCompletionCommand(spacesCmd, words, opts));
 
   registerDecisionCommand(spacesCmd);
+  registerAskCommand(spacesCmd);
 
   // ── spaces files ──
   registerFiles(spacesCmd);
@@ -2076,6 +2085,7 @@ function registerSessions(spacesCmd: Command): void {
 
   // ── sessions turns ──
   registerTurns(sessionsCmd);
+  registerApprovals(sessionsCmd, spacesCmd);
 
   // ── sessions access ──
   registerSessionAccess(sessionsCmd);

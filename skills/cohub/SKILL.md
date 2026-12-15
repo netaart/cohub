@@ -122,6 +122,17 @@ Scheduling rules:
 cohub spaces prompt -h
 ```
 
+## Ask the person
+
+When the next step needs a decision only the user can make, such as confirming a costly or irreversible step or choosing between options, ask with `cohub ask`. The question appears as a card in this Chat; the user picks an option or answers in their own words. Questions take the `cohub decision` shape:
+
+```bash
+cohub ask 'Generating 10 videos costs about $20.' --title "Continue?" \
+  -q '{"go":{"type":"choice","instructions":"Generate them now?","criteria":{"go":"Generate","cheaper":"Use a cheaper model","stop":"Stop"}}}'
+```
+
+`cohub ask` returns at once. Finish only work that does not depend on the answer, then end your turn: the answer arrives as a new message and runs you again. For a short wait, add `--wait --timeout-ms 300000` to get the answer in this turn; if it times out, end your turn the same way. Ask in the current Chat, where the answer comes back to you. A turn started by a channel message cannot ask; put the question in your reply instead.
+
 ## Chats
 
 Target another Space with `-s <spaceId>`.

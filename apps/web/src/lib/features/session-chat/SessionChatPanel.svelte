@@ -5,6 +5,7 @@
  */
 import type { AppNavigationOpenMessage } from "@cohub/protocol/app-navigation";
 import type { AppComposerChip } from "@cohub/protocol/app-surface";
+import type { SessionAwaitingInput } from "@cohub/protocol/model";
 import {
 	Archive,
 	ArrowDown,
@@ -55,7 +56,7 @@ import { modelsStatusStore } from "#lib/stores/models-status.svelte.ts";
 import { sessionStore } from "#lib/stores/session-store.ts";
 import { provideTurnSpeech } from "#lib/turn-speech.svelte.ts";
 import { entriesFromDataTransfer } from "#lib/upload-entries.ts";
-import SessionApprovals from "./SessionApprovals.svelte";
+import SessionAwaiting from "./SessionAwaiting.svelte";
 import SessionCacheNotice from "./SessionCacheNotice.svelte";
 import SessionRuntimeRecovery from "./SessionRuntimeRecovery.svelte";
 import type { SessionChatHost } from "./session-chat-host.controller.svelte.ts";
@@ -121,6 +122,12 @@ provideHookLogs(() => host.spaceId);
 const access = $derived(host.access);
 const capabilities = $derived(host.activeSessionCapabilities);
 const activeSessionState = $derived(host.activeSessionState);
+const asksKey = (awaiting: SessionAwaitingInput | null | undefined) =>
+	awaiting === undefined
+		? undefined
+		: awaiting?.asks
+			? `${awaiting.asks.count}:${awaiting.asks.requestedAt}`
+			: null;
 const activeSessionId = $derived(host.activeSessionId);
 const isNewSessionRoute = $derived(host.isNewSessionRoute);
 const timeline = $derived(host.timeline);
@@ -597,8 +604,8 @@ async function handleDraftDrop(event: DragEvent) {
 					</div>
 				</div>
 			{/if}
-			{#if activeSessionId && host.runtimeCatalog?.kind === "local"}
-				<SessionApprovals spaceId={host.spaceId} sessionId={activeSessionId} harnessOf={(turnId) => resolveTurnHarness(activeSessionState?.turns.find((turn) => turn.id === turnId) ?? activeSessionState?.turns.findLast((turn) => resolveTurnHarness(turn) !== "cohub"))} />
+			{#if activeSessionId}
+				<SessionAwaiting spaceId={host.spaceId} sessionId={activeSessionId} withApprovals={host.runtimeCatalog?.kind === "local"} asksKey={asksKey(activeSessionState?.session?.awaitingInput)} harnessOf={(turnId) => resolveTurnHarness(activeSessionState?.turns.find((turn) => turn.id === turnId) ?? activeSessionState?.turns.findLast((turn) => resolveTurnHarness(turn) !== "cohub"))} />
 			{/if}
 			{#if activeSessionId && runtimeRecoveryTurn}
 				<SessionRuntimeRecovery spaceId={host.spaceId} sessionId={activeSessionId} turnId={runtimeRecoveryTurn.id} />

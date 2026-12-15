@@ -1407,7 +1407,8 @@ export type CreateSpacePromptResponse =
       nextRunAt: string;
       timezone: string;
       sessionId: string | null;
-    };
+    }
+  | import("@cohub/protocol").HeldPromptResponse;
 
 export type {
   SystemPrompt,

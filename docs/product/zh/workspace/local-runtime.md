@@ -107,7 +107,7 @@ cohub prompt "重构解析器" --harness codex --service-tier priority
 | `full_access` | 完全访问 | `danger-full-access`、`never` | `--permission-mode bypassPermissions`（root 用户下 Claude Code 会拒绝） |
 | `read_only` | 只读 | `read-only`、`on-request` | `plan` 模式，仅允许 Read、Glob、Grep 且禁用 MCP 服务器 |
 
-- Codex 或 Claude Code 在 Cohub Turn 中请求执行命令或修改文件时，Web 输入框会出现审批卡片（允许 / 本对话内都允许 / 拒绝）。操作需要 `session.prompt.fullaccess` 权限；30 分钟无人响应会自动拒绝，Cohub 自身从不替人自动放行提权。
+- Codex 或 Claude Code 在 Cohub Turn 中请求执行命令或修改文件时，Web 输入框会出现审批卡片（允许 / 本对话内都允许 / 拒绝）。操作需要 `session.prompt.fullaccess` 权限；30 分钟无人响应会自动拒绝，Cohub 自身从不替人自动放行提权。在终端中可用 `cohub spaces sessions approvals ls <sessionId>` 查看待审批请求，用 `cohub spaces sessions approvals decide <sessionId> <approvalId> accept|accept_for_session|decline` 作出决定。
 - **Fast 档位（`--service-tier priority`）：** 当 Codex 模型目录声明了 `priority` 档位时，输入框会在思考深度旁显示 **Fast** 开关。该开关仅对当前 Turn 生效，不影响后续 Turn 或本地终端配置。
 
 ### Harness 命令与用量额度

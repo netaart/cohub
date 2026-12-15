@@ -1,9 +1,14 @@
+import { createHash } from "node:crypto";
 import {
+  askQuestionSetSchema,
+  ASK_MAX_TITLE_CHARS,
   PROMPT_HOOK_BLOCK_EXIT_CODE,
+  PROMPT_HOOK_DATA_MAX_BYTES,
   PROMPT_HOOK_EVENT,
   isChannelReplyAction,
   isModelThinkingLevel,
   parseChatSystemMessage,
+  type PromptHookAsk,
   type PromptHookContext,
   type PromptHookField,
   type PromptHookInput,
@@ -40,12 +45,35 @@ export type PromptHookAudit = PromptHookRun & {
   stderr: string;
 };
 
+export type PromptHookAsked = {
+  path: string;
+  scope: PromptHookScope;
+  ask: PromptHookAsk;
+  data: unknown;
+  request: PromptHookRequest;
+  completed: string[];
+  revisions: Record<string, string>;
+};
+
+export type PromptHookResume = {
+  path: string;
+  completed: string[];
+  revisions: Record<string, string>;
+  ask: NonNullable<PromptHookInput["ask"]>;
+};
+
+export const PROMPT_HOOKS_CHANGED_REASON = "Prompt hooks changed while this message waited for an answer; send it again";
+
+export const promptHookRevision = (definition: SpaceHookDefinition) =>
+  createHash("sha256").update(JSON.stringify(definition)).digest("hex").slice(0, 16);
+
 export type PromptHookChainResult = {
   request: PromptHookRequest;
   runs: PromptHookRun[];
   audit: PromptHookAudit[];
   durationMs: number;
   blocked: { path: string; reason: string } | null;
+  asked: PromptHookAsked | null;
 };
 
 export function promptHookMatches(definition: SpaceHookDefinition, input: { sessionId: string; source: string }) {
@@ -85,9 +113,29 @@ const nullableString = (value: unknown, field: string) => {
   return value.trim() || null;
 };
 
-function readHookRequest(stdout: string, current: PromptHookRequest, restore: (blocks: ContentBlock[]) => ContentBlock[]): PromptHookRequest {
+class HookAskRejected extends Error {}
+
+function readHookAsk(parsed: Record<string, unknown>): { ask: PromptHookAsk; data: unknown } | null {
+  if (parsed.ask === undefined) return null;
+  if (!isRecord(parsed.ask)) throw new HookAskRejected("ask must be an object");
+  const { title, ...questionSet } = parsed.ask;
+  if (title !== undefined && (typeof title !== "string" || !title.trim() || title.length > ASK_MAX_TITLE_CHARS)) {
+    throw new HookAskRejected(`ask.title must be 1-${ASK_MAX_TITLE_CHARS} characters`);
+  }
+  const checked = askQuestionSetSchema.safeParse(questionSet);
+  if (!checked.success) throw new HookAskRejected(`invalid ask: ${checked.error.issues[0]?.message ?? "invalid"}`);
+  const data = parsed.data ?? null;
+  if (Buffer.byteLength(JSON.stringify(data)) > PROMPT_HOOK_DATA_MAX_BYTES) throw new HookAskRejected(`data exceeds ${PROMPT_HOOK_DATA_MAX_BYTES} bytes`);
+  return { ask: { ...checked.data, ...(typeof title === "string" ? { title: title.trim() } : {}) } as PromptHookAsk, data };
+}
+
+function parseHookOutput(stdout: string) {
   const parsed = JSON.parse(stdout) as unknown;
   if (!isRecord(parsed)) throw new Error("output must be a JSON object");
+  return parsed;
+}
+
+function readHookRequest(parsed: Record<string, unknown>, current: PromptHookRequest, restore: (blocks: ContentBlock[]) => ContentBlock[]): PromptHookRequest {
   if (parsed.request === undefined) return current;
   if (!isRecord(parsed.request)) throw new Error("request must be an object");
   const request = parsed.request;
@@ -166,6 +214,9 @@ export async function runPromptHookChain(input: {
   context: PromptHookContext;
   request: PromptHookRequest;
   execute: PromptHookExecutor;
+  submissionId: string;
+  canAsk: boolean;
+  resume?: PromptHookResume | null;
   now?: () => number;
 }): Promise<PromptHookChainResult> {
   const now = input.now ?? Date.now;
@@ -174,15 +225,27 @@ export async function runPromptHookChain(input: {
   const audit: PromptHookAudit[] = [];
   let request = input.request;
   let blocked: PromptHookChainResult["blocked"] = null;
+  let asked: PromptHookAsked | null = null;
+  const revisions = new Map(input.hooks.map((hook) => [hook.definition.path, promptHookRevision(hook.definition)]));
+  const resume = input.resume ?? null;
+  if (resume && (!revisions.has(resume.path) || Object.entries(resume.revisions).some(([path, revision]) => revisions.get(path) !== revision))) {
+    return { request, runs, audit, durationMs: 0, blocked: { path: resume.path, reason: PROMPT_HOOKS_CHANGED_REASON }, asked: null };
+  }
+  const skipped = new Set(resume?.completed ?? []);
+  const completed = [...skipped];
 
   for (const hook of input.hooks) {
     const { path, onError } = hook.definition;
+    if (skipped.has(path)) continue;
+    const answered = resume?.path === path ? resume.ask : undefined;
     const hookStartedAt = now();
     const media = elideMedia(request.content);
     const payload = JSON.stringify({
       event: PROMPT_HOOK_EVENT,
       context: input.context,
       request: { ...request, content: media.elided },
+      submissionId: input.submissionId,
+      ...(answered ? { ask: answered } : {}),
     } satisfies PromptHookInput);
 
     let execution: PromptHookExecution;
@@ -201,14 +264,29 @@ export async function runPromptHookChain(input: {
       run = { ...base, status: "blocked", durationMs: 0, error: clip(execution.stderr) || "Blocked by prompt hook" };
     } else if (!execution.error && execution.exitCode === 0) {
       try {
-        const next = execution.stdout.trim() ? readHookRequest(execution.stdout, request, media.restore) : request;
-        if (next.replyActions && input.context.channel?.connector !== "discord_bot") throw new Error("request.replyActions requires a Discord channel");
-        const changed = changedFields(request, next);
-        request = next;
-        run = { ...base, status: changed.length ? "changed" : "passed", durationMs: 0, ...(changed.length ? { changed } : {}) };
+        const parsed = execution.stdout.trim() ? parseHookOutput(execution.stdout) : {};
+        const ask = readHookAsk(parsed);
+        if (ask) {
+          if (answered) throw new HookAskRejected("asked again after an answer");
+          if (!input.canAsk) throw new HookAskRejected(ask.ask.title ?? "Needs a confirmation nobody can give here");
+          const asking = [...completed, path];
+          asked = {
+            path, scope: hook.scope, ask: ask.ask, data: ask.data, request, completed: [...completed],
+            revisions: Object.fromEntries(asking.map((hookPath) => [hookPath, revisions.get(hookPath) ?? ""])),
+          };
+          run = { ...base, status: "asked", durationMs: 0 };
+        } else {
+          const next = readHookRequest(parsed, request, media.restore);
+          if (next.replyActions && input.context.channel?.connector !== "discord_bot") throw new Error("request.replyActions requires a Discord channel");
+          const changed = changedFields(request, next);
+          request = next;
+          run = { ...base, status: changed.length ? "changed" : "passed", durationMs: 0, ...(changed.length ? { changed } : {}) };
+        }
       } catch (error) {
-        const detail = withOutput ? `: ${error instanceof Error ? error.message : String(error)}` : "";
-        run = { ...base, status: "failed", durationMs: 0, error: clip(`invalid output${detail}`) };
+        const message = error instanceof Error ? error.message : String(error);
+        run = error instanceof HookAskRejected
+          ? { ...base, status: "blocked", durationMs: 0, error: clip(message) }
+          : { ...base, status: "failed", durationMs: 0, error: clip(`invalid output${withOutput ? `: ${message}` : ""}`) };
       }
     } else {
       run = { ...base, status: "failed", durationMs: 0, error: clip(failureReason(execution, withOutput)) };
@@ -217,11 +295,14 @@ export async function runPromptHookChain(input: {
     runs.push(run);
     audit.push({ ...run, exitCode: execution.exitCode, stdout: execution.stdout, stderr: execution.stderr });
 
-    if (run.status === "blocked" || (run.status === "failed" && onError === "block")) {
+    // A hook that asked decides on its answer; failing then must not let the prompt through.
+    if (run.status === "blocked" || (run.status === "failed" && (onError === "block" || answered))) {
       blocked = { path, reason: run.error ?? "Blocked by prompt hook" };
       break;
     }
+    if (asked) break;
+    completed.push(path);
   }
 
-  return { request, runs, audit, durationMs: Math.max(0, now() - startedAt), blocked };
+  return { request, runs, audit, durationMs: Math.max(0, now() - startedAt), blocked, asked };
 }

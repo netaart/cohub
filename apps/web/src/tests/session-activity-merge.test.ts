@@ -145,34 +145,39 @@ test("a newer Session snapshot cannot regress older Turn state", () => {
 	);
 });
 
-test("approval state follows its own read time", () => {
-	const pendingApproval = {
-		turnId: "turn-1",
-		requestedAt: "2026-10-01T00:00:00Z",
-		expiresAt: "2026-10-01T00:30:00Z",
+test("awaiting input follows its own read time", () => {
+	const awaitingInput = {
+		approval: null,
+		asks: {
+			count: 1,
+			requestedAt: "2026-10-01T00:00:00Z",
+			expiresAt: "2026-10-02T00:00:00Z",
+		},
 	};
 	const read = (
 		at: string | undefined,
-		value: typeof pendingApproval | null,
-	) => ({ ...session, pendingApproval: value, pendingApprovalReadAt: at });
+		value: typeof awaitingInput | null,
+	) => ({
+		...session,
+		awaitingInput: value,
+		awaitingInputReadAt: at,
+	});
 	const newer = { ...session, updatedAt: "2026-10-01T00:05:00Z" };
 	const asked = mergeSessionRecord(
 		newer,
-		read("2026-10-01T00:02:00Z", pendingApproval),
+		read("2026-10-01T00:02:00Z", awaitingInput),
 	);
-	assert.deepEqual(asked.pendingApproval, pendingApproval);
+	assert.deepEqual(asked.awaitingInput, awaitingInput);
 	assert.deepEqual(
-		mergeSessionRecord(asked, read("2026-10-01T00:01:00Z", null))
-			.pendingApproval,
-		pendingApproval,
+		mergeSessionRecord(asked, read("2026-10-01T00:01:00Z", null)).awaitingInput,
+		awaitingInput,
 	);
 	assert.deepEqual(
-		mergeSessionRecord(asked, read(undefined, null)).pendingApproval,
-		pendingApproval,
+		mergeSessionRecord(asked, read(undefined, null)).awaitingInput,
+		awaitingInput,
 	);
 	assert.equal(
-		mergeSessionRecord(asked, read("2026-10-01T00:03:00Z", null))
-			.pendingApproval,
+		mergeSessionRecord(asked, read("2026-10-01T00:03:00Z", null)).awaitingInput,
 		null,
 	);
 });

@@ -59,6 +59,16 @@ export function notificationCopy(notice: Notice, locale: Locale) {
 				failed,
 			};
 		}
+		case "input.requested": {
+			const subject = where || m.notif_your_task({}, options);
+			return {
+				title: notice.payload.held
+					? m.notif_input_confirm({ subject }, options)
+					: m.notif_input_requested({ subject }, options),
+				body: notice.payload.title ?? "",
+				failed: false,
+			};
+		}
 	}
 }
 

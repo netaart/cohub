@@ -142,7 +142,7 @@ Open an App window on the Cohub desktop that started this chat:
 cohub desktop open "$app"
 ```
 
-Add `--call <method>` to invoke a method the App registered.
+Add `--call <method>` to invoke a method the App registered. When the App waits on a person (a picker, a review), add `--reply`: the command returns at once and the outcome arrives as a new message, so end your turn instead of waiting.
 
 ## Identity Setup
 

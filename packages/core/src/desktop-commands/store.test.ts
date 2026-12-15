@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DESKTOP_COMMAND_ACCEPT_TIMEOUT_MS, type DesktopCommandRecord } from "@cohub/protocol/desktop-command";
-import { acceptDesktopCommandRecord, type DesktopCommandStoreClient } from "./desktop-commands.store.js";
+import { acceptDesktopCommandRecord, type DesktopCommandStoreClient } from "./store.js";
 
 const createdAt = Date.parse("2026-01-01T00:00:00.000Z");
 

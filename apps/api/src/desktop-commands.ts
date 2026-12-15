@@ -1,26 +1,51 @@
 import { randomUUID } from "node:crypto";
 import {
-  DESKTOP_COMMAND_VERSION,
-  type DesktopCommand,
-  type DesktopCommandError,
-  type DesktopCommandRecord,
-  type DesktopCommandStatus,
-} from "@cohub/protocol/desktop-command";
-import type { RequestSource } from "@cohub/protocol/provenance";
-import { getRealtimeUserRoom } from "@cohub/protocol/realtime";
-import { dispatchRealtimeEvent } from "./channels.js";
-import { redisCommandClient } from "./redis.js";
-import {
   acceptDesktopCommandRecord,
   claimDesktopCommand,
+  desktopReplyDueIn,
   readCurrentDesktopCommand,
   settleDesktopCommandRecord,
   type DesktopCommandAcceptOutcome,
   type DesktopCommandSettleOutcome,
   type DesktopCommandStoreClient,
-} from "./desktop-commands.store.js";
+} from "@cohub/core/desktop-commands";
+import { COHUB_SYSTEM_QUEUE, createBullmqQueue } from "@cohub/infra/bullmq";
+import { createLogger } from "@cohub/infra/logging";
+import { injectTrace } from "@cohub/infra/tracing/propagator";
+import {
+  DESKTOP_COMMAND_ACCEPT_TIMEOUT_MS,
+  DESKTOP_COMMAND_REPLY_JOB,
+  DESKTOP_COMMAND_VERSION,
+  type DesktopCommand,
+  type DesktopCommandError,
+  type DesktopCommandRecord,
+  type DesktopCommandReply,
+  type DesktopCommandReplyJobData,
+  type DesktopCommandStatus,
+} from "@cohub/protocol/desktop-command";
+import type { RequestSource } from "@cohub/protocol/provenance";
+import { getRealtimeUserRoom } from "@cohub/protocol/realtime";
+import { dispatchRealtimeEvent } from "./channels.js";
+import { config } from "./config.js";
+import { redisCommandClient } from "./redis.js";
 
 const store = () => redisCommandClient as unknown as DesktopCommandStoreClient;
+const logger = createLogger({ serviceName: "cohub-api-desktop" });
+
+let queue: ReturnType<typeof createBullmqQueue<DesktopCommandReplyJobData>> | null = null;
+
+function scheduleReply(record: DesktopCommandRecord, kind: "settled" | "check") {
+  if (!record.reply) return;
+  queue ??= createBullmqQueue(COHUB_SYSTEM_QUEUE, { redisUrl: config.bullmqRedisUrl, telemetryServiceName: "cohub-api-desktop" });
+  void queue.add(DESKTOP_COMMAND_REPLY_JOB, { commandId: record.commandId, trace: injectTrace() }, {
+    jobId: `desktop-reply-${kind}-${record.commandId}`,
+    delay: kind === "check" ? Math.min(DESKTOP_COMMAND_ACCEPT_TIMEOUT_MS, desktopReplyDueIn(record)) + 1_000 : 0,
+    attempts: 3,
+    backoff: { type: "exponential", delay: 2_000 },
+    removeOnComplete: true,
+    removeOnFail: true,
+  }).catch((error: unknown) => logger.error("[Desktop] failed to queue reply", { commandId: record.commandId, error }));
+}
 
 async function dispatch(record: DesktopCommandRecord): Promise<void> {
   await dispatchRealtimeEvent({
@@ -65,6 +90,7 @@ export async function createDesktopCommand(input: {
   command: DesktopCommand;
   targetClientId: string | null;
   source: RequestSource | null;
+  reply?: DesktopCommandReply | null;
 }): Promise<{ record: DesktopCommandRecord; reused: boolean }> {
   const commandId = input.commandId?.trim() || randomUUID();
   const now = new Date().toISOString();
@@ -77,6 +103,7 @@ export async function createDesktopCommand(input: {
     actorUserId: input.actorUserId,
     targetClientId: input.targetClientId ?? "",
     source: input.source,
+    ...(input.reply ? { reply: input.reply } : {}),
     error: settledWithoutTarget
       ? {
           code: "no_active_client",
@@ -101,6 +128,7 @@ export async function createDesktopCommand(input: {
   }
 
   if (!settledWithoutTarget) await dispatch(record);
+  scheduleReply(claim.record, settledWithoutTarget ? "settled" : "check");
   return { record: claim.record, reused: false };
 }
 
@@ -112,7 +140,7 @@ export async function settleDesktopCommand(input: {
   result?: unknown;
   error?: DesktopCommandError | null;
 }): Promise<DesktopCommandSettleOutcome> {
-  return settleDesktopCommandRecord(store(), {
+  const settled = await settleDesktopCommandRecord(store(), {
     commandId: input.commandId,
     actorUserId: input.actorUserId,
     reportingClientId: input.reportingClientId,
@@ -124,4 +152,6 @@ export async function settleDesktopCommand(input: {
       settledAt: new Date().toISOString(),
     }),
   });
+  if (settled.ok) scheduleReply(settled.record, "settled");
+  return settled;
 }

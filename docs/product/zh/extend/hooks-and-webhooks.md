@@ -128,14 +128,38 @@ run: node .cohub/hooks/rewrite.mjs
 onError: continue   # 或 block
 ```
 
-脚本从 stdin 读取 JSON `{ event, context, request }`，其中 `request` 包含 `content`、`model`、`provider` 和 `thinkingLevel`。
+脚本从 stdin 读取 JSON `{ event, context, request, submissionId }`，其中 `request` 包含 `content`、`model`、`provider` 和 `thinkingLevel`；同一条消息的 `submissionId` 不变，发送者回答问题之后也一样。
 
 - 不输出内容并以 0 退出：消息原样发送。
 - 输出 `{ "request": { … } }`：替换其中给出的字段，下一个 Hook 拿到的是替换后的结果。
+- 输出 `{ "ask": { … } }`：发送前先问发送者（见下文）。
 - 以 2 退出：拦截消息，stderr 是发送者看到的原因，不会生成回合。
 - 出错或超时时按 `onError` 处理：`continue` 忽略这个 Hook，`block` 拦截消息。
 
 Hook 以 Space 所有者身份在 Space 沙盒中运行，因此协作者发送的消息也会经过它。Cohub 仍会像发送者亲自选择一样校验最终的模型和计费。在 Chat 中，发送者默认看到自己写的内容，可以用按钮切换到实际发送的内容；回合统计会列出每个 Hook 的结果和耗时，并链接到它的日志。
+
+### 让发送者确认
+
+Hook 可以先扣住消息，等发送者确认后再发出，比如在一次昂贵的生成之前。输出一个 `ask`，问题格式与 `cohub decision` 相同（`noul`、`choice`、`score`，最多 10 个），还可以附带 `data`（任意 JSON，最多 16 KB），之后会原样交回给这个 Hook：
+
+```json
+{
+  "ask": {
+    "title": "生成 10 个视频？",
+    "state": "预计花费约 $20。",
+    "questions": { "go": { "type": "noul", "instructions": "仍然发送？" } }
+  },
+  "data": { "estimate": 20 }
+}
+```
+
+消息不会进入 Agent。发送者会在输入框上方的卡片里看到它，可以回答，也可以选 **不发送**，把文字放回输入框。用 CLI 发送时，`cohub prompt` 会打印要运行的 `cohub ask answer` 命令；频道里会回复“Confirm this message in Cohub to send it”，由连接的所有者在 Cohub 里回答。24 小时内没有回答，问题过期，消息不会发出。
+
+回答之后，Hook 链从提问的 Hook 继续，排在它前面的 Hook 不会再运行。提问的 Hook 会拿着同一个 `request` 再运行一次，stdin 里多一个 `ask` 字段：`{ id, answers, answeredBy, data }`。这一次它可以放行、修改或拦截消息，但不能再提问。回答只是输入，不等于同意：自由填写的内容由 Hook 自己判断。后面的 Hook 也可以再提问，一条消息最多确认 5 次。
+
+回答后按发送时生效的 Hook 处理：如果提问的 Hook 或排在它前面的 Hook 在等待期间被修改或删除，消息会被拦截，提示发送者重新发送；期间新增的 Hook 照常运行。提问的 Hook 处理回答时出错，无论 `onError` 怎么设都会拦截。回答后被拦截的消息会留在卡片上，发送者可以把它放回输入框。
+
+无法展示的问题会直接拦截消息，即使设置了 `onError: continue`：`ask` 格式无效、同一个 Hook 在回答后再次提问，或者没有人能确认这条消息，比如 App 代表某人发送的消息，或其他 Chat 交回的回复。
 
 ## 入站 Webhooks
 

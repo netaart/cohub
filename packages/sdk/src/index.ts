@@ -177,7 +177,7 @@ export type {
   RtcIceServer,
   RtcIceServers,
 } from "@cohub/protocol";
-export type { CreateDesktopCommandInput, WaitForDesktopCommandOptions } from "./apis/desktop-commands.js";
+export type { GetDesktopCommandOptions, OpenDesktopOptions } from "./apis/desktop-commands.js";
 export { AppSurfaceApi } from "./app-surface.js";
 export type { AppSurfaceHandler, AppSurfaceHandlerContext } from "./app-surface.js";
 export {
@@ -318,10 +318,12 @@ export {
   SESSION_SOURCE_KEYS,
   SESSION_SOURCE_LABEL_SYSTEM_KEY_PREFIX,
   SESSION_SOURCE_NAMES,
-  sessionAwaitsApproval,
+  sessionAwaitingInput,
   sessionSourceForHostPlatform,
 } from "@cohub/protocol/model";
-export type { SessionInitiator, SessionPendingApproval, SessionSourceKey } from "@cohub/protocol/model";
+export type { SessionInitiator, SessionAwaitingInput, SessionSourceKey } from "@cohub/protocol/model";
+export { ASK_DEFAULT_TTL_MS, ASK_MAX_QUESTIONS, ASK_MAX_TTL_MS, ASK_POLL_MAX_MS, ASK_WAIT_DEFAULT_MS, ASK_WAIT_MAX_MS, askAnswersError, describeAskAnswer, isAskSettled, isAskStalled, readAskAnswerRecord } from "@cohub/protocol";
+export type { AnswerAskInput, Ask, AskAnswer, AskAnswerRecord, AskQuestionSet, AskContinuation, AskContinuationStatus, AskStatus, CreateAskInput, HeldPromptResponse } from "@cohub/protocol";
 export type { RequestSource, RequestSourceVia } from "@cohub/protocol/provenance";
 export {
   GENERATION_CATEGORIES,
@@ -532,6 +534,7 @@ export type {
   DesktopCommandError,
   DesktopFileTarget,
   DesktopCommandRecord,
+  DesktopCommandReply,
   DesktopCommandStatus,
   DesktopOpenCommand,
   DesktopSurface,

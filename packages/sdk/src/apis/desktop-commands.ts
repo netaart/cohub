@@ -3,6 +3,7 @@ import {
   defaultDesktopCommandTimeoutMs,
   isTerminalDesktopCommandStatus,
   DESKTOP_COMMAND_MAX_TIMEOUT_MS,
+  DESKTOP_TIMEOUT_ERROR,
   type DesktopCommand,
   type DesktopCommandError,
   type DesktopCommandRecord,
@@ -13,6 +14,7 @@ export type {
   DesktopCommand,
   DesktopCommandError,
   DesktopCommandRecord,
+  DesktopCommandReply,
   DesktopCommandStatus,
   DesktopAppTarget,
   DesktopCall,
@@ -22,13 +24,18 @@ export type {
   DesktopTarget,
 } from "@cohub/protocol/desktop-command";
 
-export type CreateDesktopCommandInput = {
-  command: DesktopCommand;
+export type OpenDesktopOptions = {
   commandId?: string;
   targetClientId?: string;
+  wait?: boolean;
+  timeoutMs?: number;
+  reply?: boolean;
+  pollIntervalMs?: number;
+  signal?: AbortSignal;
 };
 
-export type WaitForDesktopCommandOptions = {
+export type GetDesktopCommandOptions = {
+  wait?: boolean;
   timeoutMs?: number;
   pollIntervalMs?: number;
   signal?: AbortSignal;
@@ -65,21 +72,30 @@ const sleep = (ms: number, signal?: AbortSignal) =>
 export class DesktopCommandsApi {
   constructor(private readonly transport: HttpTransport) {}
 
-  create(input: CreateDesktopCommandInput) {
-    // The `/api/desktop/commands` path is frozen for existing SDK consumers; the
-    // server accepts both the canonical `desktop.open` command and the legacy
-    // `preview.show` shape.
-    return this.transport.request<{ command: DesktopCommandRecord }>("/api/desktop/commands", {
+  async open(command: DesktopCommand, options: OpenDesktopOptions = {}): Promise<DesktopCommandRecord> {
+    assertTimeoutMs(options.timeoutMs);
+    const { command: record } = await this.transport.request<{ command: DesktopCommandRecord }>("/api/desktop/commands", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(input),
+      body: JSON.stringify({
+        command,
+        ...(options.commandId ? { commandId: options.commandId } : {}),
+        ...(options.targetClientId ? { targetClientId: options.targetClientId } : {}),
+        ...(options.reply ? { reply: true, ...(options.timeoutMs ? { timeoutMs: options.timeoutMs } : {}) } : {}),
+      }),
+      signal: options.signal,
     });
+    if (options.reply || options.wait === false || isTerminalDesktopCommandStatus(record.status)) return record;
+    return this.waitFor(record, options);
   }
 
-  get(commandId: string) {
-    return this.transport.request<{ command: DesktopCommandRecord }>(
+  async get(commandId: string, options: GetDesktopCommandOptions = {}): Promise<DesktopCommandRecord> {
+    assertTimeoutMs(options.timeoutMs);
+    const { command } = await this.transport.request<{ command: DesktopCommandRecord }>(
       `/api/desktop/commands/${encodeURIComponent(commandId)}`,
+      { signal: options.signal },
     );
+    return options.wait ? this.waitFor(command, options) : command;
   }
 
   /** The target desktop accepts before running; `accepted: false` means drop it. */
@@ -104,42 +120,18 @@ export class DesktopCommandsApi {
     );
   }
 
-  async run(
-    input: CreateDesktopCommandInput,
-    options: WaitForDesktopCommandOptions = {},
-  ): Promise<DesktopCommandRecord> {
-    assertTimeoutMs(options.timeoutMs);
-    const { command } = await this.create(input);
-    if (isTerminalDesktopCommandStatus(command.status)) return command;
-    return this.wait(command.commandId, options);
-  }
-
-  async wait(
-    commandId: string,
-    options: WaitForDesktopCommandOptions = {},
-  ): Promise<DesktopCommandRecord> {
-    assertTimeoutMs(options.timeoutMs);
-    const startedAt = Date.now();
+  private async waitFor(record: DesktopCommandRecord, options: GetDesktopCommandOptions): Promise<DesktopCommandRecord> {
     const pollIntervalMs = Math.max(50, options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS);
-    let latest = (await this.get(commandId)).command;
-    const deadline = startedAt + (options.timeoutMs ?? defaultDesktopCommandTimeoutMs(latest.command));
-
+    const deadline = Date.now() + (options.timeoutMs ?? defaultDesktopCommandTimeoutMs(record.command));
+    let latest = record;
     while (!isTerminalDesktopCommandStatus(latest.status)) {
       const remaining = deadline - Date.now();
-      if (remaining <= 0) break;
+      if (remaining <= 0) {
+        return { ...latest, status: "timeout", error: DESKTOP_TIMEOUT_ERROR, settledAt: new Date().toISOString() };
+      }
       await sleep(Math.min(pollIntervalMs, remaining), options.signal);
-      latest = (await this.get(commandId)).command;
+      latest = await this.get(latest.commandId, { signal: options.signal });
     }
-    if (isTerminalDesktopCommandStatus(latest.status)) return latest;
-
-    return {
-      ...latest,
-      status: "timeout",
-      error: {
-        code: "timeout",
-        message: "No Cohub desktop reported a result before the timeout.",
-      },
-      settledAt: new Date().toISOString(),
-    };
+    return latest;
   }
 }

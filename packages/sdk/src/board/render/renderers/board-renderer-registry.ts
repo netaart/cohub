@@ -77,7 +77,7 @@ export const DEFAULT_BOARD_RENDER_LABELS: BoardRenderLabels = {
 	sessionUnavailable: "Unavailable",
 };
 
-export type BoardSessionStatus = "idle" | "approval" | "running" | "queued" | "stopping" | "failed" | "lost";
+export type BoardSessionStatus = "idle" | "approval" | "ask" | "running" | "queued" | "stopping" | "failed" | "lost";
 
 export type BoardSessionLive = {
 	title: string;

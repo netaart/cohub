@@ -79,6 +79,7 @@ function hookResult(result: StatsHookRow["results"][number]) {
 	if (result === "generationPolicy") return m.stats_hook_generation({}, options);
 	if (result === "systemMessage") return m.stats_hook_message({}, options);
 	if (result === "replyActions") return m.stats_hook_replies({}, options);
+	if (result === "asked") return m.stats_hook_asked({}, options);
 	if (result === "blocked") return m.stats_hook_blocked({}, options);
 	if (result === "failed") return m.stats_hook_failed({}, options);
 	return m.stats_hook_passed({}, options);
