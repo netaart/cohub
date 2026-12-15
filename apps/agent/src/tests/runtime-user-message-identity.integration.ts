@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, mock, test } from "node:test";
-import type { Job } from "bullmq";
+import { DelayedError, type Job } from "bullmq";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { Type } from "typebox";
 import { resolveRuntimeModelsConfig } from "@cohub/infra/config-runtime/models";
@@ -66,8 +66,12 @@ mock.module("../persistence.js", { exports: {
   persistCompactionEvent: unavailable,
   persistBatchUserMessages: unavailable,
 } });
+let capacityLimit: "space" | "global" | null = null;
 mock.module("../session-lock.js", { exports: {
-  acquireSessionLock: async () => ({ signal: new AbortController().signal, release: async () => { calls.push({ kind: "release" }); } }),
+  acquireSessionLock: async (_session: string, turnSpace: string) => {
+    assert.equal(turnSpace, spaceId);
+    return capacityLimit ?? { signal: new AbortController().signal, release: async () => { calls.push({ kind: "release" }); } };
+  },
 } });
 mock.module("../batch.js", { exports: {
   claimNextTurnBatch: async () => {
@@ -488,4 +492,31 @@ test("a chat Turn runs without tools under the System prompt, and the next agent
   assert.doesNotMatch(JSON.stringify(agentRequest.body.system ?? ""), /pirate/);
   assert.match(JSON.stringify(agentRequest.body.messages), /<system_prompt file=\\"pirate.md\\">\\nAnswer like a pirate\./);
   assert.notEqual(agentRequest.body.temperature, 0.3);
+});
+
+test("capacity delays the same wakeup without claiming the Turn until admitted", async () => {
+  const sessionId = crypto.randomUUID();
+  const batch = batchOf([makeTurn(sessionId, "queued")]);
+  claims.push(batch);
+  const delayed: number[] = [];
+  const job = {
+    id: "wakeup", token: "worker-token", data: { spaceId, sessionId }, attemptsMade: 0, attemptsStarted: 1,
+    moveToDelayed: async (at: number, token: string) => {
+      assert.equal(token, "worker-token");
+      delayed.push(at);
+    },
+  };
+  for (const scope of ["space", "global"] as const) {
+    capacityLimit = scope;
+    const start = Date.now();
+    await assert.rejects(processAgentTurnJob(job as unknown as Job<never>), DelayedError);
+    const due = delayed.at(-1);
+    assert.ok(due && due > start && due <= Date.now() + 10_000);
+    assert.equal(claims[0], batch);
+    job.attemptsStarted += 1;
+  }
+  capacityLimit = null;
+  await processAgentTurnJob(job as unknown as Job<never>);
+  assert.equal(claims.length, 0);
+  assert.equal(delayed.length, 2);
 });

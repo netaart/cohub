@@ -150,6 +150,7 @@ await subscribeSandboxLifecycleEvents((event) => {
 logger.info("[AgentWorker] Starting BullMQ agent worker...");
 logger.info("[AgentWorker] Queue:", AGENT_TURN_QUEUE_NAME);
 logger.info("[AgentWorker] Concurrency:", env.AGENT_WORKER_CONCURRENCY);
+logger.info("[AgentWorker] Turn limits", { space: env.AGENT_SPACE_CONCURRENCY, global: env.AGENT_GLOBAL_CONCURRENCY });
 
 let shuttingDown = false;
 async function shutdown(signal: string, options?: { exitCode?: number }) {

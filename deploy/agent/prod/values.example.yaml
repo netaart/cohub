@@ -26,6 +26,9 @@ sessionsSubpath: sessions/prod
 configsSubpath: configs/prod
 sessionsNamespace: cohub-sessions
 agentWorkerConcurrency: "8"
+# Agent turn limits shared by all replicas.
+agentSpaceConcurrency: "8"
+agentGlobalConcurrency: "128"
 agentShutdownDrainTimeoutMs: "86400000"
 resourceRequestCpu: "0.5"
 resourceRequestMemory: "512Mi"

@@ -21,6 +21,8 @@ export const EnvSchema = z.object({
   BULLMQ_REDIS_URL: redisUrlSchema.default(process.env.REDIS_URL ?? "redis://localhost:6379"),
   DATABASE_URL: z.string().min(1),
   AGENT_WORKER_CONCURRENCY: z.coerce.number().int().positive().default(DEFAULT_AGENT_WORKER_CONCURRENCY),
+  AGENT_SPACE_CONCURRENCY: z.coerce.number().int().positive().default(8),
+  AGENT_GLOBAL_CONCURRENCY: z.coerce.number().int().positive().default(128),
   AGENT_JOB_LOCK_DURATION_MS: z.coerce.number().int().positive().default(120_000),
   AGENT_JOB_LOCK_RENEW_TIME_MS: z.coerce.number().int().positive().default(45_000),
   AGENT_JOB_STALLED_INTERVAL_MS: z.coerce.number().int().positive().default(60_000),

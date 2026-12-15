@@ -1,4 +1,4 @@
-import { UnrecoverableError, type Job } from "bullmq";
+import { DelayedError, UnrecoverableError, type Job } from "bullmq";
 import { ModelUnavailableError, getPromptAuthScopes, readRuntimeRecovery, type PromptAccessMode } from "@cohub/core/sessions";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { context, trace } from "@opentelemetry/api";
@@ -263,7 +263,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
   const requestId = getOrCreateRequestId(data.requestId);
   const queueWaitMs = getQueueWaitMs(job);
   const parentCtx = extractTrace((data.trace ?? data) as Record<string, unknown>);
-  return runInActiveSpan(agentTracer, "agent.turn_job.process", {
+  const result = await runInActiveSpan(agentTracer, "agent.turn_job.process", {
     attributes: {
       "cohub.request_id": requestId,
       "cohub.space_id": data.spaceId,
@@ -278,7 +278,16 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
   }, parentCtx, async (jobSpan) => {
     setRequestContextAttributes(jobSpan, getActiveTraceIdentifiers(requestId, trace.setSpan(context.active(), jobSpan)));
     if (queueWaitMs != null) jobSpan.addEvent("agent.queue.dequeued", { "agent.queue.wait_ms": queueWaitMs });
-    const lock = await acquireSessionLock(data.sessionId);
+    if (!data.spaceId) throw new UnrecoverableError("Agent turn requires a Space ID");
+    const lock = await acquireSessionLock(data.sessionId, data.spaceId);
+    if (typeof lock === "string") {
+      // Keep the original wakeup ID, so prompts deduplicate while the Turn stays queued.
+      const backoff = Math.min(10_000, 1000 * 2 ** Math.min(job.attemptsStarted - 1, 4));
+      const delayMs = Math.round(backoff * (0.5 + Math.random() * 0.5));
+      jobSpan.addEvent("agent.capacity.deferred", { scope: lock, delayMs });
+      await job.moveToDelayed(Date.now() + delayMs, job.token);
+      return new DelayedError();
+    }
     if (!lock) {
       logger.info(`[Agent] session locked; skipped wakeup sessionId=${data.sessionId} reason=${data.reason ?? "prompt"}`);
       return { skipped: "session_locked", jobId: job.id ?? null };
@@ -294,6 +303,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
     let drainAfterRelease: PostReleaseDrain = null;
 
     try {
+      lock.signal.throwIfAborted();
       const claim = await claimNextTurnBatch(data);
       if (claim.kind === "noop") {
         clearRetryState(data);
@@ -737,6 +747,16 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
       }
       throw error;
     } finally {
+      try {
+        await settleTurn();
+      } finally {
+        lock.signal.removeEventListener("abort", onLeaseLost);
+        await lock.release();
+        if (drainAfterRelease) await drainNextQueuedTurn(drainAfterRelease);
+      }
+    }
+
+    async function settleTurn() {
       if (activeTurn) clearActiveAbortController(activeTurn.id, activeTurn.controller);
       const ownerTurnId = claimedBatch?.ownerTurn.id ?? null;
       if (ownerTurnId && !terminalHandled) {
@@ -786,11 +806,11 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
         } catch (error) { logger.warn("[SessionContext] failed to record the resume marker", error); }
       }
       if (claimedBatch) clearRetryState(data);
-      lock.signal.removeEventListener("abort", onLeaseLost);
-      await lock.release();
-      if (drainAfterRelease) await drainNextQueuedTurn(drainAfterRelease);
     }
   });
+  // BullMQ uses this sentinel for manual delays. Capacity waits are successful spans.
+  if (result instanceof DelayedError) throw result;
+  return result;
 }
 
 export function getActiveSessionHandles() {

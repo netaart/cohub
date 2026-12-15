@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { redis } from "./redis.js";
 import { env } from "./env.js";
+import { turnCapacity, type CapacityLimit } from "./turn-capacity.js";
 import { monitorSessionLease } from "./session-lease.js";
 import { createLogger } from "@cohub/infra/logging";
-
 
 const logger = createLogger({ serviceName: "cohub-agent" });
 const lockKey = (sessionId: string) => `agent:session:${sessionId}:lock`;
@@ -31,18 +31,47 @@ export type SessionLock = {
   release: () => Promise<void>;
 };
 
-export async function acquireSessionLock(sessionId: string): Promise<SessionLock | null> {
+// Recovery and archival take only the Session lock. New executions also reserve capacity.
+export function acquireSessionLock(sessionId: string): Promise<SessionLock | null>;
+export function acquireSessionLock(sessionId: string, turnSpaceId: string): Promise<SessionLock | CapacityLimit | null>;
+export async function acquireSessionLock(sessionId: string, turnSpaceId?: string) {
   const token = `${process.env.HOSTNAME ?? process.pid}:${randomUUID()}`;
   const key = lockKey(sessionId);
   const acquiredAt = performance.now();
   const acquired = await redis.set(key, token, "PX", env.AGENT_SESSION_LOCK_TTL_MS, "NX");
   if (acquired !== "OK") return null;
 
+  const capacity = turnSpaceId === undefined ? null : turnCapacity(redis, turnSpaceId, token, env.AGENT_SESSION_LOCK_TTL_MS);
+  const release = async () => {
+    await Promise.all([
+      redis.eval(RELEASE_SCRIPT, 1, key, token),
+      capacity?.release(),
+    ]).catch((error) => logger.warn(`[AgentLock] release failed sessionId=${sessionId}:`, error));
+  };
+  if (capacity) {
+    try {
+      const limit = await capacity.acquire(env.AGENT_SPACE_CONCURRENCY, env.AGENT_GLOBAL_CONCURRENCY);
+      if (limit) {
+        await release();
+        return limit;
+      }
+    } catch (error) {
+      await release();
+      throw error;
+    }
+  }
+
   const lease = monitorSessionLease({
     acquiredAt,
     ttlMs: env.AGENT_SESSION_LOCK_TTL_MS,
     intervalMs: env.AGENT_SESSION_LOCK_RENEW_INTERVAL_MS,
-    renew: () => redis.eval(RENEW_SCRIPT, 1, key, token, String(env.AGENT_SESSION_LOCK_TTL_MS)),
+    renew: async () => {
+      const [session, slot] = await Promise.all([
+        redis.eval(RENEW_SCRIPT, 1, key, token, String(env.AGENT_SESSION_LOCK_TTL_MS)),
+        capacity?.renew() ?? 1,
+      ]);
+      return session === 1 && slot === 1 ? 1 : 0;
+    },
     onError: (error) => logger.warn(`[AgentLock] renew failed sessionId=${sessionId}:`, error),
   });
 
@@ -53,9 +82,7 @@ export async function acquireSessionLock(sessionId: string): Promise<SessionLock
     stop: lease.stop,
     release: async () => {
       lease.stop();
-      await redis.eval(RELEASE_SCRIPT, 1, key, token).catch((error) => {
-        logger.warn(`[AgentLock] release failed sessionId=${sessionId}:`, error);
-      });
+      await release();
     },
   };
 }

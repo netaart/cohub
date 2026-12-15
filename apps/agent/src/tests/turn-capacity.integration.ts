@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { setTimeout as wait } from "node:timers/promises";
+import { Redis } from "ioredis";
+import { turnCapacity } from "../turn-capacity.js";
+
+// Opt in with COHUB_TEST_ALLOW_NETWORK=1 and redis-server on PATH. Never use a shared database.
+test("Redis atomically limits competing workers and fences expired owners", {
+  skip: process.env.COHUB_TEST_ALLOW_NETWORK !== "1",
+  timeout: 10_000,
+}, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "cohub-turns-"));
+  const path = join(dir, "redis.sock");
+  const server = spawn("redis-server", ["--port", "0", "--unixsocket", path, "--save", "", "--dir", dir]);
+  const clients: Redis[] = [];
+  t.after(async () => {
+    for (const client of clients) client.disconnect();
+    if (server.kill()) await once(server, "exit");
+    await rm(dir, { recursive: true, force: true });
+  });
+  await once(server, "spawn");
+  for (let i = 0; i < 200 && !existsSync(path); i++) await wait(10);
+  assert.ok(existsSync(path), "Redis socket unavailable");
+  for (let i = 0; i < 4; i++) {
+    const client = new Redis({ path, lazyConnect: true, retryStrategy: () => 20 });
+    clients.push(client);
+  }
+  await Promise.all(clients.map((client) => client.ping()));
+  const slot = (space: string, id: number, ttl = 5000) => {
+    const client = clients[id % clients.length];
+    assert.ok(client);
+    return turnCapacity(client, space, String(id), ttl);
+  };
+  const attempts = Array.from({ length: 64 }, (_, i) => slot("a", i));
+  const outcomes = await Promise.all(attempts.map((attempt) => attempt.acquire(8, 128)));
+  const admitted = attempts.filter((_, i) => outcomes[i] === null);
+  assert.equal(admitted.length, 8);
+  assert.equal(outcomes.filter((scope) => scope === "space").length, 56);
+  const rest = Array.from({ length: 200 }, (_, i) => slot(`other-${i}`, 100 + i));
+  const global = await Promise.all(rest.map((attempt) => attempt.acquire(8, 128)));
+  assert.equal(global.filter((scope) => scope === null).length, 120);
+  assert.equal(global.filter((scope) => scope === "global").length, 80);
+  const blocked = slot("d", 66);
+  assert.equal(await blocked.acquire(8, 128), "global");
+  assert.deepEqual(await Promise.all(admitted.map((attempt) => attempt.renew())), Array(8).fill(1));
+  await Promise.all([...admitted, ...rest].map((attempt) => attempt.release()));
+  assert.equal(await blocked.acquire(1, 1), null);
+  await blocked.release();
+
+  const abandoned = slot("a", 67, 50);
+  assert.equal(await abandoned.acquire(1, 1), null);
+  await wait(100);
+  const successor = slot("a", 68);
+  assert.equal(await successor.acquire(1, 1), null);
+  assert.equal(await abandoned.renew(), 0);
+  await abandoned.release();
+  assert.equal(await blocked.acquire(1, 1), "global");
+  assert.equal(await successor.renew(), 1);
+});
