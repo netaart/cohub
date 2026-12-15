@@ -11,3 +11,14 @@ test("message queue config accepts both delivery modes and rejects unknown versi
   assert.throws(() => parseMessageQueueConfig("{\"version\":1,\"followupDelivery\":\"together\",\"extra\":true}"), /Unknown field/);
   assert.throws(() => parseMessageQueueConfig("[]"), /must be a JSON object/);
 });
+
+test("agentFollowupDelivery accepts either mode and rejects invalid overrides", () => {
+  const base = { version: 1, followupDelivery: "one_by_one" };
+  for (const agentFollowupDelivery of ["together", "one_by_one"]) {
+    const config = { ...base, agentFollowupDelivery };
+    assert.deepEqual(parseMessageQueueConfig(JSON.stringify(config)), config);
+  }
+  for (const agentFollowupDelivery of ["merge", null, false]) {
+    assert.throws(() => parseMessageQueueConfig(JSON.stringify({ ...base, agentFollowupDelivery })), /Unknown agentFollowupDelivery/);
+  }
+});

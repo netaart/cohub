@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { limitBatchSize, limitBatchToExecutionSettings, resolveBatchContextWindow } from "../runtime/batch-limit.js";
+import { limitBatchSize, limitBatchToExecutionSettings, limitBatchToFollowupDelivery, resolveBatchContextWindow } from "../runtime/batch-limit.js";
+import type { MessageQueueConfig } from "../runtime/message-queue-config.js";
 
 const turn = (size: number) => ({ size });
 
@@ -21,6 +22,37 @@ test("a change of Harness or approval mode ends a batch so the owner's settings 
   assert.deepEqual(limitBatchToExecutionSettings([turn(), turn("auto")]), [turn()]);
   assert.deepEqual(limitBatchToExecutionSettings([turn(), turn()]), [turn(), turn()]);
   assert.deepEqual(limitBatchToExecutionSettings([turn(undefined, "cohub"), turn(undefined, "codex")]), [turn(undefined, "cohub")]);
+});
+
+test("only consecutive follow-ups set to together share a turn in a mixed queue", () => {
+  const queue = ["human", "human", "agent", "agent", "human", "agent", "automation"].map((initiator, index) => ({
+    sequence: index + 1, meta: { initiator },
+  }));
+  function drain(config: MessageQueueConfig | null) {
+    const pending = [...queue];
+    const batches: number[][] = [];
+    while (pending.length) {
+      const batch = limitBatchToFollowupDelivery(pending, config);
+      assert.ok(batch.length);
+      batches.push(batch.map((turn) => turn.sequence));
+      pending.splice(0, batch.length);
+    }
+    return batches;
+  }
+  assert.deepEqual(drain({ version: 1, followupDelivery: "one_by_one", agentFollowupDelivery: "together" }), [[1], [2], [3, 4], [5], [6], [7]]);
+  assert.deepEqual(drain({ version: 1, followupDelivery: "together", agentFollowupDelivery: "one_by_one" }), [[1, 2], [3], [4], [5], [6], [7]]);
+  assert.deepEqual(drain({ version: 1, followupDelivery: "one_by_one" }), [[1], [2], [3], [4], [5], [6], [7]]);
+  assert.deepEqual(drain({ version: 1, followupDelivery: "together", agentFollowupDelivery: "together" }), [[1, 2, 3, 4, 5, 6, 7]]);
+  assert.deepEqual(drain(null), [[1, 2, 3, 4, 5, 6, 7]]);
+});
+
+test("an agent reply and a prompt with caller provenance use the agent mode without a recorded initiator", () => {
+  const caller = { spaceId: crypto.randomUUID(), sessionId: crypto.randomUUID(), turnId: crypto.randomUUID() };
+  const reply = { meta: { origin: { kind: "reply", ...caller } } };
+  const prompt = { meta: { source: "cli", requestSource: caller } };
+  const human = { meta: { source: "cli" } };
+  const config: MessageQueueConfig = { version: 1, followupDelivery: "one_by_one", agentFollowupDelivery: "together" };
+  assert.deepEqual(limitBatchToFollowupDelivery([reply, prompt, human, reply], config), [reply, prompt]);
 });
 
 test("a context window request on any merged follow-up applies, newest first", () => {
