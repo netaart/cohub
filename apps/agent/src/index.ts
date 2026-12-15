@@ -1,7 +1,8 @@
 import "./tracing.js";
 
 
-import { Worker, type Job, type Processor } from "bullmq";
+import { UnrecoverableError, Worker, type Job, type Processor } from "bullmq";
+import { isSpaceSuspended } from "@cohub/core/permissions";
 import {
   attachWorkerEventLogger,
   closeWorkerGracefully,
@@ -22,7 +23,7 @@ import { processPromptHookJob } from "./prompt-hook.js";
 import { processRunCommandJob } from "./run-command.js";
 import { subscribeAbortEvents, closeAbortSubscriber } from "./abort.js";
 import { requestActiveTurnStop } from "./active-turns.js";
-import { closeDb } from "./db.js";
+import { closeDb, db } from "./db.js";
 import { closeOwnershipRedis } from "./ownership.js";
 import { closeRedisConnections } from "./redis.js";
 import { logger } from "./logger.js";
@@ -37,8 +38,11 @@ export const __test = {
 const connection = createBullmqRedisConnection(env.BULLMQ_REDIS_URL);
 
 const processor: Processor<AgentJobData> = async (job) => {
-  if (job.name === AGENT_RUNTIME_RECOVERY_JOB_NAME) return recoverRuntime(job.data as AgentRuntimeRecoveryJobData);
   if (job.name === AGENT_SESSION_ARCHIVE_JOB_NAME) return evictArchivedSessionRuntime(job.data as AgentSessionArchiveJobData);
+  if (await isSpaceSuspended(db, job.data.spaceId)) {
+    throw new UnrecoverableError("Space suspended");
+  }
+  if (job.name === AGENT_RUNTIME_RECOVERY_JOB_NAME) return recoverRuntime(job.data as AgentRuntimeRecoveryJobData);
   if (job.name === AGENT_SESSION_FORK_JOB_NAME) {
     return processSessionForkJob(job as Job<AgentSessionForkJobData>);
   }

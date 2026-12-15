@@ -16,6 +16,7 @@ export type RealtimeAuthResult =
   | {
       ok: true;
       user: GatewayAuthUser & { uuid: string };
+      sourceSpaceId?: string;
     }
   | {
       ok: false;
@@ -65,6 +66,7 @@ export const authenticateRealtimeToken = async (input: { token: string }): Promi
   }
 
   const response = await fetch(`${gatewayConfig.apiBaseUrl}/api/me`, {
+    signal: AbortSignal.timeout(5_000),
     headers: {
       authorization: `Bearer ${input.token}`,
       ...buildTraceHeaders(),
@@ -91,8 +93,20 @@ export const authenticateRealtimeToken = async (input: { token: string }): Promi
       },
     };
   }
+  // The API verified this exact bearer. Its Space claim is only used to revoke, never to grant access.
+  const payload = input.token.split(".")[1];
+  let sourceSpaceId: string | undefined;
+  if (payload) {
+    try {
+      const claims: unknown = JSON.parse(Buffer.from(payload, "base64url").toString());
+      if (isRecord(claims) && typeof claims.spaceId === "string") sourceSpaceId = claims.spaceId;
+    } catch {
+      // Account credentials may be opaque.
+    }
+  }
   return {
     ok: true,
+    sourceSpaceId,
     user: {
       uuid: data.uuid,
       nick_name: data.profile?.displayName ?? undefined,
@@ -161,11 +175,21 @@ export const notifySpacePresenceUpdated = async (spaceId: string): Promise<void>
   }
 };
 
+export async function loadSuspensions(): Promise<{ spaceIds: string[]; boardIds: string[] }> {
+  const response = await fetch(`${gatewayConfig.apiBaseUrl}/internal/gateway/suspensions`, {
+    method: "POST",
+    headers: { "x-worker-secret": gatewayConfig.workerSecret, ...buildTraceHeaders() },
+    signal: AbortSignal.timeout(5_000),
+  });
+  if (!response.ok) throw new Error(`Space suspension sync failed: ${response.status}`);
+  return response.json();
+}
+
 export const authorizeAppRoom = async (input: {
   authToken: string;
   roomId: string;
   ticket: string;
-}): Promise<{ room: RealtimeRoomDescriptor; participantId: string; userKey: string }> => {
+}): Promise<{ spaceId: string; room: RealtimeRoomDescriptor; participantId: string; userKey: string }> => {
   const response = await fetch(`${gatewayConfig.apiBaseUrl}/internal/gateway/authorize-app-room`, {
     method: "POST",
     headers: {
@@ -176,18 +200,18 @@ export const authorizeAppRoom = async (input: {
     },
     body: JSON.stringify({ roomId: input.roomId, ticket: input.ticket }),
   });
-  const data = await parseJson<{ ok?: boolean; room?: RealtimeRoomDescriptor; participantId?: string; userKey?: string; message?: string }>(response);
+  const data = await parseJson<{ ok?: boolean; spaceId: string; room?: RealtimeRoomDescriptor; participantId?: string; userKey?: string; message?: string }>(response);
   if (!response.ok || !data?.ok || !data.room || !data.participantId || !data.userKey) {
     throw new Error(data?.message || `App room authorization failed ${response.status}`);
   }
-  return { room: data.room, participantId: data.participantId, userKey: data.userKey };
+  return { spaceId: data.spaceId, room: data.room, participantId: data.participantId, userKey: data.userKey };
 };
 
 export const authorizeHostedRoom = async (input: {
   authToken: string;
   roomId: string;
   ticket: string;
-}): Promise<{ room: RealtimeRoomDescriptor; participantId: string }> => {
+}): Promise<{ spaceId: string; room: RealtimeRoomDescriptor; participantId: string }> => {
   const response = await fetch(`${gatewayConfig.apiBaseUrl}/internal/gateway/authorize-hosted-room`, {
     method: "POST",
     headers: {
@@ -198,11 +222,11 @@ export const authorizeHostedRoom = async (input: {
     },
     body: JSON.stringify({ roomId: input.roomId, ticket: input.ticket }),
   });
-  const data = await parseJson<{ ok?: boolean; room?: RealtimeRoomDescriptor; participantId?: string; message?: string }>(response);
+  const data = await parseJson<{ ok?: boolean; spaceId: string; room?: RealtimeRoomDescriptor; participantId?: string; message?: string }>(response);
   if (!response.ok || !data?.ok || !data.room || !data.participantId) {
     throw new Error(data?.message || `Hosted room authorization failed ${response.status}`);
   }
-  return { room: data.room, participantId: data.participantId };
+  return { spaceId: data.spaceId, room: data.room, participantId: data.participantId };
 };
 
 export const authorizeBoardAwareness = async (input: {

@@ -49,7 +49,7 @@ import {
   anonymousEnvelope,
   anonymousRoomRequest,
 } from "./anonymous-viewers.js";
-import { authenticateRealtimeToken, authorizeBoardAwareness, authorizeRealtimeRooms, notifySpacePresenceUpdated, requestGatewayChannelReconcile, submitInternalSessionPrompt, InternalPromptError, type RealtimeAuthResult } from "./api-client.js";
+import { loadSuspensions, authenticateRealtimeToken, authorizeBoardAwareness, authorizeRealtimeRooms, notifySpacePresenceUpdated, requestGatewayChannelReconcile, submitInternalSessionPrompt, InternalPromptError, type RealtimeAuthResult } from "./api-client.js";
 import { listenOutboundCommands, initOutboundConsumerGroup } from "./bus.js";
 import { listenWebhooks } from "./webhook-consumer.js";
 import { summarizeRedisUrl } from "./logging.js";
@@ -95,6 +95,7 @@ type WsConnectionContext = {
   userName?: string;
   userAvatarUrl?: string;
   token?: string;
+  sourceSpaceId?: string;
   capabilities: Set<string>;
   rooms: Set<RealtimeRoom>;
   presenceMetaBySpace: Map<string, Record<string, unknown> | null>;
@@ -105,7 +106,7 @@ type WsConnectionContext = {
   boardScriptRate: BoardAwarenessRate;
   boardAwarenessPending: number;
   boardAwarenessTail: Promise<void>;
-  appRooms: Map<string, { participantId: string; ticket: string; room: import("@cohub/protocol/realtime").RealtimeRoomDescriptor; hosted?: boolean }>;
+  appRooms: Map<string, { spaceId: string; participantId: string; ticket: string; room: import("@cohub/protocol/realtime").RealtimeRoomDescriptor; hosted?: boolean }>;
   appRoomOpsPending: number;
   appRoomOpsTail: Promise<void>;
   appRoomPresenceRate: AppRoomPresenceRate;
@@ -301,6 +302,7 @@ const resetConnectionIdentity = async (ctx: WsConnectionContext) => {
   ctx.userName = undefined;
   ctx.userAvatarUrl = undefined;
   ctx.token = undefined;
+  ctx.sourceSpaceId = undefined;
 };
 
 const adoptAnonymousIdentity = async (ctx: WsConnectionContext, socket: WebSocket, requestId?: string) => {
@@ -717,6 +719,10 @@ const authorizeRooms = async (authToken: string | null, rooms: RealtimeRoom[]) =
   const misses: RealtimeRoom[] = [];
 
   for (const room of rooms) {
+    if (suspendedRooms.has(room)) {
+      rejected.push({ room, code: "UNAVAILABLE", message: "Space suspended" });
+      continue;
+    }
     const cached = getCachedRoomAuth(authToken, room);
     if (!cached) {
       misses.push(room);
@@ -749,6 +755,55 @@ const authorizeRoomsForConnection = async (ctx: WsConnectionContext, rooms: Real
   if (!ctx.token) throw new Error("authentication required");
   return authorizeRooms(ctx.token, rooms);
 };
+
+let suspendedSpaces = new Set<string>();
+let suspendedRooms = new Set<RealtimeRoom>();
+
+async function syncSuspensions() {
+  try {
+    const { spaceIds, boardIds } = await loadSuspensions();
+    const rooms = new Set([...spaceIds.map(getRealtimeSpaceRoom), ...boardIds.map(getRealtimeBoardRoom)]);
+    if (rooms.size !== suspendedRooms.size || [...rooms].some((room) => !suspendedRooms.has(room))) {
+      roomAuthCache.clear();
+      boardAwarenessAuthCache.clear();
+    }
+    suspendedRooms = rooms;
+    suspendedSpaces = new Set(spaceIds);
+    if (!rooms.size) return;
+    for (const room of rooms) {
+      for (const id of wsConnectionIdsByRoom.get(room) ?? []) {
+        const ctx = wsConnections.get(id);
+        if (!ctx) continue;
+        const socket = wsSockets.get(id);
+        const spaceId = getSpaceIdFromRoom(room);
+        if (socket && spaceId) sendWsEnvelope(socket, buildRealtimeEnvelope({
+          domain: "space", type: "space.list.changed", spaceId, payload: { spaceId, revision: new Date().toISOString() },
+        }));
+        unsubscribeConnectionFromRoom(ctx, room);
+        if (ctx.anonymous && !ctx.rooms.size) ctx.anonymous.idleSince = Date.now();
+        void persistWsConnection(ctx).catch(() => undefined);
+        if (socket) sendWsEnvelope(socket, buildRealtimeEnvelope({
+          domain: "system", type: "system.subscribe.error", requestId: null,
+          payload: { rejected: [{ room, code: "UNAVAILABLE", message: "Space suspended" }] },
+        }));
+      }
+    }
+    for (const ctx of wsConnections.values()) {
+      if (ctx.sourceSpaceId && suspendedSpaces.has(ctx.sourceSpaceId)) {
+        wsSockets.get(ctx.connectionId)?.close(4001, "access revoked");
+        continue;
+      }
+      for (const [roomId, membership] of ctx.appRooms) {
+        const socket = wsSockets.get(ctx.connectionId);
+        if (socket && suspendedSpaces.has(membership.spaceId)) await closeAppRoomMembership(ctx, socket, roomId, "revoked");
+      }
+    }
+  } catch (error) {
+    logger.warn("[Gateway] Space suspension sync failed", { error });
+  } finally {
+    setTimeout(syncSuspensions, 5_000).unref();
+  }
+}
 
 const startAnonymousReauthorization = () => {
   setInterval(async () => {
@@ -833,6 +888,7 @@ const resolveRealtimeRoomsForEnvelope = (payload: GatewayWsBroadcastPayload): Re
 };
 
 async function fanOutBroadcastToLocalSockets(payload: GatewayWsBroadcastPayload) {
+  if (payload.spaceId && suspendedSpaces.has(payload.spaceId)) return;
   const envelope = sanitizeSessionStatsEvent(payload as RealtimeEnvelope);
   const deliveredConnectionIds = new Set<string>();
 
@@ -942,6 +998,7 @@ async function main() {
   logStartupInfo();
 
   startWsConnectionSweeper();
+  void syncSuspensions();
   startAnonymousReauthorization();
   await startSpaceOutputSubscriber();
   await startRuntimeStopSubscriber();
@@ -1239,6 +1296,7 @@ async function main() {
           ctx.userName = typeof result.user.nick_name === "string" ? result.user.nick_name : undefined;
           ctx.userAvatarUrl = typeof result.user.avatar_url === "string" ? result.user.avatar_url : undefined;
           ctx.token = token;
+          ctx.sourceSpaceId = result.sourceSpaceId;
           ctx.capabilities = new Set(
             Array.isArray(message.payload.capabilities)
               ? message.payload.capabilities.filter((value) => typeof value === "string" && value.trim())

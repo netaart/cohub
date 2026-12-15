@@ -143,3 +143,36 @@ test("member-only reads need one grant that covers them from a member", async ()
   assert.equal((await grant(["checkpoint.view"])).status, 200);
   assert.equal(await listCheckpoints(), true);
 });
+
+test("a database suspension overrides hosts, scoped grants and public Apps until cleared", async () => {
+  const { installSpaceChecks } = await import("../src/space-suspension.js");
+  const { canViewPublishedApp } = await import("../src/app-access.js");
+  const { filterSpaceIdsByPermission } = await import("../src/permissions.js");
+  const router = new Hono();
+  installSpaceChecks(router);
+  router.all("*", (c) => c.text("allowed"));
+  const host = { uuid: "publisher" };
+  const context = { spaceId: home };
+  const file = `/api/spaces/${home}/fs/file`;
+  assert.equal((await router.request(file)).status, 200);
+  assert.equal(await canViewPublishedApp(null, appId), true);
+  await client.query("UPDATE v2.spaces SET suspended_at = now() WHERE id = $1", [home]);
+  try {
+    for (const path of [file, `/api/spaces/${home}`, `/api/spaces/${home}/availability`, `/api/spaces/${home}/checkpoints/latest/fs/file`, `/s/${home}/index.html`]) {
+      const response = await router.request(path);
+      assert.equal(response.status, 403, path);
+      assert.equal((await response.json() as { code: string }).code, "space_suspended");
+    }
+    assert.equal(await canViewPublishedApp(null, appId), false);
+    assert.equal(await hasPermission(host, "checkpoint.view", context), false);
+    assert.equal(await hasPermission({ ...host, execution: { spaceId: home, scopes: ["file.view"] } } as typeof host, "file.view", context), false);
+    assert.deepEqual(await resolvePermissionAccess(host, context), { role: null, permissions: [] });
+    assert.deepEqual(await filterSpaceIdsByPermission(host, "space.view", [home]), []);
+    assert.equal((await router.request(`/api/spaces/${shop}/availability`)).status, 200);
+  } finally {
+    await client.query("UPDATE v2.spaces SET suspended_at = NULL WHERE id = $1", [home]);
+  }
+  assert.equal((await router.request(file)).status, 200);
+  assert.equal(await hasPermission(host, "checkpoint.view", context), true);
+  assert.equal(await canViewPublishedApp(null, appId), true);
+});

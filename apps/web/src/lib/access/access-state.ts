@@ -9,11 +9,19 @@ import { HttpError } from "@neta-art/cohub";
 export type AccessState =
 	| { kind: "loading" }
 	| { kind: "full" }
+	| { kind: "suspended" }
 	| { kind: "minimal" }
 	| { kind: "not-found"; resource?: string }
 	| { kind: "forbidden"; isAuthenticated: boolean; resource?: string }
 	| { kind: "unauthorized"; resource?: string }
 	| { kind: "error"; message: string; resource?: string };
+
+export function spaceSuspension(error: unknown) {
+	if (!(error instanceof HttpError) || error.code !== "space_suspended")
+		return null;
+	const id = (error.body as { spaceId?: unknown } | null)?.spaceId;
+	return { spaceId: typeof id === "string" ? id : null };
+}
 
 export type ClassifyOptions = {
 	isAuthenticated?: boolean;
@@ -32,6 +40,7 @@ export function classifyAccessError(
 ): AccessState {
 	const { isAuthenticated = false, resource } = options;
 	if (error instanceof HttpError) {
+		if (spaceSuspension(error)) return { kind: "suspended" };
 		if (error.status === 401) return { kind: "unauthorized", resource };
 		if (error.status === 403)
 			return { kind: "forbidden", isAuthenticated, resource };
@@ -47,6 +56,7 @@ export function classifyAccessError(
 /** Whether this state should completely replace the workspace view. */
 export function isBlockingAccessState(state: AccessState): boolean {
 	return (
+		state.kind === "suspended" ||
 		state.kind === "not-found" ||
 		state.kind === "forbidden" ||
 		state.kind === "unauthorized" ||

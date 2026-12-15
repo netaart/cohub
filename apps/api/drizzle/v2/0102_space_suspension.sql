@@ -1,0 +1,2 @@
+ALTER TABLE "v2"."spaces" ADD COLUMN "suspended_at" timestamp with time zone;--> statement-breakpoint
+CREATE INDEX "v2_idx_spaces_suspended" ON "v2"."spaces" USING btree ("id") WHERE "v2"."spaces"."suspended_at" is not null;

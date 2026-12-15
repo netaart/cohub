@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, desc, eq, or, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { accessPolicies, spaces, userProfiles, apps } from "@cohub/db";
 import { readAppPageFields, appTitleFromMeta } from "@cohub/core/apps";
 import { db } from "../db/index.js";
@@ -16,7 +16,7 @@ const router = new Hono();
 const MAX_BATCH_USER_PROFILES = 100;
 const MAX_PUBLIC_USER_SPACES = 50;
 const MAX_PUBLIC_USER_WORKS = 50;
-const PUBLIC_USER_HTTP_CACHE = "public, max-age=60, stale-while-revalidate=300";
+const PUBLIC_USER_HTTP_CACHE = "public, no-cache";
 /** An old username can be claimed at any time, so a redirect is never reused. */
 const USER_REDIRECT_HTTP_CACHE = "no-store";
 
@@ -102,6 +102,7 @@ router.get("/by-username/:username", async (c) => {
       ),
     )
     .where(and(
+      isNull(spaces.suspendedAt),
       eq(spaces.userUuid, profile.userUuid),
       isDiscoverableSpacePolicy,
     ))
@@ -150,6 +151,7 @@ router.get("/by-username/:username", async (c) => {
       eq(apps.userUuid, profile.userUuid),
       eq(apps.status, "published"),
       eq(apps.visibility, "public"),
+      isNull(spaces.suspendedAt),
       sql`${spaces.slug} is not null`,
       sql`${userProfiles.username} is not null`,
     ))

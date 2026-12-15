@@ -1,5 +1,7 @@
 <script lang="ts">
 import { untrack } from "svelte";
+import { createWorkspaceAccess } from "#lib/access/workspace-access.svelte.ts";
+import AccessStateView from "#lib/components/AccessStateView.svelte";
 import { useSpaceTheme } from "#lib/custom-theme/page-space.svelte.ts";
 import SpaceWorkspacePage from "#lib/features/space/SpaceWorkspacePage.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
@@ -29,7 +31,10 @@ const workspaceData = $derived(
 		? { spaceId, view: "session" as const, sessionId: "new" }
 		: null,
 );
-useSpaceTheme(() => workspaceData?.spaceId ?? null);
+const access = createWorkspaceAccess(() => workspaceData?.spaceId ?? null);
+useSpaceTheme(() =>
+	access.state.kind === "full" ? (workspaceData?.spaceId ?? null) : null,
+);
 
 $effect(() => {
 	const target = !isDesktop ? spaceId : null;
@@ -46,7 +51,9 @@ $effect(() => {
 	{#if !workspaceData}<title>{libraryEntityLabel(entity, locale)} · Cohub</title>{/if}
 </svelte:head>
 
-{#if workspaceData}
+{#if workspaceData && access.state.kind !== "full"}
+	<AccessStateView state={access.state} retry={access.retry} />
+{:else if workspaceData}
 	<SpaceWorkspacePage data={workspaceData} scope={libraryWorkspaceScope} />
 {:else if !isDesktop || uiState.leftSidebarCollapsed}
 	<div class="h-full min-h-0 w-full overflow-hidden bg-bg-primary">

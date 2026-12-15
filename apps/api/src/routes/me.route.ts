@@ -1,7 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { Hono } from "hono";
-import { and, desc, eq, gte, lt, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, lt, sql, type SQL } from "drizzle-orm";
 import * as schema from "@cohub/db";
 import { db } from "../db/index.js";
 import { listUserSystemLabelResourceRefs, parseSessionArchiveFilter, PINNED_LABEL_SYSTEM_KEY } from "@cohub/core/labels";
@@ -392,6 +392,7 @@ async function loadUserWorkRankings(userId: string, startDate: Date, endDate: Da
     .innerJoin(schema.spaces, eq(schema.spaces.id, schema.apps.spaceId))
     .innerJoin(schema.appViewStatsHourly, eq(schema.appViewStatsHourly.appId, schema.apps.id))
     .where(and(
+      isNull(schema.spaces.suspendedAt),
       eq(schema.apps.userUuid, userId),
       gte(schema.appViewStatsHourly.bucketStartAt, startDate),
       lt(schema.appViewStatsHourly.bucketStartAt, endDate),

@@ -46,7 +46,7 @@ import { onDestroy, onMount, tick, untrack } from "svelte";
 import { prefersReducedMotion } from "svelte/motion";
 import { openAbout } from "#lib/about.ts";
 import { floatNear } from "#lib/actions/portal.ts";
-import { appHomeHref } from "#lib/app-entry.ts";
+import { appHomeHref, resolveAppHomeRoute } from "#lib/app-entry.ts";
 import { signOut } from "#lib/auth.ts";
 import { removeLegacyLocalStorage } from "#lib/cache/cleanup.ts";
 import { clearAllIndexedDbCache } from "#lib/cache/clear.ts";
@@ -391,15 +391,7 @@ const isMediumShell = $derived(useMediumShell());
 const shown = $derived(isMobile || !useNarrowShell());
 const spacesHome = $derived(area === "spaces" && !routeSpaceId && !isMobile);
 const libraryEntity = $derived(libraryEntityAt(currentPath) ?? "spaces");
-const fallbackSpaceId = $derived.by(() => {
-	if (area !== "spaces" || routeSpaceId || !isMobile) return null;
-	void currentPath;
-	const userUuid = authStore.userUuid;
-	return userUuid ? (getRecentSpace(userUuid)?.spaceId ?? null) : null;
-});
-const currentSpaceId = $derived(
-	area === "spaces" ? (routeSpaceId ?? fallbackSpaceId) : null,
-);
+const currentSpaceId = $derived(area === "spaces" ? routeSpaceId : null);
 let destroyed = false;
 onDestroy(() => {
 	destroyed = true;
@@ -2092,10 +2084,14 @@ function isPlainLeftClick(event: MouseEvent) {
 	);
 }
 
-function onHomeClick(event: MouseEvent) {
+async function onHomeClick(event: MouseEvent) {
 	if (!isPlainLeftClick(event)) return;
 	event.preventDefault();
-	const href = appHomeHref();
+	const from = page.url;
+	const href = authStore.isAuthenticated
+		? await resolveAppHomeRoute()
+		: appHomeHref();
+	if (destroyed || from !== page.url) return;
 	if (page.url.pathname === href) {
 		onClose?.();
 		requestListScrollTop();

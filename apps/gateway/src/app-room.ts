@@ -7,7 +7,7 @@ type RoomConnection = {
   connectionId: string;
   userId?: string;
   token?: string;
-  appRooms: Map<string, { participantId: string; ticket: string; room: RealtimeRoomDescriptor; hosted?: boolean }>;
+  appRooms: Map<string, { spaceId: string; participantId: string; ticket: string; room: RealtimeRoomDescriptor; hosted?: boolean }>;
 };
 
 export const appRoomStore = new AppRoomStore(redisCommandClient);
@@ -57,7 +57,7 @@ export async function claimAppRoomSeat(ctx: RoomConnection, input: { roomId: str
     instanceId: input.instanceId,
     leaseSeconds: APP_ROOM_CONNECTION_LEASE_SECONDS,
   });
-  ctx.appRooms.set(input.roomId, { participantId: result.member.participantId, ticket: input.ticket, room: admission.room });
+  ctx.appRooms.set(input.roomId, { spaceId: admission.spaceId, participantId: result.member.participantId, ticket: input.ticket, room: admission.room });
   return { ...result, room: admission.room };
 }
 
@@ -77,7 +77,7 @@ export async function attachHostedRoomSeat(ctx: RoomConnection, input: { roomId:
   const snapshot = await appRoomStore.snapshot(input.roomId);
   const member = snapshot.members.find((item) => item.participantId === admission.participantId);
   if (!member) throw new Error("hosted room seat is no longer active");
-  ctx.appRooms.set(input.roomId, { participantId: admission.participantId, ticket: input.ticket, room: admission.room, hosted: true });
+  ctx.appRooms.set(input.roomId, { spaceId: admission.spaceId, participantId: admission.participantId, ticket: input.ticket, room: admission.room, hosted: true });
   return { ...admission, member, isNew: false, droppedPublications: false };
 }
 

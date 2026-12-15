@@ -4,6 +4,7 @@ import type {
 	SpaceRecord,
 } from "@neta-art/cohub";
 import { HttpError } from "@neta-art/cohub";
+import { spaceSuspension } from "#lib/access/access-state.ts";
 import {
 	getCachedSpacePage,
 	setCachedSpacePage,
@@ -40,6 +41,7 @@ function recentVisits() {
 function listFields(space: SpaceRecord): Partial<SpaceRecord> {
 	return {
 		name: space.name,
+		suspendedAt: space.suspendedAt ?? null,
 		slug: space.slug,
 		description: space.description,
 		publicProfile: space.publicProfile,
@@ -260,6 +262,10 @@ class SpacesInbox {
 				merge: (current) => ({ ...current, ...fields }),
 			});
 		} catch (error) {
+			if (spaceSuspension(error)) {
+				this.list.invalidate();
+				return;
+			}
 			if (
 				error instanceof HttpError &&
 				(error.status === 403 || error.status === 404)

@@ -268,6 +268,10 @@ export class SpacesApi {
     });
   }
 
+  availability(spaceId: string) {
+    return this.transport.request<{ available: true }>(`/api/spaces/${spaceId}/availability`);
+  }
+
   get(spaceId: string, customFetch?: Fetch) {
     return this.transport.request<SpaceRecord>(`/api/spaces/${spaceId}`, {
       fetch: customFetch,

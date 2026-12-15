@@ -125,7 +125,7 @@ describe("standalone App serving", () => {
 				null,
 			],
 			[
-				"750e8400-e29b-41d4-a716-446655440000",
+				"950e8400-e29b-41d4-a716-446655440000",
 				async (input) => {
 					if (String(input).includes("/api/apps/by-origin"))
 						return Response.json(detail);
@@ -188,20 +188,15 @@ describe("standalone App serving", () => {
 		assert.match(originRequest, /[?&]view=1(?:&|$)/);
 	});
 
-	it("serves cached navigations without waiting for the view to be recorded", async () => {
+	it("revalidates document access but reuses static asset routing", async () => {
 		const originRequests: string[] = [];
-		let releaseView = () => {};
 		const fetcher: typeof fetch = async (input) => {
 			const url = String(input);
-			if (!url.includes("/api/apps/by-origin"))
+			if (!url.startsWith(API_ORIGIN))
 				return new Response("<main>App</main>", {
 					headers: { "Content-Type": "text/html" },
 				});
 			originRequests.push(url);
-			if (url.includes("view=1") && originRequests.length > 1)
-				await new Promise<void>((resolve) => {
-					releaseView = resolve;
-				});
 			return Response.json(detail);
 		};
 		const url = new URL(
@@ -214,16 +209,12 @@ describe("standalone App serving", () => {
 		assert.equal(cold.length, 0);
 		assert.equal(originRequests.length, 1);
 
-		// A warm one responds from cache while the view request is still pending.
-		const warm: Promise<unknown>[] = [];
-		const response = await serve(url, fetcher, htmlNavigation, warm);
+		const response = await serve(url, fetcher, htmlNavigation);
 		assert.equal(response.status, 200);
 		assert.equal(await response.text(), "<main>App</main>");
-		assert.equal(warm.length, 1);
+		assert.equal(response.headers.get("cache-control"), "public, no-cache");
 		assert.equal(originRequests.length, 2);
 		assert.match(originRequests[1] ?? "", /[?&]view=1(?:&|$)/);
-		releaseView();
-		await Promise.all(warm);
 
 		// Sub-resources never record views.
 		const asset: Promise<unknown>[] = [];
@@ -232,7 +223,7 @@ describe("standalone App serving", () => {
 		assert.equal(originRequests.length, 2);
 	});
 
-	it("stops serving an App once a background refresh finds it gone", async () => {
+	it("rejects the first navigation after a published App becomes unavailable", async () => {
 		let published = true;
 		const fetcher: typeof fetch = async (input) => {
 			if (!String(input).includes("/api/apps/by-origin"))
@@ -247,11 +238,17 @@ describe("standalone App serving", () => {
 		await serve(url, fetcher, htmlNavigation);
 
 		published = false;
-		const deferred: Promise<unknown>[] = [];
-		const stale = await serve(url, fetcher, htmlNavigation, deferred);
-		assert.equal(stale.status, 200);
-		await Promise.all(deferred);
-
+		const page = await serve(
+			new URL("/help.html", url),
+			async (input) => {
+				if (String(input).includes("/api/apps/by-origin"))
+					return new Response(null, { status: 403 });
+				return fetcher(input);
+			},
+			htmlNavigation,
+		);
+		assert.equal(page.status, 403);
+		assert.match(await page.text(), /suspended/);
 		const gone = await serve(url, fetcher, htmlNavigation);
 		assert.equal(gone.status, 404);
 		assert.match(await gone.text(), /App not found/);

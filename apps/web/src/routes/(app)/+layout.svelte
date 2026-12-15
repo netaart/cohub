@@ -2,8 +2,10 @@
 import "../../app.css";
 import { onMount } from "svelte";
 import { OPEN_ABOUT_EVENT } from "#lib/about.ts";
+import { createWorkspaceAccess } from "#lib/access/workspace-access.svelte.ts";
 import { scheduleCacheCleanup } from "#lib/cache/cleanup.ts";
 import AboutDialog from "#lib/components/AboutDialog.svelte";
+import AccessStateView from "#lib/components/AccessStateView.svelte";
 import BillingConversionCenter from "#lib/components/BillingConversionCenter.svelte";
 import CenteredLoading from "#lib/components/CenteredLoading.svelte";
 import CommandPalette from "#lib/components/CommandPalette.svelte";
@@ -131,6 +133,7 @@ let showHelpPanel = $state(false);
 let showAbout = $state(false);
 let showFeedback = $state(false);
 let authReady = $state(false);
+const workspaceAccess = createWorkspaceAccess(() => currentLayoutSpaceId);
 
 let leftDragOffsetPx = $state<number | null>(null);
 let vConsole: InstanceType<typeof import("vconsole").default> | null = null;
@@ -398,9 +401,13 @@ onMount(() => {
 	<link rel="apple-touch-icon" href="/pwa/icon-192x192.png" />
 </svelte:head>
 
-{#if !authReady}
+{#if !authReady || workspaceAccess.state.kind === "loading"}
   <main class="app-shell safe-area-top h-full text-text-primary">
     <CenteredLoading label={m.shell_loading({}, { locale })} size="page" />
+  </main>
+{:else if workspaceAccess.state.kind !== "full"}
+  <main class="app-shell safe-area-top flex h-full overflow-auto text-text-primary" aria-live="polite">
+    <AccessStateView state={workspaceAccess.state} retry={workspaceAccess.retry} />
   </main>
 {:else}
   <CustomThemeLayers spaceId={themeSpaceId} />

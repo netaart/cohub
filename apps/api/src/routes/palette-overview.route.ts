@@ -38,7 +38,7 @@ router.get("/", async (c) => {
     return c.json({
       generatedAt: new Date().toISOString(),
       degraded: false,
-      spaces: spaceRows.map((row) => ({
+      spaces: spaceRows.filter((row) => !row.suspended_at).map((row) => ({
         id: row.id,
         name: row.name,
         description: row.description,

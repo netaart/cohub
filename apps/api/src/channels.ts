@@ -1,6 +1,7 @@
 import { createLogger } from "@cohub/infra/logging";
 import { BillingAccessBlockedError } from "@cohub/billing";
 import { HarnessUnavailableError, InvalidPromptError, ModelUnavailableError, PromptBlockedError } from "@cohub/core/sessions";
+import { notSuspended } from "@cohub/core/permissions";
 import { and, desc, eq } from "drizzle-orm";
 import { createHash, randomUUID } from "node:crypto";
 import type { ContentBlock } from "@cohub/protocol/core";
@@ -415,7 +416,7 @@ export async function resolveChannelInboundForEvent(event: GatewayInboundEvent):
     .select({ spaceChannel: spaceChannels, userId: userConnections.userId, connector: userConnections.connector })
     .from(spaceChannels)
     .innerJoin(userConnections, eq(userConnections.id, spaceChannels.connectionId))
-    .where(eq(spaceChannels.id, event.channelId))
+    .where(and(eq(spaceChannels.id, event.channelId), notSuspended(spaceChannels.spaceId)))
     .limit(1);
   if (!row || row.connector === "github") return null;
   const { spaceChannel, userId, connector } = row;

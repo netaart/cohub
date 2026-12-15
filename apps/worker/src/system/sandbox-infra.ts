@@ -38,6 +38,18 @@ const getErrorMessage = (error: unknown) => {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+export async function refreshSandboxMods(spaceId: string) {
+  const base = process.env.INTERNAL_API_BASE_URL?.trim();
+  if (!base) throw new Error("INTERNAL_API_BASE_URL is required to refresh sandbox Mod mounts");
+  const response = await fetch(new URL(`/internal/spaces/${spaceId}/sandbox/recover`, base), {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-worker-secret": config.workerSecret },
+    body: JSON.stringify({ source: "mod_suspension", reason: "space_mods_changed" }),
+    signal: AbortSignal.timeout(180_000),
+  });
+  if (!response.ok) throw new Error(`Failed to refresh Mod mounts for ${spaceId}: HTTP ${response.status}`);
+}
+
 export const sandboxInfra: SandboxInfraAdapter = {
   async deletePod(input) {
     const k8sCoreApi = await getK8sCoreApi();

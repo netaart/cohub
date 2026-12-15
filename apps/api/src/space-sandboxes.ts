@@ -8,7 +8,8 @@ import {
 } from "@cohub/sandbox-controller";
 import { createSandboxRpcNonce, createSandboxRpcToken } from "@cohub/sandbox-client";
 import { db } from "./db/index.js";
-import { getSpaceModMountSignature } from "@cohub/core/space-mods";
+import { isSpaceSuspended } from "@cohub/core/permissions";
+import { getSpaceModMountSignature, staleModSandboxes } from "@cohub/core/space-mods";
 import { spaceSandboxes, spaces } from "@cohub/db";
 import { sessionsNamespace, config } from "./config.js";
 import { k8sCoreApi } from "./k8s.js";
@@ -488,7 +489,9 @@ async function reconcileSpaceSandboxLocked(
   lease: SandboxProvisioningLease,
   recovery?: { reason: string; source: string },
 ) {
-  const resolved = await resolveSpaceSandboxPreferences(input.spaceId, undefined, true);
+  if (await isSpaceSuspended(db, input.spaceId)) throw new Error("Space suspended");
+  // An invalid preferences file must not prevent withdrawal of a suspended mount.
+  const resolved = await resolveSpaceSandboxPreferences(input.spaceId, undefined, recovery?.source !== "mod_suspension");
   const configuredSpec = resolved.requested.spec;
   const allowedSpec = resolved.allowedSpec;
   const desiredSpec = resolved.effective.spec;
@@ -681,6 +684,7 @@ async function reconcileSpaceSandboxLocked(
       desiredSpecResources: placement.resources,
       placementPool: placement.pool,
       modMountSignature,
+      suspendedModIds: resolved.suspendedModIds,
       modMounts: enabledMods.map((mod) => ({
         modSpaceId: mod.modSpaceId,
         mountSlug: mod.mountSlug,
@@ -747,8 +751,12 @@ export const recoverSpaceSandbox = async (input: {
   }
 
   try {
+    const refreshMods = input.source === "mod_suspension";
+    if (refreshMods && !(await staleModSandboxes(db, input.spaceId)).length) {
+      return { ok: true, status: existing?.status, verified: false, skipped: true };
+    }
     const cooldown = await redisCommandClient.get(cooldownKey).catch(() => null);
-    if (cooldown && input.source !== "manual") {
+    if (cooldown && input.source !== "manual" && !refreshMods) {
       const sandbox = await getSpaceSandboxBySpaceId(input.spaceId);
       const dialable = isSandboxDialable(sandbox);
       const awaitingReport = sandbox?.status === "provisioning"
@@ -771,7 +779,7 @@ export const recoverSpaceSandbox = async (input: {
       userUuid: input.userUuid,
       ownerUserUuid: input.ownerUserUuid,
       mode: "replace",
-      reason: input.source === "manual" ? "manual_recreate" : "auto_recover",
+      reason: refreshMods ? "space_mods_changed" : input.source === "manual" ? "manual_recreate" : "auto_recover",
     }, lease, { reason: input.reason ?? "recover", source: input.source ?? "auto" });
 
     const podName = `sandbox-${input.spaceId}`;

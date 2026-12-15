@@ -1,5 +1,5 @@
 import type { Job } from "bullmq";
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import {
   buildSpaceHookDefinitionFingerprint,
   invalidateSpaceHooksCache,
@@ -75,7 +75,7 @@ async function resolveSpaceOwnerUserId(spaceId: string) {
   const [space] = await db
     .select({ userUuid: spaces.userUuid })
     .from(spaces)
-    .where(eq(spaces.id, spaceId))
+    .where(and(eq(spaces.id, spaceId), isNull(spaces.suspendedAt)))
     .limit(1);
   return space?.userUuid?.trim() || null;
 }
