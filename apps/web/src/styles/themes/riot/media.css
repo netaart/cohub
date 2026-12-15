@@ -1,0 +1,189 @@
+[data-theme="riot"] {
+	& .audio-deck.player:not(.compact) {
+		border-radius: 2px;
+		border-color: var(--riot-paper);
+		box-shadow: 2px 2px var(--riot-ink), 4px 4px var(--riot-print);
+		background: var(--riot-stripes) right 10px top / 18% 4px no-repeat, var(--bg-input);
+		& strong { font-weight: 800; }
+	}
+	& .audio-deck .transport.media-transport {
+		border-radius: 50%;
+		color: var(--riot-ink);
+		background: var(--riot-ink);
+		&[data-cue] {
+			touch-action: pan-y;
+			cursor: grab;
+			&:active { cursor: grabbing; }
+			& img { pointer-events: none; }
+		}
+		&:not([data-cover])::before {
+			transform: rotate(var(--cue-angle, 0deg));
+			content: "";
+			position: absolute;
+			inset: 0;
+			background: url("./vinyl.svg") center / contain no-repeat;
+		}
+		& span { background: var(--riot-print); color: var(--riot-ink); width: 24px; height: 24px; }
+		& .backed { box-shadow: 0 0 0 2px var(--riot-ink); }
+		& :where(span svg) { width: 15px; height: 15px; }
+		&:focus-visible { outline: 2px solid var(--activity); outline-offset: 2px; }
+	}
+	& :is(.audio-deck, .video-deck) .rate {
+		background: var(--riot-paper);
+		color: var(--riot-ink);
+		border-radius: 1px;
+		font-weight: 850;
+		font-style: italic;
+		&.changed { background: var(--activity); }
+	}
+	& :is(.audio-deck, .video-deck) .media-volume {
+		appearance: none;
+		cursor: pointer;
+		background: linear-gradient(90deg, var(--activity) var(--fill), var(--border-strong) var(--fill)) center / 100% 4px no-repeat;
+		&::-webkit-slider-thumb {
+			appearance: none;
+			width: 9px;
+			height: 16px;
+			transform: skewX(-10deg);
+			background: var(--riot-paper);
+			border: 2px solid var(--riot-ink);
+		}
+		&::-moz-range-thumb {
+			width: 7px;
+			height: 14px;
+			border-radius: 0;
+			background: var(--riot-paper);
+			border: 2px solid var(--riot-ink);
+		}
+	}
+	& :is(.audio-deck, .video-deck) .media-timeline {
+		position: relative;
+		&::before, &::after {
+			content: "";
+			position: absolute;
+			pointer-events: none;
+		}
+		&::before {
+			inset: 6px 2px;
+			background: linear-gradient(to right, var(--brand-500) var(--fill), var(--neutral-40) var(--fill));
+			mask: repeating-linear-gradient(90deg, black 0 3px, transparent 3px 5px) center / 100% 58% no-repeat,
+				repeating-linear-gradient(90deg, black 0 3px, transparent 3px 20px);
+			transform: skewX(-12deg);
+		}
+		&::after {
+			inset: 3px auto 3px clamp(0px, var(--fill) - 5px, 100% - 10px);
+			width: 10px;
+			background: var(--activity);
+			clip-path: polygon(0 0, 100% 0, 67% 35%, 57% 100%, 25% 100%, 36% 35%);
+		}
+		&:has(:focus-visible) { outline: 2px solid var(--riot-paper); outline-offset: 0; }
+	}
+	& .video-stage {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		align-items: center;
+		min-width: 0;
+		width: 100%;
+		max-height: 100%;
+		& > video { min-height: 0; object-fit: contain; max-width: 100%; }
+		& > video:not([controls]) { cursor: pointer; }
+		&:fullscreen { height: 100%; justify-content: center; background: var(--riot-ink); }
+		&:fullscreen > video { width: 100%; height: 100%; max-height: 100%; }
+	}
+	& .video-deck {
+		width: min(100%, 840px);
+		container-type: inline-size;
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 0 6px;
+		padding: 4px 8px;
+		background: var(--bg-input);
+		border-block: 1px solid var(--border-subtle);
+		color: var(--riot-paper);
+		font: 600 11px var(--font-mono);
+		font-variant-numeric: tabular-nums;
+		flex: none;
+		&.native {
+			z-index: 1;
+			position: absolute;
+			right: 6px;
+			top: 6px;
+			width: auto;
+			container-type: normal;
+			padding: 0;
+		}
+		& button {
+			display: grid;
+			place-items: center;
+			min-width: 30px;
+			height: 34px;
+			cursor: pointer;
+			flex: none;
+		}
+		& .time { white-space: nowrap; }
+		& .total { color: var(--text-tertiary); }
+		& .rate { width: 38px; height: 26px; }
+		& .media-volume { width: 60px; height: 32px; }
+		& .media-timeline {
+			min-width: 0;
+			flex: 1;
+			height: 32px;
+			& input { width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+		}
+		& :is(button, input):focus-visible { outline: 2px solid var(--activity); outline-offset: 1px; }
+		@container (max-width: 475px) {
+			& .media-volume { display: none; }
+			& .media-timeline { order: -1; flex-basis: 100%; height: 28px; }
+			& .time { margin-right: auto; }
+		}
+		@container (max-width: 305px) {
+			& .total { display: none; }
+		}
+		@container (max-width: 255px) {
+			& .rate { display: none; }
+		}
+		@container (max-width: 205px) {
+			& .time { display: none; }
+		}
+		@media (pointer: coarse) {
+			@container (min-width: 256px) {
+				& button { min-width: 38px; height: 40px; }
+				& .rate { height: 32px; }
+			}
+		}
+	}
+	& :is(.replay-bar, .video-deck) .media-transport {
+		background: url("./play-key.svg") center / contain no-repeat;
+		color: var(--riot-ink);
+		& svg { fill: currentColor; stroke-width: 3; }
+		&[data-playing="true"] {
+			background-image: url("./burst.svg");
+			& svg { background: var(--activity); border-radius: 2px; }
+		}
+	}
+	& .board-media-player { border-color: var(--riot-paper); border-radius: 2px; }
+	& .board-media-toolbar { background: var(--bg-input); border-bottom: 2px solid var(--riot-print); }
+	& .board-video-player .video-stage { height: 100%; padding-top: 40px; }
+	& .board-video-player .video-stage:not(:fullscreen) .video-deck.native { top: 44px; }
+	& .board-video-player .video-stage:fullscreen { padding-top: 0; }
+	& .filmstrip .thumb { border-radius: 1px; }
+	& .filmstrip .thumb.active { outline: 2px solid var(--activity); box-shadow: 2px 2px var(--riot-print); }
+	& .replay-bar .replay-progress { background: var(--riot-print); border-radius: 0; }
+	& .replay-bar .replay-time { font-family: var(--font-mono); color: var(--riot-paper); }
+	& .replay-steps .replay-step.is-current { background: var(--brand-bg); color: var(--brand); }
+	@media (hover: hover) {
+		& .video-deck button:not(.media-transport, .rate):hover, & .board-media-toolbar .board-media-action:hover:not(:disabled) {
+			background: var(--riot-paper);
+			color: var(--riot-ink);
+		}
+	}
+	@media (prefers-reduced-motion: no-preference) {
+		& .audio-deck[data-playing="true"] .transport:not([data-cover])::before { animation: riot-cue 280ms var(--ease-out); }
+		& .media-transport:active { transform: scale(0.95); }
+	}
+}
+@keyframes riot-cue {
+	from { transform: rotate(-90deg); }
+}

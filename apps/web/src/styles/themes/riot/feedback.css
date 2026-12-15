@@ -8,52 +8,29 @@
 		animation: none;
 		transform: skew(-18deg);
 	}
-	& .checkpoint-stamp {
-		border: 1px solid currentColor;
-		border-radius: 1px;
-		font-weight: 800;
-		transform: rotate(-4deg);
-	}
-	& .copy-feedback.copied {
-		background: var(--activity);
-		color: var(--riot-ink);
-		transition: none;
-		& > svg { color: inherit; }
-	}
 	& .toast-surface.restore-feedback {
 		background: var(--riot-paper);
 		color: var(--riot-ink);
 	}
-	& .composer-submit .submit-arrow { transition: none; }
 
 	@media (prefers-reduced-motion: no-preference) {
 		& :is(.primary-key, .secondary-key, .danger-key):not(:disabled, [aria-disabled="true"]) {
 			&::after { transition: transform var(--motion-touch) var(--ease-out); }
 			&:active::after { transform: translate(1px, 2px); }
 		}
-		& .composer-submit[data-stop] .submit-arrow { animation: riot-launch 140ms var(--ease-out); }
-		& :is(.copy-feedback.copied, [data-copied]) > svg { animation: riot-pull 160ms var(--ease-out); }
+		& [data-copied] > svg { animation: riot-pull 160ms var(--ease-out); }
 		& .status-glyph[data-tone="activity"][data-shape="dot"][data-motion="active"] > span:first-child {
 			animation: riot-ignite 180ms var(--ease-out);
 		}
-		& .checkpoint-stamp { animation: riot-stamp 240ms var(--ease-out); }
 		& .restore-feedback { animation: riot-rewind 240ms var(--ease-out); }
 	}
 }
 
-@keyframes riot-launch {
-	from { opacity: 1; }
-	to { transform: translate(6px, -9px) rotate(32deg); opacity: 0; }
-}
 @keyframes riot-pull {
 	from { transform: translate(-4px, 3px) rotate(-15deg); opacity: 0.45; }
 }
 @keyframes riot-ignite {
 	from { transform: scale(1.55) rotate(-45deg); opacity: 0.5; }
-}
-@keyframes riot-stamp {
-	from { transform: scale(1.28) rotate(-9deg); opacity: 0.45; }
-	60% { transform: scale(0.96) rotate(-4deg); }
 }
 @keyframes riot-rewind {
 	from { transform: translateX(12px) rotate(3deg); opacity: 0.55; }

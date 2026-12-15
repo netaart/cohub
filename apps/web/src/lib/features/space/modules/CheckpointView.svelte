@@ -424,7 +424,8 @@ onDestroy(() => {
 						</button>
 						<button
 							type="submit"
-							class="inline-flex min-h-9 items-center gap-2 rounded-[6px] bg-brand px-3.5 py-2 text-[12px] font-medium text-brand-contrast-fg transition-colors hover:bg-brand-hover disabled:opacity-50"
+							class="checkpoint-submit primary-key min-h-9 gap-2 px-3.5 py-2 text-[12px]"
+							aria-busy={checkpointCreateSubmitting}
 							disabled={checkpointCreateSubmitting}
 						>
 							{#if checkpointCreateSubmitting}
@@ -463,7 +464,7 @@ onDestroy(() => {
 					<header class="flex flex-col gap-4 border-b border-border-subtle/70 pb-5 lg:flex-row lg:items-start lg:justify-between">
 						<div class="min-w-0 space-y-3">
 							<div class="flex flex-wrap items-center gap-2">
-								<span class="checkpoint-stamp inline-flex items-center gap-1.5 rounded-full bg-brand/10 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-brand">
+								<span data-completed={page.state.completedCheckpointId === checkpointDetail.id || undefined} class="checkpoint-stamp inline-flex items-center gap-1.5 rounded-full bg-brand/10 px-2 py-1 text-[10px] font-medium uppercase tracking-wider text-brand">
 									<GitCommitHorizontal class="h-3 w-3" />
 									{m.common_save({}, { locale })}
 								</span>

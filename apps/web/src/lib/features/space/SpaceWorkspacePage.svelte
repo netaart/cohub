@@ -47,6 +47,7 @@ import {
 import { reconcileSpaceFsSequence } from "#lib/cache/space-fs-sequence.ts";
 import AccessStateView from "#lib/components/AccessStateView.svelte";
 import CenteredLoading from "#lib/components/CenteredLoading.svelte";
+import OperationMark from "#lib/components/OperationMark.svelte";
 import ResizeHandle from "#lib/components/ResizeHandle.svelte";
 import ResourceLabelPicker from "#lib/components/ResourceLabelPicker.svelte";
 import UserIdentity from "#lib/components/UserIdentity.svelte";
@@ -873,8 +874,8 @@ async function loadPublishedAppMeta(appId: string) {
 	return (await loadAppPreview(sdk.apps, appId)).app.meta ?? null;
 }
 
-function showWorkspaceNotice(message: string) {
-	workspaceNotice = message;
+function showWorkspaceNotice(message: string, action?: "delete") {
+	workspaceNotice = { message, action };
 	if (workspaceNoticeTimer) clearTimeout(workspaceNoticeTimer);
 	workspaceNoticeTimer = setTimeout(() => {
 		workspaceNotice = null;
@@ -1056,7 +1057,9 @@ const inlinePortPreview = $derived(portPreview.preview);
 const inlinePortTabs = $derived(portPreview.previews);
 const activeInlinePort = $derived(portPreview.activePort);
 const portReadyToast = $derived(portPreview.readyToast);
-let workspaceNotice = $state<string | null>(null);
+let workspaceNotice = $state<{ message: string; action?: "delete" } | null>(
+	null,
+);
 let workspaceNoticeTimer: ReturnType<typeof setTimeout> | null = null;
 const spaceStatus = createSpaceStatusController({
 	getSpaceId: () => spaceId,
@@ -2457,8 +2460,13 @@ function handleDownloadNode(node: SpaceFsNode) {
 	fileWorkspace.handleDownloadNode(node);
 }
 async function handleDeleteNode(node: SpaceFsNode) {
+	const origin = spaceId;
 	const deleted = await fileWorkspace.handleDeleteNode(node);
-	if (!deleted) return;
+	if (!deleted || origin !== spaceId) return;
+	showWorkspaceNotice(
+		m.file_deleted_notice({ name: node.name }, { locale: getLocale() }),
+		"delete",
+	);
 	boardPreview.closeBoardsAtPath(node.path, node.type === "dir");
 	appPreview.closeFilesAtPath(node.path, node.type === "dir");
 }
@@ -3569,11 +3577,15 @@ const headerActions = {
 	/>
 {/if}
 {#if workspaceNotice}
-	<div class="workspace-notice toast-surface pointer-events-none">
-		{workspaceNotice}
-	</div>
+	{#key workspaceNotice}
+		<div role="status" class="workspace-notice toast-surface pointer-events-none">
+			{#if workspaceNotice.action}<OperationMark operation={workspaceNotice.action} />{/if}
+			<span class="break-words">{workspaceNotice.message}</span>
+		</div>
+	{/key}
 {:else if spaceStatus.restored}
 	<div role="status" class="workspace-notice toast-surface restore-feedback pointer-events-none">
+		<OperationMark operation="restore" />
 		{m.cp_restore_ready({}, { locale: getLocale() })}
 	</div>
 {/if}
@@ -3891,7 +3903,7 @@ const headerActions = {
   .workspace-notice {
     position: fixed;
     right: 1rem;
-    bottom: 1rem;
+    bottom: calc(1rem + var(--safe-area-bottom, 0px));
     z-index: var(--z-workspace-toast);
     max-width: min(22rem, calc(100vw - 2rem));
     color: var(--color-text-secondary);

@@ -1,0 +1,173 @@
+[data-theme="riot"] {
+	& .composer-surface .voice-record-button { margin-right: 4px; }
+	& .voice-record-button[data-voice] {
+		position: relative;
+		isolation: isolate;
+		border: none;
+		box-shadow: none;
+		background: transparent;
+		& > svg { visibility: hidden; }
+		&::before, &::after {
+			content: "";
+			pointer-events: none;
+			position: absolute;
+			inset: 3%;
+			background: url("./mic.svg") center / contain no-repeat;
+		}
+		&::after {
+			inset: -13%;
+			background-image: url("./signal.svg");
+			opacity: 0;
+		}
+		&[data-voice="idle"]::before { transform: rotate(-23deg) scale(0.84); }
+		&[data-voice="starting"]::before { opacity: 0.65; }
+		&[data-voice="listening"] {
+			&::after { opacity: 1; }
+			&::before { transform: rotate(-12deg); }
+		}
+		&:focus-visible { outline: 2px solid var(--activity); }
+	}
+
+	& .operation-mark {
+		position: relative;
+		display: inline-block;
+		isolation: isolate;
+		width: 46px;
+		height: 42px;
+		flex: none;
+		pointer-events: none;
+		&::before, &::after {
+			content: "";
+			position: absolute;
+			inset: 0;
+			background: center / contain no-repeat;
+		}
+		&[data-operation="restore"] {
+			&::before {
+				inset: 18% 14% 13%;
+				background: var(--riot-print);
+				clip-path: polygon(0 50%, 50% 0, 50% 40%, 100% 0, 100% 100%, 50% 60%, 50% 100%);
+			}
+			& > span {
+				position: absolute;
+				inset: 0;
+				background: url("./cassette.svg") center / contain no-repeat;
+				&::before, &::after {
+					content: "";
+					position: absolute;
+					width: 12%;
+					aspect-ratio: 1;
+					background: var(--riot-ink);
+					clip-path: polygon(0 36%, 36% 36%, 36% 0, 64% 0, 64% 36%, 100% 36%, 100% 64%, 64% 64%, 64% 100%, 36% 100%, 36% 64%, 0 64%);
+				}
+				&::before { left: 22%; top: 41%; }
+				&::after { left: 64%; top: 33%; }
+			}
+		}
+		&[data-operation="delete"] {
+			&::before {
+				inset: -9% 26% 48%;
+				transform: rotate(8deg);
+				background-image: url("./ticket.svg");
+			}
+			&::after { top: 15%; background-image: url("./shredder.svg"); }
+			& > span {
+				position: absolute;
+				inset: 66% 29% 0 27%;
+				z-index: 1;
+				background: var(--riot-paper);
+				transform-origin: top;
+				clip-path: polygon(0 0, 100% 0, 98% 80%, 83% 100%, 77% 4%, 69% 92%, 56% 85%, 52% 6%, 44% 100%, 31% 85%, 26% 6%, 21% 75%, 9% 90%);
+			}
+		}
+	}
+	& .workspace-notice:has(.operation-mark) {
+		display: flex;
+		align-items: center;
+		gap: 12px;
+		font-weight: 650;
+		overflow-wrap: anywhere;
+	}
+
+	& .space-identity {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 8px;
+		& > div { min-width: 0; margin: 0; }
+		& h1 {
+			font-weight: 870;
+			color: var(--riot-paper);
+			text-shadow: 1px 2px var(--riot-ink), 2px 3px var(--riot-print);
+		}
+		&::after {
+			content: "";
+			flex: 0 0 clamp(72px, 32%, 260px);
+			aspect-ratio: 530 / 214;
+			background: url("./courier.svg?no-inline") right center / contain no-repeat;
+			pointer-events: none;
+		}
+	}
+	& .new-chat-profile-body .new-chat-profile-stat strong { color: var(--brand-300); }
+	& .composer-surface[data-running="true"] {
+		background-image: repeating-linear-gradient(115deg, var(--activity) 0 5px, var(--riot-ink) 5px 8px);
+	}
+	& .composer-surface:focus-within { caret-color: var(--brand); }
+	@media (max-height: 510px) {
+		& .space-identity::after { display: none; }
+		& .composer-activity { width: 48px; top: -9px; }
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	[data-theme="riot"] {
+		& .voice-record-button[data-voice]::before { transition: transform 160ms var(--ease-out); }
+		& .voice-record-button[data-voice="listening"]::after {
+			transform: scale(calc(0.87 + var(--voice-level, 0) * 0.32));
+			transition: transform 90ms var(--ease-out);
+		}
+		& .operation-mark[data-play][data-operation="restore"] {
+			&::before { animation: riot-spool 280ms var(--ease-out); }
+			& > span {
+				animation: riot-reassemble 280ms var(--ease-out);
+				&::before, &::after { animation: riot-reel 280ms var(--ease-out); }
+			}
+		}
+		& .operation-mark[data-play][data-operation="delete"] {
+			&::before { animation: riot-feed 260ms var(--ease-out) both; }
+			&::after { animation: riot-chop 260ms var(--ease-out); }
+			& > span { animation: riot-strips 280ms var(--ease-out); }
+		}
+		@media (hover: hover) {
+			& .voice-record-button[data-voice="idle"]:hover:not(:disabled)::before { transform: rotate(-8deg); }
+			& .composer-submit:not(:disabled, [data-stop], [aria-busy="true"]):hover::after { transform: translate(1px, -2px) rotate(4deg); }
+		}
+	}
+}
+
+@keyframes riot-reel {
+	from { transform: rotate(270deg); }
+}
+@keyframes riot-strips {
+	0%, 37% { transform: scaleY(0.05); opacity: 0; }
+	75% { transform: scaleY(1.16) skewX(-8deg); opacity: 1; }
+}
+@keyframes riot-feed {
+	0% { transform: translateY(-32%) rotate(-16deg); }
+	45% { transform: translateY(8%); opacity: 1; }
+	100% { transform: translateY(65%); opacity: 0; }
+}
+@keyframes riot-chop {
+	38% { transform: rotate(-5deg); }
+	55% { transform: translateY(5%) scaleY(0.86); }
+	72% { transform: rotate(4deg) scaleY(1.12); }
+}
+@keyframes riot-spool {
+	from { transform: translateX(44%); opacity: 0; }
+	40% { transform: translateX(-24%); opacity: 1; }
+	to { transform: translateX(-65%); opacity: 0; }
+}
+@keyframes riot-reassemble {
+	from { transform: translateX(42%) rotate(14deg); opacity: 0; }
+	55% { transform: translateX(-11%) rotate(-6deg); opacity: 1; }
+}

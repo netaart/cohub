@@ -12,8 +12,10 @@ import {
 import { untrack } from "svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { screenVariantSize } from "#lib/media/media-info.ts";
+import { mediaClock as clock, nextPlaybackRate } from "#lib/media/playback.ts";
 import { m } from "#lib/paraglide/messages.js";
 import MediaImage from "#lib/resource-kit/MediaImage.svelte";
+import { usesMediaDeck } from "#lib/theme.svelte.ts";
 
 let {
 	src,
@@ -40,7 +42,6 @@ let {
 } = $props();
 
 const locale = $derived(getLocale());
-const rates = [0.75, 1, 1.25, 1.5, 2];
 const artwork = $derived(
 	cover
 		? mediaPreviewCandidates(
@@ -73,13 +74,6 @@ const muteAction = $derived(
 	muted ? m.media_unmute({}, { locale }) : m.media_mute({}, { locale }),
 );
 
-function clock(value: number) {
-	const total = Math.floor(value);
-	const hours = Math.floor(total / 3600);
-	const minutes = String(Math.floor(total / 60) % 60);
-	return `${hours ? `${hours}:${minutes.padStart(2, "0")}` : minutes}:${String(total % 60).padStart(2, "0")}`;
-}
-
 function play(audio: HTMLAudioElement) {
 	void audio.play().catch((error) => {
 		if (
@@ -92,8 +86,46 @@ function play(audio: HTMLAudioElement) {
 	});
 }
 
-function toggle() {
-	if (!element) return;
+const canCue = $derived(usesMediaDeck() && duration > 0 && !failed);
+let cue: { id: number; x: number; start: number } | null = null;
+let dragged = false;
+
+function startCue(event: PointerEvent) {
+	if (!event.isPrimary || event.button !== 0) return;
+	dragged = false;
+	if (!canCue) return;
+	transport.setPointerCapture(event.pointerId);
+	cue = { id: event.pointerId, x: event.clientX, start: time };
+}
+
+function moveCue(event: PointerEvent) {
+	if (!cue || event.pointerId !== cue.id) return;
+	const offset = event.clientX - cue.x;
+	if (!dragged && Math.abs(offset) < 6) return;
+	dragged = true;
+	draft = Math.max(
+		0,
+		Math.min(duration, cue.start + offset * Math.min(duration / 160, 0.1)),
+	);
+}
+
+function endCue(event: PointerEvent) {
+	if (cue?.id !== event.pointerId) return;
+	cue = null;
+	if (
+		event.type === "pointerup" &&
+		dragged &&
+		element &&
+		draft !== null &&
+		canCue
+	) {
+		element.currentTime = time = draft;
+	}
+	draft = null;
+}
+
+function toggle(event: MouseEvent) {
+	if (!element || (event.detail > 0 && dragged)) return;
 	if (failed) {
 		failed = false;
 		element.load();
@@ -114,6 +146,7 @@ $effect(() => {
 	time = 0;
 	duration = Number.isFinite(audio.duration) ? audio.duration : 0;
 	playing = !audio.paused;
+	cue = null;
 	failed = !!audio.error;
 	waiting = false;
 	draft = null;
@@ -131,7 +164,8 @@ $effect(() => {
 </script>
 
 <div
-	class="player"
+	class="player audio-deck"
+	data-playing={playing && !waiting && !failed}
 	class:compact
 	role="group"
 	aria-label={title || m.media_filter_audio({}, { locale })}
@@ -162,7 +196,23 @@ $effect(() => {
 			}}
 		></audio>
 	{/key}
-	<button bind:this={transport} type="button" class="transport" title={action} aria-label={action} onclick={toggle}>
+	<button
+		bind:this={transport}
+		type="button"
+		class="transport media-transport"
+		data-playing={playing}
+		data-cover={artwork.length > 0 || undefined}
+		data-cue={canCue || undefined}
+		style:--cue-angle={draft !== null ? `${(draft - time) * 24}deg` : undefined}
+		title={canCue ? m.media_disc_hint({ action }, { locale }) : action}
+		aria-label={action}
+		onpointerdown={startCue}
+		onpointermove={moveCue}
+		onpointerup={endCue}
+		onlostpointercapture={endCue}
+		onpointercancel={endCue}
+		onclick={toggle}
+	>
 		{#if artwork.length}
 			<MediaImage candidates={artwork} class="absolute inset-0 h-full w-full object-cover" />
 		{/if}
@@ -196,7 +246,7 @@ $effect(() => {
 		{#if failed}
 			<span role="alert" class="text-error-soft">{m.audio_playback_failed({}, { locale })}</span>
 		{:else}
-			<div class="ruler" class:dragging={draft !== null} style:--fill="{progress}%">
+			<div class="ruler media-timeline" class:dragging={draft !== null} style:--fill="{progress}%">
 				<input
 					type="range"
 					min="0"
@@ -226,7 +276,7 @@ $effect(() => {
 					aria-label="{m.audio_playback_speed({}, { locale })} {rate}×"
 					onclick={() => {
 						if (element)
-							element.playbackRate = rate = rates[(rates.indexOf(rate) + 1) % rates.length] ?? 1;
+							element.playbackRate = rate = nextPlaybackRate(rate);
 					}}
 				>
 					{rate}×
@@ -242,7 +292,8 @@ $effect(() => {
 					{#if muted}<VolumeX size={15} />{:else}<Volume2 size={15} />{/if}
 				</button>
 				<input
-					class="volume"
+					class="volume media-volume"
+					style:--fill="{muted ? 0 : volume * 100}%"
 					type="range"
 					min="0"
 					max="100"

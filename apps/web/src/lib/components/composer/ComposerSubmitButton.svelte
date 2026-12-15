@@ -8,6 +8,7 @@ const {
 	disabled = false,
 	loading = false,
 	stop = false,
+	submission = 0,
 	buttonType = "submit",
 	onclick,
 }: {
@@ -15,8 +16,9 @@ const {
 	disabled?: boolean;
 	loading?: boolean;
 	stop?: boolean;
+	submission?: number;
 	buttonType?: "button" | "submit";
-	onclick?: () => void;
+	onclick?: (event: MouseEvent) => void;
 } = $props();
 
 let showSpinner = $state(false);
@@ -40,6 +42,9 @@ $effect(() => {
 	aria-busy={loading}
 	{onclick}
 >
+	{#if submission}
+		{#key submission}<span class="submit-feedback hidden" aria-hidden="true"></span>{/key}
+	{/if}
 	{#if loading && showSpinner}
 		<Spinner class="h-4 w-4" />
 	{:else}

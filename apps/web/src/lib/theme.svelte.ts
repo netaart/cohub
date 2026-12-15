@@ -1,3 +1,4 @@
+import { untrack } from "svelte";
 import { CUSTOM_THEME_CHANGED_EVENT } from "#lib/custom-theme/events.ts";
 import { syncSystemChromeColor } from "#lib/system-chrome.ts";
 import {
@@ -15,7 +16,11 @@ export type { ResolvedTheme, ThemeMode } from "#lib/theme-registry.ts";
 // --- Reactive state (Svelte 5 runes) ---
 let _mode = $state<ThemeMode>("system");
 let _resolved = $state<ResolvedTheme>("dark");
-let pin: { theme: ResolvedTheme } | null = null;
+let pin = $state.raw<{ theme: ResolvedTheme } | null>(null);
+
+export function usesMediaDeck() {
+	return (pin?.theme ?? _resolved) === "riot";
+}
 
 function syncChrome() {
 	syncSystemChromeColor(THEME_COLOR[pin?.theme ?? _resolved]);
@@ -54,7 +59,7 @@ export function setTheme(mode: ThemeMode) {
 export function pinTheme(theme: ResolvedTheme): () => void {
 	const current = { theme };
 	pin = current;
-	paint();
+	untrack(paint);
 	return () => {
 		if (pin !== current) return;
 		pin = null;

@@ -4,6 +4,7 @@ import type { Snippet } from "svelte";
 import AudioPlayer from "#lib/components/AudioPlayer.svelte";
 import ImageViewer from "#lib/components/ImageViewer.svelte";
 import MarkdownView from "#lib/components/MarkdownView.svelte";
+import VideoPlayer from "#lib/components/VideoPlayer.svelte";
 import type { PreviewCaptureTarget } from "#lib/features/preview-mark/index.ts";
 import { filePreviewModel } from "#lib/file-preview-model.ts";
 import { formatBytes } from "#lib/format-bytes.ts";
@@ -12,7 +13,6 @@ import { createLazyModuleLoader, pending } from "#lib/lazy-module.ts";
 import { screenVariantSize } from "#lib/media/media-info.ts";
 import { fileModelSource } from "#lib/model3d/file-source.ts";
 import { m } from "#lib/paraglide/messages.js";
-import MediaVideo from "#lib/resource-kit/MediaVideo.svelte";
 import type { FileView } from "#lib/space-file-text.ts";
 import type { ResolveWorkspaceAsset } from "#lib/workspace-assets.ts";
 import type {
@@ -232,18 +232,17 @@ const modelSource = $derived(fileModelSource(file, resolveWorkspaceAsset));
 		</div>
 	{:else if model.kind === "video" && model.mediaUrl}
 		<div class="flex min-h-0 flex-1 items-center justify-center p-4">
-			<MediaVideo
+			<VideoPlayer
 				src={model.mediaUrl}
 				size={screenVariantSize(1024)}
 				naturalWidth={file.media?.width}
 				naturalHeight={file.media?.height}
-				controls
 				playsinline
 				aria-label={file.name}
 				class="max-h-full max-w-full rounded-md"
 			>
 				<track kind="captions" />
-			</MediaVideo>
+			</VideoPlayer>
 		</div>
 	{:else if model.kind === "audio" && model.mediaUrl}
 		<div class="flex min-h-0 flex-1 items-center justify-center p-4">

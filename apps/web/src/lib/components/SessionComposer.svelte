@@ -273,6 +273,7 @@ const modeLabel = (item: ComposerMode) => modeLabels[item];
 
 let rootEl = $state<HTMLDivElement | null>(null);
 let surfaceEl = $state<HTMLElement | null>(null);
+let submission = $state(0);
 let textareaEl = $state<HTMLTextAreaElement | null>(null);
 let mentionMirrorEl = $state<HTMLDivElement | null>(null);
 let fileInputEl = $state<HTMLInputElement | null>(null);
@@ -755,6 +756,7 @@ function submitDraft() {
 		return;
 	}
 	closeVoiceInput();
+	submission++;
 	onsubmit();
 	// Keep typing on desktop; dismiss the keyboard on mobile.
 	if (isMobileComposerInput()) textareaEl?.blur();
@@ -1680,7 +1682,7 @@ const hideQuickActionsForShortViewport = $derived(
 		{#if voiceCall}
 			<VoiceCallBar call={voiceCall} bind:orb={voiceCallOrb} />
 		{:else}
-		<ComposerSurface bind:element={surfaceEl} onsubmit={submitDraft}>
+		<ComposerSurface bind:element={surfaceEl} running={isRunning} onsubmit={submitDraft}>
 			{#if viewportContexts.length > 0}
 				<div class="mb-1.5 px-3 pt-1" data-drawer-swipe-ignore>
 					<ViewportContextBlocks
@@ -1947,7 +1949,7 @@ const hideQuickActionsForShortViewport = $derived(
 							{#if onpickattachment}
 								<button
 									type="button"
-									class="icon-key -ml-2 flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
+									class="composer-attach icon-key -ml-2 flex h-8.5 w-8.5 shrink-0 items-center justify-center rounded-full text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-50"
 									onclick={() => fileInputEl?.click()}
 									disabled={disabled || sending}
 									title={m.composer_add_attachment({}, { locale })}
@@ -2057,6 +2059,7 @@ const hideQuickActionsForShortViewport = $derived(
 							<button
 								type="button"
 								bind:this={voiceButtonEl}
+								data-voice={voiceCallArmed ? undefined : voiceState}
 								class={`voice-record-button relative flex h-9 w-9 shrink-0 items-center justify-center rounded-full border disabled:cursor-not-allowed disabled:opacity-50 ${voiceState === 'listening' || voiceCallArmed ? 'voice-record-button-live border-brand/45 bg-brand text-brand-contrast-fg' : voiceState === 'idle' ? 'border-transparent text-text-tertiary hover:bg-bg-hover hover:text-text-primary' : 'border-border-subtle bg-bg-hover-strong text-text-secondary'}`}
 								disabled={voiceState === "idle" && (disabled || sending)}
 								title={voiceState === "idle" ? m.composer_start_voice({}, { locale }) : m.composer_stop_voice({}, { locale })}
@@ -2075,6 +2078,7 @@ const hideQuickActionsForShortViewport = $derived(
 							</button>
 							<ComposerSubmitButton
 								label={showAbort ? m.composer_stop_generation({}, { locale }) : m.composer_send({}, { locale })}
+								{submission}
 								stop={showAbort}
 								loading={showAbort ? aborting : sending}
 								disabled={showAbort ? disabled || aborting : submitDisabled}

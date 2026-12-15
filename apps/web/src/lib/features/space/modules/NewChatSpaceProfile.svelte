@@ -225,7 +225,7 @@ function userTitle(
 
 <section class="new-chat-profile-panel pointer-events-auto mx-auto w-full max-w-4xl px-4 pt-[clamp(1.25rem,5dvh,2.5rem)] pb-4 sm:px-6 sm:pt-[clamp(2.25rem,7dvh,4.5rem)] sm:pb-6" class:expanded aria-label="Space profile">
 	<div bind:this={contentEl} class="space-y-5 sm:space-y-7">
-		<header class="new-chat-profile-fragment space-y-3.5 sm:space-y-4" style:animation-delay="20ms">
+		<header class="space-identity new-chat-profile-fragment space-y-3.5 sm:space-y-4" style:animation-delay="20ms">
 			<div class="flex items-start gap-3 sm:gap-4">
 				<SpaceAvatar name={spaceName} profile={space?.publicProfile} seed={spaceId} size="lg" loading="eager" class="mt-0.5 h-10 w-10 rounded-[12px] sm:mt-1 sm:h-12 sm:w-12 sm:rounded-[14px]" />
 				<div class="min-w-0 flex-1 pt-0.5">

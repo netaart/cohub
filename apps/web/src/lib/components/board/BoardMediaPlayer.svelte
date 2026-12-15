@@ -10,10 +10,10 @@ import type { BoardAssetSource } from "#lib/board/board-asset-source.ts";
 import { playableBoardMediaList } from "#lib/board/board-media-playback.ts";
 import type { BoardEditor } from "#lib/board/editor.svelte.ts";
 import AudioPlayer from "#lib/components/AudioPlayer.svelte";
+import VideoPlayer from "#lib/components/VideoPlayer.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { screenVariantSize } from "#lib/media/media-info.ts";
 import { m } from "#lib/paraglide/messages.js";
-import MediaVideo from "#lib/resource-kit/MediaVideo.svelte";
 
 const {
 	editor,
@@ -35,7 +35,7 @@ const locale = $derived(getLocale());
 
 let videoEl: HTMLVideoElement | null = $state(null);
 let audioEl: HTMLAudioElement | null = $state(null);
-let audioPlayer: ReturnType<typeof AudioPlayer> | undefined;
+let audioPlayer = $state<ReturnType<typeof AudioPlayer>>();
 const mediaEl = $derived<HTMLMediaElement | null>(videoEl ?? audioEl);
 let activeMediaId = $state<string | null>(null);
 let activeItemId: string | null = null;
@@ -265,15 +265,15 @@ function stopPropagation(event: Event) {
 		{#if src}
 			{#key `${playingId}:${media.id}:${src}`}
 				{#if media.kind === "video"}
-					<MediaVideo
+					<VideoPlayer
 						bind:element={videoEl}
 						class="board-video-el"
+						nativeOnly={layout.width < 240 || layout.height < 160}
 						{src}
 						size={posterSize}
 						{poster}
 						naturalWidth={natural?.width}
 						naturalHeight={natural?.height}
-						controls
 						playsinline
 						preload="metadata"
 						aria-label={media.title}
@@ -281,7 +281,7 @@ function stopPropagation(event: Event) {
 						onerror={handleMediaError}
 					>
 						<track kind="captions" src="data:text/vtt,WEBVTT" srclang="en" label="Captions" />
-					</MediaVideo>
+					</VideoPlayer>
 				{:else}
 					<div class="board-audio-content">
 						<AudioPlayer

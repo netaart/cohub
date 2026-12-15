@@ -1,10 +1,12 @@
 <script lang="ts">
 let {
 	children,
+	running,
 	onsubmit,
 	element = $bindable(null),
 }: {
 	children: import("svelte").Snippet;
+	running?: boolean;
 	onsubmit?: (event: SubmitEvent) => void;
 	element?: HTMLElement | null;
 } = $props();
@@ -17,15 +19,18 @@ const surfaceClass =
 	<form
 		bind:this={element}
 		class={surfaceClass}
+		data-running={running}
 		onsubmit={(event) => {
 			event.preventDefault();
 			onsubmit(event);
 		}}
 	>
+		{#if running !== undefined}<span class="composer-activity" aria-hidden="true"></span>{/if}
 		{@render children()}
 	</form>
 {:else}
-	<div bind:this={element} class={surfaceClass}>
+	<div bind:this={element} class={surfaceClass} data-running={running}>
+		{#if running !== undefined}<span class="composer-activity" aria-hidden="true"></span>{/if}
 		{@render children()}
 	</div>
 {/if}

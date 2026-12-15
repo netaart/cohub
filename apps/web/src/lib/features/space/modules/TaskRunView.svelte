@@ -15,9 +15,9 @@ import GenerationModelOutput from "#lib/components/generation/GenerationModelOut
 import MessageContentFlow from "#lib/components/MessageContentFlow.svelte";
 import { mediaLightbox } from "#lib/components/media-lightbox.ts";
 import UserIdentity from "#lib/components/UserIdentity.svelte";
+import VideoPlayer from "#lib/components/VideoPlayer.svelte";
 import { generationModelCards } from "#lib/generation/generation-model-cards.ts";
 import MediaImage from "#lib/resource-kit/MediaImage.svelte";
-import MediaVideo from "#lib/resource-kit/MediaVideo.svelte";
 import {
 	appActionInput,
 	appActionName,
@@ -148,6 +148,7 @@ $effect(() => {
 		withCurrentWindow(buildSpaceCheckpointRoute(spaceId, checkpointId)),
 		{
 			replace: true,
+			state: { completedCheckpointId: checkpointId },
 		},
 	);
 });
@@ -371,7 +372,7 @@ function userTitle(
 													/>
 												</button>
 											{:else if block.type === "video" && blockSrc}
-												<MediaVideo src={blockSrc} poster={output?.previewUrl} controls playsinline class="max-h-[60vh] w-full rounded-[6px]" size={OUTPUT_PREVIEW_SIZE}><track kind="captions" label={m.track_generated_video({}, { locale })} /></MediaVideo>
+												<VideoPlayer src={blockSrc} poster={output?.previewUrl} playsinline class="max-h-[60vh] w-full rounded-[6px]" size={OUTPUT_PREVIEW_SIZE}><track kind="captions" label={m.track_generated_video({}, { locale })} /></VideoPlayer>
 											{:else if block.type === "audio" && blockSrc}
 												<AudioPlayer
 													src={blockSrc}

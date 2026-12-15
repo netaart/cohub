@@ -29,6 +29,7 @@ import {
 	type MediaItem,
 	mediaLightbox,
 } from "#lib/components/media-lightbox.svelte.ts";
+import VideoPlayer from "#lib/components/VideoPlayer.svelte";
 import { isMobileComposerInput } from "#lib/composer-keyboard.ts";
 import { downloads, saveFile } from "#lib/downloads.svelte.ts";
 import {
@@ -53,7 +54,6 @@ import { remoteModelSource } from "#lib/model3d/remote-source.ts";
 import { EASE_OUT } from "#lib/motion.ts";
 import { m } from "#lib/paraglide/messages.js";
 import MediaImage from "#lib/resource-kit/MediaImage.svelte";
-import MediaVideo from "#lib/resource-kit/MediaVideo.svelte";
 
 const SLIDE_GAP_PX = 16;
 const SETTLE_MS = 220;
@@ -270,10 +270,19 @@ function closeThen(run: (() => void) | undefined) {
 
 // ─── Gestures ───
 
+function hasFullscreenMedia() {
+	const fullscreen = document.fullscreenElement;
+	return fullscreen && fullscreen !== rootEl && rootEl?.contains(fullscreen);
+}
+
 function canSwipeFrom(event: PointerEvent) {
-	if (zoomed || marking) return false;
+	if (zoomed || marking || hasFullscreenMedia()) return false;
 	const target = event.target instanceof Element ? event.target : null;
-	if (target?.closest("button, a, input, textarea, footer, [data-model-stage]"))
+	if (
+		target?.closest(
+			"button, a, input, textarea, footer, [data-model-stage], [data-media-controls]",
+		)
+	)
 		return false;
 	const video = target?.closest("video");
 	return (
@@ -320,6 +329,7 @@ function hitsMedia(x: number, y: number) {
 
 /** Close on taps outside the media; drags and content taps keep it open. */
 function onClick(event: MouseEvent) {
+	if (hasFullscreenMedia()) return;
 	const { clientX: x, clientY: y } = event;
 	if (press && Math.hypot(x - press.x, y - press.y) > CLICK_SLOP_PX) return;
 	const target = event.target instanceof Element ? event.target : null;
@@ -417,6 +427,7 @@ $effect(() => {
 $effect(() => {
 	if (!mediaLightbox.open) return;
 	function onKey(event: KeyboardEvent) {
+		if (hasFullscreenMedia()) return;
 		// Focused controls (seek and volume sliders, native video) own their keys.
 		const target = event.target instanceof Element ? event.target : null;
 		if (
@@ -554,13 +565,12 @@ $effect(() => {
 		{/if}
 	{:else if active && item.type === "video"}
 		<!-- svelte-ignore a11y_media_has_caption: Generated and shared videos carry no caption tracks. -->
-		<MediaVideo
+		<VideoPlayer
 			src={source.src}
 			poster={item.poster}
 			naturalWidth={item.width}
 			naturalHeight={item.height}
 			size={stageSize}
-			controls
 			autoplay
 			playsinline
 			aria-label={item.alt ?? m.media_preview({}, { locale })}

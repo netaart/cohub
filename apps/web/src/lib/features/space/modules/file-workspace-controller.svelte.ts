@@ -1621,7 +1621,10 @@ export function createFileWorkspaceController(
 			deletingPaths.has(node.path)
 		)
 			return false;
-		if (!confirm(`Delete ${node.name}?`)) return false;
+		const prompt =
+			node.type === "dir" ? m.folder_delete_confirm : m.file_delete_confirm;
+		if (!confirm(prompt({ name: node.name }, { locale: getLocale() })))
+			return false;
 		const context = getWorkspaceContext();
 		const parentPath = getParentDirPath(node.path);
 		deletingPaths.add(node.path);
