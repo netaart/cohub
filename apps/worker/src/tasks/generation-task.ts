@@ -23,6 +23,7 @@ import {
   GENERATION_BILLING_RETRY_TASK_TYPE,
   GENERATION_TASK_TYPE,
   TURN_SPEECH_TASK_TYPE,
+  type GenerationBillingPayer,
   type GenerationBillingRetryTaskData,
   type GenerationModelDiscountSnapshot,
   type GenerationPricingSnapshot,
@@ -39,6 +40,8 @@ import { modelCategoryFromDeclaration, normalizeUsageAttribution } from "@cohub/
 import { createGenerationTaskFetch } from "../generation-task-fetch.js";
 import { redisCommandClient } from "../redis.js";
 import { enqueueTask } from "./enqueue.js";
+import { generationBillingAttempt, parseGenerationBillingPayer } from "./generation-billing-attempt.js";
+import { parseGenerationTaskSubmission, runGenerationAttempt } from "./generation-submission.js";
 import { registerTask, type TaskHandler } from "./registry.js";
 import { finalizeGenerationSession, markGenerationSessionRunning } from "./generation-session.js";
 import { settleTurnSpeechTask } from "./turn-speech.js";
@@ -98,6 +101,8 @@ function parseGenerationTaskData(data: unknown): GenerationTaskData & { pricing:
     reserveHold: parseGenerationReserveHold(data.reserveHold),
     appId: typeof data.appId === "string" && data.appId ? data.appId : null,
     attribution: normalizeUsageAttribution(data.attribution),
+    submission: parseGenerationTaskSubmission(data.submission),
+    billingPayer: parseGenerationBillingPayer(data.billingPayer),
   };
 }
 
@@ -181,6 +186,8 @@ async function recordGenerationUsageBilling(input: {
   sessionId?: string | null;
   turnId?: string | null;
   payer: GenerationBillingRetryTaskData["payer"];
+  /** Stores the chosen payer before the debit when no hold or earlier run fixed it. */
+  pinPayer?: (payer: GenerationBillingPayer) => Promise<GenerationBillingPayer>;
   usage: GenerationUsageRecord;
 }): Promise<{ billing: GenerationUsageBilling; charged?: GenerationUsageRecord["charged"] }> {
   // An unpinned charge is priced for the user; the wallet router swaps in the wallet price if it pays.
@@ -220,6 +227,7 @@ async function recordGenerationUsageBilling(input: {
       attribution: input.usage.attribution,
       retryOnly: input.retryOnly,
       payer: input.payer,
+      ...(input.pinPayer ? { pinPayer: input.pinPayer } : {}),
       spaceId: input.spaceId,
       userId: input.userId,
       amountUsd,
@@ -344,13 +352,27 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
       model: data.model,
       attribution: data.attribution,
     };
-    const result = await withGenerationRetry(
-      () => client.generateResult({
-        model: data.model,
-        content: data.content,
-        parameters: data.parameters,
-        meta: data.meta,
-      }),
+    // A run that finds a provider task from an interrupted run waits for it instead of submitting again.
+    if (data.submission) {
+      console.info("[Generation] resuming provider task", { taskRunId, model: data.model, taskId: data.submission.taskId });
+    }
+    const { result, resumed } = await withGenerationRetry(
+      () =>
+        runGenerationAttempt({
+          job,
+          generate: (options) =>
+            client.generateResult(
+              {
+                model: data.model,
+                content: data.content,
+                parameters: data.parameters,
+                meta: data.meta,
+              },
+              options,
+            ),
+          onSubmissionRecordError: (error) =>
+            console.error("[Generation] failed to record the provider task", { taskRunId, model: data.model, error }),
+        }),
       {
         gatewayRequests: () => gatewayRequests,
         onRetry: async (error) => {
@@ -362,8 +384,10 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
 
     const providerUsage = usage;
     usage = null;
+    // A run that resumed the provider task bills like the first run; any other rerun keeps the retry rules.
+    const billingAttempt = generationBillingAttempt({ job, holdPayer: data.reserveHold?.payer.type ?? null, resumed });
     const { billing, charged } = await recordGenerationUsageBilling({
-      retryOnly: job.attemptsMade > 0 || job.attemptsStarted > 1,
+      retryOnly: billingAttempt.retryOnly,
       userId,
       taskRunId,
       model: data.model,
@@ -374,7 +398,8 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
       spaceId,
       sessionId,
       turnId,
-      payer: data.reserveHold?.payer.type ?? null,
+      payer: billingAttempt.payer,
+      pinPayer: billingAttempt.pinPayer,
       usage: providerUsage,
     });
     if (data.reserveHold) {
