@@ -3,24 +3,17 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  actions: read
 jobs:
   review:
-    if: github.ref == 'refs/heads/codex/apple-78-resubmission'
+    if: github.ref == 'refs/heads/codex/apple-review-status'
     runs-on: ubuntu-latest
     environment: ios-release
-    timeout-minutes: 6
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v7
-        with:
-          run-id: 49282347504
-          github-token: ${{ github.token }}
-          name: apple-storekit-screen
-          path: screens
-      - name: Check Cohub review
+      - name: Read App Store review status
         env:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
