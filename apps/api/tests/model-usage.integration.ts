@@ -7,7 +7,7 @@ import * as schema from "@cohub/db";
 import { and, asc, eq, sql, type SQL } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { backfillHour } from "../scripts/backfill-model-usage.js";
-import { repriceLocalTurn, repriceLocalUsage, type WriteIntermediate } from "../scripts/reprice-local-usage.js";
+import { repriceLocalTurn, repriceLocalUsage } from "../scripts/reprice-local-usage.js";
 import { publicUsageLabel } from "../src/usage-aggregation.js";
 import { loadAppModelUsage, loadAttributionRankings } from "../src/usage-attributions.js";
 import { createTestDatabase } from "../../../scripts/test/database.mjs";
@@ -187,7 +187,7 @@ test("repricing covers interrupted, receipt-only and scheduled local Turns, and 
   await db.insert(schema.spaceSessions).values({ id: session, spaceId: space });
   await db.insert(schema.sessionTurns).values([
     { id: interrupted, sessionId: session, sequence: 1, status: "interrupted", userContent: [], createdAt, finalUsage: reported(100), totalUsage: reported(100),
-      intermediateSummary: { messageCount: 1, toolCallCount: 0, usage: reported(100) }, intermediateIndex: { version: 1, messagesObjectKey: "old", messagesSizeBytes: 1, toolCallsBaseObjectKey: "old/" },
+      intermediateSummary: { messageCount: 1, toolCallCount: 0, usage: reported(100) },
       meta: { harness: "claude" } },
     { id: failed, sessionId: session, sequence: 2, status: "failed", userContent: [], createdAt, meta: { harness: "claude", metrics: { version: 1, requests: { call: receipt } } } },
     { id: scheduled, sessionId: session, sequence: 3, status: "completed", userContent: [], createdAt, finalUsage: reported(100), totalUsage: reported(100),
@@ -207,23 +207,16 @@ test("repricing covers interrupted, receipt-only and scheduled local Turns, and 
   }
 
   const platform = { providers: { cohub: { models: [{ id: "claude-opus-5-5", cost: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 } }] } } };
-  const written: string[][] = [];
-  const writeIntermediate: WriteIntermediate = async (turn, _spaceId, messages) => {
-    written.push(messages.map((row) => `${turn.id}:${row.usage?.cost?.total ?? "-"}`));
-    return { index: { version: 1, messagesObjectKey: "new", messagesSizeBytes: 1, toolCallsBaseObjectKey: "new/" } };
-  };
-  const planned = await repriceLocalUsage(db, platform, { write: false, from: createdAt, writeIntermediate });
+  const planned = await repriceLocalUsage(db, platform, { write: false, from: createdAt });
   assert.deepEqual([planned.turns, planned.repriced, planned.messages, planned.unmatchedUsd], [3, 3, 2, 0]);
   assert.deepEqual(planned.models.get("local-only"), { messages: 1, priced: 0, beforeUsd: 0, afterUsd: 0 }, "an unchanged unpriced model is still reported");
-  assert.equal(written.length, 0, "a dry run writes no objects");
 
-  assert.equal((await repriceLocalTurn(db, platform, interrupted, { write: true, writeIntermediate })).status, "repriced", "a run that stops before refreshing stats");
-  await repriceLocalUsage(db, platform, { write: true, from: createdAt, writeIntermediate });
-  assert.deepEqual(written, [[`${interrupted}:20`]]);
+  assert.equal((await repriceLocalTurn(db, platform, interrupted, { write: true })).status, "repriced", "a run that stops before refreshing stats");
+  await repriceLocalUsage(db, platform, { write: true, from: createdAt });
 
   const turns = await db.select().from(schema.sessionTurns).where(eq(schema.sessionTurns.sessionId, session)).orderBy(asc(schema.sessionTurns.sequence));
-  assert.deepEqual(turns.map((turn) => [turn.finalUsage?.cost?.total, turn.totalUsage?.cost?.total, turn.intermediateSummary?.usage?.cost?.total ?? null, turn.intermediateIndex?.messagesObjectKey ?? null]),
-    [[20, 20, 20, "new"], [undefined, undefined, null, null], [20, 20, null, null]]);
+  assert.deepEqual(turns.map((turn) => [turn.finalUsage?.cost?.total, turn.totalUsage?.cost?.total, turn.intermediateSummary?.usage?.cost?.total ?? null]),
+    [[20, 20, 20], [undefined, undefined, null], [20, 20, null]]);
   const requests = (turns[1]?.meta as { metrics?: { requests: { call: typeof receipt } } } | undefined)?.metrics?.requests.call;
   assert.deepEqual([requests?.usage.cost?.total, requests?.imageToText.usage], [20, { input: 10 }]);
   assert.ok(turns.every((turn) => turn.stats), "every repriced Turn has its stats re-derived");

@@ -79,10 +79,6 @@ export const assertTurnObjectKeyForTurn = (input: {
   return safeKey;
 };
 
-/** Objects are cached as immutable, so a rewritten one needs a key of its own. */
-export const versionedTurnObjectKey = (objectKey: string, value: unknown) =>
-  objectKey.replace(/(\.json)?$/, `.${createHash("sha256").update(JSON.stringify(value)).digest("hex").slice(0, 16)}$1`);
-
 export const writeTurnObjectJson = async (objectKey: string, value: unknown) => {
   const content = `${JSON.stringify(value)}\n`;
   const safeKey = sanitizeTurnObjectKey(objectKey);
