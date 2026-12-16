@@ -4,15 +4,15 @@
  */
 import { pathToFileURL } from "node:url";
 import { adjustModelUsageCost } from "@cohub/core/model-usage";
-import { llmMessageUsageRecords, refreshSessionStats, resolveUsageActorUserId } from "@cohub/core/sessions";
+import { llmMessageUsageRecords, refreshSessionStats, resolvePromptAttribution, resolveUsageActorUserId, type SubmitSessionPromptContext } from "@cohub/core/sessions";
 import * as schema from "@cohub/db";
 import type { ModelsConfig } from "@cohub/infra/config-runtime/models";
 import { priceLocalRequests, priceLocalUsage } from "@cohub/model-runtime/local-usage";
-import { SETTLED_TURN_STATUSES } from "@cohub/protocol";
+import { isLocalHarness, SETTLED_TURN_STATUSES } from "@cohub/protocol";
 import type { Usage } from "@cohub/protocol/core";
 import type { RequestMetric } from "@cohub/protocol/model";
 import { normalizeUsageAttribution } from "@cohub/protocol/model-usage";
-import { and, asc, eq, gt, gte, inArray, lt, ne, sql } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 
 const { sessionMessages, sessionTurnSegments, sessionTurns, spaceSessions } = schema;
@@ -21,14 +21,19 @@ const { sessionMessages, sessionTurnSegments, sessionTurns, spaceSessions } = sc
 type Db = PgDatabase<PgQueryResultHKT, any, any>;
 type Cost = Usage["cost"];
 type ModelTally = { messages: number; priced: number; beforeUsd: number; afterUsd: number };
-type Plan = { status: "unchanged" | "pending" } | { status: "repriced"; sessionId: string; sequence: number; beforeUsd: number; afterUsd: number; unmatchedUsd: number; models: Map<string, ModelTally> };
+type Message = typeof sessionMessages.$inferSelect;
+type Turn = typeof sessionTurns.$inferSelect;
 type Change = { before: Cost; after: Cost };
+/** Writes the Turn's stored intermediate messages, which carry each message's usage, under a new key. */
+export type WriteIntermediate = (turn: Turn, spaceId: string, rows: Message[]) => Promise<{ index: Turn["intermediateIndex"] } | null>;
+type Plan = { status: "unchanged" | "pending" | "repriced"; models: Map<string, ModelTally>; messages: number; beforeUsd: number; afterUsd: number; unmatchedUsd: number };
 
 const BATCH_TURNS = 500;
 /** A message this young may still be counted by its postprocess job, which read the old cost. */
 const PENDING_MS = 15 * 60_000;
 const COST_TOLERANCE_USD = 1e-9;
 const COST_KEYS = ["input", "output", "cacheRead", "cacheWrite", "total"] as const;
+const FINAL_KINDS = new Set(["assistant_final", "assistant_error"]);
 
 class DryRun extends Error {
   constructor(readonly plan: Plan) { super("dry run"); }
@@ -37,6 +42,8 @@ class DryRun extends Error {
 const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const finite = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : 0;
 const sameCost = (a: Cost, b: Cost) => (a == null) === (b == null) && COST_KEYS.every((key) => Math.abs(finite(a?.[key]) - finite(b?.[key])) <= COST_TOLERANCE_USD);
+const isLocalMessage = (message: Message) => message.role === "assistant" && record(message.meta).runtime === "local";
+const isIntermediate = (message: Message) => message.role !== "user" && !FINAL_KINDS.has(record(message.meta).messageKind as string);
 
 /** A Turn total moves by what its repriced messages changed, so anything else it counts (image-to-text) stays. */
 function shiftCost<T extends Usage | null | undefined>(usage: T, changes: Change[]): T {
@@ -47,74 +54,82 @@ function shiftCost<T extends Usage | null | undefined>(usage: T, changes: Change
   return (none ? tokens : { ...tokens, cost: next }) as T;
 }
 
-/** Legacy rows without a kind end with their final message. */
-const isFinal = (message: { meta: unknown }, index: number, count: number) => {
-  const kind = record(message.meta).messageKind;
-  return typeof kind === "string" ? kind !== "assistant_intermediate" : index === count - 1;
-};
+const requestsChanged = (before: RequestMetric[], after: RequestMetric[]) => after.some((request, index) =>
+  !sameCost(before[index]?.usage?.cost, request.usage?.cost) || !sameCost(before[index]?.imageToText?.usage?.cost, request.imageToText?.usage?.cost));
 
 /** One Turn in one transaction: its messages, request receipts, Turn usage and counted hourly cost move together. */
-export async function repriceLocalTurn(db: Db, platform: ModelsConfig, turnId: string, write: boolean): Promise<Plan> {
+export async function repriceLocalTurn(db: Db, platform: ModelsConfig, turnId: string, options: { write: boolean; writeIntermediate?: WriteIntermediate }): Promise<Plan> {
   try {
     return await db.transaction(async (tx) => {
+      const plan: Plan = { status: "unchanged", models: new Map(), messages: 0, beforeUsd: 0, afterUsd: 0, unmatchedUsd: 0 };
       const [turn] = await tx.select().from(sessionTurns)
         .where(and(eq(sessionTurns.id, turnId), inArray(sessionTurns.status, [...SETTLED_TURN_STATUSES]))).for("update");
-      if (!turn) return { status: "unchanged" } as const;
-      const messages = await tx.select().from(sessionMessages)
-        .where(and(eq(sessionMessages.turnId, turnId), eq(sessionMessages.role, "assistant"))).orderBy(asc(sessionMessages.sequence)).for("update");
-      if (!messages.some((message) => record(message.meta).runtime === "local")) return { status: "unchanged" } as const;
+      if (!turn) return plan;
+      const rows = await tx.select().from(sessionMessages).where(eq(sessionMessages.turnId, turnId))
+        .orderBy(asc(sessionMessages.sequence), asc(sessionMessages.createdAt)).for("update");
+      if (!isLocalHarness(record(turn.meta).harness) && !rows.some(isLocalMessage)) return plan;
 
       const repriced = new Map<string, Usage | null>();
-      for (const message of messages) {
-        if (record(message.meta).runtime !== "local") continue;
+      for (const message of rows) {
+        if (!isLocalMessage(message) || !message.usage) continue;
         const usage = priceLocalUsage(platform, message.model, message.usage);
-        if (!sameCost(message.usage?.cost, usage?.cost)) repriced.set(message.id, usage);
+        const tally = plan.models.get(message.model ?? "") ?? { messages: 0, priced: 0, beforeUsd: 0, afterUsd: 0 };
+        plan.models.set(message.model ?? "", { messages: tally.messages + 1, priced: tally.priced + (usage?.cost ? 1 : 0),
+          beforeUsd: tally.beforeUsd + finite(message.usage.cost?.total), afterUsd: tally.afterUsd + finite(usage?.cost?.total) });
+        if (!sameCost(message.usage.cost, usage?.cost)) repriced.set(message.id, usage);
       }
       const requests = Object.values(record(record(record(turn.meta).metrics).requests)) as RequestMetric[];
       const pricedRequests = priceLocalRequests(platform, requests);
-      const requestsChanged = pricedRequests.some((request, index) => !sameCost(requests[index]?.usage?.cost, request.usage?.cost));
-      if (!repriced.size && !requestsChanged) return { status: "unchanged" } as const;
-      if (messages.some((message) => repriced.has(message.id) && !message.usageAggregatedAt && Date.now() - (message.createdAt?.getTime() ?? 0) < PENDING_MS)) {
-        return { status: "pending" } as const;
+      const receiptsChanged = requestsChanged(requests, pricedRequests);
+      if (!repriced.size && !receiptsChanged) return plan;
+      if (rows.some((message) => repriced.has(message.id) && !message.usageAggregatedAt && Date.now() - (message.createdAt?.getTime() ?? 0) < PENDING_MS)) {
+        return { ...plan, status: "pending" };
       }
 
       const [session] = await tx.select({ spaceId: spaceSessions.spaceId }).from(spaceSessions).where(eq(spaceSessions.id, turn.sessionId));
-      if (!session) return { status: "unchanged" } as const;
-      const attribution = normalizeUsageAttribution(record(turn.meta).attribution);
-      let beforeUsd = 0, afterUsd = 0, unmatchedUsd = 0;
-      const models = new Map<string, ModelTally>();
-      const final: Change[] = [], intermediate: Change[] = [];
-      for (const [index, message] of messages.entries()) {
+      if (!session) return plan;
+      const meta = record(turn.meta) as { context?: SubmitSessionPromptContext | null; attribution?: unknown };
+      const attribution = resolvePromptAttribution({ spaceId: session.spaceId, context: meta.context ?? null, attribution: normalizeUsageAttribution(meta.attribution) });
+      const assistants = rows.filter((message) => message.role === "assistant");
+      const finalMessage = assistants.findLast((message) => !isIntermediate(message)) ?? assistants.at(-1);
+      const all: Change[] = [], final: Change[] = [], intermediate: Change[] = [];
+      for (const message of rows) {
         if (!repriced.has(message.id)) continue;
         const usage = repriced.get(message.id) ?? null;
-        (isFinal(message, index, messages.length) ? final : intermediate).push({ before: message.usage?.cost, after: usage?.cost });
+        const change = { before: message.usage?.cost, after: usage?.cost };
+        all.push(change);
+        if (message === finalMessage) final.push(change);
+        if (isIntermediate(message)) intermediate.push(change);
         if (message.usageAggregatedAt) {
           const [counted] = llmMessageUsageRecords(message, { spaceId: session.spaceId, userId: await resolveUsageActorUserId(tx, message), attribution });
           if (counted && !await adjustModelUsageCost(tx, counted, message.usage?.cost, usage?.cost)) {
-            unmatchedUsd += finite(message.usage?.cost?.total) - finite(usage?.cost?.total);
+            plan.unmatchedUsd += finite(message.usage?.cost?.total) - finite(usage?.cost?.total);
           }
         }
         await tx.update(sessionMessages).set({ usage }).where(eq(sessionMessages.id, message.id));
-        beforeUsd += finite(message.usage?.cost?.total);
-        afterUsd += finite(usage?.cost?.total);
-        const tally = models.get(message.model ?? "") ?? { messages: 0, priced: 0, beforeUsd: 0, afterUsd: 0 };
-        models.set(message.model ?? "", { messages: tally.messages + 1, priced: tally.priced + (usage?.cost ? 1 : 0),
-          beforeUsd: tally.beforeUsd + finite(message.usage?.cost?.total), afterUsd: tally.afterUsd + finite(usage?.cost?.total) });
+        plan.messages += 1;
+        plan.beforeUsd += finite(message.usage?.cost?.total);
+        plan.afterUsd += finite(usage?.cost?.total);
       }
 
+      const written = options.write && turn.intermediateIndex && intermediate.length && options.writeIntermediate
+        ? await options.writeIntermediate(turn, session.spaceId, rows.map((message) => repriced.has(message.id) ? { ...message, usage: repriced.get(message.id) ?? null } : message))
+        : null;
       const summary = turn.intermediateSummary;
-      // A newer `updatedAt` makes clients replace the Turn they cached.
+      // A newer `updatedAt` makes clients replace the Turn they cached; cleared stats are re-derived from the new usage.
       await tx.update(sessionTurns).set({
         finalUsage: shiftCost(turn.finalUsage, final),
-        totalUsage: shiftCost(turn.totalUsage, [...intermediate, ...final]),
+        totalUsage: shiftCost(turn.totalUsage, all),
         ...(summary?.usage ? { intermediateSummary: { ...summary, usage: shiftCost(summary.usage, intermediate) } } : {}),
-        ...(requestsChanged ? { meta: sql`jsonb_set(${sessionTurns.meta}, '{metrics,requests}', ${JSON.stringify(Object.fromEntries(pricedRequests.map((request) => [request.id, request])))}::jsonb)` } : {}),
+        ...(written?.index ? { intermediateIndex: written.index } : {}),
+        ...(receiptsChanged ? { meta: sql`jsonb_set(${sessionTurns.meta}, '{metrics,requests}', ${JSON.stringify(Object.fromEntries(pricedRequests.map((request) => [request.id, request])))}::jsonb)` } : {}),
+        stats: null,
         updatedAt: new Date(),
       }).where(eq(sessionTurns.id, turnId));
 
-      const plan: Plan = { status: "repriced", sessionId: turn.sessionId, sequence: turn.sequence, beforeUsd, afterUsd, unmatchedUsd, models };
-      if (!write) throw new DryRun(plan);
-      return plan;
+      const done = { ...plan, status: "repriced" } as const;
+      if (!options.write) throw new DryRun(done);
+      return done;
     });
   } catch (error) {
     if (error instanceof DryRun) return error.plan;
@@ -122,50 +137,54 @@ export async function repriceLocalTurn(db: Db, platform: ModelsConfig, turnId: s
   }
 }
 
-/** Session stats are re-derived from the repriced Turns, then every fork that shows them. */
-async function refreshStats(db: Db, stale: Map<string, number>) {
-  const refresh = (sessionId: string, fromSequence?: number) => refreshSessionStats(db as Parameters<typeof refreshSessionStats>[0], sessionId, fromSequence);
-  for (const [sessionId, fromSequence] of stale) {
-    await refresh(sessionId, fromSequence);
+/** Session stats are re-derived where a Turn's stats were cleared, then every fork that shows them. */
+async function refreshStats(db: Db, sessionIds: Iterable<string>) {
+  const refresh = (sessionId: string) => refreshSessionStats(db as Parameters<typeof refreshSessionStats>[0], sessionId);
+  for (const sessionId of sessionIds) {
+    await refresh(sessionId);
     const forks = await db.selectDistinct({ sessionId: sessionTurnSegments.sessionId }).from(sessionTurnSegments)
       .where(and(eq(sessionTurnSegments.sourceSessionId, sessionId), ne(sessionTurnSegments.sessionId, sessionId)));
     for (const fork of forks) await refresh(fork.sessionId);
   }
 }
 
-export async function repriceLocalUsage(db: Db, platform: ModelsConfig, options: { write: boolean; from?: Date | null; to?: Date | null; log?: (line: string) => void }) {
+const addTally = (a: ModelTally | undefined, b: ModelTally): ModelTally => ({
+  messages: (a?.messages ?? 0) + b.messages, priced: (a?.priced ?? 0) + b.priced, beforeUsd: (a?.beforeUsd ?? 0) + b.beforeUsd, afterUsd: (a?.afterUsd ?? 0) + b.afterUsd,
+});
+
+export async function repriceLocalUsage(db: Db, platform: ModelsConfig, options: { write: boolean; from?: Date | null; to?: Date | null; writeIntermediate?: WriteIntermediate; log?: (line: string) => void }) {
   const sum = { turns: 0, repriced: 0, pending: 0, messages: 0, beforeUsd: 0, afterUsd: 0, unmatchedUsd: 0, models: new Map<string, ModelTally>() };
   let cursor: string | null = null;
   for (;;) {
-    const batch: Array<{ id: string }> = await db.select({ id: sessionTurns.id }).from(sessionTurns).where(and(
+    const batch: Array<{ id: string; harness: string | null }> = await db.select({ id: sessionTurns.id, harness: sql<string | null>`${sessionTurns.meta}->>'harness'` }).from(sessionTurns).where(and(
       cursor ? gt(sessionTurns.id, cursor) : undefined,
       options.from ? gte(sessionTurns.createdAt, options.from) : undefined,
       options.to ? lt(sessionTurns.createdAt, options.to) : undefined,
     )).orderBy(asc(sessionTurns.id)).limit(BATCH_TURNS);
     if (!batch.length) break;
     cursor = batch.at(-1)?.id ?? null;
-    const local = await db.selectDistinct({ turnId: sessionMessages.turnId }).from(sessionMessages).where(and(
+    const withLocalMessages = await db.selectDistinct({ turnId: sessionMessages.turnId }).from(sessionMessages).where(and(
       inArray(sessionMessages.turnId, batch.map((turn) => turn.id)), eq(sessionMessages.role, "assistant"), sql`${sessionMessages.meta}->>'runtime' = 'local'`,
     ));
-    const stale = new Map<string, number>();
-    for (const { turnId } of local) {
-      if (!turnId) continue;
+    const local = [...new Set([...batch.filter((turn) => isLocalHarness(turn.harness)).map((turn) => turn.id), ...withLocalMessages.flatMap((row) => row.turnId ?? [])])];
+    for (const turnId of local) {
       sum.turns += 1;
-      const plan = await repriceLocalTurn(db, platform, turnId, options.write);
+      const plan = await repriceLocalTurn(db, platform, turnId, options);
+      for (const [model, tally] of plan.models) sum.models.set(model, addTally(sum.models.get(model), tally));
       if (plan.status === "pending") sum.pending += 1;
       if (plan.status !== "repriced") continue;
       sum.repriced += 1;
+      sum.messages += plan.messages;
       sum.beforeUsd += plan.beforeUsd;
       sum.afterUsd += plan.afterUsd;
       sum.unmatchedUsd += plan.unmatchedUsd;
-      for (const [model, tally] of plan.models) {
-        const total = sum.models.get(model) ?? { messages: 0, priced: 0, beforeUsd: 0, afterUsd: 0 };
-        sum.models.set(model, { messages: total.messages + tally.messages, priced: total.priced + tally.priced, beforeUsd: total.beforeUsd + tally.beforeUsd, afterUsd: total.afterUsd + tally.afterUsd });
-        sum.messages += tally.messages;
-      }
-      stale.set(plan.sessionId, Math.min(stale.get(plan.sessionId) ?? plan.sequence, plan.sequence));
     }
-    if (options.write) await refreshStats(db, stale);
+    if (options.write && local.length) {
+      // Includes Turns repriced by an earlier run that stopped before its refresh.
+      const stale = await db.selectDistinct({ sessionId: sessionTurns.sessionId }).from(sessionTurns)
+        .where(and(inArray(sessionTurns.id, local), inArray(sessionTurns.status, [...SETTLED_TURN_STATUSES]), isNull(sessionTurns.stats)));
+      await refreshStats(db, stale.map((row) => row.sessionId));
+    }
     if (local.length) options.log?.(`  through ${cursor} local Turns=${sum.turns} repriced=${sum.repriced}`);
   }
   return sum;
@@ -192,14 +211,16 @@ async function main() {
   await import("dotenv/config");
   const { db } = await import("../src/db/index.js");
   const { loadPlatformModelsConfig } = await import("../src/llm/models.js");
+  const { buildIntermediateObjectsForTurn } = await import("../src/session-turns.js");
   const platform = await loadPlatformModelsConfig();
   if (!platform) throw new Error("The platform models catalog is empty; nothing to price with");
   console.log(`[reprice-local-usage] ${args.write ? "WRITE" : "DRY RUN"}`);
-  const sum = await repriceLocalUsage(db, platform, { ...args, log: console.log });
+  const writeIntermediate: WriteIntermediate = (turn, spaceId, rows) => buildIntermediateObjectsForTurn({ spaceId, sessionId: turn.sessionId, turnId: turn.id }, rows, { rewrite: true });
+  const sum = await repriceLocalUsage(db, platform, { ...args, writeIntermediate, log: console.log });
   const usd = (value: number) => `$${value.toFixed(2)}`;
   console.log(`[reprice-local-usage] local Turns=${sum.turns} repriced=${sum.repriced} messages=${sum.messages} pending=${sum.pending}`);
   console.log(`[reprice-local-usage] cost ${usd(sum.beforeUsd)} -> ${usd(sum.afterUsd)}; hourly rows not found for ${usd(sum.unmatchedUsd)}`);
-  // Unpriced messages name models the platform catalog lacks; they keep tokens only.
+  // Every local message with usage, changed or not; unpriced ones name models the platform catalog lacks.
   for (const [model, tally] of [...sum.models].sort(([, a], [, b]) => b.beforeUsd - a.beforeUsd)) {
     console.log(`  ${model || "(no model)"}: messages=${tally.messages} unpriced=${tally.messages - tally.priced} ${usd(tally.beforeUsd)} -> ${usd(tally.afterUsd)}`);
   }

@@ -99,8 +99,9 @@ pnpm --filter @cohub/api exec tsx scripts/reprice-local-usage.ts --write    # [-
 
 The dry run lists each model with its message count, how many the platform catalog cannot price
 (they keep tokens only), and their cost before and after; check it before writing.
-Each settled Turn is repriced in one transaction: its messages, request receipts and Turn usage, and
-the cost its counted messages added to hourly rows. Tokens, counts and charges never change. Chat stats
-are re-derived afterwards. A rerun finds nothing to change. A Turn whose usage is still being counted
+Each settled Turn is repriced in one transaction: its messages, request receipts, Turn usage, stored
+intermediate messages, and the cost its counted messages added to hourly rows. Tokens, counts and
+charges never change. The Turn's stats are cleared with it and Chat stats re-derived afterwards, so a
+run stopped before refreshing a Chat heals on the next one (a fork refreshes its inherited stats when next viewed). A rerun finds nothing to change. A Turn whose usage is still being counted
 is skipped until the next run, and cost whose hourly row no longer exists (history copied as
 `unknown`) is reported rather than guessed.

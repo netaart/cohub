@@ -29,7 +29,13 @@ export function priceLocalUsage(platform: ModelsConfig | null | undefined, model
   return { ...tokens, cost: { input, output, cacheRead, cacheWrite, total } };
 }
 
-/** Request receipts carry the same usage as their messages, so they are priced the same way. */
-export function priceLocalRequests<T extends { model: string; usage?: Usage | null }>(platform: ModelsConfig | null | undefined, requests: readonly T[]): T[] {
-  return requests.map((request) => request.usage ? { ...request, usage: priceLocalUsage(platform, request.model, request.usage) } : request);
+type LocalRequest = { model: string; usage?: Usage | null; imageToText?: { usage: Usage | null } };
+
+/** Request receipts carry the same usage as their messages, so they are priced the same way; image-to-text has no platform model to price it at. */
+export function priceLocalRequests<T extends LocalRequest>(platform: ModelsConfig | null | undefined, requests: readonly T[]): T[] {
+  return requests.map((request) => ({
+    ...request,
+    ...(request.usage ? { usage: priceLocalUsage(platform, request.model, request.usage) } : {}),
+    ...(request.imageToText?.usage ? { imageToText: { ...request.imageToText, usage: priceLocalUsage(null, null, request.imageToText.usage) } } : {}),
+  }));
 }

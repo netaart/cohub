@@ -21,7 +21,7 @@ import { unarchiveSessionInTx } from "@cohub/core/labels";
 import { publishSessionArchiveChange } from "./session-archive.js";
 import { ensureSessionTurnSegments, findSegmentForTurn, MAX_SESSION_TURN_SEGMENTS } from "./session-forks.js";
 import { fallbackPublicUserProfile, getProfilesByUuids } from "./user-profiles.js";
-import { buildTurnObjectPrefix, assertTurnObjectKeyForTurn, createTurnObjectCdnUrl, writeTurnObjectJson } from "./turn-object-storage.js";
+import { buildTurnObjectPrefix, assertTurnObjectKeyForTurn, createTurnObjectCdnUrl, versionedTurnObjectKey, writeTurnObjectJson } from "./turn-object-storage.js";
 import { deriveMessagePreviewText } from "./session-content.js";
 
 
@@ -503,7 +503,8 @@ export const findLatestVisibleAgentEntryId = async (sessionId: string, throughSe
   return entryId || null;
 };
 
-export const buildIntermediateObjectsForTurn = async (input: { spaceId: string; sessionId: string; turnId: string }, suppliedRows?: Array<typeof sessionMessages.$inferSelect>) => {
+/** `rewrite` replaces a stored artifact: its tool-call files are kept and the messages file gets a new key. */
+export const buildIntermediateObjectsForTurn = async (input: { spaceId: string; sessionId: string; turnId: string }, suppliedRows?: Array<typeof sessionMessages.$inferSelect>, options?: { rewrite?: boolean }) => {
   const rows = suppliedRows ?? await db.select().from(sessionMessages).where(and(
     eq(sessionMessages.sessionId, input.sessionId),
     eq(sessionMessages.turnId, input.turnId),
@@ -531,7 +532,7 @@ export const buildIntermediateObjectsForTurn = async (input: { spaceId: string; 
     totalDurationMs = addDurationMs(totalDurationMs, row.durationMs ?? null);
     hasError = hasError || Boolean(row.errorMessage) || details.some((tool) => tool.result?.isError);
     const toolCallsObjectKey = details.length > 0 ? `${toolCallsBaseObjectKey}${row.id}/tool-calls.json` : null;
-    if (toolCallsObjectKey) {
+    if (toolCallsObjectKey && !options?.rewrite) {
       const toolFile: MessageToolCallsFile = {
         version: 1,
         spaceId: input.spaceId,
@@ -576,7 +577,6 @@ export const buildIntermediateObjectsForTurn = async (input: { spaceId: string; 
       summary,
     };
   }
-  const messagesObjectKey = `${prefix}intermediate/messages.json`;
   const file: TurnIntermediateMessagesFile = {
     version: 1,
     spaceId: input.spaceId,
@@ -585,6 +585,9 @@ export const buildIntermediateObjectsForTurn = async (input: { spaceId: string; 
     summary,
     messages,
   };
+  const messagesObjectKey = options?.rewrite
+    ? versionedTurnObjectKey(`${prefix}intermediate/messages.json`, file)
+    : `${prefix}intermediate/messages.json`;
   const written = await writeTurnObjectJson(messagesObjectKey, file);
   return {
     index: {

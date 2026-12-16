@@ -39,6 +39,28 @@ export function turnsBehindIndex(
 		.map((turn) => turn.id);
 }
 
+/**
+ * Cached settled turns the server changed after they were cached, such as a
+ * history repair. There can be many, so callers refetch them by page.
+ */
+export function settledTurnsChangedOnServer(
+	turns: SessionTurnRecord[],
+	index: SessionTurnIndexItem[],
+) {
+	const updatedAt = new Map(index.map((item) => [item.id, item]));
+	return turns
+		.filter((turn) => {
+			const item = updatedAt.get(turn.id);
+			return (
+				item !== undefined &&
+				item.status === turn.status &&
+				isTerminal(turn.status) &&
+				Date.parse(item.updatedAt) > Date.parse(turn.updatedAt)
+			);
+		})
+		.sort((a, b) => a.sequence - b.sequence);
+}
+
 function isTerminal(status: SessionTurnRecord["status"]) {
 	return (
 		status === "completed" ||

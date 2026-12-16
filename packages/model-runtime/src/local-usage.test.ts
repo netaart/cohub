@@ -28,9 +28,12 @@ test("missing token counts price as zero", () => {
 });
 
 test("request receipts are priced like their messages", () => {
-  const requests = [{ id: "a", model: "claude-opus-5-5", usage: { output: 1_000_000, cost: { total: 99 } } }, { id: "b", model: "claude-opus-5-5" }];
+  const requests = [
+    { id: "a", model: "claude-opus-5-5", usage: { output: 1_000_000, cost: { total: 99 } } },
+    { id: "b", model: "claude-opus-5-5", imageToText: { calls: 1, usage: { input: 1_000, cost: { total: 999 } } } },
+  ];
   assert.deepEqual(priceLocalRequests(platform, requests), [
     { id: "a", model: "claude-opus-5-5", usage: { output: 1_000_000, cost: { input: 0, output: 20, cacheRead: 0, cacheWrite: 0, total: 20 } } },
-    { id: "b", model: "claude-opus-5-5" },
+    { id: "b", model: "claude-opus-5-5", imageToText: { calls: 1, usage: { input: 1_000 } } },
   ]);
 });
