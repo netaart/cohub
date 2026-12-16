@@ -1,7 +1,7 @@
 import { mediaPreviewCandidates } from "@neta-art/cohub/media";
 import DOMPurify from "isomorphic-dompurify";
 import type Katex from "katex";
-import { marked, type Token, Tokenizer, type Tokens } from "marked";
+import { marked, Renderer, type Token, Tokenizer, type Tokens } from "marked";
 import remend from "remend";
 import {
 	MARKDOWN_IMAGE_WIDTH,
@@ -142,6 +142,14 @@ marked.use({
 			const images = countParagraphImages(tokens);
 			if (!images) return false;
 			return `<p data-images="${images}">${this.parser.parseInline(tokens)}</p>\n`;
+		},
+		table(token) {
+			const html = Renderer.prototype.table.call(this, token);
+			const source = escapeHtml(token.raw.trim());
+			return html.replace(
+				"<table>",
+				() => `<table data-markdown-source="${source}">`,
+			);
 		},
 	},
 });

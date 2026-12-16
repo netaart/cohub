@@ -1,4 +1,8 @@
-import { copyTextToClipboard } from "#lib/clipboard.ts";
+import {
+	copyRichToClipboard,
+	copyTextToClipboard,
+	type RichClipboardContent,
+} from "#lib/clipboard.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 
@@ -6,13 +10,17 @@ const feedback = new WeakMap<HTMLButtonElement, { reset?: number }>();
 
 export async function copyWithFeedback(
 	button: HTMLButtonElement,
-	text: string,
+	content: string | RichClipboardContent,
 ) {
 	const previous = feedback.get(button);
 	if (previous?.reset) window.clearTimeout(previous.reset);
 	const attempt = { reset: 0 };
 	feedback.set(button, attempt);
-	const copied = await copyTextToClipboard(text).then(
+	const copying =
+		typeof content === "string"
+			? copyTextToClipboard(content)
+			: copyRichToClipboard(content);
+	const copied = await copying.then(
 		() => true,
 		() => false,
 	);

@@ -184,15 +184,15 @@ $effect(() => {
 	if (!markdownEl) return;
 	if (region && region.element === regionEl) {
 		const { element, dom } = region;
-		const settled = (pre: HTMLPreElement) => !dom.isLive(pre);
+		const settled = (node: Node) => !dom.isLive(node);
 		highlightCode(element, settled);
-		enhanceCodeBlocks(element, settled);
+		enhanceCopyBlocks(element, settled);
 	}
 	// Sweep even while streaming: replaced blocks can drop mounted players.
 	sweepDisconnectedAudioPlayers();
 	renderDiagrams();
 	if (_streamingLive) return;
-	enhanceCodeBlocks(markdownEl, () => true);
+	enhanceCopyBlocks(markdownEl, () => true);
 	enhanceAudioPlayers();
 	checkVideoPosters();
 });
@@ -509,28 +509,35 @@ function renderDiagrams() {
 
 const copyLabel = $derived(m.copy({}, { locale: getLocale() }));
 
-function wrapCodeBlock(pre: HTMLPreElement) {
+const COPY_BLOCK_SELECTOR = "pre, table[data-markdown-source]";
+
+function wrapWithCopyButton(block: Element) {
 	const wrapper = document.createElement("div");
-	wrapper.className = "markdown-code-block";
-	pre.parentNode?.insertBefore(wrapper, pre);
+	wrapper.className =
+		block instanceof HTMLTableElement
+			? "markdown-table-block"
+			: "markdown-code-block";
+	block.parentNode?.insertBefore(wrapper, block);
 	const button = document.createElement("button");
 	button.type = "button";
-	button.className = "markdown-code-copy copy-feedback";
-	button.dataset.codeCopy = "";
+	button.className = "markdown-copy copy-feedback";
+	button.dataset.markdownCopy = "";
 	button.innerHTML = COPY_ICON + CHECK_ICON;
-	wrapper.append(pre, button);
+	wrapper.append(block, button);
 	return button;
 }
 
-function enhanceCodeBlocks(
+function enhanceCopyBlocks(
 	root: HTMLElement,
-	include: (pre: HTMLPreElement) => boolean,
+	include: (block: Node) => boolean,
 ) {
-	for (const pre of root.querySelectorAll("pre")) {
-		if (!include(pre)) continue;
-		const button = pre.parentElement?.classList.contains("markdown-code-block")
-			? pre.nextElementSibling
-			: wrapCodeBlock(pre);
+	for (const block of root.querySelectorAll(COPY_BLOCK_SELECTOR)) {
+		if (!include(block)) continue;
+		const button = block.parentElement?.matches(
+			".markdown-code-block, .markdown-table-block",
+		)
+			? block.nextElementSibling
+			: wrapWithCopyButton(block);
 		if (
 			!(button instanceof HTMLButtonElement) ||
 			button.dataset.copyLabel === copyLabel
@@ -540,6 +547,25 @@ function enhanceCodeBlocks(
 		button.title = copyLabel;
 		button.setAttribute("aria-label", copyLabel);
 	}
+}
+
+function tableClipboardHtml(table: HTMLTableElement) {
+	const clone = table.cloneNode(true) as HTMLTableElement;
+	clone.removeAttribute("data-markdown-source");
+	for (const extra of clone.querySelectorAll(
+		".katex-html, [data-markdown-attached]",
+	))
+		extra.remove();
+	return clone.outerHTML;
+}
+
+function copyBlockContent(block: Element | null | undefined) {
+	if (block instanceof HTMLTableElement)
+		return {
+			text: block.dataset.markdownSource ?? "",
+			html: tableClipboardHtml(block),
+		};
+	return block?.querySelector("code")?.textContent ?? "";
 }
 
 onMount(() => {
@@ -657,12 +683,16 @@ onMount(() => {
 			}
 		}
 
-		const copyButton = target.closest<HTMLButtonElement>("[data-code-copy]");
+		const copyButton = target.closest<HTMLButtonElement>(
+			"[data-markdown-copy]",
+		);
 		if (copyButton) {
 			e.preventDefault();
 			e.stopPropagation();
-			const code = copyButton.parentElement?.querySelector("pre code");
-			void copyWithFeedback(copyButton, code?.textContent ?? "");
+			const block = copyButton.parentElement?.querySelector(
+				`:scope > :is(${COPY_BLOCK_SELECTOR})`,
+			);
+			void copyWithFeedback(copyButton, copyBlockContent(block));
 			return;
 		}
 
