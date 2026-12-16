@@ -1,5 +1,25 @@
 # @neta-art/cohub-cli
 
+## 10.53.0
+
+### Minor Changes
+
+- e69e822: Remove the `neta-studio` built-in theme. `BOARD_THEME_IDS` and `BoardThemeId` no longer include it, and `cohub boards export --theme neta-studio` is rejected; use `dark` or `neta-pixel-dark` instead.
+- 270393b: Ask a person in a chat. `session.ask({ state, questions })` takes the same input as a decision model; the person answers in Cohub on any device, picking an option or in their own words. An agent's question doesn't block its Turn: the answer arrives as a follow-up message. `asks()`, `getAsk()`, `answerAsk()` and `cancelAsk()` complete the set, and the CLI adds `cohub ask` with `ls`, `get`, `answer`, `retry` and `cancel`. Each Ask reports `continuation: { kind, status }`; an answer that could not continue (`blocked` or `failed`) stays open for the person to retry or drop. A `session.prompt.submit` hook can ask before a message is sent: the prompt is held and `prompt()` resolves `{ mode: "held", ask }`. Session records replace `pendingApproval` with `awaitingInput: { approval, asks }`.
+  
+  `cohub spaces sessions approvals ls|decide` decide a local Harness's approvals from the CLI.
+  
+  Breaking: `client.desktop.open(command, options)` and `client.desktop.get(id, { wait })` replace `create()`, `run()` and `wait()`. `cohub desktop open --reply` returns at once and delivers the outcome to the chat; `cohub desktop get` reads a command. The hidden `cohub ui` command, the `work://` scheme and the `preview.show` command shape are removed.
+
+### Patch Changes
+
+- 573684d: Download sandboxd v2.135.0.
+- Updated dependencies [1ec9680]
+- Updated dependencies [e69e822]
+- Updated dependencies [270393b]
+- Updated dependencies [78c7af3]
+  - @neta-art/cohub@13.48.0
+
 ## 10.52.2
 
 ### Patch Changes
