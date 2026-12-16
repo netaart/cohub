@@ -3,6 +3,8 @@ import type { BoardEditor } from "../editor/index.js";
 import { createBoardEntityId } from "../model/items/id.js";
 import { playbackClockAt } from "./playback-clock.js";
 
+const PREVIOUS_GRACE_MS = 1_000;
+
 type Command = BoardPlaybackCommand extends infer C ? C extends BoardPlaybackCommand ? Omit<C, "commandId"> : never : never;
 type Animation = NonNullable<BoardEditor["animations"][string]>;
 
@@ -42,6 +44,7 @@ export function createBoardTransport(options: {
 	let animations: BoardEditor["animations"] | undefined;
 	let ids: readonly string[] = [];
 	let snapshot: BoardTransportSnapshot;
+	let scrubbing: { resume: boolean } | null = null;
 
 	function cancelFrame() {
 		if (frame !== null) cancelAnimationFrame(frame);
@@ -128,13 +131,14 @@ export function createBoardTransport(options: {
 		if (!disposed) void dispatch({ ...command, commandId: createBoardEntityId() });
 	}
 
-	function play() {
+	function playFrom(at?: number) {
 		refresh();
 		const { animation, animationId, time } = snapshot;
 		if (!animation || !animationId || disposed || pending?.waiting) return;
 		const playhead = editor.playhead;
-		const position = time >= animation.duration ? 0 : time;
-		const command = { type: "play" as const, commandId: createBoardEntityId(), animationId, position };
+		const position = at ?? (time >= animation.duration ? 0 : time);
+		const pace = playback?.animationId === animationId ? { timeScale: playback.timeScale, seed: playback.seed } : {};
+		const command = { type: "play" as const, commandId: createBoardEntityId(), animationId, position, ...pace };
 		clearPending();
 		const request = { command, playhead, waiting: true };
 		pending = request;
@@ -151,6 +155,14 @@ export function createBoardTransport(options: {
 		refresh();
 		if (!snapshot.animationId || disposed || pending?.waiting) return;
 		send({ type: "pause" });
+	}
+
+	function seek(at: number) {
+		refresh();
+		if (disposed || pending?.waiting || !snapshot.animationId || !Number.isFinite(at)) return;
+		const position = Math.max(0, at);
+		if (snapshot.playing) send({ type: "seek", position });
+		else editor.setPlayhead({ animationId: snapshot.animationId, time: position });
 	}
 
 	const stop = editor.subscribe(["document", "playback"], refresh);
@@ -182,19 +194,35 @@ export function createBoardTransport(options: {
 			acceptPlay();
 			refresh();
 		},
-		play,
+		play: () => playFrom(),
 		pause,
 		toggle() {
 			refresh();
 			if (snapshot.playing) pause();
-			else play();
+			else playFrom();
 		},
-		seek(at: number) {
+		seek,
+		scrub(at: number) {
 			refresh();
-			if (disposed || pending?.waiting || !snapshot.animationId || !Number.isFinite(at)) return;
-			const position = Math.max(0, at);
-			if (snapshot.playing) send({ type: "seek", position });
-			else editor.setPlayhead({ animationId: snapshot.animationId, time: position });
+			const { animationId, playing } = snapshot;
+			if (disposed || pending?.waiting || !animationId || !Number.isFinite(at)) return;
+			scrubbing ??= { resume: playing };
+			editor.setPlayhead({ animationId, time: Math.max(0, at) });
+		},
+		release() {
+			const resume = scrubbing?.resume ?? false;
+			scrubbing = null;
+			refresh();
+			const { animation, time } = snapshot;
+			if (resume && animation) playFrom(Math.min(time, animation.duration));
+		},
+		previous() {
+			refresh();
+			const { animation, time } = snapshot;
+			if (!animation) return;
+			let target = 0;
+			for (const marker of animation.markers) if (marker.at < time - PREVIOUS_GRACE_MS) target = Math.max(target, marker.at);
+			seek(target);
 		},
 		next() {
 			refresh();

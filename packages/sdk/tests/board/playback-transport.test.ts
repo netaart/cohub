@@ -53,3 +53,19 @@ test("a late play response acknowledges the command without rolling back the rep
 	assert.equal(editor.playhead, null);
 	assert.equal(transport.getSnapshot().time, 500);
 });
+
+test("scrubbing a playing animation sends one play on release, keeping its pace", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const editor = createBoardEditor({ document, onCommit: () => assert.fail("Playback must not edit the Board") });
+	const commands: BoardPlaybackCommand[] = [];
+	const playback = nextLocalPlayback(null, { type: "play", commandId: "start", animationId: "intro", position: 0, timeScale: 0.5, seed: "fixed" }, document);
+	const transport = createBoardTransport({ editor, playback, send: (command) => { commands.push(command); } });
+	t.after(transport.destroy);
+	transport.scrub(300);
+	transport.scrub(600);
+	assert.deepEqual(commands, []);
+	assert.equal(transport.getSnapshot().time, 600);
+	transport.release();
+	assert.equal(commands.length, 1);
+	assert.partialDeepStrictEqual(commands[0], { type: "play", position: 600, timeScale: 0.5, seed: "fixed" });
+});
