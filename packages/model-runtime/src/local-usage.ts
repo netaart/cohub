@@ -16,9 +16,11 @@ function platformCost(platform: ModelsConfig | null | undefined, model: string):
  * A Local Harness's usage priced at the platform catalog's rate for the same model ID; it is never charged.
  * What the harness reported is never kept: a model without a platform price records tokens only.
  */
+const withoutCost = ({ cost: _reported, ...tokens }: Usage): Usage => tokens;
+
 export function priceLocalUsage(platform: ModelsConfig | null | undefined, model: string | null | undefined, usage: Usage | null | undefined): Usage | null {
   if (!usage) return null;
-  const { cost: _reported, ...tokens } = usage;
+  const tokens = withoutCost(usage);
   const rates = model ? platformCost(platform, model) : null;
   if (!rates) return tokens;
   const priced: PiUsage = {
@@ -36,6 +38,6 @@ export function priceLocalRequests<T extends LocalRequest>(platform: ModelsConfi
   return requests.map((request) => ({
     ...request,
     ...(request.usage ? { usage: priceLocalUsage(platform, request.model, request.usage) } : {}),
-    ...(request.imageToText?.usage ? { imageToText: { ...request.imageToText, usage: priceLocalUsage(null, null, request.imageToText.usage) } } : {}),
+    ...(request.imageToText?.usage ? { imageToText: { ...request.imageToText, usage: withoutCost(request.imageToText.usage) } } : {}),
   }));
 }

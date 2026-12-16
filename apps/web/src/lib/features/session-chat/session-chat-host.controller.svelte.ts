@@ -2457,18 +2457,16 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		if (inFlight) return inFlight;
 		const ids = new Set(changed.map((turn) => turn.id));
 		const run = (async () => {
-			let next = 0;
-			while (next < changed.length && isCurrent()) {
-				const from = changed[next]?.sequence ?? 0;
+			let pending = changed;
+			for (let first = pending[0]; first && isCurrent(); first = pending[0]) {
 				const page = await sdk
 					.space(opSpaceId)
 					.session(sessionId)
 					.turns.listPaginated({
-						cursor: from - 1 >= 1 ? from - 1 : undefined,
+						cursor: first.sequence > 1 ? first.sequence - 1 : undefined,
 						direction: "newer",
 						limit: 100,
 					});
-				const last = page.turns.at(-1)?.sequence;
 				const fetched = page.turns.filter((turn) => ids.has(turn.id));
 				if (fetched.length && isCurrent())
 					await applyNetworkTurns(
@@ -2478,9 +2476,9 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 						page.session,
 						isCurrent,
 					);
+				const last = page.turns.at(-1)?.sequence;
 				if (last === undefined || !page.hasMore) break;
-				while (next < changed.length && (changed[next]?.sequence ?? 0) <= last)
-					next += 1;
+				pending = pending.filter((turn) => turn.sequence > last);
 			}
 		})()
 			.catch((error) =>

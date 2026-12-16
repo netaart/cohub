@@ -7,6 +7,7 @@ import type {
 } from "@neta-art/cohub";
 import { formatCompact, formatCost } from "#lib/activity.ts";
 import HarnessIcon from "#lib/components/composer/HarnessIcon.svelte";
+import { markEstimatedCost } from "#lib/format-usage.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import {
@@ -34,7 +35,7 @@ const { spaceId, rankings, showCost }: Props = $props();
 const locale = $derived(getLocale());
 const withCost = (value: number, cost: number, estimated = false) =>
 	showCost
-		? `${formatCompact(value, locale)} · ${estimated ? "≈" : ""}${formatCost(cost, locale)}`
+		? `${formatCompact(value, locale)} · ${markEstimatedCost(formatCost(cost, locale), estimated)}`
 		: formatCompact(value, locale);
 
 const llmSource = ({

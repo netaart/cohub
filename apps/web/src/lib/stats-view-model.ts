@@ -178,9 +178,10 @@ export function buildStatsModels(
 			cost:
 				group.cost == null
 					? ""
-					: estimatedCost
-						? markEstimatedCost(formatCurrency(group.cost, "USD", { locale }))
-						: formatCurrency(group.cost, "USD", { locale }),
+					: markEstimatedCost(
+							formatCurrency(group.cost, "USD", { locale }),
+							estimatedCost,
+						),
 		}));
 }
 
@@ -203,9 +204,10 @@ export function buildStatsViewModel(
 		value == null ? null : formatCurrency(value, "USD", { locale });
 	const usage = stats.usage;
 	const tokens = usage?.totalTokens;
-	const modelCost = options.estimatedCost
-		? markEstimatedCost(usd(stats.modelCostUsd) ?? "")
-		: usd(stats.modelCostUsd);
+	const baseModelCost = usd(stats.modelCostUsd);
+	const modelCost =
+		baseModelCost &&
+		markEstimatedCost(baseModelCost, options.estimatedCost ?? false);
 	const generationCost = usd(stats.generationCostUsd);
 
 	const totals: StatsItem[] = [];

@@ -285,7 +285,7 @@ const local = $derived(isLocalHarness(turn.meta?.harness));
 const usageCostLabel = $derived.by(() => {
 	const cost =
 		usageCostTotal == null ? "" : formatUsageCost(usageCostTotal, locale);
-	return local ? markEstimatedCost(cost) : cost;
+	return markEstimatedCost(cost, local);
 });
 const usageBreakdownLabel = $derived(
 	formatUsageBreakdown(intermediateUsage, locale),

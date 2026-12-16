@@ -4,13 +4,13 @@
  */
 import { pathToFileURL } from "node:url";
 import { adjustModelUsageCost } from "@cohub/core/model-usage";
-import { llmMessageUsageRecords, refreshSessionStats, resolvePromptAttribution, resolveUsageActorUserId, type SubmitSessionPromptContext } from "@cohub/core/sessions";
+import { isFinalAssistantMessageMeta, llmMessageUsageRecords, refreshSessionStats, resolvePromptAttribution, resolveUsageActorUserId, type SubmitSessionPromptContext } from "@cohub/core/sessions";
 import * as schema from "@cohub/db";
 import type { ModelsConfig } from "@cohub/infra/config-runtime/models";
 import { priceLocalRequests, priceLocalUsage } from "@cohub/model-runtime/local-usage";
 import { isLocalHarness, SETTLED_TURN_STATUSES } from "@cohub/protocol";
 import type { Usage } from "@cohub/protocol/core";
-import type { RequestMetric } from "@cohub/protocol/model";
+import { metricsRecord, type RequestMetric } from "@cohub/protocol/model";
 import { normalizeUsageAttribution } from "@cohub/protocol/model-usage";
 import { and, asc, eq, gt, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
@@ -33,17 +33,15 @@ const BATCH_TURNS = 500;
 const PENDING_MS = 15 * 60_000;
 const COST_TOLERANCE_USD = 1e-9;
 const COST_KEYS = ["input", "output", "cacheRead", "cacheWrite", "total"] as const;
-const FINAL_KINDS = new Set(["assistant_final", "assistant_error"]);
 
 class DryRun extends Error {
   constructor(readonly plan: Plan) { super("dry run"); }
 }
 
-const record = (value: unknown): Record<string, unknown> => value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const finite = (value: unknown) => typeof value === "number" && Number.isFinite(value) ? value : 0;
 const sameCost = (a: Cost, b: Cost) => (a == null) === (b == null) && COST_KEYS.every((key) => Math.abs(finite(a?.[key]) - finite(b?.[key])) <= COST_TOLERANCE_USD);
-const isLocalMessage = (message: Message) => message.role === "assistant" && record(message.meta).runtime === "local";
-const isIntermediate = (message: Message) => message.role !== "user" && !FINAL_KINDS.has(record(message.meta).messageKind as string);
+const isLocalMessage = (message: Message) => message.role === "assistant" && metricsRecord(message.meta).runtime === "local";
+const isIntermediate = (message: Message) => message.role !== "user" && !isFinalAssistantMessageMeta(message.meta);
 
 /** A Turn total moves by what its repriced messages changed, so anything else it counts (image-to-text) stays. */
 function shiftCost<T extends Usage | null | undefined>(usage: T, changes: Change[]): T {
@@ -67,35 +65,33 @@ export async function repriceLocalTurn(db: Db, platform: ModelsConfig, turnId: s
       if (!turn) return plan;
       const rows = await tx.select().from(sessionMessages).where(eq(sessionMessages.turnId, turnId))
         .orderBy(asc(sessionMessages.sequence), asc(sessionMessages.createdAt)).for("update");
-      if (!isLocalHarness(record(turn.meta).harness) && !rows.some(isLocalMessage)) return plan;
+      const meta = metricsRecord(turn.meta) as { harness?: unknown; context?: SubmitSessionPromptContext | null; attribution?: unknown; metrics?: unknown };
+      if (!isLocalHarness(meta.harness) && !rows.some(isLocalMessage)) return plan;
 
-      const repriced = new Map<string, Usage | null>();
+      const changed: Array<{ message: Message; usage: Usage | null }> = [];
       for (const message of rows) {
         if (!isLocalMessage(message) || !message.usage) continue;
         const usage = priceLocalUsage(platform, message.model, message.usage);
         const tally = plan.models.get(message.model ?? "") ?? { messages: 0, priced: 0, beforeUsd: 0, afterUsd: 0 };
         plan.models.set(message.model ?? "", { messages: tally.messages + 1, priced: tally.priced + (usage?.cost ? 1 : 0),
           beforeUsd: tally.beforeUsd + finite(message.usage.cost?.total), afterUsd: tally.afterUsd + finite(usage?.cost?.total) });
-        if (!sameCost(message.usage.cost, usage?.cost)) repriced.set(message.id, usage);
+        if (!sameCost(message.usage.cost, usage?.cost)) changed.push({ message, usage });
       }
-      const requests = Object.values(record(record(record(turn.meta).metrics).requests)) as RequestMetric[];
+      const requests = Object.values(metricsRecord(metricsRecord(meta.metrics).requests)) as RequestMetric[];
       const pricedRequests = priceLocalRequests(platform, requests);
       const receiptsChanged = requestsChanged(requests, pricedRequests);
-      if (!repriced.size && !receiptsChanged) return plan;
-      if (rows.some((message) => repriced.has(message.id) && !message.usageAggregatedAt && Date.now() - (message.createdAt?.getTime() ?? 0) < PENDING_MS)) {
+      if (!changed.length && !receiptsChanged) return plan;
+      if (changed.some(({ message }) => !message.usageAggregatedAt && Date.now() - (message.createdAt?.getTime() ?? 0) < PENDING_MS)) {
         return { ...plan, status: "pending" };
       }
 
       const [session] = await tx.select({ spaceId: spaceSessions.spaceId }).from(spaceSessions).where(eq(spaceSessions.id, turn.sessionId));
       if (!session) return plan;
-      const meta = record(turn.meta) as { context?: SubmitSessionPromptContext | null; attribution?: unknown };
       const attribution = resolvePromptAttribution({ spaceId: session.spaceId, context: meta.context ?? null, attribution: normalizeUsageAttribution(meta.attribution) });
       const assistants = rows.filter((message) => message.role === "assistant");
       const finalMessage = assistants.findLast((message) => !isIntermediate(message)) ?? assistants.at(-1);
       const all: Change[] = [], final: Change[] = [], intermediate: Change[] = [];
-      for (const message of rows) {
-        if (!repriced.has(message.id)) continue;
-        const usage = repriced.get(message.id) ?? null;
+      for (const { message, usage } of changed) {
         const change = { before: message.usage?.cost, after: usage?.cost };
         all.push(change);
         if (message === finalMessage) final.push(change);
@@ -112,6 +108,7 @@ export async function repriceLocalTurn(db: Db, platform: ModelsConfig, turnId: s
         plan.afterUsd += finite(usage?.cost?.total);
       }
 
+      const repriced = new Map(changed.map(({ message, usage }) => [message.id, usage]));
       const written = options.write && turn.intermediateIndex && intermediate.length && options.writeIntermediate
         ? await options.writeIntermediate(turn, session.spaceId, rows.map((message) => repriced.has(message.id) ? { ...message, usage: repriced.get(message.id) ?? null } : message))
         : null;
@@ -154,6 +151,7 @@ const addTally = (a: ModelTally | undefined, b: ModelTally): ModelTally => ({
 
 export async function repriceLocalUsage(db: Db, platform: ModelsConfig, options: { write: boolean; from?: Date | null; to?: Date | null; writeIntermediate?: WriteIntermediate; log?: (line: string) => void }) {
   const sum = { turns: 0, repriced: 0, pending: 0, messages: 0, beforeUsd: 0, afterUsd: 0, unmatchedUsd: 0, models: new Map<string, ModelTally>() };
+  const stale = new Set<string>();
   let cursor: string | null = null;
   for (;;) {
     const batch: Array<{ id: string; harness: string | null }> = await db.select({ id: sessionTurns.id, harness: sql<string | null>`${sessionTurns.meta}->>'harness'` }).from(sessionTurns).where(and(
@@ -181,12 +179,13 @@ export async function repriceLocalUsage(db: Db, platform: ModelsConfig, options:
     }
     if (options.write && local.length) {
       // Includes Turns repriced by an earlier run that stopped before its refresh.
-      const stale = await db.selectDistinct({ sessionId: sessionTurns.sessionId }).from(sessionTurns)
+      const cleared = await db.selectDistinct({ sessionId: sessionTurns.sessionId }).from(sessionTurns)
         .where(and(inArray(sessionTurns.id, local), inArray(sessionTurns.status, [...SETTLED_TURN_STATUSES]), isNull(sessionTurns.stats)));
-      await refreshStats(db, stale.map((row) => row.sessionId));
+      for (const { sessionId } of cleared) stale.add(sessionId);
     }
     if (local.length) options.log?.(`  through ${cursor} local Turns=${sum.turns} repriced=${sum.repriced}`);
   }
+  await refreshStats(db, stale);
   return sum;
 }
 

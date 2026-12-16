@@ -17,7 +17,8 @@ export function formatUsageCost(n: number, locale?: Locale): string {
 }
 
 /** Cost Cohub estimated but never charged, such as a Local Harness Turn's. */
-export const markEstimatedCost = (cost: string) => (cost ? `≈${cost}` : "");
+export const markEstimatedCost = (cost: string, estimated: boolean) =>
+	estimated && cost ? `≈${cost}` : cost;
 
 export function getUsageCostTotal(
 	usage: Usage | null | undefined,
@@ -86,7 +87,7 @@ export function formatUsageDetail(
 		usage.totalTokens &&
 			`${m.stats_tokens({}, options)} ${formatTokenCount(usage.totalTokens)}`,
 		costText &&
-			`${m.stats_cost({}, options)} ${local ? markEstimatedCost(costText) : costText}`,
+			`${m.stats_cost({}, options)} ${markEstimatedCost(costText, local)}`,
 		costText && local && m.stats_cost_local_estimate({}, options),
 	]
 		.filter(Boolean)

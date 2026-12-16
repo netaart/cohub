@@ -47,10 +47,10 @@ export function settledTurnsChangedOnServer(
 	turns: SessionTurnRecord[],
 	index: SessionTurnIndexItem[],
 ) {
-	const updatedAt = new Map(index.map((item) => [item.id, item]));
+	const indexed = new Map(index.map((item) => [item.id, item]));
 	return turns
 		.filter((turn) => {
-			const item = updatedAt.get(turn.id);
+			const item = indexed.get(turn.id);
 			return (
 				item !== undefined &&
 				item.status === turn.status &&

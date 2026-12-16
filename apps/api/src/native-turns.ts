@@ -341,11 +341,19 @@ async function stagedDigests(tx: Tx, turnId: string): Promise<string[]> {
   return rows.map((row) => row.digest ?? "");
 }
 
+const CATALOG_TTL_MS = 60_000;
+let catalog: { at: number; value: Promise<ModelsConfig | null> } | null = null;
+
 /** A Turn result is never lost to pricing: without the catalog its messages record tokens only. */
-const platformCatalog = () => loadPlatformModelsConfig().catch((error: unknown) => {
-  nativeLogger.warn("[NativeTurn] platform catalog unavailable; usage recorded without cost", { error });
-  return null;
-});
+function platformCatalog() {
+  if (!catalog || Date.now() - catalog.at > CATALOG_TTL_MS) {
+    catalog = { at: Date.now(), value: loadPlatformModelsConfig().catch((error: unknown) => {
+      nativeLogger.warn("[NativeTurn] platform catalog unavailable; usage recorded without cost", { error });
+      return null;
+    }) };
+  }
+  return catalog.value;
+}
 
 function nativeMessageRow(turn: NativeTurnRow, userId: string, message: NativeTurnMessage, ordinal: number, kind: MessageKind, completedAt: Date | null, platform: ModelsConfig | null): MessageRow {
   const meta = record(turn.meta), imported = record(meta.nativeSync).origin === "local_import";
@@ -372,8 +380,7 @@ async function insertNativeMessages(tx: Tx, sessionId: string, rows: MessageRow[
 
 /** Messages already staged must be resent unchanged; a `from` past the staged ones stages nothing. */
 export async function stageNativeMessages(spaceId: string, userId: string, sessionId: string, turnId: string, input: NativeTurnMessages): Promise<NativeTurnMessagesResult> {
-  await getOwnedNativeTurn(spaceId, userId, sessionId, turnId);
-  const platform = await platformCatalog();
+  const [, platform] = await Promise.all([getOwnedNativeTurn(spaceId, userId, sessionId, turnId), platformCatalog()]);
   return db.transaction(async (tx) => {
     const turn = await lockNativeTurn(tx, sessionId, turnId);
     if (!["running", "abort_requested"].includes(turn.status) || record(record(turn.meta).runtimeRecovery).state === "confirmed_stopped") conflict("Execution was resolved");
@@ -391,9 +398,8 @@ export async function stageNativeMessages(spaceId: string, userId: string, sessi
 
 /** Completion, messages and terminal state commit atomically; object-storage artifacts retry separately. */
 export async function completeNativeTurn(spaceId: string, userId: string, sessionId: string, turnId: string, input: NativeTurnComplete) {
-  await getOwnedNativeTurn(spaceId, userId, sessionId, turnId);
+  const [, platform] = await Promise.all([getOwnedNativeTurn(spaceId, userId, sessionId, turnId), platformCatalog()]);
   const from = input.from ?? 0;
-  const platform = await platformCatalog();
   const committed = await db.transaction(async (tx) => {
     const turn = await lockNativeTurn(tx, sessionId, turnId);
     const meta = record(turn.meta), receipt = record(meta.nativeSync);

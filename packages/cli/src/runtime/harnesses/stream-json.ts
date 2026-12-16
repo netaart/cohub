@@ -126,12 +126,12 @@ export function streamContent(value: unknown): ContentBlock[] {
   });
 }
 
-export function streamUsage(value: unknown, cost: unknown): RuntimeMessage["usage"] {
+export function streamUsage(value: unknown): RuntimeMessage["usage"] {
   const usage = record(value);
   const count = (key: string) => typeof usage[key] === "number" ? usage[key] as number : 0;
   const input = count("input_tokens"), output = count("output_tokens"), cacheRead = count("cache_read_input_tokens"), cacheWrite = count("cache_creation_input_tokens");
   if (!input && !output && !cacheRead && !cacheWrite) return undefined;
-  return { input, output, cacheRead, cacheWrite, totalTokens: input + output + cacheRead + cacheWrite, ...(typeof cost === "number" && cost > 0 ? { cost: { total: cost } } : {}) };
+  return { input, output, cacheRead, cacheWrite, totalTokens: input + output + cacheRead + cacheWrite };
 }
 
 async function prompt(profile: StreamJsonProfile, input: RuntimeTurnInput) {
@@ -187,7 +187,7 @@ export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => voi
   let requesting: Message | null = null;
   const requested = (end: (details: Parameters<RequestClock["end"]>[0]) => void) => {
     if (!requesting) return;
-    end({ provider: identity.provider, model: requesting.model ?? model, usage: streamUsage(requesting.usage, undefined) });
+    end({ provider: identity.provider, model: requesting.model ?? model, usage: streamUsage(requesting.usage) });
     requesting = null;
   };
   const source = (messageModel: string | null) => {
@@ -201,7 +201,7 @@ export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => voi
   };
   const snapshot = (message: Message): RuntimeMessage => ({
     ordinal: message.ordinal, content: [...message.content, ...message.partial.values()], ...source(message.model ?? model),
-    usage: streamUsage(message.usage, undefined),
+    usage: streamUsage(message.usage),
     stopReason: message.content.some((block) => block.type === "tool_use") ? "tool_use" : "stop",
   });
   const begin = (id: string, messageModel: string | null) => {
