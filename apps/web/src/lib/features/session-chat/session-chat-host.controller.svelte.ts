@@ -33,7 +33,10 @@ import {
 	type SessionRecord,
 } from "@neta-art/cohub";
 import { tick, untrack } from "svelte";
-import { classifyAccessError } from "#lib/access/access-state.ts";
+import {
+	classifyAccessError,
+	isUnreachableError,
+} from "#lib/access/access-state.ts";
 import {
 	resolveSessionCapabilities,
 	resolveSettledSessionPrompt,
@@ -2390,6 +2393,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			} catch (error) {
 				if (!guard.isCurrent()) return;
 				const fallback = sessionStateById[sessionId];
+				const turns = fallback?.turns ?? existing?.turns ?? [];
 				workspace.sessionStateById = {
 					...sessionStateById,
 					[sessionId]: {
@@ -2397,13 +2401,16 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 							fallback?.session ??
 							existing?.session ??
 							workspace.getSession(sessionId),
-						turns: fallback?.turns ?? existing?.turns ?? [],
+						turns,
 						loading: false,
 						loaded: Boolean(fallback?.loaded ?? existing?.loaded),
-						error: classifyAccessError(error, {
-							isAuthenticated: authStore.isAuthenticated,
-							resource: "session",
-						}),
+						error:
+							turns.length > 0 && isUnreachableError(error)
+								? null
+								: classifyAccessError(error, {
+										isAuthenticated: authStore.isAuthenticated,
+										resource: "session",
+									}),
 						hasMore: fallback?.hasMore ?? existing?.hasMore ?? true,
 						hasMoreNewer:
 							fallback?.hasMoreNewer ?? existing?.hasMoreNewer ?? false,
@@ -5529,7 +5536,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		const state = sessionId ? sessionStateById[sessionId] : null;
 		if (
 			sessionId &&
-			state?.error?.kind === "error" &&
+			(state?.error?.kind === "error" || state?.error?.kind === "offline") &&
 			!state.loaded &&
 			!state.loading
 		) {

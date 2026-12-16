@@ -5,7 +5,10 @@ import {
 	type UserSessionListItem,
 } from "@neta-art/cohub";
 import { onMount, untrack } from "svelte";
-import { spaceSuspension } from "#lib/access/access-state.ts";
+import {
+	isUnreachableError,
+	spaceSuspension,
+} from "#lib/access/access-state.ts";
 import { createWorkspaceAccess } from "#lib/access/workspace-access.svelte.ts";
 import AccessStateView from "#lib/components/AccessStateView.svelte";
 import { useSpaceTheme } from "#lib/custom-theme/page-space.svelte.ts";
@@ -59,6 +62,7 @@ const routeSpaceId = $derived(data.spaceId?.trim() || null);
 
 let target = $state<{ spaceId: string; sessionId: string } | null>(null);
 let resolving = $state(false);
+let unreachable = $state(false);
 let resolveSeq = 0;
 /** Skip one desktop auto-restore after bouncing from a bad /sessions/new URL. */
 let suppressNextAutoOpen = false;
@@ -112,6 +116,7 @@ async function resolveSession(seq: number, sessionId: string) {
 
 async function lookupSessionSpace(seq: number, sessionId: string) {
 	resolving = true;
+	unreachable = false;
 	const cached = await list.findLocal(sessionId);
 	if (!isCurrent(seq)) return null;
 	if (cached) {
@@ -121,9 +126,18 @@ async function lookupSessionSpace(seq: number, sessionId: string) {
 	try {
 		return (await adoptServerSession(seq, sessionId))?.spaceId ?? null;
 	} catch (error) {
-		if (isCurrent(seq)) await leaveFailedSession(sessionId, error);
+		if (!isCurrent(seq)) return null;
+		if (isUnreachableError(error)) {
+			resolving = false;
+			unreachable = true;
+		} else await leaveFailedSession(sessionId, error);
 		return null;
 	}
+}
+
+function retryResolve() {
+	if (!routeSessionId) return;
+	void resolveSession(++resolveSeq, routeSessionId);
 }
 
 async function openInSpace(pathname: string) {
@@ -193,6 +207,7 @@ $effect(() => {
 	// Resizing must not tear down an open workspace; only routes resolve.
 	untrack(() => {
 		const seq = ++resolveSeq;
+		unreachable = false;
 		if (isNew) {
 			if (!spaceId) void bounceNewChatToPicker();
 			else if (isDesktop) show(spaceId, NEW_SESSION);
@@ -260,6 +275,8 @@ onMount(() => list.retain());
 	<AccessStateView state={workspaceAccess.state} retry={workspaceAccess.retry} />
 {:else if workspaceData}
 	<SpaceWorkspacePage data={workspaceData} scope={chatsWorkspaceScope} />
+{:else if unreachable}
+	<AccessStateView state={{ kind: "offline" }} retry={retryResolve} />
 {:else if !isDesktop}
 	<div class="h-full min-h-0 w-full overflow-hidden bg-bg-primary">
 		{#if !routeIsNew}

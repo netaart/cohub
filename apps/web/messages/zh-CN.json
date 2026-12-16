@@ -2443,6 +2443,8 @@
 	"access_space_suspended": "此 Space 已被封禁",
 	"access_space_suspended_detail": "此 Space 的所有内容均无法访问。如有疑问，请联系 Cohub 支持团队。",
 	"access_back_to_spaces": "返回 Space 列表",
+	"access_offline_title": "无法连接 Cohub",
+	"access_offline_detail": "此页面尚未保存在本设备上，恢复网络后会自动打开。",
 	"space_suspended_label": "已封禁",
 	"access_go_home": "返回首页",
 	"app_publish_space_slug": "Space 别名",

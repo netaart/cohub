@@ -34,6 +34,7 @@ import {
 	type AccessState,
 	classifyAccessError,
 	isBlockingAccessState,
+	isUnreachableError,
 } from "#lib/access/access-state.ts";
 import { canViewSpaceCost } from "#lib/activity.ts";
 import { appDisplayTitle } from "#lib/app-page-meta.ts";
@@ -159,6 +160,7 @@ import { toSpaceIdPath } from "#lib/stores/space-address.ts";
 import { cacheSpaceRecordSoon } from "#lib/stores/space-record-cache.ts";
 import { mergeCachedTaskRun } from "#lib/stores/task-runs-cache.ts";
 import { uiState } from "#lib/stores/ui.svelte.ts";
+import { reachability } from "#lib/sync/reachability.ts";
 import type { LocalUploadEntry } from "#lib/upload-entries.ts";
 import {
 	denyWorkspaceAsset,
@@ -1074,7 +1076,11 @@ const spaceStatus = createSpaceStatusController({
 		cacheSpaceRecordSoon(nextSpace);
 	},
 });
-const spaceLoadError = $derived(spaceStatus.loadError);
+const spaceLoadError = $derived(
+	space && isUnreachableError(spaceStatus.loadFailure)
+		? ""
+		: spaceStatus.loadError,
+);
 const spaceAccessState = $derived.by<AccessState>(() => {
 	if (spaceLoadError) {
 		const state = classifyAccessError(spaceStatus.loadFailure, {
@@ -2362,6 +2368,11 @@ const unsavedWork = $derived(
 );
 $effect(() => setHostTabDirty(unsavedWork));
 onMount(() => trackUnsavedWork(() => unsavedWork));
+onMount(() =>
+	reachability.onReconnect(() => {
+		if (spaceStatus.loadFailure) retryLoadSpace();
+	}),
+);
 
 function resizeFilesTree(): ResizeSession | null {
 	if (isMobile || effectiveRightSidebarCollapsed || !workspaceBodyEl)
@@ -3057,15 +3068,17 @@ async function bootstrapSpace(currentSpaceId: string) {
 				.loadSessionState(routeSession)
 				.catch(() => undefined);
 		}
-		const cachedSpace = await withBootstrapCacheTimeout(
-			spaceRecordRepo.getCached(currentSpaceId),
-		);
+		const cacheRead = spaceRecordRepo.getCached(currentSpaceId);
+		const applyCached = (cached: Awaited<typeof cacheRead> | null) => {
+			if (!cached?.space || space || spaceId !== currentSpaceId) return false;
+			space = cached.space;
+			portPreview.setEndpoints(extractPublicEndpoints(cached.space));
+			return true;
+		};
+		const cachedSpace = await withBootstrapCacheTimeout(cacheRead);
 		if (spaceId !== currentSpaceId) return;
-		if (cachedSpace?.space && !space) {
-			space = cachedSpace.space;
-			portPreview.setEndpoints(extractPublicEndpoints(cachedSpace.space));
-		} else if (!space) {
-			await spaceLoad;
+		if (!applyCached(cachedSpace) && !space && !(await spaceLoad)) {
+			applyCached(await cacheRead.catch(() => null));
 		}
 		if (spaceId !== currentSpaceId) return;
 		if (workspaceDataAllowed) {

@@ -74,16 +74,21 @@ export function createSpaceStatusController(options: {
 		}, 2800);
 	}
 
+	function spaceLoaded(space: SpaceRecord) {
+		loadError = "";
+		loadFailure = null;
+		options.onSpaceLoaded(space);
+	}
+
 	async function loadSpace() {
 		const currentSpaceId = options.getSpaceId();
-		loadError = "";
 		try {
 			const nextSpace = await requests.run(
 				`space:${currentSpaceId}:record`,
 				() => sdk.space(currentSpaceId).get(),
 			);
 			if (options.getSpaceId() !== currentSpaceId) return false;
-			options.onSpaceLoaded(nextSpace);
+			spaceLoaded(nextSpace);
 			return true;
 		} catch (error) {
 			if (options.getSpaceId() !== currentSpaceId) return false;
@@ -200,7 +205,7 @@ export function createSpaceStatusController(options: {
 			sdk.space(currentSpaceId).get(),
 		);
 		if (options.getSpaceId() !== currentSpaceId) return;
-		options.onSpaceLoaded(nextSpace);
+		spaceLoaded(nextSpace);
 		if (
 			previousBootstrapStatus !== "ready" &&
 			nextSpace.meta?.bootstrap?.source.type === "checkpoint" &&

@@ -1,4 +1,7 @@
 import { HttpError } from "@neta-art/cohub";
+import { AuthUnavailableError } from "#lib/auth-refresh-coordinator.ts";
+import { isFailedDynamicImport } from "#lib/stale-client.ts";
+import { isRequestUnanswered, reachability } from "#lib/sync/reachability.ts";
 
 /**
  * Unified access state derived from space/session loads and API errors.
@@ -14,6 +17,7 @@ export type AccessState =
 	| { kind: "not-found"; resource?: string }
 	| { kind: "forbidden"; isAuthenticated: boolean; resource?: string }
 	| { kind: "unauthorized"; resource?: string }
+	| { kind: "offline" }
 	| { kind: "error"; message: string; resource?: string };
 
 export function spaceSuspension(error: unknown) {
@@ -28,6 +32,18 @@ export type ClassifyOptions = {
 	resource?: string;
 };
 
+export function isUnreachableError(error: unknown): boolean {
+	if (error instanceof HttpError)
+		return error.status >= 502 && error.status <= 504;
+	if (error instanceof AuthUnavailableError || isRequestUnanswered(error))
+		return true;
+	return (
+		isFailedDynamicImport(error) &&
+		(!reachability.current ||
+			(typeof navigator !== "undefined" && navigator.onLine === false))
+	);
+}
+
 /**
  * Map an arbitrary error (typically from an SDK call) to an AccessState.
  * HttpError status codes are the primary signal:
@@ -39,6 +55,7 @@ export function classifyAccessError(
 	options: ClassifyOptions = {},
 ): AccessState {
 	const { isAuthenticated = false, resource } = options;
+	if (isUnreachableError(error)) return { kind: "offline" };
 	if (error instanceof HttpError) {
 		if (spaceSuspension(error)) return { kind: "suspended" };
 		if (error.status === 401) return { kind: "unauthorized", resource };
@@ -60,6 +77,7 @@ export function isBlockingAccessState(state: AccessState): boolean {
 		state.kind === "not-found" ||
 		state.kind === "forbidden" ||
 		state.kind === "unauthorized" ||
+		state.kind === "offline" ||
 		state.kind === "error"
 	);
 }

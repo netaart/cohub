@@ -1,5 +1,6 @@
 import { HttpError } from "@neta-art/cohub";
 import type { HandleClientError } from "@sveltejs/kit/hooks";
+import { isUnreachableError } from "#lib/access/access-state.ts";
 import { installCohubDebuggerConsoleExports } from "#lib/debugger.ts";
 import { loadGoogleTagWhenIdle } from "#lib/google-tag.ts";
 import {
@@ -20,11 +21,16 @@ if (PUBLIC_COHUB_ENV === "prod") loadGoogleTagWhenIdle(window);
 export const handleError: HandleClientError = ({ kind, error }) => {
 	if (kind !== "unknown") return;
 	console.error(error);
+	if (isUnreachableError(error))
+		return {
+			message: error instanceof Error ? error.message : "Network unavailable",
+			unreachable: true,
+		};
 	if (error instanceof HttpError) return { message: error.message };
 };
 
 function recoverFromStaleImport(error: unknown): boolean {
-	if (!isFailedDynamicImport(error)) return false;
+	if (!isFailedDynamicImport(error) || isUnreachableError(error)) return false;
 	staleClient.mark();
 	const target = navigating.to?.url.href;
 	return target ? leaveStaleClient(version, target) : false;

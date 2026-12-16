@@ -2443,6 +2443,8 @@
 	"access_space_suspended": "This Space has been suspended",
 	"access_space_suspended_detail": "All content in this Space is unavailable. Contact Cohub support if you have questions.",
 	"access_back_to_spaces": "Back to Spaces",
+	"access_offline_title": "Can't reach Cohub",
+	"access_offline_detail": "This page isn't on this device yet. It opens once you're back online.",
 	"space_suspended_label": "Suspended",
 	"access_go_home": "Go home",
 	"app_publish_space_slug": "Space slug",

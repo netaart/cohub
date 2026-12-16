@@ -13,6 +13,7 @@ import { appHomeHref } from "#lib/app-entry.ts";
 import { redirectToSignIn } from "#lib/auth-redirect.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
+import { reachability } from "#lib/sync/reachability.ts";
 import { goto } from "$app/navigation";
 
 const {
@@ -60,6 +61,12 @@ const config = $derived.by(() => {
 				title: "Sign in required",
 				description: "Sign in to access this space.",
 			};
+		case "offline":
+			return {
+				icon: WifiOff,
+				title: m.access_offline_title({}, { locale }),
+				description: m.access_offline_detail({}, { locale }),
+			};
 		case "error":
 			return {
 				icon: state.message.toLowerCase().includes("network")
@@ -86,8 +93,16 @@ const showSignIn = $derived(
 		(state.kind === "forbidden" && !state.isAuthenticated),
 );
 const showRetry = $derived(
-	(state.kind === "error" || state.kind === "not-found") && retry !== undefined,
+	(state.kind === "error" ||
+		state.kind === "not-found" ||
+		state.kind === "offline") &&
+		retry !== undefined,
 );
+
+$effect(() => {
+	if (state.kind !== "offline" || !retry) return;
+	return reachability.onReconnect(retry);
+});
 
 const homeLabel = $derived(
 	state.kind === "suspended"

@@ -46,7 +46,7 @@ export function createWorkspaceAccess(spaceId: () => string | null) {
 			} catch (error) {
 				if (disposed) return;
 				const state = classifyAccessError(error, { resource: "space" });
-				if (state.kind === "error") return;
+				if (state.kind === "error" || state.kind === "offline") return;
 				if (state.kind === "suspended") chatsInbox.markSuspended(current);
 				unsubscribe?.();
 				unsubscribe = undefined;
