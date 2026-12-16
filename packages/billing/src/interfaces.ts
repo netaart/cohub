@@ -366,6 +366,7 @@ export type BillingCheckoutActionState = {
 };
 
 export type BillingHistoryListInput = BillingUserRef & {
+  createCustomer?: boolean;
   page?: number;
   limit?: number;
 };

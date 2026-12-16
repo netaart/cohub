@@ -2610,7 +2610,7 @@ export function createTalesofaiBillingOperations(
   ): Promise<BillingSubscriptionHistoryList> => {
     const page = normalizeBillingPage(input.page);
     const limit = normalizeBillingLimit(input.limit);
-    await ensureCustomer({ userId: input.userId });
+    if (input.createCustomer !== false) await ensureCustomer({ userId: input.userId });
     const response = await sdk.admin.subscriptions.list({
       business_key: businessKey,
       external_user_id: input.userId,

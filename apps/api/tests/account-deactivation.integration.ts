@@ -11,6 +11,33 @@ after(() => client.close());
 
 const suspendLogtoUser = mock.fn(async (_logtoUserId: string) => {});
 const disableCronJob = mock.fn(async (_cronJobId: string) => {});
+const enqueueSandboxIdleCheck = mock.fn(async (_spaceId: string) => {});
+const cancelSubscriptionAutoRenew = mock.fn(async (_ref: { userId: string; subscriptionId: string }) => {});
+const cancelSubscriptionCheckout = mock.fn(async (_ref: { userId: string; subscriptionId: string }) => {});
+const billingOperations = {
+  status: { configured: false },
+  async listSubscriptions({ userId, page, createCustomer }: { userId: string; page: number; createCustomer: boolean }) {
+    assert.equal(userId, "carol");
+    assert.equal(createCustomer, false);
+    return page === 1 ? {
+      items: [
+        { id: "pro", actions: { canCancelAutoRenew: cancelSubscriptionAutoRenew.mock.callCount() === 0 } },
+        { id: "ending", cancelAtPeriodEnd: true, status: "active", actions: {} },
+        { id: "store", status: "active", actions: {} },
+        { id: "grace", status: "past_due", actions: {}, renewalRecovery: { state: "grace", endRecovery: { allowed: true } } },
+      ],
+      pagination: { nextPage: 2 },
+    } : {
+      items: [{ id: "pending", actions: { canCancelCheckout: true } }],
+      pagination: { nextPage: null },
+    };
+  },
+  cancelSubscriptionAutoRenew,
+  cancelSubscriptionCheckout,
+};
+
+mock.module("@cohub/billing", { exports: { billingOperations } });
+mock.module("../src/sandbox-idle-scheduler.js", { exports: { enqueueSandboxIdleCheck } });
 
 mock.module("../src/db/index.js", { namedExports: { db: drizzle(client, { schema }) } });
 mock.module("../src/logto-management.js", { namedExports: { suspendLogtoUser, getLogtoUser: async () => ({}), updateLogtoUserProfile: async () => {} } });
@@ -52,4 +79,38 @@ test("deactivation privatizes owned Spaces, stops cron jobs, archives the profil
   assert.equal(again.resumed, true);
   assert.deepEqual(suspendLogtoUser.mock.calls.map((call) => call.arguments[0]), ["logto-alice"]);
   assert.equal(await isAccountDeactivated("alice"), true);
+});
+
+test("deactivation previews and retries personal subscription cancellations and restores cloud idle checks", async () => {
+  billingOperations.status.configured = true;
+  await client.exec(`
+    INSERT INTO v2.user_profiles (user_uuid, logto_user_id, display_name, source) VALUES ('carol', 'logto-carol', 'Carol', '{}');
+    INSERT INTO v2.spaces (user_uuid, name, meta) VALUES
+      ('carol', 'Cloud', '{"config":{"sandbox":{"autoDestroy":{"mode":"never"},"spec":"small"}}}'),
+      ('carol', 'Local', '{"config":{"sandbox":{"provider":"local","autoDestroy":{"mode":"never"}}}}'),
+      ('carol', 'Idle', '{"config":{"sandbox":{"autoDestroy":{"mode":"idle","ttlSeconds":900}}}}'),
+      ('bob', 'Other', '{"config":{"sandbox":{"autoDestroy":{"mode":"never"}}}}');
+  `);
+  const input = { userUuid: "carol", reason: "user request", operator: "ops" };
+  const preview = await deactivateAccount({ ...input, dryRun: true });
+  assert.deepEqual(preview.subscriptions, { autoRenew: ["pro"], checkouts: ["pending"], manualReview: ["store", "grace"] });
+  assert.equal(cancelSubscriptionAutoRenew.mock.callCount() + cancelSubscriptionCheckout.mock.callCount() + enqueueSandboxIdleCheck.mock.callCount(), 0);
+
+  cancelSubscriptionCheckout.mock.mockImplementationOnce(async () => { throw new Error("Billing unavailable"); });
+  await assert.rejects(deactivateAccount(input), /Billing unavailable/);
+  const [row] = (await client.query<{ deactivation: schema.AccountDeactivationRecord }>(`SELECT deactivation FROM v2.user_profiles WHERE user_uuid = 'carol'`)).rows;
+  assert.equal(row?.deactivation.completedAt, null);
+  assert.deepEqual(row?.deactivation.changes.neverSandboxSpaceIds, preview.changes.neverSandboxSpaceIds);
+  await deactivateAccount(input);
+  assert.deepEqual(cancelSubscriptionAutoRenew.mock.calls.map((call) => call.arguments[0]), [{ userId: "carol", subscriptionId: "pro" }]);
+  assert.equal(cancelSubscriptionCheckout.mock.callCount(), 2);
+  assert.deepEqual(cancelSubscriptionCheckout.mock.calls.at(-1)?.arguments[0], { userId: "carol", subscriptionId: "pending" });
+  assert.equal(suspendLogtoUser.mock.calls.filter((call) => call.arguments[0] === "logto-carol").length, 1);
+  const rows = (await client.query<{ id: string; name: string; sandbox: unknown }>(`SELECT id, name, meta #> '{config,sandbox}' AS sandbox FROM v2.spaces WHERE meta IS NOT NULL`)).rows;
+  const cloud = rows.find((space) => space.name === "Cloud");
+  assert.deepEqual(enqueueSandboxIdleCheck.mock.calls.map((call) => call.arguments[0]), [cloud?.id]);
+  assert.deepEqual(Object.fromEntries(rows.map(({ name, sandbox }) => [name, sandbox])), {
+    Cloud: { spec: "small" }, Local: { provider: "local", autoDestroy: { mode: "never" } },
+    Idle: { autoDestroy: { mode: "idle", ttlSeconds: 900 } }, Other: { autoDestroy: { mode: "never" } },
+  });
 });
