@@ -345,7 +345,6 @@ function describeDevice(current: DeviceRuntimeInstance) {
 }
 
 function deviceErrorLabel(code: string | null) {
-	if (code === "elevated") return m.runtime_device_elevated({}, { locale });
 	if (code === "offline") return m.runtime_device_offline({}, { locale });
 	if (code === "folder_denied")
 		return m.runtime_device_folder_denied({}, { locale });

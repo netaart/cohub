@@ -128,7 +128,7 @@ const sessionIdentitySchema = z.object({
   email: z.string().max(320).nullable(),
 });
 
-export const DEVICE_RUNTIME_ERRORS = ["signed_out", "forbidden", "conflict", "elevated", "offline", "folder_denied", "no_shell", "storage_denied"] as const;
+export const DEVICE_RUNTIME_ERRORS = ["signed_out", "forbidden", "conflict", "offline", "folder_denied", "no_shell", "storage_denied"] as const;
 export const DEVICE_RUNTIME_REFUSALS = ["space_in_use", "folder_in_use", "folder_unavailable", "folder_denied"] as const;
 export const DEVICE_RUNTIME_STOP_REFUSALS = ["unconfirmed_work"] as const;
 

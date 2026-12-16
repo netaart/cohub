@@ -236,7 +236,6 @@
 	"runtime_device_change_folder": "更换文件夹",
 	"share_files_skipped": "{count} 个文件过大，未能添加。",
 	"runtime_device_folder_denied": "系统不允许 Cohub 读取这个文件夹。",
-	"runtime_device_elevated": "Cohub 正以管理员身份运行。请以普通方式重新打开后再连接。",
 	"runtime_device_offline": "无法连接 Cohub。请检查网络后重试。",
 	"runtime_device_storage_denied": "“所有文件访问权限”已关闭，这个文件夹已停止服务。",
 	"runtime_device_no_shell": "安装 Git for Windows 后，Agent 才能在这台电脑上运行命令。",

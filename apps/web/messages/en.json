@@ -236,7 +236,6 @@
 	"runtime_device_change_folder": "Change folder",
 	"share_files_skipped": "Files too large to share were left out: {count}.",
 	"runtime_device_folder_denied": "The system isn't letting Cohub read this folder.",
-	"runtime_device_elevated": "Cohub is running as administrator. Reopen it normally, then connect.",
 	"runtime_device_offline": "Couldn't reach Cohub. Check your connection, then try again.",
 	"runtime_device_storage_denied": "All files access was turned off, so this folder stopped serving.",
 	"runtime_device_no_shell": "Agents can't run commands on this PC until Git for Windows is installed.",

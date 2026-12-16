@@ -46,8 +46,8 @@ If creation succeeded but its ID was not received, inspect your Spaces and use `
 do not automatically create a replacement. 原始创建回执会保留，结果未知时不会自动重建。
 
 It supervises the workspace bridge and the Harness connection. Node.js 22.21+ (22.x) or 24+ is required.
-On Windows, install Git for Windows (or set `COHUB_BASH` to `bash.exe`) and run `runtime up` from a
-non-elevated terminal: collaborators execute as your OS user, so an administrator terminal is refused.
+On Windows, install Git for Windows (or set `COHUB_BASH` to `bash.exe`). Collaborators execute as your
+OS user with its privileges, including administrator rights when the Runtime starts elevated.
 The Pi extension connects over a private named pipe. Codex's shared app-server listens on an AF_UNIX
 socket Node cannot reach on Windows, so terminal Codex chats sync read-only there.
 Cancelling a turn on Windows stops Pi/Codex/Cursor tools by process tree; a detached background job whose parent

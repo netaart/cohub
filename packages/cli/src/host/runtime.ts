@@ -45,7 +45,6 @@ function deviceState(status: RuntimeSummary | null): DeviceRuntimeInstance["stat
 const isDenied = (error: unknown) => ["EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "");
 
 function launchFailure(message: string): string {
-  if (/non-elevated/.test(message)) return "elevated";
   if (/EPERM|EACCES|permission denied|operation not permitted/i.test(message)) return "folder_denied";
   if (/fetch failed|ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|Download of \S+ (failed|timed out)/.test(message)) return "offline";
   return "failed";

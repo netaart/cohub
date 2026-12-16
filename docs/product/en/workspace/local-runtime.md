@@ -13,7 +13,7 @@ A Space can have at most **one active Local Runtime connection** at a time. Coll
 | Aspect | Local Runtime | Cloud Sandbox |
 | --- | --- | --- |
 | Workspace files | Your local folder on disk (bridged by `sandboxd`) | Persistent cloud `/workspace` volume |
-| Execution user | Your local OS user (non-elevated terminal required on Windows) | Isolated cloud container user |
+| Execution user | Your local OS user, with its privileges | Isolated cloud container user |
 | Available Harnesses | Built-in `cohub` Harness plus locally installed Harnesses (`pi`, `codex`, `claude`, `workbuddy`, `cursor`, `antigravity`) | Built-in `cohub` Harness |
 | `.cohub/sandbox.json` (image, compute spec) | Ignored | Applied on create/resume/restart |
 | `.cohub/setup.sh` startup scripts | **Never runs automatically** (including user and Mod scripts) | Runs on each new Sandbox process |
@@ -24,7 +24,7 @@ A Space can have at most **one active Local Runtime connection** at a time. Coll
 Requirements on a computer:
 
 - Node.js 22.21+ (22.x) or 24+ and an authenticated CLI session (`cohub auth login`).
-- On Windows: Git for Windows (or `COHUB_BASH` pointing to `bash.exe`) and a **non-elevated** terminal. Because Space collaborators execute as your OS user, administrator terminals are refused.
+- On Windows: Git for Windows (or `COHUB_BASH` pointing to `bash.exe`). Space collaborators execute as your OS user, so an elevated Runtime gives them administrator rights.
 
 Start a Local Runtime from the directory you want to connect (or pass `[dir]` explicitly):
 
@@ -203,7 +203,7 @@ The Android app serves phone folders using the same Runtime relay and `sandboxd`
 - **Read-only prompt rejected on `pi` or `cursor`:** `pi` and `cursor` cannot enforce read-only execution and reject read-only prompts. Use `cohub`, `codex`, `claude`, `workbuddy`, or `antigravity` for read-only runs.
 - **`status` or `logs` failed with no target Space:** `cohub runtime status` and `cohub runtime logs` rely on the current directory binding or `-s <space>` and never silently fall back to your Home Space.
 - **Root directory moved or replaced:** moving or replacing the bound folder puts file monitoring into a degraded state; restart the Local Runtime on the new path.
-- **Windows startup refused or Codex sync read-only:** run `cohub runtime up` from a non-elevated terminal with Git for Windows (or `COHUB_BASH`). On Windows, terminal Codex chats sync read-only because Node cannot reach Codex's AF_UNIX socket.
+- **Windows startup refused or Codex sync read-only:** install Git for Windows (or set `COHUB_BASH`). On Windows, terminal Codex chats sync read-only because Node cannot reach Codex's AF_UNIX socket.
 
 ## Next steps
 

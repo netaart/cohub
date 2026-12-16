@@ -13,7 +13,7 @@ seoDescription: 用 cohub runtime up 将本机目录与 Pi、Codex、Claude Code
 | 维度 | 本地 Runtime | 云端 Sandbox |
 | --- | --- | --- |
 | 工作区文件 | 本机磁盘上的绑定目录（由 `sandboxd` 桥接） | 云端持久化 `/workspace` 卷 |
-| 执行身份 | 本机操作系统用户（Windows 禁止管理员终端） | 隔离的云端容器用户 |
+| 执行身份 | 本机操作系统用户，拥有该用户的权限 | 隔离的云端容器用户 |
 | 可用 Harness | 内置 `cohub` Harness，以及本机已安装的 Harness（`pi`、`codex`、`claude`、`workbuddy`、`cursor`、`antigravity`） | 内置 `cohub` Harness |
 | `.cohub/sandbox.json`（镜像、算力规格） | 不生效 | 在创建、恢复或重启时生效 |
 | `.cohub/setup.sh` 启动脚本 | **永不自动执行**（含用户与 Mod 的脚本） | 每个新 Sandbox 进程启动时自动执行 |
@@ -24,7 +24,7 @@ seoDescription: 用 cohub runtime up 将本机目录与 Pi、Codex、Claude Code
 在电脑上运行前需要：
 
 - Node.js 22.21+（22.x）或 24+，且已登录 CLI（`cohub auth login`）。
-- Windows 上还需安装 Git for Windows（或把 `COHUB_BASH` 指向 `bash.exe`），并从**非管理员终端**启动。Space 协作者会以当前系统用户身份执行命令，因此管理员终端会被拒绝。
+- Windows 上还需安装 Git for Windows（或把 `COHUB_BASH` 指向 `bash.exe`）。Space 协作者会以当前系统用户身份执行命令，以管理员身份启动的 Runtime 会让他们拥有管理员权限。
 
 进入要连接的目录（或显式传入 `[dir]`）运行：
 
@@ -203,7 +203,7 @@ Android 应用使用同一套 Runtime 中继与 `sandboxd` 文件桥共享手机
 - **`pi` 或 `cursor` 拒绝只读 prompt：** 这两个 Harness 无法强制只读隔离；需要只读执行时改用 `cohub`、`codex`、`claude`、`workbuddy` 或 `antigravity`。
 - **`status` 或 `logs` 报错找不到目标 Space：** 这两个命令只认当前目录绑定或 `-s <space>`，不会静默回退到 Home Space。
 - **移动或替换了已绑定的根目录：** 文件监控会进入降级状态，需要在新目录路径上重启本地 Runtime。
-- **Windows 拒绝启动或 Codex 只能只读同步：** 务必在非管理员终端启动并安装 Git for Windows（或配置 `COHUB_BASH`）；Windows 上 Node 无法访问 Codex 的 AF_UNIX 套接字，终端 Codex 对话会降级为只读同步。
+- **Windows 拒绝启动或 Codex 只能只读同步：** 务必安装 Git for Windows（或配置 `COHUB_BASH`）；Windows 上 Node 无法访问 Codex 的 AF_UNIX 套接字，终端 Codex 对话会降级为只读同步。
 
 ## 下一步
 
