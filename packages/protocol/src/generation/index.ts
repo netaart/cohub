@@ -70,6 +70,8 @@ export type GenerationTaskData = {
   speech?: TurnSpeechTarget;
   /** Written by the worker once the provider accepts the request; a run that finds it continues that task. */
   submission?: GenerationTaskSubmission | null;
+  /** Chosen by the worker right before the usage charge; a run that resumes the task charges the same payer. */
+  billingPayer?: GenerationBillingPayer | null;
 };
 
 /** The provider task a generation run submitted, stored on the job before the worker waits for the result. */
@@ -77,6 +79,8 @@ export type GenerationTaskSubmission = {
   taskId: string;
   submittedAt: string;
 };
+
+export type GenerationBillingPayer = GenerationReserveHold["payer"]["type"];
 
 /** Persisted in the task payload so the worker and queued-turn cancellation can release it. */
 export type GenerationReserveHold = {
