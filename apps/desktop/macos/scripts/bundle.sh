@@ -80,7 +80,11 @@ ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
 staging="$(mktemp -d)"
 ditto "$app" "$staging/$name.app"
 ln -s /Applications "$staging/Applications"
-hdiutil create -volname "$name" -srcfolder "$staging" -fs HFS+ -format ULMO -ov "$dmg" >/dev/null
+for attempt in 1 2 3 4 5; do
+  hdiutil create -volname "$name" -srcfolder "$staging" -fs HFS+ -format ULMO -ov "$dmg" >/dev/null && break
+  ((attempt < 5)) || { echo "hdiutil create failed $attempt times" >&2; exit 1; }
+  sleep $((attempt * 5))
+done
 [[ "$identity" != "-" ]] && codesign --force --timestamp --sign "$identity" "$dmg"
 
 if [[ -n "${NOTARY_KEY:-}" ]]; then
