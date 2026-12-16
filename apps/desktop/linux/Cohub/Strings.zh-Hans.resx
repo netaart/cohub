@@ -69,4 +69,5 @@
   <data name="Can’t reach Cohub" xml:space="preserve"><value>无法连接 Cohub</value></data>
   <data name="Check your network or proxy. Cohub keeps trying." xml:space="preserve"><value>请检查网络或代理设置，Cohub 会继续尝试。</value></data>
   <data name="Try Again" xml:space="preserve"><value>重试</value></data>
+  <data name="Cohub {0} is ready. Choose Restart to Update from the menu." xml:space="preserve"><value>Cohub {0} 已就绪，从菜单选择“重启以更新”即可安装。</value></data>
 </root>

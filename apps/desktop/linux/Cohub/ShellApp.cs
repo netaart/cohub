@@ -277,7 +277,13 @@ internal sealed class ShellApp : IDisposable
         updateReady = true;
         updateSection.RemoveAll();
         updateSection.Append(Strings.L("Restart to Update"), "app.restart-to-update");
+        if (about is { } dialog && UpdateLine is { } line) dialog.Comments = string.IsNullOrEmpty(dialog.Comments) ? line : $"{line}\n{dialog.Comments}";
+        foreach (var tab in tabs.Values.ToList()) tab.Emit(HostProtocol.Events.AppUpdateChanged, UpdateStatus());
     }
+
+    private string? UpdateLine => updates?.ReadyVersion is { } next ? Strings.Format("Cohub {0} is ready. Choose Restart to Update from the menu.", next) : null;
+
+    private JsonObject UpdateStatus() => new() { ["current"] = CliAbout.AppVersion(typeof(ShellApp).Assembly).Version, ["ready"] = updates?.ReadyVersion };
 
     private void ApplyLocale()
     {
@@ -430,6 +436,17 @@ internal sealed class ShellApp : IDisposable
                 return Ok();
             },
         };
+        if (updates is { Installed: true } installed)
+        {
+            capabilities.Add(HostProtocol.Capabilities.AppUpdate);
+            handlers[HostProtocol.Methods.AppUpdateStatus] = _ => Task.FromResult<JsonNode?>(UpdateStatus());
+            handlers[HostProtocol.Methods.AppUpdateApply] = _ =>
+            {
+                if (!installed.Ready) return Task.FromResult<JsonNode?>(false);
+                Post(installed.RestartNow);
+                return Ok();
+            };
+        }
         if (service is { } host)
         {
             capabilities.Add(HostProtocol.Capabilities.RuntimePicker);
@@ -572,10 +589,11 @@ internal sealed class ShellApp : IDisposable
         };
         var webLine = web is null ? null : Strings.Format("Web {0}", web);
         if (webLine is not null) dialog.SystemInformation = webLine;
+        if (UpdateLine is { } update) dialog.Comments = update;
         dialog.Present();
         if (await CliAbout.FetchAsync(service) is not { } cli || about != dialog) return;
         var lines = cli.Describe(key => Strings.L(key)).ToList();
-        if (lines.Any(line => line.Attention)) dialog.Comments = string.Join("\n", lines.Where(line => line.Attention).Select(line => line.Text));
+        if (lines.Any(line => line.Attention)) dialog.Comments = string.Join("\n", lines.Where(line => line.Attention).Select(line => line.Text).Prepend(UpdateLine).OfType<string>());
         dialog.SystemInformation = string.Join("\n", lines.Select(line => line.Text).Prepend(webLine).OfType<string>());
     }
 

@@ -58,7 +58,7 @@
         var pathForLocale = location.pathname;
         function isPublicLangPath(path) {
           if (path === '/' || path === '') return true;
-          if (path.indexOf('/docs') === 0 || path.indexOf('/pricing') === 0 || path.indexOf('/changelog') === 0 || path.indexOf('/trending') === 0) return true;
+          if (path.indexOf('/docs') === 0 || path.indexOf('/pricing') === 0 || path.indexOf('/download') === 0 || path.indexOf('/changelog') === 0 || path.indexOf('/trending') === 0) return true;
           if (path.indexOf('/invite') === 0 || path.indexOf('/referrals') === 0 || path.indexOf('/app-auth') === 0 || path === '/callback') return true;
           var seg = path.split('/').filter(Boolean);
           if (seg.length === 4 && (seg[2] === 'w' || seg[2] === 'join')) return true;

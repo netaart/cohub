@@ -25,6 +25,10 @@ app/src/main/kotlin/live/cohub/android/
     LauncherShortcuts.kt     long-press shortcuts into recent Spaces
     CohubWebViewClient.kt    navigation policy, history, renderer-crash recovery, shared files
     CohubWebChromeClient.kt  file inputs, page dialogs, page console → logcat (debug builds)
+  update/
+    AppUpdates.kt            what the bridge and About see: {current, ready}, install
+    UpdateManifest.kt        latest.json and the channel it belongs to
+    AppUpdater.kt            the direct APK's self-update: download, verify, PackageInstaller
   files/
     FileChooser.kt           <input type="file"> → Photo Picker / documents
     FileSaver.kt             downloads → MediaStore, no storage permission
@@ -158,6 +162,14 @@ context before that. Every language ships in the Play bundle for this reason.
   The AAB uses `playRelease` and supports cloud Spaces and system file picking.
   The direct APK uses `release` and also includes the device Runtime and screen control.
   The APK is also available at `public.cohub.live/android/release/`.
+
+The direct APK updates itself; Play builds and debug builds never do. On start and
+then every six hours in the foreground it reads `latest.json` from its channel
+(`android/release/` for prod, `android/main/` for dev), downloads a higher
+versionCode into the app's cache and checks its size and SHA-256. Nothing is shown
+until someone asks: About offers Update, and the page sees `app.update`. Installing
+goes through `PackageInstaller`, so Android asks to confirm, and first for
+permission to install unknown apps if Cohub lacks it.
 
 Both keystores are PKCS12 with alias `cohub`. Sign-in returns through a
 verified App Link, so each signing certificate must be listed in

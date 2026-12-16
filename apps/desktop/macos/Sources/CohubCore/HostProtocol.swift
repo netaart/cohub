@@ -59,6 +59,7 @@ public enum HostProtocol {
         public static let notificationsPush = "notifications.push"
         public static let navigationOpen = "navigation.open"
         public static let billingApple = "billing.apple"
+        public static let appUpdate = "app.update"
     }
 
     public enum Method {
@@ -90,6 +91,8 @@ public enum HostProtocol {
         public static let appLaunchAtLogin = "app.launchAtLogin"
         public static let appGlobalShortcut = "app.globalShortcut"
         public static let appAbout = "app.about"
+        public static let appUpdateStatus = "app.update.status"
+        public static let appUpdateApply = "app.update.apply"
         public static let shareTake = "share.take"
         public static let shareReadFile = "share.readFile"
         public static let appearanceSet = "appearance.set"
@@ -129,6 +132,7 @@ public enum HostProtocol {
         public static let displayChanged = "display.changed"
         public static let displayOpen = "display.open"
         public static let filesProgress = "files.progress"
+        public static let appUpdateChanged = "app.update.changed"
     }
 
     public enum ErrorCode {

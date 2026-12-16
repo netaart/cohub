@@ -179,7 +179,7 @@ On the same machine whose Local Runtime serves a Space, file operations (`cohub 
 
 ### Desktop app (macOS, Windows, Linux)
 
-The Cohub desktop apps bundle the CLI and connect folders as standard `cohub runtime up -d` instances sharing the same login session file:
+The Cohub desktop apps ([download](/download)) bundle the CLI and connect folders as standard `cohub runtime up -d` instances sharing the same login session file:
 
 - Folders connected in the desktop app appear in `cohub runtime status`, `logs`, and `down` from any terminal, and terminal-started Runtimes appear in the desktop app.
 - Connected folders reconnect automatically when the desktop app restarts unless stopped with `cohub runtime down`. Quitting the desktop app leaves running Runtimes alive; signing out stops all of that account's Runtimes while keeping folder bindings for the next sign-in.

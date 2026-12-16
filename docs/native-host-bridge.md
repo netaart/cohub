@@ -78,6 +78,8 @@ immediately, so a browser pays nothing; with a silent host it gives up after
 | `app.launchAtLogin` | `app.launchAtLogin` | Opens the app at login; `enabled` changes it |
 | `app.globalShortcut` | `app.globalShortcut` | ⌃⌥Space or Ctrl+Alt+Space brings the app forward; `enabled` changes it |
 | `app.about` | `app.about` | Shows the native About panel and returns without waiting for it to close: app, `web` (from the page) and, on hosts with a CLI, its version, the `cohub` on the terminal's PATH and each Runtime's version |
+| `app.update.status` | `app.update` | `{ current, ready }`: this app's version and, once downloaded and verified, the version that installs now (`null` until then). Only builds that update themselves advertise `app.update`: the direct Android APK, installed Windows and Linux builds |
+| `app.update.apply` | `app.update` | Installs the ready update: desktops restart into it, Android hands it to the system installer. `false` when none is ready |
 | `share.take` | `share.incoming` | What another app shared here, once |
 | `share.readFile` | `share.incoming` | One shared file as base64, up to 12 MiB; hosts with `share.fileUrl` stream it at `hostShareFileUrl()` instead |
 | `appearance.set` | `appearance` | Edge color (`#rrggbb`) for the window and system bars |
@@ -109,6 +111,10 @@ display status, and `display.open` asks the page to open a display (`spaceId`, `
 
 `app.foreground` and `app.background` follow the shell's visibility; the page
 also sees `visibilitychange`, because the host pauses the WebView with it.
+
+`app.update.changed` carries `{ current, ready }` whenever `ready` changes. The page shows it beside
+the version (About) and as one dot on the button that opens About, never as a dialog; the host's About
+offers the install.
 
 With `workspace.files` the host also streams those Spaces' files, ranges included, at
 `hostWorkspaceFileUrl()`: `cohub-workspace://<spaceId>/files?path=…` on WebKit hosts, which cannot

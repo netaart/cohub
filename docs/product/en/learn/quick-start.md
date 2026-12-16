@@ -21,7 +21,7 @@ cohub auth whoami
 - **Web:** Open `/spaces/new` (**New Space**).
   1. Enter a **Name** (required). Optionally set a **Slug** (1–80 lowercase ASCII letters, digits, hyphens, or underscores, starting and ending with a letter or digit) and **Description**.
   2. Under **Bootstrap Source**, keep **Blank** selected, or choose **Git Repo** (repository URL, optional branch/tag/commit ref, optional access token) or **Save** (a Save UUID to fork an independent Space).
-  3. On a supported desktop device, **Location** lets you choose **Cloud** or **This device** with a local folder.
+  3. On a supported desktop device, **Location** lets you choose **Cloud** or **This device** with a local folder. The [desktop app](/download) connects this device without a terminal.
   4. Click **Create Space**. Sandbox provisioning and content bootstrap run independently, and Cohub opens the new Space.
 - **CLI:**
 

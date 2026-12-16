@@ -61,6 +61,7 @@ object HostProtocol {
         const val NOTIFICATIONS_PUSH = "notifications.push"
         const val NAVIGATION_OPEN = "navigation.open"
         const val BILLING_APPLE = "billing.apple"
+        const val APP_UPDATE = "app.update"
     }
 
     object Methods {
@@ -92,6 +93,8 @@ object HostProtocol {
         const val APP_LAUNCH_AT_LOGIN = "app.launchAtLogin"
         const val APP_GLOBAL_SHORTCUT = "app.globalShortcut"
         const val APP_ABOUT = "app.about"
+        const val APP_UPDATE_STATUS = "app.update.status"
+        const val APP_UPDATE_APPLY = "app.update.apply"
         const val SHARE_TAKE = "share.take"
         const val SHARE_READ_FILE = "share.readFile"
         const val APPEARANCE_SET = "appearance.set"
@@ -131,6 +134,7 @@ object HostProtocol {
         const val DISPLAY_CHANGED = "display.changed"
         const val DISPLAY_OPEN = "display.open"
         const val FILES_PROGRESS = "files.progress"
+        const val APP_UPDATE_CHANGED = "app.update.changed"
     }
 
     object Errors {

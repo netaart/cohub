@@ -62,6 +62,7 @@ public static partial class HostProtocol
         public const string NotificationsPush = "notifications.push";
         public const string NavigationOpen = "navigation.open";
         public const string BillingApple = "billing.apple";
+        public const string AppUpdate = "app.update";
     }
 
     public static class Methods
@@ -94,6 +95,8 @@ public static partial class HostProtocol
         public const string AppLaunchAtLogin = "app.launchAtLogin";
         public const string AppGlobalShortcut = "app.globalShortcut";
         public const string AppAbout = "app.about";
+        public const string AppUpdateStatus = "app.update.status";
+        public const string AppUpdateApply = "app.update.apply";
         public const string ShareTake = "share.take";
         public const string ShareReadFile = "share.readFile";
         public const string AppearanceSet = "appearance.set";
@@ -134,6 +137,7 @@ public static partial class HostProtocol
         public const string DisplayChanged = "display.changed";
         public const string DisplayOpen = "display.open";
         public const string FilesProgress = "files.progress";
+        public const string AppUpdateChanged = "app.update.changed";
     }
 
     public static class ErrorCodes

@@ -56,6 +56,7 @@ export const HOST_BRIDGE_CAPABILITIES = [
   "notifications.push",
   "navigation.open",
   "billing.apple",
+  "app.update",
 ] as const;
 export type HostBridgeCapability = (typeof HOST_BRIDGE_CAPABILITIES)[number];
 export const hostBridgeCapabilitySchema = z.enum(HOST_BRIDGE_CAPABILITIES);
@@ -376,6 +377,12 @@ export type CliAbout = {
   runtimes: { spaceId: string; root: string; version: string | null }[];
 };
 
+export const hostAppUpdateSchema = z.object({
+  current: z.string().min(1).max(64),
+  ready: z.string().min(1).max(64).nullable(),
+});
+export type HostAppUpdate = z.infer<typeof hostAppUpdateSchema>;
+
 /**
  * Methods the web surface may call. Both ends validate with these schemas, so
  * a host cannot answer a shape the web side misreads.
@@ -430,6 +437,8 @@ export const HOST_BRIDGE_METHODS = {
   "app.launchAtLogin": { params: settingParams, result: z.boolean() },
   "app.globalShortcut": { params: settingParams, result: z.boolean() },
   "app.about": { params: z.object({ web: z.string().min(1).max(64) }), result: z.boolean() },
+  "app.update.status": { params: none, result: hostAppUpdateSchema },
+  "app.update.apply": { params: none, result: z.boolean() },
   "share.take": { params: none, result: hostIncomingShareSchema.nullable() },
   "share.readFile": {
     params: z.object({ id: identifier, index: z.number().int().nonnegative() }),
@@ -467,7 +476,7 @@ export const HOST_BRIDGE_METHODS = {
 } as const;
 export type HostBridgeMethod = keyof typeof HOST_BRIDGE_METHODS;
 
-export const HOST_BRIDGE_EVENTS = ["auth.changed", "auth.signedOut", HOST_AUTH_FLOW_EVENT, "billing.changed", "navigation.back", "navigation.open", "app.foreground", "app.background", "runtime.changed", "display.changed", "display.open", HOST_FILE_PROGRESS_EVENT] as const;
+export const HOST_BRIDGE_EVENTS = ["auth.changed", "auth.signedOut", HOST_AUTH_FLOW_EVENT, "billing.changed", "navigation.back", "navigation.open", "app.foreground", "app.background", "runtime.changed", "display.changed", "display.open", HOST_FILE_PROGRESS_EVENT, "app.update.changed"] as const;
 export type HostBridgeEventName = (typeof HOST_BRIDGE_EVENTS)[number];
 
 export const HOST_BRIDGE_ERROR = {

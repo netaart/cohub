@@ -12,6 +12,7 @@ import LandingProof from "#lib/components/landing/LandingProof.svelte";
 import LandingSandboxSpec from "#lib/components/landing/LandingSandboxSpec.svelte";
 import LandingSection from "#lib/components/landing/LandingSection.svelte";
 import LandingTerminal from "#lib/components/landing/LandingTerminal.svelte";
+import { landingMediaUrl } from "#lib/components/landing/media.ts";
 import PublicHeader from "#lib/components/PublicHeader.svelte";
 import {
 	hostOwnsCredentials,
@@ -23,9 +24,10 @@ import {
 	type PublicLocale,
 	resolvePublicLocale,
 } from "#lib/i18n/public-locale.ts";
+import { downloadPath } from "#lib/native-downloads.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { CLI_NPM_URL, REPO_URL, repoFileUrl } from "#lib/project.ts";
-import { canonicalUrl as buildCanonical } from "#lib/seo.ts";
+import { appJsonLd, canonicalUrl as buildCanonical } from "#lib/seo.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import { pinTheme } from "#lib/theme.svelte.ts";
 import { browser } from "$app/env";
@@ -57,6 +59,33 @@ const canonicalPath = $derived(zh ? "/zh" : "/");
 const canonical = $derived(buildCanonical(page.url.origin, canonicalPath));
 const seoTitle = $derived(m.landing_seo_title({}, { locale }));
 const seoDescription = $derived(m.landing_seo_description({}, { locale }));
+const jsonLd = $derived(
+	appJsonLd({
+		origin: page.url.origin,
+		description: seoDescription,
+		locale: zh ? "zh" : "en",
+		withSite: true,
+		sameAs: [REPO_URL],
+	}),
+);
+const platforms = $derived([
+	{
+		name: m.landing_platform_web({}, { locale }),
+		body: m.landing_platform_web_body({}, { locale }),
+	},
+	{
+		name: m.landing_platform_desktop({}, { locale }),
+		body: m.landing_platform_desktop_body({}, { locale }),
+	},
+	{
+		name: m.landing_platform_android({}, { locale }),
+		body: m.landing_platform_android_body({}, { locale }),
+	},
+	{
+		name: m.landing_platform_cli({}, { locale }),
+		body: m.landing_platform_cli_body({}, { locale }),
+	},
+]);
 
 function clearHomeRedirectAttr() {
 	if (!browser) return;
@@ -185,9 +214,14 @@ const cliLines = [
 	<meta property="og:url" content={canonical} />
 	<meta property="og:locale" content={zh ? "zh_CN" : "en_US"} />
 	<meta property="og:locale:alternate" content={zh ? "en_US" : "zh_CN"} />
+	<meta property="og:image" content={landingMediaUrl("hero", "webp")} />
+	<meta property="og:image:width" content="3022" />
+	<meta property="og:image:height" content="1722" />
 	<meta name="twitter:card" content="summary_large_image" />
 	<meta name="twitter:title" content={seoTitle} />
 	<meta name="twitter:description" content={m.landing_og_description({}, { locale })} />
+	<meta name="twitter:image" content={landingMediaUrl("hero", "webp")} />
+	{@html `<script type="application/ld+json">${jsonLd.replace(/</g, "\\u003c")}</script>`}
 </svelte:head>
 
 <div class="relative min-h-screen">
@@ -308,6 +342,18 @@ const cliLines = [
 						<LandingTerminal title="cohub — night-sea" lines={cliLines} />
 					</div>
 				</div>
+				<ul class="platforms">
+					{#each platforms as platform (platform.name)}
+						<li>
+							<p class="platform-name">{platform.name}</p>
+							<p class="platform-body">{platform.body}</p>
+						</li>
+					{/each}
+				</ul>
+				<a href={downloadPath(zh)} class="platforms-link">
+					{m.landing_platform_download({}, { locale })}
+					<ArrowRight class="h-3.5 w-3.5" />
+				</a>
 			</LandingSection>
 
 			<!-- 6 · Any medium — centred like Same room; the only claim this section
@@ -344,6 +390,11 @@ const cliLines = [
 				lede={m.landing_section_sandbox_lede({}, { locale })}
 				divided
 			>
+				{#snippet ledeSuffix()}{m.landing_section_sandbox_own_prefix({}, { locale })}<a
+						href={downloadPath(zh)}
+						class="lede-link"
+						>{m.landing_section_sandbox_own_link({}, { locale })}</a
+					>{m.landing_section_sandbox_own_after({}, { locale })}{/snippet}
 				<LandingSandboxSpec {locale} />
 			</LandingSection>
 
@@ -396,6 +447,7 @@ const cliLines = [
 							<ul class="footer-list">
 								<li><a href={zh ? "/zh/docs" : "/docs"} class="footer-link">{m.landing_footer_docs({}, { locale })}</a></li>
 								<li><a href={zh ? "/zh/pricing" : "/pricing"} class="footer-link">{m.landing_footer_pricing({}, { locale })}</a></li>
+								<li><a href={downloadPath(zh)} class="footer-link">{m.landing_footer_download({}, { locale })}</a></li>
 								<li><a href={zh ? "/zh/use-cases" : "/use-cases"} rel="external" class="footer-link">{m.landing_footer_use_cases({}, { locale })}</a></li>
 								<li><a href={zh ? "/zh/compare" : "/compare"} rel="external" class="footer-link">{m.landing_footer_compare({}, { locale })}</a></li>
 								<li><a href="/changelog" class="footer-link">{m.landing_footer_changelog({}, { locale })}</a></li>
@@ -610,6 +662,48 @@ const cliLines = [
 			grid-template-columns: 0.68fr 1.32fr;
 			align-items: center;
 		}
+	}
+
+	.platforms {
+		display: grid;
+		gap: 1.25rem 2rem;
+		margin-top: clamp(2rem, 4vw, 2.75rem);
+		padding-top: 1.5rem;
+		border-top: 1px solid var(--border-subtle);
+	}
+
+	@media (min-width: 720px) {
+		.platforms {
+			grid-template-columns: repeat(4, minmax(0, 1fr));
+		}
+	}
+
+	.platform-name {
+		font-size: 13.5px;
+		font-weight: 600;
+		color: var(--text-primary);
+	}
+
+	.platform-body {
+		margin-top: 4px;
+		font-size: 13px;
+		line-height: 1.55;
+		color: var(--text-tertiary);
+	}
+
+	.platforms-link {
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
+		margin-top: 1.5rem;
+		font-size: 13.5px;
+		font-weight: 500;
+		color: var(--text-secondary);
+		transition: color 0.2s;
+	}
+
+	.platforms-link:hover {
+		color: var(--text-primary);
 	}
 
 	.closing {

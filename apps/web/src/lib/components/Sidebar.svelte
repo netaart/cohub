@@ -31,6 +31,7 @@ import {
 	Loader2,
 	LogOut,
 	MessageSquareText,
+	MonitorSmartphone,
 	PanelLeftClose,
 	PanelLeftOpen,
 	Pencil,
@@ -96,6 +97,12 @@ import { resourceFromUrl } from "#lib/features/space/modules/resource-app-route.
 import { withSidebarMainWindow } from "#lib/features/space/modules/window-route.ts";
 import SpacesViewsNav from "#lib/features/spaces/SpacesViewsNav.svelte";
 import { extractGenerationPromptPreview } from "#lib/generation-task-media.ts";
+import { isHosted } from "#lib/host-bridge.ts";
+import {
+	appUpdateUnseen,
+	markAppUpdateSeen,
+	readyAppUpdate,
+} from "#lib/host-update.svelte.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { isComposingKeyboardEvent } from "#lib/keyboard.ts";
 import { hydrateLabelItemsById } from "#lib/labels/label-resource-hydrator.ts";
@@ -119,6 +126,7 @@ import {
 	isAppAreaPage,
 	resolveAppArea,
 } from "#lib/mobile-nav.ts";
+import { downloadPath } from "#lib/native-downloads.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { RELEASE } from "#lib/project.ts";
 import { createRefreshCoordinator } from "#lib/refresh-coordinator.ts";
@@ -256,6 +264,16 @@ let expandedUserMenuAnchorEl: HTMLDivElement | null = $state(null);
 let helpMenuAnchorEl: HTMLDivElement | null = $state(null);
 let showUserMenu = $state(false);
 let showHelpMenu = $state(false);
+let hosted = $state(false);
+onMount(() => {
+	hosted = isHosted();
+});
+const appUpdate = $derived(readyAppUpdate());
+const appUpdateDot = $derived(appUpdateUnseen());
+$effect(() => {
+	const aboutShown = collapsed && !isMobile ? showUserMenu : showHelpMenu;
+	if (aboutShown && appUpdate) untrack(markAppUpdateSeen);
+});
 let spaces = $state<SpaceRecord[]>([]);
 let sessionIds = $state<string[]>([]);
 type SidebarSessionItem = SessionTreeItem & {
@@ -3420,12 +3438,16 @@ $effect(() => {
               <a href={settingsReturnTo} class="rail-menu-item" onclick={(e) => { e.preventDefault(); showUserMenu = false; returnFromSettings(); }}><FolderKanban class="h-3.5 w-3.5" /><span>{m.nav_spaces({}, { locale })}</span></a>
             {/if}
             <a href="/trending" class="rail-menu-item" onclick={(e) => { e.preventDefault(); showUserMenu = false; handleNavigate('/trending'); }}><BarChart3 class="h-3.5 w-3.5" /><span>{m.sidebar_trending({}, { locale })}</span></a>
+            {#if !hosted}
+              <a href={downloadPath(locale === "zh-CN")} target="_blank" rel="noopener" class="rail-menu-item" onclick={() => { showUserMenu = false; }}><MonitorSmartphone class="h-3.5 w-3.5" /><span>{m.nav_download_apps({}, { locale })}</span></a>
+            {/if}
             <button type="button" class="rail-menu-item w-full" onclick={openHelpPanel}><Keyboard class="h-3.5 w-3.5" /><span>{m.sidebar_help({}, { locale })}</span></button>
-            <button type="button" class="rail-menu-item w-full" onclick={showAbout}><Info class="h-3.5 w-3.5" /><span>{m.about_title({}, { locale })}</span></button>
+            <button type="button" class="rail-menu-item w-full" onclick={showAbout}><Info class="h-3.5 w-3.5" /><span>{m.about_title({}, { locale })}</span>{#if appUpdate}<span class="ml-auto text-[11px] text-brand" title={m.app_update_ready_title({ version: appUpdate }, { locale })}>{m.app_update_ready({}, { locale })}</span>{/if}</button>
             <button type="button" class="rail-menu-item w-full" onclick={openFeedback}><MessageSquareText class="h-3.5 w-3.5" /><span>{m.sidebar_feedback({}, { locale })}</span></button>
             <button type="button" class="rail-menu-item w-full hover:text-error-soft" onclick={() => { showUserMenu = false; void handleLogout(); }}><LogOut class="h-3.5 w-3.5" /><span>{m.sidebar_sign_out({}, { locale })}</span></button>
           </div>
         {/if}
+        <div class="relative h-8 w-8">
         <button
           type="button"
           data-user-menu
@@ -3437,6 +3459,8 @@ $effect(() => {
         >
           <UserAvatar name={userDisplayName} avatarUrl={authStore.profile?.avatarUrl} seed={authStore.userUuid} size="md" class="h-full w-full border-0" />
         </button>
+        {#if appUpdateDot}<span class="update-dot" aria-hidden="true"></span>{/if}
+        </div>
       </div>
     </div>
   </aside>
@@ -3870,6 +3894,18 @@ $effect(() => {
           <BarChart3 class="w-3.5 h-3.5" />
           <span>{m.sidebar_trending({}, { locale })}</span>
         </a>
+        {#if !hosted}
+          <a
+            href={downloadPath(locale === "zh-CN")}
+            target="_blank"
+            rel="noopener"
+            class="flex items-center gap-2 px-2.5 py-[7px] text-[12px] text-text-tertiary hover:text-text-secondary hover:bg-bg-hover transition-colors duration-100"
+            onclick={() => { showUserMenu = false; }}
+          >
+            <MonitorSmartphone class="w-3.5 h-3.5" />
+            <span>{m.nav_download_apps({}, { locale })}</span>
+          </a>
+        {/if}
 	        <button
 	          type="button"
 	          class="flex items-center gap-2 w-full px-2.5 py-[7px] text-[12px] text-text-tertiary hover:text-text-secondary hover:bg-bg-hover transition-colors duration-100"
@@ -3949,19 +3985,22 @@ $effect(() => {
             >
               <Info class="h-4 w-4 shrink-0 text-text-tertiary" />
               <span class="min-w-0 flex-1">{m.about_title({}, { locale })}</span>
-              {#if RELEASE}<span class="shrink-0 font-mono text-[11px] text-text-placeholder">{RELEASE}</span>{/if}
+              {#if appUpdate}
+                <span class="shrink-0 text-[11px] text-brand" title={m.app_update_ready_title({ version: appUpdate }, { locale })}>{m.app_update_ready({}, { locale })}</span>
+              {:else if RELEASE}<span class="shrink-0 font-mono text-[11px] text-text-placeholder">{RELEASE}</span>{/if}
             </button>
           </div>
         {/if}
         <button
           type="button"
-          class="flex h-8 w-8 items-center justify-center rounded-[5px] text-text-tertiary transition-colors duration-100 hover:bg-bg-hover hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+          class="relative flex h-8 w-8 items-center justify-center rounded-[5px] text-text-tertiary transition-colors duration-100 hover:bg-bg-hover hover:text-text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
           aria-label={m.sidebar_open_help_menu({}, { locale })}
           title={m.sidebar_open_help_menu({}, { locale })}
           aria-expanded={showHelpMenu}
           onclick={() => { showUserMenu = false; showHelpMenu = !showHelpMenu; }}
         >
           <CircleHelp class="h-[18px] w-[18px]" />
+          {#if appUpdateDot}<span class="update-dot" aria-hidden="true"></span>{/if}
         </button>
       </div>
     </div>
@@ -4096,6 +4135,17 @@ $effect(() => {
 		color: var(--color-text-secondary);
 	}
 
+	.update-dot {
+		position: absolute;
+		top: 3px;
+		right: 3px;
+		width: 7px;
+		height: 7px;
+		border-radius: 999px;
+		background: var(--brand);
+		box-shadow: 0 0 0 2px var(--sidebar-bg);
+		pointer-events: none;
+	}
 	.rail-menu-item {
 		display: flex;
 		align-items: center;

@@ -67,6 +67,7 @@ internal sealed class ShellApp : Application, IDisposable
         try { Registration.Register(Config); }
         catch (Exception error) when (error is UnauthorizedAccessException or IOException) { Log($"Could not register {Config.UrlScheme}://: {error.Message}"); }
         StartService();
+        updates = new Updates(Config.FeedUrl, () => Dispatcher.BeginInvoke(() => UpdateReady()), Log);
         _ = new Toasts(path => Dispatcher.BeginInvoke(() => Open(path)));
         tray = new TrayIcon(TrayIconImage(), new TrayIcon.Actions(
             ShowCohub: ShowPrimary,
@@ -86,7 +87,6 @@ internal sealed class ShellApp : Application, IDisposable
         Restore();
         if (PathOf(startArgument) is { } path) Open(path);
         UpdateJumpList();
-        updates = new Updates(Config.FeedUrl, () => Dispatcher.BeginInvoke(() => tray?.UpdateReady()), Log);
         _ = updates.RunAsync(stopping.Token);
     }
 
@@ -361,6 +361,17 @@ internal sealed class ShellApp : Application, IDisposable
                 return Ok();
             },
         };
+        if (updates is { Installed: true } installed)
+        {
+            capabilities.Add(HostProtocol.Capabilities.AppUpdate);
+            handlers[HostProtocol.Methods.AppUpdateStatus] = _ => Task.FromResult<JsonNode?>(UpdateStatus());
+            handlers[HostProtocol.Methods.AppUpdateApply] = _ =>
+            {
+                if (!installed.Ready) return Task.FromResult<JsonNode?>(false);
+                Dispatcher.BeginInvoke(() => installed.RestartNow());
+                return Ok();
+            };
+        }
         if (service is { } host)
         {
             capabilities.Add(HostProtocol.Capabilities.RuntimePicker);
@@ -539,6 +550,15 @@ internal sealed class ShellApp : Application, IDisposable
 
     private AboutWindow? about;
 
+    private JsonObject UpdateStatus() => new() { ["current"] = CliAbout.AppVersion(typeof(ShellApp).Assembly).Version, ["ready"] = updates?.ReadyVersion };
+
+    private void UpdateReady()
+    {
+        tray?.UpdateReady();
+        about?.ShowUpdate(updates?.ReadyVersion, () => updates?.RestartNow());
+        foreach (var tab in AllTabs) tab.Emit(HostProtocol.Events.AppUpdateChanged, UpdateStatus());
+    }
+
     private async void ShowAbout(string? web)
     {
         if (about is not null)
@@ -548,6 +568,7 @@ internal sealed class ShellApp : Application, IDisposable
         }
         var (version, commit) = CliAbout.AppVersion(typeof(ShellApp).Assembly);
         var window = about = new AboutWindow(EdgeColor(null), WindowIcon, commit is null ? $"Cohub {version}" : $"Cohub {version} ({commit})", web);
+        window.ShowUpdate(updates?.ReadyVersion, () => updates?.RestartNow());
         window.Closed += (_, _) => about = null;
         window.Owner = windows.FirstOrDefault(item => item.IsVisible);
         window.WindowStartupLocation = window.Owner is null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner;

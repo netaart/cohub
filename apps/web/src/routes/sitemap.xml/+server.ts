@@ -9,15 +9,14 @@ import { siteOrigin } from "#lib/seo.ts";
 
 export const prerender = true;
 
-const STATIC_PATHS = [
-	"/",
-	"/docs",
-	"/zh/docs",
-	"/pricing",
-	"/zh/pricing",
-	"/zh",
-	"/changelog",
+const LOCALIZED_PATHS = [
+	["/", "/zh"],
+	["/docs", "/zh/docs"],
+	["/pricing", "/zh/pricing"],
+	["/download", "/zh/download"],
 ] as const;
+
+const STATIC_PATHS = [...LOCALIZED_PATHS.flat(), "/changelog"] as const;
 
 function escapeXml(value: string): string {
 	return value
@@ -87,31 +86,14 @@ export function GET() {
 
 	const staticEntries: SitemapUrl[] = STATIC_PATHS.map((path) => {
 		const isDocsHome = path === "/docs" || path === "/zh/docs";
-		const isLocalizedPair =
-			path === "/zh" ||
-			path === "/zh/pricing" ||
-			path === "/docs" ||
-			path === "/zh/docs" ||
-			path === "/pricing";
-		const alternates = isDocsHome
-			? [
-					{ hreflang: "en", path: "/docs" },
-					{ hreflang: "zh-CN", path: "/zh/docs" },
-					{ hreflang: "x-default", path: "/docs" },
-				]
-			: isLocalizedPair && (path === "/pricing" || path === "/zh/pricing")
-				? [
-						{ hreflang: "en", path: "/pricing" },
-						{ hreflang: "zh-CN", path: "/zh/pricing" },
-						{ hreflang: "x-default", path: "/pricing" },
-					]
-				: isLocalizedPair && path === "/zh"
-					? [
-							{ hreflang: "en", path: "/" },
-							{ hreflang: "zh-CN", path: "/zh" },
-							{ hreflang: "x-default", path: "/" },
-						]
-					: undefined;
+		const pair = LOCALIZED_PATHS.find((item) =>
+			(item as readonly string[]).includes(path),
+		);
+		const alternates = pair && [
+			{ hreflang: "en", path: pair[0] },
+			{ hreflang: "zh-CN", path: pair[1] },
+			{ hreflang: "x-default", path: pair[0] },
+		];
 		return {
 			path,
 			priority:

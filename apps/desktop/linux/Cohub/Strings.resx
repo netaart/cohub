@@ -69,4 +69,5 @@
   <data name="Can’t reach Cohub" xml:space="preserve"><value>Can’t reach Cohub</value></data>
   <data name="Check your network or proxy. Cohub keeps trying." xml:space="preserve"><value>Check your network or proxy. Cohub keeps trying.</value></data>
   <data name="Try Again" xml:space="preserve"><value>Try Again</value></data>
+  <data name="Cohub {0} is ready. Choose Restart to Update from the menu." xml:space="preserve"><value>Cohub {0} is ready. Choose Restart to Update from the menu.</value></data>
 </root>

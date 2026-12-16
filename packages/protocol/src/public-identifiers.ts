@@ -28,6 +28,8 @@ export const RESERVED_PLATFORM_PATH_SEGMENTS = Object.freeze([
   "compare",
   "dev",
   "docs",
+  "download",
+  "downloads",
   "en",
   "explore",
   "features",

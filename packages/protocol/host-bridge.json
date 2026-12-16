@@ -39,7 +39,8 @@
     "share.fileUrl",
     "notifications.push",
     "navigation.open",
-    "billing.apple"
+    "billing.apple",
+    "app.update"
   ],
   "methods": [
     "host.describe",
@@ -70,6 +71,8 @@
     "app.launchAtLogin",
     "app.globalShortcut",
     "app.about",
+    "app.update.status",
+    "app.update.apply",
     "share.take",
     "share.readFile",
     "appearance.set",
@@ -107,7 +110,8 @@
     "runtime.changed",
     "display.changed",
     "display.open",
-    "files.progress"
+    "files.progress",
+    "app.update.changed"
   ],
   "errors": [
     "unsupported",

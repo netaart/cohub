@@ -36,9 +36,15 @@ object HostCapabilities {
         display: Boolean = runtime,
         fileStream: Boolean = false,
         push: Boolean = false,
+        update: Boolean = false,
     ): List<String> =
         always +
-            listOfNotNull(C.FILES.takeIf { files }, C.FILES_STREAM.takeIf { files && fileStream }, C.NOTIFICATIONS_PUSH.takeIf { push }) +
+            listOfNotNull(
+                C.FILES.takeIf { files },
+                C.FILES_STREAM.takeIf { files && fileStream },
+                C.NOTIFICATIONS_PUSH.takeIf { push },
+                C.APP_UPDATE.takeIf { update },
+            ) +
             (if (runtime) listOf(C.RUNTIME, C.WORKSPACE, C.WORKSPACE_FILES) else emptyList()) +
             (if (runtime && display) listOf(C.DISPLAY, C.DISPLAY_PRESENTING, C.DISPLAY_FLOAT) else emptyList())
 }

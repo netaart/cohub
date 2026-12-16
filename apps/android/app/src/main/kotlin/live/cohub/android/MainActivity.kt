@@ -116,6 +116,7 @@ class MainActivity :
     private lateinit var customTabs: ActivityResultLauncher<Intent>
     private lateinit var authTab: ActivityResultLauncher<Intent>
     private lateinit var allFilesAccess: ActivityResultLauncher<Intent>
+    private lateinit var installAccess: ActivityResultLauncher<Intent>
     private lateinit var screenCapture: ActivityResultLauncher<Intent>
     private var pendingCapture: CompletableDeferred<ScreenCaptureGrant?>? = null
     private lateinit var hostPermissions: HostPermissions
@@ -231,6 +232,7 @@ class MainActivity :
             display = app.display,
             workspaces = runtime?.takeIf { it.available }?.let { app.workspaces },
             pushToken = if (Push.configured) ({ Push.token(applicationContext) }) else null,
+            updates = app.updates,
         )
         fileChooser = FileChooser(this)
         mediaCapture = MediaCapture(this)
@@ -256,6 +258,9 @@ class MainActivity :
         allFilesAccess = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             pendingResult?.complete(Unit)
         }
+        installAccess = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            pendingResult?.complete(Unit)
+        }
         screenCapture = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             pendingCapture?.complete(result.data?.takeIf { result.resultCode == RESULT_OK }?.let { ScreenCaptureGrant(result.resultCode, it) })
         }
@@ -274,6 +279,14 @@ class MainActivity :
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 app.display?.opens?.collect { bridge.emit(HostProtocol.Events.DISPLAY_OPEN, it.toJson()) }
+            }
+        }
+        app.updates?.let { updates ->
+            lifecycleScope.launch {
+                repeatOnLifecycle(Lifecycle.State.STARTED) {
+                    launch { updates.checkPeriodically() }
+                    updates.status.collect { bridge.emit(HostProtocol.Events.APP_UPDATE_CHANGED, it.toJson()) }
+                }
             }
         }
 
@@ -607,12 +620,44 @@ class MainActivity :
         val version = listOf(BuildConfig.VERSION_NAME, BuildConfig.COMMIT).filter { it.isNotEmpty() }.joinToString(" · ")
         val strings = strings
         val cli = if (runtime?.cli?.bundled == true) BuildConfig.CLI_VERSION else strings.getString(R.string.about_cli_unavailable)
-        AlertDialog.Builder(this)
+        val ready = app.updates?.status?.value?.ready
+        val about = strings.getString(R.string.about_message, version, web.orEmpty(), cli)
+        val builder = AlertDialog.Builder(this)
             .setTitle(strings.getString(R.string.about_title))
-            .setMessage(strings.getString(R.string.about_message, version, web.orEmpty(), cli))
-            .setPositiveButton(strings.getString(R.string.dialog_ok), null)
+            .setMessage(if (ready == null) about else about + "\n\n" + strings.getString(R.string.update_ready, ready))
             .setNeutralButton(strings.getString(R.string.about_source)) { _, _ -> openExternally(REPOSITORY.toUri()) }
-            .show()
+        if (ready == null) {
+            builder.setPositiveButton(strings.getString(R.string.dialog_ok), null)
+        } else {
+            builder.setNegativeButton(strings.getString(R.string.dialog_close), null)
+            builder.setPositiveButton(strings.getString(R.string.update_install)) { _, _ -> installUpdate() }
+        }
+        builder.show()
+    }
+
+    private fun installUpdate() {
+        lifecycleScope.launch {
+            val started = runCatching { applyUpdate() }.getOrElse {
+                if (it is CancellationException) throw it
+                Log.w(TAG, "Could not install the update", it)
+                false
+            }
+            if (!started) toast(R.string.update_failed)
+        }
+    }
+
+    override suspend fun applyUpdate(): Boolean = preparing.withLock {
+        val updates = app.updates ?: return@withLock false
+        if (updates.status.value.ready == null) return@withLock false
+        if (!packageManager.canRequestPackageInstalls()) {
+            try {
+                awaitResult(installAccess, Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, "package:$packageName".toUri()))
+            } catch (_: ActivityNotFoundException) {
+                return@withLock false
+            }
+            if (!packageManager.canRequestPackageInstalls()) return@withLock false
+        }
+        updates.install()
     }
 
     override fun performHaptic(kind: HostValues.Haptic): Boolean {

@@ -179,7 +179,7 @@ cohub version
 
 ### 桌面应用（macOS、Windows、Linux）
 
-桌面应用通过内置 CLI 以标准 `cohub runtime up -d` 方式连接文件夹，并与终端 CLI 共享登录会话：
+桌面应用（[下载](/zh/download)）通过内置 CLI 以标准 `cohub runtime up -d` 方式连接文件夹，并与终端 CLI 共享登录会话：
 
 - 在桌面应用中连接的文件夹，在终端里同样可用 `cohub runtime status`、`logs`、`down` 管理；终端启动的 Runtime 也会显示在桌面应用中。
 - 未断开的文件夹会在桌面应用下次启动时自动重连（在任何地方执行 `cohub runtime down` 均视为断开）。退出桌面应用不会停止已启动的 Runtime；在应用内退出登录会停止该账号下的所有 Runtime，并保留文件夹绑定到下次登录。

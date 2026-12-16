@@ -55,6 +55,7 @@ jobs:
     name: Test, lint, assemble
     if: github.ref_type != 'tag' && !inputs.play_version
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
       contents: read
       pull-requests: write
@@ -181,6 +182,7 @@ jobs:
             echo "version_name=$(jq -r '.elements[0].versionName' "$out/output-metadata.json")"
             echo "version_code=$(jq -r '.elements[0].versionCode' "$out/output-metadata.json")"
             echo "size=$(stat -c%s "dist/$FILE" | awk '{ printf "%.1f MB", $1 / 1048576 }')"
+            echo "bytes=$(stat -c%s "dist/$FILE")"
             echo "sha256=$(sha256sum "dist/$FILE" | cut -d' ' -f1)"
           } >> "$GITHUB_OUTPUT"
 
@@ -210,6 +212,10 @@ jobs:
           AWS_DEFAULT_REGION: us-west-1
           FILE: ${{ steps.build.outputs.file }}
           CDN_DIR: ${{ steps.build.outputs.cdn_dir }}
+          VERSION_NAME: ${{ steps.apk.outputs.version_name }}
+          VERSION_CODE: ${{ steps.apk.outputs.version_code }}
+          SHA256: ${{ steps.apk.outputs.sha256 }}
+          BYTES: ${{ steps.apk.outputs.bytes }}
         run: |
           set -euo pipefail
           # OSS rejects two aws-cli v2 defaults; see sandbox-binaries-build.yml.
@@ -226,6 +232,12 @@ jobs:
           put "$FILE" "$FILE" "$apk_type" "$immutable"
           qr="${FILE%.apk}.png"
           put "$qr" "$qr" image/png "$immutable"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            jq -n --arg version "$VERSION_NAME" --argjson versionCode "$VERSION_CODE" --arg url "$CDN_ORIGIN/$CDN_DIR/$FILE" \
+              --arg sha256 "$SHA256" --argjson size "$BYTES" '$ARGS.named' > dist/latest.json
+            put latest.json latest.json application/json no-cache
+            curl -fsSI --retry 3 --retry-all-errors "$CDN_ORIGIN/$CDN_DIR/$FILE" > /dev/null
+          fi
 
       - name: Summarize
         env:
@@ -287,6 +299,7 @@ jobs:
     name: Release APK and Play bundle
     if: github.ref_type == 'tag' || inputs.play_version != ''
     runs-on: ubuntu-latest
+    timeout-minutes: 60
     environment: android-release
     permissions:
       contents: write
@@ -400,6 +413,7 @@ jobs:
           name = "{http://schemas.android.com/apk/res/android}name"
           permissions = {item.get(name) for item in root.findall("uses-permission")}
           services = {item.get(name) for item in root.findall("./application/service")}
+          receivers = {item.get(name) for item in root.findall("./application/receiver")}
           prohibited = {
               "MANAGE_EXTERNAL_STORAGE",
               "FOREGROUND_SERVICE",
@@ -408,9 +422,11 @@ jobs:
               "REQUEST_IGNORE_BATTERY_OPTIMIZATIONS",
               "WRITE_SECURE_SETTINGS",
               "BIND_ACCESSIBILITY_SERVICE",
+              "REQUEST_INSTALL_PACKAGES",
           }
           assert permissions.isdisjoint({f"android.permission.{permission}" for permission in prohibited})
           assert not any(service and service.endswith((".display.ControlService", ".runtime.RuntimeService")) for service in services)
+          assert not any(receiver and receiver.endswith(".update.AppUpdater$InstallReceiver") for receiver in receivers)
           PY
           bundle="dist/cohub-$VERSION.aab"
           cp app/build/outputs/bundle/playRelease/app-playRelease.aab "$bundle"
@@ -453,6 +469,8 @@ jobs:
           AWS_SECRET_ACCESS_KEY: ${{ secrets.PUBLIC_ASSET_OSS_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: us-west-1
           FILE: ${{ steps.version.outputs.file }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
         run: |
           set -euo pipefail
           # OSS rejects two aws-cli v2 defaults; see sandbox-binaries-build.yml.
@@ -469,6 +487,12 @@ jobs:
           put "$FILE" "$FILE" "$apk_type" "$immutable"
           put "$FILE.sha256" "$FILE.sha256" text/plain "$immutable"
           put "$FILE" latest.apk "$apk_type" no-cache
+          jq -n --arg version "$VERSION_NAME" --argjson versionCode "$VERSION_CODE" --arg url "$CDN_ORIGIN/android/release/$FILE" \
+            --arg sha256 "$(cut -d' ' -f1 "dist/$FILE.sha256")" --argjson size "$(stat -c%s "dist/$FILE")" '$ARGS.named' > dist/latest.json
+          put latest.json latest.json application/json no-cache
+          for url in "$CDN_ORIGIN/android/release/$FILE" "$CDN_ORIGIN/android/release/latest.apk" "$CDN_ORIGIN/android/release/latest.json"; do
+            curl -fsSI --retry 3 --retry-all-errors "$url" > /dev/null || { echo "::error::$url was published but does not download"; exit 1; }
+          done
 
           {
             echo "### Android release"

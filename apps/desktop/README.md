@@ -286,15 +286,24 @@ Logto application's `https://cohub.live/mobile/auth/callback` redirect.
 | `vX.Y.Z` tag | `prod` (`desktop-release` environment) | `X.Y.Z` | The same, also attached to the GitHub Release |
 
 Each build tests both cores and compiles the Windows and Linux apps, then packages macOS
-(arm64, x64), Windows (x64) and Linux (x64). With signing secrets it signs, notarizes and publishes to
-`public.cohub.live/desktop/{macos,windows,linux}/<channel>/<arch>/`:
+(arm64, x64), Windows (x64) and Linux (x64), and publishes them to
+`public.cohub.live/desktop/{macos,windows,linux}/<channel>/<arch>/`, signing and notarizing when the
+secrets below are set:
 
 - `Cohub-<version>-<env>-<arch>.dmg`, `Cohub-<version>-<env>-x64-Setup.exe` and `Cohub-<version>-<env>-x64.AppImage`, each with a `.sha256`, cached for good
 - `Cohub.dmg`, `Cohub-Setup.exe` and `Cohub.AppImage`, the latest of the channel, never cached
 - `appcast.xml` (Sparkle), `releases.win.json` and `releases.linux.json` (Velopack) with their packages; Windows and Linux build a delta from the previous release
 
-Without secrets the installers are workflow artifacts, unsigned. The AppImage is never signed; its
-`.sha256` sits beside it. The run summary lists every link.
+Without signing secrets the installers still publish, unsigned: macOS asks to allow the app in
+Privacy & Security, Windows SmartScreen asks once. Velopack updates need no signature; Sparkle needs
+its key pair, so macOS ships without an updater until it is set. The AppImage is never signed; its
+`.sha256` sits beside it. The run summary lists every link, and the run fails if a published stable
+link does not download. `cohub.live/download` links to the `prod` stable links.
+
+A desktop app that can update itself declares the `app.update` bridge capability: the web page reads
+`{ current, ready }` from `app.update.status`, hears `app.update.changed` once an update is
+downloaded, and shows it quietly beside the version (About, the account menu). `app.update.apply`
+restarts into it.
 
 | Secret / variable | Use |
 | --- | --- |
