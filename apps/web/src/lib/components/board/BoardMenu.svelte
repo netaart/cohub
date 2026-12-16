@@ -16,21 +16,23 @@ export type BoardMenuItem =
 
 <script lang="ts">
 import { Check } from "lucide-svelte";
-import { onMount } from "svelte";
+import { onMount, type Snippet } from "svelte";
 import { floatNear } from "#lib/actions/portal.ts";
 
 const {
 	anchor,
-	items,
+	items = [],
 	label,
 	placement = "top-start",
 	onClose,
+	children,
 }: {
 	anchor: HTMLElement;
-	items: readonly BoardMenuItem[];
+	items?: readonly BoardMenuItem[];
 	label: string;
 	placement?: "top-start" | "bottom-start" | "bottom-end";
 	onClose: () => void;
+	children?: Snippet;
 } = $props();
 
 let menu = $state<HTMLDivElement | null>(null);
@@ -91,6 +93,7 @@ function step(event: KeyboardEvent) {
 	use:floatNear={{ getAnchor: () => anchor, placement, gap: 6, zIndex: 130 }}
 	onkeydown={step}
 >
+	{@render children?.()}
 	{#each items as item (item.id)}
 		{#if "separator" in item}
 			<div class="board-menu-separator" role="separator"></div>

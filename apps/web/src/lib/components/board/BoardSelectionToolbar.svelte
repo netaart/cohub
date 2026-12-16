@@ -14,9 +14,7 @@ import {
 	AlignStartHorizontal,
 	AlignStartVertical,
 	AlignVerticalDistributeCenter,
-	ArrowDownToLine,
-	ArrowUpToLine,
-	Copy,
+	ChevronDown,
 	Crosshair,
 	LayoutGrid,
 	LoaderCircle,
@@ -30,11 +28,15 @@ import {
 import { boardSelectionColor } from "#lib/board/board-selection-color.ts";
 import type { BoardEditor } from "#lib/board/editor.svelte.ts";
 import type { BoardMenuAction } from "#lib/components/board/BoardContextMenu.svelte";
+import BoardMenu, {
+	type BoardMenuItem,
+} from "#lib/components/board/BoardMenu.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 
 const {
 	editor,
+	hidden = false,
 	onAddTaskResults,
 	onShowSource,
 	onRegenerateTask,
@@ -43,6 +45,7 @@ const {
 	itemActions = [],
 }: {
 	editor: BoardEditor;
+	hidden?: boolean;
 	onAddTaskResults?: (itemId: string) => void;
 	onShowSource?: (itemId: string) => void;
 	onRegenerateTask?: (itemId: string) => void;
@@ -70,8 +73,21 @@ const visible = $derived(
 		(editor.tool === "select" ||
 			(editor.tool === "hand" && isTouchLikePointer(editor.pointerType))) &&
 		settled &&
-		!editor.editingId,
+		!editor.editingId &&
+		!hidden,
 );
+
+let colorButton = $state<HTMLButtonElement | null>(null);
+let alignButton = $state<HTMLButtonElement | null>(null);
+let openMenu = $state<"color" | "align" | null>(null);
+
+$effect(() => {
+	if (!visible) openMenu = null;
+});
+
+function toggleMenu(menu: "color" | "align") {
+	openMenu = openMenu === menu ? null : menu;
+}
 
 const canAlign = $derived(editor.selection.length >= 2);
 const bare = $derived(editor.selectionBare);
@@ -109,6 +125,73 @@ const position = $derived.by(() => {
 });
 
 const currentColor = $derived(boardSelectionColor(editor.selectedItems));
+const currentChip = $derived.by(() => {
+	if (!currentColor) return undefined;
+	const swatch = BOARD_COLORS.find((color) => color.id === currentColor);
+	return swatch
+		? `var(${boardColorCssVar(swatch.id, "stroke")})`
+		: currentColor;
+});
+const locked = $derived(editor.selectionLocked);
+
+const alignItems = $derived.by<BoardMenuItem[]>(() => {
+	const items: BoardMenuItem[] = [
+		{
+			id: "left",
+			label: m.board_align_left({}, { locale }),
+			icon: AlignStartVertical,
+			run: () => editor.alignSelection("left"),
+		},
+		{
+			id: "center-x",
+			label: m.board_align_center({}, { locale }),
+			icon: AlignCenterVertical,
+			run: () => editor.alignSelection("center-x"),
+		},
+		{
+			id: "right",
+			label: m.board_align_right({}, { locale }),
+			icon: AlignEndVertical,
+			run: () => editor.alignSelection("right"),
+		},
+		{ id: "separator", separator: true },
+		{
+			id: "top",
+			label: m.board_align_top({}, { locale }),
+			icon: AlignStartHorizontal,
+			run: () => editor.alignSelection("top"),
+		},
+		{
+			id: "center-y",
+			label: m.board_align_middle({}, { locale }),
+			icon: AlignCenterHorizontal,
+			run: () => editor.alignSelection("center-y"),
+		},
+		{
+			id: "bottom",
+			label: m.board_align_bottom({}, { locale }),
+			icon: AlignEndHorizontal,
+			run: () => editor.alignSelection("bottom"),
+		},
+	];
+	if (canDistribute)
+		items.push(
+			{ id: "distribute-separator", separator: true },
+			{
+				id: "distribute-h",
+				label: m.board_distribute_h({}, { locale }),
+				icon: AlignHorizontalDistributeCenter,
+				run: () => editor.distributeSelection("horizontal"),
+			},
+			{
+				id: "distribute-v",
+				label: m.board_distribute_v({}, { locale }),
+				icon: AlignVerticalDistributeCenter,
+				run: () => editor.distributeSelection("vertical"),
+			},
+		);
+	return items;
+});
 </script>
 
 {#if visible && position}
@@ -127,141 +210,149 @@ const currentColor = $derived(boardSelectionColor(editor.selectedItems));
 			{/each}
 			<div class="toolbar-divider"></div>
 		{/if}
-		{#if currentColor !== undefined}
-			<div class="flex items-center gap-1 px-1">
+		{#if locked}
+			<button
+				type="button"
+				class="tool-key"
+				aria-pressed="true"
+				title={m.board_unlock({}, { locale })}
+				aria-label={m.board_unlock_selection({}, { locale })}
+				onclick={() => editor.toggleSelectionLock()}
+			>
+				<Lock class="h-3.5 w-3.5" />
+			</button>
+		{:else}
+			{#if currentColor !== undefined}
+				<button
+					bind:this={colorButton}
+					type="button"
+					class="tool-key menu-key"
+					title={m.board_color({}, { locale })}
+					aria-label={m.board_color({}, { locale })}
+					aria-haspopup="menu"
+					aria-expanded={openMenu === "color"}
+					onclick={() => toggleMenu("color")}
+				>
+					<span
+						class="color-chip current-color"
+						style:--chip-color={currentChip}
+					></span>
+					<ChevronDown class="h-3 w-3" />
+				</button>
+			{/if}
+			{#if bare !== null}
+				<button type="button" class="tool-key" aria-pressed={bare} title={m.board_decoration_none_hint({}, { locale })} aria-label={m.board_decoration_none({}, { locale })} onclick={() => editor.setSelectionBare(!bare)}>
+					<SquareDashed class="h-3.5 w-3.5" />
+				</button>
+			{/if}
+			{#if currentColor !== undefined || bare !== null}
+				<div class="toolbar-divider"></div>
+			{/if}
+
+			{#if canGenerate && onAddToGeneration}
+				<button
+					type="button"
+					class="tool-key"
+					title={m.board_add_to_generation({}, { locale })}
+					aria-label={m.board_add_selected_to_generation({}, { locale })}
+					onclick={onAddToGeneration}
+				>
+					<Sparkles class="h-3.5 w-3.5" />
+				</button>
+			{/if}
+			{#if taskWithResults && onAddTaskResults}
+				<button
+					type="button"
+					class="tool-key"
+					title={m.board_add_results({}, { locale })}
+					aria-label={m.board_add_results({}, { locale })}
+					onclick={() => onAddTaskResults(taskWithResults.id)}
+				>
+					<LayoutGrid class="h-3.5 w-3.5" />
+				</button>
+			{/if}
+			{#if resultWithSource && onShowSource}
+				<button
+					type="button"
+					class="tool-key"
+					title={m.board_show_source({}, { locale })}
+					aria-label={m.board_show_source({}, { locale })}
+					onclick={() => onShowSource(resultWithSource.id)}
+				>
+					<Crosshair class="h-3.5 w-3.5" />
+				</button>
+			{/if}
+			{#if generationTask && onRegenerateTask}
+				<button
+					type="button"
+					class="tool-key"
+					title={regeneratingItemId === generationTask.id ? m.board_regenerating({}, { locale }) : m.board_regenerate({}, { locale })}
+					aria-label={regeneratingItemId === generationTask.id ? m.board_regenerating({}, { locale }) : m.board_regenerate_task({}, { locale })}
+					disabled={regeneratingItemId !== null}
+					onclick={() => onRegenerateTask(generationTask.id)}
+				>
+					{#if regeneratingItemId === generationTask.id}
+						<LoaderCircle class="h-3.5 w-3.5 animate-spin" />
+					{:else}
+						<RefreshCw class="h-3.5 w-3.5" />
+					{/if}
+				</button>
+			{/if}
+			{#if (canGenerate && onAddToGeneration) || (taskWithResults && onAddTaskResults) || (resultWithSource && onShowSource) || (generationTask && onRegenerateTask)}
+				<div class="toolbar-divider"></div>
+			{/if}
+
+			{#if canAlign}
+				<button
+					bind:this={alignButton}
+					type="button"
+					class="tool-key menu-key"
+					title={m.board_align({}, { locale })}
+					aria-label={m.board_align({}, { locale })}
+					aria-haspopup="menu"
+					aria-expanded={openMenu === "align"}
+					onclick={() => toggleMenu("align")}
+				>
+					<AlignStartVertical class="h-3.5 w-3.5" />
+					<ChevronDown class="h-3 w-3" />
+				</button>
+				<div class="toolbar-divider"></div>
+			{/if}
+
+			<button
+				type="button"
+				class="tool-key"
+				title={m.board_lock({}, { locale })}
+				aria-label={m.board_lock_selection({}, { locale })}
+				onclick={() => editor.toggleSelectionLock()}
+			>
+				<LockOpen class="h-3.5 w-3.5" />
+			</button>
+			<button type="button" class="tool-key is-danger" title={m.board_delete({}, { locale })} aria-label={m.board_delete({}, { locale })} onclick={() => editor.deleteSelection()}>
+				<Trash2 class="h-3.5 w-3.5" />
+			</button>
+		{/if}
+	</div>
+	{#if openMenu === "color" && colorButton}
+		<BoardMenu anchor={colorButton} label={m.board_color({}, { locale })} placement="top-start" onClose={() => { openMenu = null; }}>
+			<div class="color-grid">
 				{#each BOARD_COLORS as color (color.id)}
 					<button
 						type="button"
 						class="color-chip"
+						role="menuitemradio"
 						title={color.label}
-						aria-label="Set {color.label} color"
-						aria-pressed={currentColor === color.id}
+						aria-label={color.label}
+						aria-checked={currentColor === color.id}
 						style:--chip-color="var({boardColorCssVar(color.id, 'stroke')})"
 						onclick={() => editor.setSelectionColor(color.id)}
 					></button>
 				{/each}
 			</div>
-			<div class="toolbar-divider"></div>
-		{/if}
-
-		{#if bare !== null}
-			<button type="button" class="tool-key" aria-pressed={bare} title={m.board_decoration_none_hint({}, { locale })} aria-label={m.board_decoration_none({}, { locale })} onclick={() => editor.setSelectionBare(!bare)}>
-				<SquareDashed class="h-3.5 w-3.5" />
-			</button>
-		{/if}
-		{#if canGenerate && onAddToGeneration}
-			<button
-				type="button"
-				class="tool-key"
-				title={m.board_add_to_generation({}, { locale })}
-				aria-label={m.board_add_selected_to_generation({}, { locale })}
-				onclick={onAddToGeneration}
-			>
-				<Sparkles class="h-3.5 w-3.5" />
-			</button>
-			<div class="toolbar-divider"></div>
-		{/if}
-
-		{#if taskWithResults && onAddTaskResults}
-			<button
-				type="button"
-				class="tool-key"
-				title={m.board_add_results({}, { locale })}
-				aria-label={m.board_add_results({}, { locale })}
-				onclick={() => onAddTaskResults(taskWithResults.id)}
-			>
-				<LayoutGrid class="h-3.5 w-3.5" />
-			</button>
-		{/if}
-		{#if resultWithSource && onShowSource}
-			<button
-				type="button"
-				class="tool-key"
-				title={m.board_show_source({}, { locale })}
-				aria-label={m.board_show_source({}, { locale })}
-				onclick={() => onShowSource(resultWithSource.id)}
-			>
-				<Crosshair class="h-3.5 w-3.5" />
-			</button>
-			<div class="toolbar-divider"></div>
-		{/if}
-		{#if generationTask && onRegenerateTask}
-			<button
-				type="button"
-				class="tool-key"
-				title={regeneratingItemId === generationTask.id ? m.board_regenerating({}, { locale }) : m.board_regenerate({}, { locale })}
-				aria-label={regeneratingItemId === generationTask.id ? m.board_regenerating({}, { locale }) : m.board_regenerate_task({}, { locale })}
-				disabled={regeneratingItemId !== null}
-				onclick={() => onRegenerateTask(generationTask.id)}
-			>
-				{#if regeneratingItemId === generationTask.id}
-					<LoaderCircle class="h-3.5 w-3.5 animate-spin" />
-				{:else}
-					<RefreshCw class="h-3.5 w-3.5" />
-				{/if}
-			</button>
-			<div class="toolbar-divider"></div>
-		{/if}
-
-		{#if canAlign}
-			<button type="button" class="tool-key" title={m.board_align_left({}, { locale })} aria-label={m.board_align_left({}, { locale })} onclick={() => editor.alignSelection("left")}>
-				<AlignStartVertical class="h-3.5 w-3.5" />
-			</button>
-			<button type="button" class="tool-key" title={m.board_align_center({}, { locale })} aria-label={m.board_align_hcenter({}, { locale })} onclick={() => editor.alignSelection("center-x")}>
-				<AlignCenterVertical class="h-3.5 w-3.5" />
-			</button>
-			<button type="button" class="tool-key" title={m.board_align_right({}, { locale })} aria-label={m.board_align_right({}, { locale })} onclick={() => editor.alignSelection("right")}>
-				<AlignEndVertical class="h-3.5 w-3.5" />
-			</button>
-			<button type="button" class="tool-key" title={m.board_align_top({}, { locale })} aria-label={m.board_align_top({}, { locale })} onclick={() => editor.alignSelection("top")}>
-				<AlignStartHorizontal class="h-3.5 w-3.5" />
-			</button>
-			<button type="button" class="tool-key" title={m.board_align_middle({}, { locale })} aria-label={m.board_align_vcenter({}, { locale })} onclick={() => editor.alignSelection("center-y")}>
-				<AlignCenterHorizontal class="h-3.5 w-3.5" />
-			</button>
-			<button type="button" class="tool-key" title={m.board_align_bottom({}, { locale })} aria-label={m.board_align_bottom({}, { locale })} onclick={() => editor.alignSelection("bottom")}>
-				<AlignEndHorizontal class="h-3.5 w-3.5" />
-			</button>
-			{#if canDistribute}
-				<button type="button" class="tool-key" title={m.board_distribute_h({}, { locale })} aria-label={m.board_distribute_h({}, { locale })} onclick={() => editor.distributeSelection("horizontal")}>
-					<AlignHorizontalDistributeCenter class="h-3.5 w-3.5" />
-				</button>
-				<button type="button" class="tool-key" title={m.board_distribute_v({}, { locale })} aria-label={m.board_distribute_v({}, { locale })} onclick={() => editor.distributeSelection("vertical")}>
-					<AlignVerticalDistributeCenter class="h-3.5 w-3.5" />
-				</button>
-			{/if}
-			<div class="toolbar-divider"></div>
-		{/if}
-
-		<button type="button" class="tool-key" title={m.board_bring_front({}, { locale })} aria-label={m.board_bring_front({}, { locale })} onclick={() => editor.bringToFront()}>
-			<ArrowUpToLine class="h-3.5 w-3.5" />
-		</button>
-		<button type="button" class="tool-key" title={m.board_send_back({}, { locale })} aria-label={m.board_send_back({}, { locale })} onclick={() => editor.sendToBack()}>
-			<ArrowDownToLine class="h-3.5 w-3.5" />
-		</button>
-
-		<div class="toolbar-divider"></div>
-
-		<button
-			type="button"
-			class="tool-key"
-			title={editor.selectionLocked ? m.board_unlock({}, { locale }) : m.board_lock({}, { locale })}
-			aria-label={editor.selectionLocked ? m.board_unlock_selection({}, { locale }) : m.board_lock_selection({}, { locale })}
-			onclick={() => editor.toggleSelectionLock()}
-		>
-			{#if editor.selectionLocked}
-				<Lock class="h-3.5 w-3.5" />
-			{:else}
-				<LockOpen class="h-3.5 w-3.5" />
-			{/if}
-		</button>
-		<button type="button" class="tool-key" title={m.board_duplicate({}, { locale })} aria-label={m.board_duplicate({}, { locale })} onclick={() => editor.duplicateSelection()}>
-			<Copy class="h-3.5 w-3.5" />
-		</button>
-		<button type="button" class="tool-key is-danger" title={m.board_delete({}, { locale })} aria-label={m.board_delete({}, { locale })} onclick={() => editor.deleteSelection()}>
-			<Trash2 class="h-3.5 w-3.5" />
-		</button>
-	</div>
+		</BoardMenu>
+	{:else if openMenu === "align" && alignButton}
+		<BoardMenu anchor={alignButton} items={alignItems} label={m.board_align({}, { locale })} placement="top-start" onClose={() => { openMenu = null; }} />
+	{/if}
 {/if}
 
 <style>
@@ -277,6 +368,30 @@ const currentColor = $derived(boardSelectionColor(editor.selectedItems));
 		scrollbar-width: none;
 	}
 	.board-selection-toolbar::-webkit-scrollbar { display: none; }
+
+	.menu-key {
+		gap: 2px;
+		width: auto;
+		padding-inline: 5px;
+	}
+
+	.current-color {
+		--color-chip-size: 14px;
+		pointer-events: none;
+	}
+
+	.color-grid {
+		--color-chip-size: 20px;
+		display: grid;
+		grid-template-columns: repeat(5, auto);
+		gap: 8px;
+		padding: 6px;
+	}
+
+	.color-grid .color-chip[aria-checked="true"] {
+		border-color: var(--text-primary);
+		box-shadow: 0 0 0 2px color-mix(in srgb, var(--chip-color) 45%, transparent);
+	}
 
 	@media (pointer: coarse) {
 		.board-selection-toolbar {

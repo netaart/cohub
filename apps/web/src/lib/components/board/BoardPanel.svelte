@@ -244,6 +244,14 @@ $effect(() => {
 	return stage.subscribeScripts(read);
 });
 
+function dismissPopover(event: PointerEvent) {
+	if (!appearanceOpen && !linkRequest) return;
+	const target = event.target instanceof Element ? event.target : null;
+	if (target?.closest("[data-board-popover], [data-board-popover-trigger]"))
+		return;
+	popover = null;
+}
+
 function dragToTimeline(
 	phase: "down" | "move" | "up" | "leave",
 	event: PointerEvent,
@@ -417,12 +425,29 @@ const scriptItemId = $derived.by(() => {
 	return editor.selectedItems.length === 1 && item?.script ? item.id : null;
 });
 let scriptStatus = $state.raw<BoardScriptStatus | null>(null);
-let scriptPanelOpen = $state(false);
+
+type BoardPopover =
+	| { kind: "generation" | "appearance" | "script" }
+	| { kind: "link"; url: string; at: WorldPoint };
+
+let popover = $state.raw<BoardPopover | null>(null);
+const generationOpen = $derived(popover?.kind === "generation");
+const appearanceOpen = $derived(popover?.kind === "appearance");
+const scriptPanelOpen = $derived(popover?.kind === "script");
+const linkRequest = $derived(popover?.kind === "link" ? popover : null);
+
+function togglePopover(kind: "generation" | "appearance" | "script") {
+	popover = popover?.kind === kind ? null : { kind };
+}
+
+function closePopover(kind: BoardPopover["kind"]) {
+	if (popover?.kind === kind) popover = null;
+}
 
 $effect(() => {
 	const stage = scriptStage;
 	const id = scriptItemId;
-	scriptPanelOpen = false;
+	untrack(() => closePopover("script"));
 	scriptStatus = null;
 	if (!stage || !id) return;
 	return untrack(() =>
@@ -445,42 +470,24 @@ const scriptSettingsAction = $derived.by<BoardMenuAction | null>(() => {
 		icon: failed ? TriangleAlert : Settings2,
 		warning: failed,
 		expanded: scriptPanelOpen,
-		run: () => {
-			scriptPanelOpen = !scriptPanelOpen;
-		},
+		run: () => togglePopover("script"),
 	};
 });
 
 let contextMenu = $state<{ x: number; y: number } | null>(null);
+let contextMenuAt: WorldPoint | undefined;
 let exportBridge = $state<BoardStageExportBridge | null>(null);
 let exportOpen = $state(false);
 let exportIntent = $state<BoardExportIntent>({ mode: "image" });
 let exportView = $state.raw<BoardExportView | null>(null);
-let generationOpen = $state(false);
-let appearanceOpen = $state(false);
-let linkRequest = $state<{ url: string; at: WorldPoint } | null>(null);
 
 function openLink(url = "", at = editor.viewCenter()) {
 	contextMenu = null;
-	generationOpen = false;
-	appearanceOpen = false;
-	linkRequest = { url, at };
-}
-
-function toggleGeneration() {
-	linkRequest = null;
-	generationOpen = !generationOpen;
-	appearanceOpen = false;
-}
-
-function toggleAppearance() {
-	linkRequest = null;
-	appearanceOpen = !appearanceOpen;
-	generationOpen = false;
+	popover = { kind: "link", url, at };
 }
 
 function toggleAnimation() {
-	linkRequest = null;
+	popover = null;
 	if (animationOpen) closeAnimation();
 	else animationOpen = true;
 }
@@ -493,7 +500,7 @@ function closeAnimation() {
 function addLink(url: string, kind: BoardMediaItemKind) {
 	const at = linkRequest?.at ?? editor.viewCenter();
 	editor.setSelection([editor.addMedia(url, at, { kind })]);
-	linkRequest = null;
+	popover = null;
 }
 
 function addLinks(urls: string[], at = editor.viewCenter()) {
@@ -801,7 +808,7 @@ let pendingView: BoardCameraState | null = null;
 let viewTimer: ReturnType<typeof setTimeout> | null = null;
 
 function addSelectionToGeneration() {
-	generationOpen = true;
+	popover = { kind: "generation" };
 	generationSelectionRequest += 1;
 }
 
@@ -1062,10 +1069,7 @@ $effect(() => {
 	if (wasAuthoring && !now)
 		untrack(() => {
 			if (animationOpen) closeAnimation();
-			appearanceOpen = false;
-			generationOpen = false;
-			linkRequest = null;
-			scriptPanelOpen = false;
+			popover = null;
 		});
 	wasAuthoring = now;
 });
@@ -1141,9 +1145,7 @@ function present(id?: string) {
 		editor.frames[0]?.id;
 	if (!start) return;
 	contextMenu = null;
-	generationOpen = false;
-	appearanceOpen = false;
-	linkRequest = null;
+	popover = null;
 	closeInPlace();
 	if (panel) enterPresentationFullscreen(panel);
 	editor.goToFrame(start, { present: true });
@@ -1377,13 +1379,12 @@ function runHostCommand(command: BoardKeyCommand): boolean {
 
 function handleKeydown(event: KeyboardEvent) {
 	if (!receivesKeys() || generationOpen || replayOpen) return;
-	if (linkRequest) {
-		if (event.key === "Escape") {
-			event.preventDefault();
-			linkRequest = null;
-		}
+	if (event.key === "Escape" && popover) {
+		event.preventDefault();
+		popover = null;
 		return;
 	}
+	if (linkRequest) return;
 	if (event.key === "Escape" && playingId) {
 		event.preventDefault();
 		closeInPlace();
@@ -1446,6 +1447,7 @@ function reactAt(
 function handleContextMenu(request: BoardContextMenuRequest): boolean {
 	if (!active || presenting) return false;
 	contextMenu = { x: request.clientX, y: request.clientY };
+	contextMenuAt = request.world;
 	return true;
 }
 
@@ -1508,9 +1510,8 @@ $effect(() => {
 	contextMenu = null;
 	closeInPlace();
 	exportOpen = false;
-	generationOpen = false;
+	popover = null;
 	replayOpen = false;
-	linkRequest = null;
 	clearSpaceHeld();
 });
 
@@ -1553,9 +1554,21 @@ onDestroy(() => {
 	</div>
 {/snippet}
 
+{#snippet appearancePopover()}
+	<BoardAppearancePopover
+		{editor}
+		{backdropStatus}
+		stage={scriptStage}
+		onOpenSource={openFile}
+		onClose={() => closePopover("appearance")}
+	/>
+{/snippet}
+
 {#snippet playKeys()}
 	<BoardPlayKeys {editor} {playing} {isMobile} {onReset} {onTogglePlay} />
 {/snippet}
+
+<svelte:window onpointerdowncapture={dismissPopover} />
 
 <div
 	bind:this={panel}
@@ -1682,6 +1695,7 @@ onDestroy(() => {
 			{#if authoring && !isMobile}
 				<BoardSelectionToolbar
 					{editor}
+					hidden={contextMenu !== null}
 					itemActions={toolbarActions}
 					onAddTaskResults={addTaskResults}
 					onShowSource={showSource}
@@ -1690,17 +1704,6 @@ onDestroy(() => {
 					{regeneratingItemId}
 				/>
 				<BoardArrowToolbar {editor} />
-				<BoardFloatingToolbar
-					onAddLink={() => openLink()}
-					{editor}
-					{generationOpen}
-					{appearanceOpen}
-					timelineOpen={animationOpen}
-					onToggleGeneration={generates ? toggleGeneration : undefined}
-					onToggleAppearance={toggleAppearance}
-					onToggleTimeline={toggleAnimation}
-					{prompts}
-				/>
 			{/if}
 			{#if sessionActions.reply}
 				{#key sessionActions.reply.id}
@@ -1720,8 +1723,8 @@ onDestroy(() => {
 					{appearanceOpen}
 					{generationOpen}
 					timelineOpen={animationOpen}
-					onToggleAppearance={toggleAppearance}
-					onToggleGeneration={generates ? toggleGeneration : undefined}
+					onToggleAppearance={() => togglePopover("appearance")}
+					onToggleGeneration={generates ? () => togglePopover("generation") : undefined}
 					onToggleTimeline={authoring || hasAnimations ? toggleAnimation : undefined}
 					onExport={exportBridge ? () => openExport() : undefined}
 					onReplay={history ? () => { replayOpen = true; } : undefined}
@@ -1730,6 +1733,9 @@ onDestroy(() => {
 					lead={hasPlayKeys ? playKeys : undefined}
 					{prompts}
 				/>
+				{#if authoring && appearanceOpen}
+					<div class="board-appearance-sheet" data-board-popover>{@render appearancePopover()}</div>
+				{/if}
 			{/if}
 			{#if scriptPanelOpen && scriptItemId && scriptStatus}
 				<BoardScriptPanel
@@ -1739,12 +1745,12 @@ onDestroy(() => {
 					placement={isMobile ? "sheet" : "floating"}
 					onOpenSource={openFile}
 					onRestart={() => { if (scriptItemId) restartScript(scriptItemId); }}
-					onClose={() => { scriptPanelOpen = false; }}
+					onClose={() => closePopover("script")}
 				/>
 			{/if}
 			{#if authoring && linkRequest}
 				{#key linkRequest}
-					<BoardLinkPopover initialUrl={linkRequest.url} onAdd={addLink} onClose={() => { linkRequest = null; }} />
+					<BoardLinkPopover initialUrl={linkRequest.url} onAdd={addLink} onClose={() => closePopover("link")} />
 				{/key}
 			{/if}
 			{#if generates && spaceId && generationOpen}
@@ -1754,27 +1760,38 @@ onDestroy(() => {
 					{boardId}
 					assetSource={resolvedAssetSource}
 					selectionAddRequest={generationSelectionRequest}
-					onClose={() => { generationOpen = false; }}
+					onClose={() => closePopover("generation")}
 				/>
-			{/if}
-			{#if authoring && appearanceOpen}
-				<div class="board-appearance-anchor">
-					<BoardAppearancePopover
-						{editor}
-						{backdropStatus}
-						stage={scriptStage}
-						onOpenSource={openFile}
-						onClose={() => { appearanceOpen = false; }}
-					/>
-				</div>
 			{/if}
 			{#if !isMobile && !watching}
-				<BoardZoomMenu
-					{editor} timelineOpen={animationOpen}
-					onToggleTimeline={!authoring && hasAnimations ? toggleAnimation : undefined}
-					onPresent={hasFrames ? () => present() : undefined}
-					lead={hasPlayKeys ? playKeys : undefined}
-				/>
+				<div class="board-bottom-bar">
+					<div class="board-bottom-side"></div>
+					{#if authoring}
+						<BoardFloatingToolbar
+							{editor}
+							covered={contextMenu !== null || generationOpen || linkRequest !== null}
+							{generationOpen}
+							timelineOpen={animationOpen}
+							onToggleGeneration={generates ? () => togglePopover("generation") : undefined}
+							onToggleTimeline={toggleAnimation}
+							{prompts}
+						/>
+					{/if}
+					<div class="board-bottom-side board-bottom-side--end">
+						{#if authoring && appearanceOpen}
+							<div class="board-appearance-anchor" data-board-popover>{@render appearancePopover()}</div>
+						{/if}
+						<BoardZoomMenu
+							{editor}
+							timelineOpen={animationOpen}
+							onToggleTimeline={!authoring && hasAnimations ? toggleAnimation : undefined}
+							{appearanceOpen}
+							onToggleAppearance={authoring ? () => togglePopover("appearance") : undefined}
+							onPresent={hasFrames ? () => present() : undefined}
+							lead={hasPlayKeys ? playKeys : undefined}
+						/>
+					</div>
+				</div>
 			{/if}
 			{#if watching}
 				<BoardPlaybackBar
@@ -1815,7 +1832,7 @@ onDestroy(() => {
 				editable={authoring}
 				itemActions={menuActions}
 				onOpenFile={openMediaSource}
-				onAddLink={authoring ? () => openLink() : undefined}
+				onAddLink={authoring ? () => openLink("", contextMenuAt) : undefined}
 				onAddTaskResults={authoring ? addTaskResults : undefined}
 				onShowSource={showSource}
 				onOpenTask={onOpenTask ? openTaskRun : undefined}
@@ -1830,7 +1847,8 @@ onDestroy(() => {
 				onReact={collaboration && scriptStage ? (reaction) => reactAt(reaction, contextMenu) : undefined}
 				onExport={exportBridge ? () => openExport() : undefined}
 				onReplay={history ? () => { contextMenu = null; replayOpen = true; } : undefined}
-				onAnimate={authoring ? () => { contextMenu = null; animationOpen = true; } : undefined}
+				onAnimate={authoring ? () => { contextMenu = null; popover = null; animationOpen = true; } : undefined}
+				onAppearance={authoring ? () => { contextMenu = null; popover = { kind: "appearance" }; } : undefined}
 				onClose={() => { contextMenu = null; }}
 			/>
 		{/if}
@@ -1886,25 +1904,48 @@ onDestroy(() => {
 		box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--error-500) 70%, transparent);
 	}
 
-	.board-appearance-anchor {
+	.board-bottom-bar {
 		position: absolute;
-		left: 50%;
-		bottom: 68px;
+		right: 14px;
+		bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+		left: 14px;
+		z-index: 25;
+		display: flex;
+		align-items: flex-end;
+		gap: 8px;
+		pointer-events: none;
+	}
+	.board-bottom-bar:has(.board-appearance-anchor) {
 		z-index: 30;
-		transform: translateX(-50%);
+	}
+	.board-bottom-side {
+		display: flex;
+		flex: 1 1 0;
+		justify-content: flex-end;
+		min-width: 0;
+	}
+	.board-bottom-side--end {
+		position: relative;
+		min-width: max-content;
 	}
 
-	@media (pointer: coarse) {
-		.board-appearance-anchor {
-			left: 12px;
-			right: 12px;
-			bottom: 74px;
-			transform: none;
-		}
-		.board-appearance-anchor :global(.appearance-popover) {
-			width: min(360px, 100%);
-			margin-inline: auto;
-		}
+	.board-appearance-anchor {
+		position: absolute;
+		right: 0;
+		bottom: calc(100% + 8px);
+		pointer-events: auto;
+	}
+
+	.board-appearance-sheet {
+		position: absolute;
+		right: 12px;
+		bottom: 74px;
+		left: 12px;
+		z-index: 30;
+	}
+	.board-appearance-sheet :global(.appearance-popover) {
+		width: min(360px, 100%);
+		margin-inline: auto;
 	}
 
 	.board-notice {

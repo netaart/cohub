@@ -311,7 +311,7 @@ onDestroy(() => {
 			surfaceSize = size;
 		}}
 	/>
-	<BoardZoomMenu {editor} />
+	<div class="replay-zoom"><BoardZoomMenu {editor} /></div>
 
 	{#if player}
 		<BoardReplayTimeline
@@ -352,6 +352,21 @@ onDestroy(() => {
 		inset: 0;
 		z-index: 40;
 		background: var(--bg-primary);
+	}
+
+	.replay-zoom {
+		position: absolute;
+		right: 14px;
+		bottom: 14px;
+		z-index: 25;
+	}
+
+	@media (pointer: coarse) {
+		.replay-zoom {
+			top: calc(12px + var(--safe-area-top));
+			right: 10px;
+			bottom: auto;
+		}
 	}
 
 	.replay-notice {

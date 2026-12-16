@@ -10,17 +10,15 @@ import {
 } from "@neta-art/cohub/board";
 import {
 	ArrowUpRight,
-	Blend,
 	Circle,
+	Clapperboard,
 	Diamond,
 	Frame,
-	GanttChart,
 	Hand,
-	Link,
 	MousePointer2,
 	Pencil,
 	Redo2,
-	SlidersHorizontal,
+	Sparkles,
 	Square,
 	SquareRoundCorner,
 	Triangle,
@@ -35,23 +33,19 @@ import { m } from "#lib/paraglide/messages.js";
 
 const {
 	editor,
+	covered = false,
 	generationOpen = false,
 	onToggleGeneration,
-	appearanceOpen = false,
-	onToggleAppearance,
 	timelineOpen = false,
 	onToggleTimeline,
-	onAddLink,
 	prompts,
 }: {
 	editor: BoardEditor;
+	covered?: boolean;
 	generationOpen?: boolean;
 	onToggleGeneration?: () => void;
-	appearanceOpen?: boolean;
-	onToggleAppearance?: () => void;
 	timelineOpen?: boolean;
 	onToggleTimeline?: () => void;
-	onAddLink?: () => void;
 	prompts?: Snippet;
 } = $props();
 
@@ -123,7 +117,9 @@ const TOOLS = $derived<ToolDef[]>([
 const activeTool = $derived(
 	TOOLS.find((candidate) => candidate.id === editor.tool),
 );
-const showStyles = $derived(Boolean(activeTool?.hasStyle && styleOpen));
+const showStyles = $derived(
+	Boolean(activeTool?.hasStyle && styleOpen && !covered),
+);
 
 $effect(() => {
 	const current = editor.tool;
@@ -238,10 +234,6 @@ function toolTitle(tool: ToolDef) {
 			</button>
 		{/each}
 
-		{#if onAddLink}
-			<button type="button" class="tool-key" title={m.board_add_link({}, { locale })} aria-label={m.board_add_link({}, { locale })} onclick={onAddLink}><Link class="h-4 w-4" /></button>
-		{/if}
-
 		<div class="toolbar-divider"></div>
 
 		{#if onToggleGeneration}
@@ -253,19 +245,9 @@ function toolTitle(tool: ToolDef) {
 				aria-pressed={generationOpen}
 				onclick={onToggleGeneration}
 			>
-				<Blend class="h-4 w-4" />
+				<Sparkles class="h-4 w-4" />
 			</button>
 		{/if}
-		<button
-			type="button"
-			class="tool-key"
-			title={m.board_appearance({}, { locale })}
-			aria-label={m.board_appearance({}, { locale })}
-			aria-pressed={appearanceOpen}
-			onclick={onToggleAppearance}
-		>
-			<SlidersHorizontal class="h-4 w-4" />
-		</button>
 		{#if onToggleTimeline}
 			<button
 				type="button"
@@ -275,7 +257,7 @@ function toolTitle(tool: ToolDef) {
 				aria-pressed={timelineOpen}
 				onclick={onToggleTimeline}
 			>
-				<GanttChart class="h-4 w-4" />
+				<Clapperboard class="h-4 w-4" />
 			</button>
 		{/if}
 
@@ -306,17 +288,14 @@ function toolTitle(tool: ToolDef) {
 
 <style>
 	.board-toolbar-wrap {
-		position: absolute;
-		bottom: 14px;
-		left: 50%;
-		z-index: 25;
+		position: relative;
 		display: flex;
+		flex: 0 1 auto;
 		flex-direction: column;
 		align-items: center;
 		gap: 6px;
-		width: max-content;
-		max-width: calc(100% - 20px);
-		transform: translateX(-50%);
+		min-width: 0;
+		pointer-events: auto;
 	}
 
 	.toolbar-prompts {
@@ -357,14 +336,13 @@ function toolTitle(tool: ToolDef) {
 
 	.board-floating-toolbar {
 		--tool-key-size: 30px;
+		max-width: 100%;
+		overflow-x: auto;
+		scrollbar-width: none;
 	}
+	.board-floating-toolbar::-webkit-scrollbar { display: none; }
 
 	@media (pointer: coarse) {
-		.board-toolbar-wrap {
-			bottom: calc(10px + env(safe-area-inset-bottom, 0px));
-			width: calc(100% - 16px);
-			max-width: calc(100vw - 16px);
-		}
 		.tool-key,
 		.color-chip,
 		.style-kind { position: relative; }
@@ -383,23 +361,15 @@ function toolTitle(tool: ToolDef) {
 		}
 		.board-floating-toolbar {
 			--tool-key-size: 40px;
-			max-width: 100%;
-			overflow-x: auto;
-			scrollbar-width: none;
-			-webkit-overflow-scrolling: touch;
 			padding: 5px;
 			gap: 3px;
 		}
-		.board-floating-toolbar::-webkit-scrollbar { display: none; }
 		.board-style-row { --tool-key-size: 32px; }
 		.style-kind { width: 24px; height: 32px; }
 		.color-list { gap: 6px; --color-chip-size: 26px; }
 	}
 
 	@media (pointer: coarse) and (max-width: 480px) {
-		.board-toolbar-wrap {
-			bottom: calc(8px + env(safe-area-inset-bottom, 0px));
-		}
 		.board-floating-toolbar { --tool-key-size: 38px; }
 	}
 </style>

@@ -46,7 +46,7 @@ function submit(event: SubmitEvent) {
 }
 </script>
 
-<div class="board-link-popover absolute bottom-16 left-3 right-3 z-30 mx-auto w-auto max-w-sm rounded-lg border border-border-primary bg-bg-primary p-3 shadow-lg sm:bottom-20" role="dialog" aria-label={m.board_add_link({}, { locale })}>
+<div data-board-popover class="board-link-popover absolute bottom-16 left-3 right-3 z-30 mx-auto w-auto max-w-sm rounded-lg border border-border-primary bg-bg-primary p-3 shadow-lg sm:bottom-20" role="dialog" aria-label={m.board_add_link({}, { locale })}>
 	<div class="mb-3 flex items-center justify-between gap-2">
 		<div class="flex items-center gap-2 text-sm font-medium text-text-primary"><Link class="h-4 w-4" />{m.board_add_link({}, { locale })}</div>
 		<button type="button" class="flex h-9 w-9 items-center justify-center rounded text-text-secondary hover:bg-bg-hover focus-visible:outline-brand" aria-label={m.board_close({}, { locale })} onclick={onClose}><X class="h-4 w-4" /></button>
