@@ -65,6 +65,25 @@ export type ReferenceKind =
 
 export const v2 = pgSchema("v2");
 
+export type AccountDeactivationChanges = {
+  accessPolicies: Array<{ resourceType: AccessPolicyResourceType; resourceId: string; signedInUserRole: SpaceRole | null; anonymousUserRole: SpaceRole | null }>;
+  apps: Array<{ id: string; visibility: string }>;
+  cronJobs: string[];
+  connections: Array<{ id: string; status: ConnectionStatus }>;
+  byokProviders: Array<{ id: string; status: ByokProviderStatus; expiresAt: string }>;
+  pushTargets: string[];
+  spaceInvitations: string[];
+};
+
+export type AccountDeactivationRecord = {
+  reason: string;
+  operator: string;
+  profile: Record<string, unknown>;
+  changes: AccountDeactivationChanges;
+  logtoSuspendedAt: string | null;
+  completedAt: string | null;
+};
+
 export const userProfiles = v2.table(
   "user_profiles",
   {
@@ -77,6 +96,8 @@ export const userProfiles = v2.table(
     locale: varchar("locale", { length: 16 }),
     source: jsonb("source").$type<Record<string, unknown>>().notNull(),
     syncedAt: timestamp("synced_at", { withTimezone: true }).notNull().defaultNow(),
+    deactivatedAt: timestamp("deactivated_at", { withTimezone: true }),
+    deactivation: jsonb("deactivation").$type<AccountDeactivationRecord>(),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
   },

@@ -19,7 +19,7 @@ export function recordAuthTrace(
     credentialPresent: boolean;
     principalType: AuthPrincipalType;
     outcome: AuthTraceOutcome;
-    failureCategory?: "invalid_user_token" | "ended_app_session";
+    failureCategory?: "invalid_user_token" | "ended_app_session" | "account_deactivated";
   },
 ) {
   if (!span) return;

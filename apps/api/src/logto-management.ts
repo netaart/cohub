@@ -98,3 +98,10 @@ export async function updateLogtoUserProfile(logtoUserId: string, input: { displ
     body: JSON.stringify(updates),
   });
 }
+
+export async function suspendLogtoUser(logtoUserId: string) {
+  await logtoManagementRequest<unknown>(`/users/${encodeURIComponent(logtoUserId)}/is-suspended`, {
+    method: "PATCH",
+    body: JSON.stringify({ isSuspended: true }),
+  });
+}

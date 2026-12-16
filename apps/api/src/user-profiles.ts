@@ -322,14 +322,15 @@ async function upsertUserProfile(input: {
     .returning();
   try {
     // Hot path: a new profile or an unchanged username needs no history, so skip the locked transaction.
-    let [row] = await upsert(db, sql`${userProfiles.username} is null or ${userProfiles.username} = ${fields.username}`);
+    let [row] = await upsert(db, sql`${userProfiles.deactivatedAt} is null and (${userProfiles.username} is null or ${userProfiles.username} = ${fields.username})`);
     row ??= await db.transaction(async (tx) => {
       const [current] = await tx
-        .select({ username: userProfiles.username })
+        .select()
         .from(userProfiles)
         .where(eq(userProfiles.userUuid, input.userUuid))
         .for("update")
         .limit(1);
+      if (current?.deactivatedAt) return current;
       const previousUsername = current?.username ?? null;
       if (previousUsername && previousUsername !== fields.username) {
         const nextAllowedAt = input.limitUsernameChange ? await nextUsernameChangeAt(input.userUuid, tx) : null;
@@ -350,8 +351,13 @@ async function upsertUserProfile(input: {
   }
 }
 
-async function getStoredUserProfile(userUuid: string): Promise<UserProfile | null> {
+async function getStoredUserProfileRow(userUuid: string): Promise<UserProfileRow | null> {
   const [row] = await db.select().from(userProfiles).where(eq(userProfiles.userUuid, userUuid)).limit(1);
+  return row ?? null;
+}
+
+async function getStoredUserProfile(userUuid: string): Promise<UserProfile | null> {
+  const row = await getStoredUserProfileRow(userUuid);
   return row ? toUserProfile(row) : null;
 }
 
@@ -661,7 +667,9 @@ async function syncUserProfileFromLogto(input: {
  * Principals without either identity return a transient profile and never create a guessed binding.
  */
 export async function ensureCurrentUserProfile(user: AuthUser): Promise<UserProfile> {
-  const stored = await getStoredUserProfile(user.uuid);
+  const row = await getStoredUserProfileRow(user.uuid);
+  if (row?.deactivatedAt) return toUserProfile(row);
+  const stored = row ? toUserProfile(row) : null;
   const tokenLogtoUserId = typeof user.sub === "string" && user.sub.trim() ? user.sub.trim() : null;
   const logtoUserId = resolveTrustedLogtoUserId({
     userUuid: user.uuid,
@@ -690,7 +698,9 @@ export async function ensureUserProfileByUuid(
   actor?: AuthUser | null,
 ): Promise<UserProfile | null> {
   const ownerActor = actor?.uuid === userUuid ? actor : null;
-  const stored = await getStoredUserProfile(userUuid);
+  const row = await getStoredUserProfileRow(userUuid);
+  if (row?.deactivatedAt) return toUserProfile(row);
+  const stored = row ? toUserProfile(row) : null;
   const tokenLogtoUserId = typeof ownerActor?.sub === "string" && ownerActor.sub.trim()
     ? ownerActor.sub.trim()
     : null;

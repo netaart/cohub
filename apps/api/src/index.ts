@@ -6,7 +6,7 @@ import { CONNECTION_ACTION_FILE_NAME_HEADER, SPACE_HOOK_WEBHOOK_SECRET_HEADER } 
 import { COHUB_SOURCE_HEADER_NAMES } from "@cohub/protocol/provenance";
 
 import { serve } from "@hono/node-server";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { trace } from "@opentelemetry/api";
 import { cors } from "hono/cors";
 import { getCookie } from "hono/cookie";
@@ -17,7 +17,8 @@ import { verifyUserAccessToken } from "@cohub/identity";
 
 import { getTokenFromRequest, type AuthUserProfile, consumeExecutionAuthFromToken, type ExecutionAuthPrincipal } from "./auth.js";
 import { describeUserAccessTokenFailure } from "./auth-failure.js";
-import { recordAuthTrace } from "./auth-observability.js";
+import { recordAuthTrace, type AuthPrincipalType } from "./auth-observability.js";
+import { isAccountDeactivated } from "./account-deactivation.js";
 import { verifyPreviewSessionToken, type PreviewSessionPrincipal } from "./preview-sessions.js";
 import { verifyAppSessionToken, type AppSessionPrincipal } from "./app-sessions.js";
 import { isAppBrowserTokenLive } from "./lib/app-browser-epoch.js";
@@ -98,6 +99,17 @@ const isPreviewHost = (host: string | undefined) => {
   );
 };
 
+const accountDeactivated = (c: Context, principalType: Exclude<AuthPrincipalType, "anonymous">) => {
+  recordAuthTrace(trace.getActiveSpan(), {
+    credentialPresent: true,
+    principalType,
+    outcome: "rejected",
+    failureCategory: "account_deactivated",
+  });
+  c.header("Cache-Control", "private, no-store");
+  return c.json({ code: "account_deactivated", message: "This account has been deactivated." }, 403);
+};
+
 app.use(async (c, next) => {
   const onPreviewHost = isPreviewHost(c.req.header("host"));
   const previewQueryToken =
@@ -120,6 +132,9 @@ app.use(async (c, next) => {
       logger.warn("[API] Failed to verify execution token:", error);
       return null;
     });
+    if (executionAuth?.actorUserId && await isAccountDeactivated(executionAuth.actorUserId)) {
+      return accountDeactivated(c, "execution");
+    }
     if (executionAuth) {
       c.set("executionAuth", executionAuth);
       c.set("principal", { type: "execution", execution: executionAuth });
@@ -134,6 +149,7 @@ app.use(async (c, next) => {
 
     if (onPreviewHost) {
       const previewSession = verifyPreviewSessionToken(token);
+      if (previewSession && await isAccountDeactivated(previewSession.userUuid)) return accountDeactivated(c, "preview_session");
       if (previewSession) {
         c.set("previewSession", previewSession);
         c.set("principal", { type: "preview_session", previewSession });
@@ -157,6 +173,7 @@ app.use(async (c, next) => {
       });
       return c.json({ message: "App session ended" }, 401);
     }
+    if (appSession && await isAccountDeactivated(appSession.userUuid)) return accountDeactivated(c, "app_session");
     if (appSession) {
       c.set("appSession", appSession);
       c.set("principal", { type: "app_session", appSession });
@@ -202,6 +219,9 @@ app.use(async (c, next) => {
       });
       return c.json({ message: "unauthorized" }, 401);
     }
+
+    const authUser = c.get("authUser");
+    if (authUser && await isAccountDeactivated(authUser.uuid)) return accountDeactivated(c, "user");
 
     recordAuthTrace(trace.getActiveSpan(), {
       credentialPresent: true,

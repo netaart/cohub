@@ -20,6 +20,7 @@ import {
 } from "../../space-sessions.js";
 import { abortSessionTurn, failSessionTurn, interruptSessionTurn } from "../../session-turns.js";
 import { hasPermission } from "../../permissions.js";
+import { isAccountDeactivated } from "../../account-deactivation.js";
 import { dispatchTurnFinalized, dispatchTurnUpdated } from "../../session-output.js";
 import { openVoiceCall, readVoiceCallTurn, recordVoiceCallTurn, VoiceCallError } from "../../session-voice.js";
 import { submitSessionPrompt, type PromptAccessMode, type SubmitSessionPromptContext } from "../../session-prompts.js";
@@ -515,6 +516,7 @@ router.post("/:spaceId/sessions/:sessionId/prompt", async (c) => {
   }
   const userId = body.userId?.trim();
   if (!userId) return c.json({ message: "userId is required" }, 400);
+  if (await isAccountDeactivated(userId)) return c.json({ code: "account_deactivated", message: "This account has been deactivated." }, 403);
   const accessMode = body.accessMode ?? "full_access";
   if (accessMode !== "read_only" && accessMode !== "full_access") {
     return c.json({ message: "accessMode must be one of: read_only, full_access" }, 400);

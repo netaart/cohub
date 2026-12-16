@@ -729,6 +729,13 @@
       "when": 1797333604320,
       "tag": "0103_session_asks",
       "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1797391541014,
+      "tag": "0104_account_deactivation",
+      "breakpoints": true
     }
   ]
 }
