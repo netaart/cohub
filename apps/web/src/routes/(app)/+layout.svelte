@@ -401,7 +401,7 @@ onMount(() => {
 	<link rel="apple-touch-icon" href="/pwa/icon-192x192.png" />
 </svelte:head>
 
-{#if !authReady || workspaceAccess.state.kind === "loading"}
+{#if !authReady}
   <main class="app-shell safe-area-top h-full text-text-primary">
     <CenteredLoading label={m.shell_loading({}, { locale })} size="page" />
   </main>

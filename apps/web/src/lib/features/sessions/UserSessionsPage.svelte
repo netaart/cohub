@@ -231,39 +231,22 @@ $effect(() => {
 	}
 	const userUuid = authStore.userUuid;
 	const remembered = userUuid ? getLastUserSessionId(userUuid) : null;
-	const candidates = new Set([
-		remembered,
-		...list.sessions.map((session) => session.id),
-	]);
-	let disposed = false;
-	void (async () => {
-		for (const id of candidates) {
-			if (!id || failedOpenIds.has(id)) continue;
-			const spaceId = list.findById(id)?.spaceId;
-			if (spaceId && list.suspendedSpaces.has(spaceId)) continue;
-			try {
-				await sdk.user.getSession(id);
-			} catch (error) {
-				if (disposed) return;
-				if (!(error instanceof HttpError) || ![403, 404].includes(error.status))
-					break;
-				const suspension = spaceSuspension(error);
-				if (suspension) {
-					const blocked = spaceId ?? suspension.spaceId;
-					if (blocked) list.markSuspended(blocked);
-				}
-				failedOpenIds.add(id);
-				if (id === remembered && userUuid) clearLastUserSessionId(userUuid);
-				continue;
-			}
-			if (!disposed)
-				void goto(buildUserSessionRoute(id), { replace: true, reset: false });
-			return;
-		}
-	})();
-	return () => {
-		disposed = true;
+	const canOpen = (id: string | null): id is string => {
+		if (!id || failedOpenIds.has(id)) return false;
+		const spaceId = list.findById(id)?.spaceId;
+		return !spaceId || !list.suspendedSpaces.has(spaceId);
 	};
+	const targetId =
+		(canOpen(remembered) ? remembered : null) ??
+		list.sessions.find((session) => canOpen(session.id))?.id ??
+		null;
+	if (!targetId) return;
+	untrack(() => {
+		void goto(buildUserSessionRoute(targetId), {
+			replace: true,
+			reset: false,
+		});
+	});
 });
 
 onMount(() => list.retain());
