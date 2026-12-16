@@ -102,6 +102,7 @@ export type BoardInteraction =
 			additive: boolean;
 			baseSelection: string[];
 			scope?: string;
+			lockedId?: string;
 	  }
 	| { type: "drawing"; id: string; pointerId: number; points: BoardDrawPoint[]; color: string; size: number }
 	| {
@@ -389,7 +390,7 @@ export function createInteractionModule(ctx: EditorContext) {
 		return (item) => !enclosing.has(item.id) && (item.parent === undefined || enclosing.has(item.parent));
 	}
 
-	function brush(event: BoardPointerEvent, additive: boolean) {
+	function brush(event: BoardPointerEvent, additive: boolean, lockedId?: string) {
 		const scope = ctx.query.frameAt(event.world)?.id;
 		state.interaction = {
 			type: "brushing",
@@ -398,7 +399,13 @@ export function createInteractionModule(ctx: EditorContext) {
 			additive,
 			baseSelection: state.selection,
 			...(scope ? { scope } : {}),
+			...(lockedId ? { lockedId } : {}),
 		};
+	}
+
+	function lockedAt(point: WorldPoint): string | undefined {
+		const hit = ctx.query.itemAt(point);
+		return hit && ctx.query.isLocked(hit) ? hit.id : undefined;
 	}
 
 	function arrowGesture(
@@ -693,7 +700,7 @@ export function createInteractionModule(ctx: EditorContext) {
 		const selection = state.selection;
 		if (!item) {
 			if (!additive && grabsSelection(event.world)) return translateSelection(event, { at, select: [] });
-			return brush(event, additive);
+			return brush(event, additive, lockedAt(event.world));
 		}
 		const selected = selection.includes(item.id);
 		let tap: BoardTap | undefined;
@@ -887,6 +894,7 @@ export function createInteractionModule(ctx: EditorContext) {
 			case "draggingArrowHandle":
 				return dragArrowHandle(interaction, event);
 			case "brushing": {
+				if (interaction.lockedId) dragged(event);
 				state.interaction = { ...interaction, current: event.world };
 				const rect = marquee();
 				if (!rect) return;
@@ -954,6 +962,7 @@ export function createInteractionModule(ctx: EditorContext) {
 		if (gesture.type === "drawing" && gesture.pointerId !== event.pointerId) return;
 		if (event.cancelled) return cancel();
 
+		const clicked = gesture.type === "brushing" && gesture.lockedId !== undefined && !dragged(event);
 		state.snapGuides = [];
 		state.interaction = { type: "idle" };
 		last = null;
@@ -994,7 +1003,10 @@ export function createInteractionModule(ctx: EditorContext) {
 				land(gesture);
 				break;
 			case "brushing":
-				if (
+				if (clicked && gesture.lockedId) {
+					if (gesture.additive) ctx.selection.toggle(gesture.lockedId);
+					else state.selection = [gesture.lockedId];
+				} else if (
 					!gesture.additive &&
 					Math.hypot(gesture.current.x - gesture.start.x, gesture.current.y - gesture.start.y) <=
 						1 / state.camera.zoom
