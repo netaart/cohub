@@ -4,7 +4,15 @@ export type AuthSessionSnapshot = {
 	token: string | null;
 	updatedAt: number;
 	lastResolutionSucceeded: boolean;
+	lastResolutionUnavailable?: boolean;
 };
+
+export class AuthUnavailableError extends Error {
+	override name = "AuthUnavailableError";
+	constructor(options?: ErrorOptions) {
+		super("Network unavailable: could not refresh the session", options);
+	}
+}
 
 export type AuthTokenRequestOptions = {
 	forceRefresh?: boolean;
@@ -18,7 +26,11 @@ export type ClearBrokenSessionOptions = {
 
 type AuthSessionState = {
 	read(): AuthSessionSnapshot;
-	commitResolution(token: string | null, forceRefresh: boolean): void;
+	commitResolution(
+		token: string | null,
+		forceRefresh: boolean,
+		unavailable: boolean,
+	): void;
 	clear(): void;
 };
 
@@ -31,6 +43,7 @@ type AuthRefreshCoordinatorOptions = {
 	lock: AuthRefreshLock;
 	isReusable: (snapshot: AuthSessionSnapshot) => boolean;
 	resolveToken: (forceRefresh: boolean) => Promise<string | null>;
+	isUnavailable?: (error: unknown) => boolean;
 	clearSession: () => Promise<void>;
 };
 
@@ -38,6 +51,12 @@ function cleanToken(token: string | null | undefined): string | null {
 	if (typeof token !== "string") return null;
 	const cleaned = token.replace(/[\r\n\t\0]/g, "").trim();
 	return cleaned || null;
+}
+
+function sharedOutcome(snapshot: AuthSessionSnapshot): string | null {
+	if (snapshot.lastResolutionSucceeded) return snapshot.token;
+	if (snapshot.lastResolutionUnavailable) throw new AuthUnavailableError();
+	return null;
 }
 
 /**
@@ -122,24 +141,29 @@ export function createAuthRefreshCoordinator(
 
 				// A completed attempt with no new token represents a shared failure.
 				// Do not let every waiting tab repeat the same exchange immediately.
-				if (anotherAttemptCompleted) {
-					return current.lastResolutionSucceeded ? current.token : null;
-				}
+				if (anotherAttemptCompleted) return sharedOutcome(current);
 			} else {
 				if (options.isReusable(current)) return current.token;
-				if (anotherAttemptCompleted) {
-					return current.lastResolutionSucceeded ? current.token : null;
-				}
+				if (anotherAttemptCompleted) return sharedOutcome(current);
 			}
 
 			let resolvedToken: string | null = null;
+			let unavailable = false;
 			try {
 				resolvedToken = cleanToken(await options.resolveToken(forceRefresh));
 				return resolvedToken;
+			} catch (error) {
+				if (!options.isUnavailable?.(error)) throw error;
+				unavailable = true;
+				throw new AuthUnavailableError({ cause: error });
 			} finally {
 				// Record every completed attempt so lock waiters can share either its
 				// token or failure without invalidating the session generation.
-				options.state.commitResolution(resolvedToken, forceRefresh);
+				options.state.commitResolution(
+					resolvedToken,
+					forceRefresh,
+					unavailable,
+				);
 			}
 		});
 

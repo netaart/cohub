@@ -2,7 +2,6 @@ import type { MeResponse } from "@neta-art/cohub";
 
 const STORAGE_PREFIX = "cohub:me-profile";
 const CACHE_VERSION = 1;
-const MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 type CachedMeProfile = {
 	version: number;
@@ -38,10 +37,6 @@ export function getCachedMeProfile(subject: string | null | undefined) {
 		if (!raw) return null;
 		const parsed = JSON.parse(raw) as unknown;
 		if (!isCachedMeProfile(parsed) || parsed.subject !== subject) {
-			localStorage.removeItem(storageKey(subject));
-			return null;
-		}
-		if (Date.now() - parsed.updatedAt > MAX_AGE_MS) {
 			localStorage.removeItem(storageKey(subject));
 			return null;
 		}

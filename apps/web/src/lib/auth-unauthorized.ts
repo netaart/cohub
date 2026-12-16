@@ -9,7 +9,11 @@ export type UnauthorizedRecoveryDecision =
 	  }
 	| {
 			action: "ignore";
-			reason: "stale_generation" | "credential_mismatch" | "signed_out_reader";
+			reason:
+				| "stale_generation"
+				| "credential_mismatch"
+				| "signed_out_reader"
+				| "provider_unreachable";
 	  };
 
 /**
@@ -26,6 +30,10 @@ export function decideUnauthorizedRecovery(input: {
 	const { snapshot, rejectedGeneration, matchesRejectedToken } = input;
 	if (snapshot.generation !== rejectedGeneration) {
 		return { action: "ignore", reason: "stale_generation" };
+	}
+
+	if (!snapshot.lastResolutionSucceeded && snapshot.lastResolutionUnavailable) {
+		return { action: "ignore", reason: "provider_unreachable" };
 	}
 
 	if (

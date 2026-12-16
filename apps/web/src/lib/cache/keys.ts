@@ -5,23 +5,15 @@ import { authStore } from "#lib/stores/auth.svelte.ts";
  *
  * Priority:
  * 1. Backend userUuid (stable product identity)
- * 2. Auth subject (`claims.sub`) when authenticated but /api/me is unavailable
+ * 2. Auth subject when authenticated but /api/me is unavailable
  * 3. `guest` only for truly unauthenticated visitors
  *
  * Never share authenticated private data under a global `guest` key.
  */
 export function getCacheUserKey() {
 	if (authStore.userUuid) return authStore.userUuid;
-	const subject =
-		typeof authStore.claims?.sub === "string"
-			? authStore.claims.sub.trim()
-			: "";
+	const subject = authStore.subject;
 	if (subject) return `sub:${subject}`;
-	// A hosted surface never reads ID token claims, so the host-reported subject
-	// stands in for them here. Without this an authenticated native session would
-	// silently fall back to the shared `guest` partition.
-	const hostSubject = authStore.hostSubjectKey;
-	if (hostSubject) return hostSubject;
 	return "guest";
 }
 
