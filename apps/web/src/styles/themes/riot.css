@@ -20,6 +20,8 @@
 	--neutral-90: #131312;
 	--neutral-95: #090909;
 	--neutral-100: #060606;
+	--text-primary: var(--neutral-5);
+	--text-reading: var(--neutral-10);
 	--bg-primary: #090909;
 	--bg-input: #191918;
 	--bg-elevated: #292825;

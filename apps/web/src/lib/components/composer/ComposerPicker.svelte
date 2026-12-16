@@ -151,18 +151,13 @@ function onPanelKeydown(event: KeyboardEvent) {
 	}
 	.mode {
 		height: 26px;
-		border-radius: 6px;
-		padding: 0 4px;
 		font-size: 12px;
+	}
+	.mode:not([aria-pressed="true"]) {
 		color: var(--text-placeholder);
-		transition: color 150ms;
 	}
-	.mode:hover {
+	.mode:not([aria-pressed="true"]):hover {
 		color: var(--text-secondary);
-	}
-	.mode[aria-pressed="true"] {
-		color: var(--text-primary);
-		font-weight: 500;
 	}
 	.mode:focus-visible,
 	.close:focus-visible {

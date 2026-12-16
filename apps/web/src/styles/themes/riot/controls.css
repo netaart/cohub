@@ -57,13 +57,16 @@
 		clip-path: var(--riot-cut);
 		box-shadow: none;
 	}
-	& :is(.segmented-item, .tab-key):is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]) {
-		color: var(--riot-ink);
-		font-weight: 750;
-		& .segmented-note { color: inherit; }
+	& .tab-key {
+		--tab-key-selected-bg: linear-gradient(102deg, transparent 4px, var(--riot-paper) 4px calc(100% - 4px), transparent calc(100% - 4px));
+		--tab-key-selected-fg: var(--riot-ink);
 	}
-	& .tab-key:is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]) {
-		background: linear-gradient(102deg, transparent 4px, var(--riot-paper) 4px calc(100% - 4px), transparent calc(100% - 4px));
+	& :is(.segmented-item, .tab-key):is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]) {
+		font-weight: 750;
+	}
+	& .segmented-item:is([aria-selected="true"], [aria-checked="true"]) {
+		color: var(--riot-ink);
+		& .segmented-note { color: inherit; }
 	}
 	& :is(input, textarea, select).bg-bg-input {
 		border-radius: 1px;

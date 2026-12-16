@@ -8,6 +8,7 @@ import {
 	Trash2,
 } from "lucide-svelte";
 import AudioPlayer from "#lib/components/AudioPlayer.svelte";
+import ComposerPicker from "#lib/components/composer/ComposerPicker.svelte";
 import ComposerSelect from "#lib/components/composer/ComposerSelect.svelte";
 import ComposerSubmitButton from "#lib/components/composer/ComposerSubmitButton.svelte";
 import ComposerSurface from "#lib/components/composer/ComposerSurface.svelte";
@@ -21,6 +22,7 @@ import Segmented from "#lib/components/Segmented.svelte";
 import StatusGlyph from "#lib/components/StatusGlyph.svelte";
 import ToggleSwitch from "#lib/components/ToggleSwitch.svelte";
 import VideoPlayer from "#lib/components/VideoPlayer.svelte";
+import type { ComposerMode } from "#lib/composer-mode.ts";
 import { copyWithFeedback } from "#lib/copy-feedback.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { localizedThemeLabel } from "#lib/i18n/theme.ts";
@@ -41,6 +43,7 @@ $effect(() => {
 });
 let theme = $state<ResolvedTheme>("riot");
 let selected = $state("chat");
+let composerMode = $state<ComposerMode>("agent");
 let running = $state(false);
 let listening = $state(false);
 const actions = ["restore", "delete"] as const;
@@ -79,6 +82,12 @@ const options = $derived([
 	{ value: "files", label: m.files_title({}, { locale }) },
 	{ value: "scheduled", label: m.sidebar_tasks({}, { locale }) },
 ] satisfies { value: EntityIconName; label: string }[]);
+const modeLabels = $derived<Record<ComposerMode, string>>({
+	agent: m.composer_agent({}, { locale }),
+	chat: m.composer_chat({}, { locale }),
+	generate: m.composer_generate({}, { locale }),
+	note: m.composer_note({}, { locale }),
+});
 const copy = $derived(m.copy({}, { locale }));
 const mode = $derived(m.composer_mode({}, { locale }));
 const activity = $derived(m.session_activity_running({}, { locale }));
@@ -175,6 +184,7 @@ $effect(() => pinTheme(theme));
 				<div class="flex items-center justify-between gap-1">
 					<button class="composer-attach icon-key size-8 shrink-0" type="button" aria-label={m.composer_add_attachment({}, { locale })} aria-pressed={attachment} onclick={() => (attachment = !attachment)}><Plus class="size-4" /></button>
 					<ComposerSelect {options} value={selected} ariaLabel={mode} onchange={(value) => (selected = value)} />
+					<ComposerPicker mode={composerMode} modeLabel={(item) => modeLabels[item]} onmodechange={(item) => (composerMode = item)} />
 					<div class="ml-auto flex items-center gap-2">
 						{@render voiceButton()}
 						<ComposerSubmitButton

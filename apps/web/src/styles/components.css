@@ -317,9 +317,9 @@
 			color: var(--text-secondary);
 		}
 
-		&:is([aria-selected="true"], [aria-checked="true"]) {
+		&:is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"]) {
 			background: var(--tab-key-selected-bg);
-			color: var(--text-primary);
+			color: var(--tab-key-selected-fg);
 		}
 	}
 

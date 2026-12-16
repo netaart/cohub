@@ -24,6 +24,7 @@
 	--indicator-easing: ease-in-out;
 	--menu-radius: 8px;
 	--tab-key-selected-bg: var(--bg-elevated);
+	--tab-key-selected-fg: var(--text-primary);
 	--toast-shadow: 0 8px 24px
 		color-mix(in srgb, var(--overlay-scrim-strong) 18%, transparent);
 	--dialog-radius: 12px;
