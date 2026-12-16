@@ -38,6 +38,7 @@ let {
 	hooks = null,
 	hooksHref = null,
 	modelName = (_provider: string, model: string) => model,
+	estimatedCost = false,
 }: {
 	stats: ExecutionStats;
 	scope?: StatsScope;
@@ -48,6 +49,7 @@ let {
 	hooks?: TurnHooksMeta | null;
 	hooksHref?: string | null;
 	modelName?: (provider: string, model: string) => string;
+	estimatedCost?: boolean;
 } = $props();
 
 const locale = $derived(getLocale());
@@ -57,6 +59,7 @@ const view = $derived(
 		locale,
 		requests,
 		context,
+		estimatedCost,
 	}),
 );
 const timelineCount = $derived.by(() => {
@@ -199,7 +202,7 @@ function label(key: StatsLabelKey) {
 			{#each view.totals as total (total.key)}
 				<div class="flex min-w-0 flex-col-reverse gap-1">
 					<dt class="truncate text-[10px] text-text-placeholder">{label(total.key)}</dt>
-					<dd title={total.value} class="truncate font-mono text-[16px] leading-none tabular-nums text-text-primary">{total.value}</dd>
+					<dd title={estimatedCost && total.key === "modelCost" ? `${total.value} · ${m.stats_cost_local_estimate({}, { locale })}` : total.value} class="truncate font-mono text-[16px] leading-none tabular-nums text-text-primary">{total.value}</dd>
 				</div>
 			{/each}
 		</dl>

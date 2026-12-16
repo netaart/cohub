@@ -20,6 +20,10 @@
       "types": "./dist/pi-models-adapter.d.ts",
       "default": "./dist/pi-models-adapter.js"
     },
+    "./local-usage": {
+      "types": "./dist/local-usage.d.ts",
+      "default": "./dist/local-usage.js"
+    },
     "./prompt-cache": {
       "types": "./dist/prompt-cache.d.ts",
       "default": "./dist/prompt-cache.js"
@@ -35,6 +39,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "test": "node ../../scripts/test/run.mjs --test-isolation=none 'src/**/*.test.ts'",
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {

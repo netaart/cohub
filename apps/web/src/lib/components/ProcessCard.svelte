@@ -5,6 +5,7 @@ import type {
 	SessionTurnRecord,
 	StoredIntermediateMessage,
 } from "@cohub/protocol/model";
+import { isLocalHarness } from "@cohub/protocol/runtime";
 import { ChevronDown, ChevronRight, Loader2, RotateCw } from "lucide-svelte";
 import { useBackgroundCommands } from "#lib/background-commands-context.svelte.ts";
 import BackgroundCommandRow from "#lib/components/BackgroundCommandRow.svelte";
@@ -22,6 +23,7 @@ import {
 	formatUsageDetail,
 	getUsageCostTotal,
 	getUsageTotalTokens,
+	markEstimatedCost,
 	sumUsages,
 } from "#lib/format-usage.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
@@ -279,9 +281,12 @@ const intermediateUsage = $derived.by(() => {
 });
 const usageTokens = $derived(getUsageTotalTokens(intermediateUsage));
 const usageCostTotal = $derived(getUsageCostTotal(intermediateUsage));
-const usageCostLabel = $derived(
-	usageCostTotal == null ? "" : formatUsageCost(usageCostTotal, locale),
-);
+const local = $derived(isLocalHarness(turn.meta?.harness));
+const usageCostLabel = $derived.by(() => {
+	const cost =
+		usageCostTotal == null ? "" : formatUsageCost(usageCostTotal, locale);
+	return local ? markEstimatedCost(cost) : cost;
+});
 const usageBreakdownLabel = $derived(
 	formatUsageBreakdown(intermediateUsage, locale),
 );
@@ -310,7 +315,7 @@ const durationTitle = $derived(
 );
 const usageTitle = $derived(
 	[
-		formatUsageDetail(intermediateUsage, locale),
+		formatUsageDetail(intermediateUsage, locale, local),
 		durationTitle,
 		compactionDetailLabel,
 	]

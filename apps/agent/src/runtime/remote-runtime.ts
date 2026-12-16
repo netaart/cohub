@@ -14,17 +14,20 @@ import { createRuntimeStream } from "../stream/runtime-stream.js";
 import { loadRuntimeContext } from "./context-store.js";
 import { buildUserMessagesForBatch, type ClaimedTurnBatch } from "../batch.js";
 import type { PromptAccessMode } from "@cohub/core/sessions";
+import type { ModelsConfig } from "@cohub/infra/config-runtime/models";
+import { priceLocalRequests, priceLocalUsage } from "@cohub/model-runtime/local-usage";
+import { loadPlatformModelsConfig } from "./models-loader.js";
 import { exchangeRuntimeTurn, RuntimeExecutionUncertainError, RuntimeNotStartedError, RuntimeResultUnavailableError } from "./exchange.js";
 export { RuntimeExecutionUncertainError } from "./exchange.js";
 
-function nativeAssistant(event: Extract<RuntimeExecutionEvent, { type: "message.commit" | "turn.end" }>, turnId: string, harness: string, final: boolean) {
+function nativeAssistant(event: Extract<RuntimeExecutionEvent, { type: "message.commit" | "turn.end" }>, turnId: string, harness: string, final: boolean, platform: ModelsConfig | null) {
   const host = readUsageHost(event.message);
   return {
     id: `runtime:${turnId}:${event.message.ordinal}:${final ? "final" : "intermediate"}`,
     role: "assistant", content: event.message.content,
     provider: event.message.provider ?? null, model: event.message.model ?? null,
     stopReason: event.message.stopReason ?? (final ? "stop" : "tool_use"),
-    errorMessage: event.message.errorMessage ?? null, usage: event.message.usage ?? null,
+    errorMessage: event.message.errorMessage ?? null, usage: priceLocalUsage(platform, event.message.model, event.message.usage),
     meta: {
       turnId, harness, runtime: "local", messageKind: final ? "assistant_final" : "assistant_intermediate",
       ...(final ? { runtimeArchiveStatus: "archive" in event && event.archive ? "pending" : "failed" } : {}),
@@ -109,6 +112,12 @@ export async function executeRemoteHarnessTurn(input: {
   const stream = createRuntimeStream({ spaceId: input.spaceId, sessionId: input.sessionId, turnId: user.turnId, userMessageId }, sendOutput, (error) => logger.warn("[Runtime] stream delivery failed; persistence continues", error));
   const committed = new Set<number>();
   let finalRevision: string | null = null;
+  // A Turn result is never lost to pricing: without the catalog its messages record tokens only.
+  let platform: Promise<ModelsConfig | null> | null = null;
+  const platformCatalog = () => platform ??= loadPlatformModelsConfig().catch((error: unknown) => {
+    logger.warn("[Runtime] platform catalog unavailable; usage recorded without cost", { turnId: user.turnId, error });
+    return null;
+  });
   try {
     if (!input.recovery) {
       // Recorded before dispatch so recovery keeps what this execution ran with.
@@ -153,11 +162,11 @@ export async function executeRemoteHarnessTurn(input: {
           if (readRuntimeRecovery(current?.meta)?.state === "confirmed_stopped") throw new RuntimeExecutionUncertainError("Execution was manually resolved; late result retained locally");
           await stream.flush();
           input.leaseSignal?.throwIfAborted();
-          if (event.type === "turn.end" && event.requests?.length) await persistTurnRequests(user.turnId, event.requests);
+          if (event.type === "turn.end" && event.requests?.length) await persistTurnRequests(user.turnId, priceLocalRequests(await platformCatalog(), event.requests));
           if (event.type === "turn.end" || event.message.content.length) {
             await persistAssistantMessage({
               spaceId: input.spaceId, spaceSessionId: input.sessionId, userMessageId,
-              event: { type: "turn_end", message: nativeAssistant(event, user.turnId, input.harness, event.type === "turn.end"), toolResults: [] },
+              event: { type: "turn_end", message: nativeAssistant(event, user.turnId, input.harness, event.type === "turn.end", await platformCatalog()), toolResults: [] },
               userId: input.actorUserId, turnId: user.turnId, messageOrdinal: event.message.ordinal,
               idempotencyKey: `runtime:${user.turnId}:${event.message.ordinal}:${event.type}`,
             });

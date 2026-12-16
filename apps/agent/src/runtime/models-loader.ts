@@ -58,6 +58,10 @@ async function loadCachedModels(input: {
   return (await loadModelsFromFile(input)).content;
 }
 
+export async function loadPlatformModelsConfig(): Promise<ModelsConfig | null> {
+  return loadCachedModels({ redisKey: PLATFORM_MODELS_REDIS_KEY, modelsPath: getAgentPlatformModelsPath(), allowMissing: false });
+}
+
 export async function loadRuntimeModelsConfigs(
   userId?: string | null,
   spaceId?: string | null,
@@ -66,11 +70,7 @@ export async function loadRuntimeModelsConfigs(
     checkpointCacheRoot: getAgentCheckpointCacheRoot(),
     warn: (message) => logger.warn(`[Models] ${message}`),
   });
-  const platform = await loadCachedModels({
-    redisKey: PLATFORM_MODELS_REDIS_KEY,
-    modelsPath: getAgentPlatformModelsPath(),
-    allowMissing: false,
-  });
+  const platform = await loadPlatformModelsConfig();
 
   const trimmedUserId = userId?.trim();
   const [user, byok, mods] = await Promise.all([

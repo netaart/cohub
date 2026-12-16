@@ -32,9 +32,9 @@ type Props = {
 const { spaceId, rankings, showCost }: Props = $props();
 
 const locale = $derived(getLocale());
-const withCost = (value: number, cost: number) =>
+const withCost = (value: number, cost: number, estimated = false) =>
 	showCost
-		? `${formatCompact(value, locale)} · ${formatCost(cost, locale)}`
+		? `${formatCompact(value, locale)} · ${estimated ? "≈" : ""}${formatCost(cost, locale)}`
 		: formatCompact(value, locale);
 
 const llmSource = ({
@@ -80,6 +80,7 @@ function charged({ chargedUsd, chargedComplete }: UsageAttributionRanking) {
 				{#each rankings.llmModels as row, index (`${row.harness}:${row.credential}:${row.provider}:${row.host}:${row.model}`)}
 					{@const harness = resolveHarness(row)}
 					{@const source = llmSource(row)}
+					{@const estimated = harness !== "cohub"}
 					<li class="grid grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-2 text-[12px]">
 						<span class="font-mono text-[10px] text-text-placeholder">{index + 1}</span>
 						<div class="min-w-0" title={`${source}/${row.model}`}>
@@ -94,7 +95,7 @@ function charged({ chargedUsd, chargedComplete }: UsageAttributionRanking) {
 								<span class="truncate">{source}</span>
 							</div>
 						</div>
-						<div class="whitespace-nowrap text-right font-mono text-text-secondary">{withCost(row.totalTokens, row.costTotal)}</div>
+						<div class="whitespace-nowrap text-right font-mono text-text-secondary" title={showCost && estimated ? m.activity_cost_estimate({}, { locale }) : undefined}>{withCost(row.totalTokens, row.costTotal, estimated)}</div>
 					</li>
 				{/each}
 			</ol>

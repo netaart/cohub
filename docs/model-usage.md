@@ -25,6 +25,12 @@ counts, token counts, `media_count`, official cost (`cost_*_usd`), and what was 
 tracking, so sums report whether they are complete. Billing `usage_type` is not stored: it
 follows from the category and operation and keeps its existing values, which pricing rules match.
 
+## Cost and charges
+
+`cost_*_usd` is what the call costs at official prices; `charged_*_usd` is what Cohub took from a
+balance. They differ for discounted, free and `user`-credential calls. Local Harness usage is never
+charged; its cost is an estimate at platform prices (see [model credentials](model-credentials.md)).
+
 ## Attribution
 
 | Kind | Id | Set by |
@@ -80,3 +86,21 @@ twice. A Session's hour is rebuilt from its messages, per legacy row — gaining
 attribution (including App, schedule and hook context recorded on old Turns) — only when that
 reproduces the legacy totals exactly and the live writer has not counted that Session-hour; otherwise its legacy rows are copied
 as `unknown`. Generation history is copied with its category. Nothing is inferred.
+
+### Local Harness cost
+
+Local Harness messages recorded before the server priced them carry what the harness reported, which
+could repeat a whole Session's cost on every resumed Turn. After the server that prices them is live, run:
+
+```bash
+pnpm --filter @cohub/api exec tsx scripts/reprice-local-usage.ts            # dry run
+pnpm --filter @cohub/api exec tsx scripts/reprice-local-usage.ts --write    # [--from ISO] [--to ISO]
+```
+
+The dry run lists each model with its message count, how many the platform catalog cannot price
+(they keep tokens only), and their cost before and after; check it before writing.
+Each settled Turn is repriced in one transaction: its messages, request receipts and Turn usage, and
+the cost its counted messages added to hourly rows. Tokens, counts and charges never change. Chat stats
+are re-derived afterwards. A rerun finds nothing to change. A Turn whose usage is still being counted
+is skipped until the next run, and cost whose hourly row no longer exists (history copied as
+`unknown`) is reported rather than guessed.

@@ -99,6 +99,12 @@ export function toAppRankingRows(apps: SpaceActivityAppRanking[]): Row[] {
 	}));
 }
 
+/** A Local Harness model's cost is estimated at platform prices and never charged. */
+export function llmModelCost(row: SpaceActivityResponse["rankings"]["llmModels"][number]): string {
+	const cost = formatCost(row.costTotal);
+	return resolveHarness(row) === "cohub" ? cost : `≈${cost}`;
+}
+
 export function printActivityReport(activity: SpaceActivityResponse): void {
 	const { totals } = activity;
 	const showCost = totals.costTotal !== 0;
@@ -135,8 +141,9 @@ export function printActivityReport(activity: SpaceActivityResponse): void {
 			{ key: "credential", label: "Credential" },
 			{ key: "totalTokens", label: "Tokens", format: formatNumber },
 			{ key: "requestCount", label: "Requests", format: formatNumber },
-			...(showCost ? [{ key: "costTotal", label: "Cost", format: formatCost }] : []),
+			...(showCost ? [{ key: "costTotal", label: "Cost", format: (_cost: unknown, row: Row) => llmModelCost(row as typeof llmModels[number]) }] : []),
 		]);
+		if (showCost && llmModels.some((row) => resolveHarness(row) !== "cohub")) console.log("  ≈ estimated at Cohub prices for Local Harness models; not charged");
 	}
 	if (generationModels.length > 0) {
 		console.log("\n  Top generation models:");

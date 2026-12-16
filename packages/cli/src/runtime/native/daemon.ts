@@ -313,11 +313,11 @@ export class NativeRuntime {
   }
 
   private onHostReply(binding: HostBinding, event: Record<string, unknown>): void {
-    const { harness, nativeSessionId, activity } = binding;
+    const { harness, nativeSessionId } = binding;
     const key = `${harness}:${nativeSessionId}`;
     if (event.type === "system" && event.subtype === "init") this.endStream(key);
     this.ingest.alive(harness, nativeSessionId);
-    this.stream(key, harness, nativeSessionId, (emit) => streamJsonTranslator(emit, binding.identity, () => activity.spent)).translator.push(event);
+    this.stream(key, harness, nativeSessionId, (emit) => streamJsonTranslator(emit, binding.identity)).translator.push(event);
     if (event.type !== "result") return;
     this.endStream(key);
     const path = this.ingest.transcript(harness, nativeSessionId)?.path;

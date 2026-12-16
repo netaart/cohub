@@ -53,6 +53,7 @@ import {
 	getContextUsagePercent,
 	getDisplayInputTokens,
 	getUsageCostTotal,
+	markEstimatedCost,
 } from "#lib/format-usage.ts";
 import { useHookLogsHref } from "#lib/hook-logs.ts";
 import { formatDateTime } from "#lib/i18n/format.ts";
@@ -559,12 +560,13 @@ const tokenDisplay = $derived.by(() => {
 			{ locale },
 		);
 	const costTotal = getUsageCostTotal(u);
-	if (costTotal != null) return formatUsageCost(costTotal, locale);
-	return "";
+	if (costTotal == null) return "";
+	const cost = formatUsageCost(costTotal, locale);
+	return harness === "cohub" ? cost : markEstimatedCost(cost);
 });
 
 const tokenDetailText = $derived(
-	formatUsageDetail(message.meta?.usage, locale),
+	formatUsageDetail(message.meta?.usage, locale, harness !== "cohub"),
 );
 
 const modelContextWindow = $derived.by(() => {
@@ -935,7 +937,7 @@ function handleCopy(button: HTMLButtonElement) {
                 {#if !tokenDisplay && !hasDuration}<span class="text-text-placeholder/65">{m.stats_turn({}, { locale })}</span>{/if}
                 {#if hookFailed}<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-warning-soft/85" aria-hidden="true"></span>{/if}
               {/snippet}
-              <StatsContent stats={footerStats} scope="turn" requests={footerRequests} timeline={footerTimeline} identity={statsIdentity} context={statsContext} hooks={turnHooks} hooksHref={hookLogsHref(turnHooks?.taskRunId)} modelName={statsModelName} />
+              <StatsContent stats={footerStats} scope="turn" requests={footerRequests} timeline={footerTimeline} identity={statsIdentity} context={statsContext} hooks={turnHooks} hooksHref={hookLogsHref(turnHooks?.taskRunId)} modelName={statsModelName} estimatedCost={harness !== "cohub"} />
             </StatsPopover>
           {:else}
             {#if hasUsage && tokenDisplay}<span class={getTokenDisplayClass(inputContextPercent)} title={tokenDetailText}>{tokenDisplay}</span>{/if}

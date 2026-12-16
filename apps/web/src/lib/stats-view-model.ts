@@ -6,7 +6,11 @@ import {
 	type StatsTurn,
 } from "@cohub/protocol/model";
 import { formatDurationMs } from "#lib/format-duration.ts";
-import { formatTokenCount, getDisplayInputTokens } from "#lib/format-usage.ts";
+import {
+	formatTokenCount,
+	getDisplayInputTokens,
+	markEstimatedCost,
+} from "#lib/format-usage.ts";
 import { formatCurrency } from "#lib/i18n/format.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 
@@ -130,6 +134,7 @@ function breakdown(
 export function buildStatsModels(
 	requests: readonly RequestMetric[],
 	locale: Locale,
+	estimatedCost = false,
 ): StatsModelRow[] {
 	const groups = new Map<
 		string,
@@ -171,7 +176,11 @@ export function buildStatsModels(
 			calls: number.format(group.calls),
 			tokens: group.tokens == null ? "" : formatTokenCount(group.tokens),
 			cost:
-				group.cost == null ? "" : formatCurrency(group.cost, "USD", { locale }),
+				group.cost == null
+					? ""
+					: estimatedCost
+						? markEstimatedCost(formatCurrency(group.cost, "USD", { locale }))
+						: formatCurrency(group.cost, "USD", { locale }),
 		}));
 }
 
@@ -182,6 +191,8 @@ export function buildStatsViewModel(
 		locale: Locale;
 		requests?: readonly RequestMetric[];
 		context?: StatsContext | null;
+		/** A Local Harness Turn: its cost is estimated and never charged. */
+		estimatedCost?: boolean;
 	},
 ): StatsViewModel {
 	const { scope, locale } = options;
@@ -192,7 +203,9 @@ export function buildStatsViewModel(
 		value == null ? null : formatCurrency(value, "USD", { locale });
 	const usage = stats.usage;
 	const tokens = usage?.totalTokens;
-	const modelCost = usd(stats.modelCostUsd);
+	const modelCost = options.estimatedCost
+		? markEstimatedCost(usd(stats.modelCostUsd) ?? "")
+		: usd(stats.modelCostUsd);
 	const generationCost = usd(stats.generationCostUsd);
 
 	const totals: StatsItem[] = [];
@@ -319,7 +332,11 @@ export function buildStatsViewModel(
 		totals,
 		time,
 		tokens: tokenBreakdown,
-		models: buildStatsModels(options.requests ?? [], locale),
+		models: buildStatsModels(
+			options.requests ?? [],
+			locale,
+			options.estimatedCost,
+		),
 		extra,
 	};
 }

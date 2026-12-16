@@ -242,7 +242,7 @@ test("a Claude Code process holding background work is kept, and its own reply i
     const launch = turn("background");
     const launched = await run(launch);
     assert.deepEqual(launched.event.message.content, [{ type: "text", text: "started" }]);
-    assert.equal(launched.event.message.usage?.cost?.total, 0.5);
+    assert.equal(launched.event.message.usage?.cost, undefined, "Cohub prices tokens on the server");
     const nativeSessionId = launched.session.nativeSessionId;
     const activity = native.executor.warm.activity("claude", nativeSessionId);
     assert.equal(activity?.holding, true, "the process holds its task past the Turn");
@@ -276,7 +276,6 @@ test("a Claude Code process holding background work is kept, and its own reply i
     const racing = turn("continue", relaunch.turnId);
     const raced = await run(racing);
     assert(!JSON.stringify(raced.event.message.content).includes("finished"), "the Cohub Turn answers only its own prompt");
-    assert.equal(raced.event.message.usage?.cost, undefined, "nor is it charged the reply before it");
     const rewoken = nativeTurnId(spaceId, "claude", nativeSessionId, `nb-${relaunch.turnId}`);
     await settled(rewoken);
     const after = await run(turn("continue", rewoken));
@@ -395,7 +394,7 @@ test("discovery checks the CLI, lists models with a default and skips unusable h
   }
 });
 
-test("Claude Code attributes token counts to calls and charges the turn once", async () => {
+test("Claude Code attributes token counts to calls", async () => {
   // Usage-bearing events from the Claude Code 2.1.281 edit capture in dartdavros/skaro.
   const trace = await readFile(new URL("../fixtures/claude-call-usage.jsonl", import.meta.url), "utf8");
   const usages = [];
@@ -407,7 +406,7 @@ test("Claude Code attributes token counts to calls and charges the turn once", a
   assert.deepEqual(usages, [
     { input: 2, cacheRead: 23421, cacheWrite: 6918, output: 93, totalTokens: 30434 },
     { input: 2, cacheRead: 30339, cacheWrite: 2129, output: 293, totalTokens: 32763 },
-    { input: 2, cacheRead: 32468, cacheWrite: 519, output: 133, totalTokens: 33122, contextTokens: 32989, cost: { total: 0.1041776 } },
+    { input: 2, cacheRead: 32468, cacheWrite: 519, output: 133, totalTokens: 33122, contextTokens: 32989 },
   ]);
 });
 
