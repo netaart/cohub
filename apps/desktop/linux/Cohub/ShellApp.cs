@@ -16,6 +16,7 @@ internal sealed class ShellApp : IDisposable
     private SynchronizationContext? main;
     private HostService? service;
     private Updates? updates;
+    private Gio.NetworkMonitor? network;
     private Gtk.CssProvider? edgeStyle;
     private RuntimeOverview overview = RuntimeOverview.Empty;
     private EdgePalette? appliedPalette;
@@ -48,6 +49,7 @@ internal sealed class ShellApp : IDisposable
 
     public string EdgeColor => Rgb.Parse(State.EdgeColor)?.Hex ?? "#ffffff";
     public bool CanReopenClosedTab => !closedTabs.IsEmpty;
+    public bool Online => network?.GetNetworkAvailable() ?? true;
 
     public int Run(string[] args)
     {
@@ -63,6 +65,11 @@ internal sealed class ShellApp : IDisposable
         Gtk.Window.SetDefaultIconName(Config.AppId);
         Session = WebKit.NetworkSession.New(Path.Combine(Config.DataDirectory, "WebKit"), Path.Combine(Config.CacheDirectory, "WebKit"));
         Session.OnDownloadStarted += (_, args) => Downloads.Track(args.Download, Notify);
+        network = Gio.NetworkMonitorHelper.GetDefault();
+        network.OnNetworkChanged += (_, _) =>
+        {
+            foreach (var tab in tabs.Values.ToList()) tab.NetworkChanged();
+        };
         edgeStyle = Gtk.CssProvider.New();
         if (Gdk.Display.GetDefault() is { } display) Gtk.StyleContext.AddProviderForDisplay(display, edgeStyle, 600);
         ApplyEdge(EdgeColor);

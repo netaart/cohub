@@ -67,4 +67,9 @@
   <data name="Leave this page?" xml:space="preserve"><value>Leave this page?</value></data>
   <data name="Changes you made may not be saved." xml:space="preserve"><value>Changes you made may not be saved.</value></data>
   <data name="Embedded page" xml:space="preserve"><value>Embedded page</value></data>
+  <data name="You’re offline" xml:space="preserve"><value>You’re offline</value></data>
+  <data name="Cohub reconnects when your network is back." xml:space="preserve"><value>Cohub reconnects when your network is back.</value></data>
+  <data name="Can’t reach Cohub" xml:space="preserve"><value>Can’t reach Cohub</value></data>
+  <data name="Check your network or proxy. Cohub keeps trying." xml:space="preserve"><value>Check your network or proxy. Cohub keeps trying.</value></data>
+  <data name="Try Again" xml:space="preserve"><value>Try Again</value></data>
 </root>

@@ -12,7 +12,12 @@ internal sealed class ShellTab
     private static readonly TimeSpan RevealTimeout = TimeSpan.FromMilliseconds(2_500);
 
     private readonly ShellApp app;
+    private readonly PageRecovery recovery = new();
     private WebKit.WebView? webView;
+    private Adw.StatusPage? recoveryPage;
+    private Gtk.Button? retryButton;
+    private uint retrySource;
+    private long retryStarted;
     private BridgeRouter? router;
     private bool shown;
     private bool stale;
@@ -77,9 +82,16 @@ internal sealed class ShellTab
         view.OnWebProcessTerminated += (_, _) =>
         {
             ResetPage();
+            recovery.Divert();
             Refresh();
         };
-        view.OnLoadChanged += (_, args) => { if (args.LoadEvent == WebKit.LoadEvent.Committed) ResetPage(); };
+        view.OnLoadChanged += (_, args) =>
+        {
+            if (args.LoadEvent != WebKit.LoadEvent.Committed) return;
+            ResetPage();
+            Recovered();
+        };
+        view.OnLoadFailed += (_, args) => LoadFailed(args.FailingUri, args.Error);
         view.OnNotify += (_, args) =>
         {
             switch (args.Pspec.GetName())
@@ -113,10 +125,30 @@ internal sealed class ShellTab
         if (Closed || app.Config.Origin.UrlFor(path) is not { } url) return;
         Path = path;
         loadStarted = Environment.TickCount64;
+        if (recovery.BeginRetry())
+        {
+            retryStarted = Environment.TickCount64;
+            CancelRetry();
+            Presented();
+        }
         Ensure().LoadUri(url.AbsoluteUri);
     }
 
-    public void Reload() => webView?.Reload();
+    public void Reload()
+    {
+        if (recovery.Failure is not null) Retry();
+        else webView?.Reload();
+    }
+
+    public void Retry()
+    {
+        if (recovery.Failure is not null && !recovery.Retrying) Load(Path);
+    }
+
+    public void NetworkChanged()
+    {
+        if (recovery.NetworkChanged() is { } delay) ScheduleRetry(delay);
+    }
 
     public void Refresh()
     {
@@ -128,14 +160,25 @@ internal sealed class ShellTab
     public void Show()
     {
         shown = true;
+        if (Page is { } page) page.NeedsAttention = false;
+        if (recovery.Failure is not null)
+        {
+            stale = false;
+            Retry();
+            retryButton?.GrabFocus();
+            return;
+        }
         if (webView is null) Load(Path);
         else if (stale) Reload();
         stale = false;
-        if (Page is { } page) page.NeedsAttention = false;
         webView?.GrabFocus();
     }
 
-    public void Hide() => shown = false;
+    public void Hide()
+    {
+        shown = false;
+        CancelRetry();
+    }
 
     public void Update(JsonNode? state)
     {
@@ -180,6 +223,7 @@ internal sealed class ShellTab
     public void Close()
     {
         Closed = true;
+        CancelRetry();
         app.Dialogs.Dismiss(this);
         webView?.TryClose();
     }
@@ -188,6 +232,94 @@ internal sealed class ShellTab
     {
         try { (await view.EvaluateJavascriptAsync(script)).Dispose(); }
         catch (GLib.GException) { }
+    }
+
+    private bool LoadFailed(string failingUri, GLib.Error error)
+    {
+        if (!Uri.TryCreate(failingUri, UriKind.Absolute, out var url) || !app.Config.Origin.Contains(url)) return false;
+        if (error.Matches(WebKit.Functions.PolicyErrorQuark(), error.Code)
+            || error.Matches(WebKit.Functions.NetworkErrorQuark(), (int)WebKit.NetworkError.Cancelled)
+            || error.Matches(Gio.Functions.IoErrorQuark(), (int)Gio.IOErrorEnum.Cancelled)) return false;
+        if (PageRecovery.Classify(null, app.Online) is { } failure) _ = FailAsync(failure);
+        return true;
+    }
+
+    private async Task FailAsync(PageFailure failure)
+    {
+        if (recovery.Retrying && PageRecovery.RetryShownFor - TimeSpan.FromMilliseconds(Environment.TickCount64 - retryStarted) is { Ticks: > 0 } remaining)
+        {
+            var started = retryStarted;
+            await Task.Delay(remaining);
+            if (Closed || !recovery.Retrying || retryStarted != started) return;
+        }
+        recovery.Fail(failure);
+        Presented();
+        ScheduleRetry(recovery.NextRetry);
+    }
+
+    private void Recovered()
+    {
+        if (recovery.Failure is null) return;
+        recovery.Loaded();
+        CancelRetry();
+        Presented();
+        if (shown) webView?.GrabFocus();
+    }
+
+    private void Diverted()
+    {
+        if (recovery.Divert()) Presented();
+    }
+
+    private void Presented()
+    {
+        if (recovery.Failure is not { } failure)
+        {
+            if (recoveryPage is not null) recoveryPage.Visible = false;
+            if (webView is not null) webView.Visible = true;
+            return;
+        }
+        if (recoveryPage is null)
+        {
+            retryButton = Gtk.Button.New();
+            retryButton.Halign = Gtk.Align.Center;
+            retryButton.AddCssClass("pill");
+            retryButton.AddCssClass("suggested-action");
+            retryButton.OnClicked += (_, _) => Retry();
+            recoveryPage = Adw.StatusPage.New();
+            recoveryPage.Hexpand = true;
+            recoveryPage.Vexpand = true;
+            recoveryPage.Child = retryButton;
+            Container.Append(recoveryPage);
+        }
+        var offline = failure == PageFailure.Offline;
+        recoveryPage.IconName = offline ? "network-offline-symbolic" : "network-error-symbolic";
+        recoveryPage.Title = Strings.L(offline ? "You’re offline" : "Can’t reach Cohub");
+        recoveryPage.Description = Strings.L(offline ? "Cohub reconnects when your network is back." : "Check your network or proxy. Cohub keeps trying.");
+        retryButton!.Label = Strings.L(recovery.Retrying ? "Connecting…" : "Try Again");
+        var appearing = !recoveryPage.Visible || webView?.Visible == true;
+        if (webView is not null) webView.Visible = false;
+        recoveryPage.Visible = true;
+        if (appearing && shown) retryButton.GrabFocus();
+    }
+
+    private void ScheduleRetry(TimeSpan? delay)
+    {
+        CancelRetry();
+        if (delay is not { } wait || !shown) return;
+        retrySource = GLib.Functions.TimeoutAdd(0, (uint)wait.TotalMilliseconds, () =>
+        {
+            retrySource = 0;
+            if (shown && Window.Window.GetVisible()) Retry();
+            return false;
+        });
+    }
+
+    private void CancelRetry()
+    {
+        if (retrySource == 0) return;
+        GLib.Functions.SourceRemove(retrySource);
+        retrySource = 0;
     }
 
     private void ResetPage()
@@ -222,7 +354,7 @@ internal sealed class ShellTab
             case WebKit.NavigationPolicyDecision navigation:
             {
                 var action = navigation.GetNavigationAction();
-                if (!Uri.TryCreate(action.GetRequest().GetUri(), UriKind.Absolute, out var url)) { decision.Ignore(); return true; }
+                if (!Uri.TryCreate(action.GetRequest().GetUri(), UriKind.Absolute, out var url)) { decision.Ignore(); Diverted(); return true; }
                 if (action.GetNavigationType() == WebKit.NavigationType.LinkClicked && InBackground(action) is { } background && app.Config.Origin.PathOf(url) is { } path)
                 {
                     decision.Ignore();
@@ -231,6 +363,7 @@ internal sealed class ShellTab
                 }
                 if (app.Config.Origin.NavigationTo(url, mainFrame: false) == WebOrigin.Navigation.Allow) return false;
                 decision.Ignore();
+                Diverted();
                 if (action.IsUserGesture() && app.Config.Origin.NavigationTo(url) == WebOrigin.Navigation.External) ShellWindow.OpenExternally(url.AbsoluteUri);
                 return true;
             }
@@ -238,18 +371,27 @@ internal sealed class ShellTab
             {
                 if (response.IsMainFrameMainResource() && Uri.TryCreate(response.GetRequest().GetUri(), UriKind.Absolute, out var url))
                 {
+                    if (app.Config.Origin.Contains(url) && PageRecovery.Classify((int)response.GetResponse().GetStatusCode(), app.Online) is { } failure)
+                    {
+                        decision.Ignore();
+                        _ = FailAsync(failure);
+                        return true;
+                    }
                     switch (app.Config.Origin.NavigationTo(url))
                     {
                         case WebOrigin.Navigation.External:
                             decision.Ignore();
+                            Diverted();
                             ShellWindow.OpenExternally(url.AbsoluteUri);
                             return true;
                         case WebOrigin.Navigation.Deny:
                             decision.Ignore();
+                            Diverted();
                             return true;
                     }
                 }
                 if (response.IsMimeTypeSupported()) return false;
+                if (response.IsMainFrameMainResource()) Diverted();
                 decision.Download();
                 return true;
             }
@@ -316,7 +458,7 @@ internal sealed class ShellTab
         if (webView is not { } view) return;
         switch (action)
         {
-            case "reload": view.Reload(); break;
+            case "reload": Reload(); break;
             case "back": if (view.CanGoBack()) view.GoBack(); break;
             case "forward": if (view.CanGoForward()) view.GoForward(); break;
             case "zoom-in": view.ZoomLevel = Math.Min(view.ZoomLevel + 0.1, 3); break;

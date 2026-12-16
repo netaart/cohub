@@ -43,6 +43,9 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var launched = false
     private var pendingPaths: [String] = []
     private lazy var shortcut = GlobalShortcut { [weak self] in self?.showPrimary() }
+    private lazy var network = NetworkWatch { [weak self] in
+        for tab in self?.allTabs ?? [] { tab.networkChanged() }
+    }
     private lazy var status = StatusMenu(
         actions: .init(
             openSpace: { [weak self] spaceId in self?.open(path: "/spaces/\(spaceId)") },
@@ -66,6 +69,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.mainMenu = mainMenu()
         NSWindow.allowsAutomaticWindowTabbing = false
         startService()
+        _ = network
         if ShellState.globalShortcut { shortcut.set(enabled: true) }
         restore(ShellState.session)
         launched = true
@@ -143,6 +147,8 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     private var allTabs: [ShellTab] { windows.flatMap(\.tabs) }
+
+    var online: Bool { network.online }
 
     private func newWindow() -> ShellWindow {
         let window = ShellWindow(shell: self)

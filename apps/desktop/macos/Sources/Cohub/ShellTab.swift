@@ -20,6 +20,10 @@ final class ShellTab: NSObject, WKNavigationDelegate, WKUIDelegate {
     private(set) var attention = false
     private var stale = false
     private let dialogs = PageDialogs()
+    private var recovery = PageRecovery()
+    private var recoveryView: RecoveryView?
+    private var retryTask: Task<Void, Never>?
+    private var retryStarted: ContinuousClock.Instant?
 
     static let revealTimeout: Duration = .milliseconds(2_500)
 
@@ -41,23 +45,42 @@ final class ShellTab: NSObject, WKNavigationDelegate, WKUIDelegate {
         dialogs.cancel()
         self.path = path
         loadStarted = .now
+        if recovery.beginRetry() {
+            retryStarted = .now
+            retryTask?.cancel()
+            presentRecovery()
+        }
         makeWebView().load(URLRequest(url: url))
     }
 
+    func reload() {
+        guard recovery.failure == nil else { return retry() }
+        dialogs.cancel()
+        webView?.reload()
+    }
+
+    func retry() {
+        if recovery.failure != nil, !recovery.retrying { load(path) }
+    }
+
+    func networkChanged() {
+        if let delay = recovery.networkDidChange() { scheduleRetry(after: delay) }
+    }
+
     func refresh() {
-        guard let webView else { return }
-        if isShown {
-            dialogs.cancel()
-            webView.reload()
-        } else {
-            stale = true
-        }
+        guard webView != nil else { return }
+        if isShown { reload() } else { stale = true }
     }
 
     func show() {
         attention = false
         guard let webView else { return load(path) }
         window?.host(webView)
+        if recovery.failure != nil {
+            stale = false
+            presentRecovery()
+            return retry()
+        }
         webView.isHidden = false
         if stale {
             stale = false
@@ -67,9 +90,13 @@ final class ShellTab: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func hide() {
         webView?.isHidden = true
+        recoveryView?.isHidden = true
+        retryTask?.cancel()
     }
 
     func close() {
+        retryTask?.cancel()
+        recoveryView?.removeFromSuperview()
         dialogs.cancel()
         observations = []
         router = nil
@@ -237,7 +264,10 @@ final class ShellTab: NSObject, WKNavigationDelegate, WKUIDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = navigationAction.request.url else { return .allow }
         let mainFrame = navigationAction.targetFrame?.isMainFrame != false
-        if mainFrame, navigationAction.shouldPerformDownload { return .download }
+        if mainFrame, navigationAction.shouldPerformDownload {
+            diverted()
+            return .download
+        }
         if mainFrame, navigationAction.navigationType == .linkActivated, let background = Self.inBackground(navigationAction), let path = shell.config.origin.path(of: url) {
             window?.open(.init(path: path), beside: self, background: background)
             return .cancel
@@ -245,18 +275,100 @@ final class ShellTab: NSObject, WKNavigationDelegate, WKUIDelegate {
         switch shell.config.origin.navigation(to: url, mainFrame: mainFrame) {
         case .allow: return .allow
         case .external(let url):
+            if mainFrame { diverted() }
             NSWorkspace.shared.open(url)
             return .cancel
-        case .deny: return .cancel
+        case .deny:
+            if mainFrame { diverted() }
+            return .cancel
         }
     }
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse) async -> WKNavigationResponsePolicy {
-        navigationResponse.canShowMIMEType ? .allow : .download
+        if navigationResponse.isForMainFrame, let response = navigationResponse.response as? HTTPURLResponse, let url = response.url,
+            shell.config.origin.path(of: url) != nil, let failure = PageRecovery.classify(status: response.statusCode, online: shell.online)
+        {
+            fail(failure)
+            return .cancel
+        }
+        if navigationResponse.canShowMIMEType { return .allow }
+        if navigationResponse.isForMainFrame { diverted() }
+        return .download
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         resetPageState()
+        recovered()
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+        loadFailed(error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+        loadFailed(error)
+    }
+
+    private func loadFailed(_ error: any Error) {
+        let error = error as NSError
+        if error.domain == "WebKitErrorDomain" || (error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled) { return }
+        if let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL, shell.config.origin.path(of: url) == nil { return }
+        if let failure = PageRecovery.classify(status: nil, online: shell.online) { fail(failure) }
+    }
+
+    private func fail(_ failure: PageFailure) {
+        if recovery.retrying, let started = retryStarted, case let remaining = PageRecovery.retryShownFor - (ContinuousClock.now - started), remaining > .zero {
+            Task { [weak self] in
+                try? await Task.sleep(for: remaining)
+                guard let self, self.recovery.retrying, self.retryStarted == started else { return }
+                self.failed(failure)
+            }
+            return
+        }
+        failed(failure)
+    }
+
+    private func failed(_ failure: PageFailure) {
+        recovery.fail(failure)
+        presentRecovery()
+        scheduleRetry(after: recovery.nextRetry)
+    }
+
+    private func recovered() {
+        guard recovery.failure != nil else { return }
+        recovery.loaded()
+        retryTask?.cancel()
+        presentRecovery()
+    }
+
+    private func diverted() {
+        if recovery.divert() { presentRecovery() }
+    }
+
+    private func presentRecovery() {
+        let selected = window?.selected === self
+        guard let failure = recovery.failure else {
+            recoveryView?.isHidden = true
+            if selected { webView?.isHidden = false }
+            return
+        }
+        let view = recoveryView ?? RecoveryView { [weak self] in self?.retry() }
+        recoveryView = view
+        view.update(failure: failure, retrying: recovery.retrying)
+        guard selected else { return }
+        webView?.isHidden = true
+        window?.host(view)
+        view.isHidden = false
+    }
+
+    private func scheduleRetry(after delay: Duration?) {
+        retryTask?.cancel()
+        guard let delay, isShown else { return }
+        retryTask = Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard let self, !Task.isCancelled, self.isShown else { return }
+            self.retry()
+        }
     }
 
     private func resetPageState() {
@@ -275,6 +387,7 @@ final class ShellTab: NSObject, WKNavigationDelegate, WKUIDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         resetPageState()
+        _ = recovery.divert()
         refresh()
     }
 

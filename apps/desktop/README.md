@@ -60,7 +60,8 @@ serves folders is in [`docs/local-runtime.md`](../../docs/local-runtime.md#deskt
   title bar takes the strip's shade with it. The shell takes
   its keys before the page can: ⌘T / Ctrl+T new tab, ⌘W / Ctrl+W (Ctrl+F4) close tab,
   ⌘⇧W / Ctrl+Shift+W close window, ⌘⇧T / Ctrl+Shift+T reopen a closed tab, ⌃Tab / Ctrl+Tab
-  (and ⌘⇧] / Ctrl+PgDn) to move between tabs, ⌘1–8 / Ctrl+1–8 to pick one and 9 for the last.
+  (and ⌘⇧] / Ctrl+PgDn) to move between tabs, ⌘1–8 / Ctrl+1–8 to pick one and 9 for the last,
+  ⌘R / Ctrl+R (F5) to reload the page.
   A page forwarding keys to a remote screen takes them over (`tabs.update` `captureKeys`),
   except ⌘Q. The Windows and Linux keys are `ShellShortcuts` in the .NET core; macOS keeps them
   in its menus.
@@ -71,6 +72,12 @@ serves folders is in [`docs/local-runtime.md`](../../docs/local-runtime.md#deskt
   button asked, so on Windows it opens in front). Notifications, the tray, the Dock, the Jump List, launcher
   actions, `cohub://open/<path>` deep links (`cohub-dev://` for dev builds) and folders switch to
   a tab already showing the page, reuse a tab still on `/`, or open a tab in the front window.
+- **Offline.** A tab whose page cannot load shows the shell's own panel over its edge color, never the
+  WebView's error page: "You're offline" when the system has no network, "Can't reach Cohub" when it has one
+  but nothing answered, or only a gateway (502–504). Try Again, the reload keys and showing the tab retry at
+  once. The tab in front also retries a second after the network changes, and while unreachable after 5, 15,
+  30, then every 60 seconds; tabs out of sight wait until shown. The cores share the rules (`PageRecovery`);
+  the network comes from the system (`NWPathMonitor`, Windows connectivity, `GNetworkMonitor`).
 - **Background tabs.** A tab out of sight is hidden to its page, which slows down on its own; a
   new account or service reloads it when next shown rather than at once. A page that finished
   a reply while hidden marks its tab (`attention`). The same notification from several tabs

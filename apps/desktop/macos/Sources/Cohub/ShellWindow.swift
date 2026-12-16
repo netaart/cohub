@@ -256,7 +256,7 @@ final class ShellWindow: NSWindowController, NSWindowDelegate, NSMenuItemValidat
     func windowDidEnterFullScreen(_ notification: Notification) { window?.contentView?.needsLayout = true }
     func windowDidExitFullScreen(_ notification: Notification) { window?.contentView?.needsLayout = true }
 
-    @objc func reloadPage(_ sender: Any?) { selected?.webView?.reload() }
+    @objc func reloadPage(_ sender: Any?) { selected?.reload() }
     @objc func navigateBack(_ sender: Any?) { selected?.webView?.goBack() }
     @objc func navigateForward(_ sender: Any?) { selected?.webView?.goForward() }
     @objc func zoomIn(_ sender: Any?) { if let webView = selected?.webView { webView.pageZoom = min(webView.pageZoom + 0.1, 3) } }

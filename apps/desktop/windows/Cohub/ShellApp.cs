@@ -29,6 +29,7 @@ internal sealed class ShellApp : Application, IDisposable
     private Updates? updates;
     private Task<CoreWebView2Environment>? environment;
     private GlobalShortcut? shortcut;
+    private Network? network;
     private ImageSource? badge;
 
     public ShellApp(ShellConfig config, SingleInstance instance, string? startArgument)
@@ -79,6 +80,7 @@ internal sealed class ShellApp : Application, IDisposable
             RestartToUpdate: () => updates?.RestartNow(),
             Quit: Quit));
         instance.Listen(Config.InstanceName, argument => Dispatcher.BeginInvoke(() => Handle(argument)));
+        network = new Network(() => Dispatcher.BeginInvoke(NetworkChanged));
         shortcut = new GlobalShortcut(ShowPrimary);
         shortcut.Set(State.GlobalShortcut);
         Restore();
@@ -102,6 +104,7 @@ internal sealed class ShellApp : Application, IDisposable
         service?.Dispose();
         tray?.Dispose();
         shortcut?.Dispose();
+        network?.Dispose();
     }
 
     private void Restore()
@@ -438,6 +441,11 @@ internal sealed class ShellApp : Application, IDisposable
                 break;
         }
         foreach (var tab in AllTabs) tab.Emit(name, payload);
+    }
+
+    private void NetworkChanged()
+    {
+        foreach (var tab in AllTabs) tab.NetworkChanged();
     }
 
     private IEnumerable<ShellTab> AllTabs => windows.SelectMany(window => window.Tabs).ToList();
