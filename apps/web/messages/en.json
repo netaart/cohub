@@ -2985,6 +2985,8 @@
 	"stats_generations": "Media generations",
 	"stats_model_cost": "Model cost",
 	"stats_generation_cost": "Content generation cost",
+	"stats_generation_failures": "Failed generations",
+	"stats_generation_time": "Generation",
 	"stats_timeline": "Timeline",
 	"stats_recent_turns": "Latest {count} turns",
 	"stats_inherited": "Inherited history",

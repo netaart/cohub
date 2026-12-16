@@ -87,6 +87,22 @@ attribution (including App, schedule and hook context recorded on old Turns) —
 reproduces the legacy totals exactly and the live writer has not counted that Session-hour; otherwise its legacy rows are copied
 as `unknown`. Generation history is copied with its category. Nothing is inferred.
 
+### Turn generations
+
+A generation a Turn starts (`cohub generate`, a tool, read-aloud) is recorded on that Turn when it settles, in
+`meta.metrics.generations` keyed by task: model, category, status, official cost and when it was requested
+and finished. Turn and Chat stats count each task once, from its Turn when one counts it and from the task
+otherwise. Tasks that settled before this was recorded show in Chat totals but not under their reply; after
+the rollout, run:
+
+```bash
+pnpm --filter @cohub/api exec tsx scripts/backfill-turn-generations.ts            # dry run
+pnpm --filter @cohub/api exec tsx scripts/backfill-turn-generations.ts --write
+```
+
+It also links tasks a terminal Pi or shared Codex started, whose Turn only reached the request source.
+A rerun finds nothing to change, and Chat stats re-derive the affected Turns on their next refresh.
+
 ### Local Harness cost
 
 Local Harness messages recorded before the server priced them carry what the harness reported, which

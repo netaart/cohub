@@ -11,11 +11,17 @@ export type StatsIdentity = {
 
 <script lang="ts">
 import type { TurnHooksMeta } from "@cohub/protocol";
-import type { ExecutionStats, RequestMetric } from "@cohub/protocol/model";
+import type {
+	ExecutionStats,
+	GenerationReceipt,
+	RequestMetric,
+} from "@cohub/protocol/model";
 import HarnessIcon from "#lib/components/composer/HarnessIcon.svelte";
+import { generationCategoryLabel } from "#lib/components/generation/generation-labels.ts";
 import StatsTimeline from "#lib/components/StatsTimeline.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
+import { getCachedGenerationModels } from "#lib/stores/generation-models-cache.ts";
 import {
 	buildStatsHooks,
 	buildStatsViewModel,
@@ -32,6 +38,7 @@ let {
 	stats,
 	scope = "turn",
 	requests = [],
+	generations = [],
 	timeline = null,
 	identity = null,
 	context = null,
@@ -43,6 +50,7 @@ let {
 	stats: ExecutionStats;
 	scope?: StatsScope;
 	requests?: readonly RequestMetric[];
+	generations?: readonly GenerationReceipt[];
 	timeline?: StatsTimelineModel | null;
 	identity?: StatsIdentity | null;
 	context?: StatsContext | null;
@@ -58,10 +66,23 @@ const view = $derived(
 		scope,
 		locale,
 		requests,
+		generations,
 		context,
 		estimatedCost,
 	}),
 );
+const generationTitles = $derived(
+	view.generations.length
+		? new Map(getCachedGenerationModels().map((model) => [model.model, model.title]))
+		: null,
+);
+const generationCostColumn = $derived(view.generations.some((row) => row.cost));
+
+function generationKind(category: string | null) {
+	if (category === "image" || category === "video" || category === "audio" || category === "3d")
+		return generationCategoryLabel(category, locale);
+	return "";
+}
 const timelineCount = $derived.by(() => {
 	const count = timeline?.rows.length ?? 0;
 	if (scope === "turn") return `${m.stats_calls({}, { locale })} ${count}`;
@@ -135,6 +156,10 @@ function label(key: StatsLabelKey) {
 			return m.stats_context_usage({}, options);
 		case "generations":
 			return m.stats_generations({}, options);
+		case "generationFailures":
+			return m.stats_generation_failures({}, options);
+		case "generationTime":
+			return m.stats_generation_time({}, options);
 		case "compaction":
 			return m.stats_compaction({}, options);
 		case "imageToText":
@@ -228,6 +253,32 @@ function label(key: StatsLabelKey) {
 						<td class="py-0.5 text-right text-text-tertiary">{row.calls}</td>
 						<td class="py-0.5 text-right text-text-primary">{row.tokens}</td>
 						{#if modelCostColumn}<td class="py-0.5 text-right text-text-primary">{row.cost}</td>{/if}
+					</tr>
+				{/each}
+			</tbody>
+		</table>
+	{/if}
+
+	{#if view.generations.length}
+		<table class="w-full table-fixed text-[11px]">
+			<thead class="text-[10px] text-text-placeholder">
+				<tr>
+					<th class="pb-1 text-left font-normal">{m.stats_generations({}, { locale })}</th>
+					<th class="w-14 pb-1 text-right font-normal">{m.stats_requests({}, { locale })}</th>
+					{#if generationCostColumn}<th class="w-16 pb-1 text-right font-normal">{m.stats_cost({}, { locale })}</th>{/if}
+				</tr>
+			</thead>
+			<tbody class="tabular-nums">
+				{#each view.generations as row (row.key)}
+					<tr>
+						<td class="py-0.5" title={row.model}>
+							<div class="flex min-w-0 items-baseline gap-1">
+								<span class="truncate text-text-secondary">{generationTitles?.get(row.model) || row.model}</span>
+								{#if generationKind(row.category)}<span class="shrink-0 text-text-placeholder">{`· ${generationKind(row.category)}`}</span>{/if}
+							</div>
+						</td>
+						<td class="py-0.5 text-right text-text-tertiary">{row.count}</td>
+						{#if generationCostColumn}<td class="py-0.5 text-right text-text-primary">{row.cost}</td>{/if}
 					</tr>
 				{/each}
 			</tbody>

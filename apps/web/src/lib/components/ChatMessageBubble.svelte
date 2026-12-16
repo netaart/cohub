@@ -484,12 +484,16 @@ const footerRequests = $derived.by(() => {
 	const receipt = requestMetricSchema.safeParse(message.meta?.llmTiming);
 	return receipt.success ? [receipt.data] : [];
 });
+const footerGenerations = $derived(
+	Object.values(turnMetrics?.generations ?? {}),
+);
 const footerTimeline = $derived(
 	turnMetrics
 		? buildTurnTimeline(
 				footerRequests,
 				turnMetrics.tools?.intervals ?? [],
 				locale,
+				footerGenerations,
 			)
 		: null,
 );
@@ -937,7 +941,7 @@ function handleCopy(button: HTMLButtonElement) {
                 {#if !tokenDisplay && !hasDuration}<span class="text-text-placeholder/65">{m.stats_turn({}, { locale })}</span>{/if}
                 {#if hookFailed}<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-warning-soft/85" aria-hidden="true"></span>{/if}
               {/snippet}
-              <StatsContent stats={footerStats} scope="turn" requests={footerRequests} timeline={footerTimeline} identity={statsIdentity} context={statsContext} hooks={turnHooks} hooksHref={hookLogsHref(turnHooks?.taskRunId)} modelName={statsModelName} {estimatedCost} />
+              <StatsContent stats={footerStats} scope="turn" requests={footerRequests} generations={footerGenerations} timeline={footerTimeline} identity={statsIdentity} context={statsContext} hooks={turnHooks} hooksHref={hookLogsHref(turnHooks?.taskRunId)} modelName={statsModelName} {estimatedCost} />
             </StatsPopover>
           {:else}
             {#if hasUsage && tokenDisplay}<span class={getTokenDisplayClass(inputContextPercent)} title={tokenDetailText}>{tokenDisplay}</span>{/if}

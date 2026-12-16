@@ -143,6 +143,18 @@ test("a local message records its platform price, never the cost its harness rep
   assert.deepEqual(turn.meta.metrics.requests.call.usage, { output: 1_000_000, cost: { input: 0, output: 2, cacheRead: 0, cacheWrite: 0, total: 2 } });
 });
 
+test("a generation recorded while a native Turn runs survives its completion", async () => {
+  const { recordTurnGenerationReceipts } = await import("@cohub/core/sessions");
+  const spaceId = crypto.randomUUID();
+  const { binding } = await startNativeTurn(spaceId, "owner", start());
+  const receipt = { model: "img", status: "completed", costUsd: 0.2, startedAt: 1, completedAt: 2 };
+  await recordTurnGenerationReceipts(database, { sessionId: binding.sessionId, turnId: binding.turnId, receipts: { task: receipt } });
+  await completeNativeTurn(spaceId, "owner", binding.sessionId, binding.turnId, { ...result, requests: [{ id: "call", provider: "native", model: "native-model", startedAt: 1, status: "completed" }] });
+  const turn = await getOwnedNativeTurn(spaceId, "owner", binding.sessionId, binding.turnId);
+  assert.deepEqual(turn.meta.metrics.generations, { task: receipt });
+  assert.ok(turn.meta.metrics.requests.call);
+});
+
 test("staged messages persist while running and seal with a completion of only the rest", async () => {
   const spaceId = crypto.randomUUID(), { binding } = await startNativeTurn(spaceId, "owner", start());
   const message = (text) => ({ content: content(text), usage: { input: 1, output: 1 } });

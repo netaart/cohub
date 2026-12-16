@@ -2865,6 +2865,8 @@
 	"stats_generations": "多模态生成",
 	"stats_model_cost": "模型费用",
 	"stats_generation_cost": "内容生成费用",
+	"stats_generation_failures": "失败的生成",
+	"stats_generation_time": "生成",
 	"stats_timeline": "执行时序",
 	"stats_recent_turns": "最近 {count} 轮",
 	"stats_inherited": "继承历史",

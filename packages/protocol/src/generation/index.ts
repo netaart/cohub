@@ -68,6 +68,7 @@ export type GenerationTaskData = {
   reserveHold?: GenerationReserveHold | null;
   appId?: string | null;
   speech?: TurnSpeechTarget;
+  category?: ModelCategory;
 };
 
 /** Persisted in the task payload so the worker and queued-turn cancellation can release it. */

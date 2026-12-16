@@ -1,9 +1,10 @@
 import { and, asc, eq, gte, inArray, lte, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { sessionTurnSegments, sessionTurns, spaceSessions, taskRuns } from "@cohub/db";
-import { emptyExecutionStats, isSettledStatsTurn, mergeExecutionStats, metricsRecord, readSessionStats, readStatsUsage, readTurnStats, sumStatsUsage, TURN_STATS_VERSION, type ExecutionStats, type SessionStats, type TurnStatsRecord } from "@cohub/protocol/model";
+import { addGenerationReceipts, emptyExecutionStats, isSettledStatsTurn, mergeExecutionStats, metricsRecord, readSessionStats, readStatsUsage, readTurnMetrics, readTurnStats, sumStatsUsage, TURN_STATS_VERSION, type ExecutionStats, type SessionStats, type TurnStatsRecord } from "@cohub/protocol/model";
 import type { Usage } from "@cohub/protocol/core";
 import { SPACE_HOOK_TASK_TYPE } from "@cohub/protocol";
+import { GENERATION_TASK_TYPE, TURN_SPEECH_TASK_TYPE } from "@cohub/protocol/generation";
 import { generationTurnTaskIds } from "./generation-turn.js";
 
 type Database = PostgresJsDatabase<Record<string, unknown>>;
@@ -28,22 +29,27 @@ export async function refreshSessionStats(db: Database, sessionId: string, fromS
       id: sessionTurns.id, sessionId: sessionTurns.sessionId, sequence: sessionTurns.sequence,
       status: sessionTurns.status, stats: sessionTurns.stats,
       generationTasks: sql<unknown>`case when ${sessionTurns.executionKind} = 'direct_generation' then jsonb_build_object('generationTaskId', ${sessionTurns.meta}->'generationTaskId', 'generationTaskIds', ${sessionTurns.meta}->'generationTaskIds') end`,
+      receiptTaskIds: sql<string[] | null>`case when jsonb_typeof(${sessionTurns.meta}->'metrics'->'generations') = 'object' then array(select jsonb_object_keys(${sessionTurns.meta}->'metrics'->'generations')) end`,
     }).from(sessionTurns).where(visible);
     const settled = turns.filter(isSettledStatsTurn);
     const stale = settled.filter((turn) => turn.stats?.version !== TURN_STATS_VERSION
-      || (fromSequence != null && turn.sessionId === sessionId && turn.sequence >= fromSequence));
-    const derived = await deriveTurnStats(tx, stale.map((turn) => turn.id).sort());
+      || (fromSequence != null && turn.sessionId === sessionId && turn.sequence >= fromSequence)
+      || (!!turn.stats?.stats.turns && turn.generationTasks == null && (turn.receiptTaskIds?.length ?? 0) !== turn.stats.stats.generations));
+    const { derived, receipts: derivedReceipts } = await deriveTurnStats(tx, stale.map((turn) => turn.id).sort());
 
     const stats: SessionStats = { version: 1, revision: (readSessionStats(session.meta)?.revision ?? 0) + 1, updatedAt: new Date().toISOString(), own: emptyExecutionStats(), inherited: emptyExecutionStats(), auxiliaryUsage: null };
+    // Count each task once: from its direct-generation Turn, from the counted Turn holding its receipt, or else itself.
+    const representedTasks = new Set(turns.flatMap((turn) => generationTurnTaskIds(turn.generationTasks)));
+    const directTasks = new Set<string>();
     for (const turn of settled) {
       const own = derived.get(turn.id) ?? turn.stats?.stats;
       if (!own) continue;
       const key = turn.sessionId === sessionId ? "own" : "inherited";
       stats[key] = mergeExecutionStats(stats[key], own);
+      if (own.generations) for (const id of generationTurnTaskIds(turn.generationTasks)) directTasks.add(id);
+      const receipts = turn.generationTasks == null ? derivedReceipts.get(turn.id) ?? turn.receiptTaskIds ?? [] : [];
+      if (receipts.length && own.generations === receipts.length) for (const id of receipts) representedTasks.add(id);
     }
-    // Tool/CLI generation tasks need not have their own Turn. Count each task once;
-    // a direct-generation Turn already represents the costs and duration of all its tasks.
-    const representedTasks = new Set(turns.flatMap((turn) => generationTurnTaskIds(turn.generationTasks)));
     const generations = await tx.select({ id: taskRuns.id, sessionId: taskRuns.sessionId, status: taskRuns.status,
       cost: sql<unknown>`${taskRuns.result}->'cost'`,
     }).from(taskRuns).leftJoin(sessionTurns, and(
@@ -51,15 +57,15 @@ export async function refreshSessionStats(db: Database, sessionId: string, fromS
       inArray(sessionTurns.sessionId, sourceSessionIds),
     )).where(and(
       inArray(taskRuns.sessionId, sourceSessionIds),
-      eq(taskRuns.taskType, "generation"), inArray(taskRuns.status, ["completed", "failed"]),
+      inArray(taskRuns.taskType, [GENERATION_TASK_TYPE, TURN_SPEECH_TASK_TYPE]), inArray(taskRuns.status, ["completed", "failed"]),
       or(eq(taskRuns.sessionId, sessionId), visible),
     ));
     for (const task of generations) {
-      if (representedTasks.has(task.id)) continue;
-      const contribution = readTurnStats({ status: task.status, executionKind: "direct_generation", meta: { generation: { officialCostUsd: task.cost } } });
-      // Nested/background tasks are not extra user turns or extra wall-clock time.
-      contribution.turns = 0;
       const key = task.sessionId === sessionId ? "own" : "inherited";
+      if (directTasks.has(task.id) && task.status === "failed") stats[key].generationFailures += 1;
+      if (representedTasks.has(task.id)) continue;
+      const contribution = emptyExecutionStats();
+      addGenerationReceipts(contribution, [{ status: task.status === "completed" ? "completed" : "failed", costUsd: typeof task.cost === "number" && task.cost >= 0 ? task.cost : undefined }]);
       stats[key] = mergeExecutionStats(stats[key], contribution);
     }
     const blockedPrompts = await tx.select({ result: taskRuns.result }).from(taskRuns).where(and(
@@ -91,6 +97,7 @@ export async function refreshSessionStats(db: Database, sessionId: string, fromS
 
 async function deriveTurnStats(tx: Transaction, turnIds: string[]) {
   const derived = new Map<string, ExecutionStats>();
+  const receipts = new Map<string, string[]>();
   for (let offset = 0; offset < turnIds.length; offset += WRITE_CHUNK) {
     const rows = await tx.select({
       id: sessionTurns.id, status: sessionTurns.status, intent: sessionTurns.intent,
@@ -105,11 +112,12 @@ async function deriveTurnStats(tx: Transaction, turnIds: string[]) {
     const records = rows.map((row) => {
       const stats = readTurnStats(row);
       derived.set(row.id, stats);
+      receipts.set(row.id, Object.keys(readTurnMetrics(row.meta)?.generations ?? {}));
       return sql`(${row.id}::uuid, ${JSON.stringify({ version: TURN_STATS_VERSION, stats } satisfies TurnStatsRecord)}::jsonb)`;
     });
     await tx.execute(sql`update ${sessionTurns} set stats = derived.stats
       from (values ${sql.join(records, sql`, `)}) as derived(id, stats)
       where ${sessionTurns.id} = derived.id`);
   }
-  return derived;
+  return { derived, receipts };
 }

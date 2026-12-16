@@ -8,6 +8,7 @@ import {
   type GenerationReserveHold,
   type GenerationTaskData,
 } from "@cohub/protocol/generation";
+import { modelCategoryFromDeclaration } from "@cohub/protocol/model-usage";
 import { GenerationValidationError } from "@neta-art/generation";
 import {
   admitGenerations,
@@ -101,6 +102,7 @@ export async function enqueueGenerations(input: EnqueueGenerationInput & { count
     const { hold, pricing } = admission;
     const data: GenerationTaskData = {
       model: input.model,
+      category: modelCategoryFromDeclaration(declaration.category),
       content: input.content,
       parameters,
       meta: input.meta,

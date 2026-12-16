@@ -1,9 +1,9 @@
 import { and, eq, sql } from "drizzle-orm";
 import { sessionTurns, taskRuns } from "@cohub/db";
-import type { GenerationTaskResult, GenerationUsageBilling } from "@cohub/protocol/generation";
+import { TURN_SPEECH_TASK_TYPE, type GenerationTaskResult, type GenerationUsageBilling } from "@cohub/protocol/generation";
 import type { TaskPayload } from "@cohub/protocol/task";
 import type { SessionTurnRecord } from "@cohub/protocol/model";
-import { recordGenerationTurnTaskBilling, settleGenerationTurnTask, type GenerationTaskOutcome } from "@cohub/core/sessions";
+import { recordGenerationTurnTaskBilling, recordTurnGenerationReceipts, settleGenerationTurnTask, type GenerationTaskOutcome } from "@cohub/core/sessions";
 import { db } from "../db.js";
 import { wakeAgentSession } from "../session-services.js";
 import { dispatchTurnUpdated } from "../realtime-events.js";
@@ -63,7 +63,33 @@ async function settleTask(payload: TaskPayload, outcome: GenerationTaskOutcome, 
   const settled = await settleGenerationTurnTask(db, { sessionId, turnId, outcome });
   if (settled?.settled) void onTurnSettled(settled.turn);
   if (settled && spaceId) await dispatchTurnUpdated({ spaceId, turn: toTurnRecord(settled.turn) }).catch(() => undefined);
-  if (!settled || settled.settled) await wakeAgentSession(spaceId ?? "", sessionId, wakeReason).catch(() => undefined);
+  if (!settled) await recordReceipt(payload, outcome);
+  if (payload.type !== TURN_SPEECH_TASK_TYPE && (!settled || settled.settled)) await wakeAgentSession(spaceId ?? "", sessionId, wakeReason).catch(() => undefined);
+}
+
+async function recordReceipt(payload: TaskPayload, outcome: GenerationTaskOutcome) {
+  const { sessionId, turnId, spaceId } = payload;
+  if (!sessionId || !turnId) return;
+  const data = payload.data ?? {};
+  const source = data.requestSource && typeof data.requestSource === "object" ? data.requestSource as Record<string, unknown> : {};
+  const cost = outcome.status === "completed" ? outcome.facts.officialCostUsd : undefined;
+  const turn = await db.select({ createdAt: taskRuns.createdAt }).from(taskRuns).where(eq(taskRuns.id, outcome.taskRunId)).limit(1).then(([task]) => {
+    const completedAt = Date.now();
+    return recordTurnGenerationReceipts(db, { sessionId, turnId, receipts: { [outcome.taskRunId]: {
+      model: outcome.model,
+      ...(outcome.provider ? { provider: outcome.provider } : {}),
+      ...(typeof data.category === "string" ? { category: data.category } : {}),
+      status: outcome.status,
+      ...(typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? { costUsd: cost } : {}),
+      startedAt: Math.min(task?.createdAt?.getTime() ?? completedAt, completedAt),
+      completedAt,
+      ...(typeof source.toolCallId === "string" ? { toolCallId: source.toolCallId } : {}),
+    } } });
+  }).catch((error) => {
+    console.warn("[GenerationSession] failed to record turn receipt", { taskRunId: outcome.taskRunId, error });
+    return null;
+  });
+  if (turn && spaceId && payload.type !== TURN_SPEECH_TASK_TYPE) await dispatchTurnUpdated({ spaceId, turn: toTurnRecord(turn) }).catch(() => undefined);
 }
 
 export async function finalizeGenerationSession(input: { taskRunId: string; payload: TaskPayload; result: GenerationTaskResult }) {

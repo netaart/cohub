@@ -32,6 +32,13 @@ const toolMetricsSchema = z.object({
   intervals: z.array(z.tuple([count, count])).optional(),
 });
 export type ToolMetrics = z.infer<typeof toolMetricsSchema>;
+export const generationReceiptSchema = z.object({
+  model: z.string(), provider: z.string().nullable().optional(), category: z.string().optional(),
+  status: z.enum(["completed", "failed"]), costUsd: count.optional(),
+  startedAt: count, completedAt: count,
+  toolCallId: z.string().optional(),
+});
+export type GenerationReceipt = z.infer<typeof generationReceiptSchema>;
 export const turnMetricsSchema = z.object({
   version: z.literal(1),
   executionStartedAt: count.optional(),
@@ -40,6 +47,7 @@ export const turnMetricsSchema = z.object({
   retryCount: count.optional(),
   tools: toolMetricsSchema.optional(),
   imageToText: z.object({ durationMs: count.nullable(), timedCalls: count }).optional(),
+  generations: z.record(z.string(), generationReceiptSchema).optional().catch(undefined),
 });
 export type TurnMetrics = z.infer<typeof turnMetricsSchema>;
 
@@ -66,6 +74,7 @@ export const executionStatsSchema = z.object({
   usage: usageSchema.nullable(),
   modelCostUsd: optionalCount,
   generationCostUsd: optionalCount,
+  generationFailures: count.default(0),
   hookRuns: count.default(0), hookMs: optionalCount.default(null), hookFailures: count.default(0),
   hookBlocks: count.default(0),
   /** Shared statistics never expose actual charges. */
@@ -149,7 +158,7 @@ export function emptyExecutionStats(): ExecutionStats {
     toolCalls: null, toolErrors: null, elapsedMs: null, queueMs: null, modelMs: null, toolMs: null, unsplitMs: null,
     retryCount: null, retryWaitMs: null, ttftMs: 0, ttftSamples: 0, outputMs: 0, timedOutputTokens: 0,
     compactions: 0, compactionMs: null, compactionUsage: null, imageToTextCalls: 0, imageToTextMs: null,
-    usage: null, modelCostUsd: null, generationCostUsd: null,
+    usage: null, modelCostUsd: null, generationCostUsd: null, generationFailures: 0,
     hookRuns: 0, hookMs: null, hookFailures: 0, hookBlocks: 0,
     chargedCostUsd: null, partial: false,
   };
@@ -195,7 +204,7 @@ export type StatsTurn = {
   completedAt?: string | Date | null; meta?: unknown; intermediateSummary?: SessionTurnIntermediateSummary | null;
 };
 /** Bump when `readTurnStats` changes; stored Turn stats rebuild lazily. */
-export const TURN_STATS_VERSION = 3;
+export const TURN_STATS_VERSION = 4;
 export type TurnStatsRecord = { version: number; stats: ExecutionStats };
 
 export const SETTLED_STATS_TURN_STATUSES = ["completed", "failed", "interrupted", "cancelled", "merged"] as const;
@@ -304,8 +313,18 @@ export function readTurnStats(turn: StatsTurn): ExecutionStats {
   } else {
     result.modelCostUsd = finite(result.usage?.cost?.total);
     result.partial ||= result.usage == null && meta.llm !== false;
+    addGenerationReceipts(result, Object.values(metrics?.generations ?? {}));
   }
   return result;
+}
+
+export function addGenerationReceipts(stats: ExecutionStats, receipts: readonly Pick<GenerationReceipt, "status" | "costUsd">[]) {
+  for (const receipt of receipts) {
+    stats.generations += 1;
+    if (receipt.status === "failed") stats.generationFailures += 1;
+    else if (receipt.costUsd == null) stats.partial = true;
+    else stats.generationCostUsd = (stats.generationCostUsd ?? 0) + receipt.costUsd;
+  }
 }
 
 export function collectImageToTextTiming(metas: readonly unknown[]) {

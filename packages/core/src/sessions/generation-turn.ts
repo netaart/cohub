@@ -1,7 +1,8 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { sessionMessages, sessionTurns, spaceSessions } from "@cohub/db";
 import type { ContentBlock, Usage } from "@cohub/protocol/core";
+import type { GenerationReceipt } from "@cohub/protocol/model";
 import {
   buildGenerationResultMessage,
   type GenerationContentBlock,
@@ -262,4 +263,24 @@ export async function recordGenerationTurnTaskBilling(db: Database, input: {
     }).where(eq(sessionTurns.id, turn.id)).returning();
     return updated ?? null;
   });
+}
+
+const objectOr = (value: ReturnType<typeof sql>) => sql`case when jsonb_typeof(${value}) = 'object' then ${value} else '{}'::jsonb end`;
+
+export async function recordTurnGenerationReceipts(db: Database, input: {
+  sessionId: string;
+  turnId: string;
+  receipts: Record<string, GenerationReceipt>;
+}): Promise<TurnRow | null> {
+  const metrics = objectOr(sql`${sessionTurns.meta}->'metrics'`);
+  const generations = objectOr(sql`${sessionTurns.meta}->'metrics'->'generations'`);
+  const [turn] = await db.update(sessionTurns).set({
+    meta: sql`coalesce(${sessionTurns.meta}, '{}'::jsonb) || jsonb_build_object('metrics', '{"version":1}'::jsonb || ${metrics} || jsonb_build_object('generations', ${generations} || ${JSON.stringify(input.receipts)}::jsonb))`,
+    updatedAt: new Date(),
+  }).where(and(
+    eq(sessionTurns.id, input.turnId),
+    eq(sessionTurns.sessionId, input.sessionId),
+    ne(sessionTurns.executionKind, "direct_generation"),
+  )).returning();
+  return turn ?? null;
 }

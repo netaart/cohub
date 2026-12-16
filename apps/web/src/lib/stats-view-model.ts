@@ -1,6 +1,7 @@
 import type { PromptHookField, TurnHooksMeta } from "@cohub/protocol";
 import {
 	type ExecutionStats,
+	type GenerationReceipt,
 	type RequestMetric,
 	readTurnStats,
 	type StatsTurn,
@@ -39,6 +40,8 @@ export type StatsLabelKey =
 	| "cache"
 	| "context"
 	| "generations"
+	| "generationFailures"
+	| "generationTime"
 	| "compaction"
 	| "imageToText"
 	| "failedCalls"
@@ -65,11 +68,20 @@ export type StatsModelRow = {
 	cost: string;
 };
 
+export type StatsGenerationRow = {
+	key: string;
+	model: string;
+	category: string | null;
+	count: string;
+	cost: string;
+};
+
 export type StatsViewModel = {
 	totals: StatsItem[];
 	time: StatsBreakdown | null;
 	tokens: StatsBreakdown | null;
 	models: StatsModelRow[];
+	generations: StatsGenerationRow[];
 	extra: StatsItem[];
 };
 
@@ -89,6 +101,7 @@ export const statsTimeTone = {
 	queue: "faint",
 	modelTime: "brand",
 	toolTime: "strong",
+	generationTime: "info",
 	unsplitTime: "brandSoft",
 	otherTime: "muted",
 } as const satisfies Record<string, StatsSegment["tone"]>;
@@ -185,12 +198,53 @@ export function buildStatsModels(
 		}));
 }
 
+export function buildStatsGenerations(
+	receipts: readonly GenerationReceipt[],
+	locale: Locale,
+): StatsGenerationRow[] {
+	const groups = new Map<
+		string,
+		{
+			model: string;
+			category: string | null;
+			count: number;
+			cost: number | null;
+		}
+	>();
+	for (const receipt of receipts) {
+		const category = receipt.category ?? null;
+		const key = `${receipt.model}\u0000${category ?? ""}`;
+		const group = groups.get(key) ?? {
+			model: receipt.model,
+			category,
+			count: 0,
+			cost: null,
+		};
+		group.count += 1;
+		if (finite(receipt.costUsd))
+			group.cost = (group.cost ?? 0) + receipt.costUsd;
+		groups.set(key, group);
+	}
+	const number = new Intl.NumberFormat(locale);
+	return [...groups]
+		.sort(([, a], [, b]) => (b.cost ?? 0) - (a.cost ?? 0) || b.count - a.count)
+		.map(([key, group]) => ({
+			key,
+			model: group.model,
+			category: group.category,
+			count: number.format(group.count),
+			cost:
+				group.cost == null ? "" : formatCurrency(group.cost, "USD", { locale }),
+		}));
+}
+
 export function buildStatsViewModel(
 	stats: ExecutionStats,
 	options: {
 		scope: StatsScope;
 		locale: Locale;
 		requests?: readonly RequestMetric[];
+		generations?: readonly GenerationReceipt[];
 		context?: StatsContext | null;
 		/** A Local Harness Turn: its cost is estimated and never charged. */
 		estimatedCost?: boolean;
@@ -301,10 +355,14 @@ export function buildStatsViewModel(
 			)
 		: null;
 
+	const generations = buildStatsGenerations(options.generations ?? [], locale);
 	const extra: StatsItem[] = [];
 	if (scope === "session" && stats.generations)
 		item(extra, "generations", number(stats.generations));
-	if (modelCost) item(extra, "generationCost", generationCost);
+	if (modelCost && generations.length !== 1)
+		item(extra, "generationCost", generationCost);
+	if (stats.generationFailures)
+		item(extra, "generationFailures", number(stats.generationFailures));
 	if (stats.failedCalls) item(extra, "failedCalls", number(stats.failedCalls));
 	if (stats.toolErrors) item(extra, "toolErrors", number(stats.toolErrors));
 	if (stats.compactions)
@@ -339,6 +397,7 @@ export function buildStatsViewModel(
 			locale,
 			options.estimatedCost,
 		),
+		generations,
 		extra,
 	};
 }
@@ -349,6 +408,7 @@ export type StatsTimelinePart = {
 		| "queue"
 		| "modelTime"
 		| "toolTime"
+		| "generationTime"
 		| "unsplitTime"
 		| "otherTime";
 	left: number;
@@ -435,11 +495,53 @@ function measure(
 	};
 }
 
+type Span = readonly [number, number];
+
+function splitToolTime(tool: Span, generations: readonly Span[]) {
+	const parts: Array<{
+		key: "toolTime" | "generationTime";
+		start: number;
+		end: number;
+	}> = [];
+	let cursor = tool[0];
+	for (const [from, to] of generations) {
+		const start = Math.max(from, cursor);
+		const end = Math.min(to, tool[1]);
+		if (end <= start) continue;
+		if (start > cursor)
+			parts.push({ key: "toolTime", start: cursor, end: start });
+		parts.push({ key: "generationTime", start, end });
+		cursor = end;
+	}
+	if (tool[1] > cursor)
+		parts.push({ key: "toolTime", start: cursor, end: tool[1] });
+	return parts;
+}
+
+function mergeSpans(spans: readonly Span[]): Span[] {
+	const merged: [number, number][] = [];
+	for (const [start, end] of [...spans].sort((a, b) => a[0] - b[0])) {
+		const last = merged.at(-1);
+		if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+		else merged.push([start, end]);
+	}
+	return merged;
+}
+
 export function buildTurnTimeline(
 	requests: readonly RequestMetric[],
-	tools: readonly (readonly [number, number])[],
+	tools: readonly Span[],
 	locale: Locale,
+	generations: readonly Pick<
+		GenerationReceipt,
+		"startedAt" | "completedAt"
+	>[] = [],
 ): StatsTimelineModel | null {
+	const waits = mergeSpans(
+		generations.map(
+			({ startedAt, completedAt }) => [startedAt, completedAt] as const,
+		),
+	);
 	const spans = requests
 		.flatMap((request) => {
 			const start = timestamp(request.startedAt);
@@ -465,11 +567,15 @@ export function buildTurnTimeline(
 			durationMs,
 			[
 				{ key: "modelTime", start: 0, end: end - start, failed },
-				...tools.map(([s, e]) => ({
-					key: "toolTime" as const,
-					start: Math.max(s, end) - start,
-					end: Math.min(e, stepEnd) - start,
-				})),
+				...tools.flatMap(([s, e]) =>
+					splitToolTime([Math.max(s, end), Math.min(e, stepEnd)], waits).map(
+						(part) => ({
+							...part,
+							start: part.start - start,
+							end: part.end - start,
+						}),
+					),
+				),
 			],
 			locale,
 		);

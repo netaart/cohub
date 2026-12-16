@@ -8,6 +8,7 @@ import { enqueueGenerations, GenerationRequestError } from "../generations/enque
 import { createGenerationTaskRequestSchema } from "../generations/schema.js";
 import { getSpaceSessionById } from "../space-sessions.js";
 import { getSessionTurnById } from "../session-turns.js";
+import type { RequestSource } from "@cohub/protocol/provenance";
 import { getRequestSource } from "../lib/request-source.js";
 import { getRequestAttribution } from "../lib/request-attribution.js";
 
@@ -26,6 +27,13 @@ function zodDetails(error: { issues: Array<{ path: PropertyKey[]; message: strin
   }));
 }
 
+async function runtimeTurnId(sessionId: string | null, source: RequestSource | null) {
+  if (!sessionId || !source?.turnId || source.sessionId !== sessionId) return null;
+  const turn = await getSessionTurnById(sessionId, source.turnId);
+  const own = turn && (turn.sourceSessionId ?? turn.sessionId) === sessionId;
+  return own && turn.executionKind !== "direct_generation" ? source.turnId : null;
+}
+
 router.post("/", async (c) => {
   const user = useAuth(c);
   if (user instanceof Response) return user;
@@ -38,7 +46,8 @@ router.post("/", async (c) => {
   if (!(await hasPermission(user, "generation.create", { spaceId: request.spaceId }))) return authzDenied(c);
 
   const sessionId = request.sessionId?.trim() || null;
-  const turnId = request.turnId?.trim() || null;
+  const requestedTurnId = request.turnId?.trim() || null;
+  const source = getRequestSource(c);
   if (sessionId) {
     const session = await getSpaceSessionById(sessionId);
     if (!session || session.spaceId !== request.spaceId) {
@@ -46,15 +55,16 @@ router.post("/", async (c) => {
     }
     if (!(await hasPermission(user, "session.view", { spaceId: request.spaceId, sessionId }))) return authzDenied(c);
   }
-  if (turnId) {
+  if (requestedTurnId) {
     if (!sessionId) {
       return generationError(c, 400, "generation_session_required", "sessionId is required when turnId is provided.");
     }
-    const turn = await getSessionTurnById(sessionId, turnId);
+    const turn = await getSessionTurnById(sessionId, requestedTurnId);
     if (!turn) {
       return generationError(c, 404, "generation_turn_not_found", "Generation turn not found in this session.");
     }
   }
+  const turnId = requestedTurnId ?? await runtimeTurnId(sessionId, source);
 
   try {
     const { taskRunIds, billing, holds } = await enqueueGenerations({
@@ -68,7 +78,7 @@ router.post("/", async (c) => {
       parameters: request.parameters,
       meta: request.meta,
       count: request.count,
-      requestSource: getRequestSource(c),
+      requestSource: source,
       attribution: getRequestAttribution(c),
     });
     const reserved = Number(holds.reduce((total, hold) => total + hold.amountUsd, 0).toFixed(6));

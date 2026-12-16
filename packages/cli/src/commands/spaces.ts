@@ -1957,6 +1957,8 @@ function registerSessions(spacesCmd: Command): void {
           { metric: "Tool time (ms)", value: own.toolMs == null ? null : Math.round(own.toolMs) },
           { metric: "Model + other (ms)", value: own.unsplitMs == null || own.unsplitMs === 0 ? null : Math.round(own.unsplitMs) },
           { metric: "Model cost (USD)", value: own.modelCostUsd },
+          { metric: "Media generations", value: own.generations || null },
+          { metric: "Failed generations", value: own.generationFailures || null },
           { metric: "Content generation cost (USD)", value: own.generationCostUsd },
           { metric: "Hook runs", value: own.hookRuns || null },
           { metric: "Hook time (ms)", value: own.hookMs == null ? null : Math.round(own.hookMs) },
