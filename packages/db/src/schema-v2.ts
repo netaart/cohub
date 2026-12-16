@@ -73,6 +73,7 @@ export type AccountDeactivationChanges = {
   byokProviders: Array<{ id: string; status: ByokProviderStatus; expiresAt: string }>;
   pushTargets: string[];
   spaceInvitations: string[];
+  neverSandboxSpaceIds?: string[];
 };
 
 export type AccountDeactivationRecord = {

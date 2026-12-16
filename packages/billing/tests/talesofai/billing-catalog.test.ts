@@ -153,6 +153,21 @@ test("billing checkout rejects products outside the Cohub catalog", async () => 
   }
 });
 
+test("subscription inventory can read history without creating a billing customer", async () => {
+  const originalFetch = globalThis.fetch;
+  const requests: string[] = [];
+  globalThis.fetch = async (input, init) => {
+    const url = new URL(String(input));
+    requests.push(`${init?.method ?? "GET"} ${url.pathname} ${url.searchParams.get("external_user_id")}`);
+    return jsonResponse({ items: [], pagination: { has_more: false } });
+  };
+  try {
+    const operations = createTalesofaiBillingOperations({ baseUrl: "https://billing.example.test/v1", businessKey: "cohub", adminApiKey: "test-key" });
+    await operations.listSubscriptions({ userId: "user_1", createCustomer: false });
+    assert.deepEqual(requests, ["GET /v1/subscriptions user_1"]);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test("past-due cancellation preserves closing and paid-before-cancel facts, and payment action checks ownership", async () => {
   const originalFetch = globalThis.fetch;
   const permission = (allowed: boolean) => ({ allowed, reason: allowed ? null : "subscription_occupied" });

@@ -1,3 +1,4 @@
+import { billingOperations } from "@cohub/billing";
 import {
   accessPolicies,
   apps,
@@ -6,6 +7,7 @@ import {
   pushTargets,
   sessionTurns,
   spaceInvitations,
+  spaceSandboxes,
   taskRuns,
   spaceSessions,
   spaces,
@@ -20,6 +22,7 @@ import { syncListeners } from "./channel-listeners.js";
 import { db } from "./db/index.js";
 import { revokeAppBrowserSessions } from "./lib/app-browser-epoch.js";
 import { suspendLogtoUser } from "./logto-management.js";
+import { enqueueSandboxIdleCheck } from "./sandbox-idle-scheduler.js";
 import { enqueueSessionAbort } from "./space-sessions.js";
 import { disableCronJob } from "./tasks.js";
 import { fallbackPublicUserProfile } from "./user-profiles.js";
@@ -35,6 +38,7 @@ export type AccountDeactivationResult = {
   dryRun: boolean;
   resumed: boolean;
   changes: AccountDeactivationChanges;
+  subscriptions: Awaited<ReturnType<typeof closeSubscriptions>>;
   cancelledTurns: number;
   abortedTurns: number;
   logto: "suspended" | "already_suspended" | "unbound" | "skipped";
@@ -84,7 +88,8 @@ export async function deactivateAccount(input: {
     });
   } catch (error) {
     if (error instanceof DryRunRollback) {
-      return { userUuid: input.userUuid, dryRun: true, resumed: error.closed.resumed, changes: error.closed.changes, cancelledTurns: 0, abortedTurns: 0, logto: "skipped" };
+      const subscriptions = await closeSubscriptions(input.userUuid, true);
+      return { userUuid: input.userUuid, dryRun: true, resumed: error.closed.resumed, changes: error.closed.changes, subscriptions, cancelledTurns: 0, abortedTurns: 0, logto: "skipped" };
     }
     throw error;
   }
@@ -100,16 +105,43 @@ export async function deactivateAccount(input: {
   }
   const { cancelledTurns, abortedTurns } = await stopTurns(input.userUuid);
   const logto = await suspendLogto(input.userUuid, record);
+  if (logto === "suspended") await markDeactivation(input.userUuid, "logtoSuspendedAt");
 
-  const now = new Date().toISOString();
+  const subscriptions = await closeSubscriptions(input.userUuid, false);
+  for (const spaceId of record.changes.neverSandboxSpaceIds ?? []) await enqueueSandboxIdleCheck(spaceId, 0);
+
+  await markDeactivation(input.userUuid, "completedAt");
+  return { userUuid: input.userUuid, dryRun: false, resumed, changes, subscriptions, cancelledTurns, abortedTurns, logto };
+}
+
+async function markDeactivation(userUuid: string, field: "logtoSuspendedAt" | "completedAt") {
   await db.update(userProfiles).set({
-    deactivation: sql`${userProfiles.deactivation} || ${JSON.stringify({
-      logtoSuspendedAt: logto === "suspended" ? now : record.logtoSuspendedAt,
-      completedAt: now,
-    })}::jsonb`,
-  }).where(eq(userProfiles.userUuid, input.userUuid));
+    deactivation: sql`${userProfiles.deactivation} || ${JSON.stringify({ [field]: new Date().toISOString() })}::jsonb`,
+  }).where(eq(userProfiles.userUuid, userUuid));
+}
 
-  return { userUuid: input.userUuid, dryRun: false, resumed, changes, cancelledTurns, abortedTurns, logto };
+async function closeSubscriptions(userId: string, dryRun: boolean) {
+  if (!billingOperations.status.configured) return "billing_disabled" as const;
+  const autoRenew: string[] = [];
+  const checkouts: string[] = [];
+  const manualReview: string[] = [];
+  let page: number | null = 1;
+  do {
+    const history = await billingOperations.listSubscriptions({ userId, page, createCustomer: false });
+    for (const { id, actions, renewalRecovery, status, cancelAtPeriodEnd } of history.items) {
+      if (actions.canCancelCheckout) checkouts.push(id);
+      else if (renewalRecovery?.state === "closing" || cancelAtPeriodEnd) continue;
+      else if (actions.canCancelAutoRenew) autoRenew.push(id);
+      else if (status === "active" || status === "trialing" || status === "past_due") manualReview.push(id);
+    }
+    page = history.pagination.nextPage;
+  } while (page !== null);
+
+  if (!dryRun) {
+    for (const subscriptionId of autoRenew) await billingOperations.cancelSubscriptionAutoRenew({ userId, subscriptionId });
+    for (const subscriptionId of checkouts) await billingOperations.cancelSubscriptionCheckout({ userId, subscriptionId });
+  }
+  return { autoRenew, checkouts, manualReview };
 }
 
 async function closeAccount(tx: Transaction, input: { userUuid: string; reason: string; operator: string }): Promise<ClosedAccount> {
@@ -139,6 +171,16 @@ async function closeAccount(tx: Transaction, input: { userUuid: string; reason: 
     await tx.update(accessPolicies).set({ signedInUserRole: null, anonymousUserRole: null, updatedBy: ACCOUNT_DEACTIVATION_ACTOR, updatedAt: now })
       .where(inArray(accessPolicies.id, policies.map((policy) => policy.id)));
   }
+
+  const sandboxes = await tx.update(spaces).set({
+    meta: sql`${spaces.meta} #- '{config,sandbox,autoDestroy}'`,
+    updatedAt: now,
+  }).where(and(
+    eq(spaces.userUuid, input.userUuid),
+    sql`${spaces.meta} #>> '{config,sandbox,autoDestroy,mode}' = 'never'`,
+    sql`${spaces.meta} #>> '{config,sandbox,provider}' is distinct from 'local'`,
+    sql`not exists (select 1 from ${spaceSandboxes} where ${spaceSandboxes.spaceId} = ${spaces.id} and ${spaceSandboxes.provider} = 'local')`,
+  )).returning({ id: spaces.id });
 
   const publicApps = await tx.update(apps).set({ visibility: "space", updatedAt: now })
     .where(and(inArray(apps.spaceId, ownedSpaceIds), eq(apps.visibility, "public")))
@@ -181,6 +223,7 @@ async function closeAccount(tx: Transaction, input: { userUuid: string; reason: 
     connections: connections.map((connection) => ({ id: connection.id, status: "active" })),
     byokProviders: byok.map((provider) => ({ id: provider.id, status: provider.status, expiresAt: provider.expiresAt.toISOString() })),
     pushTargets: push.map((target) => target.id),
+    neverSandboxSpaceIds: sandboxes.map((space) => space.id),
     spaceInvitations: invitations.map((invitation) => invitation.id),
   };
 
@@ -223,6 +266,7 @@ function mergeChanges(earlier: AccountDeactivationChanges, latest: AccountDeacti
     connections: [...earlier.connections, ...latest.connections],
     byokProviders: [...earlier.byokProviders, ...latest.byokProviders],
     pushTargets: [...earlier.pushTargets, ...latest.pushTargets],
+    neverSandboxSpaceIds: [...new Set([...(earlier.neverSandboxSpaceIds ?? []), ...(latest.neverSandboxSpaceIds ?? [])])],
     spaceInvitations: [...earlier.spaceInvitations, ...latest.spaceInvitations],
   };
 }
