@@ -32,6 +32,7 @@ import { Check, Copy } from "lucide-svelte";
 import { flushSync, onDestroy, onMount, tick, untrack } from "svelte";
 import {
 	type AccessState,
+	classifyAccessError,
 	isBlockingAccessState,
 } from "#lib/access/access-state.ts";
 import { canViewSpaceCost } from "#lib/activity.ts";
@@ -1076,16 +1077,13 @@ const spaceStatus = createSpaceStatusController({
 const spaceLoadError = $derived(spaceStatus.loadError);
 const spaceAccessState = $derived.by<AccessState>(() => {
 	if (spaceLoadError) {
-		const status = spaceStatus.loadErrorStatus;
-		if (status === 404) return { kind: "not-found", resource: "space" };
-		if (status === 403)
-			return {
-				kind: "forbidden",
-				isAuthenticated: authStore.isAuthenticated,
-				resource: "space",
-			};
-		if (status === 401) return { kind: "unauthorized" };
-		return { kind: "error", message: spaceLoadError };
+		const state = classifyAccessError(spaceStatus.loadFailure, {
+			isAuthenticated: authStore.isAuthenticated,
+			resource: "space",
+		});
+		return state.kind === "error"
+			? { ...state, message: spaceLoadError }
+			: state;
 	}
 	if (!space) return { kind: "loading" };
 	if (spaceHasMinimalAccess) return { kind: "minimal" };

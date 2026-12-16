@@ -46,16 +46,10 @@ function localSpaceEntryId(): string | null {
 	return cached?.find((space) => !space.suspendedAt)?.id ?? null;
 }
 
+/** Local recent/cache first, then GET /api/spaces/default (ensures Home). */
 export async function resolveSpaceEntryRoute(): Promise<string | null> {
 	const local = localSpaceEntryId();
-	if (local) {
-		try {
-			await sdk.spaces.availability(local);
-			return buildSpaceLandingRoute(local);
-		} catch {
-			// The server default also excludes newly suspended Spaces.
-		}
-	}
+	if (local) return buildSpaceLandingRoute(local);
 
 	try {
 		const defaultResult = await sdk.spaces.getDefault();
@@ -81,5 +75,6 @@ export async function resolveAppHomeRoute(): Promise<string> {
 export function appHomeHref(): string {
 	if (!authStore.isAuthenticated) return PUBLIC_HOME;
 	if (useCompactShell()) return appAreaHref("chats");
-	return PUBLIC_HOME;
+	const local = localSpaceEntryId();
+	return local ? buildSpaceLandingRoute(local) : PUBLIC_HOME;
 }

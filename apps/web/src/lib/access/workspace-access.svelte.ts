@@ -5,16 +5,30 @@ import {
 import { subscribeSpaceChannel } from "#lib/features/session-chat/space-channel.ts";
 import { chatsInbox } from "#lib/features/sessions/chats-inbox.svelte.ts";
 import { sdk } from "#lib/sdk.ts";
+import { getCachedSpaceList } from "#lib/stores/space-list-cache.ts";
 
-// The sidebar, theme and workspace can all render cached data independently.
+const FULL: AccessState = { kind: "full" };
+const SUSPENDED: AccessState = { kind: "suspended" };
+
+// The server rejects every request for a suspended Space, so cached content
+// renders right away and only a definite server answer swaps it out.
 export function createWorkspaceAccess(spaceId: () => string | null) {
+	const id = $derived(spaceId());
+	const cachedSuspended = $derived(
+		Boolean(
+			id &&
+				getCachedSpaceList()?.some(
+					(space) => space.id === id && space.suspendedAt,
+				),
+		),
+	);
 	let result = $state<{ id: string; state: AccessState }>();
 	let revision = $state(0);
 
 	$effect(() => {
-		const id = spaceId();
+		const current = id;
 		void revision;
-		if (!id) return;
+		if (!current) return;
 		let disposed = false;
 		let checking = false;
 		let unsubscribe: (() => void) | undefined;
@@ -22,21 +36,21 @@ export function createWorkspaceAccess(spaceId: () => string | null) {
 			if (checking || disposed) return;
 			checking = true;
 			try {
-				await sdk.spaces.availability(id);
+				await sdk.spaces.availability(current);
 				if (disposed) return;
-				chatsInbox.markAvailable(id);
-				result = { id, state: { kind: "full" } };
-				unsubscribe ??= subscribeSpaceChannel(id, (event) => {
+				chatsInbox.markAvailable(current);
+				result = { id: current, state: FULL };
+				unsubscribe ??= subscribeSpaceChannel(current, (event) => {
 					if (event.type === "space.list.changed") void verify();
 				});
 			} catch (error) {
 				if (disposed) return;
 				const state = classifyAccessError(error, { resource: "space" });
-				if (state.kind === "suspended") chatsInbox.markSuspended(id);
-				if (state.kind === "error" && result?.id === id) return;
+				if (state.kind === "error") return;
+				if (state.kind === "suspended") chatsInbox.markSuspended(current);
 				unsubscribe?.();
 				unsubscribe = undefined;
-				result = { id, state };
+				result = { id: current, state };
 			} finally {
 				checking = false;
 			}
@@ -49,7 +63,6 @@ export function createWorkspaceAccess(spaceId: () => string | null) {
 		document.addEventListener("visibilitychange", refresh);
 		return () => {
 			disposed = true;
-			result = undefined;
 			clearInterval(timer);
 			document.removeEventListener("visibilitychange", refresh);
 			unsubscribe?.();
@@ -58,9 +71,10 @@ export function createWorkspaceAccess(spaceId: () => string | null) {
 
 	return {
 		get state(): AccessState {
-			const id = spaceId();
-			if (!id) return { kind: "full" };
-			return result?.id === id ? result.state : { kind: "loading" };
+			if (!id) return FULL;
+			if (chatsInbox.suspendedSpaces.has(id)) return SUSPENDED;
+			if (result?.id === id) return result.state;
+			return cachedSuspended ? SUSPENDED : FULL;
 		},
 		retry: () => {
 			revision += 1;
