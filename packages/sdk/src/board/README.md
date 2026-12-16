@@ -155,7 +155,8 @@ Multisampling is off from 3× density, where it no longer shows and costs the mo
 Display density never changes CSS geometry or document coordinates. The canvas
 fills its host at its CSS size, and its backing store matches the device-pixel
 content box, so fractional display scaling composites without resampling.
-Density is capped at 3× and a 10-megapixel budget that still fits a 4K screen.
+Density is capped at 3× and `BoardDeviceBudget.canvasPixels`: 4096² device pixels, which
+fit a 2560×1440 window at 2×, or 10 megapixels on low-tier devices.
 
 Text is a bitmap, sharp only when one texel lands on one device pixel.
 `context.textResolution` is that density in texels per world unit. While the
@@ -196,7 +197,9 @@ the same `file:` and `url:` keys built-in cards use, so they share every rule be
 A `cover:` prefix sizes a picture cropped to fill its box by its short edge. Queued
 loads start nearest a focus just ahead of a pan. Textures hold the size drawn: CDN
 variants above `BOARD_THUMBNAIL_EDGE`, a local downscale below it, and originals without
-variants decode straight to that size, so no new CDN sizes are requested.
+variants decode straight to that size, so no new CDN sizes are requested. A picture shown
+at its natural size or larger loads its source after its variant, unless Save-Data is on.
+A full-resolution texture magnifies nearest once a texel spans two device pixels.
 Released textures cool in an LRU pool trimmed once the camera rests; over budget, the
 oldest pictures shrink to small copies a few at a time, and only leave when those copies
 still do not fit, so returning shows them at once and sharpens.

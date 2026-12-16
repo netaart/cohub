@@ -1,7 +1,7 @@
 import type { Text } from "pixi.js";
 
 const MAX_BOARD_RESOLUTION = 3;
-const MAX_BOARD_PIXELS = 10_000_000;
+export const BOARD_CANVAS_PIXELS = 4096 * 4096;
 const MIN_TEXT_RESOLUTION = 0.125;
 const MAX_TEXT_EDGE = 4096;
 const TEXT_UPSCALE_TOLERANCE = 1.25;
@@ -9,10 +9,11 @@ const TEXT_UPSCALE_TOLERANCE = 1.25;
 export function getBoardResolution(
 	size?: { width: number; height: number },
 	devicePixelRatio = globalThis.devicePixelRatio,
+	maxPixels = BOARD_CANVAS_PIXELS,
 ) {
 	const density = Number.isFinite(devicePixelRatio) && devicePixelRatio > 0 ? devicePixelRatio : 1;
 	const pixels = size ? size.width * size.height : 0;
-	const budget = pixels > 0 ? Math.max(1, Math.sqrt(MAX_BOARD_PIXELS / pixels)) : MAX_BOARD_RESOLUTION;
+	const budget = pixels > 0 ? Math.max(1, Math.sqrt(maxPixels / pixels)) : MAX_BOARD_RESOLUTION;
 	return Math.min(density, MAX_BOARD_RESOLUTION, budget);
 }
 

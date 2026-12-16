@@ -159,6 +159,26 @@ test("board asset loading", async (t) => {
     assets.destroy();
   });
 
+  await t.test("a small image shown at its own pixels moves from its variant to its source once", async () => {
+    const loads: string[] = [];
+    const assets = createBoardAssetManager({
+      resolveFile: async (url) => ({ url }),
+      loadTexture: async (url) => {
+        loads.push(url.includes("x-oss-process") ? "variant" : "source");
+        return fakeTexture(1024);
+      },
+      unloadTexture: async () => {},
+    });
+    const item = sceneItem("g", { type: "image", position: { x: 0, y: 0 }, size: { width: 512, height: 512 }, props: { src: "https://works.cohub.live/g.png" } });
+    assets.acquire(assets.assetKey(item) as string);
+    for (const edge of [1536, 1536, Number.POSITIVE_INFINITY, Number.POSITIVE_INFINITY]) {
+      assets.requestItem(item, edge);
+      for (let round = 0; round < 4; round += 1) await settle();
+    }
+    assert.deepEqual(loads, ["variant", "source"]);
+    assets.destroy();
+  });
+
   await t.test("hosts draw their own items through itemAsset", async () => {
     const loads: string[] = [];
     const covers = new Map([["c1", "https://works.cohub.live/c1.png"]]);

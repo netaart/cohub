@@ -29,17 +29,14 @@ export type CardCrop = { x: number; y: number; w: number; h: number };
 
 export const SQUARE_PICTURE = { corner: "round", radius: 0 } as const;
 
-/**
- * The canvas renderer fills with a repeating pattern, so bilinear samples at the
- * edge would blend in the opposite side. Mapping the picture half a texel inside
- * its source keeps every sample within it on both renderers.
- */
+/** Only edges that would sample past the picture (canvas pattern wrap, crop) map half a texel inside. */
 export function fillCardPicture(
 	graphics: Graphics,
 	texture: Texture,
 	picture: CardRect,
 	style: Pick<BoardRenderStyle, "corner" | "radius">,
 	crop?: CardCrop | null,
+	renderer: "gpu" | "canvas" = "gpu",
 ): Graphics {
 	// Pixi switches clamped sources to repeat for fills; mirroring keeps sprites sharing this source from wrapping.
 	const sampling = texture.source.style;
@@ -48,11 +45,16 @@ export function fillCardPicture(
 		sampling.update();
 	}
 	const { x = 0, y = 0, w = 1, h = 1 } = crop ?? {};
+	const wraps = renderer === "canvas";
 	const insetX = Math.min(0.5 / texture.source.pixelWidth, w / 4);
 	const insetY = Math.min(0.5 / texture.source.pixelHeight, h / 4);
-	const sw = w - insetX * 2;
-	const sh = h - insetY * 2;
-	const matrix = new Matrix(1 / sw, 0, 0, 1 / sh, -(x + insetX) / sw, -(y + insetY) / sh);
+	const left = wraps || x > 0 ? insetX : 0;
+	const right = wraps || x + w < 1 ? insetX : 0;
+	const top = wraps || y > 0 ? insetY : 0;
+	const bottom = wraps || y + h < 1 ? insetY : 0;
+	const sw = w - left - right;
+	const sh = h - top - bottom;
+	const matrix = new Matrix(1 / sw, 0, 0, 1 / sh, -(x + left) / sw, -(y + top) / sh);
 	return traceCardOutline(graphics, picture, style).fill({ texture, textureSpace: "local", matrix });
 }
 

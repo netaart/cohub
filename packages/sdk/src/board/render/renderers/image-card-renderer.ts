@@ -81,7 +81,7 @@ function sync(
 	const card = framed ? { x: picture.x - margin, y: picture.y - margin, width: picture.width + margin * 2, height: picture.height + margin * 2 } : picture;
 
 	parts.picture.clear();
-	if (texture) fillCardPicture(parts.picture, texture, picture, framed || bare ? SQUARE_PICTURE : context.style, crop);
+	if (texture) fillCardPicture(parts.picture, texture, picture, framed || bare ? SQUARE_PICTURE : context.style, crop, context.rendererType);
 
 	parts.placeholder.clear();
 	parts.clearSurface = !framed;

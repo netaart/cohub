@@ -125,5 +125,7 @@ export const BOARD_THUMBNAIL_EDGE = 64;
 export function boardTextureEdge(item: BoardSceneItem, scale: number): number {
   const pixels = boardTexturePixels(item, scale);
   if (pixels <= BOARD_THUMBNAIL_EDGE) return BOARD_THUMBNAIL_EDGE;
-  return pixels > MEDIA_VARIANT_MAX ? Number.POSITIVE_INFINITY : mediaVariantSize(pixels);
+  const natural = boardMediaNaturalSize(item);
+  if (pixels > MEDIA_VARIANT_MAX || (natural && pixels >= Math.max(natural.width, natural.height))) return Number.POSITIVE_INFINITY;
+  return mediaVariantSize(pixels);
 }

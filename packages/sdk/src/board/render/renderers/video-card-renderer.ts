@@ -76,7 +76,7 @@ function sync(container: Container, item: SceneItem<BoardVideoItem>, context: Bo
 	if (texture) {
 		const fitted = containRect(screen.width, screen.height, texture.width, texture.height);
 		const picture = { ...fitted, x: screen.x + fitted.x, y: screen.y + fitted.y };
-		fillCardPicture(parts.picture, texture, picture, bare ? SQUARE_PICTURE : framed ? { corner: "round", radius: 1 } : context.style);
+		fillCardPicture(parts.picture, texture, picture, bare ? SQUARE_PICTURE : framed ? { corner: "round", radius: 1 } : context.style, null, context.rendererType);
 	}
 
 	parts.chrome.clear();

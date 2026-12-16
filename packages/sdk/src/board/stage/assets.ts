@@ -672,12 +672,20 @@ export function createBoardAssetManager(
 				if (!loadVideoPreviews) throw NO_PREVIEW;
 				return loadSized(entry, source, "video", false);
 			}
-			const variant = variantUrl(source, Math.max(edge, SMALLEST_VARIANT), cover);
+			const small = Boolean(entry.natural && boundEdge(entry.natural, cover) <= MEDIA_VARIANT_MAX);
+			const ask = small && (saveData || !entry.texture) ? Math.min(edge, MEDIA_VARIANT_MAX) : edge;
+			const variant = variantUrl(source, Math.max(ask, SMALLEST_VARIANT), cover);
 			if (!variant && useSharedImagePool && Number.isFinite(edge)) {
 				const fitted = await loadFittedImageTexture(source, edge, cover).catch(() => null);
 				if (fitted) return { texture: fitted, url: "", edge: sharpEdge(fitted, edge, true, cover) };
 			}
-			return loadSized(entry, variant ?? source, "image", Boolean(variant));
+			const loaded = await loadSized(entry, variant ?? source, "image", Boolean(variant));
+			// A variant short of its size is the whole image re-encoded: only the source is sharper.
+			if (variant && loaded?.edge === Number.POSITIVE_INFINITY && !saveData) {
+				loaded.edge = MEDIA_VARIANT_MAX;
+				if (!cover) entry.natural ||= { width: loaded.texture.width, height: loaded.texture.height };
+			}
+			return loaded;
 		};
 	}
 	function startFile(key: string, media: BoardUrlMedia, path: string): Start {

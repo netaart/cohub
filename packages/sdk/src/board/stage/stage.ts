@@ -24,6 +24,7 @@ import {
 	type BoardSceneItem,
 	type BoardShapeColors,
 	type BoardViewport,
+	boardMediaNaturalSize,
 	boardTextureEdge,
 	boardTimedMedia,
 	createBoardAnimationSampler,
@@ -88,7 +89,9 @@ import {
 	resolveBoardBackdrop,
 } from "../render/index.js";
 import type { BoardAssetManager, BoardAssetPrefetch } from "./assets.js";
+import { MEDIA_VARIANT_MAX } from "../../media.js";
 import { boardLookaheadPrefetch } from "./lookahead.js";
+import { createBoardTextureSampling } from "./texture-sampling.js";
 import { type BoardBackdropStatus, createBoardStageBackdrop } from "./backdrop.js";
 import { type BoardCanvasBox, boardCanvasSize, measureBoardCanvasBox } from "./canvas-size.js";
 import { scheduleBoardMaintenance } from "./maintenance.js";
@@ -589,6 +592,29 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 		}, TEXTURE_SETTLE_MS);
 	}
 
+	let textureEpoch = 0;
+	const sampling = createBoardTextureSampling();
+	let sampled = "";
+	function syncSampling(renderScene: BoardScene) {
+		if (!scene) return;
+		const scale = isBoardViewPitched(renderCamera()) ? 0 : textureScale();
+		const signature = `${scale}:${scene.liveVersion}:${editor.geometryVersion}:${textureEpoch}`;
+		if (signature === sampled) return;
+		sampled = signature;
+		const items: BoardSceneItem[] = [];
+		for (const id of scene.liveIds()) {
+			const item = renderScene.get(id);
+			if (item) items.push(item);
+		}
+		sampling.sync(items, (item) => {
+			const key = assets.assetKey(item);
+			const texture = key ? assets.getTexture(key) : null;
+			if (!texture) return null;
+			const natural = boardMediaNaturalSize(item);
+			return { texture, full: Boolean(natural && texture.width >= natural.width && texture.height >= natural.height) };
+		}, scale);
+	}
+
 	function cullView(camera: BoardViewport): Rect {
 		const view = boardViewRect(camera, surface);
 		const pad = CULL_PADDING / camera.zoom;
@@ -608,6 +634,7 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 			}
 			pixels += size;
 			arrivals.delete(key);
+			textureEpoch += 1;
 			for (const id of scene?.holders(key) ?? []) {
 				staleIds.add(id);
 				naturalIds.add(id);
@@ -1338,7 +1365,7 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 			if (renderer.renderFar && boardLodRatio(renderer, boardLodSize(renderer, item), camera.zoom, lod) < 1) continue;
 			const { frame } = item;
 			const distance = (frame.x + frame.width / 2 - centerX) ** 2 + (frame.y + frame.height / 2 - centerY) ** 2;
-			wanted.push({ item, edge: boardTextureEdge(item, scale), distance });
+			wanted.push({ item, edge: Math.min(boardTextureEdge(item, scale), MEDIA_VARIANT_MAX), distance });
 		}
 		wanted.sort((a, b) => a.distance - b.distance);
 		around = wanted.slice(0, PREFETCH_LIMIT);
@@ -1583,6 +1610,7 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 			running: (id) => live.running.has(id),
 		});
 		scene.syncViews(views.textures);
+		syncSampling(renderScene);
 		schedulePrefetch(camera, context);
 		if (scene.liveVersion !== liveVersion) {
 			liveVersion = scene.liveVersion;
@@ -1616,7 +1644,7 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 		const size = { width: host.clientWidth, height: host.clientHeight };
 		if (size.width <= 0 || size.height <= 0) return false;
 		const density = host.ownerDocument.defaultView?.devicePixelRatio ?? 1;
-		const canvas = boardCanvasSize(canvasBox, size, density);
+		const canvas = boardCanvasSize(canvasBox, size, density, device.canvasPixels);
 		if (canvas.width !== canvasSize.width || canvas.height !== canvasSize.height || canvas.resolution !== canvasSize.resolution) {
 			app.renderer.resize(canvas.width, canvas.height, canvas.resolution);
 			canvasSize = canvas;
@@ -1992,7 +2020,7 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 				backgroundAlpha: options.transparent ? 0 : 1,
 				width: host.clientWidth,
 				height: host.clientHeight,
-				resolution: getBoardResolution({ width: host.clientWidth, height: host.clientHeight }),
+				resolution: getBoardResolution({ width: host.clientWidth, height: host.clientHeight }, density, device.canvasPixels),
 				autoStart: false,
 			});
 		} catch (error) {
@@ -2236,6 +2264,7 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 			pointers.cancel();
 			stopMarch();
 			stopRefine();
+			sampling.destroy();
 			textResolution.dispose();
 			stopMaintenance?.();
 			stopDensity?.();
