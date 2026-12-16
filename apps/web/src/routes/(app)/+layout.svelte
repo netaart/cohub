@@ -19,6 +19,7 @@ import MobileSidebarDrawer from "#lib/components/MobileSidebarDrawer.svelte";
 import MobileTabBar from "#lib/components/MobileTabBar.svelte";
 import { mediaLightbox } from "#lib/components/media-lightbox.ts";
 import NotificationAlerts from "#lib/components/notifications/NotificationAlerts.svelte";
+import OfflineIndicator from "#lib/components/OfflineIndicator.svelte";
 import ResizeHandle from "#lib/components/ResizeHandle.svelte";
 import Sidebar from "#lib/components/Sidebar.svelte";
 import SignInChooser from "#lib/components/SignInChooser.svelte";
@@ -469,6 +470,7 @@ onMount(() => {
   <SpaceWalletReturn />
   <NotificationAlerts />
   <DownloadToasts />
+  <OfflineIndicator />
   <SignInChooser />
   <GlobalMarkCapture />
 

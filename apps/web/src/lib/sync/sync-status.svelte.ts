@@ -1,4 +1,5 @@
 import { sdk } from "#lib/sdk.ts";
+import { reachability } from "#lib/sync/reachability.ts";
 import {
 	GapTracker,
 	PhaseDisplay,
@@ -15,6 +16,7 @@ class SyncStatus {
 	#epochStartedAt = Date.now();
 	#signals: SyncSignals = {
 		online: true,
+		reachable: true,
 		socket: "idle",
 		socketDownSince: null,
 		willReconnect: false,
@@ -36,7 +38,12 @@ class SyncStatus {
 		if (this.#stop) return this.#stop;
 		if (typeof window === "undefined") return () => undefined;
 		this.#signals.online = navigator.onLine !== false;
+		this.#signals.reachable = reachability.current;
 		this.#setSocket(sdk.connectionState as SocketState, false);
+		const stopReachability = reachability.subscribe((reachable) => {
+			this.#signals.reachable = reachable;
+			this.#refresh();
+		});
 		const stopConnection = sdk.onConnection((snapshot) => {
 			const state =
 				snapshot.state === "error"
@@ -57,6 +64,7 @@ class SyncStatus {
 		document.addEventListener("visibilitychange", onVisibility);
 		this.#stop = () => {
 			stopConnection();
+			stopReachability();
 			window.removeEventListener("online", onNetwork);
 			window.removeEventListener("offline", onNetwork);
 			document.removeEventListener("visibilitychange", onVisibility);
@@ -84,8 +92,10 @@ class SyncStatus {
 
 	#setSocket(state: SocketState, willReconnect: boolean) {
 		const signals = this.#signals;
-		if (state === "open") signals.socketDownSince = null;
-		else if (signals.socketDownSince === null)
+		if (state === "open") {
+			signals.socketDownSince = null;
+			reachability.report(true);
+		} else if (signals.socketDownSince === null)
 			signals.socketDownSince = Date.now();
 		signals.socket = state;
 		signals.willReconnect = willReconnect;

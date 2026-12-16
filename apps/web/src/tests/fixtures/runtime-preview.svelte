@@ -476,7 +476,6 @@ const context: SpaceWorkspaceHeaderContext = {
 	activeSessionLoaded: true,
 	activeSessionLoading: false,
 	isNewSessionRoute: false,
-	wsConnectionState: "connected",
 	onlineUsers: [],
 	activeRouteDetailHeader: {
 		view: "app",

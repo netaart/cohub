@@ -3453,7 +3453,6 @@ const headerContext = $derived({
 	activeSessionLoaded: activeSessionState?.loaded ?? false,
 	activeSessionLoading: activeSessionState?.loading ?? false,
 	isNewSessionRoute,
-	wsConnectionState,
 	onlineUsers,
 	activeRouteDetailHeader,
 	activeSessionId,

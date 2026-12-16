@@ -40,6 +40,7 @@ import { isComposingKeyboardEvent } from "#lib/keyboard.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { buildSpaceRootRoute } from "#lib/space-routes.ts";
 import { uiState } from "#lib/stores/ui.svelte.ts";
+import { syncStatus } from "#lib/sync/sync-status.svelte.ts";
 import SpacePresenceStack from "./SpacePresenceStack.svelte";
 import SpaceRuntimeStatus from "./SpaceRuntimeStatus.svelte";
 
@@ -70,7 +71,6 @@ export type SpaceWorkspaceHeaderContext = {
 	activeSessionLoaded: boolean;
 	activeSessionLoading: boolean;
 	isNewSessionRoute: boolean;
-	wsConnectionState: string;
 	onlineUsers: SpacePresenceUser[];
 	activeRouteDetailHeader: RouteDetailHeader | null;
 	activeSessionId: string | null;
@@ -439,8 +439,8 @@ function handleSessionRenameKeydown(event: KeyboardEvent) {
 							{#if context.activeSessionLoading && context.activeSessionLoaded}
 								<Loader2 class="h-3.5 w-3.5 shrink-0 animate-spin text-text-placeholder" aria-label="Syncing" />
 							{/if}
-							{#if context.wsConnectionState === "reconnecting"}
-								<span class="inline-flex shrink-0 items-center text-[12px] text-warning">Reconnecting...</span>
+							{#if syncStatus.phase === "connecting"}
+								<span class="inline-flex shrink-0 items-center text-[12px] text-warning">{m.sync_connecting({}, { locale })}</span>
 							{/if}
 						{/if}
 					</div>

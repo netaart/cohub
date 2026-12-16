@@ -21,8 +21,6 @@ const {
 const locale = $derived(getLocale());
 const status = $derived.by(() => {
 	switch (syncStatus.phase) {
-		case "offline":
-			return m.sync_waiting_network({}, { locale });
 		case "connecting":
 			return m.sync_connecting({}, { locale });
 		case "updating":
