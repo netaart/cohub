@@ -126,12 +126,12 @@ export function streamContent(value: unknown): ContentBlock[] {
   });
 }
 
-export function streamUsage(value: unknown, cost: unknown): RuntimeMessage["usage"] {
+export function streamUsage(value: unknown): RuntimeMessage["usage"] {
   const usage = record(value);
   const count = (key: string) => typeof usage[key] === "number" ? usage[key] as number : 0;
   const input = count("input_tokens"), output = count("output_tokens"), cacheRead = count("cache_read_input_tokens"), cacheWrite = count("cache_creation_input_tokens");
   if (!input && !output && !cacheRead && !cacheWrite) return undefined;
-  return { input, output, cacheRead, cacheWrite, totalTokens: input + output + cacheRead + cacheWrite, ...(typeof cost === "number" && cost > 0 ? { cost: { total: cost } } : {}) };
+  return { input, output, cacheRead, cacheWrite, totalTokens: input + output + cacheRead + cacheWrite };
 }
 
 async function prompt(profile: StreamJsonProfile, input: RuntimeTurnInput) {
@@ -165,9 +165,11 @@ type Message = { ordinal: number; content: ContentBlock[]; partial: Map<number, 
 /** Claude Code labels locally built replies (API errors, interrupts) `<synthetic>`; they name no model. */
 const nativeModel = (value: unknown) => { const model = text(value); return model && model !== "<synthetic>" ? model : null; };
 
-/** Maps stream-json output onto Cohub's streaming protocol; sub-agent traffic stays in the native transcript. */
-/** `spent`: the cumulative `total_cost_usd` the process reported before this reply's result. */
-export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => void, identity: StreamJsonIdentity, spent: () => number = () => 0, clock = new RequestClock()) {
+/**
+ * Maps stream-json output onto Cohub's streaming protocol; sub-agent traffic stays in the native transcript.
+ * Usage carries token counts only: Cohub prices them on the server.
+ */
+export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => void, identity: StreamJsonIdentity, clock = new RequestClock()) {
   const messages = new Map<string, Message>();
   const owners = new Map<string, Message>();
   /** A complete call is already running: the CLI starts each tool as its block completes. */
@@ -185,7 +187,7 @@ export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => voi
   let requesting: Message | null = null;
   const requested = (end: (details: Parameters<RequestClock["end"]>[0]) => void) => {
     if (!requesting) return;
-    end({ provider: identity.provider, model: requesting.model ?? model, usage: streamUsage(requesting.usage, undefined) });
+    end({ provider: identity.provider, model: requesting.model ?? model, usage: streamUsage(requesting.usage) });
     requesting = null;
   };
   const source = (messageModel: string | null) => {
@@ -199,7 +201,7 @@ export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => voi
   };
   const snapshot = (message: Message): RuntimeMessage => ({
     ordinal: message.ordinal, content: [...message.content, ...message.partial.values()], ...source(message.model ?? model),
-    usage: streamUsage(message.usage, undefined),
+    usage: streamUsage(message.usage),
     stopReason: message.content.some((block) => block.type === "tool_use") ? "tool_use" : "stop",
   });
   const begin = (id: string, messageModel: string | null) => {
@@ -288,8 +290,6 @@ export function streamJsonTranslator(emit: (event: RuntimeExecutionEvent) => voi
       const reply = last();
       if (!failed && text(event.result).trim() && !reply.content.some((block) => block.type === "text" && block.text.trim())) reply.content.push({ type: "text", text: text(event.result) });
       if (reply.usage) reply.usage.contextTokens = (reply.usage.input ?? 0) + (reply.usage.cacheRead ?? 0) + (reply.usage.cacheWrite ?? 0);
-      const cost = typeof event.total_cost_usd === "number" ? event.total_cost_usd - spent() : 0;
-      if (cost > 0) reply.usage = { ...reply.usage, cost: { total: cost } };
       final = {
         ...reply,
         stopReason: failed ? "error" : "stop",
@@ -347,7 +347,7 @@ export async function runStreamJson(profile: StreamJsonProfile, executor: Execut
   const watched = attributions.has(activity);
   attributions.set(activity, executor.ingest.attribute(profile.harness, session.nativeSessionId, identity));
   if (!watched) { const unwatch = activity.watch(() => { if (activity.closed) { unwatch(); attributions.get(activity)?.(); } }); }
-  const translator = streamJsonTranslator(turn.emit, identity, () => activity.spent, turn.clock);
+  const translator = streamJsonTranslator(turn.emit, identity, turn.clock);
   if (profile.warm) executor.warm.bind({ harness: profile.harness, nativeSessionId: session.nativeSessionId, activity, identity,
     answer: approvals?.answer && input.accessMode !== "read_only" ? async (request, replySignal) => {
       const turnId = await recordedTurn(executor.ingest, profile.harness, session.nativeSessionId, replySignal);

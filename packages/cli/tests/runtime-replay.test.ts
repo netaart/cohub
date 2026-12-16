@@ -15,15 +15,12 @@ for (const line of (await readFile(new URL("./fixtures/replay/claude.ndjson", im
 function replay(scenario: string) {
   const turns: Array<{ events: RuntimeExecutionEvent[]; result: RuntimeMessage | null }> = [];
   let events: RuntimeExecutionEvent[] = [];
-  let spent = 0;
   let translator = streamJsonTranslator((event) => events.push(event), { provider: "anthropic", model: null });
   for (const frame of recorded.get(scenario) ?? []) {
     if (!translator.push(frame)) continue;
     turns.push({ events, result: translator.result() });
-    if (typeof frame.total_cost_usd === "number") spent = frame.total_cost_usd;
     events = [];
-    const before = spent;
-    translator = streamJsonTranslator((event) => events.push(event), { provider: "anthropic", model: null }, () => before);
+    translator = streamJsonTranslator((event) => events.push(event), { provider: "anthropic", model: null });
   }
   return turns;
 }
@@ -39,11 +36,11 @@ test("a recorded reply streams and ends with its text and usage", () => {
   assert(turn?.events.some((event) => event.type === "text.delta"));
 });
 
-test("one process answers Turns one after another, each charged only its own cost", () => {
+test("one process answers Turns one after another, each reporting its own tokens and no cost", () => {
   const turns = replay("turns");
   assert.deepEqual(turns.map((turn) => texts(turn.result)), [["First answer."], ["Second answer."]]);
-  const [first, second] = turns.map((turn) => turn.result?.usage?.cost?.total ?? 0);
-  assert(first && second && Math.abs(first - second) < 1e-12, "the second Turn is charged what it cost, not the process total");
+  assert.deepEqual(turns.map((turn) => turn.result?.usage?.output), [5, 5]);
+  assert(turns.every((turn) => turn.result?.usage?.cost === undefined), "Cohub prices tokens on the server");
 });
 
 test("a recorded usage limit fails the Turn as a usage limit", () => {

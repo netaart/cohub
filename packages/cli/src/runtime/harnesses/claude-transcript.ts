@@ -185,7 +185,7 @@ export async function readClaudeTranscript(path: string, nativeSessionId: string
       const model = text(native.model);
       if (model && model !== "<synthetic>") target.model = model;
       if (text(native.stop_reason)) target.stopReason = text(native.stop_reason);
-      const usage = streamUsage(native.usage, undefined);
+      const usage = streamUsage(native.usage);
       if (usage) target.usage = usage;
       if (value.isApiErrorMessage === true) {
         target.stopReason = "error";

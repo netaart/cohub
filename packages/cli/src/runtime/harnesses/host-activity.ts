@@ -40,7 +40,6 @@ export class HostActivity {
   settledAt = 0;
   closed = false;
   started = 0;
-  spent = 0;
   reply: ReplyHandler | null = null;
   commands: CommandListener | null = null;
   tuning: HostTuning | null = null;
@@ -128,7 +127,6 @@ export class HostActivity {
       }
     } else if (answering) answering.listener(event);
     else this.replied(event);
-    if (event.type === "result" && typeof event.total_cost_usd === "number") this.spent = event.total_cost_usd;
     if (changed) for (const watcher of this.watchers) watcher();
   }
 

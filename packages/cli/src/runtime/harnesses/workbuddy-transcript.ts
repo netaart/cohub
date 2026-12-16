@@ -93,7 +93,7 @@ export async function readWorkbuddyTranscript(path: string, nativeSessionId: str
     if (value.type === "message" && value.role === "assistant") {
       const target = message();
       target.content.push(...items(value.content));
-      const usage = streamUsage(record(value.message).usage, undefined);
+      const usage = streamUsage(record(value.message).usage);
       if (usage) target.usage = usage;
       const error = text(record(provider.error).message);
       target.stopReason = value.status === "incomplete" ? error === INTERRUPTED ? "aborted" : "error" : "stop";
@@ -107,7 +107,7 @@ export async function readWorkbuddyTranscript(path: string, nativeSessionId: str
       const target = message();
       target.content.push({ type: "tool_use", id: value.callId, name: value.name, input });
       target.stopReason = "tool_use";
-      const usage = streamUsage(record(value.message).usage, undefined);
+      const usage = streamUsage(record(value.message).usage);
       if (usage) target.usage = usage;
       owners.set(value.callId, target);
     } else if (value.type === "function_call_result") {

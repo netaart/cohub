@@ -53,6 +53,7 @@ import {
 	getContextUsagePercent,
 	getDisplayInputTokens,
 	getUsageCostTotal,
+	markEstimatedCost,
 } from "#lib/format-usage.ts";
 import { useHookLogsHref } from "#lib/hook-logs.ts";
 import { formatDateTime } from "#lib/i18n/format.ts";
@@ -559,13 +560,10 @@ const tokenDisplay = $derived.by(() => {
 			{ locale },
 		);
 	const costTotal = getUsageCostTotal(u);
-	if (costTotal != null) return formatUsageCost(costTotal, locale);
-	return "";
+	if (costTotal == null) return "";
+	const cost = formatUsageCost(costTotal, locale);
+	return markEstimatedCost(cost, estimatedCost);
 });
-
-const tokenDetailText = $derived(
-	formatUsageDetail(message.meta?.usage, locale),
-);
 
 const modelContextWindow = $derived.by(() => {
 	const contextWindow =
@@ -587,6 +585,10 @@ const statsTurnMeta = $derived(
 	turnMeta ?? asRecord(message.meta?.parentTurnMeta),
 );
 const sourceHarness = $derived(resolveHarness(statsTurnMeta));
+const estimatedCost = $derived(sourceHarness !== "cohub");
+const tokenDetailText = $derived(
+	formatUsageDetail(message.meta?.usage, locale, estimatedCost),
+);
 
 const statsIdentity = $derived.by((): StatsIdentity | null => {
 	const model = message.meta?.model?.trim();
@@ -928,14 +930,14 @@ function handleCopy(button: HTMLButtonElement) {
           {/if}
 
           {#if !isStreaming && (hasUsage || hasDuration || message.meta?.turn)}
-            <StatsPopover title={message.meta?.turn ? m.stats_turn({}, { locale }) : m.stats_call({}, { locale })} triggerClass="shrink-0">
+            <StatsPopover title={message.meta?.turn ? m.stats_turn({}, { locale }) : m.stats_call({}, { locale })} triggerClass="shrink-0" hint={hasUsage && estimatedCost ? tokenDetailText : undefined}>
               {#snippet trigger()}
                 {#if hasUsage && tokenDisplay}<span class={getTokenDisplayClass(inputContextPercent)}>{tokenDisplay}</span>{/if}
                 {#if hasDuration}<span class="shrink-0 whitespace-nowrap tabular-nums text-text-placeholder/65">{durationDisplay}</span>{/if}
                 {#if !tokenDisplay && !hasDuration}<span class="text-text-placeholder/65">{m.stats_turn({}, { locale })}</span>{/if}
                 {#if hookFailed}<span class="h-1.5 w-1.5 shrink-0 rounded-full bg-warning-soft/85" aria-hidden="true"></span>{/if}
               {/snippet}
-              <StatsContent stats={footerStats} scope="turn" requests={footerRequests} timeline={footerTimeline} identity={statsIdentity} context={statsContext} hooks={turnHooks} hooksHref={hookLogsHref(turnHooks?.taskRunId)} modelName={statsModelName} />
+              <StatsContent stats={footerStats} scope="turn" requests={footerRequests} timeline={footerTimeline} identity={statsIdentity} context={statsContext} hooks={turnHooks} hooksHref={hookLogsHref(turnHooks?.taskRunId)} modelName={statsModelName} {estimatedCost} />
             </StatsPopover>
           {:else}
             {#if hasUsage && tokenDisplay}<span class={getTokenDisplayClass(inputContextPercent)} title={tokenDetailText}>{tokenDisplay}</span>{/if}

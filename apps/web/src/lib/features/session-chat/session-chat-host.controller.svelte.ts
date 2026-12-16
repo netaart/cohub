@@ -178,7 +178,11 @@ import {
 } from "#lib/stores/session-list-cache.ts";
 import { unreadTracker } from "#lib/stores/session-state.svelte.ts";
 import { sessionStore } from "#lib/stores/session-store.ts";
-import { mergeTurnsById, turnsBehindIndex } from "#lib/stores/turn-cache.ts";
+import {
+	mergeTurnsById,
+	settledTurnsChangedOnServer,
+	turnsBehindIndex,
+} from "#lib/stores/turn-cache.ts";
 import {
 	loadMessageToolCalls,
 	loadTurnIntermediate,
@@ -2436,6 +2440,56 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		for (const turnId of turnsBehindIndex(turns, index)) {
 			void hydrateTurnOnce({ sessionId, turnId, reason: "turn-index" });
 		}
+		const changed = settledTurnsChangedOnServer(turns, index);
+		if (changed.length) void refreshChangedTurns(sessionId, changed);
+	}
+
+	function refreshChangedTurns(
+		sessionId: string,
+		changed: SessionTurnRecord[],
+	) {
+		const opSpaceId = spaceId;
+		const userKey = getCacheUserKey();
+		const isCurrent = () =>
+			!disposed && spaceId === opSpaceId && getCacheUserKey() === userKey;
+		const key = `${opSpaceId}:${sessionId}:changed`;
+		const inFlight = turnHydrationInFlight.get(key);
+		if (inFlight) return inFlight;
+		const ids = new Set(changed.map((turn) => turn.id));
+		const run = (async () => {
+			let pending = changed;
+			for (let first = pending[0]; first && isCurrent(); first = pending[0]) {
+				const page = await sdk
+					.space(opSpaceId)
+					.session(sessionId)
+					.turns.listPaginated({
+						cursor: first.sequence > 1 ? first.sequence - 1 : undefined,
+						direction: "newer",
+						limit: 100,
+					});
+				const fetched = page.turns.filter((turn) => ids.has(turn.id));
+				if (fetched.length && isCurrent())
+					await applyNetworkTurns(
+						opSpaceId,
+						sessionId,
+						fetched,
+						page.session,
+						isCurrent,
+					);
+				const last = page.turns.at(-1)?.sequence;
+				if (last === undefined || !page.hasMore) break;
+				pending = pending.filter((turn) => turn.sequence > last);
+			}
+		})()
+			.catch((error) =>
+				console.warn("[turn-index] Failed to refresh changed turns:", error),
+			)
+			.finally(() => {
+				if (turnHydrationInFlight.get(key) === run)
+					turnHydrationInFlight.delete(key);
+			});
+		turnHydrationInFlight.set(key, run);
+		return run;
 	}
 
 	function getTurnAnchorNode(sequence: number) {
@@ -2805,6 +2859,40 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		replaceGenerationTurnId(input.sessionId, { nextTurnId: input.nextTurnId });
 	}
 
+	async function applyNetworkTurns(
+		opSpaceId: string,
+		sessionId: string,
+		turns: SessionTurnRecord[],
+		session: SessionRecord | null | undefined,
+		isCurrent: () => boolean,
+	) {
+		const current = sessionStateById[sessionId];
+		if (!current) return false;
+		const snapshot = await sessionTurnsRepo.mergeTurns(
+			opSpaceId,
+			sessionId,
+			turns,
+			{
+				session: session ?? current.session ?? null,
+				source: "network",
+			},
+		);
+		if (!isCurrent()) return false;
+		const latest = sessionStateById[sessionId];
+		if (!latest) return false;
+		workspace.sessionStateById = {
+			...sessionStateById,
+			[sessionId]: {
+				...latest,
+				session: snapshot.session ?? latest.session,
+				turns: normalizeTurnDuplicates(
+					mergeTurnsById(latest.turns, snapshot.turns),
+				),
+			},
+		};
+		return true;
+	}
+
 	function hydrateTurnOnce(input: {
 		sessionId: string;
 		turnId: string;
@@ -2824,31 +2912,16 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			.turns.get(input.turnId)
 			.then(async (response) => {
 				if (!isCurrent()) return;
-				const current = sessionStateById[input.sessionId];
-				if (!current) return;
-				const snapshot = await sessionTurnsRepo.mergeTurns(
-					opSpaceId,
-					input.sessionId,
-					[response.turn],
-					{
-						session: response.session ?? current.session ?? null,
-						source: "network",
-					},
-				);
-				if (!isCurrent()) return;
-				const latest = sessionStateById[input.sessionId];
-				if (!latest) return;
-				workspace.sessionStateById = {
-					...sessionStateById,
-					[input.sessionId]: {
-						...latest,
-						session: snapshot.session ?? latest.session,
-						turns: normalizeTurnDuplicates(
-							mergeTurnsById(latest.turns, snapshot.turns),
-						),
-					},
-				};
-				input.onHydrated?.();
+				if (
+					await applyNetworkTurns(
+						opSpaceId,
+						input.sessionId,
+						[response.turn],
+						response.session,
+						isCurrent,
+					)
+				)
+					input.onHydrated?.();
 			})
 			.catch((error) =>
 				console.warn(`[${input.reason}] Failed to load full turn:`, error),
