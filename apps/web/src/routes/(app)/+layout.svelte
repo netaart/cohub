@@ -62,6 +62,7 @@ import {
 } from "#lib/navigation-transition.ts";
 import { notificationAlerts } from "#lib/notifications/alerts.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
+import { registerServiceWorker } from "#lib/service-worker-registration.ts";
 import { leaveStaleClient, staleClient } from "#lib/stale-client.ts";
 import { version } from "$app/env";
 import { beforeNavigate, goto, onNavigate } from "$app/navigation";
@@ -370,14 +371,10 @@ onMount(() => {
 		initSpacePinRealtime();
 	});
 
-	// Register PWA Service Worker (conservative update: closes all tabs to activate)
-	if ("serviceWorker" in navigator) {
-		const register = () => void navigator.serviceWorker.register("/sw.js");
-		if (document.readyState === "complete") register();
-		else window.addEventListener("load", register, { once: true });
-	}
+	const stopServiceWorker = registerServiceWorker();
 
 	return () => {
+		stopServiceWorker();
 		delete window.cohubDisableVConsole;
 		delete window.cohubEnableVConsole;
 		stopDesktopCommands?.();
