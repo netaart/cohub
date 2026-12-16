@@ -235,7 +235,10 @@ const screenLabel = $derived(
 		: m.runtime_display_not_shared({}, { locale }),
 );
 
-async function updateScreen(action: () => Promise<unknown>) {
+async function updateScreen(
+	action: () => Promise<unknown>,
+	failed: () => string = () => m.runtime_display_failed({}, { locale }),
+) {
 	if (deviceBusy) return;
 	deviceBusy = true;
 	deviceHint = null;
@@ -243,11 +246,10 @@ async function updateScreen(action: () => Promise<unknown>) {
 		const outcome = await action();
 		if (outcome === "declined")
 			deviceHint = m.runtime_display_declined({}, { locale });
-		else if (outcome === "failed")
-			deviceHint = m.runtime_display_failed({}, { locale });
+		else if (outcome === "failed") deviceHint = failed();
 		void refresh();
 	} catch {
-		deviceHint = m.runtime_display_failed({}, { locale });
+		deviceHint = failed();
 	} finally {
 		deviceBusy = false;
 	}
@@ -572,7 +574,7 @@ $effect(() => {
 								{/if}
 							{/if}
 							{#if screen && !screen.control && (phoneReady || sharingHere)}
-								<button type="button" class="runtime-device-action" disabled={deviceBusy} onclick={() => void updateScreen(openDeviceControlSettings)}>{m.runtime_display_allow_control({}, { locale })}</button>
+								<button type="button" class="runtime-device-action" disabled={deviceBusy} onclick={() => void updateScreen(openDeviceControlSettings, () => m.runtime_display_control_settings_failed({}, { locale }))}>{m.runtime_display_allow_control({}, { locale })}</button>
 								{#if !phoneReady || !phoneControl}<p class="runtime-meta w-full">{hostPlatform() === "android" ? m.runtime_display_control_hint({}, { locale }) : m.runtime_display_control_hint_desktop({}, { locale })}</p>{/if}
 							{/if}
 							{#if screen}

@@ -278,6 +278,7 @@
 	"runtime_display_sharing_control": "Sharing · controllable",
 	"runtime_display_declined": "Screen sharing wasn't allowed.",
 	"runtime_display_failed": "Couldn't share the screen. Try again.",
+	"runtime_display_control_settings_failed": "Couldn't open settings.",
 	"runtime_display_shared_elsewhere": "This screen is shared with another Space. Sharing here stops that.",
 	"runtime_display_control_hint": "If Android blocks it, tap Allow control again to open App info, then choose Allow restricted settings from the ⋮ menu.",
 	"runtime_phone_control": "Phone control",

@@ -278,6 +278,7 @@
 	"runtime_display_sharing_control": "共享中 · 可操作",
 	"runtime_display_declined": "未允许共享屏幕。",
 	"runtime_display_failed": "屏幕共享失败，请重试。",
+	"runtime_display_control_settings_failed": "无法打开设置。",
 	"runtime_display_shared_elsewhere": "此屏幕正在与另一个 Space 共享，在这里共享会停止那边的共享。",
 	"runtime_display_control_hint": "如果被系统拦截，再点一次「允许控制」会打开应用信息，在右上角 ⋮ 菜单中选择「允许受限设置」即可。",
 	"runtime_phone_control": "手机操作",

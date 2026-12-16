@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import CohubCore
 import ServiceManagement
 import WebKit
@@ -20,6 +21,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var saving: Task<Void, Never>?
     private var remembersClosedTabs = true
     private var service: HostService?
+    private var controlTrusted = AXIsProcessTrusted()
     private(set) var workspaceFiles: WorkspaceFiles?
     #if APP_STORE
     private var signingIn = false
@@ -385,6 +387,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             capabilities: capabilities,
             handlers: handlers,
             service: service,
+            controlTrusted: { AXIsProcessTrusted() },
             consent: { [weak tab] request in
                 switch request {
                 case .folder(let root): return await tab?.confirmConnect(root: root) ?? false
@@ -454,7 +457,18 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         service.start()
     }
 
-    private func serviceEvent(_ name: String, _ payload: JSON?) {
+    func applicationDidBecomeActive(_ notification: Notification) {
+        let trusted = AXIsProcessTrusted()
+        guard trusted != controlTrusted, let service else { return }
+        Task { @MainActor in
+            guard case .result(let status) = await service.call(BridgeRequest(id: "status", method: HostProtocol.Method.displayStatus)) else { return }
+            self.controlTrusted = trusted
+            self.serviceEvent(HostProtocol.Event.displayChanged, status)
+        }
+    }
+
+    private func serviceEvent(_ name: String, _ received: JSON?) {
+        var payload = received
         switch name {
         case HostProtocol.ShellEvent.open:
             if let link = payload?["url"]?.string, let url = URL(string: link), ["https", "http"].contains(url.scheme?.lowercased()) {
@@ -464,6 +478,7 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case HostProtocol.Event.runtimeChanged:
             if let payload, let overview = RuntimeOverview(payload) { status.update(overview) }
         case HostProtocol.Event.displayChanged:
+            payload = received.map { DisplayControl.status($0, trusted: AXIsProcessTrusted()) }
             status.update(sharing: payload?["sharedWith"]?.string != nil)
         case HostProtocol.Event.authChanged:
             accountChanged(payload)
