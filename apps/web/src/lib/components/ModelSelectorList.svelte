@@ -1008,7 +1008,7 @@ const hoverCardPos = $derived.by(() => {
 {/snippet}
 
 {#snippet pinButton(item: ModelItem, level?: ModelThinkingLevel, inPinnedList = false)}
-	{#if pinKey && !isHiddenModel(item)}
+	{#if pinKey}
 		{@const id = modelPinId(item, level)}
 		{@const pinned = pins.some((pin) => pin.id === id)}
 		{@const title = [getDisplayName(item), level && formatThinkingLevelFull(level)].filter(Boolean).join(" · ")}
@@ -1081,7 +1081,7 @@ const hoverCardPos = $derived.by(() => {
 						<button type="button" class="secondary-key h-8 px-3 text-[12px]" onclick={emptyAction.onclick}>{emptyAction.label}</button>
 					{/if}
 				</div>
-			{:else if filteredModels.length === 0}
+			{:else if choices.length === 0}
 				<div class="px-4 py-8 text-center text-[13px] text-text-tertiary">
 					{searchQuery
 						? m.model_selector_no_matching({}, { locale })
@@ -1117,7 +1117,6 @@ const hoverCardPos = $derived.by(() => {
 					{@const deadline = offer ? offerDeadline(offer, locale, minuteClock.now) : ""}
 					{@const tLevels = thinkingLevels(item)}
 					{@const showThinking = tLevels.length > 1}
-					{@const modelPinKey = !isHiddenModel(item) ? pinKey : undefined}
 					{@const tMenuKey = thinkingMenuKey(item)}
 					{@const activeLevel = candidateThinkingLevel(item)}
 					{@const thinkingOpen = thinkingMenuOpenFor === tMenuKey}
@@ -1163,7 +1162,7 @@ const hoverCardPos = $derived.by(() => {
 								<span class="max-w-[7.5rem] truncate text-right text-[11px] leading-4 text-text-tertiary/70">
 									{item.provider}
 								</span>
-								{#if showThinking || showFast || modelPinKey}
+								{#if showThinking || showFast || pinKey}
 									<div class="flex items-center justify-end gap-1 self-end">
 										{#if !showThinking}{@render pinButton(item)}{/if}
 										{#if showFast}
@@ -1215,18 +1214,18 @@ const hoverCardPos = $derived.by(() => {
 														}}
 													></button>
 													<div
-														class="menu-surface fixed z-[121] max-h-[calc(100dvh-16px)] overflow-y-auto py-0.5 {modelPinKey ? 'min-w-40' : 'min-w-[8.5rem]'}"
+														class="menu-surface fixed z-[121] max-h-[calc(100dvh-16px)] overflow-y-auto py-0.5 {pinKey ? 'min-w-40' : 'min-w-[8.5rem]'}"
 														style={`top: ${thinkingMenuPos.top}px; right: ${thinkingMenuPos.right}px;`}
 														role="group"
 														aria-label={editingPins ? m.model_selector_pin_levels({}, { locale }) : m.model_selector_thinking_menu_aria({}, { locale })}
 														use:thinkingMenuAnchor
 													>
-														{#if editingPins && modelPinKey}
-															{@render pinEditor(item, tLevels, modelPinKey)}
+														{#if editingPins && pinKey}
+															{@render pinEditor(item, tLevels, pinKey)}
 														{:else}
 															{@render levelOptions(item, tLevels, activeLevel)}
 														{/if}
-														{#if modelPinKey}
+														{#if pinKey}
 															<button type="button" class="flex min-h-9 w-full items-center gap-2 border-t border-border-subtle px-3 text-[12px] hover:bg-bg-hover active:bg-bg-hover-strong focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand touch:min-h-11 {editingPins ? 'text-brand' : 'text-text-secondary'}" onclick={editPins}>
 																{#if editingPins}
 																	<Check size={14} />{m.model_selector_pin_done({}, { locale })}

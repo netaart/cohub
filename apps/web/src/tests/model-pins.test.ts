@@ -32,8 +32,8 @@ test("pins keep their original levels across catalog changes and stay scoped", (
 	toggleModelPin(key, item, "low");
 	toggleModelPin(key, plain);
 	const catalog = [plain, item];
-	const levels = () =>
-		visibleModelPins(key, catalog).map((p) => p.thinkingLevel);
+	const levels = (models = catalog) =>
+		visibleModelPins(key, models).map((p) => p.thinkingLevel);
 	assert.deepEqual(levels(), ["high", "low", undefined]);
 	assert.equal(modelPinsKey(undefined, "cohub"), undefined);
 	for (const other of [
@@ -43,18 +43,13 @@ test("pins keep their original levels across catalog changes and stay scoped", (
 		assert.ok(other);
 		assert.deepEqual(visibleModelPins(other, catalog), []);
 	}
-	assert.deepEqual(
-		visibleModelPins(key, [{ ...item, model: { hidden: true } }]),
-		[],
-	);
+	const hidden = { ...item, model: { ...item.model, hidden: true } };
+	assert.deepEqual(levels([hidden]), ["high", "low"]);
 	const limited = {
 		...item,
 		model: { reasoning: true, thinkingLevelMap: { low: null, medium: null } },
 	};
-	assert.deepEqual(
-		visibleModelPins(key, [limited]).map((p) => p.thinkingLevel),
-		["high"],
-	);
+	assert.deepEqual(levels([limited]), ["high"]);
 	assert.deepEqual(levels(), ["high", "low", undefined]);
 	toggleModelPin(key, limited, "high");
 	assert.deepEqual(levels(), [undefined]);
