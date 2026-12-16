@@ -74,7 +74,7 @@ export function visibleModelPins(key: string, catalog: ModelCatalogItem[]) {
 		const item = catalog.find(
 			(model) => model.provider === pin.provider && model.id === pin.id,
 		);
-		if (!item || item.model.hidden) return [];
+		if (!item) return [];
 		const thinkingLevel = effectiveLevel(item, pin);
 		const id = modelPinId(item, thinkingLevel);
 		if (seen.has(id)) return [];
