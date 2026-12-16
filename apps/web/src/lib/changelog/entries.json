@@ -1,5 +1,23 @@
 [
 	{
+		"version": "2.136",
+		"date": "2026-12-16",
+		"tags": ["v2.136.0"],
+		"highlights": [
+			"**Asks in chats**: ask a person directly inside a Session and get a follow-up message when they answer; questions use the existing decision-model shape and support option picks or free-form replies. The API, SDK and new `cohub ask` CLI cover the full lifecycle, while prompt hooks can hold a message until its sender confirms and submit or retry the continuation. Approval and ask cards now share one unified surface above the composer, and `awaitingInput` replaces `pendingApproval` in session records.",
+			"**Voice calls hand work to the session agent**: the voice model gains `ask_agent` and `check_agent` tools, turning spoken requests into ordinary agent Turns and reading the first reply segment aloud when the agent finishes. The SDK reports these tasks through `onAgent(turnId, status)`.",
+			"**Chat navigation and reading entry**: the turn rail returns as the desktop scrollbar with one measured scale for turns, thumb and drag, paired with a hover turn panel and a session skyline sized by token usage in the panel and mobile sheet. Read-only sessions now open at the first turn instead of the tail, with explicit saved anchors and tail records preserving return positions.",
+			"**Board authoring cleanup**: toolbars, zoom, color and align controls are consolidated with one popover open at a time, outside-press and Escape dismissal, separate item and canvas context menus, and lock, unlock-all and grouping actions.",
+			"**Riot theme media and illustrated interactions**: themed audio and video controls with a custom video deck, local media preview controls, and illustrated interaction states across the Riot theme.",
+			"**Removals**: the `neta-studio` theme is gone; people who picked it follow the system theme, and `cohub boards export --theme neta-studio` is rejected. In the SDK, `client.desktop.open()` and `get()` replace `create()`, `run()` and `wait()`, and the hidden `cohub ui` command and `work://` scheme are removed."
+		],
+		"fixes": [
+			"Clicking a locked Board item now selects it so it can be unlocked, while dragging across it still draws a selection box and never moves it.",
+			"Sandbox release prewarming now reads scheduling targets published by the worker in a ConfigMap, preserves the last valid projection, and reports degraded coverage instead of executing commands inside API Pods.",
+			"Decorative Riot SVG artwork is correctly hidden from assistive technology."
+		]
+	},
+	{
 		"version": "2.135",
 		"date": "2026-12-15",
 		"tags": ["v2.135.0"],
