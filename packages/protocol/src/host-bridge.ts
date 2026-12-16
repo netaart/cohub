@@ -372,6 +372,7 @@ export type CliAbout = {
   commit: string | null;
   node: string;
   path: { path: string; version: string | null } | null;
+  pathKnown: boolean;
   runtimes: { spaceId: string; root: string; version: string | null }[];
 };
 

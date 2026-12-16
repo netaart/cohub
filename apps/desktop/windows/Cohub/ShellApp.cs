@@ -391,6 +391,30 @@ internal sealed class ShellApp : Application, IDisposable
             Log);
         WorkspaceFiles = new WorkspaceFiles(service);
         service.Start();
+        _ = SetUpCommandLineAsync(service);
+    }
+
+    private async Task SetUpCommandLineAsync(HostService host)
+    {
+        if (Config.IsDevelopment || State.CommandLineOffered) return;
+        if (CommandLineSetup.ShouldInstall(await CliAbout.FetchAsync(host, CommandLineSetup.ProbeTimeout)) is not { } install) return;
+        try
+        {
+            State.CommandLineOffered = true;
+            State.Save();
+            if (!install || !File.Exists(Path.Combine(Config.CommandLineTool, "cohub.cmd"))) return;
+            var added = await Task.Run(() =>
+            {
+                if (Registration.IsOnPath(Config.CommandLineTool)) return false;
+                Registration.SetOnPath(Config.CommandLineTool, true);
+                return true;
+            });
+            if (added) Log($"Added {Config.CommandLineTool} to the user PATH");
+        }
+        catch (Exception error) when (error is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            Log($"Could not add cohub to the user PATH: {error.Message}");
+        }
     }
 
     private void ServiceEvent(string name, JsonNode? payload)

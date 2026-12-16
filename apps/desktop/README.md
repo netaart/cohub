@@ -111,7 +111,10 @@ serves folders is in [`docs/local-runtime.md`](../../docs/local-runtime.md#deskt
 - **Command line.** On start the app rewrites a `cohub` shim beside those copies that runs the
   current one. "Install Command Line Tool" links `/usr/local/bin/cohub` (macOS) or `~/.local/bin/cohub`
   (Linux) to it, or puts its directory on the user PATH (Windows), so the terminal's `cohub`
-  updates with the app.
+  updates with the app. A release build does this once on its own when the terminal has no `cohub`
+  (`CommandLineSetup`), but never over another file and never as administrator: on a Mac where
+  `/usr/local/bin` needs a password, the menu item remains the way. A command removed after that
+  stays removed.
 
 ### macOS
 

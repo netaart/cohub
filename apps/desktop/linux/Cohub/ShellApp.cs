@@ -461,6 +461,26 @@ internal sealed class ShellApp : IDisposable
             }),
             Log);
         service.Start();
+        _ = SetUpCommandLineAsync(service);
+    }
+
+    private async Task SetUpCommandLineAsync(HostService host)
+    {
+        if (Config.IsDevelopment || State.CommandLineOffered) return;
+        if (CommandLineSetup.ShouldInstall(await CliAbout.FetchAsync(host, CommandLineSetup.ProbeTimeout)) is not { } install) return;
+        var link = DesktopEntry.CommandLineLink;
+        try
+        {
+            State.CommandLineOffered = true;
+            State.Save();
+            if (!install || !File.Exists(Config.CommandLineTool)) return;
+            CommandLineSetup.Link(link, Config.CommandLineTool);
+            Log($"Linked {link} to the bundled cohub");
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            Log($"Left {link} alone: {error.Message}");
+        }
     }
 
     private void ServiceEvent(string name, JsonNode? payload)

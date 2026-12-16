@@ -116,6 +116,11 @@ enum ShellState {
         set { defaults.set(newValue, forKey: "globalShortcut") }
     }
 
+    static var commandLineOffered: Bool {
+        get { defaults.bool(forKey: "commandLineOffered") }
+        set { defaults.set(newValue, forKey: "commandLineOffered") }
+    }
+
     static var edgeColor: RGB? {
         get { defaults.string(forKey: "edgeColor").flatMap(RGB.init(hex:)) }
         set { defaults.set(newValue?.hex, forKey: "edgeColor") }

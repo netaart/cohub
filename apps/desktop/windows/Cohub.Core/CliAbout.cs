@@ -4,7 +4,7 @@ using System.Text.Json.Nodes;
 
 namespace Cohub.Core;
 
-public sealed record CliAbout(string Version, string? Commit, string Node, string? Path, string? PathVersion, IReadOnlyList<CliAbout.Runtime> Runtimes)
+public sealed record CliAbout(string Version, string? Commit, string Node, string? Path, string? PathVersion, bool PathKnown, IReadOnlyList<CliAbout.Runtime> Runtimes)
 {
     public sealed record Runtime(string Root, string? Version);
 
@@ -15,17 +15,17 @@ public sealed record CliAbout(string Version, string? Commit, string Node, strin
         var runtimes = json["runtimes"] is JsonArray items
             ? items.Where(item => JsonFields.Text(item, "root") is not null).Select(item => new Runtime(JsonFields.Text(item, "root")!, JsonFields.Text(item, "version"))).ToList()
             : [];
-        return new CliAbout(version, JsonFields.Text(json, "commit"), node, JsonFields.Text(path, "path"), JsonFields.Text(path, "version"), runtimes);
+        return new CliAbout(version, JsonFields.Text(json, "commit"), node, JsonFields.Text(path, "path"), JsonFields.Text(path, "version"), JsonFields.Bool(json, "pathKnown") ?? false, runtimes);
     }
 
     public const string Repository = "https://github.com/netaart/cohub";
 
-    public static async Task<CliAbout?> FetchAsync(HostService? service)
+    public static async Task<CliAbout?> FetchAsync(HostService? service, TimeSpan? timeout = null)
     {
         if (service is null) return null;
         try
         {
-            return From((await service.CallAsync(new BridgeRequest("about", HostProtocol.ServiceMethods.CliAbout)).WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false)).Result);
+            return From((await service.CallAsync(new BridgeRequest("about", HostProtocol.ServiceMethods.CliAbout)).WaitAsync(timeout ?? TimeSpan.FromSeconds(2)).ConfigureAwait(false)).Result);
         }
         catch (TimeoutException)
         {

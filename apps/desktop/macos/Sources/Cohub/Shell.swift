@@ -455,6 +455,22 @@ final class Shell: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         self.service = service
         workspaceFiles = WorkspaceFiles(service: service)
         service.start()
+        setUpCommandLine(service)
+    }
+
+    private func setUpCommandLine(_ service: HostService) {
+        guard !config.isDevelopment, let tool = config.commandLineTool, !ShellState.commandLineOffered else { return }
+        Task { @MainActor in
+            guard let install = CommandLineSetup.shouldInstall(await CliAbout.fetch(from: service, timeout: CommandLineSetup.probeTimeout)) else { return }
+            ShellState.commandLineOffered = true
+            guard install else { return }
+            do {
+                try CommandLineSetup.link(CommandLineTool.link, to: tool)
+                self.log.notice("Linked \(CommandLineTool.link.path, privacy: .public) to the bundled cohub")
+            } catch {
+                self.log.notice("Left \(CommandLineTool.link.path, privacy: .public) alone: \(error.localizedDescription, privacy: .public)")
+            }
+        }
     }
 
     func applicationDidBecomeActive(_ notification: Notification) {
