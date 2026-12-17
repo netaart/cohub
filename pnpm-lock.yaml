@@ -1293,6 +1293,12 @@ importers:
 
   packages/media:
     dependencies:
+      '@cohub/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      bmp-ts:
+        specifier: ^1.2.0
+        version: 1.2.0
       sharp:
         specifier: ^0.35.5
         version: 0.35.5(@types/node@26.6.6)
@@ -1309,6 +1315,9 @@ importers:
       '@cohub/infra':
         specifier: workspace:*
         version: link:../infra
+      '@cohub/media':
+        specifier: workspace:*
+        version: link:../media
       '@cohub/protocol':
         specifier: workspace:*
         version: link:../protocol
@@ -4554,6 +4563,9 @@ packages:
   binaryen@130.0.0:
     resolution: {integrity: sha512-XDrb+zql0RbFPKgj7MuH9zOc78R3Fa/P/VSGnnpdwYsvNZPWjcMYMdAkKCOQEL2A7yqgjSMTDRFp6gfSDW+/QQ==}
     hasBin: true
+
+  bmp-ts@1.2.0:
+    resolution: {integrity: sha512-+4SpFsTOqmFCmfhyDRVp1p9B6TTKmMXalz3HQDI8KZnK5EK0C1HqxLyHcTL/AMivqy0jrd74JLQ1sTbsl4cwIA==}
 
   bn.js@4.12.5:
     resolution: {integrity: sha512-3aRg6/JxfffFD+OlOjOFR3Vo79l39ooBTFucxx+MT3dhCtzn3EmiUPQo+6/OZuI2jbXi3YKgmiTFBgChQMwIRQ==}
@@ -9903,6 +9915,8 @@ snapshots:
   bignumber.js@9.3.1: {}
 
   binaryen@130.0.0: {}
+
+  bmp-ts@1.2.0: {}
 
   bn.js@4.12.5: {}
 

@@ -44,6 +44,7 @@
   },
   "dependencies": {
     "@cohub/infra": "workspace:*",
+    "@cohub/media": "workspace:*",
     "@cohub/protocol": "workspace:*",
     "@earendil-works/pi-ai": "catalog:"
   },
