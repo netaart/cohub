@@ -63,6 +63,7 @@ export async function getSpaceSandbox(input: { spaceId: string }) {
     sandbox: {
       provider?: "cloud" | "local" | string | null;
       status: string;
+      machineId?: string | null;
       podName?: string | null;
       lastActivityAt?: string | null;
       meta?: Record<string, unknown> | null;

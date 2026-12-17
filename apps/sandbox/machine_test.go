@@ -8,7 +8,7 @@ import (
 )
 
 func TestMachineRouterChecksScopes(t *testing.T) {
-	router := machineRouter{"space-1": &machineSpace{}}
+	router := &machineRouter{spaces: map[string]*machineSpace{"space-1": {}}}
 	cases := []struct {
 		name   string
 		space  string

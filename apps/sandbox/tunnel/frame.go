@@ -47,6 +47,13 @@ type Frame struct {
 	Reason  string            `json:"reason,omitempty"`
 	Proto   int               `json:"proto,omitempty"`
 	Window  int64             `json:"window,omitempty"`
+	Spaces  []Serving         `json:"spaces,omitempty"`
+}
+
+// Serving is what a machine reports about one Space it was asked to serve.
+type Serving struct {
+	SpaceID string `json:"spaceId"`
+	Error   string `json:"error,omitempty"`
 }
 
 // Pin binds a file request to the path, and the read to the file version, its

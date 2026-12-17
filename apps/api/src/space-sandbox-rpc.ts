@@ -51,6 +51,7 @@ async function resolveConnectionOptions(spaceId: string): Promise<SandboxConnect
       sandbox,
       signingKey: config.appEncryptionKey,
       workerSecret: config.workerSecret,
+      relay: config.relay,
     });
   } catch (error) {
     if (error instanceof SandboxConnectionConfigError) throw new SandboxOfflineError(spaceId, error);

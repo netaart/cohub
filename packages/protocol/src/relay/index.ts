@@ -6,6 +6,11 @@
 
 export const RELAY_PROTOCOL = 1;
 export const RELAY_AUDIENCE = "cohub-relay";
+/** Audience of the tokens the relay signs when it reports a machine's state to the API. */
+export const RELAY_CALLBACK_AUDIENCE = "cohub-relay-callback";
+/** Machines and the relay authenticate to the API in their own headers, never as a user's Bearer. */
+export const MACHINE_CREDENTIAL_HEADER = "x-machine-credential";
+export const RELAY_CALLBACK_HEADER = "x-relay-token";
 
 export const RELAY_BINARY = {
   responseChunk: 1,
@@ -53,14 +58,27 @@ export type RelayPeerClaims = {
   exp: number;
 };
 
+/** The API asking the relay to act on a machine's connection. */
+export type RelayControlClaims = {
+  aud: typeof RELAY_AUDIENCE;
+  kind: "control";
+  sub: string;
+  exp: number;
+};
+
 export type RelayPin = { path: string; version?: string };
 
-export type RelayClaims = RelayMachineClaims | RelayPeerClaims;
+export type RelayClaims = RelayMachineClaims | RelayPeerClaims | RelayControlClaims;
+
+/** What a machine reports about each Space it was asked to serve. */
+export type RelayServing = { spaceId: string; error?: string }[];
 
 export type RelayHeaders = Record<string, string | string[]>;
 
 export type RelayFrame =
   | { t: "registered"; proto: number; window: number }
+  | { t: "sync" }
+  | { t: "serving"; spaces: RelayServing }
   | { t: "hreq"; id: string; space: string; scope: RelayScope[]; method: string; path: string; headers: Record<string, string>; stream?: true; pin?: RelayPin }
   | { t: "hreqend"; id: string }
   | { t: "hack"; id: string; n: number }

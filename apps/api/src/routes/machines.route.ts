@@ -1,0 +1,91 @@
+import { Hono, type Context } from "hono";
+import { MACHINE_CREDENTIAL_HEADER, RELAY_CALLBACK_HEADER, type RelayServing } from "@cohub/protocol/relay";
+import { verifyRelayCallbackToken } from "@cohub/sandbox-client";
+import {
+  authenticateMachine,
+  enrollMachine,
+  issueMachineToken,
+  machineAssignments,
+  machineConnected,
+  machineDisconnected,
+  MachineRequestError,
+  machineServing,
+  parseEnrollInput,
+  requireRelay,
+} from "../machines.js";
+
+const router = new Hono();
+
+async function guarded(c: Context, run: () => Promise<Response>) {
+  try {
+    return await run();
+  } catch (error) {
+    if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
+    throw error;
+  }
+}
+
+router.post("/enroll", (c) => guarded(c, async () => {
+  const input = parseEnrollInput(await c.req.json().catch(() => null));
+  if (typeof input === "string") return c.json({ message: input }, 400);
+  return c.json(await enrollMachine(input), 201);
+}));
+
+router.post("/token", (c) => guarded(c, async () => {
+  const machine = await authenticateMachine(c.req.header(MACHINE_CREDENTIAL_HEADER));
+  const body = await c.req.json().catch(() => null) as { version?: unknown } | null;
+  return c.json(await issueMachineToken(machine, typeof body?.version === "string" ? body.version : undefined));
+}));
+
+router.get("/spaces", (c) => guarded(c, async () => {
+  const machine = await authenticateMachine(c.req.header(MACHINE_CREDENTIAL_HEADER));
+  return c.json(await machineAssignments(machine.id));
+}));
+
+function relayMachine(c: Context): string | Response {
+  const machineId = verifyRelayCallbackToken(requireRelay().secret, c.req.header(RELAY_CALLBACK_HEADER));
+  return machineId ?? c.json({ message: "unauthorized" }, 401);
+}
+
+const connectionId = (body: { connectionId?: unknown } | null) =>
+  typeof body?.connectionId === "string" && body.connectionId.length <= 64 ? body.connectionId : null;
+
+function parseServing(value: unknown): RelayServing | null {
+  if (!Array.isArray(value) || value.length > 1000) return null;
+  const serving: RelayServing = [];
+  for (const item of value as Array<{ spaceId?: unknown; error?: unknown }>) {
+    if (typeof item?.spaceId !== "string") return null;
+    serving.push(typeof item.error === "string" && item.error ? { spaceId: item.spaceId, error: item.error } : { spaceId: item.spaceId });
+  }
+  return serving;
+}
+
+router.post("/relay/connected", (c) => guarded(c, async () => {
+  const machineId = relayMachine(c);
+  if (machineId instanceof Response) return machineId;
+  const id = connectionId(await c.req.json().catch(() => null));
+  if (!id) return c.json({ message: "connectionId is required" }, 400);
+  return await machineConnected(machineId, id) ? c.json({ ok: true }) : c.json({ message: "machine was removed" }, 404);
+}));
+
+router.post("/relay/serving", (c) => guarded(c, async () => {
+  const machineId = relayMachine(c);
+  if (machineId instanceof Response) return machineId;
+  const body = await c.req.json().catch(() => null) as { connectionId?: unknown; spaces?: unknown } | null;
+  const id = connectionId(body);
+  const serving = parseServing(body?.spaces);
+  if (!id || !serving) return c.json({ message: "connectionId and spaces are required" }, 400);
+  await machineServing(machineId, id, serving);
+  return c.json({ ok: true });
+}));
+
+router.post("/relay/disconnected", (c) => guarded(c, async () => {
+  const machineId = relayMachine(c);
+  if (machineId instanceof Response) return machineId;
+  const id = connectionId(await c.req.json().catch(() => null));
+  if (!id) return c.json({ message: "connectionId is required" }, 400);
+  await machineDisconnected(machineId, id);
+  return c.json({ ok: true });
+}));
+
+export default router;

@@ -7,9 +7,19 @@ export { MachineTunnel };
 export type Env = {
   MACHINE: DurableObjectNamespace<MachineTunnel>;
   RELAY_TOKEN_SECRET?: string;
+  /** Where the relay reports machines connecting, what they serve and disconnecting; unset in isolated tests. */
+  API_URL?: string;
 };
 
 const SPACE_PATH = /^\/spaces\/([0-9a-f-]{36})\/(files|session)$/;
+const CONTROL_PATH = /^\/internal\/machines\/([0-9a-f-]{36})\/(evict|sync)$/;
+
+/** Response headers a machine may set on a file; the relay sets the rest itself. */
+const FILE_RESPONSE_HEADERS = ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"];
+const CORS_HEADERS = {
+  "access-control-allow-origin": "*",
+  "access-control-expose-headers": "content-range, accept-ranges, content-length, content-disposition",
+};
 
 /** Request headers a machine may see; everything else (cookies, credentials, edge metadata) stays here. */
 const FORWARDED_HEADERS = ["range", "if-range", "if-none-match", "if-modified-since", "content-type", "content-length"];
@@ -28,8 +38,59 @@ async function machine(request: Request, env: Env): Promise<Response> {
   if (!isUpgrade(request)) return json(426, { error: "WebSocket upgrade required" });
   const claims = await verifyRelayToken(bearer(request), env.RELAY_TOKEN_SECRET);
   if (claims?.kind !== "machine") return json(401, { error: "A valid machine relay token is required" });
-  const forwarded = new Request("https://tunnel/machine", { headers: { upgrade: "websocket", [TUNNEL_HEADERS.role]: "machine" } });
+  const forwarded = new Request("https://tunnel/machine", {
+    headers: { upgrade: "websocket", [TUNNEL_HEADERS.role]: "machine", [TUNNEL_HEADERS.machine]: claims.sub },
+  });
   return tunnel(env, claims.sub).fetch(forwarded);
+}
+
+async function control(request: Request, env: Env, machineId: string, action: string): Promise<Response> {
+  if (request.method !== "POST") return json(405, { error: "Method not allowed" });
+  const claims = await verifyRelayToken(bearer(request), env.RELAY_TOKEN_SECRET);
+  if (claims?.kind !== "control" || claims.sub !== machineId) return json(401, { error: "A valid control token is required" });
+  return tunnel(env, machineId).fetch(new Request("https://tunnel/control", {
+    method: "POST",
+    headers: { [TUNNEL_HEADERS.role]: "control", [TUNNEL_HEADERS.action]: action },
+  }));
+}
+
+function attachment(name: string): string {
+  const fallback = name.replace(/[^\x20-\x7e]|["\\]/g, "_");
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`;
+}
+
+/**
+ * A file is user content on a Cohub origin, served to any page holding its link: it never runs there,
+ * never leaks its link as a referrer, and opens in place only when it is audio or video.
+ */
+function fileResponse(response: Response, url: URL): Response {
+  const headers = new Headers(CORS_HEADERS);
+  for (const name of FILE_RESPONSE_HEADERS) {
+    const value = response.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  if (response.ok) {
+    const path = url.searchParams.get("path") ?? "";
+    const media = /^(audio|video)\//.test(headers.get("content-type") ?? "");
+    headers.set("content-disposition", media && url.searchParams.get("download") !== "1" ? "inline" : attachment(path.slice(path.lastIndexOf("/") + 1) || "file"));
+  }
+  headers.set("cache-control", "private, no-store");
+  headers.set("content-security-policy", "sandbox");
+  headers.set("x-content-type-options", "nosniff");
+  headers.set("referrer-policy", "no-referrer");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+function preflight(): Response {
+  return new Response(null, {
+    status: 204,
+    headers: {
+      ...CORS_HEADERS,
+      "access-control-allow-methods": "GET, HEAD, PUT",
+      "access-control-allow-headers": "authorization, range, if-range, if-none-match, content-type",
+      "access-control-max-age": "86400",
+    },
+  });
 }
 
 function neededScope(kind: string, method: string): RelayScope | null {
@@ -40,6 +101,15 @@ function neededScope(kind: string, method: string): RelayScope | null {
 }
 
 async function peer(request: Request, env: Env, url: URL, spaceId: string, kind: string): Promise<Response> {
+  if (kind === "files") {
+    if (request.method === "OPTIONS") return preflight();
+    const response = await peerRequest(request, env, url, spaceId, kind);
+    return fileResponse(response, url);
+  }
+  return peerRequest(request, env, url, spaceId, kind);
+}
+
+async function peerRequest(request: Request, env: Env, url: URL, spaceId: string, kind: string): Promise<Response> {
   const token = bearer(request) ?? url.searchParams.get("token");
   const claims = await verifyRelayToken(token, env.RELAY_TOKEN_SECRET);
   if (claims?.kind !== "peer") return json(401, { error: "A valid relay token is required" });
@@ -54,6 +124,7 @@ async function peer(request: Request, env: Env, url: URL, spaceId: string, kind:
 
   const query = new URLSearchParams(url.search);
   query.delete("token");
+  query.delete("download");
   const search = query.toString();
   const headers = new Headers({
     [TUNNEL_HEADERS.role]: kind === "session" ? "session" : "http",
@@ -82,6 +153,8 @@ export default {
     if (url.pathname === "/machine") return machine(request, env);
     const match = SPACE_PATH.exec(url.pathname);
     if (match) return peer(request, env, url, match[1] as string, match[2] as string);
+    const controlMatch = CONTROL_PATH.exec(url.pathname);
+    if (controlMatch) return control(request, env, controlMatch[1] as string, controlMatch[2] as string);
     return json(404, { error: "Not found" });
   },
 } satisfies ExportedHandler<Env>;

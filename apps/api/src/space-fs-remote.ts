@@ -16,6 +16,7 @@ import { FsPaginationError, pageDirectory } from "./fs-pagination.js";
 import type { RangeFile } from "./lib/file-range.js";
 import { localFileUrls } from "./local-file-urls.js";
 import { callSandboxRpc, getSandboxCapabilities, SandboxOfflineError } from "./space-sandbox-rpc.js";
+import { getSpaceSandboxBySpaceId } from "./space-sandboxes.js";
 
 // Local-sandbox filesystem backend. Mirrors the direct (PVC) backend's public
 // surface so routes stay provider-agnostic, but every operation is served over
@@ -30,9 +31,9 @@ function assertFullVisibility(visibility: SpaceFsVisibility = "full") {
   }
 }
 
-function sandboxFs(spaceId: string, { scope, stream }: { scope?: string; stream?: boolean } = {}) {
+function sandboxFs(spaceId: string, { scope, stream, machineId }: { scope?: string; stream?: boolean; machineId?: string | null } = {}) {
   return createSandboxSpaceFs({
-    streamUrls: stream ? (path, version) => localFileUrls(spaceId, path, version) : undefined,
+    streamUrls: stream ? (path, version) => localFileUrls(spaceId, path, version, machineId) : undefined,
     call: (method, params, options) => callSandboxRpc(spaceId, method, params, options),
     features: () => getSandboxCapabilities(spaceId),
     pageLegacy: (tree, options, truncated) => pageDirectory(tree, scope ?? spaceId, options, { truncated }),
@@ -62,9 +63,15 @@ export function listSpaceDirectory(
 
 type ReadOptions = { visibility?: SpaceFsVisibility; stream?: boolean };
 
-export function readSpaceFile(spaceId: string, path: string, options?: ReadOptions) {
+/** Stream links need to know whether a machine serves the Space. */
+async function streamingFs(spaceId: string, options?: ReadOptions) {
+  const machineId = options?.stream ? (await getSpaceSandboxBySpaceId(spaceId))?.machineId : null;
+  return sandboxFs(spaceId, { ...options, machineId });
+}
+
+export async function readSpaceFile(spaceId: string, path: string, options?: ReadOptions) {
   assertFullVisibility(options?.visibility);
-  return guard(sandboxFs(spaceId, options).read(path));
+  return guard((await streamingFs(spaceId, options)).read(path));
 }
 
 export function statSpaceEntry(spaceId: string, path: string, options?: { visibility?: SpaceFsVisibility }) {
@@ -72,9 +79,9 @@ export function statSpaceEntry(spaceId: string, path: string, options?: { visibi
   return guard(sandboxFs(spaceId).stat(path));
 }
 
-export function readSpaceFiles(spaceId: string, paths: string[], options?: ReadOptions) {
+export async function readSpaceFiles(spaceId: string, paths: string[], options?: ReadOptions) {
   assertFullVisibility(options?.visibility);
-  return guard(sandboxFs(spaceId, options).readMany(paths));
+  return guard((await streamingFs(spaceId, options)).readMany(paths));
 }
 
 export function statSpaceFileVersion(spaceId: string, path: string) {
@@ -120,6 +127,20 @@ function streamChunks(spaceId: string, path: string, version: string, offset: nu
       if (!remaining) controller.close();
     },
   }, { highWaterMark: 0 });
+}
+
+/** A machine serves downloads itself, through the relay: a link pinned to the file's current version. */
+export async function relayDownloadUrl(spaceId: string, path: string, options?: { visibility?: SpaceFsVisibility }): Promise<string | null> {
+  const machineId = (await getSpaceSandboxBySpaceId(spaceId))?.machineId;
+  if (!machineId) return null;
+  assertFullVisibility(options?.visibility);
+  const safePath = assertSafeRelativePath(path);
+  const stat = await callSandboxRpc(spaceId, "fs.stat", { path: safePath }).catch((error) => {
+    throw toSpaceFsError(error);
+  });
+  if (!stat.exists) throw new SpaceFsError(404, "path_not_found", "File not found.");
+  if (stat.isDirectory || stat.isFile === false) throw new SpaceFsError(400, "not_a_file", "Expected a regular file.");
+  return stat.readVersion ? localFileUrls(spaceId, safePath, stat.readVersion, machineId).downloadUrl : null;
 }
 
 export async function downloadSpaceFile(

@@ -156,6 +156,7 @@ async function resolveSandboxWsUrl(spaceId: string): Promise<SandboxConnectionOp
     sandbox,
     signingKey: env.APP_ENCRYPTION_KEY,
     workerSecret: env.WORKER_SECRET,
+    relay: env.RELAY_URL && env.RELAY_TOKEN_SECRET ? { url: env.RELAY_URL, secret: env.RELAY_TOKEN_SECRET } : undefined,
   });
 }
 

@@ -55,6 +55,8 @@ export type AppConfig = {
   checkpointCacheSubpath: string;
   configsSubpath: string;
   platformConfigRoot: string;
+  /** The relay machines connect through; unset where machines are unavailable. */
+  relay?: { url: string; secret: string };
   rtcTurnKeyId?: string;
   rtcTurnKeyApiToken?: string;
   rtcSfuAppId?: string;
@@ -259,6 +261,9 @@ export const config: AppConfig = {
   checkpointCacheSubpath: process.env.CHECKPOINT_CACHE_SUBPATH ?? `${process.env.SPACE_STORAGE_SUBPATH ?? (env === "prod" ? "cohub-prod" : "cohub-dev")}/checkpoints`,
   configsSubpath: process.env.CONFIGS_SUBPATH ?? (env === "prod" ? "configs/prod" : "configs/dev"),
   platformConfigRoot: process.env.PLATFORM_CONFIG_ROOT ?? "/configs",
+  relay: process.env.RELAY_URL?.trim() && process.env.RELAY_TOKEN_SECRET?.trim()
+    ? { url: process.env.RELAY_URL.trim(), secret: process.env.RELAY_TOKEN_SECRET.trim() }
+    : undefined,
   rtcTurnKeyId: process.env.RTC_TURN_KEY_ID?.trim() || undefined,
   rtcTurnKeyApiToken: process.env.RTC_TURN_KEY_API_TOKEN?.trim() || undefined,
   rtcSfuAppId: process.env.RTC_SFU_APP_ID?.trim() || undefined,

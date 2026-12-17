@@ -1,10 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -12,7 +14,9 @@ import (
 	"os/signal"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/cohub/apps/sandbox/env"
 	"github.com/cohub/apps/sandbox/local"
@@ -21,25 +25,120 @@ import (
 	"github.com/cohub/apps/sandbox/ws"
 )
 
-// machineConfig is written by the CLI: the relay this machine dials and the
-// folders it serves, one per Space.
+// machineConfig is written by `cohub machine up` when it pairs the machine.
+// The credential is this machine's alone; Cohub keeps only its hash.
 type machineConfig struct {
-	RelayURL string `json:"relayUrl"`
-	Spaces   []struct {
-		SpaceID string `json:"spaceId"`
-		Root    string `json:"root"`
-	} `json:"spaces"`
+	APIURL     string `json:"apiUrl"`
+	MachineID  string `json:"machineId"`
+	Name       string `json:"name"`
+	Credential string `json:"credential"`
+}
+
+const machineCredentialHeader = "x-machine-credential"
+
+func loadMachineConfig(path string) (machineConfig, error) {
+	var config machineConfig
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return config, fmt.Errorf("read machine config: %w", err)
+	}
+	if err := json.Unmarshal(raw, &config); err != nil {
+		return config, fmt.Errorf("parse machine config %s: %w", path, err)
+	}
+	if strings.TrimSpace(config.APIURL) == "" || !strings.HasPrefix(config.Credential, "chm_") {
+		return config, fmt.Errorf("machine config %s has no apiUrl or credential; pair the machine with cohub machine up", path)
+	}
+	return config, nil
+}
+
+// machineAPI is the machine's side of /api/machines: its relay token and the
+// folders it serves.
+type machineAPI struct {
+	base       string
+	credential string
+	client     *http.Client
+}
+
+// errMachineRemoved means Cohub no longer knows this credential.
+var errMachineRemoved = &tunnel.FatalError{Code: tunnel.CloseRevoked, Reason: "this machine was removed from Cohub; pair it again with cohub machine up"}
+
+func (a machineAPI) call(ctx context.Context, method, path string, body, out interface{}) error {
+	var payload io.Reader
+	if body != nil {
+		data, err := json.Marshal(body)
+		if err != nil {
+			return err
+		}
+		payload = bytes.NewReader(data)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(a.base, "/")+path, payload)
+	if err != nil {
+		return err
+	}
+	request.Header.Set(machineCredentialHeader, a.credential)
+	if body != nil {
+		request.Header.Set("content-type", "application/json")
+	}
+	response, err := a.client.Do(request)
+	if err != nil {
+		return err
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusUnauthorized {
+		return errMachineRemoved
+	}
+	if response.StatusCode != http.StatusOK {
+		message, _ := io.ReadAll(io.LimitReader(response.Body, 1024))
+		return fmt.Errorf("%s %s: HTTP %d: %s", method, path, response.StatusCode, strings.TrimSpace(string(message)))
+	}
+	return json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(out)
+}
+
+func (a machineAPI) token(ctx context.Context) (string, string, error) {
+	var result struct {
+		Token    string `json:"token"`
+		RelayURL string `json:"relayUrl"`
+	}
+	if err := a.call(ctx, http.MethodPost, "/api/machines/token", map[string]string{"version": buildVersion}, &result); err != nil {
+		return "", "", err
+	}
+	return result.RelayURL, result.Token, nil
+}
+
+type assignment struct {
+	SpaceID string `json:"spaceId"`
+	Root    string `json:"root"`
+}
+
+func (a machineAPI) spaces(ctx context.Context) ([]assignment, error) {
+	var result struct {
+		Spaces []assignment `json:"spaces"`
+	}
+	err := a.call(ctx, http.MethodGet, "/api/machines/spaces", nil, &result)
+	return result.Spaces, err
 }
 
 type machineSpace struct {
+	root       string
 	dispatcher *rpc.Dispatcher
 	session    *ws.Server
+	close      func()
 }
 
-type machineRouter map[string]*machineSpace
+// machineRouter routes peer streams to the Spaces this machine serves now.
+type machineRouter struct {
+	mu     sync.RWMutex
+	spaces map[string]*machineSpace
+}
 
-func (r machineRouter) HTTP(space string, scope []string, pin *tunnel.Pin, method, path string) (http.Handler, int, string) {
-	served := r[space]
+func (r *machineRouter) space(id string) *machineSpace {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.spaces[id]
+}
+
+func (r *machineRouter) HTTP(space string, scope []string, pin *tunnel.Pin, method, path string) (http.Handler, int, string) {
+	served := r.space(space)
 	if served == nil {
 		return nil, http.StatusNotFound, "This machine does not serve the Space"
 	}
@@ -65,8 +164,8 @@ func (r machineRouter) HTTP(space string, scope []string, pin *tunnel.Pin, metho
 	return local.Files(served.dispatcher, pin.Version), 0, ""
 }
 
-func (r machineRouter) Session(space string, scope []string, path string) (tunnel.SessionFunc, string) {
-	served := r[space]
+func (r *machineRouter) Session(space string, scope []string, path string) (tunnel.SessionFunc, string) {
+	served := r.space(space)
 	if served == nil {
 		return nil, "This machine does not serve the Space"
 	}
@@ -78,77 +177,182 @@ func (r machineRouter) Session(space string, scope []string, path string) (tunne
 	}, ""
 }
 
-func loadMachineConfig(path string) (machineConfig, error) {
-	var config machineConfig
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return config, fmt.Errorf("read machine config: %w", err)
-	}
-	if err := json.Unmarshal(raw, &config); err != nil {
-		return config, fmt.Errorf("parse machine config %s: %w", path, err)
-	}
-	if strings.TrimSpace(config.RelayURL) == "" {
-		return config, fmt.Errorf("machine config %s has no relayUrl", path)
-	}
-	return config, nil
+// machine serves the Spaces Cohub assigns to it, each with its own fence,
+// file watcher, processes and mounts.
+type machine struct {
+	logger   *slog.Logger
+	api      machineAPI
+	hostname string
+	router   *machineRouter
+	syncs    chan struct{}
+	mu       sync.Mutex
+	send     func(tunnel.Frame) error
 }
 
-// runMachine serves every Space bound to this machine over one relay tunnel
-// and returns the process exit code.
+func (m *machine) requestSync() {
+	select {
+	case m.syncs <- struct{}{}:
+	default:
+	}
+}
+
+func (m *machine) connected(send func(tunnel.Frame) error) {
+	m.mu.Lock()
+	m.send = send
+	m.mu.Unlock()
+	m.requestSync()
+}
+
+func (m *machine) disconnected() {
+	m.mu.Lock()
+	m.send = nil
+	m.mu.Unlock()
+}
+
+// syncLoop fetches the assignments, serves them, and reports what it serves.
+// A failed fetch is retried; the API also asks again whenever they change.
+func (m *machine) syncLoop(ctx context.Context) {
+	retry := time.NewTimer(time.Hour)
+	retry.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-m.syncs:
+		case <-retry.C:
+		}
+		fetchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		assignments, err := m.api.spaces(fetchCtx)
+		cancel()
+		if err != nil {
+			if ctx.Err() == nil {
+				m.logger.Warn("failed to fetch this machine's Spaces", slog.String("error", err.Error()))
+				retry.Reset(10 * time.Second)
+			}
+			continue
+		}
+		serving := m.reconcile(assignments)
+		m.mu.Lock()
+		send := m.send
+		m.mu.Unlock()
+		if send != nil {
+			if err := send(tunnel.Frame{T: "serving", Spaces: serving}); err != nil {
+				m.logger.Warn("failed to report served Spaces", slog.String("error", err.Error()))
+			}
+		}
+	}
+}
+
+func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
+	wanted := map[string]string{}
+	for _, item := range assignments {
+		if _, duplicate := wanted[item.SpaceID]; !duplicate {
+			wanted[item.SpaceID] = item.Root
+		}
+	}
+	m.router.mu.Lock()
+	var stale []*machineSpace
+	for id, served := range m.router.spaces {
+		if root, ok := wanted[id]; !ok || root != served.root {
+			stale = append(stale, served)
+			delete(m.router.spaces, id)
+		}
+	}
+	m.router.mu.Unlock()
+	for _, served := range stale {
+		served.close()
+	}
+
+	serving := make([]tunnel.Serving, 0, len(wanted))
+	for id, root := range wanted {
+		if m.router.space(id) == nil {
+			served, err := m.serve(id, root)
+			if err != nil {
+				m.logger.Error("cannot serve Space", slog.String("spaceId", id), slog.String("root", root), slog.String("error", err.Error()))
+				serving = append(serving, tunnel.Serving{SpaceID: id, Error: err.Error()})
+				continue
+			}
+			m.router.mu.Lock()
+			m.router.spaces[id] = served
+			m.router.mu.Unlock()
+		}
+		serving = append(serving, tunnel.Serving{SpaceID: id})
+	}
+	return serving
+}
+
+func (m *machine) serve(spaceID, root string) (*machineSpace, error) {
+	logger := m.logger.With(slog.String("spaceId", spaceID))
+	cfg, err := env.LoadLocalWorkspace(spaceID, root)
+	if err != nil {
+		return nil, err
+	}
+	// Ports belong to the machine; per-Space port watching would report each port to every Space.
+	cfg.PublicPorts = nil
+	if err := rpc.ClearMounts(cfg); err != nil {
+		logger.Warn("failed to clear mounts", slog.String("error", err.Error()))
+	}
+	sandbox := buildRuntime(logger, cfg, &prepareState{status: "ready"}, nil, m.hostname, nil, nil)
+	sandbox.server.SetFSResyncOnAttach(true)
+	logger.Info("serving Space", slog.String("workspaceDir", cfg.WorkspaceDir))
+	return &machineSpace{
+		root:       root,
+		dispatcher: sandbox.dispatcher,
+		session:    sandbox.server,
+		close: func() {
+			sandbox.close()
+			if err := rpc.ClearMounts(cfg); err != nil {
+				logger.Warn("failed to clear mounts", slog.String("error", err.Error()))
+			}
+			logger.Info("stopped serving Space")
+		},
+	}, nil
+}
+
+func (m *machine) closeAll() {
+	m.router.mu.Lock()
+	spaces := m.router.spaces
+	m.router.spaces = map[string]*machineSpace{}
+	m.router.mu.Unlock()
+	for _, served := range spaces {
+		served.close()
+	}
+}
+
+// runMachine serves this machine's Spaces over one relay tunnel and returns
+// the process exit code: 3 when Cohub refused the machine for good.
 func runMachine(logger *slog.Logger, configPath string) int {
-	token := strings.TrimSpace(os.Getenv("COHUB_RELAY_TOKEN"))
-	_ = os.Unsetenv("COHUB_RELAY_TOKEN")
 	_ = os.Unsetenv("COHUB_LOCAL_TOKEN")
 	_ = os.Setenv("COHUB_SANDBOX_VERSION", buildVersion)
 	// A physical screen belongs to the machine, not to whichever Space starts first.
 	_ = os.Unsetenv("COHUB_DISPLAY")
-	if token == "" {
-		logger.Error("machine mode needs COHUB_RELAY_TOKEN")
-		return 1
-	}
 	config, err := loadMachineConfig(configPath)
 	if err != nil {
 		logger.Error("failed to load machine config", slog.String("error", err.Error()))
 		return 1
 	}
+	logger = logger.With(slog.String("machine", config.Name))
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 	hostname, _ := os.Hostname()
-	router := machineRouter{}
-	for _, entry := range config.Spaces {
-		spaceLogger := logger.With(slog.String("spaceId", entry.SpaceID))
-		if _, duplicate := router[entry.SpaceID]; duplicate {
-			spaceLogger.Warn("Space listed twice in the machine config; serving the first folder")
-			continue
-		}
-		cfg, err := env.LoadLocalWorkspace(entry.SpaceID, entry.Root)
-		if err != nil {
-			spaceLogger.Error("cannot serve Space", slog.String("root", entry.Root), slog.String("error", err.Error()))
-			continue
-		}
-		// Ports belong to the machine too; per-Space port watching would report each port to every Space.
-		cfg.PublicPorts = nil
-		if err := rpc.ClearMounts(cfg); err != nil {
-			spaceLogger.Warn("failed to clear mounts", slog.String("error", err.Error()))
-		}
-		sandbox := buildRuntime(spaceLogger, cfg, &prepareState{status: "ready"}, nil, hostname, nil, nil)
-		sandbox.server.SetFSResyncOnAttach(true)
-		router[entry.SpaceID] = &machineSpace{dispatcher: sandbox.dispatcher, session: sandbox.server}
-		defer func() {
-			sandbox.close()
-			if err := rpc.ClearMounts(cfg); err != nil {
-				spaceLogger.Warn("failed to clear mounts", slog.String("error", err.Error()))
-			}
-		}()
-		spaceLogger.Info("serving Space", slog.String("workspaceDir", cfg.WorkspaceDir))
+	m := &machine{
+		logger:   logger,
+		api:      machineAPI{base: config.APIURL, credential: config.Credential, client: &http.Client{Timeout: 30 * time.Second}},
+		hostname: hostname,
+		router:   &machineRouter{spaces: map[string]*machineSpace{}},
+		syncs:    make(chan struct{}, 1),
 	}
+	defer m.closeAll()
+	go m.syncLoop(ctx)
 
 	err = tunnel.Run(ctx, tunnel.Options{
-		URL:    config.RelayURL,
-		Token:  func(context.Context) (string, error) { return token, nil },
-		Router: router,
-		Logger: logger,
+		Dial:           m.api.token,
+		Router:         m.router,
+		Logger:         logger,
+		OnConnected:    m.connected,
+		OnDisconnected: m.disconnected,
+		OnSync:         m.requestSync,
 	})
 	var fatal *tunnel.FatalError
 	if errors.As(err, &fatal) {

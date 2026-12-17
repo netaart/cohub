@@ -115,8 +115,7 @@ func startClient(t *testing.T, relay *fakeRelay, router Router) (context.CancelF
 	done := make(chan error, 1)
 	go func() {
 		done <- Run(ctx, Options{
-			URL:    relay.url(),
-			Token:  func(context.Context) (string, error) { return "machine-token", nil },
+			Dial:   func(context.Context) (string, string, error) { return relay.url(), "machine-token", nil },
 			Router: router,
 			Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		})

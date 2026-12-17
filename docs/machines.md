@@ -1,0 +1,40 @@
+# Machines
+
+A machine is a computer a user paired with Cohub. Its sandboxd serves Spaces from folders on it, through
+the [relay](relay.md): Cohub's agent runs in the cloud and works in those folders, and the web opens their
+files, without the machine accepting any inbound connection.
+
+机器是用户与 Cohub 配对的一台电脑。它的 sandboxd 经 [Relay](relay.md) 从本机文件夹提供 Space：Cohub 的 Agent
+在云端运行、在这些文件夹里工作，网页直接打开其中的文件，机器无需接受任何入站连接。
+
+## Pairing
+
+1. A signed-in user asks for a pairing code: `POST /api/me/machines/pairings` →
+   `{ code: "ABCD-EFGH-JKMN", expiresAt }`. A code works once, within 10 minutes.
+2. The machine enrolls with it, unauthenticated: `POST /api/machines/enroll { code, hostname, os, arch,
+   version? }` → `{ machine: { id, name }, credential: "chm_…" }`. The credential is shown only here and
+   the API keeps its SHA-256.
+3. The machine's name comes from its hostname (`Dev-Box.local` → `dev-box`), with `-2`, `-3`… when the
+   owner already has one; the owner may rename it. Names are 1–63 lowercase letters, digits and dashes.
+
+## API
+
+| Route | Who | Does |
+| --- | --- | --- |
+| `GET /api/me/machines` | user | `{ machines, shared }` with each machine's Spaces and grants |
+| `POST /api/me/machines/pairings` | user | a pairing code |
+| `PATCH /api/me/machines/:name` `{ name }` | owner | rename |
+| `DELETE /api/me/machines/:name` | owner | forget it: its Spaces stay, unbound and offline, and the relay drops it |
+| `PUT /api/me/machines/:name/spaces/:spaceId` `{ root }` | owner | serve a local Space the user owns from an absolute folder |
+| `DELETE /api/me/machines/:name/spaces/:spaceId` | owner | stop serving it |
+| `POST /api/machines/enroll` | anyone with a code | pair |
+| `POST /api/machines/token` | machine | a 10-minute relay token and the relay URL |
+| `GET /api/machines/spaces` | machine | `{ spaces: [{ spaceId, root }] }` to serve |
+
+A machine authenticates with `x-machine-credential`, never `Authorization`. One folder serves at most one
+Space on a machine. Changes publish `machines.changed` with the user's lists to the owner and the users
+the machine is shared with.
+
+A Space's status follows its machine: `serving` once the machine reports it serves it, `error` when it
+could not open the folder, `offline` otherwise. Its sandbox row stays `provider = 'local'`, so the API's
+file routes and the agent's tools work unchanged; only the transport is the relay.

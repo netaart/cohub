@@ -18,11 +18,15 @@ import {
   type RelayHeaders,
   type RelayPin,
   type RelayScope,
+  type RelayServing,
 } from "@cohub/protocol/relay";
+import { reportToApi } from "./callbacks.js";
 import type { Env } from "./index.js";
 
 export const TUNNEL_HEADERS = {
   role: "x-cohub-tunnel-role",
+  machine: "x-cohub-machine",
+  action: "x-cohub-action",
   space: "x-cohub-space",
   scope: "x-cohub-scope",
   pin: "x-cohub-pin",
@@ -35,7 +39,8 @@ const PRE_OPEN_MAX = 4 * 1024 * 1024;
 const QUEUE_MARK = 256 * 1024;
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "transfer-encoding", "content-length"]);
 
-type Attachment = { role: "machine"; replaced?: boolean } | { role: "peer"; id: string; opened: boolean };
+type MachineAttachment = { role: "machine"; machineId: string; connectionId: string; replaced?: boolean };
+type Attachment = MachineAttachment | { role: "peer"; id: string; opened: boolean };
 
 type HeadResult = { status: number; headers: RelayHeaders; error?: undefined } | { status: number; error: string };
 
@@ -77,10 +82,14 @@ export class MachineTunnel extends DurableObject<Env> {
   private queues = new Map<string, { frames: Uint8Array[]; bytes: number }>();
   private keepalive: ReturnType<typeof setInterval> | null = null;
   private counter = 0;
+  /** Reports reach the API in the order they happened: connected, then what it serves, then disconnected. */
+  private reports: Promise<unknown> = Promise.resolve();
 
   override async fetch(request: Request): Promise<Response> {
     const role = request.headers.get(TUNNEL_HEADERS.role);
-    if (role === "machine") return this.acceptMachine();
+    const machineId = request.headers.get(TUNNEL_HEADERS.machine) ?? "";
+    if (role === "machine") return this.acceptMachine(machineId);
+    if (role === "control") return this.control(request.headers.get(TUNNEL_HEADERS.action));
     const space = request.headers.get(TUNNEL_HEADERS.space) ?? "";
     const scope = JSON.parse(request.headers.get(TUNNEL_HEADERS.scope) ?? "[]") as RelayScope[];
     if (role === "session") return this.acceptPeer(space, scope);
@@ -92,7 +101,7 @@ export class MachineTunnel extends DurableObject<Env> {
   override async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     const attachment = ws.deserializeAttachment() as Attachment | null;
     if (attachment?.role === "machine") {
-      if (!attachment.replaced) this.fromMachine(ws, message);
+      if (!attachment.replaced) this.fromMachine(ws, attachment, message);
     } else if (attachment?.role === "peer") {
       this.fromPeer(ws, attachment, message);
     }
@@ -101,7 +110,10 @@ export class MachineTunnel extends DurableObject<Env> {
   override async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
     const attachment = ws.deserializeAttachment() as Attachment | null;
     if (attachment?.role === "machine" && !attachment.replaced) {
+      attachment.replaced = true;
+      ws.serializeAttachment(attachment);
       this.dropStreams("The machine disconnected");
+      this.report(attachment, "disconnected", {});
     } else if (attachment?.role === "peer") {
       this.forgetQueue(attachment.id);
       const machine = this.machineSocket();
@@ -144,10 +156,10 @@ export class MachineTunnel extends DurableObject<Env> {
     return `${prefix}${this.counter}-${crypto.randomUUID().slice(0, 8)}`;
   }
 
-  private acceptMachine(): Response {
+  private acceptMachine(machineId: string): Response {
     const previous = this.machineSocket();
     if (previous) {
-      previous.serializeAttachment({ role: "machine", replaced: true } satisfies Attachment);
+      previous.serializeAttachment({ ...(previous.deserializeAttachment() as MachineAttachment), replaced: true } satisfies Attachment);
       this.dropStreams("The machine reconnected");
       try {
         previous.close(RELAY_CLOSE.replaced, "Replaced by a newer connection");
@@ -157,9 +169,48 @@ export class MachineTunnel extends DurableObject<Env> {
     }
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     this.ctx.acceptWebSocket(server, ["machine"]);
-    server.serializeAttachment({ role: "machine" } satisfies Attachment);
+    const attachment: MachineAttachment = { role: "machine", machineId, connectionId: crypto.randomUUID() };
+    server.serializeAttachment(attachment);
     this.send(server, { t: "registered", proto: RELAY_PROTOCOL, window: RELAY_STREAM_WINDOW });
+    this.report(attachment, "connected", {}, (status) => {
+      // The API no longer knows this machine: it was removed, so its connection ends here.
+      if (status === 404) this.evict();
+    });
     return new Response(null, { status: 101, webSocket: client });
+  }
+
+  private report(attachment: MachineAttachment, event: "connected" | "serving" | "disconnected", body: Record<string, unknown>, then?: (status: number) => void) {
+    const sent = this.reports.then(async () => {
+      const status = await reportToApi(this.env, attachment.machineId, event, { connectionId: attachment.connectionId, ...body });
+      then?.(status);
+    });
+    this.reports = sent.catch(() => undefined);
+    this.ctx.waitUntil(this.reports);
+  }
+
+  private control(action: string | null): Response {
+    if (action === "evict") {
+      this.evict();
+      return json(200, { ok: true });
+    }
+    if (action === "sync") {
+      const machine = this.machineSocket();
+      return json(200, { ok: true, online: machine ? this.send(machine, { t: "sync" }) : false });
+    }
+    return json(400, { error: "Unknown action" });
+  }
+
+  private evict() {
+    const machine = this.machineSocket();
+    if (!machine) return;
+    const attachment = machine.deserializeAttachment() as MachineAttachment;
+    machine.serializeAttachment({ ...attachment, replaced: true } satisfies Attachment);
+    this.dropStreams("The machine was removed");
+    try {
+      machine.close(RELAY_CLOSE.revoked, "This machine was removed from Cohub");
+    } catch {
+      // Already closed.
+    }
   }
 
   private acceptPeer(space: string, scope: RelayScope[]): Response {
@@ -208,7 +259,7 @@ export class MachineTunnel extends DurableObject<Env> {
     if (!machine || !this.send(machine, frame)) ws.close(1012, "The machine went offline");
   }
 
-  private fromMachine(machine: WebSocket, message: string | ArrayBuffer) {
+  private fromMachine(machine: WebSocket, attachment: MachineAttachment, message: string | ArrayBuffer) {
     if (typeof message !== "string") {
       this.chunkFromMachine(machine, new Uint8Array(message));
       return;
@@ -216,6 +267,9 @@ export class MachineTunnel extends DurableObject<Env> {
     const frame = parseRelayFrame(message);
     if (!frame) return;
     switch (frame.t) {
+      case "serving":
+        if (Array.isArray(frame.spaces)) this.report(attachment, "serving", { spaces: frame.spaces satisfies RelayServing });
+        return;
       case "hres": {
         const entry = this.pending.get(frame.id);
         if (!entry || entry.headSent) return;

@@ -3,7 +3,7 @@ import { jwtVerify } from "jose";
 
 const keys = new Map<string, Uint8Array>();
 
-function key(secret: string): Uint8Array {
+export function signingKey(secret: string): Uint8Array {
   let value = keys.get(secret);
   if (!value) {
     value = new TextEncoder().encode(secret);
@@ -18,9 +18,9 @@ const isScope = (value: unknown): value is RelayScope => typeof value === "strin
 export async function verifyRelayToken(token: string | null, secret: string | undefined): Promise<RelayClaims | null> {
   if (!token || !secret) return null;
   try {
-    const { payload } = await jwtVerify(token, key(secret), { audience: RELAY_AUDIENCE, algorithms: ["HS256"], requiredClaims: ["exp", "sub"] });
+    const { payload } = await jwtVerify(token, signingKey(secret), { audience: RELAY_AUDIENCE, algorithms: ["HS256"], requiredClaims: ["exp", "sub"] });
     if (typeof payload.sub !== "string" || !payload.sub || typeof payload.exp !== "number") return null;
-    if (payload.kind === "machine") return { aud: RELAY_AUDIENCE, kind: "machine", sub: payload.sub, exp: payload.exp };
+    if (payload.kind === "machine" || payload.kind === "control") return { aud: RELAY_AUDIENCE, kind: payload.kind, sub: payload.sub, exp: payload.exp };
     if (payload.kind !== "peer") return null;
     const { mid, space, scope, path, version } = payload as Record<string, unknown>;
     if (typeof mid !== "string" || !mid || typeof space !== "string" || !space) return null;

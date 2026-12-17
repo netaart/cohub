@@ -33,14 +33,17 @@ type Router interface {
 }
 
 type Options struct {
-	// URL is the relay's machine endpoint, e.g. wss://relay.cohub.live/machine.
-	URL string
-	// Token returns a current machine relay token.
-	Token          func(ctx context.Context) (string, error)
-	Router         Router
-	Logger         *slog.Logger
-	OnConnected    func()
+	// Dial returns the relay's machine endpoint (wss://…/machine) and a current
+	// machine token for the next connection.
+	Dial   func(ctx context.Context) (url, token string, err error)
+	Router Router
+	Logger *slog.Logger
+	// OnConnected runs once the relay registered the machine; send reaches the
+	// relay until the connection ends.
+	OnConnected    func(send func(Frame) error)
 	OnDisconnected func()
+	// OnSync runs when Cohub asks the machine to fetch its Spaces again.
+	OnSync func()
 }
 
 // FatalError is a refusal redialing cannot fix: the machine was revoked, or
@@ -102,12 +105,12 @@ func Run(ctx context.Context, opts Options) error {
 }
 
 func runOnce(parent context.Context, opts Options) error {
-	token, err := opts.Token(parent)
+	url, token, err := opts.Dial(parent)
 	if err != nil {
 		return fmt.Errorf("machine token: %w", err)
 	}
 	dialCtx, cancelDial := context.WithTimeout(parent, dialTimeout)
-	conn, response, err := websocket.Dial(dialCtx, opts.URL, &websocket.DialOptions{
+	conn, response, err := websocket.Dial(dialCtx, url, &websocket.DialOptions{
 		HTTPHeader: http.Header{"Authorization": {"Bearer " + token}},
 	})
 	cancelDial()
@@ -124,6 +127,7 @@ func runOnce(parent context.Context, opts Options) error {
 		ctx:     ctx,
 		logger:  opts.Logger,
 		router:  opts.Router,
+		onSync:  opts.OnSync,
 		window:  DefaultWindow,
 		http:    map[string]*httpStream{},
 		sockets: map[string]*socketStream{},
@@ -149,7 +153,7 @@ func runOnce(parent context.Context, opts Options) error {
 	}
 	opts.Logger.Info("relay tunnel connected", slog.Int("proto", frame.Proto))
 	if opts.OnConnected != nil {
-		opts.OnConnected()
+		opts.OnConnected(func(frame Frame) error { return c.sendJSON(frame) })
 	}
 	if opts.OnDisconnected != nil {
 		defer opts.OnDisconnected()
@@ -189,6 +193,7 @@ type connection struct {
 	ctx     context.Context
 	logger  *slog.Logger
 	router  Router
+	onSync  func()
 	window  int64
 	mu      sync.Mutex
 	http    map[string]*httpStream
@@ -254,6 +259,10 @@ func (c *connection) handleFrame(frame Frame) {
 	case "wclose":
 		if socket := c.socket(frame.ID); socket != nil {
 			socket.peerClosed(websocket.StatusCode(frame.Code), frame.Reason)
+		}
+	case "sync":
+		if c.onSync != nil {
+			go c.onSync()
 		}
 	default:
 		c.logger.Warn("relay sent an unknown frame", slog.String("type", frame.T))

@@ -24,19 +24,26 @@ only verifies them.
 
 | Kind | Claims | Used for |
 | --- | --- | --- |
-| `machine` | `sub` machine id | `GET /machine` (WebSocket) |
+| `machine` | `sub` machine id | `GET /machine` (WebSocket); the API issues it for the machine's credential |
 | `peer` | `sub` actor, `mid` machine id, `space`, `scope` | `/spaces/:space/files`, `/spaces/:space/session` |
+| `control` | `sub` machine id | `POST /internal/machines/:id/evict` and `/sync`, from the API |
 
 Scopes: `files:read` (GET/HEAD `/files`), `files:write` (PUT `/files`), `session` (the agent-sandbox
 protocol over a WebSocket). A peer sends its token as `Authorization: Bearer`, or as `?token=` where it
 cannot set headers (`<video src>`). The relay checks the token, its Space and its scope, forwards only
 range and conditional headers, and the machine checks the scope again. The session path carries
-`process.*` and `rtc.*`, which the loopback API refuses; only the API grants that scope.
+`process.*` and `rtc.*`, which the loopback API refuses; only the API and the agent hold that scope.
 
 A peer token may also carry `path`, and with it `version` (the `readVersion` of `fs.stat`). Such a token
 opens only that file, and a read fails with `412` once the file is no longer that version, so a link never
 splices two versions. File requests stay inside the workspace: the mounts (platform, user and Mod
-skills) are reachable only in a session.
+skills) are reachable only in a session. The API hands these out as a machine Space's file links and
+redirects its downloads to them, so file bytes skip the API.
+
+A file response keeps only the machine's content, range and validator headers. The relay adds
+`content-security-policy: sandbox`, `nosniff`, `no-store`, `referrer-policy: no-referrer` and
+`content-disposition` (inline only for audio and video without `download=1`), and allows any origin,
+since the link itself is the credential.
 
 ## Frames
 
@@ -48,10 +55,12 @@ carry heads and control; binary frames `[kind u8][idLen u8][id][payload]` carry 
 | Direction | Frame |
 | --- | --- |
 | relay → machine | `registered {proto, window}` on connect |
-| relay → machine | `hreq {id, space, scope, method, path, headers, stream?}`, body chunks, `hreqend`, `hcancel` |
+| relay → machine | `hreq {id, space, scope, method, path, headers, stream?, pin?}`, body chunks, `hreqend`, `hcancel` |
 | machine → relay | `hres {id, status, headers}`, response chunks, `hend` / `herr`, `hack {id, n}` |
 | relay → machine | `wopen {id, space, scope, path}`; `wopened` / `werr` back; socket frames and `wclose` both ways |
 | relay → machine | `ack {id, n}` |
+| relay → machine | `sync`: fetch the Spaces to serve again |
+| machine → relay | `serving {spaces: [{spaceId, error?}]}` after each fetch |
 
 Flow control: the machine keeps at most `window` (1 MiB) unacknowledged bytes per stream; the relay
 acknowledges response bytes as the peer's response stream drains them and socket bytes as it hands
@@ -65,28 +74,44 @@ Keepalive is the WebSocket protocol ping, which Cloudflare answers without wakin
 session's own 5-second `sandbox.heartbeat` does wake it. A newer machine connection replaces the old one
 (close `4000`). sandboxd stops redialing after `4000`, and after `4403`, reserved for a revoked machine.
 
-## Machine mode
+## Machines
+
+A machine pairs once (see [machines.md](machines.md)) and keeps a credential in
+`~/.config/cohub/machine.json`; the API stores only its SHA-256.
 
 ```bash
-COHUB_RELAY_TOKEN=<machine token> cohub-sandboxd --machine --config ~/.config/cohub/machine.json
+cohub-sandboxd --machine --config ~/.config/cohub/machine.json
 ```
 
 ```json
-{ "relayUrl": "wss://relay.cohub.live/machine", "spaces": [{ "spaceId": "…", "root": "/path/to/folder" }] }
+{ "apiUrl": "https://api.cohub.live", "machineId": "…", "name": "studio", "credential": "chm_…" }
 ```
 
-One sandboxd serves each listed Space with its own fence, file watcher, processes and mounts. The screen
-and ports belong to the machine, so machine mode shares no physical display and watches no ports.
+sandboxd trades the credential (header `x-machine-credential`) for a 10-minute machine token at
+`POST /api/machines/token` before each dial, which also names the relay. Once connected it fetches its
+Spaces from `GET /api/machines/spaces`, serves each folder with its own fence, file watcher, processes and
+mounts, and answers `serving`. It fetches again on `sync`, which the API sends when a Space is bound or
+unbound. The screen and ports belong to the machine, so no Space shares a physical display or watches
+ports. A `401` from the API means the machine was removed: sandboxd exits with code 3.
 
-Not yet: pairing and machine credentials (sandboxd reads a token from `COHUB_RELAY_TOKEN` and does not
-refresh it), the API minting peer tokens and reporting a Space ready at a relay endpoint, a route for
-`fs.changed` and other watcher events to the web (they reach attached sessions only), revocation, and CORS
-for browser requests.
+The relay reports each machine connection to the API (`POST /api/machines/relay/connected`, `serving`,
+`disconnected`), signing a one-minute token with audience `cohub-relay-callback` in `x-relay-token`; the
+API refuses relay tokens there. Every report names the relay's connection id, and the API ignores one for
+a connection it no longer knows, since a replaced socket closes after its successor connected. Reports
+from one object are sent in order and retried on a `5xx`. A `404` to `connected` means the machine was
+removed, and the relay closes it with `4403`; removing a machine also asks the relay to `evict` it.
+
+A Space a machine serves keeps `provider = 'local'` with `machine_id` and `machine_root` set. The API
+marks it `ready` for `serving` reports and `stopped` on disconnect, and the agent and API reach it at
+`/spaces/:id/session` on the configured relay, never at an address stored on the row. The Gateway path
+refuses a Space a machine serves.
+
+Not yet: `fs.changed` and other watcher events reach attached sessions only, not the web.
 
 ## Development
 
 ```bash
-pnpm --filter @cohub/relay dev        # wrangler dev; set RELAY_TOKEN_SECRET in .dev.vars
+pnpm --filter @cohub/relay dev        # wrangler dev; set RELAY_TOKEN_SECRET and API_URL in .dev.vars
 pnpm --filter @cohub/relay test       # builds sandboxd and runs it against the relay in workerd
 go test ./tunnel/                     # in apps/sandbox
 ```

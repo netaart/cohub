@@ -62,6 +62,8 @@ export const EnvSchema = z.object({
   ENV: z.enum(["dev", "prod"]).default("dev"),
   AGENT_VERSION: z.string().optional(),
   WORKER_SECRET: z.string().optional(),
+  RELAY_URL: z.string().trim().optional(),
+  RELAY_TOKEN_SECRET: z.string().trim().optional(),
   APP_ENCRYPTION_KEY: z.string().min(1),
   SESSIONS_NAMESPACE: z.string().min(1),
   TURN_OBJECT_S3_ENDPOINT: z.string().min(1).default("https://oss-us-west-1-internal.aliyuncs.com"),
