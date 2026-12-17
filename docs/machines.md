@@ -17,6 +17,22 @@ files, without the machine accepting any inbound connection.
 3. The machine's name comes from its hostname (`Dev-Box.local` → `dev-box`), with `-2`, `-3`… when the
    owner already has one; the owner may rename it. Names are 1–63 lowercase letters, digits and dashes.
 
+## CLI
+
+```bash
+cohub machine up                 # pair this computer (signed in), then serve its Spaces; -d for background
+cohub machine pair               # a code for a computer that is not signed in…
+cohub machine up --pair <code>   # …which pairs it there
+cohub machine serve [dir]        # serve a folder as a new local Space (-s for an existing one)
+cohub machine unserve [dir]      # stop; the Space stays, offline
+cohub machine                    # your machines, their Spaces, and machines shared with you
+cohub machine status | down | rename <name> <new> | rm <name>
+```
+
+The credential lives in `~/.config/cohub/machine.json` (mode 600), one per Cohub endpoint, beside the
+CLI's sign-in. `up` runs sandboxd in machine mode; set `COHUB_SANDBOXD_BIN` to use a local build.
+`serve` reuses the Space a folder was linked to by `cohub runtime up`.
+
 ## API
 
 | Route | Who | Does |

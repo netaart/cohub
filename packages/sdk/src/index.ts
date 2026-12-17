@@ -70,6 +70,19 @@ export type {
   ByokUser,
 } from "@cohub/protocol";
 export type { ByokProvidersChangedEvent } from "@cohub/protocol/realtime";
+export { MACHINE_NAME_PATTERN, MACHINE_PAIRING_TTL_SECONDS } from "@cohub/protocol";
+export type {
+  Machine,
+  MachineEnrollInput,
+  MachineEnrollment,
+  MachineGrant,
+  MachinePairing,
+  Machines,
+  MachineSpace,
+  MachineUser,
+  SharedMachine,
+} from "@cohub/protocol";
+export type { MachinesChangedEvent } from "@cohub/protocol/realtime";
 export { CONNECTION_AUTHORIZATION_PARAM, CONNECTION_ERROR_CODES, CONNECTION_ERROR_PARAM, CONNECTION_NAME_MAX_LENGTH, CONNECTOR_CHANNELS, CONNECTOR_IDS, capabilityAccess, capabilityLevels, capabilityScopes, connectionTitle, feishuScopeImport, isChannelConnectorId, isConnectorId, scopesForAccess, SPACE_CHANNEL_ERROR_CODES } from "@cohub/protocol";
 export type { ConnectionActionOptions } from "./apis/connection-action.js";
 export type {

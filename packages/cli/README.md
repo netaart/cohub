@@ -221,6 +221,22 @@ local process and remote component status. `down` retains all data and requires 
 when executions remain unconfirmed. `logs --level warn --follow` shows sensitive events;
 foreground startup prints these automatically. Runtime commands never fall back to Home.
 
+## Machines
+
+Pair a computer once, then serve its folders as Spaces: Cohub's agent works in them from the cloud,
+and the web opens their files, through the relay. The computer accepts no inbound connection.
+
+```bash
+cohub machine up -d              # pair this computer (signed in) and serve in the background
+cohub machine serve ./project    # serve a folder as a new local Space; -s <space> for an existing one
+cohub machine                    # machines, their Spaces, and machines shared with you
+cohub machine pair               # a one-time code for a computer that is not signed in
+cohub machine up --pair <code>   # run there to pair it
+cohub machine unserve ./project | status | down | rename <name> <new> | rm <name>
+```
+
+See [Machines](../../docs/machines.md).
+
 ## Chats and prompts
 
 Use `spaces prompt` for immediate sends, delayed sends, one-time schedules, recurring schedules, new Chats, and existing Chats.

@@ -8,6 +8,7 @@ import { PublicAssetsApi } from "./apis/public-assets.js";
 import { SearchApi } from "./apis/search.js";
 import { ReferencesApi } from "./apis/references.js";
 import { ByokApi } from "./apis/byok.js";
+import { MachinesApi } from "./apis/machines.js";
 import { ConnectionsApi } from "./apis/connections.js";
 import { InboxApi } from "./apis/inbox.js";
 import { NotificationsApi } from "./apis/notifications.js";
@@ -45,6 +46,7 @@ export class CohubHttpClient {
   readonly inbox: InboxApi;
   readonly notifications: NotificationsApi;
   readonly byok: ByokApi;
+  readonly machines: MachinesApi;
   readonly connections: ConnectionsApi;
   readonly tasks: TasksApi;
   readonly cronJobs: CronJobsApi;
@@ -87,6 +89,7 @@ export class CohubHttpClient {
     this.inbox = new InboxApi(this.transport);
     this.notifications = new NotificationsApi(this.transport);
     this.byok = new ByokApi(this.transport);
+    this.machines = new MachinesApi(this.transport);
     this.connections = new ConnectionsApi(this.transport);
     this.tasks = new TasksApi(this.transport);
     this.cronJobs = new CronJobsApi(this.transport);

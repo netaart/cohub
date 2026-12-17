@@ -96,12 +96,14 @@ const endpointSuffix = (env: CohubEnvironment, baseUrl = resolveApiBaseUrl({ env
 };
 
 const sessionPath = (env = currentEnv(), baseUrl?: string) => join(CONFIG_DIR, `auth${endpointSuffix(env, baseUrl)}.json`);
+/** A file of this CLI's config for the current Cohub endpoint, like the auth session it belongs with. */
+export const endpointConfigPath = (name: string, extension = "json") => join(CONFIG_DIR, `${name}${endpointSuffix(currentEnv())}.${extension}`);
 const authErrorPath = (env = currentEnv(), baseUrl?: string) => join(CONFIG_DIR, `auth-error${endpointSuffix(env, baseUrl)}.json`);
 const deviceCodePath = (env = currentEnv(), baseUrl?: string) => join(CONFIG_DIR, `device-code${endpointSuffix(env, baseUrl)}.json`);
 const legacyTokenPath = (env = currentEnv(), baseUrl?: string) => join(CONFIG_DIR, `token${endpointSuffix(env, baseUrl)}`);
 const sessionBaseUrl = (session: AuthSession) => session.baseUrl ?? COHUB_ENVIRONMENTS[session.env].apiBaseUrl;
 
-const writePrivateJson = (path: string, value: unknown) => {
+export const writePrivateJson = (path: string, value: unknown) => {
   mkdirSync(CONFIG_DIR, { recursive: true });
   const temporary = `${path}.${randomUUID()}.tmp`;
   try {
