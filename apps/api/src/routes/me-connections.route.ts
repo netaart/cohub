@@ -17,6 +17,7 @@ import {
   connections,
   createConnection,
   getConnectionAuthorization,
+  grantConnectionAuthorization,
   publishConnectionsChanged,
   receiveConnectionCallback,
   redirectUri,
@@ -68,7 +69,8 @@ function parseAuthorizationInput(value: unknown): ConnectionAuthorizationInput |
   if (typeof base === "string") return base;
   if (body?.scopes !== undefined && (!Array.isArray(body.scopes) || !body.scopes.every((scope) => typeof scope === "string"))) return "scopes must be an array of strings";
   if (body?.returnTo !== undefined && typeof body.returnTo !== "string") return "returnTo must be a URL string";
-  return { ...base, scopes: body?.scopes, returnTo: body?.returnTo };
+  if (body?.mobile !== undefined && typeof body.mobile !== "boolean") return "mobile must be a boolean";
+  return { ...base, scopes: body?.scopes, returnTo: body?.returnTo, mobile: body?.mobile };
 }
 
 router.get("/connections", async (c) => {
@@ -112,6 +114,15 @@ router.post("/connections/authorizations/:id/complete", async (c) => {
   const userId = actor(c, { agent: false });
   if (userId instanceof Response) return userId;
   return respond(c, () => completeConnectionAuthorization(userId, c.req.param("id")));
+});
+
+router.post("/connections/authorizations/:id/grant", async (c) => {
+  const userId = actor(c, { agent: false });
+  if (userId instanceof Response) return userId;
+  const body = await c.req.json().catch(() => null) as { code?: unknown } | null;
+  const code = typeof body?.code === "string" ? body.code : "";
+  if (!/^[\w.~-]{1,512}$/.test(code)) return c.json({ message: "code must be the authorization code the app received", code: CODES.inputInvalid }, 400);
+  return respond(c, () => grantConnectionAuthorization(userId, c.req.param("id"), code));
 });
 
 router.patch("/connections/:id", async (c) => {

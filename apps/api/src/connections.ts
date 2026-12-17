@@ -88,6 +88,8 @@ type StoredAuthorization = {
   returnTo: string;
   codeVerifier: string | null;
   fields: string | null;
+  /** A consent the service's mobile app returns, which grant takes the code of. */
+  appRedirectUri?: string;
   installationId?: string;
   target?: string;
   code?: string;
@@ -136,7 +138,7 @@ function withParam(target: string, key: string, value: string): string {
 export async function startConnectionAuthorization(userId: string, input: ConnectionAuthorizationInput): Promise<ConnectionAuthorization> {
   const returnTo = resolveReturnTo(input.returnTo);
   const id = newId();
-  const { url, codeVerifier, scopes, fields, scan } = await connections.authorize({
+  const started = await connections.authorize({
     userId,
     connector: input.connector,
     scopes: input.scopes,
@@ -144,7 +146,9 @@ export async function startConnectionAuthorization(userId: string, input: Connec
     connection: input.connection,
     state: id,
     redirectUri,
+    mobile: input.mobile,
   });
+  const { url, codeVerifier, scopes, fields, scan } = started;
   await create(id, {
     userId,
     connector: input.connector,
@@ -153,6 +157,7 @@ export async function startConnectionAuthorization(userId: string, input: Connec
     codeVerifier: codeVerifier ? box.seal(codeVerifier, sealContext(id)) : null,
     fields: Object.keys(fields).length ? box.seal(JSON.stringify(fields), sealContext(id)) : null,
     ...(input.connection ? { target: input.connection } : {}),
+    ...(started.redirectUri !== redirectUri ? { appRedirectUri: started.redirectUri } : {}),
     ...(scan ? { scan: box.seal(JSON.stringify({ code: scan } satisfies Scan), sealContext(id)) } : {}),
   });
   return { id, connector: input.connector, url, expiresAt: new Date(Date.now() + AUTHORIZATION_TTL_SEC * 1000).toISOString() };
@@ -160,7 +165,7 @@ export async function startConnectionAuthorization(userId: string, input: Connec
 
 export async function receiveConnectionCallback(query: { state?: string; code?: string; error?: string; installationId?: string }): Promise<string> {
   const pending = query.state ? await read(query.state) : null;
-  if (!query.state || !pending || pending.code || pending.connectionId) return withParam(defaultReturnTo, CONNECTION_ERROR_PARAM, "expired");
+  if (!query.state || !pending || pending.code || pending.connectionId || pending.appRedirectUri) return withParam(defaultReturnTo, CONNECTION_ERROR_PARAM, "expired");
   if (await redis.set(redeemedKey(query.state), "1", "EX", AUTHORIZATION_TTL_SEC, "NX") !== "OK") {
     return withParam(defaultReturnTo, CONNECTION_ERROR_PARAM, "expired");
   }
@@ -289,7 +294,7 @@ export async function completeConnectionAuthorization(userId: string, id: string
         connector: current.connector,
         code: box.open(current.code as string, sealContext(id)),
         codeVerifier: current.codeVerifier ? box.open(current.codeVerifier, sealContext(id)) : null,
-        redirectUri,
+        redirectUri: current.appRedirectUri ?? redirectUri,
         scopes: current.scopes,
         fields: {
           ...(current.fields ? JSON.parse(box.open(current.fields, sealContext(id))) as Record<string, string> : {}),
@@ -309,6 +314,19 @@ export async function completeConnectionAuthorization(userId: string, id: string
   }
   await connectionChanged(connection, userId);
   return connection;
+}
+
+/** Completes a consent the service's mobile app returned, with the code the app received. */
+export async function grantConnectionAuthorization(userId: string, id: string, code: string): Promise<Connection> {
+  const pending = await readStarted(userId, id);
+  if (!pending.appRedirectUri || pending.error) {
+    throw new ConnectionError(400, CODES.authorizationInvalid, "This authorization is not waiting for an app's code");
+  }
+  if (await redis.set(redeemedKey(id), "1", "EX", AUTHORIZATION_TTL_SEC, "NX") !== "OK") {
+    throw new ConnectionError(409, CODES.authorizationInvalid, "This authorization is already being completed");
+  }
+  await update(id, { ...pending, code: box.seal(code, sealContext(id)) });
+  return completeConnectionAuthorization(userId, id);
 }
 
 export async function createConnection(userId: string, input: ConnectionCreateInput): Promise<Connection> {

@@ -86,6 +86,7 @@ const FEISHU_SCOPES = "offline_access docx:document:readonly wiki:node:read bita
 const feishu = { tenantTokens: 0, userRefreshes: 0, revoked: new Set<string>(), refreshExpired: false, tenantOutage: false };
 const feishuCalls: Array<{ path: string; query: URLSearchParams; body: Record<string, unknown> | null; auth: string | null }> = [];
 
+const discordGrants: URLSearchParams[] = [];
 const BOT_TOKEN = "MTIzNDU2Nzg5MDEyMzQ1Njc4.GabcDE.abcdefghijklmnopqrstuvwxyz0123456789ab";
 const QQ_SECRET = "qqSecretQqSecret0123";
 const wechat = { scans: [] as Array<Record<string, string>>, calls: [] as string[] };
@@ -199,6 +200,7 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     }
     return json({ ok: false, error: "unknown_method" });
   }
+  if (url.pathname === "/api/oauth2/token") discordGrants.push(init?.body as URLSearchParams);
   if (url.pathname === "/api/oauth2/token") return json({ access_token: "access", refresh_token: "refresh", expires_in: 604800, scope: "identify guilds", token_type: "Bearer" });
   if (url.pathname === "/api/v10/users/@me") return json(DISCORD_USER);
   if (url.pathname === "/api/v10/users/@me/guilds") return json([{ id: "1", name: "Cohub", icon: null, owner: false }]);
@@ -320,6 +322,35 @@ test("authorizations return only to allowed origins, and a declined consent says
   assert.equal((await statusOf("user-c", started.id)).error, "access_denied");
   const unknown = await app.request("/api/connections/oauth/callback?state=nope&code=x");
   assert.equal(new URL(unknown.headers.get("location") as string).searchParams.get("cohub_connection_error"), "expired");
+});
+
+test("Discord's app returns a mobile consent, whose code only the starter grants once", async () => {
+  const started = await call(asUser("user-m"), "POST", "/api/me/connections/authorizations", { connector: "discord", mobile: true });
+  assert.equal(started.status, 201);
+  const { id, url } = await started.json() as { id: string; url: string };
+  const authorize = new URL(url);
+  assert.equal(authorize.searchParams.get("redirect_uri"), "discord-client:/authorize/callback");
+  assert.equal(authorize.searchParams.get("code_challenge_method"), "S256");
+  const web = await app.request(`/api/connections/oauth/callback?state=${id}&code=the-code`);
+  assert.equal(new URL(web.headers.get("location") as string).searchParams.get("cohub_connection_error"), "expired");
+
+  const grant = (userId: string, code: unknown) => call(asUser(userId), "POST", `/api/me/connections/authorizations/${id}/grant`, { code });
+  assert.equal((await grant("user-m", "a b")).status, 400);
+  assert.equal((await grant("user-n", "app-code")).status, 404);
+  const granted = await grant("user-m", "app-code");
+  assert.equal(granted.status, 200);
+  const connection = await granted.json() as { id: string; accountId: string };
+  assert.equal(connection.accountId, DISCORD_USER.id);
+  const exchange = discordGrants.at(-1);
+  assert.deepEqual([exchange?.get("code"), exchange?.get("redirect_uri"), exchange?.get("code_verifier")?.length], ["app-code", "discord-client:/authorize/callback", 43]);
+  assert.equal((await grant("user-m", "app-code")).status, 404);
+
+  const web2 = await consent("user-m");
+  const notMobile = await call(asUser("user-m"), "POST", `/api/me/connections/authorizations/${web2.id}/grant`, { code: "app-code" });
+  assert.equal(notMobile.status, 400);
+  const google = await call(asUser("user-m"), "POST", "/api/me/connections/authorizations", { connector: "google", mobile: true });
+  assert.equal(google.status, 400);
+  await call(asUser("user-m"), "DELETE", `/api/me/connections/${connection.id}`);
 });
 
 test("the user's own agent turns use their connections; Apps and delegated prompts cannot", async () => {
