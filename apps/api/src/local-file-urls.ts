@@ -1,6 +1,9 @@
 import { createSecretBox } from "@cohub/core/security";
+import { spaceSandboxes } from "@cohub/db";
 import { relayFilesUrl, signRelayToken } from "@cohub/sandbox-client";
+import { eq } from "drizzle-orm";
 import { config } from "./config.js";
+import { db } from "./db/index.js";
 
 // Bind playback and download links to one file version, not a Space-wide preview session.
 const tickets = createSecretBox(config.appEncryptionKey, "local-file-stream");
@@ -8,6 +11,12 @@ type Ticket = { path: string; version: string; expiresAt: number };
 const LINK_TTL_SECONDS = 2 * 60 * 60;
 
 export type LocalFileUrls = { url: string; downloadUrl: string; urlExpiresAt: number };
+
+/** The machine that serves a Space, whose file links go to the relay; null for any other Space. */
+export async function servingMachineId(spaceId: string): Promise<string | null> {
+  const [row] = await db.select({ machineId: spaceSandboxes.machineId }).from(spaceSandboxes).where(eq(spaceSandboxes.spaceId, spaceId)).limit(1);
+  return row?.machineId ?? null;
+}
 
 /** A machine serves its files through the relay, so links go there and the bytes skip the API. */
 export function localFileUrls(spaceId: string, path: string, version: string, machineId?: string | null): LocalFileUrls {

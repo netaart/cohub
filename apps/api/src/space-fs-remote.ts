@@ -14,9 +14,8 @@ import { INLINE_UPLOAD_MAX_FILES, LOCAL_SANDBOX_UPLOAD_MAX_FILE_BYTES } from "@c
 import type { SpaceFsVisibility } from "@cohub/core/space-fs";
 import { FsPaginationError, pageDirectory } from "./fs-pagination.js";
 import type { RangeFile } from "./lib/file-range.js";
-import { localFileUrls } from "./local-file-urls.js";
+import { localFileUrls, servingMachineId } from "./local-file-urls.js";
 import { callSandboxRpc, getSandboxCapabilities, SandboxOfflineError } from "./space-sandbox-rpc.js";
-import { getSpaceSandboxBySpaceId } from "./space-sandboxes.js";
 
 // Local-sandbox filesystem backend. Mirrors the direct (PVC) backend's public
 // surface so routes stay provider-agnostic, but every operation is served over
@@ -65,7 +64,7 @@ type ReadOptions = { visibility?: SpaceFsVisibility; stream?: boolean };
 
 /** Stream links need to know whether a machine serves the Space. */
 async function streamingFs(spaceId: string, options?: ReadOptions) {
-  const machineId = options?.stream ? (await getSpaceSandboxBySpaceId(spaceId))?.machineId : null;
+  const machineId = options?.stream ? await servingMachineId(spaceId) : null;
   return sandboxFs(spaceId, { ...options, machineId });
 }
 
@@ -131,7 +130,7 @@ function streamChunks(spaceId: string, path: string, version: string, offset: nu
 
 /** A machine serves downloads itself, through the relay: a link pinned to the file's current version. */
 export async function relayDownloadUrl(spaceId: string, path: string, options?: { visibility?: SpaceFsVisibility }): Promise<string | null> {
-  const machineId = (await getSpaceSandboxBySpaceId(spaceId))?.machineId;
+  const machineId = await servingMachineId(spaceId);
   if (!machineId) return null;
   assertFullVisibility(options?.visibility);
   const safePath = assertSafeRelativePath(path);
