@@ -40,6 +40,14 @@ export function allowMachineRoot(config: MachineConfig, folder: string): Machine
   return next;
 }
 
+/** Stops allowing exactly `folder`; false when it was not an allowed folder. */
+export function disallowMachineRoot(config: MachineConfig, folder: string): boolean {
+  const roots = config.roots.filter((root) => root !== folder);
+  if (roots.length === config.roots.length) return false;
+  writeMachineConfig({ ...config, roots });
+  return true;
+}
+
 export function forgetLocalMachine() {
   rmSync(machineConfigPath(), { force: true });
   rmSync(pidPath(), { force: true });

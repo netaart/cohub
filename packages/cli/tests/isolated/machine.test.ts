@@ -95,6 +95,8 @@ test("serve allows a folder on this computer and makes it a new local Space", as
   const bound = requests.find((request) => request.method === "PUT");
   assert.deepEqual(bound?.body, { root: realpathSync(folder) });
   assert.deepEqual(JSON.parse(readFileSync(machineConfigPath(), "utf8")).roots, [realpathSync(join(home, "allowed")), realpathSync(folder)]);
+  await run("disallow", folder);
+  assert.deepEqual(JSON.parse(readFileSync(machineConfigPath(), "utf8")).roots, [realpathSync(join(home, "allowed"))]);
 
   const before = requests.length;
   await run("serve", folder);

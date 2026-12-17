@@ -10,6 +10,7 @@ import { createClient } from "../client.js";
 import {
   allowMachineRoot,
   currentApiUrl,
+  disallowMachineRoot,
   detectHostname,
   forgetLocalMachine,
   formatMachineLog,
@@ -231,11 +232,31 @@ export function registerMachine(program: Command): void {
       const config = readMachineConfig();
       const pid = runningMachinePid();
       const machine = config ? (await createClient().machines.list().catch(handleHttp)).machines.find((item) => item.id === config.machineId) ?? null : null;
-      if (jsonRequested(options)) return outJson({ paired: Boolean(config), name: config?.name ?? null, pid, machine });
+      if (jsonRequested(options)) return outJson({ paired: Boolean(config), name: config?.name ?? null, pid, allowed: config?.roots ?? [], machine });
       if (!config) return void process.stdout.write("Not paired. Run `cohub machine up`\n");
       if (!machine) return error(`${config.name} was removed from Cohub`, `Remove ${machineConfigPath()} and run \`cohub machine up\` to pair again`);
       process.stdout.write(`${machine.name}  ${machineState(machine)}  ${pid ? `background pid ${pid}` : "not running in the background"}\n`);
       for (const space of machine.spaces) process.stdout.write(`  ${space.status.padEnd(7)}  ${space.name}  ${space.root}${space.error ? `  ${space.error}` : ""}\n`);
+      process.stdout.write(config.roots.length ? `Allowed folders\n${config.roots.map((root) => `  ${root}\n`).join("")}` : "No folders allowed yet. Allow one with `cohub machine allow <dir>`\n");
+    });
+
+  cmd
+    .command("allow [dir]")
+    .description("Let Cohub serve this folder of this computer, and everything in it")
+    .action(async (dir: string | undefined) => {
+      const root = await localFolder(dir);
+      allowMachineRoot(requireLocalMachine(), root);
+      ok(`Allowed ${root}`);
+    });
+
+  cmd
+    .command("disallow [dir]")
+    .description("Stop allowing a folder; Spaces served from inside it go offline")
+    .action(async (dir: string | undefined) => {
+      const config = requireLocalMachine();
+      const root = await realpath(resolve(dir ?? process.cwd())).catch(() => resolve(dir ?? process.cwd()));
+      if (!disallowMachineRoot(config, root)) error(`${root} is not an allowed folder`, `Allowed: ${config.roots.join(", ") || "none"}`);
+      ok(`No longer allowed: ${root}`);
     });
 
   cmd

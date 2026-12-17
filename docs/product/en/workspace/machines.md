@@ -39,8 +39,11 @@ Each folder serves one Space. A folder linked by `cohub runtime up` keeps its Sp
 A computer serves only folders allowed on it, and `cohub machine serve` allows the folder you serve. This limits which folders Cohub opens as Spaces; commands the agent runs are not confined to them. To serve a folder from another device with `cohub machine serve -m <machine> <path>`, allow it on that computer first:
 
 ```bash
-cohub machine up -d --allow-root ~/projects   # this folder and everything in it
+cohub machine allow ~/projects      # this folder and everything in it
+cohub machine disallow ~/projects   # Spaces served from it go offline
 ```
+
+`cohub machine status` lists the folders a computer allows.
 
 `cohub machine unserve ./project` stops serving it. The Space and its Chats stay; it is offline until a machine serves it again.
 

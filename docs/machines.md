@@ -35,8 +35,8 @@ CLI's sign-in. `up` runs sandboxd in machine mode; set `COHUB_SANDBOXD_BIN` to u
 agents then run commands as this computer's user; `--yes` skips the question.
 
 The machine decides what it serves. `machine.json` keeps `roots`, the folders its user allowed:
-`cohub machine serve <dir>` on the computer adds that folder, and `up --allow-root <dir>` adds one ahead
-of a remote `serve -m`. sandboxd re-reads the list whenever the file changes and reports any Space
+`cohub machine serve <dir>` on the computer adds that folder, `allow <dir>` (or `up --allow-root <dir>`)
+adds one ahead of a remote `serve -m`, `disallow <dir>` removes one, and `status` lists them. sandboxd re-reads the list whenever the file changes and reports any Space
 outside it as an error, without saying whether the path exists. The list gates what is served, not what
 commands reach: they run as the user, unconfined.
 
