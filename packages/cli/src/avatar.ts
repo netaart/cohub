@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { LIKE_STICKER_MAX_EDGE, LIKE_STICKER_MAX_FILE_BYTES, type CohubHttpClient, type PublicAssetPurpose } from "@neta-art/cohub";
 
 const loadSharp = async () => (await import("sharp")).default;
@@ -97,7 +97,9 @@ export async function uploadLikeStickerAsset(input: { client: CohubHttpClient; s
 
 /** Same conversion the server applies: oversized or model-rejected images such as BMP become WebP. */
 export async function normalizeChatImageFile(path: string) {
-  const { normalizeImage } = await import("@cohub/media");
+  const { IMAGE_MAX_INPUT_BYTES, normalizeImage } = await import("@cohub/media");
+  const { size } = await stat(path);
+  if (size > IMAGE_MAX_INPUT_BYTES) throw new Error(`${path} is ${size} bytes; images can be at most ${IMAGE_MAX_INPUT_BYTES} bytes`);
   const image = await normalizeImage(await readFile(path)).catch((error: unknown) => {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(`Could not read ${path} as an image (${reason}); use JPEG, PNG, GIF, WebP, BMP, TIFF or AVIF`);
