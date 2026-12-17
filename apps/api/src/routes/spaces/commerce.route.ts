@@ -126,36 +126,33 @@ async function compensateFailedBalanceProvision(input: {
   benefitKey: string;
   benefitCreated: boolean;
 }) {
-  const compensations: Array<{ resource: string; run: () => Promise<unknown> }> = [];
-  if (input.benefitCreated) {
-    compensations.push({
-      resource: "benefit",
-      run: () => input.sdk.admin.benefits.update({
-        benefit_key: input.benefitKey,
-        patch: { business_key: input.businessKey, status: "archived" },
-      }),
-    });
-  }
-  compensations.push({
-    resource: "product",
-    run: () => input.sdk.admin.products.update({
-      product_key: input.productKey,
-      patch: { business_key: input.businessKey, status: "archived" },
-    }),
-  });
-
-  for (const compensation of compensations) {
+  const { sdk, businessKey, productKey, benefitKey } = input;
+  async function compensate(resource: string, run: () => Promise<unknown>) {
     try {
-      await compensation.run();
+      await run();
     } catch (error) {
+      if (resource === "binding" && isBillingApiError(error) && error.status === 404) return;
       logger.error("[space-commerce] failed to compensate Balance provisioning", {
-        resource: compensation.resource,
-        businessKey: input.businessKey,
-        productKey: input.productKey,
-        benefitKey: input.benefitKey,
+        resource, businessKey, productKey, benefitKey,
         error,
       });
     }
+  }
+
+  await compensate("binding", () => sdk.admin.products.unbindBenefit({
+    business_key: businessKey,
+    product_key: productKey,
+    benefit_key: benefitKey,
+  }));
+  await compensate("product", () => sdk.admin.products.update({
+    product_key: productKey,
+    patch: { business_key: businessKey, status: "archived" },
+  }));
+  if (input.benefitCreated) {
+    await compensate("benefit", () => sdk.admin.benefits.update({
+      benefit_key: benefitKey,
+      patch: { business_key: businessKey, status: "archived" },
+    }));
   }
 }
 
@@ -415,10 +412,6 @@ router.post("/:id/commerce/products", async (c) => {
   try {
     const mapping = await requireSpaceCommerceBusiness(spaceId);
     const sdk = await createSpaceCommerceSdk();
-    // Balance products are provisioned private-then-published: Billing rejects
-    // binding a Benefit to a draft product, so the product must already be
-    // active while we bind. Private visibility keeps it out of the public
-    // resolve and checkout paths until provisioning completes.
     const createState = resolveBalanceProductCreateState({
       hasBalance: Boolean(balanceSpec),
       requestedStatus: status,

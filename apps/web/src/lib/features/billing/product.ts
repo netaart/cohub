@@ -233,7 +233,12 @@ export function catalogView(
 	catalog: BillingCatalog,
 	now = Date.now(),
 ): CatalogView {
-	const plans = catalog.plans.filter((plan) => plan.visibility === "public");
+	const plans = catalog.plans.filter(
+		(plan) =>
+			plan.status === "active" &&
+			plan.visibility === "public" &&
+			plan.billingChannel !== "store",
+	);
 	const defaultKey = catalog.defaultPlanProductKey;
 	const freePlan =
 		plans.find((plan) => plan.key === defaultKey) ??

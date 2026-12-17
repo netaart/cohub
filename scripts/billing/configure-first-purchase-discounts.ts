@@ -19,6 +19,7 @@ type Product = {
   name: string;
   status: string;
   visibility: string;
+  billing_channel?: "billing" | "store" | string;
   billing_type: "recurring" | "one_time" | string;
   amount: number;
   meta?: Record<string, unknown>;
@@ -124,6 +125,8 @@ async function main() {
     (product) =>
       product.status === "active" &&
       product.visibility === "public" &&
+      product.billing_channel !== "store" &&
+      product.meta?.giftCard !== true &&
       product.amount > 0 &&
       product.meta?.appName === "cohub",
   );

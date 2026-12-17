@@ -301,6 +301,7 @@ export type BillingCatalogProduct = {
   description: string | null;
   status: string;
   visibility: string;
+  billingChannel?: "billing" | "store";
   billingType: string;
   billingPeriod: string;
   billingIntervalCount: number;
