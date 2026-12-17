@@ -2,3 +2,7 @@ Cohub
 Copyright 2026 Viscept Limited
 
 This product includes software developed by Viscept Limited and contributors.
+
+apps/relay and the relay protocol (packages/protocol/src/relay, apps/sandbox/tunnel)
+are adapted from alma-relay (https://github.com/yetone/alma-relay),
+Copyright (c) 2025-2026 yetone, licensed under the MIT License.

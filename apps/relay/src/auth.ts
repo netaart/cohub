@@ -1,0 +1,50 @@
+import { RELAY_AUDIENCE, RELAY_SCOPES, type RelayClaims, type RelayScope } from "@cohub/protocol/relay";
+import { jwtVerify } from "jose";
+
+const keys = new Map<string, Uint8Array>();
+
+function key(secret: string): Uint8Array {
+  let value = keys.get(secret);
+  if (!value) {
+    value = new TextEncoder().encode(secret);
+    keys.set(secret, value);
+  }
+  return value;
+}
+
+const isScope = (value: unknown): value is RelayScope => typeof value === "string" && (RELAY_SCOPES as readonly string[]).includes(value);
+
+/** A valid relay token's claims, or null for any token this relay did not sign or that expired. */
+export async function verifyRelayToken(token: string | null, secret: string | undefined): Promise<RelayClaims | null> {
+  if (!token || !secret) return null;
+  try {
+    const { payload } = await jwtVerify(token, key(secret), { audience: RELAY_AUDIENCE, algorithms: ["HS256"], requiredClaims: ["exp", "sub"] });
+    if (typeof payload.sub !== "string" || !payload.sub || typeof payload.exp !== "number") return null;
+    if (payload.kind === "machine") return { aud: RELAY_AUDIENCE, kind: "machine", sub: payload.sub, exp: payload.exp };
+    if (payload.kind !== "peer") return null;
+    const { mid, space, scope, path, version } = payload as Record<string, unknown>;
+    if (typeof mid !== "string" || !mid || typeof space !== "string" || !space) return null;
+    if (!Array.isArray(scope) || scope.length === 0 || !scope.every(isScope)) return null;
+    if ((path !== undefined && (typeof path !== "string" || !path)) || (version !== undefined && (typeof version !== "string" || path === undefined))) return null;
+    return {
+      aud: RELAY_AUDIENCE,
+      kind: "peer",
+      sub: payload.sub,
+      mid,
+      space,
+      scope,
+      ...(path === undefined ? {} : { path }),
+      ...(version === undefined ? {} : { version }),
+      exp: payload.exp,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function bearer(request: Request): string | null {
+  const header = request.headers.get("authorization");
+  if (!header) return null;
+  const [scheme, token] = header.split(" ");
+  return scheme?.toLowerCase() === "bearer" && token ? token : null;
+}

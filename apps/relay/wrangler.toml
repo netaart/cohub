@@ -1,0 +1,19 @@
+name = "cohub-relay-dev"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+# A peer that hangs up cancels its request on the machine.
+compatibility_flags = ["enable_request_signal", "request_signal_passthrough"]
+
+# esbuild ignores the `source` export condition the workspace packages resolve with.
+[alias]
+"@cohub/protocol/relay" = "../../packages/protocol/src/relay/index.ts"
+
+[[durable_objects.bindings]]
+name = "MACHINE"
+class_name = "MachineTunnel"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MachineTunnel"]
+
+# Secrets (wrangler secret put): RELAY_TOKEN_SECRET, the HS256 key the API signs relay tokens with.

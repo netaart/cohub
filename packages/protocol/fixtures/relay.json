@@ -1,0 +1,164 @@
+{
+  "binary": [
+    {
+      "name": "response chunk",
+      "kind": 1,
+      "id": "h1",
+      "payloadHex": "68656c6c6f",
+      "frameHex": "0102683168656c6c6f"
+    },
+    {
+      "name": "request body",
+      "kind": 2,
+      "id": "h42",
+      "payloadHex": "0001020304050607",
+      "frameHex": "02036834320001020304050607"
+    },
+    {
+      "name": "socket binary empty payload",
+      "kind": 3,
+      "id": "w7",
+      "payloadHex": "",
+      "frameHex": "03027737"
+    },
+    {
+      "name": "socket text utf-8 id",
+      "kind": 4,
+      "id": "w-é",
+      "payloadHex": "7b2274797065223a227270632e72657175657374227d",
+      "frameHex": "0404772dc3a97b2274797065223a227270632e72657175657374227d"
+    }
+  ],
+  "invalidBinary": [
+    {
+      "name": "too short",
+      "frameHex": "01"
+    },
+    {
+      "name": "unknown kind",
+      "frameHex": "0902683178"
+    },
+    {
+      "name": "zero kind",
+      "frameHex": "0002683178"
+    },
+    {
+      "name": "empty id",
+      "frameHex": "0100"
+    },
+    {
+      "name": "truncated id",
+      "frameHex": "010568"
+    }
+  ],
+  "text": [
+    {
+      "t": "registered",
+      "proto": 1,
+      "window": 1048576
+    },
+    {
+      "t": "hreq",
+      "id": "h1",
+      "space": "5089f055-9dbb-4fcd-b98c-fb232353281a",
+      "scope": [
+        "files:read"
+      ],
+      "method": "GET",
+      "path": "/files?path=a.mp4",
+      "headers": {
+        "range": "bytes=0-1023"
+      }
+    },
+    {
+      "t": "hreq",
+      "id": "h3",
+      "space": "5089f055-9dbb-4fcd-b98c-fb232353281a",
+      "scope": [
+        "files:read"
+      ],
+      "method": "GET",
+      "path": "/files?path=a.mp4",
+      "headers": {},
+      "pin": {
+        "path": "a.mp4",
+        "version": "99420100:1797394872331000000:1797394872331"
+      }
+    },
+    {
+      "t": "hreq",
+      "id": "h2",
+      "space": "5089f055-9dbb-4fcd-b98c-fb232353281a",
+      "scope": [
+        "files:write"
+      ],
+      "method": "PUT",
+      "path": "/files?path=a.txt",
+      "headers": {},
+      "stream": true
+    },
+    {
+      "t": "hreqend",
+      "id": "h2"
+    },
+    {
+      "t": "hack",
+      "id": "h2",
+      "n": 262144
+    },
+    {
+      "t": "hres",
+      "id": "h1",
+      "status": 206,
+      "headers": {
+        "content-range": "bytes 0-1023/4096",
+        "set-cookie": [
+          "a=1",
+          "b=2"
+        ]
+      }
+    },
+    {
+      "t": "hend",
+      "id": "h1"
+    },
+    {
+      "t": "herr",
+      "id": "h1",
+      "message": "read failed"
+    },
+    {
+      "t": "hcancel",
+      "id": "h1"
+    },
+    {
+      "t": "ack",
+      "id": "h1",
+      "n": 65536
+    },
+    {
+      "t": "wopen",
+      "id": "w1",
+      "space": "5089f055-9dbb-4fcd-b98c-fb232353281a",
+      "scope": [
+        "session"
+      ],
+      "path": "/session"
+    },
+    {
+      "t": "wopened",
+      "id": "w1"
+    },
+    {
+      "t": "werr",
+      "id": "w1",
+      "message": "unknown space"
+    },
+    {
+      "t": "wclose",
+      "id": "w1",
+      "code": 1000,
+      "reason": "done"
+    }
+  ]
+}

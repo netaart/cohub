@@ -86,6 +86,13 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-workspace
 
+      # The relay test builds sandboxd and runs it against the relay.
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/sandbox/go.mod
+          cache-dependency-path: apps/sandbox/go.sum
+
       - name: Build packages
         run: pnpm build:packages
 

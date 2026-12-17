@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -24,11 +25,10 @@ import (
 const maxRPCBytes = 64 << 20
 
 type Server struct {
-	digest   [32]byte
-	dispatch *rpc.Dispatcher
-	logger   *slog.Logger
-	http     *http.Server
-	port     int
+	digest [32]byte
+	logger *slog.Logger
+	http   *http.Server
+	port   int
 }
 
 func Listen(token string, dispatch *rpc.Dispatcher, logger *slog.Logger) (*Server, error) {
@@ -39,19 +39,66 @@ func Listen(token string, dispatch *rpc.Dispatcher, logger *slog.Logger) (*Serve
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{digest: sha256.Sum256([]byte(token)), dispatch: dispatch, logger: logger, port: listener.Addr().(*net.TCPAddr).Port}
-	mux := http.NewServeMux()
-	mux.HandleFunc("POST /rpc", s.rpc)
-	mux.HandleFunc("GET /files", s.read)
-	mux.HandleFunc("HEAD /files", s.read)
-	mux.HandleFunc("PUT /files", s.write)
-	s.http = &http.Server{Handler: s.authorize(mux), ReadHeaderTimeout: 10 * time.Second}
+	s := &Server{digest: sha256.Sum256([]byte(token)), logger: logger, port: listener.Addr().(*net.TCPAddr).Port}
+	s.http = &http.Server{Handler: s.authorize(Handler(dispatch)), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		if err := s.http.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Warn("local API stopped", slog.String("error", err.Error()))
 		}
 	}()
 	return s, nil
+}
+
+// Handler serves the loopback routes; the caller has checked the loopback token.
+func Handler(dispatch *rpc.Dispatcher) http.Handler {
+	routes := &routes{dispatch: dispatch, open: dispatch.OpenFile, status: func(string) int { return http.StatusUnprocessableEntity }}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /rpc", routes.rpc)
+	mux.HandleFunc("GET /files", routes.read)
+	mux.HandleFunc("HEAD /files", routes.read)
+	mux.HandleFunc("PUT /files", routes.write)
+	return mux
+}
+
+// Files serves /files to a relay peer whose scope the caller has checked.
+// Reads stay inside the workspace and, with version set, fail once the file
+// changes, so a link never splices two versions.
+func Files(dispatch *rpc.Dispatcher, version string) http.Handler {
+	routes := &routes{
+		dispatch: dispatch,
+		open: func(path string) (*os.File, os.FileInfo, *protocol.RPCErrorPayload) {
+			return dispatch.OpenWorkspaceFile(path, version)
+		},
+		status: relayStatus,
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet, http.MethodHead:
+			routes.read(w, r)
+		case http.MethodPut:
+			routes.write(w, r)
+		default:
+			fail(w, http.StatusMethodNotAllowed, "BAD_REQUEST", "method not allowed")
+		}
+	})
+}
+
+func relayStatus(code string) int {
+	switch code {
+	case "NOT_FOUND":
+		return http.StatusNotFound
+	case "ACCESS_DENIED", "READ_ONLY_FILESYSTEM":
+		return http.StatusForbidden
+	case "CONFLICT":
+		return http.StatusPreconditionFailed
+	}
+	return http.StatusUnprocessableEntity
+}
+
+type routes struct {
+	dispatch *rpc.Dispatcher
+	open     func(path string) (*os.File, os.FileInfo, *protocol.RPCErrorPayload)
+	status   func(code string) int
 }
 
 func (s *Server) Port() int { return s.port }
@@ -81,7 +128,7 @@ func (s *Server) authorize(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
+func (s *routes) rpc(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		Method string          `json:"method"`
 		Params json.RawMessage `json:"params"`
@@ -98,10 +145,10 @@ func (s *Server) rpc(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, map[string]interface{}{"result": result})
 }
 
-func (s *Server) read(w http.ResponseWriter, r *http.Request) {
-	file, info, failure := s.dispatch.OpenFile(r.URL.Query().Get("path"))
+func (s *routes) read(w http.ResponseWriter, r *http.Request) {
+	file, info, failure := s.open(r.URL.Query().Get("path"))
 	if failure != nil {
-		reply(w, http.StatusUnprocessableEntity, map[string]interface{}{"error": failure})
+		reply(w, s.status(failure.Code), map[string]interface{}{"error": failure})
 		return
 	}
 	defer file.Close()
@@ -113,7 +160,7 @@ func (s *Server) read(w http.ResponseWriter, r *http.Request) {
 	http.ServeContent(w, r, info.Name(), info.ModTime(), file)
 }
 
-func (s *Server) write(w http.ResponseWriter, r *http.Request) {
+func (s *routes) write(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	var expected *rpc.FileVersion
 	if query.Has("expectedSize") || query.Has("expectedMtimeMs") {
@@ -127,7 +174,7 @@ func (s *Server) write(w http.ResponseWriter, r *http.Request) {
 	}
 	result, failure := s.dispatch.PutFile(query.Get("path"), r.Body, query.Get("exclusive") == "true", expected)
 	if failure != nil {
-		reply(w, http.StatusUnprocessableEntity, map[string]interface{}{"error": failure})
+		reply(w, s.status(failure.Code), map[string]interface{}{"error": failure})
 		return
 	}
 	reply(w, http.StatusOK, map[string]interface{}{"result": result})

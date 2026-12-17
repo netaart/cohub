@@ -166,7 +166,7 @@ func (s *Server) handleSandbox(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	conn.SetReadLimit(wsReadLimit)
-	s.serveSession(r.Context(), conn, r.RemoteAddr)
+	s.serveSession(r.Context(), websocketConn{conn}, r.RemoteAddr)
 }
 
 // ServeDialedConn drives one protocol session over a connection the sandbox
@@ -174,6 +174,12 @@ func (s *Server) handleSandbox(w http.ResponseWriter, r *http.Request) {
 // handleSandbox for the dial-out direction and blocks until the session ends.
 func (s *Server) ServeDialedConn(ctx context.Context, conn *websocket.Conn, remote string) {
 	conn.SetReadLimit(wsReadLimit)
+	s.serveSession(ctx, websocketConn{conn}, remote)
+}
+
+// ServeConn drives one protocol session over a stream the machine tunnel
+// bridged from a cloud peer. It blocks until the session ends.
+func (s *Server) ServeConn(ctx context.Context, conn MessageConn, remote string) {
 	s.serveSession(ctx, conn, remote)
 }
 

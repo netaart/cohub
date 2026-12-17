@@ -1,0 +1,119 @@
+/**
+ * Wire protocol between the Cohub relay and a machine's sandboxd. One WebSocket per machine
+ * carries every peer stream (HTTP requests and bridged WebSockets) for the Spaces it serves.
+ * The frame shapes follow alma-relay protocol 3 (MIT); see docs/relay.md.
+ */
+
+export const RELAY_PROTOCOL = 1;
+export const RELAY_AUDIENCE = "cohub-relay";
+
+export const RELAY_BINARY = {
+  responseChunk: 1,
+  requestBody: 2,
+  socketBinary: 3,
+  socketText: 4,
+} as const;
+export type RelayBinaryKind = (typeof RELAY_BINARY)[keyof typeof RELAY_BINARY];
+
+/** Bytes of one stream the machine may send before the relay acknowledges them. */
+export const RELAY_STREAM_WINDOW = 1024 * 1024;
+/** Bytes of one request body the relay sends ahead of the machine's `hack`s. */
+export const RELAY_BODY_WINDOW = 4 * 1024 * 1024;
+/** Largest payload of one binary frame. */
+export const RELAY_SLICE = 256 * 1024;
+export const RELAY_MAX_ID_BYTES = 255;
+
+export const RELAY_CLOSE = {
+  replaced: 4000,
+  unauthorized: 4401,
+  revoked: 4403,
+} as const;
+
+export const RELAY_SCOPES = ["files:read", "files:write", "session"] as const;
+export type RelayScope = (typeof RELAY_SCOPES)[number];
+
+export type RelayMachineClaims = {
+  aud: typeof RELAY_AUDIENCE;
+  kind: "machine";
+  sub: string;
+  exp: number;
+};
+
+export type RelayPeerClaims = {
+  aud: typeof RELAY_AUDIENCE;
+  kind: "peer";
+  /** Who the peer acts for: a user id, or `agent` for the Cohub Harness. */
+  sub: string;
+  mid: string;
+  space: string;
+  scope: RelayScope[];
+  /** Binds a file link to one path and, for reads, to the file version it was issued for. */
+  path?: string;
+  version?: string;
+  exp: number;
+};
+
+export type RelayPin = { path: string; version?: string };
+
+export type RelayClaims = RelayMachineClaims | RelayPeerClaims;
+
+export type RelayHeaders = Record<string, string | string[]>;
+
+export type RelayFrame =
+  | { t: "registered"; proto: number; window: number }
+  | { t: "hreq"; id: string; space: string; scope: RelayScope[]; method: string; path: string; headers: Record<string, string>; stream?: true; pin?: RelayPin }
+  | { t: "hreqend"; id: string }
+  | { t: "hack"; id: string; n: number }
+  | { t: "hres"; id: string; status: number; headers: RelayHeaders }
+  | { t: "hend"; id: string }
+  | { t: "herr"; id: string; message: string }
+  | { t: "hcancel"; id: string }
+  | { t: "ack"; id: string; n: number }
+  | { t: "wopen"; id: string; space: string; scope: RelayScope[]; path: string }
+  | { t: "wopened"; id: string }
+  | { t: "werr"; id: string; message: string }
+  | { t: "wclose"; id: string; code?: number; reason?: string };
+
+export type RelayBinaryFrame = { kind: RelayBinaryKind; id: string; payload: Uint8Array };
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+export function encodeRelayBinaryFrame(kind: RelayBinaryKind, id: string, payload: Uint8Array): Uint8Array {
+  const idBytes = encoder.encode(id);
+  if (idBytes.byteLength === 0 || idBytes.byteLength > RELAY_MAX_ID_BYTES) throw new Error(`Relay stream id must be 1-${RELAY_MAX_ID_BYTES} bytes`);
+  const frame = new Uint8Array(2 + idBytes.byteLength + payload.byteLength);
+  frame[0] = kind;
+  frame[1] = idBytes.byteLength;
+  frame.set(idBytes, 2);
+  frame.set(payload, 2 + idBytes.byteLength);
+  return frame;
+}
+
+export function decodeRelayBinaryFrame(frame: Uint8Array): RelayBinaryFrame | null {
+  if (frame.byteLength < 2) return null;
+  const kind = (frame[0] ?? 0) as RelayBinaryKind;
+  if (kind < RELAY_BINARY.responseChunk || kind > RELAY_BINARY.socketText) return null;
+  const idLength = frame[1] ?? 0;
+  if (idLength === 0 || frame.byteLength < 2 + idLength) return null;
+  return {
+    kind,
+    id: decoder.decode(frame.subarray(2, 2 + idLength)),
+    payload: frame.subarray(2 + idLength),
+  };
+}
+
+export function parseRelayFrame(text: string): RelayFrame | null {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!value || typeof value !== "object" || typeof (value as { t?: unknown }).t !== "string") return null;
+  return value as RelayFrame;
+}
+
+export function relayScopesAllow(scopes: readonly string[], scope: RelayScope): boolean {
+  return scopes.includes(scope);
+}

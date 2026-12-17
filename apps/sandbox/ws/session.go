@@ -16,9 +16,32 @@ import (
 	"github.com/cohub/apps/sandbox/rpc"
 )
 
+// MessageConn carries one agent-sandbox protocol session: a WebSocket, or a
+// stream bridged through the machine tunnel.
+type MessageConn interface {
+	Read(ctx context.Context) ([]byte, error)
+	Write(ctx context.Context, data []byte) error
+	Close(code websocket.StatusCode, reason string) error
+}
+
+type websocketConn struct{ conn *websocket.Conn }
+
+func (c websocketConn) Read(ctx context.Context) ([]byte, error) {
+	_, data, err := c.conn.Read(ctx)
+	return data, err
+}
+
+func (c websocketConn) Write(ctx context.Context, data []byte) error {
+	return c.conn.Write(ctx, websocket.MessageText, data)
+}
+
+func (c websocketConn) Close(code websocket.StatusCode, reason string) error {
+	return c.conn.Close(code, reason)
+}
+
 // connectionSession is one attached peer (agent or relay) talking the
-// agent-sandbox protocol over a websocket, regardless of how the underlying
-// connection was established (accepted listener conn or dialed-out conn).
+// agent-sandbox protocol, regardless of how the underlying connection was
+// established (accepted listener conn, dialed-out conn or tunnel stream).
 type connectionSession struct {
 	id          string
 	spaceID     string
@@ -26,7 +49,7 @@ type connectionSession struct {
 	attached    bool
 	ctx         context.Context
 	cancel      context.CancelFunc
-	conn        *websocket.Conn
+	conn        MessageConn
 	sendCh      chan []byte
 	connectedAt time.Time
 }
@@ -34,7 +57,7 @@ type connectionSession struct {
 // serveSession owns the full lifecycle of a single protocol connection:
 // registration, write/heartbeat loops, and the read/dispatch loop. It blocks
 // until the connection is closed and always cleans up after itself.
-func (s *Server) serveSession(parentCtx context.Context, conn *websocket.Conn, remote string) {
+func (s *Server) serveSession(parentCtx context.Context, conn MessageConn, remote string) {
 	ctx, cancel := context.WithCancel(parentCtx)
 	session := &connectionSession{
 		id:          uuid.NewString(),
@@ -60,7 +83,7 @@ func (s *Server) serveSession(parentCtx context.Context, conn *websocket.Conn, r
 	}
 
 	for {
-		_, data, err := conn.Read(ctx)
+		data, err := conn.Read(ctx)
 		if err != nil {
 			s.logger.Info("agent connection closed", slog.String("connectionId", session.id), slog.String("identity", session.identity), slog.String("error", err.Error()))
 			return
@@ -144,7 +167,7 @@ func (s *Server) writeLoop(session *connectionSession) {
 		case <-session.ctx.Done():
 			return
 		case payload := <-session.sendCh:
-			if err := session.conn.Write(session.ctx, websocket.MessageText, payload); err != nil {
+			if err := session.conn.Write(session.ctx, payload); err != nil {
 				// A peer that vanished mid-handshake or a normal teardown is routine, not a fault.
 				var closeErr websocket.CloseError
 				if session.ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.As(err, &closeErr) {
