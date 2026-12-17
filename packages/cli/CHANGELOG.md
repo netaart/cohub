@@ -1,5 +1,23 @@
 # @neta-art/cohub-cli
 
+## 10.53.1
+
+### Patch Changes
+
+- 202ae6b: The desktop app puts its bundled `cohub` in the terminal on its own when the terminal has none, without replacing another `cohub` or asking for administrator rights. `cli.about` and `cohub version --json` report `pathKnown`, false when the terminal's PATH could not be read. 桌面应用在终端里还没有 `cohub` 时会自动接入自带的版本，不会覆盖已有的 `cohub`，也不会要求管理员权限。`cli.about` 和 `cohub version --json` 新增 `pathKnown`，读不到终端的 PATH 时为 false。
+- 27c0a8f: Local Runtimes report token counts only; Cohub estimates their cost at platform prices and never charges it. Claude Code Turns resumed in a new process no longer record the whole Session's cost again. `cohub spaces activity` marks Local Harness model costs as estimates (`≈`).
+- 95b91ee: A reply's stats now include the media it generated, through `cohub generate`, a tool or read-aloud: per model with category, request count and cost, failures, and the time spent waiting on them. Model cost stays separate. Session stats count read-aloud and add `generationFailures`; `cohub spaces sessions stats` shows media generations and failures. A terminal Pi or shared Codex now links its generations to the current Turn. 回复的统计现在包含它发起的多模态生成：按模型与类型列出请求数和费用、失败数，以及等待生成的时间；模型费用仍单独显示。
+- b59143f: On Windows, the desktop app no longer offers "Allow control" for the shared screen: Windows needs no grant to control it, and choosing it reported that sharing failed. 在 Windows 上，桌面应用不再为共享屏幕显示「允许控制」：Windows 无需授权即可控制屏幕，之前点它会误报屏幕共享失败。
+- c072f2d: `cohub runtime up` on Windows no longer refuses an elevated (administrator) process, including on PCs with User Account Control turned off. Collaborators execute with the privileges of the account that started the Runtime. 在 Windows 上，`cohub runtime up` 不再拒绝以管理员身份运行的进程，关闭了用户账户控制（UAC）的电脑也能连接。协作者执行命令时拥有启动 Runtime 的账户的权限。
+- Updated dependencies [c1229fd]
+- Updated dependencies [894f35d]
+- Updated dependencies [202ae6b]
+- Updated dependencies [18d8f67]
+- Updated dependencies [322af0b]
+- Updated dependencies [af2da28]
+- Updated dependencies [95b91ee]
+  - @neta-art/cohub@13.49.0
+
 ## 10.53.0
 
 ### Minor Changes

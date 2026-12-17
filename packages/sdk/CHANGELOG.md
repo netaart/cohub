@@ -1,5 +1,20 @@
 # @neta-art/cohub
 
+## 13.49.0
+
+### Minor Changes
+
+- 18d8f67: The host bridge adds `app.update`: a native app that updates itself reports `{ current, ready }` through `app.update.status` and `app.update.changed`, and installs the ready version on `app.update.apply`. 宿主桥新增 `app.update`：能自我更新的原生应用通过 `app.update.status` 与 `app.update.changed` 报告 `{ current, ready }`，并在 `app.update.apply` 时安装已就绪的版本。
+- 322af0b: Realtime reconnects no longer wait on `navigator.onLine`, which can stay `false` on a working network; an `online` event still retries at once. `resumeRealtime({ redial: true })` also replaces a connection attempt still dialing after the probe window, and the host bridge adds the `network.changed` event so a native app can ask the page to recheck after the system network changes. 实时连接重连不再等待 `navigator.onLine`（网络可用时它也可能一直为 `false`），`online` 事件仍会立即重试；`resumeRealtime({ redial: true })` 会替换超过探测时间仍未连上的连接尝试；宿主桥新增 `network.changed` 事件，原生应用可在系统网络变化后让页面重新检查连接。
+
+### Patch Changes
+
+- c1229fd: Board pictures stay sharp when zoomed in: they map texel for pixel, load their source once shown at natural size or larger, show hard pixels past 2× magnification, and render at full density in a 2560×1440 window at 2x (`BoardDeviceBudget.canvasPixels`).
+- 894f35d: Add `scrub`, `release` and `previous` to the Board playback transport. Scrubbing previews frames locally and sends one command on release, so dragging a playing timeline follows the pointer instead of jumping back.
+- 202ae6b: The desktop app puts its bundled `cohub` in the terminal on its own when the terminal has none, without replacing another `cohub` or asking for administrator rights. `cli.about` and `cohub version --json` report `pathKnown`, false when the terminal's PATH could not be read. 桌面应用在终端里还没有 `cohub` 时会自动接入自带的版本，不会覆盖已有的 `cohub`，也不会要求管理员权限。`cli.about` 和 `cohub version --json` 新增 `pathKnown`，读不到终端的 PATH 时为 false。
+- af2da28: Soften the Riot Board theme's label text to match the web theme's calmer body text.
+- 95b91ee: A reply's stats now include the media it generated, through `cohub generate`, a tool or read-aloud: per model with category, request count and cost, failures, and the time spent waiting on them. Model cost stays separate. Session stats count read-aloud and add `generationFailures`; `cohub spaces sessions stats` shows media generations and failures. A terminal Pi or shared Codex now links its generations to the current Turn. 回复的统计现在包含它发起的多模态生成：按模型与类型列出请求数和费用、失败数，以及等待生成的时间；模型费用仍单独显示。
+
 ## 13.48.0
 
 ### Minor Changes
