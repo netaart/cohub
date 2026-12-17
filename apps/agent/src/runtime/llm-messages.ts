@@ -44,16 +44,8 @@ function shellCommandResultToText(message: Record<string, unknown>) {
   return text;
 }
 
-const SUPPORTED_LLM_IMAGE_MIME_TYPES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/gif",
-  "image/webp",
-]);
-
-function isSupportedLlmImageMimeType(mimeType: string | null | undefined): boolean {
-  return mimeType != null && SUPPORTED_LLM_IMAGE_MIME_TYPES.has(mimeType);
-}
+/** Images of any type pass; the model runtime converts the ones providers reject, or leaves a note. */
+const isLlmImageMimeType = (mimeType: string) => mimeType.startsWith("image/");
 
 function estimateLlmPayloadBytes(value: unknown): number {
   if (value == null) return 4;
@@ -135,7 +127,7 @@ function toLlmImageContent(block: Record<string, unknown>): ImageContent | null 
         ? block.media_type.trim()
         : "application/octet-stream";
     if (mimeType === IMAGE_URL_MIME_TYPE) return imageUrlContent(directData);
-    if (!isSupportedLlmImageMimeType(mimeType)) return null;
+    if (!isLlmImageMimeType(mimeType)) return null;
     return {
       type: "image",
       data: directData.replace(/^data:[^;,]+;base64,/, ""),
@@ -154,7 +146,7 @@ function toLlmImageContent(block: Record<string, unknown>): ImageContent | null 
   const mimeType = typeof source.media_type === "string" && source.media_type.trim()
     ? source.media_type.trim()
     : "application/octet-stream";
-  if (!isSupportedLlmImageMimeType(mimeType)) return null;
+  if (!isLlmImageMimeType(mimeType)) return null;
   return {
     type: "image",
     data: source.data.replace(/^data:[^;,]+;base64,/, ""),
