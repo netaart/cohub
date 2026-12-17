@@ -145,6 +145,27 @@ realtime, resolved URLs are remembered per user across reloads, confirmed in the
 background and dropped when the file changes; call `clearFileUrlCache()` on
 sign-out.
 
+## Chat images
+
+Models take JPEG, PNG, GIF and WebP only. In the browser, prepare an image
+before sending it so a BMP, an oversized photo or an EXIF-rotated picture
+arrives as an upright WebP of at most 1984 px:
+
+```ts
+import { prepareImage } from "@neta-art/cohub/media";
+
+const prepared = await prepareImage(file, { maxEdge: 1984 });
+if (prepared.kind === "image") {
+	await client.publicAssets.uploadChatAttachment({ file: prepared.blob, mimeType: prepared.mimeType, filename: prepared.name });
+} else {
+	// "not_raster" (SVG, PDF…) or "undecodable" (TIFF outside Safari): upload `file` as a file.
+}
+```
+
+`isPreparableImageFile(file)` tells from the declared type and name whether to
+try. The server converts BMP, TIFF and AVIF that arrive unprepared, and a model
+never receives an image type it rejects.
+
 ## Boards
 
 A Board is one document of `board` settings, `items` and `animations`. It lives

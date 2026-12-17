@@ -512,7 +512,7 @@ async function sendPrompt(command: Command, words: string[], opts: PromptOptions
               source: { type: "url", url: asset.publicUrl },
               _meta: {
                 filename: basename(path),
-                mediaType: "image/webp",
+                mediaType: asset.mimeType,
                 size: asset.size,
                 width: asset.width,
                 height: asset.height,

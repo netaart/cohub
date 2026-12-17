@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
 	imageVariantUrl,
+	isPreparableImageFile,
 	mediaInfoFromHeaders,
 	mediaPreviewCandidates,
 	mediaVariantSize,
 	ossProcessUrl,
+	prepareImage,
 	probeMediaInfo,
 	variantSource,
 	videoFrameUrl,
@@ -121,4 +123,30 @@ test("probes headers first and falls back to image info for dimensions", async (
 		throw new Error("offline");
 	}) as typeof globalThis.fetch;
 	assert.deepEqual(await probeMediaInfo(video, { type: "video", fetch: failing }), {});
+});
+
+test("prepareImage keeps non-raster files for upload as files", async () => {
+	const svg = new File(["<svg xmlns='http://www.w3.org/2000/svg'/>"], "logo.svg", { type: "image/svg+xml" });
+	assert.deepEqual(await prepareImage(svg), { kind: "unsupported", mimeType: "image/svg+xml", reason: "not_raster" });
+	const notes = new File(["hello"], "notes.txt", { type: "text/plain" });
+	assert.deepEqual(await prepareImage(notes), { kind: "unsupported", mimeType: null, reason: "not_raster" });
+});
+
+test("prepareImage names the browser requirement when there is no canvas", async (t) => {
+	const globals = globalThis as { document?: unknown; OffscreenCanvas?: unknown };
+	const { document, OffscreenCanvas } = globals;
+	delete globals.document;
+	delete globals.OffscreenCanvas;
+	t.after(() => Object.assign(globals, { document, OffscreenCanvas }));
+	const bmp = new File([new Uint8Array([0x42, 0x4d, ...new Array(12).fill(0), 40, 0, 0, 0])], "scan.bmp");
+	await assert.rejects(prepareImage(bmp), /needs a browser/);
+});
+
+test("isPreparableImageFile accepts raster types by declared type or name, not SVG or icons", () => {
+	for (const file of [{ type: "image/bmp" }, { type: "image/jpg" }, { type: "", name: "scan.TIF" }, { type: "image/heic" }]) {
+		assert.equal(isPreparableImageFile(file), true, JSON.stringify(file));
+	}
+	for (const file of [{ type: "image/svg+xml" }, { type: "image/x-icon" }, { type: "", name: "notes.txt" }, { type: "application/pdf" }]) {
+		assert.equal(isPreparableImageFile(file), false, JSON.stringify(file));
+	}
 });
