@@ -128,6 +128,7 @@ public enum HostProtocol {
         public static let navigationOpen = "navigation.open"
         public static let appForeground = "app.foreground"
         public static let appBackground = "app.background"
+        public static let networkChanged = "network.changed"
         public static let runtimeChanged = "runtime.changed"
         public static let displayChanged = "display.changed"
         public static let displayOpen = "display.open"

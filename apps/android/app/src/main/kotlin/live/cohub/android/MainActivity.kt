@@ -8,9 +8,6 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
-import android.net.ConnectivityManager
-import android.net.Network
-import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -77,6 +74,7 @@ import live.cohub.android.host.IncomingShare
 import live.cohub.android.host.LastPage
 import live.cohub.android.host.LaunchFailure
 import live.cohub.android.host.LauncherShortcuts
+import live.cohub.android.host.NetworkChanges
 import live.cohub.android.host.PageDialog
 import live.cohub.android.host.PageDialogs
 import live.cohub.android.host.ScreenCaptureGrant
@@ -146,7 +144,14 @@ class MainActivity :
     private var revealDue = false
     private var crashedBeforeReady = false
     private var retryPath = "/"
-    private var networkWatch: ConnectivityManager.NetworkCallback? = null
+    private val networkChanges by lazy {
+        NetworkChanges(this) { usable ->
+            runOnUiThread {
+                bridge.emit(HostProtocol.Events.NETWORK_CHANGED)
+                if (usable) retryOffline()
+            }
+        }
+    }
 
     private val revealTimeout = Runnable {
         revealDue = true
@@ -354,31 +359,11 @@ class MainActivity :
         stopWaiting()
         retryPath = path
         cover.show(LaunchCover.State.Failed(failure))
-        if (failure == LaunchFailure.OFFLINE) watchNetwork()
     }
 
     private fun stopWaiting() {
         cover.removeCallbacks(revealTimeout)
         cover.removeCallbacks(slowTimeout)
-        networkWatch?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) }
-        networkWatch = null
-    }
-
-    private fun watchNetwork() {
-        val connectivity = getSystemService(ConnectivityManager::class.java)
-        val failed = connectivity.activeNetwork
-        val watch = object : ConnectivityManager.NetworkCallback() {
-            private var validated: Boolean? = null
-
-            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                val was = validated
-                val now = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-                validated = now
-                if (now && (network != failed || was == false)) runOnUiThread { retryOffline() }
-            }
-        }
-        connectivity.registerDefaultNetworkCallback(watch)
-        networkWatch = watch
     }
 
     private fun retryOffline() {
@@ -428,6 +413,7 @@ class MainActivity :
         if (surfaceLost) start(startPath) else retryOffline()
         surface?.resume()
         app.display?.phone?.multiWindow = isInMultiWindowMode
+        networkChanges.start()
         bridge.emit(HostProtocol.Events.APP_FOREGROUND)
     }
 
@@ -445,6 +431,7 @@ class MainActivity :
     override fun onStop() {
         if (signIn.stage == SignInFlow.Stage.BROWSER) leftForBrowser = true
         surface?.pause()
+        networkChanges.stop()
         bridge.emit(HostProtocol.Events.APP_BACKGROUND)
         super.onStop()
     }

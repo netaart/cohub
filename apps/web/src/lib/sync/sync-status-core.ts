@@ -26,7 +26,7 @@ export type SyncSignals = {
 };
 
 export function resolveSyncPhase(signals: SyncSignals, now: number): SyncPhase {
-	if (!signals.online || (!signals.reachable && signals.socket !== "open"))
+	if (signals.socket !== "open" && (!signals.online || !signals.reachable))
 		return "offline";
 	const reconnecting =
 		signals.socket === "connecting" ||

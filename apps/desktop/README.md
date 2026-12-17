@@ -77,7 +77,8 @@ serves folders is in [`docs/local-runtime.md`](../../docs/local-runtime.md#deskt
   but nothing answered, or only a gateway (502–504). Try Again, the reload keys and showing the tab retry at
   once. The tab in front also retries a second after the network changes, and while unreachable after 5, 15,
   30, then every 60 seconds; tabs out of sight wait until shown. The cores share the rules (`PageRecovery`);
-  the network comes from the system (`NWPathMonitor`, Windows connectivity, `GNetworkMonitor`).
+  the network comes from the system (`NWPathMonitor`, Windows connectivity, `GNetworkMonitor`). Every
+  change also reaches loaded pages as `network.changed`, so their realtime connection rechecks at once.
 - **Background tabs.** A tab out of sight is hidden to its page, which slows down on its own; a
   new account or service reloads it when next shown rather than at once. A page that finished
   a reply while hidden marks its tab (`attention`). The same notification from several tabs

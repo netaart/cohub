@@ -254,6 +254,7 @@ export class WebsocketClient {
   private retryAuthClose = false;
   private manuallyClosed = false;
   private connectPromise: Promise<void> | null = null;
+  private dialingSince: number | null = null;
   private pendingConnectReject: ((error: Error) => void) | null = null;
   private authWaiter: {
     promise: Promise<void>;
@@ -321,11 +322,18 @@ export class WebsocketClient {
     if (this.debug) console.log("[WebsocketClient]", ...args);
   }
 
-  resumeRealtime(options: { probeTimeoutMs?: number } = {}) {
-    if (this.connectPromise || this.state === "connecting") return;
+  resumeRealtime(options: { probeTimeoutMs?: number; redial?: boolean } = {}) {
+    const probeTimeoutMs = options.probeTimeoutMs ?? 3000;
+    if (this.connectPromise || this.state === "connecting") {
+      if (options.redial && this.dialingSince !== null && Date.now() - this.dialingSince >= probeTimeoutMs) {
+        this.forceClose?.(4002, "connect stalled");
+        this.resumeRealtime();
+      }
+      return;
+    }
     if ((this.manuallyClosed || this.state === "idle") && !this.roomSubscriptions.size) return;
     if (this.state === "open") {
-      if (!this.pendingPong?.probe) this.sendPing(undefined, options.probeTimeoutMs ?? 3000, true);
+      if (!this.pendingPong?.probe) this.sendPing(undefined, probeTimeoutMs, true);
       return;
     }
     this.reconnectAttempt = 0;
@@ -345,6 +353,7 @@ export class WebsocketClient {
     this.connectPromise = new Promise<void>((resolve, reject) => {
       const ws = new this.WebSocketImpl(this.url);
       this.ws = ws;
+      this.dialingSince = Date.now();
       let settled = false;
       let closed = false;
       let connectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -390,6 +399,7 @@ export class WebsocketClient {
         if (!isCurrentConnection()) return;
         closed = true;
         this.forceClose = null;
+        this.dialingSince = null;
         cleanupSocket();
         clearConnectTimer();
         this.stopPingLoop();
@@ -445,6 +455,7 @@ export class WebsocketClient {
 
       ws.onopen = async () => {
         if (!isCurrentConnection()) return;
+        this.dialingSince = null;
         startTimeout("auth timeout");
         try {
           this.log("connected", { url: this.url, isReconnect, attempt: this.reconnectAttempt });
@@ -503,6 +514,7 @@ export class WebsocketClient {
     this.manuallyClosed = true;
     this.cancelReconnect?.();
     this.forceClose = null;
+    this.dialingSince = null;
     this.stopPingLoop();
     this.state = "closed";
     this.rejectAuthWaiter(new Error("disconnected"));
@@ -1267,14 +1279,8 @@ export class WebsocketClient {
       globalThis.removeEventListener?.("online", reconnect);
       this.cancelReconnect = null;
     };
-    let timer = setTimeout(() => {
-      if (typeof navigator !== "undefined" && navigator.onLine === false) {
-        timer = setTimeout(reconnect, this.reconnectMaxDelayMs);
-        globalThis.addEventListener?.("online", reconnect, { once: true });
-      } else {
-        reconnect();
-      }
-    }, delay);
+    const timer = setTimeout(reconnect, delay);
+    globalThis.addEventListener?.("online", reconnect, { once: true });
     this.cancelReconnect = cancel;
     this.emit("reconnecting", { attempt, delayMs: delay, code, reason });
   }

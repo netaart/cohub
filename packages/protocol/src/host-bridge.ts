@@ -476,7 +476,7 @@ export const HOST_BRIDGE_METHODS = {
 } as const;
 export type HostBridgeMethod = keyof typeof HOST_BRIDGE_METHODS;
 
-export const HOST_BRIDGE_EVENTS = ["auth.changed", "auth.signedOut", HOST_AUTH_FLOW_EVENT, "billing.changed", "navigation.back", "navigation.open", "app.foreground", "app.background", "runtime.changed", "display.changed", "display.open", HOST_FILE_PROGRESS_EVENT, "app.update.changed"] as const;
+export const HOST_BRIDGE_EVENTS = ["auth.changed", "auth.signedOut", HOST_AUTH_FLOW_EVENT, "billing.changed", "navigation.back", "navigation.open", "app.foreground", "app.background", "network.changed", "runtime.changed", "display.changed", "display.open", HOST_FILE_PROGRESS_EVENT, "app.update.changed"] as const;
 export type HostBridgeEventName = (typeof HOST_BRIDGE_EVENTS)[number];
 
 export const HOST_BRIDGE_ERROR = {

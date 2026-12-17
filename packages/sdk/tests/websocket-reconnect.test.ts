@@ -166,6 +166,24 @@ test("resume skips backoff after a normal peer close with retained rooms", async
   assert.equal(FakeWebSocket.instances.length, 2);
 });
 
+test("redial replaces a socket still dialing after the probe window", async (t) => {
+  const client = setupRecovery(t);
+  const first = await openSubscribed(0);
+  first.close(1006);
+  await Promise.resolve();
+  t.mock.timers.tick(1000);
+  assert.equal(FakeWebSocket.instances.length, 2);
+  client.resumeRealtime({ redial: true });
+  assert.equal(FakeWebSocket.instances.length, 2);
+  t.mock.timers.tick(3000);
+  client.resumeRealtime();
+  assert.equal(FakeWebSocket.instances.length, 2);
+  client.resumeRealtime({ redial: true });
+  assert.equal(FakeWebSocket.instances.length, 3);
+  await openSubscribed(2);
+  assert.equal(client.state, "open");
+});
+
 test("CohubClient probes once per resume and replaces only unresponsive sockets", async (t) => {
   FakeWebSocket.instances = [];
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });

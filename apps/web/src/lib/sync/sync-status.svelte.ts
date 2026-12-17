@@ -1,3 +1,4 @@
+import { isHosted, onHostEvent } from "#lib/host-bridge.ts";
 import { sdk } from "#lib/sdk.ts";
 import { reachability } from "#lib/sync/reachability.ts";
 import {
@@ -12,6 +13,7 @@ import {
 
 class SyncStatus {
 	phase = $state<SyncPhase>("idle");
+	offline = $state(false);
 	epoch = 1;
 	#epochStartedAt = Date.now();
 	#signals: SyncSignals = {
@@ -43,6 +45,7 @@ class SyncStatus {
 		const stopReachability = reachability.subscribe((reachable) => {
 			this.#signals.reachable = reachable;
 			this.#refresh();
+			if (!reachable && this.#signals.socket === "open") sdk.resumeRealtime();
 		});
 		const stopConnection = sdk.onConnection((snapshot) => {
 			const state =
@@ -51,20 +54,34 @@ class SyncStatus {
 					: snapshot.state;
 			this.#setSocket(state, snapshot.willReconnect);
 		});
-		const onNetwork = () => {
+		const recheck = (redial: boolean) => {
 			this.#signals.online = navigator.onLine !== false;
 			this.#refresh();
+			sdk.resumeRealtime({ redial });
 		};
+		const onNetwork = () => recheck(true);
 		const onVisibility = () => {
 			const visible = document.visibilityState === "visible";
-			if (this.#gaps.visibility(visible, Date.now())) this.#gap();
+			const resumed = this.#gaps.visibility(visible, Date.now());
+			if (resumed) this.#gap();
+			if (visible) recheck(resumed);
 		};
+		const stopHost = isHosted()
+			? onHostEvent((event) => {
+					if (
+						event.name === "app.foreground" ||
+						event.name === "network.changed"
+					)
+						onNetwork();
+				})
+			: () => undefined;
 		window.addEventListener("online", onNetwork);
 		window.addEventListener("offline", onNetwork);
 		document.addEventListener("visibilitychange", onVisibility);
 		this.#stop = () => {
 			stopConnection();
 			stopReachability();
+			stopHost();
 			window.removeEventListener("online", onNetwork);
 			window.removeEventListener("offline", onNetwork);
 			document.removeEventListener("visibilitychange", onVisibility);
@@ -124,7 +141,9 @@ class SyncStatus {
 	}
 
 	#refresh() {
-		this.#display.set(resolveSyncPhase(this.#signals, Date.now()));
+		const phase = resolveSyncPhase(this.#signals, Date.now());
+		this.offline = phase === "offline";
+		this.#display.set(phase);
 	}
 }
 

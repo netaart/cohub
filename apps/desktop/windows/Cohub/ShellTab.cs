@@ -161,6 +161,7 @@ internal sealed class ShellTab : IDisposable
 
     public void NetworkChanged()
     {
+        Emit(HostProtocol.Events.NetworkChanged, null);
         if (recovery.NetworkChanged() is { } delay) ScheduleRetry(delay);
     }
 

@@ -130,6 +130,7 @@ object HostProtocol {
         const val NAVIGATION_OPEN = "navigation.open"
         const val APP_FOREGROUND = "app.foreground"
         const val APP_BACKGROUND = "app.background"
+        const val NETWORK_CHANGED = "network.changed"
         const val RUNTIME_CHANGED = "runtime.changed"
         const val DISPLAY_CHANGED = "display.changed"
         const val DISPLAY_OPEN = "display.open"

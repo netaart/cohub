@@ -21,6 +21,7 @@ app/src/main/kotlin/live/cohub/android/
     WebWarmup.kt             prefetches the next document, preconnects the API
     WebOrigin.kt             the one origin that loads in-shell
     LastPage.kt              the page a cold start reopens
+    NetworkChanges.kt        default network switches: `network.changed`, offline-launch retry
     PageDialogs.kt           alert, confirm, prompt, beforeunload: one at a time, answered once
     LauncherShortcuts.kt     long-press shortcuts into recent Spaces
     CohubWebViewClient.kt    navigation policy, history, renderer-crash recovery, shared files

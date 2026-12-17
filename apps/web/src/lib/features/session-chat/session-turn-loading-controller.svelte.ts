@@ -2,6 +2,7 @@ import type { SessionTurnIndexItem } from "@cohub/protocol/model";
 import { HttpError } from "@neta-art/cohub";
 import { createRequestDedupe } from "#lib/features/space/modules/request-dedupe.ts";
 import { sdk } from "#lib/sdk.ts";
+import { syncStatus } from "#lib/sync/sync-status.svelte.ts";
 
 export function createSessionTurnLoadingController(options: {
 	getSpaceId: () => string;
@@ -17,7 +18,7 @@ export function createSessionTurnLoadingController(options: {
 		if (!force && Object.hasOwn(turnIndexBySessionId, sessionId)) return;
 		if (turnIndexLoadingBySessionId[sessionId]) return;
 		if (!force) {
-			if (typeof navigator !== "undefined" && !navigator.onLine) return;
+			if (syncStatus.offline) return;
 			const retryAfter = turnIndexRetryAfterBySessionId[sessionId] ?? 0;
 			if (retryAfter > Date.now()) return;
 		}

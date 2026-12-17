@@ -342,8 +342,8 @@ export class CohubClient {
     return this.websocketClient.on("event", handler);
   }
 
-  /** Probe or wake an existing realtime connection when the host returns to the foreground. */
-  resumeRealtime(options?: { probeTimeoutMs?: number }) {
+  /** Probe or wake an existing realtime connection; `redial` also replaces an attempt still dialing past the probe window. */
+  resumeRealtime(options?: { probeTimeoutMs?: number; redial?: boolean }) {
     this.websocketClient.resumeRealtime(options);
   }
 

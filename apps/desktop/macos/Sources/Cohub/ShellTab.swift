@@ -64,6 +64,7 @@ final class ShellTab: NSObject, WKNavigationDelegate, WKUIDelegate {
     }
 
     func networkChanged() {
+        emit(HostProtocol.Event.networkChanged, nil)
         if let delay = recovery.networkDidChange() { scheduleRetry(after: delay) }
     }
 

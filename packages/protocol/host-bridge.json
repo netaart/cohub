@@ -107,6 +107,7 @@
     "navigation.open",
     "app.foreground",
     "app.background",
+    "network.changed",
     "runtime.changed",
     "display.changed",
     "display.open",

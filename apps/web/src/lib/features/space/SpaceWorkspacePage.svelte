@@ -1566,18 +1566,21 @@ const spaceRealtime = createSpaceRealtimeController({
 		scheduleDanmakuCatchup();
 		refreshWallet();
 	},
-	onOnline: () => {
+	onReconnect: () => {
 		fileWorkspace.retryFailedInlineFiles();
 		if (wsConnectionState === "open") {
 			void sessionChat.refreshSessions();
 			void boardPreview.reconcileOpenBoards();
 		}
 	},
-	onOffline: () => undefined,
 	onStatusVisibilityChanged: () => scheduleStatusRefresh(),
 });
 const pageVisible = $derived(spaceRealtime.pageVisible);
 const pageOnline = $derived(spaceRealtime.pageOnline);
+$effect(() => {
+	void pageOnline;
+	untrack(scheduleStatusRefresh);
+});
 const wsConnectionState = $derived(spaceRealtime.connectionState);
 const onlineUsers = $derived(
 	spacePresence.users.filter((user) => user.userId !== authStore.userUuid),

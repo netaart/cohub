@@ -133,6 +133,7 @@ public static partial class HostProtocol
         public const string NavigationOpen = "navigation.open";
         public const string AppForeground = "app.foreground";
         public const string AppBackground = "app.background";
+        public const string NetworkChanged = "network.changed";
         public const string RuntimeChanged = "runtime.changed";
         public const string DisplayChanged = "display.changed";
         public const string DisplayOpen = "display.open";

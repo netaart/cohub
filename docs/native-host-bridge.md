@@ -112,6 +112,14 @@ display status, and `display.open` asks the page to open a display (`spaceId`, `
 `app.foreground` and `app.background` follow the shell's visibility; the page
 also sees `visibilitychange`, because the host pauses the WebView with it.
 
+`network.changed` (no payload) follows the system network (`NWPathMonitor`, `ConnectivityManager`,
+Windows connectivity, `GNetworkMonitor`): the default network was replaced, lost, or started
+reaching the internet. WebViews often fire no `online` event on such a switch and leave
+`navigator.onLine` stale, so the page treats it, `app.foreground`, visibility and `online`/`offline`
+alike: it rereads `navigator.onLine` and calls `resumeRealtime()`, which probes an open socket and
+redials one that is down or still dialing. "Waiting for network" shows only while the socket is
+down and the browser reports offline or requests go unanswered.
+
 `app.update.changed` carries `{ current, ready }` whenever `ready` changes. The page shows it beside
 the version (About) and as one dot on the button that opens About, never as a dialog; the host's About
 offers the install.

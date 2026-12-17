@@ -1,4 +1,6 @@
 import { sdk } from "#lib/sdk.ts";
+import { reachability } from "#lib/sync/reachability.ts";
+import { syncStatus } from "#lib/sync/sync-status.svelte.ts";
 
 export type SpaceConnectionState =
 	| "idle"
@@ -21,17 +23,16 @@ export function createSpaceRealtimeController(options: {
 	onConnectionRecovered: () => void;
 	onHidden: () => void;
 	onVisible: () => void;
-	onOnline: () => void;
-	onOffline: () => void;
+	onReconnect: () => void;
 	onStatusVisibilityChanged: () => void;
 }) {
 	let connectionState = $state<SpaceConnectionState>("idle");
 	let canRecover = $state(false);
 	let pageVisible = $state(true);
-	let pageOnline = $state(true);
 	let lastConnectionState: SpaceConnectionState = "idle";
 	let hasOpenedOnce = false;
 	let disposeConnection: (() => void) | null = null;
+	let disposeReconnect: (() => void) | null = null;
 	let started = false;
 
 	function markRecovered() {
@@ -86,29 +87,15 @@ export function createSpaceRealtimeController(options: {
 		options.onStatusVisibilityChanged();
 	}
 
-	function handleOnline() {
-		pageOnline = true;
-		options.onOnline();
-		options.onStatusVisibilityChanged();
-	}
-
-	function handleOffline() {
-		pageOnline = false;
-		options.onOffline();
-		options.onStatusVisibilityChanged();
-	}
-
 	function start() {
 		if (started || typeof window === "undefined") return;
 		started = true;
 		pageVisible = !document.hidden;
-		pageOnline = navigator.onLine;
 		disposeConnection = sdk.onConnection((snapshot) => {
 			handleConnection(snapshot as ConnectionSnapshot);
 		});
 		window.addEventListener("visibilitychange", handleVisibility);
-		window.addEventListener("online", handleOnline);
-		window.addEventListener("offline", handleOffline);
+		disposeReconnect = reachability.onReconnect(options.onReconnect);
 	}
 
 	function dispose() {
@@ -117,8 +104,8 @@ export function createSpaceRealtimeController(options: {
 		disposeConnection?.();
 		disposeConnection = null;
 		window.removeEventListener("visibilitychange", handleVisibility);
-		window.removeEventListener("online", handleOnline);
-		window.removeEventListener("offline", handleOffline);
+		disposeReconnect?.();
+		disposeReconnect = null;
 	}
 
 	function resetRecoveredConnection() {
@@ -137,7 +124,7 @@ export function createSpaceRealtimeController(options: {
 			return pageVisible;
 		},
 		get pageOnline() {
-			return pageOnline;
+			return !syncStatus.offline;
 		},
 		markRecovered,
 		resetRecoveredConnection,
