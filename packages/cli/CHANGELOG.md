@@ -1,5 +1,16 @@
 # @neta-art/cohub-cli
 
+## 10.53.2
+
+### Patch Changes
+
+- d5acdc2: Discord channels can declare their own slash commands in `config.commands`, with options, choices, attachments, `ephemeral` answers and `adminOnly` defaults. Each use reaches the Space's hooks as a `command` connection event, answered with the new `reply_command` and `reply_command_file` actions; `download_attachment` also takes a command's attachment `url`. Connection events carry `actor.role`, and the SDK exports `DiscordCommand` types. Discord 渠道可以在 `config.commands` 中声明自己的斜杠命令，支持参数、可选值、附件、仅本人可见的回复和默认仅管理员可用；每次使用会以 `command` 渠道事件交给 Space 的 Hook，用新的 `reply_command`、`reply_command_file` 动作回复，`download_attachment` 也能按 `url` 下载命令附件。渠道事件新增 `actor.role`，SDK 导出 `DiscordCommand` 类型。
+- d7e05ea: `prepareImage` from `@neta-art/cohub/media` turns a browser image a model may reject, such as a BMP, or one larger than a chat needs, into an upright WebP (JPEG where WebP encoding is missing) of at most 1984 px; SVG and images the browser cannot decode come back as `unsupported` for upload as files, and `isPreparableImageFile` checks a file before reading it. `cohub spaces prompt --image` accepts BMP, TIFF and AVIF and uploads each image in the type it was converted to. `@neta-art/cohub/media` 新增 `prepareImage`：在浏览器中把模型可能拒收的图片（如 BMP）或超出聊天所需尺寸的图片转为方向正确、最长边不超过 1984 px 的 WebP（不支持 WebP 编码时用 JPEG）；SVG 和浏览器无法解码的图片返回 `unsupported`，交给调用方按普通文件上传；`isPreparableImageFile` 可在读取前判断文件。`cohub spaces prompt --image` 支持 BMP、TIFF 和 AVIF，并按转换后的实际类型上传。
+- Updated dependencies [3bf6ff9]
+- Updated dependencies [d5acdc2]
+- Updated dependencies [d7e05ea]
+  - @neta-art/cohub@13.50.0
+
 ## 10.53.1
 
 ### Patch Changes
