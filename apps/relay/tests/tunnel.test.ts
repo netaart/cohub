@@ -344,6 +344,25 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
     assert.equal(await (await read()).text(), "allowed later");
   });
 
+  it("lists the folders the machine allows, only for a token for the machine", async () => {
+    mkdirSync(join(root, "nested"), { recursive: true });
+    const url = new URL(`/machines/${machineId}/folders`, base);
+    const list = (token: string, path?: string) => {
+      const target = new URL(url);
+      if (path) target.searchParams.set("path", path);
+      return fetch(target, { headers: { authorization: `Bearer ${token}` } });
+    };
+    const machineToken = sign({ kind: "peer", sub: "user-1", mid: machineId, space: "", scope: ["folders:read"] });
+    const top = (await (await list(machineToken)).json()) as { folders: { path: string }[] };
+    assert.ok(top.folders.some((folder) => folder.path === root));
+    const inside = (await (await list(machineToken, root)).json()) as { folders: { name: string }[] };
+    assert.ok(inside.folders.some((folder) => folder.name === "nested"));
+    assert.equal((await list(machineToken, work)).status, 403);
+    assert.equal((await list(peerToken(["files:read"]))).status, 403);
+    assert.equal((await list(sign({ kind: "peer", sub: "user-1", mid: machineId, space: "", scope: ["files:read"] }))).status, 403);
+    assert.equal((await fetch(new URL(`/spaces/${spaceId}/files?path=hello.txt`, base), { headers: { authorization: `Bearer ${machineToken}` } })).status, 403);
+  });
+
   it("makes the machine dial again when Cohub asks it to reconnect", async () => {
     const before = api.reports.length;
     const connectionId = api.reports.filter((report) => report.event === "connected").at(-1)?.connectionId;

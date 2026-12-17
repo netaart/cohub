@@ -123,6 +123,9 @@ test("a paired machine serves Spaces that the agent, the web and cohub run -m re
   const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
   await until(async () => (await machines.listMachines(OWNER)).machines.find((item) => item.id === machine.id)?.online, "the machine to connect");
 
+  assert.deepEqual((await machines.listMachineFolders(OWNER, machine.name, undefined)).folders.map((folder) => folder.path), [root]);
+  await assert.rejects(machines.listMachineFolders(OWNER, machine.name, work), { status: 403 });
+
   const spaceId = (await client.query<{ id: string }>("INSERT INTO v2.spaces (user_uuid, name) VALUES ($1, 'E2E') RETURNING id", [OWNER])).rows[0]?.id as string;
   await client.query("INSERT INTO v2.space_sandboxes (space_id, provider, status) VALUES ($1, 'local', 'stopped')", [spaceId]);
   await machines.bindMachineSpace(OWNER, machine.name, spaceId, root);

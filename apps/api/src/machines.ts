@@ -9,6 +9,7 @@ import {
   type MachineAssignments,
   type MachineEnrollInput,
   type MachineEnrollment,
+  type MachineFolders,
   type MachinePairing,
   type Machines,
   type MachineSpace,
@@ -19,7 +20,7 @@ import {
 import { getRealtimeUserRoom } from "@cohub/protocol/realtime";
 import { runtimeRegistrationKey, sandboxWatcherEvent } from "@cohub/protocol";
 import type { RelayControlAction, RelayEvent, RelayServing } from "@cohub/protocol/relay";
-import { relayControlUrl, relayMachineUrl, relaySessionUrl, signRelayToken, type RelayConfig } from "@cohub/sandbox-client";
+import { relayControlUrl, relayFoldersUrl, relayMachineUrl, relaySessionUrl, signRelayToken, type RelayConfig } from "@cohub/sandbox-client";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { dispatchRealtimeEvent } from "./channels.js";
 import { config } from "./config.js";
@@ -33,7 +34,7 @@ const logger = createLogger({ serviceName: "cohub-api" });
 type MachineRow = typeof machines.$inferSelect;
 
 export class MachineRequestError extends Error {
-  constructor(readonly status: 400 | 401 | 403 | 404 | 409 | 429 | 503, message: string) {
+  constructor(readonly status: 400 | 401 | 403 | 404 | 409 | 429 | 502 | 503, message: string) {
     super(message);
     this.name = "MachineRequestError";
   }
@@ -275,6 +276,25 @@ export async function findOwned(userId: string, name: string): Promise<MachineRo
   const [row] = await db.select().from(machines).where(and(eq(machines.userId, userId), eq(machines.name, name))).limit(1);
   if (!row) throw new MachineRequestError(404, `No machine named "${name}"`);
   return row;
+}
+
+const FOLDERS_TIMEOUT_MS = 10_000;
+
+/** The folders a machine allows, or the subfolders of one, read from the machine through the relay. */
+export async function listMachineFolders(userId: string, name: string, path: string | undefined): Promise<MachineFolders> {
+  const relay = requireRelay();
+  const machine = await findOwned(userId, name);
+  if (!machine.connectionId) throw new MachineRequestError(409, `${name} is offline; start it with \`cohub machine up\``);
+  const { token } = signRelayToken(relay.secret, { kind: "peer", sub: userId, mid: machine.id, space: "", scope: ["folders:read"] }, 60);
+  const url = relayFoldersUrl(relay.url, machine.id);
+  if (path) url.searchParams.set("path", path);
+  const response = await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(FOLDERS_TIMEOUT_MS) })
+    .catch(() => null);
+  if (!response) throw new MachineRequestError(503, `Could not reach ${name}; try again`);
+  const body = await response.json().catch(() => null) as (MachineFolders & { message?: string; error?: string }) | null;
+  if (response.status === 503) throw new MachineRequestError(409, `${name} is offline; start it with \`cohub machine up\``);
+  if (!response.ok || !body) throw new MachineRequestError(response.status === 403 || response.status === 404 ? response.status : 502, body?.message ?? body?.error ?? `${name} could not list that folder`);
+  return { path: body.path ?? null, parent: body.parent ?? null, folders: body.folders ?? [] };
 }
 
 export async function renameMachine(userId: string, name: string, next: string): Promise<string[]> {

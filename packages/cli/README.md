@@ -233,6 +233,7 @@ cohub machine                    # machines, their Spaces, and machines shared w
 cohub machine pair               # a one-time code for a computer that is not signed in
 cohub machine up --pair <code>   # run there to pair it
 cohub machine allow ~/projects   # allow a folder for `serve -m <machine>` from elsewhere; disallow to revoke
+cohub machine folders -m <machine> [path]  # the folders a machine allows, or the subfolders of one
 cohub machine unserve ./project | status | down | rename <name> <new> | rm <name>
 cohub run -m <machine> -- make render     # a command in a fresh folder of the machine's runs Space
 ```

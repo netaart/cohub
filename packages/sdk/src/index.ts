@@ -75,6 +75,7 @@ export type {
   Machine,
   MachineEnrollInput,
   MachineEnrollment,
+  MachineFolders,
   MachineGrant,
   MachinePairing,
   MachineRun,

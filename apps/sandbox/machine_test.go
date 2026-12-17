@@ -108,3 +108,35 @@ func TestMachineKeepsAllowedFoldersWhenConfigBreaks(t *testing.T) {
 		t.Fatalf("serving = %+v, want the folder still allowed", serving)
 	}
 }
+
+func TestMachineListsOnlyAllowedFolders(t *testing.T) {
+	base := t.TempDir()
+	allowed := filepath.Join(base, "projects")
+	for _, dir := range []string{filepath.Join(allowed, "site"), filepath.Join(allowed, ".git"), filepath.Join(base, "private")} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(allowed, "notes.txt"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(base, "private"), filepath.Join(allowed, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	config := machineConfig{Roots: []string{allowed}}
+
+	top, _, err := config.listFolders("")
+	if err != nil || len(top.Folders) != 1 || top.Folders[0].Path != allowed {
+		t.Fatalf("top = %+v, %v; want the allowed folder", top, err)
+	}
+	inside, _, err := config.listFolders(allowed)
+	if err != nil || len(inside.Folders) != 1 || inside.Folders[0].Name != "site" || inside.Parent != nil {
+		t.Fatalf("inside = %+v, %v; want only site, and no parent above the allowed folder", inside, err)
+	}
+	if _, status, err := config.listFolders(base); err == nil || status != http.StatusForbidden {
+		t.Fatalf("listing above the allowed folder = %d, %v; want 403", status, err)
+	}
+	if _, status, err := config.listFolders(filepath.Join(allowed, "gone")); err == nil || status != http.StatusNotFound {
+		t.Fatalf("listing a missing folder = %d, %v; want 404", status, err)
+	}
+}

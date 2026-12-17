@@ -35,6 +35,10 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (method === "GET" && url.pathname === "/api/me/machines") return json({ machines: [{ ...machine, spaces: served }], shared: [] });
   if (method === "POST" && url.pathname === "/api/spaces") return json({ space: { id: "space-1", name: body.name }, taskRunId: null }, 201);
   if (method === "GET" && url.pathname === "/api/spaces") return json({ items: [], pageInfo: { nextCursor: null, hasMore: false } });
+  if (method === "GET" && url.pathname === "/api/me/machines/studio/folders") {
+    const path = url.searchParams.get("path");
+    return json(path ? { path, parent: null, folders: [{ name: "site", path: `${path}/site` }] } : { path: null, parent: null, folders: [{ name: "/srv/projects", path: "/srv/projects" }] });
+  }
   if (method === "POST" && url.pathname === "/api/me/machines/studio/runs") return json({ spaceId: "space-1", taskRunId: "task-1", cwd: "run-1" }, 201);
   if (method === "PUT" && url.pathname === "/api/me/machines/studio/spaces/space-1") {
     served.push({ id: "space-1", name: "project", root: body.root, status: "offline", error: null });
@@ -118,6 +122,11 @@ test("run -m serves a runs Space on the machine once, then queues commands in it
   const again = requests.length;
   await capture(() => maybeHandleRunCommand(["run", "-m", "studio", "--async", "--json", "--", "echo", "again"]));
   assert.deepEqual(requests.slice(again).filter((request) => request.method !== "GET").map((request) => request.path), ["/api/me/machines/studio/runs"]);
+});
+
+test("folders lists what a machine allows, then inside one of them", async () => {
+  assert.equal(await run("folders"), "/srv/projects\n");
+  assert.equal(await run("folders", "/srv/projects"), "/srv/projects/site\n");
 });
 
 test("up explains that an older sandboxd cannot serve machines", async () => {

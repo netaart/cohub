@@ -65,5 +65,16 @@ export type MachineEnrollment = {
 export type MachineToken = { token: string; expiresAt: string; relayUrl: string };
 export type MachineAssignments = { spaces: { spaceId: string; root: string }[] };
 
+/**
+ * Folders a machine allows, for picking one to serve. Without a path: the allowed folders
+ * themselves; with one inside them, its subfolders. Never anything outside them.
+ */
+export type MachineFolders = {
+  path: string | null;
+  /** The folder above `path`, while that is still allowed. */
+  parent: string | null;
+  folders: { name: string; path: string }[];
+};
+
 /** A command queued on a machine's runs Space, in the run folder `cwd`. */
 export type MachineRun = { spaceId: string; taskRunId: string; cwd: string };

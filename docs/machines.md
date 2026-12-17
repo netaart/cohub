@@ -49,6 +49,7 @@ commands reach: they run as the user, unconfined.
 | `PATCH /api/me/machines/:name` `{ name }` | owner | rename |
 | `DELETE /api/me/machines/:name` | owner | forget it: its Spaces stay, unbound and offline, and the relay drops it |
 | `PUT /api/me/machines/:name/spaces/:spaceId` `{ root }` | owner | serve a local Space the user owns from an absolute folder, or `@runs` |
+| `GET /api/me/machines/:name/folders?path=` | owner | the folders the machine allows, or the subfolders of one, read through the relay |
 | `POST /api/me/machines/:name/runs` `{ command }` | owner | queue a command in a new folder of the machine's runs Space: `{ spaceId, taskRunId, cwd }` |
 | `DELETE /api/me/machines/:name/spaces/:spaceId` | owner | stop serving it |
 | `POST /api/machines/enroll` | anyone with a code | pair |

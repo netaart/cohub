@@ -241,6 +241,19 @@ export function registerMachine(program: Command): void {
     });
 
   cmd
+    .command("folders [path]")
+    .description("List the folders a machine allows, or the subfolders of one")
+    .option("-m, --machine <name>", "Another of your machines")
+    .option("--json", "JSON output")
+    .action(async (path: string | undefined, options: { machine?: string; json?: boolean }) => {
+      const name = options.machine ?? requireLocalMachine().name;
+      const listing = await createClient().machines.folders(name, path).catch(handleHttp);
+      if (jsonRequested(options)) return outJson(listing);
+      if (!listing.path && !listing.folders.length) return void process.stdout.write(`${name} allows no folders yet. Run \`cohub machine allow <dir>\` on it\n`);
+      for (const folder of listing.folders) process.stdout.write(`${folder.path}\n`);
+    });
+
+  cmd
     .command("allow [dir]")
     .description("Let Cohub serve this folder of this computer, and everything in it")
     .action(async (dir: string | undefined) => {

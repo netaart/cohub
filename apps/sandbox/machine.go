@@ -40,6 +40,8 @@ type machineConfig struct {
 	Roots []string `json:"roots"`
 }
 
+var errFolderMissing = errors.New("does not exist on this computer")
+
 func within(base, path string) bool {
 	rel, err := filepath.Rel(base, path)
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
@@ -61,7 +63,7 @@ func (c machineConfig) checkRoot(root string) error {
 	}
 	resolved, err := filepath.EvalSymlinks(root)
 	if errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("%s does not exist on this computer", root)
+		return fmt.Errorf("%s %w", root, errFolderMissing)
 	}
 	if err != nil {
 		return err
@@ -86,6 +88,59 @@ func runsFolder() (string, error) {
 		return "", fmt.Errorf("cannot create %s: %w", folder, err)
 	}
 	return folder, nil
+}
+
+type folderEntry struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+type folderListing struct {
+	Path    *string       `json:"path"`
+	Parent  *string       `json:"parent"`
+	Folders []folderEntry `json:"folders"`
+}
+
+const maxListedFolders = 1000
+
+// listFolders lists the allowed folders, or with a path inside them, its
+// subfolders that stay inside them. Hidden folders are left out.
+func (c machineConfig) listFolders(path string) (folderListing, int, error) {
+	folders := []folderEntry{}
+	if path == "" {
+		for _, root := range c.Roots {
+			folders = append(folders, folderEntry{Name: root, Path: root})
+		}
+		return folderListing{Folders: folders}, 0, nil
+	}
+	if err := c.checkRoot(path); err != nil {
+		if errors.Is(err, errFolderMissing) {
+			return folderListing{}, http.StatusNotFound, err
+		}
+		return folderListing{}, http.StatusForbidden, err
+	}
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return folderListing{}, http.StatusInternalServerError, err
+	}
+	for _, entry := range entries {
+		if len(folders) == maxListedFolders {
+			break
+		}
+		full := filepath.Join(path, entry.Name())
+		if strings.HasPrefix(entry.Name(), ".") {
+			continue
+		}
+		if info, err := os.Stat(full); err != nil || !info.IsDir() || c.checkRoot(full) != nil {
+			continue
+		}
+		folders = append(folders, folderEntry{Name: entry.Name(), Path: full})
+	}
+	listing := folderListing{Path: &path, Folders: folders}
+	if parent := filepath.Dir(path); parent != path && c.checkRoot(parent) == nil {
+		listing.Parent = &parent
+	}
+	return listing, 0, nil
 }
 
 const machineCredentialHeader = "x-machine-credential"
@@ -184,6 +239,8 @@ type machineSpace struct {
 type machineRouter struct {
 	mu     sync.RWMutex
 	spaces map[string]*machineSpace
+	// config gives the allowed folders, for listing them to the machine's owner.
+	config func() machineConfig
 }
 
 func (r *machineRouter) space(id string) *machineSpace {
@@ -193,6 +250,9 @@ func (r *machineRouter) space(id string) *machineSpace {
 }
 
 func (r *machineRouter) HTTP(space string, scope []string, pin *tunnel.Pin, method, path string) (http.Handler, int, string) {
+	if space == "" {
+		return r.folders(scope, method, path)
+	}
 	served := r.space(space)
 	if served == nil {
 		return nil, http.StatusNotFound, "This machine does not serve the Space"
@@ -219,6 +279,30 @@ func (r *machineRouter) HTTP(space string, scope []string, pin *tunnel.Pin, meth
 	return local.Files(served.dispatcher, pin.Version), 0, ""
 }
 
+// folders answers a request for the machine itself: the folders it allows.
+func (r *machineRouter) folders(scope []string, method, path string) (http.Handler, int, string) {
+	target, err := url.Parse(path)
+	if err != nil || target.Path != "/folders" || r.config == nil {
+		return nil, http.StatusNotFound, "Not found"
+	}
+	if method != http.MethodGet {
+		return nil, http.StatusMethodNotAllowed, "Method not allowed"
+	}
+	if !slices.Contains(scope, "folders:read") {
+		return nil, http.StatusForbidden, "The relay token does not allow folders:read"
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		listing, status, err := r.config().listFolders(target.Query().Get("path"))
+		w.Header().Set("content-type", "application/json")
+		if err != nil {
+			w.WriteHeader(status)
+			_ = json.NewEncoder(w).Encode(map[string]string{"message": err.Error()})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(listing)
+	}), 0, ""
+}
+
 func (r *machineRouter) Session(space string, scope []string, path string) (tunnel.SessionFunc, string) {
 	served := r.space(space)
 	if served == nil {
@@ -238,6 +322,7 @@ type machine struct {
 	configPath string
 	// config is the last machine.json that loaded; a file that fails to load
 	// (a typo, a half-written edit) keeps serving what it allowed.
+	configMu sync.Mutex
 	config   machineConfig
 	logger   *slog.Logger
 	api      machineAPI
@@ -408,14 +493,22 @@ func (m *machine) watchConfig(ctx context.Context) {
 	}
 }
 
-func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
-	// Re-read the allowed folders, which change on this computer while it serves.
+// currentConfig re-reads the allowed folders, which change on this computer
+// while it serves, and falls back to the last config that loaded.
+func (m *machine) currentConfig() machineConfig {
 	config, err := loadMachineConfig(m.configPath)
+	m.configMu.Lock()
+	defer m.configMu.Unlock()
 	if err != nil {
 		m.logger.Warn("failed to reload machine config; keeping the folders allowed before", slog.String("error", err.Error()))
-		config = m.config
+		return m.config
 	}
 	m.config = config
+	return config
+}
+
+func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
+	config := m.currentConfig()
 	refused := map[string]string{}
 	wanted := map[string]string{}
 	for _, item := range assignments {
@@ -540,6 +633,7 @@ func runMachine(logger *slog.Logger, configPath string) int {
 		router:     &machineRouter{spaces: map[string]*machineSpace{}},
 		syncs:      make(chan struct{}, 1),
 	}
+	m.router.config = m.currentConfig
 	defer m.closeAll()
 	go m.syncLoop(ctx)
 	go m.watchConfig(ctx)

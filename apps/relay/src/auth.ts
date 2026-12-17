@@ -23,7 +23,7 @@ export async function verifyRelayToken(token: string | null, secret: string | un
     if (payload.kind === "machine" || payload.kind === "control") return { aud: RELAY_AUDIENCE, kind: payload.kind, sub: payload.sub, exp: payload.exp };
     if (payload.kind !== "peer") return null;
     const { mid, space, scope, path, version } = payload as Record<string, unknown>;
-    if (typeof mid !== "string" || !mid || typeof space !== "string" || !space) return null;
+    if (typeof mid !== "string" || !mid || typeof space !== "string") return null;
     if (!Array.isArray(scope) || scope.length === 0 || !scope.every(isScope)) return null;
     if ((path !== undefined && (typeof path !== "string" || !path)) || (version !== undefined && (typeof version !== "string" || path === undefined))) return null;
     return {

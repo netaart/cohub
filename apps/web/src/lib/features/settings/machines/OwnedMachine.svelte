@@ -13,10 +13,12 @@ import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import CopyCommand from "./CopyCommand.svelte";
+import ServeFolder from "./ServeFolder.svelte";
 
 const { machine, locale }: { machine: Machine; locale: Locale } = $props();
 
 let renaming = $state(false);
+let picking = $state(false);
 let draft = $state("");
 let busy = $state<"rename" | "remove" | null>(null);
 let error = $state<string | null>(null);
@@ -166,5 +168,11 @@ async function remove() {
 	{:else}
 		<p class="mt-3 text-[12px] text-text-tertiary">{m.machines_no_spaces({}, { locale })}</p>
 		<div class="mt-1.5 max-w-md"><CopyCommand command="cohub machine serve <folder>" {locale} /></div>
+	{/if}
+
+	{#if picking && machine.online}
+		<ServeFolder {machine} {locale} onclose={() => (picking = false)} />
+	{:else if machine.online}
+		<button type="button" class="secondary-key mt-3 h-10 px-3 text-[12px] sm:h-8" onclick={() => (picking = true)}>{m.machines_serve_folder({}, { locale })}</button>
 	{/if}
 </li>

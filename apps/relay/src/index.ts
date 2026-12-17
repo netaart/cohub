@@ -13,6 +13,7 @@ export type Env = {
 
 const SPACE_PATH = /^\/spaces\/([0-9a-f-]{36})\/(files|session)$/;
 const CONTROL_PATH = /^\/internal\/machines\/([0-9a-f-]{36})\/(evict|reconnect|sync)$/;
+const FOLDERS_PATH = /^\/machines\/([0-9a-f-]{36})\/folders$/;
 
 /** Response headers a machine may set on a file; the relay sets the rest itself. */
 const FILE_RESPONSE_HEADERS = ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"];
@@ -109,6 +110,22 @@ async function peer(request: Request, env: Env, url: URL, spaceId: string, kind:
   return peerRequest(request, env, url, spaceId, kind);
 }
 
+/** The folders a machine allows, for its owner to pick one to serve; only a token for the machine itself reaches it. */
+async function folders(request: Request, env: Env, url: URL, machineId: string): Promise<Response> {
+  if (request.method !== "GET") return json(405, { error: "Method not allowed" });
+  const claims = await verifyRelayToken(bearer(request), env.RELAY_TOKEN_SECRET);
+  if (claims?.kind !== "peer") return json(401, { error: "A valid relay token is required" });
+  if (claims.mid !== machineId || claims.space !== "") return json(403, { error: "The relay token is not for this machine" });
+  if (!relayScopesAllow(claims.scope, "folders:read")) return json(403, { error: "The relay token does not allow folders:read" });
+  const query = new URLSearchParams();
+  const path = url.searchParams.get("path");
+  if (path) query.set("path", path);
+  return tunnel(env, machineId).fetch(new Request(`https://tunnel/folders${path ? `?${query}` : ""}`, {
+    headers: { [TUNNEL_HEADERS.role]: "http", [TUNNEL_HEADERS.space]: "", [TUNNEL_HEADERS.scope]: JSON.stringify(claims.scope) },
+    signal: request.signal,
+  }));
+}
+
 async function peerRequest(request: Request, env: Env, url: URL, spaceId: string, kind: string): Promise<Response> {
   const token = bearer(request) ?? url.searchParams.get("token");
   const claims = await verifyRelayToken(token, env.RELAY_TOKEN_SECRET);
@@ -153,6 +170,8 @@ export default {
     if (url.pathname === "/machine") return machine(request, env);
     const match = SPACE_PATH.exec(url.pathname);
     if (match) return peer(request, env, url, match[1] as string, match[2] as string);
+    const foldersMatch = FOLDERS_PATH.exec(url.pathname);
+    if (foldersMatch) return folders(request, env, url, foldersMatch[1] as string);
     const controlMatch = CONTROL_PATH.exec(url.pathname);
     if (controlMatch) return control(request, env, controlMatch[1] as string, controlMatch[2] as string);
     return json(404, { error: "Not found" });

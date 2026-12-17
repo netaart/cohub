@@ -27,11 +27,13 @@ only verifies them.
 | Kind | Claims | Used for |
 | --- | --- | --- |
 | `machine` | `sub` machine id | `GET /machine` (WebSocket); the API issues it for the machine's credential |
-| `peer` | `sub` actor, `mid` machine id, `space`, `scope` | `/spaces/:space/files`, `/spaces/:space/session` |
+| `peer` | `sub` actor, `mid` machine id, `space`, `scope` | `/spaces/:space/files`, `/spaces/:space/session`; with an empty `space`, `/machines/:mid/folders` |
 | `control` | `sub` machine id | `POST /internal/machines/:id/evict`, `/reconnect` and `/sync`, from the API |
 
 Scopes: `files:read` (GET/HEAD `/files`), `files:write` (PUT `/files`), `session` (the agent-sandbox
-protocol over a WebSocket). A peer sends its token as `Authorization: Bearer`, or as `?token=` where it
+protocol over a WebSocket), `folders:read` (GET `/machines/:mid/folders`: the folders the machine allows,
+or with `?path=` the non-hidden subfolders of one; only a token whose `space` is empty reaches it, and
+such a token opens no Space). A peer sends its token as `Authorization: Bearer`, or as `?token=` where it
 cannot set headers (`<video src>`). The relay checks the token, its Space and its scope, forwards only
 range and conditional headers, and the machine checks the scope again. The session path carries
 `process.*` and `rtc.*`, which the loopback API refuses; only the API and the agent hold that scope.

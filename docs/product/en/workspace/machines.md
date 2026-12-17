@@ -43,7 +43,7 @@ cohub machine allow ~/projects      # this folder and everything in it
 cohub machine disallow ~/projects   # Spaces served from it go offline
 ```
 
-`cohub machine status` lists the folders a computer allows.
+`cohub machine status` lists the folders a computer allows. While it is online, **Serve a folder** in Settings → Machines browses them and serves the one you pick as a new Space.
 
 `cohub machine unserve ./project` stops serving it. The Space and its Chats stay; it is offline until a machine serves it again.
 

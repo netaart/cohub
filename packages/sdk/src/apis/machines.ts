@@ -1,4 +1,4 @@
-import type { MachineEnrollInput, MachineEnrollment, MachinePairing, MachineRun, Machines } from "@cohub/protocol";
+import type { MachineEnrollInput, MachineEnrollment, MachineFolders, MachinePairing, MachineRun, Machines } from "@cohub/protocol";
 import type { HttpTransport } from "../transport.js";
 
 const json = (body: unknown) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -29,6 +29,11 @@ export class MachinesApi {
   /** Forget a machine; the Spaces it served stay, offline. */
   remove(name: string) {
     return this.transport.request<Machines>(path(name), { method: "DELETE" });
+  }
+
+  /** The folders a machine allows, or with `folder`, the subfolders of one of them. */
+  folders(name: string, folder?: string) {
+    return this.transport.request<MachineFolders>(`${path(name)}/folders${folder ? `?path=${encodeURIComponent(folder)}` : ""}`);
   }
 
   /** Serve a local Space from an absolute folder on the machine. */

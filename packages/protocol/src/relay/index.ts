@@ -34,7 +34,8 @@ export const RELAY_CLOSE = {
   revoked: 4403,
 } as const;
 
-export const RELAY_SCOPES = ["files:read", "files:write", "session"] as const;
+/** `folders:read` lists the folders a machine allows; it belongs to a token for the machine, not a Space. */
+export const RELAY_SCOPES = ["files:read", "files:write", "session", "folders:read"] as const;
 export type RelayScope = (typeof RELAY_SCOPES)[number];
 
 export type RelayMachineClaims = {
@@ -50,6 +51,7 @@ export type RelayPeerClaims = {
   /** Who the peer acts for: a user id, or `agent` for the Cohub Harness. */
   sub: string;
   mid: string;
+  /** The Space the token opens; empty for the machine itself, which only `folders:read` reaches. */
   space: string;
   scope: RelayScope[];
   /** Binds a file link to one path and, for reads, to the file version it was issued for. */

@@ -43,7 +43,7 @@ cohub machine allow ~/projects      # 该文件夹及其中的一切
 cohub machine disallow ~/projects   # 从中提供的 Space 将离线
 ```
 
-`cohub machine status` 会列出电脑允许的文件夹。
+`cohub machine status` 会列出电脑允许的文件夹。电脑在线时，可在设置 → 机器中选择 **提供文件夹** 浏览这些文件夹，并把选中的文件夹作为新 Space 提供。
 
 `cohub machine unserve ./project` 停止提供。Space 及其对话会保留，在再次由机器提供之前处于离线状态。
 
