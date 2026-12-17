@@ -76,14 +76,14 @@ export type PromptHookChainResult = {
   asked: PromptHookAsked | null;
 };
 
-export function promptHookMatches(definition: SpaceHookDefinition, input: { sessionId: string; source: string }) {
-  if (definition.event !== PROMPT_HOOK_EVENT || definition.action !== "run") return false;
-  if (definition.ignoreSessionIds?.includes(input.sessionId)) return false;
-  if (definition.sessionIds?.length && !definition.sessionIds.includes(input.sessionId)) return false;
+export function promptHookMatches(definition: SpaceHookDefinition, input: { sessionId: string | null; source: string }, event: string = PROMPT_HOOK_EVENT) {
+  if (definition.event !== event || definition.action !== "run") return false;
+  if (input.sessionId && definition.ignoreSessionIds?.includes(input.sessionId)) return false;
+  if (definition.sessionIds?.length && (!input.sessionId || !definition.sessionIds.includes(input.sessionId))) return false;
   return !definition.sources?.length || definition.sources.includes(input.source);
 }
 
-const clip = (value: string) => {
+export const clipHookReason = (value: string) => {
   const text = value.trim();
   return text.length > REASON_MAX_CHARS ? `…${text.slice(-REASON_MAX_CHARS)}` : text;
 };
@@ -113,9 +113,9 @@ const nullableString = (value: unknown, field: string) => {
   return value.trim() || null;
 };
 
-class HookAskRejected extends Error {}
+export class HookAskRejected extends Error {}
 
-function readHookAsk(parsed: Record<string, unknown>): { ask: PromptHookAsk; data: unknown } | null {
+export function readHookAsk(parsed: Record<string, unknown>): { ask: PromptHookAsk; data: unknown } | null {
   if (parsed.ask === undefined) return null;
   if (!isRecord(parsed.ask)) throw new HookAskRejected("ask must be an object");
   const { title, ...questionSet } = parsed.ask;
@@ -129,7 +129,7 @@ function readHookAsk(parsed: Record<string, unknown>): { ask: PromptHookAsk; dat
   return { ask: { ...checked.data, ...(typeof title === "string" ? { title: title.trim() } : {}) } as PromptHookAsk, data };
 }
 
-function parseHookOutput(stdout: string) {
+export function parseHookOutput(stdout: string) {
   const parsed = JSON.parse(stdout) as unknown;
   if (!isRecord(parsed)) throw new Error("output must be a JSON object");
   return parsed;
@@ -205,7 +205,7 @@ function changedFields(before: PromptHookRequest, after: PromptHookRequest): Pro
 
 function failureReason(execution: PromptHookExecution, withOutput: boolean) {
   if (execution.error) return execution.error;
-  const stderr = withOutput ? clip(execution.stderr) : "";
+  const stderr = withOutput ? clipHookReason(execution.stderr) : "";
   return `exit ${execution.exitCode ?? "unknown"}${stderr ? `: ${stderr}` : ""}`;
 }
 
@@ -261,7 +261,7 @@ export async function runPromptHookChain(input: {
     const base = { path, scope: hook.scope };
     const withOutput = hook.scope === "space";
     if (execution.exitCode === PROMPT_HOOK_BLOCK_EXIT_CODE) {
-      run = { ...base, status: "blocked", durationMs: 0, error: clip(execution.stderr) || "Blocked by prompt hook" };
+      run = { ...base, status: "blocked", durationMs: 0, error: clipHookReason(execution.stderr) || "Blocked by prompt hook" };
     } else if (!execution.error && execution.exitCode === 0) {
       try {
         const parsed = execution.stdout.trim() ? parseHookOutput(execution.stdout) : {};
@@ -285,11 +285,11 @@ export async function runPromptHookChain(input: {
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         run = error instanceof HookAskRejected
-          ? { ...base, status: "blocked", durationMs: 0, error: clip(message) }
-          : { ...base, status: "failed", durationMs: 0, error: clip(`invalid output${withOutput ? `: ${message}` : ""}`) };
+          ? { ...base, status: "blocked", durationMs: 0, error: clipHookReason(message) }
+          : { ...base, status: "failed", durationMs: 0, error: clipHookReason(`invalid output${withOutput ? `: ${message}` : ""}`) };
       }
     } else {
-      run = { ...base, status: "failed", durationMs: 0, error: clip(failureReason(execution, withOutput)) };
+      run = { ...base, status: "failed", durationMs: 0, error: clipHookReason(failureReason(execution, withOutput)) };
     }
     run.durationMs = Math.max(0, now() - hookStartedAt);
     runs.push(run);

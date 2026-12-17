@@ -10,7 +10,7 @@ import {
 } from "@cohub/protocol";
 import { db } from "./db/index.js";
 import { redisCommandClient } from "./redis.js";
-import { publishSessionAwaitingInput } from "./asks.js";
+import { publishSessionAwaitingInput } from "./awaiting-input.js";
 
 export class ApprovalError extends Error {
   constructor(message: string, readonly status: 404 | 409 | 422) { super(message); }

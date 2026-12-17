@@ -110,6 +110,18 @@ export async function admitGenerations(input: Omit<AdmissionInput, "taskRunId"> 
   return admissions;
 }
 
+export async function quoteGenerationUsd(input: { userId: string; model: string; provider: string | null; usageType: string; count: number }): Promise<number | null> {
+  const reserveConfig = await loadGenerationBillingConfig(config.platformConfigRoot, (error) => {
+    logger.error("[Billing] invalid generation billing config", { error });
+  });
+  const reserveCap = resolveGenerationBillingReserve(reserveConfig, input.model);
+  if (reserveCap === null) return null;
+  const quote = await usagePricing.quote({ userId: input.userId, usageType: input.usageType, model: input.model, provider: input.provider, modelDiscounts: true });
+  const pricing: GenerationPricingSnapshot = { resolvedAt: quote.resolvedAt, personal: quote.personal, spaceWallet: quote.spaceWallet, quota: null };
+  if (isPricingSnapshotFree(pricing)) return 0;
+  return Number((applyPricingMultiplier(reserveCap, snapshotMultiplier(pricing, "personal")) * input.count).toFixed(6));
+}
+
 async function admitPriced(input: AdmissionInput, quote: PricingQuote, evaluateGate: (input: AdmissionInput) => Promise<BillingAccessDecision>): Promise<GenerationAdmission> {
   const context = { taskRunId: input.taskRunId, userId: input.userId, spaceId: input.spaceId, model: input.model };
   let quota: GenerationQuotaUse | null = null;

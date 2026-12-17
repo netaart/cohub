@@ -41,7 +41,7 @@ type Item =
 			expiresAt: string;
 			approval: SessionApproval;
 	  }
-	| { kind: "ask"; id: string; expiresAt: string; ask: Ask };
+	| { kind: "ask"; id: string; expiresAt: string | null; ask: Ask };
 
 let approvals = $state<SessionApproval[]>([]);
 let canDecide = $state(false);
@@ -147,8 +147,8 @@ $effect(() => {
 	});
 	const timer = setInterval(() => {
 		const now = Date.now();
-		const open = (item: { expiresAt: string }) =>
-			Date.parse(item.expiresAt) > now;
+		const open = (item: { expiresAt: string | null }) =>
+			item.expiresAt === null || Date.parse(item.expiresAt) > now;
 		if (!approvals.every(open)) approvals = approvals.filter(open);
 		const live = (ask: Ask) => ask.status !== "pending" || open(ask);
 		if (!asks.every(live)) asks = asks.filter(live);

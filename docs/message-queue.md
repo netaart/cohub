@@ -29,4 +29,6 @@ Steer messages are independent of both settings. Queued steers are claimed toget
 
 A steer jumps the queue without cutting off work in progress. The running Turn finishes its in-flight tool calls, then stops before its next model request, and the steer runs next with those tool results in context. If the running Turn ends without another model request, it completes normally and the steer runs right after. Turns on a local Harness stop at once. Stop still interrupts everything immediately.
 
+A Turn suspended on a question (see [Asks → Suspended Turns](asks.md#suspended-turns)) holds the queue the same way: follow-ups wait until the person answers. A steer takes the question's place instead: the Turn ends where it stopped and the steer runs next. A direct shell command is always a steer.
+
 A missing Home Space or a missing `.cohub/agent.json` uses `together`. The file must be a regular file inside the Home Space workspace and at most 4096 bytes; a symlink that points outside the workspace or to a missing target is rejected. An invalid version, missing required field, invalid delivery mode, unknown field or rejected file prevents the claim. Follow-ups stay queued until the file is fixed and a new message arrives or the previous turn ends.

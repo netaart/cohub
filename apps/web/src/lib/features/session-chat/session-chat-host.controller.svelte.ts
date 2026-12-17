@@ -25,10 +25,12 @@ import {
 } from "@cohub/protocol/model";
 import type { ChannelEnvelope } from "@cohub/protocol/realtime";
 import {
+	type Ask,
 	estimateColdResend,
 	extractBillingPayload,
 	type HarnessKind,
 	HttpError,
+	isHttpErrorCode,
 	type Permission,
 	type SessionRecord,
 } from "@neta-art/cohub";
@@ -3495,6 +3497,23 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			}
 		} catch (error) {
 			if (optimistic) removeOptimisticTurn(optimistic.sessionId, optimistic.id);
+			const ask = isHttpErrorCode(error, "generation_needs_confirmation")
+				? (error.body as { ask?: Ask }).ask
+				: undefined;
+			if (ask) {
+				if (generationDraft?.sessionId === ask.sessionId)
+					generationDraft = null;
+				announceAsk(ask);
+				if (
+					(ask.sessionId !== sessionId || target.fromNewSessionRoute) &&
+					spaceId === target.spaceId &&
+					(isNewSessionRoute || activeSessionId === sessionId)
+				) {
+					await options.router.toSession(ask.sessionId);
+					preserveComposerInputOnNextDraftKeyChange = true;
+				}
+				return;
+			}
 			composer.setError(
 				error instanceof Error ? error.message : "Generation could not start.",
 			);

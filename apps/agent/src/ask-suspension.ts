@@ -1,0 +1,22 @@
+import { randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import type { AgentTool } from "@earendil-works/pi-agent-core";
+import { sessionAsks } from "@cohub/db";
+import { db } from "./db.js";
+import { getCurrentToolExecutionContext, runWithToolExecutionContext } from "./tool-context.js";
+
+export function withAskSuspension<T extends AgentTool>(tool: T): T {
+  const execute: AgentTool["execute"] = async (toolCallId, params, signal, onUpdate) => {
+    const context = getCurrentToolExecutionContext();
+    const turnId = context?.turnId;
+    if (!context || !turnId || context.detached) return tool.execute(toolCallId, params, signal, onUpdate);
+    const askKey = randomUUID();
+    const result = await runWithToolExecutionContext({ ...context, askKey }, () => tool.execute(toolCallId, params, signal, onUpdate));
+    if (signal?.aborted) return result;
+    const [ask] = await db.select({ id: sessionAsks.id }).from(sessionAsks)
+      .where(and(eq(sessionAsks.turnId, turnId), eq(sessionAsks.toolCallId, askKey), eq(sessionAsks.continuation, "suspend")))
+      .limit(1);
+    return ask ? { ...result, suspend: true, details: { ...(result.details as object | undefined), askId: ask.id } } : result;
+  };
+  return { ...tool, execute } as T;
+}

@@ -1,12 +1,12 @@
 import { resolveWalletMessageEligibility } from "@cohub/core/space-wallet";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { ContentBlock, Usage } from "@cohub/protocol/core";
-import type { PersistMessageInput, SessionTurnStatus } from "@cohub/protocol/model";
+import type { PersistMessageInput, SessionTurnStatus, TurnSuspension } from "@cohub/protocol/model";
 import type { AgentTurnAbortEvent } from "@cohub/protocol";
 import { usageCredentialMeta } from "@cohub/protocol/runtime";
 import { sessionMessages, sessionTurns, spaceSessions } from "@cohub/db";
 import { collectImageToTextTiming, collectToolMetrics } from "@cohub/protocol/model";
-import { interruptedSummaryPatch, interruptedTurnUsage, isFinalAssistantMessageMeta, runtimeResolutionOpen, withNextSessionMessageSequence, addImageToTextCallsToSummary, claimSessionFallbackTitle, countToolCallsInContent, deriveMessagePreviewText, deriveSessionFallbackTitle, finalizeImageToTextUsageSummary, readImageToTextCalls, readSessionTitleSource, resolveMessageTurnId, shouldGenerateSessionTitle, createImageToTextUsageSummaryAccumulator, sumImageToTextUsage } from "@cohub/core/sessions";
+import { interruptedSummaryPatch, interruptedTurnUsage, isFinalAssistantMessageMeta, runtimeResolutionOpen, withNextSessionMessageSequence, addImageToTextCallsToSummary, claimSessionFallbackTitle, countToolCallsInContent, deriveMessagePreviewText, deriveSessionFallbackTitle, finalizeImageToTextUsageSummary, readImageToTextCalls, readSessionTitleSource, resolveMessageTurnId, shouldGenerateSessionTitle, createImageToTextUsageSummaryAccumulator, sumImageToTextUsage, turnActiveDurationMs } from "@cohub/core/sessions";
 import { scheduleSessionSnapshot } from "./session-snapshot.js";
 import { sanitizeContentBlocksForPostgresJson, sanitizePostgresJsonValue } from "@cohub/core/content/sanitize";
 import { enqueueSessionMessagePostprocess } from "./session-message-postprocess-queue.js";
@@ -18,7 +18,7 @@ import { buildUserMessagesForBatch, type ClaimedTurnBatch } from "./batch.js";
 import { logger } from "./logger.js";
 import { publishRealtimeEnvelope } from "./redis.js";
 import { buildAssistantIdempotencyKey, buildUserIdempotencyKey, completeMessageTiming, normalizeRecord, normalizeUsage, toDateOrNull, toMessageRecord, toTurnRecord } from "./persistence-records.js";
-import { publishMessagePersisted, publishTurnFinalized, publishTurnState } from "./persistence-events.js";
+import { publishMessagePersisted, publishSessionTurnsUpdated, publishTurnFinalized, publishTurnState } from "./persistence-events.js";
 import { addUsage, buildIntermediateObjectsForTurn } from "./persistence-intermediates.js";
 import { dispatchFinalAssistantToGateway } from "./persistence-gateway.js";
 import type { CohubModelRegistry } from "./runtime/model-registry.js";
@@ -181,7 +181,7 @@ async function finalizeSessionTurnFromMessage(input: { spaceId: string; sessionI
     intermediateIndex: intermediate?.index ?? null,
     intermediateSummary: intermediate?.summary ?? null,
     completedAt,
-    durationMs: sql<number>`greatest(0, floor(extract(epoch from (${completedAtIso}::timestamptz - ${sessionTurns.startedAt})) * 1000)::int)`,
+    durationMs: turnActiveDurationMs(completedAtIso),
     updatedAt: completedAt,
   }).where(and(eq(sessionTurns.id, input.turnId), eq(sessionTurns.sessionId, input.sessionId), inArray(sessionTurns.status, ["running", "abort_requested", "interrupted"]), input.metaPatch?.runtimeResolution === true ? undefined : runtimeResolutionOpen)).returning();
   return { turn: row ? toTurnRecord(row) : null, messages: intermediate.rows };
@@ -230,7 +230,7 @@ export async function persistUserMessage(input: { spaceId: string; sessionId: st
 
 const EMPTY_ASSISTANT_MESSAGE_ERROR = "LLM returned an empty assistant message after streaming completed.";
 
-export async function persistAssistantMessage(input: { spaceId: string; spaceSessionId: string; userMessageId: string; event: Record<string, unknown>; userId?: string | null; turnId?: string | null; startedAt?: string | null; completedAt?: string | null; messageOrdinal?: number | null; thinkingLevel?: string | null; contextWindow?: number | null; contextWindowSource?: string | null; idempotencyKey?: string; modelRegistry?: Pick<CohubModelRegistry, "find"> }) {
+export async function persistAssistantMessage(input: { spaceId: string; spaceSessionId: string; userMessageId: string; event: Record<string, unknown>; userId?: string | null; turnId?: string | null; startedAt?: string | null; completedAt?: string | null; messageOrdinal?: number | null; thinkingLevel?: string | null; contextWindow?: number | null; contextWindowSource?: string | null; idempotencyKey?: string; modelRegistry?: Pick<CohubModelRegistry, "find">; replaceMessageId?: string | null }) {
   const assistantMessage = input.event.message;
   const contextMeta = typeof input.contextWindow === "number" && input.contextWindow > 0
     ? { contextWindow: input.contextWindow, ...(input.contextWindowSource ? { contextWindowSource: input.contextWindowSource } : {}) }
@@ -273,6 +273,7 @@ export async function persistAssistantMessage(input: { spaceId: string; spaceSes
     usage: normalizeUsage(assistant.usage as PersistMessageInput["message"]["usage"]),
     ...timing,
   };
+  if (input.replaceMessageId) return replaceSuspendedRound(input.spaceId, input.spaceSessionId, input.replaceMessageId, message);
   const localFinal = local && (message.meta?.messageKind === "assistant_final" || message.meta?.messageKind === "assistant_error");
   if (local && input.idempotencyKey) {
     const [existing] = await db.select().from(sessionMessages).where(and(eq(sessionMessages.sessionId, input.spaceSessionId), eq(sessionMessages.idempotencyKey, input.idempotencyKey))).limit(1);
@@ -327,6 +328,31 @@ export async function persistAssistantMessage(input: { spaceId: string; spaceSes
   return { ok: true, message: record };
 }
 
+async function replaceSuspendedRound(spaceId: string, sessionId: string, messageId: string, message: PersistMessageInput["message"]) {
+  const content = sanitizeContentBlocksForPostgresJson(message.content);
+  const [row] = await db.update(sessionMessages).set({
+    content,
+    text: deriveMessagePreviewText({ content }) || null,
+    meta: sql`${sessionMessages.meta} || ${JSON.stringify(sanitizePostgresJsonValue({ toolCallRenderStates: message.meta?.toolCallRenderStates ?? [] }))}::jsonb`,
+  }).where(and(eq(sessionMessages.id, messageId), eq(sessionMessages.sessionId, sessionId), eq(sessionMessages.role, "assistant"))).returning();
+  if (!row) throw new Error("Suspended round not found");
+  const record = toMessageRecord(row);
+  await publishMessagePersisted(spaceId, record);
+  return { ok: true, message: record };
+}
+
+export async function suspendSessionTurn(input: { spaceId: string; sessionId: string; turnId: string; suspension: TurnSuspension }) {
+  const [row] = await db.update(sessionTurns).set({
+    status: "suspended",
+    meta: sql`coalesce(${sessionTurns.meta}, '{}'::jsonb) || ${JSON.stringify({ suspension: input.suspension })}::jsonb`,
+    updatedAt: new Date(),
+  }).where(and(eq(sessionTurns.id, input.turnId), eq(sessionTurns.sessionId, input.sessionId), eq(sessionTurns.status, "running"))).returning();
+  if (!row) return null;
+  await publishSessionTurnsUpdated({ sessionId: input.sessionId, turnIds: [input.turnId] })
+    .catch((error) => logger.warn("[Realtime] failed to publish suspended turn", { turnId: input.turnId, error }));
+  return toTurnRecord(row);
+}
+
 async function finalizeInterruptedTurn(input: { spaceId: string; sessionId: string; turnId: string; stopReason: "interrupted" | "aborted"; summary: Record<string, unknown> }) {
   const [existing] = await db.select().from(sessionTurns).where(and(eq(sessionTurns.id, input.turnId), eq(sessionTurns.sessionId, input.sessionId))).limit(1);
   if (!existing) return { turn: null, messages: [], changed: false, finalized: false };
@@ -371,7 +397,7 @@ async function finalizeInterruptedTurn(input: { spaceId: string; sessionId: stri
     intermediateSummary: intermediate.summary,
     meta: sql`coalesce(${sessionTurns.meta}, '{}'::jsonb) || ${JSON.stringify(metaPatch)}::jsonb || jsonb_build_object('metrics', coalesce(${sessionTurns.meta}->'metrics', '{}'::jsonb) || ${JSON.stringify(metrics)}::jsonb)`,
     completedAt,
-    durationMs: sql<number>`greatest(0, floor(extract(epoch from (${completedAtIso}::timestamptz - ${sessionTurns.startedAt})) * 1000)::int)`,
+    durationMs: turnActiveDurationMs(completedAtIso),
     updatedAt: completedAt,
   }).where(and(
     eq(sessionTurns.id, input.turnId), eq(sessionTurns.sessionId, input.sessionId),
@@ -411,10 +437,16 @@ export async function abortSessionTurn(input: { spaceId: string; sessionId: stri
   return result.turn;
 }
 
+export async function endDismissedTurn(input: { spaceId: string; sessionId: string; turnId: string }) {
+  const result = await finalizeInterruptedTurn({ ...input, stopReason: "interrupted", summary: { finishReason: "interrupted", reason: "dismissed" } });
+  await publishInterruptedResult(input.spaceId, result);
+  return result.turn;
+}
+
 export async function failSessionTurn(input: { spaceId: string; sessionId: string; turnId: string; errorMessage: string }) {
   const completedAt = new Date();
   const completedAtIso = completedAt.toISOString();
-  const [row] = await db.update(sessionTurns).set({ status: "failed", errorMessage: input.errorMessage, summary: { finishReason: "failed", text: input.errorMessage }, completedAt, durationMs: sql<number>`greatest(0, floor(extract(epoch from (${completedAtIso}::timestamptz - ${sessionTurns.startedAt})) * 1000)::int)`, updatedAt: completedAt }).where(and(eq(sessionTurns.id, input.turnId), eq(sessionTurns.sessionId, input.sessionId), inArray(sessionTurns.status, ["queued", "running", "abort_requested", "interrupted"]))).returning();
+  const [row] = await db.update(sessionTurns).set({ status: "failed", errorMessage: input.errorMessage, summary: { finishReason: "failed", text: input.errorMessage }, completedAt, durationMs: turnActiveDurationMs(completedAtIso), updatedAt: completedAt }).where(and(eq(sessionTurns.id, input.turnId), eq(sessionTurns.sessionId, input.sessionId), inArray(sessionTurns.status, ["queued", "running", "abort_requested", "interrupted"]))).returning();
   const turn = row ? toTurnRecord(row) : null;
   if (turn) {
     // No message load on the failure path, so we skip live reference indexing

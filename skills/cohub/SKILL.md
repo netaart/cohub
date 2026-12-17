@@ -131,7 +131,7 @@ cohub ask 'Generating 10 videos costs about $20.' --title "Continue?" \
   -q '{"go":{"type":"choice","instructions":"Generate them now?","criteria":{"go":"Generate","cheaper":"Use a cheaper model","stop":"Stop"}}}'
 ```
 
-`cohub ask` returns at once. Finish only work that does not depend on the answer, then end your turn: the answer arrives as a new message and runs you again. For a short wait, add `--wait --timeout-ms 300000` to get the answer in this turn; if it times out, end your turn the same way. Ask in the current Chat, where the answer comes back to you. A turn started by a channel message cannot ask; put the question in your reply instead.
+Your turn pauses at `cohub ask` until the person responds; nothing runs meanwhile. Run it as its own foreground command. When your turn resumes, the command's output ends with their answer, or says they dismissed it, let it expire, or sent a new message instead. Commands after it in the same batch run only if they answered. `cohub generate` can pause the same way when the Space wants a confirmation first; if the answer allows it, run the same command again. Ask in the current Chat. A turn started by a channel message cannot ask; put the question in your reply instead.
 
 ## Chats
 

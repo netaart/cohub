@@ -16,6 +16,7 @@ import { resolveOutputReferences } from "./generations/output-references.js";
 import { enqueueTask } from "./tasks.js";
 import { onTurnSettled } from "./turn-settled.js";
 import { defaultJobRetention } from "@cohub/infra/bullmq";
+import { gateGeneration, releaseGenerationGate } from "./generations/gate.js";
 import { admitGenerations, GenerationBillingUnavailableError, GenerationPricingUnavailableError, releaseGenerationAdmission, type GenerationAdmission } from "./generation-billing.js";
 import type { UsageAttribution } from "@cohub/protocol/model-usage";
 
@@ -69,16 +70,29 @@ export async function createGenerationSessionExecution(input: {
   appId?: string | null;
   attribution?: UsageAttribution | null;
 }) {
+  const newSession = {
+    spaceId: input.spaceId,
+    userUuid: input.userId,
+    title: null,
+    source: input.source ?? "web",
+    externalSessionId: null,
+    meta: { createdBy: "direct_generation", ...(input.requestSource ? { requestSource: input.requestSource } : {}) },
+  };
   const requestedSessionId = input.sessionId?.trim() || null;
   const requestedClientMessageId = input.clientMessageId?.trim() || null;
-  if (requestedSessionId && requestedClientMessageId) {
-    const existingSession = await getSpaceSessionById(requestedSessionId);
-    if (existingSession && existingSession.spaceId !== input.spaceId) throw new GenerationSessionExecutionError(404, "generation_session_not_found", "Generation session not found in this space.");
-    if (existingSession) {
-      const existing = await findExistingExecution(requestedSessionId, input.userId, requestedClientMessageId);
-      if (existing) return existing;
-    }
+  const existingSession = requestedSessionId ? await getSpaceSessionById(requestedSessionId) : null;
+  if (existingSession && existingSession.spaceId !== input.spaceId) throw new GenerationSessionExecutionError(404, "generation_session_not_found", "Generation session not found in this space.");
+  if (existingSession && requestedClientMessageId) {
+    const existing = await findExistingExecution(existingSession.id, input.userId, requestedClientMessageId);
+    if (existing) return existing;
   }
+  const sessionId = existingSession?.id ?? requestedSessionId ?? crypto.randomUUID();
+  let sessionOpened = Boolean(existingSession);
+  const openSession = async () => {
+    if (sessionOpened) return;
+    await createInitialSpaceSession({ ...newSession, sessionId });
+    sessionOpened = true;
+  };
 
   input = { ...input, content: await resolveOutputReferences(input.userId, input.content) };
   const declaration = await loadGenerationDeclaration(input.userId, input.model);
@@ -94,10 +108,15 @@ export async function createGenerationSessionExecution(input: {
   const provider = declaration.adapter?.type ?? null;
   const taskRunIds = Array.from({ length: input.count ?? 1 }, () => crypto.randomUUID());
   const [firstTaskId] = taskRunIds as [string, ...string[]];
+  const permit = await gateGeneration({
+    userId: input.userId, spaceId: input.spaceId, sessionId, model: input.model, provider, usageType,
+    parameters: parameters ?? {}, content: input.content, count: taskRunIds.length, requestSource: input.requestSource ?? null, caller: null, openSession,
+  });
   let admissions: GenerationAdmission[];
   try {
-    admissions = await admitGenerations({ taskRunIds, userId: input.userId, spaceId: input.spaceId, sessionId: input.sessionId ?? null, appId: input.appId ?? null, model: input.model, provider, usageType, parameters });
+    admissions = await admitGenerations({ taskRunIds, userId: input.userId, spaceId: input.spaceId, sessionId: requestedSessionId, appId: input.appId ?? null, model: input.model, provider, usageType, parameters });
   } catch (error) {
+    await releaseGenerationGate(permit);
     if (error instanceof GenerationPricingUnavailableError) throw new GenerationSessionExecutionError(503, "generation_pricing_unavailable", "Generation pricing is temporarily unavailable.");
     if (error instanceof GenerationBillingUnavailableError) throw new GenerationSessionExecutionError(503, "generation_balance_unavailable", error.message);
     throw error;
@@ -107,14 +126,6 @@ export async function createGenerationSessionExecution(input: {
     reason,
   )));
 
-  const newSession = {
-    spaceId: input.spaceId,
-    userUuid: input.userId,
-    title: null,
-    source: input.source ?? "web",
-    externalSessionId: null,
-    meta: { createdBy: "direct_generation", ...(input.requestSource ? { requestSource: input.requestSource } : {}) },
-  };
   const turnProvenance = {
     source: newSession.source,
     ...(input.requestSource ? { requestSource: input.requestSource } : {}),
@@ -122,20 +133,9 @@ export async function createGenerationSessionExecution(input: {
     ...(input.attribution ? { attribution: input.attribution } : {}),
   };
   const unqueued = new Set(taskRunIds.map((_, index) => index));
-  let sessionId = input.sessionId?.trim() || null;
   let turnId: string | null = null;
   try {
-    if (sessionId) {
-      const session = await getSpaceSessionById(sessionId);
-      if (!session) {
-        sessionId = (await createInitialSpaceSession({ ...newSession, sessionId })).id;
-      } else if (session.spaceId !== input.spaceId) {
-        throw new GenerationSessionExecutionError(404, "generation_session_not_found", "Generation session not found in this space.");
-      }
-    }
-    if (!sessionId) {
-      sessionId = (await createInitialSpaceSession({ ...newSession, sessionId: crypto.randomUUID() })).id;
-    }
+    await openSession();
     const request = buildGenerationRequestMessage({ taskId: firstTaskId, model: input.model, provider, parameters, content: input.content, count: taskRunIds.length });
     let turn: Awaited<ReturnType<typeof createSessionTurn>>;
     try {
@@ -210,6 +210,7 @@ export async function createGenerationSessionExecution(input: {
     const indexes = [...unqueued];
     unqueued.clear();
     if (indexes.length === 0) return;
+    if (indexes.length === taskRunIds.length) await releaseGenerationGate(permit);
     await releaseAll(indexes, turnId ? "enqueue_failed" : "session_creation_failed");
     if (!sessionId || !turnId) return;
     const message = error instanceof Error ? error.message : String(error);

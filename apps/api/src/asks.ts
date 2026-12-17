@@ -1,12 +1,12 @@
-import { createAskService, publishAwaitingInput } from "@cohub/core/asks";
+import { createAskService } from "@cohub/core/asks";
+import { publishSessionAwaitingInput } from "./awaiting-input.js";
+import { enqueueAgentTurnJob } from "./agent-turn-queue.js";
 import { createBatchDrizzlePermissionStore } from "@cohub/core/permissions";
 import { COHUB_SYSTEM_QUEUE, createBullmqQueue, defaultJobRetention } from "@cohub/infra/bullmq";
 import { injectTrace } from "@cohub/infra/tracing/propagator";
 import { ASK_SYSTEM_JOBS, NOTIFICATION_SEND_JOB, type AskContinueJobData, type NotificationSendJobData } from "@cohub/protocol";
-import { dispatchRealtimeEvent } from "./channels.js";
 import { config } from "./config.js";
 import { db } from "./db/index.js";
-import { redisBestEffortCommandClient } from "./redis.js";
 import { getSessionDomainServices } from "./session-services.js";
 import { isSpaceSuspended } from "./space-suspension.js";
 
@@ -14,9 +14,6 @@ const queue = createBullmqQueue<AskContinueJobData | NotificationSendJobData>(CO
   redisUrl: config.bullmqRedisUrl,
   telemetryServiceName: "cohub-api-asks",
 });
-
-export const publishSessionAwaitingInput = (sessionId: string) =>
-  publishAwaitingInput({ db, redis: redisBestEffortCommandClient, publish: dispatchRealtimeEvent }, sessionId);
 
 export const askService = createAskService({
   db,
@@ -30,6 +27,7 @@ export const askService = createAskService({
     removeOnComplete: true,
     removeOnFail: true,
   }),
+  wakeSession: ({ spaceId, sessionId }) => enqueueAgentTurnJob({ spaceId, sessionId, reason: "ask" }),
   notify: (items) => queue.add(NOTIFICATION_SEND_JOB, { items }, { attempts: 3, backoff: { type: "exponential", delay: 5_000 }, ...defaultJobRetention }),
   onChanged: ({ sessionId }) => publishSessionAwaitingInput(sessionId),
 });

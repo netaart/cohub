@@ -6,35 +6,36 @@ An Ask puts structured questions to a person in a Session and acts on the answer
 add a note (`text`) to a pick; answers carry no probabilities. Types and limits live in
 `packages/protocol/src/ask.ts`, the service in `packages/core/src/asks/service.ts`.
 
-An Ask is a persisted request for a person's input, not a paused Turn: nothing waits in memory for
-it. It belongs to a Session and, when an agent asks, to the asking Turn and tool call. Asks are kept
-in `v2.session_asks` for audit.
+An Ask is a persisted request for a person's input. Nothing waits in memory for it: when an agent's
+tool call asks, the Turn is suspended at that call and costs nothing until the Ask settles. It
+belongs to a Session and, when an agent asks, to the asking Turn and tool call. Asks are kept in
+`v2.session_asks` for audit.
 
 An answer is not an approval. What happens next is decided by whoever asked: the agent reading the
-answer, or the prompt hook that receives it. A free-text answer, a cancel or an expiry never counts
-as consent.
+answer, or the hook that receives it. A free-text answer, a dismissal or an expiry never counts as
+consent.
 
 ## Lifecycle
 
 Two state machines, kept apart:
 
-- **`status`** — whether the person answered: `pending` → `answered` | `cancelled` | `expired`.
-- **`continuation`** — what the answer does next, fixed at creation, and its `continuation.status`
-  once answered.
+- **`status`** — whether the person answered: `pending` → `answered` | `cancelled` | `expired`. A
+  cancelled Ask says why in `cancelReason`: `dismissed` (the person closed it), `steered` (they sent
+  a new message instead) or `stopped` (they stopped the Turn).
+- **`continuation`** — what settling does next, fixed at creation.
 
-| Continuation | When | What answering does |
+| Continuation | When | What settling does |
 | --- | --- | --- |
-| `none` | Asked outside a Turn (a person, script or App) | Nothing; the caller reads the answer |
-| `followup` | Asked from an agent Turn in the same Session | Hands the answer to the agent as a new message, waking it |
+| `none` | Asked outside a Turn's tool call (a person, script, App, or a background or direct shell command) | Nothing; the caller reads the answer |
+| `suspend` | Asked from an agent Turn's tool call | Resumes the suspended Turn at that call (see [Suspended Turns](#suspended-turns)) |
 | `resume` | A prompt hook asked about a message | Sends the held message, resuming the hook chain (see [Held prompts](#held-prompts)) |
 
-Answering a `followup` or `resume` Ask sets `continuation.status: pending` and queues the
-`session.ask.continue` job, which ends in one of:
+Answering a `resume` Ask sets `continuation.status: pending` and queues the `session.ask.continue`
+job, which ends in one of:
 
 | Status | Meaning |
 | --- | --- |
-| `completed` | The follow-up Turn ran, the held message was sent, or the asking Turn used the answer itself |
-| `noted` | The answer was recorded as a note: the agent could not be woken, but reads it next time |
+| `completed` | The held message was sent |
 | `blocked` | A prompt hook turned it away |
 | `failed` | It could not run: the sender lost access, the model is gone, or 5 attempts failed |
 | `dropped` | The person let a `blocked` or `failed` continuation go |
@@ -44,31 +45,58 @@ Answering a `followup` or `resume` Ask sets `continuation.status: pending` and q
 A `blocked` or `failed` continuation waits on the person again: it stays in the pending list and the
 Session's `awaitingInput`, and the Web card shows why with **Retry** (failed only) and **Back to
 composer** / **Dismiss**. Answering again with the same answer retries (`canRetry` is true for the
-person asked); cancelling drops it. The sweep drops one nobody acted on for 7 days.
+person asked); dismissing drops it. The sweep drops one nobody acted on for 7 days.
 
-### Follow-ups
+## Suspended Turns
 
-A follow-up waits while the asking Turn is queued or running, so an agent never receives its answer
-mid-Turn: the job re-checks after 3 seconds, backing off to once a minute, and sends once the Turn
-ends. The follow-up is a user message with turn source `ask`, `meta.askId` and client message ID
-`ask:<askId>`, so retries find the first Turn. Its text (`formatAskAnswerText`) repeats each question
-and the person's answer; its content block carries `_meta.ask` so the Web transcript shows a compact
-"Answered" record, which Web shows only on a Turn whose server-set `meta.askId` matches. Delivery goes
-through `resumeSession`, like [Turn replies](session-turn-origins.md#replies): the agent continues
-with the asking Turn's access mode, re-checked against the person's current permissions, and a wake
-they can no longer run becomes a note.
+A cloud agent runs `cohub ask` (or a gated `cohub generate`) inside a bash tool call. The API binds
+the Ask to the calling Turn and tool call (`COHUB_TOOL_CALL_ID`), one Ask per call, and the CLI prints
+`Waiting for an answer (ask <id>).` and exits with code 75. When the call returns, the runtime looks
+the Ask up by Turn and tool call, whatever the exit code, and suspends the run there:
 
-### Waiting in the Turn
+- the calls before it in the batch have run; the calls after it wait, because a batch runs in order;
+- the round so far is persisted (`v2.session_messages`), and the Turn becomes `suspended` with
+  `meta.suspension = { askId, toolCallId, output, messageId, ordinal, suspendedAt }`;
+- no worker, job or sandbox lease is held, and there is no deadline unless the asker set one.
 
-`GET …/asks/:askId?waitMs=` long-polls up to 25 seconds; clients loop until their own deadline
-(default 60 seconds). An agent that waits holds its worker, so the CLI caps a wait inside a Turn at
-30 minutes; asking and ending the Turn is the default.
+The Ask settles in one of four ways, each waking the Session (`reason: "ask"`); the sweep wakes any
+suspended Turn whose Ask settled more than a minute ago, in case a wake was lost. The agent claims the
+Turn again (`suspended` → `running`), rebuilds its context from the database, and completes the
+waiting call with the call's own output followed by the outcome:
 
-With `?claim=1`, the asking Turn reading an answer records that it took it (`takenAt`). Whether a
-follow-up is still sent is decided when that Turn ends, from how it ended: a Turn that completed used
-the answer, so the continuation completes with no new message; a Turn that failed or was interrupted
-may have lost it (a sandbox restart, a killed CLI), so the follow-up still goes. Another Turn reading
-the Ask claims nothing, and a wait that times out leaves the Ask to arrive later as a follow-up.
+| Outcome | The waiting call's result | The calls after it | Then |
+| --- | --- | --- | --- |
+| Answered | `The person answered.` and each answer | Run | The Turn goes on |
+| Expired | `No answer came before the deadline.` | `Not run: an earlier call in this batch did not complete.` | The model goes on |
+| Dismissed | `The person dismissed the question without answering.` | Not run | The Turn ends, interrupted |
+| Steered | `The person sent a new message instead of answering.` | Not run | The Turn ends; the steer runs next |
+| Stopped | `Stopped by the person.` | Not run | The Turn ends, stopped |
+
+The resumed round updates the row persisted at suspension in place, keeping its usage and billing.
+While a Turn is suspended, follow-ups queue behind it; a steer takes the Ask's place, and Stop
+settles the Ask as `stopped`. A Turn's `durationMs` counts only the time it ran (`meta.pausedMs`
+holds the time it was suspended).
+
+A background command (`run_in_background`) or a person's direct shell command has no tool call to
+suspend: its Ask is `none`, and the CLI waits in place.
+
+## Generation gates
+
+A `generation.submit` hook (see [Space hooks](space-hooks.md#generation-gates)) can ask before a
+generation is admitted. The API refuses the request with 409 `generation_needs_confirmation` and the
+Ask, which carries `subject: { kind: "generation" }`, the request's digest and the quote the person
+saw. From an agent's tool call the Turn suspends as above; the waiting call's result starts with
+`Not run: this generation needed the person's confirmation.`, gives the answer, and ends with
+`If the answer allows it, run the same command again.` The calls after it do not run.
+
+The same person submitting the same request again (same model, parameters, count and inputs; URLs
+match exactly, so a re-signed URL is a new request; inline media is hashed) finds the answered Ask,
+and the hook that asked runs again with the answer and decides. When several hooks ask, each asks in
+turn and each gets its own answer. An answer covers one run and the price the person saw: all
+answers a run used are spent together when the request is admitted (`consumedAt`), given back if
+the run never starts, and ignored if the quote has risen. The CLI reuses its upload of an unchanged
+local input, so running the same command again sends the same request. Outside a Turn's tool call,
+`cohub generate` waits for each answer and submits again itself.
 
 ## Who asks and answers
 
@@ -96,9 +124,9 @@ Under `/api/spaces/:id/sessions/:sessionId/asks`:
 | --- | --- | --- |
 | `POST /` | `{ title?, state?, questions, expiresInMs? }` | 201 `{ ask }`; body at most 128 KB (413 `ask_too_large`) |
 | `GET /` | `?status=all` | What waits on a person (open, or a stalled continuation), oldest first; `all` returns the latest 50 of any status |
-| `GET /:askId` | `?waitMs=` (≤ 25000), `?claim=1` | `{ ask }` |
+| `GET /:askId` | `?waitMs=` (≤ 25000) | `{ ask }` |
 | `POST /:askId/answer` | `{ answers }` | Every question answered once; `invalid_answer` (400 or 422) otherwise. Repeating it returns the first answer and retries a stalled continuation |
-| `POST /:askId/cancel` | | Withdraws an open Ask, or drops a stalled continuation; repeating is a no-op |
+| `POST /:askId/cancel` | | Dismisses an open Ask, or drops a stalled continuation; repeating is a no-op |
 
 Settled Asks answer 409 `ask_answered` / `ask_cancelled` or 410 `ask_expired`; a Session with 20 open
 Asks answers 429 `too_many_asks`.
@@ -115,7 +143,7 @@ the agent's context and the prompt API answers 202 `{ mode: "held", askId, sessi
   of their definitions, the request the asking hook saw, its `data` and the runs so far;
 - `submissionId` — the message's `clientMessageId`, shared by every Ask about that message.
 
-Held Asks use `initiator: "automation"`, a `trigger` naming the hook, and the default 24-hour expiry.
+Held Asks use `initiator: "automation"` and a `trigger` naming the hook, with no deadline.
 Only a message someone wrote can be held. What `resumeSession` hands back (an answer, a Chat's
 reply, a desktop command's outcome) is not: a hook that asks about it blocks it instead.
 
@@ -138,19 +166,17 @@ again with `askId` and `resumeAsk`, so permissions, model, credentials and hooks
   `onError`;
 - a held steer is sent as a follow-up, since the Turn it meant to steer may be gone.
 
-If a later hook asks, that is a new Ask about the same message and this one completes. Cancelling
-or letting the Ask expire drops the message; Web's "Don't send" cancels it and puts the text back in
-the composer.
+If a later hook asks, that is a new Ask about the same message and this one completes. Dismissing
+the Ask drops the message; Web's "Don't send" dismisses it and puts the text back in the composer.
 
 ## What is and isn't enforced
 
 | Capability | |
 | --- | --- |
-| An agent asks the person and ends its Turn; the answer wakes it | Yes |
-| An agent waits for the answer within its Turn | Yes, up to 30 minutes |
+| An agent's tool call asks the person and its Turn resumes at that call with the answer | Yes |
 | The platform requires a confirmation before a prompt is sent | Yes, with a `session.prompt.submit` hook |
-| The platform requires a confirmation before a generation runs | No; an agent can ask, but nothing stops it skipping the ask |
-| A confirmed cost caps what the Turn then spends | No; a prompt hook confirms an estimate, not a budget |
+| The platform requires a confirmation before a generation runs | Yes, with a `generation.submit` hook, for generations in a chat |
+| A confirmed cost caps what the Turn then spends | No; a hook confirms one request at its quote, not a budget |
 
 ## Jobs
 
@@ -158,9 +184,10 @@ Both run on the system queue (`apps/worker/src/system/jobs/session-asks`):
 
 - `session.ask.continue` (`{ askId }`, job ID `ask-continue-<askId>`) runs one continuation. It is
   safe to repeat; failed and finished jobs are removed so a later retry is never deduplicated away.
-- `session.ask.sweep` runs every 30 seconds in batches of 200. It marks overdue Asks `expired`,
-  re-queues continuations pending for 2 minutes (a lost job), drops continuations stalled for 7
-  days, and clears held payloads 7 days after their Ask settled for good (`heldPurgedAt`).
+- `session.ask.sweep` runs every 30 seconds in batches of 200. It marks overdue Asks `expired` and
+  wakes their suspended Turns, wakes suspended Turns whose Ask settled over a minute ago (a lost
+  wake), re-queues continuations pending for 2 minutes (a lost job), drops continuations stalled for
+  7 days, and clears held payloads 7 days after their Ask settled for good (`heldPurgedAt`).
 
 ## Sessions and notifications
 
@@ -178,15 +205,15 @@ email off), grouped per Ask (`ask:<askId>`); its payload says whether a message 
 ## Clients
 
 - **SDK** (`SessionClient`): `ask(input, { wait, timeoutMs })`, `asks({ status })`,
-  `getAsk(id, { wait, timeoutMs, claim })`, `answerAsk(id, answers)`, `cancelAsk(id)`. Each returns
-  the Ask; a wait that runs out returns it still `pending`. `prompt()` resolves
-  `{ mode: "held", ask }` for a held message.
+  `getAsk(id, { wait, timeoutMs })`, `answerAsk(id, answers)`, `cancelAsk(id)`. Each returns the Ask;
+  a wait that runs out returns it still `pending`. `prompt()` resolves `{ mode: "held", ask }` for a
+  held message.
 - **CLI**: `cohub ask` (also `cohub spaces ask`) with `ls`, `get`, `answer`, `retry` and `cancel`.
-  Inside an agent Turn, `cohub ask` returns at once and tells the agent to end its Turn or do
-  independent work; `--wait` waits and claims what it reads.
+  In an agent Turn's tool call it exits 75 and the Turn suspends; elsewhere `--wait` waits for the
+  answer.
 - **Web**: one card above the composer for approvals and Asks, one at a time with a 1/N counter.
   Esc collapses it and never declines; "Other…" answers in the person's own words; Cmd/Ctrl+Enter
-  sends. Session lists show "Awaiting an answer".
+  sends. Session lists show "Awaiting an answer" while a Turn is suspended.
 
 ## Limits
 
@@ -197,6 +224,6 @@ email off), grouped per Ask (`ask:<askId>`); its payload says whether a message 
 | Title / answer text | 200 / 4,000 characters |
 | Open Asks per Session | 20, checked when an agent or caller asks |
 | Asks about one held message | 5 |
-| Expiry | 24 hours by default, 1 minute to 7 days |
+| Expiry | None by default; 1 minute to 30 days |
 | One long poll | 25 seconds |
-| A wait | 60 seconds by default; 30 minutes at most inside an agent Turn |
+| A client wait | 60 seconds by default |

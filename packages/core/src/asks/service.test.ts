@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import * as schema from "@cohub/db";
-import { readAskAnswerRecord } from "@cohub/protocol";
 import { drizzle } from "drizzle-orm/pglite";
 import { createTestDatabase } from "../../../../scripts/test/database.mjs";
 import type { PermissionStore } from "../permissions/index.js";
@@ -42,7 +41,7 @@ async function newTurn(sessionId: string, status: string, meta: Record<string, u
 }
 
 const submitted: SubmitSessionPromptInput[] = [];
-const queued: string[] = [];
+const woken: string[] = [];
 const asks = createAskService({
   db,
   permissions,
@@ -51,48 +50,36 @@ const asks = createAskService({
       submitted.push(input);
       return { turnId: await newTurn(input.sessionId, "queued", { askId: input.askId, clientMessageId: input.clientMessageId, source: input.source }) } as never;
     },
-    async recordNote() {
-      throw new Error("not expected");
-    },
   }),
-  enqueueContinue: async (askId) => queued.push(askId),
+  enqueueContinue: async () => undefined,
+  wakeSession: async ({ sessionId }) => woken.push(sessionId),
   logger: { warn: () => undefined },
 });
 
 const question = { go: { type: "choice" as const, instructions: "Generate all 10?", criteria: { go: "Generate", stop: "Stop" } } };
 const go = { go: { type: "choice" as const, choice: "go" } };
-const setTurn = (turnId: string, status: string) => client.query(`UPDATE v2.session_turns SET status = $2 WHERE id = $1`, [turnId, status]);
 const agentAsk = (sessionId: string, turnId: string) =>
-  asks.create({ spaceId, sessionId, userId: owner, turnId, toolCallId: null, requestSource: null, initiator: "agent", title: "Cost", questions: question });
+  asks.create({ spaceId, sessionId, userId: owner, turnId, toolCallId: "call-3", requestSource: null, initiator: "agent", title: "Cost", questions: question });
 
-test("an agent's question is answered once and wakes it after its Turn ends", async () => {
+test("a question from a tool call is answered once and wakes its suspended Turn", async () => {
   const sessionId = await newSession();
   const turnId = await newTurn(sessionId, "running");
   const ask = await agentAsk(sessionId, turnId);
-  assert.equal(ask.continuation.kind, "followup");
+  assert.equal(ask.continuation.kind, "suspend");
+  assert.equal(ask.expiresAt, null);
+  assert.equal((await agentAsk(sessionId, turnId)).id, ask.id, "a retried request finds the first question");
   assert.deepEqual((await asks.list(sessionId, owner)).map((item) => item.id), [ask.id]);
 
   await assert.rejects(asks.answer(sessionId, ask.id, "someone-else", go), (error: unknown) => error instanceof AskError && error.status === 403);
   await assert.rejects(asks.answer(sessionId, ask.id, owner, { go: { type: "choice", choice: "maybe" } }), (error: unknown) => error instanceof AskError && error.status === 422);
-  const answered = await asks.answer(sessionId, ask.id, owner, { go: { type: "choice", choice: "stop", text: "too pricey" } });
-  assert.equal(answered.status, "answered");
-  assert.deepEqual(queued.splice(0), [ask.id]);
-  assert.equal((await asks.answer(sessionId, ask.id, owner, go)).answers?.go?.type, "choice", "a retried answer keeps the first");
-  await assert.rejects(asks.cancel(sessionId, ask.id, owner), (error: unknown) => error instanceof AskError && error.status === 409);
-
-  assert.equal(await asks.proceed(ask.id), "deferred", "the asking Turn may still read it");
-  assert.equal(submitted.length, 0);
-  await setTurn(turnId, "completed");
-  assert.equal(await asks.proceed(ask.id), "completed");
-  assert.equal(await asks.proceed(ask.id), "skipped");
-  assert.equal(submitted.length, 1);
-  const [prompt] = submitted.splice(0);
-  assert.equal(prompt?.source, "ask");
-  assert.equal(prompt?.clientMessageId, `ask:${ask.id}`);
-  const record = readAskAnswerRecord({ askId: ask.id }, prompt?.content ?? []);
-  assert.deepEqual(record?.answers, { go: { type: "choice", choice: "stop", text: "too pricey" } });
-  assert.equal(readAskAnswerRecord({ askId: "forged" }, prompt?.content ?? []), null);
-  assert.equal((await asks.list(sessionId, owner, { status: "all" }))[0]?.continuation.status, "completed");
+  const answer = { go: { type: "choice" as const, choice: "stop", text: "too pricey" } };
+  assert.equal((await asks.answer(sessionId, ask.id, owner, answer)).status, "answered");
+  assert.deepEqual(woken.splice(0), [sessionId]);
+  assert.equal((await asks.answer(sessionId, ask.id, owner, { go: { text: "too pricey", choice: "stop", type: "choice" } })).status, "answered", "a retried answer is accepted");
+  await assert.rejects(asks.answer(sessionId, ask.id, owner, go), (error: unknown) =>
+    error instanceof AskError && error.status === 409 && error.ask?.answers?.go?.type === "choice" && error.ask.answers.go.choice === "stop");
+  await assert.rejects(asks.dismiss(sessionId, ask.id, owner), (error: unknown) => error instanceof AskError && error.status === 409);
+  assert.deepEqual(woken, [], "only the first answer wakes the Turn");
   assert.equal((await asks.list(sessionId, owner)).length, 0);
 });
 

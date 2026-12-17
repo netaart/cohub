@@ -11,6 +11,7 @@ export type SessionTurnStatus =
   | "queued"
   | "running"
   | "abort_requested"
+  | "suspended"
   | "completed"
   | "failed"
   | "interrupted"
@@ -28,6 +29,23 @@ export const isAgentTurn = (turn: { executionKind?: SessionTurnExecutionKind }) 
 
 export const continuesSessionRequest = (turn: { executionKind?: SessionTurnExecutionKind; status?: SessionTurnStatus; intent?: SessionTurnIntent }) =>
   isAgentTurn(turn) && turn.status !== "cancelled" && turn.intent !== "compact";
+
+export type TurnSuspension = {
+  askId: string;
+  toolCallId: string;
+  output: string;
+  messageId: string;
+  ordinal: number;
+  suspendedAt: string;
+};
+
+export function readTurnSuspension(meta: unknown): TurnSuspension | null {
+  const value = meta && typeof meta === "object" ? (meta as { suspension?: unknown }).suspension : null;
+  if (!value || typeof value !== "object") return null;
+  const { askId, toolCallId, output, messageId, ordinal, suspendedAt } = value as Record<string, unknown>;
+  if (typeof askId !== "string" || typeof toolCallId !== "string" || typeof messageId !== "string" || typeof ordinal !== "number") return null;
+  return { askId, toolCallId, output: typeof output === "string" ? output : "", messageId, ordinal, suspendedAt: typeof suspendedAt === "string" ? suspendedAt : "" };
+}
 
 /** Turn states that end a Turn; a native Turn in one of them is settled on both sides. */
 export const SETTLED_TURN_STATUSES = ["completed", "failed", "interrupted", "cancelled", "merged"] as const;

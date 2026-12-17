@@ -6,6 +6,7 @@ import { SPACE_HOOK_TASK_TYPE } from "@cohub/protocol";
 import type { TaskPayload } from "@cohub/protocol/task";
 import { createPlatformHooksLoader, runPlatformHookProcess } from "./platform.js";
 import { createPromptHooksService, type PromptHooksServiceDependencies, type PromptHookTaskRecord } from "./prompt-service.js";
+import { createGenerationHooksService } from "./generation.js";
 import type { SpaceHookRunResult, SpaceHookTaskResult } from "./types.js";
 
 const OUTPUT_MAX_CHARS = 16 * 1024;
@@ -60,15 +61,17 @@ export async function recordPromptHookTaskRun(db: PostgresJsDatabase<typeof sche
   }).onConflictDoNothing();
 }
 
-export function createServicePromptHooks(input: {
+type ServiceHooksInput = {
   db: PostgresJsDatabase<typeof schema>;
   platformConfigRoot: string;
   loadSpaceHooks: PromptHooksServiceDependencies["loadSpaceHooks"];
   runSpaceHook: PromptHooksServiceDependencies["runSpaceHook"];
   logger?: Pick<Console, "warn">;
-}) {
+};
+
+function serviceHookDependencies(input: ServiceHooksInput): PromptHooksServiceDependencies {
   const platformHooks = createPlatformHooksLoader({ root: input.platformConfigRoot, logger: input.logger });
-  return createPromptHooksService({
+  return {
     loadSpaceHooks: input.loadSpaceHooks,
     loadPlatformHooks: platformHooks.load,
     resolveSpaceOwner: async (spaceId) => {
@@ -79,5 +82,9 @@ export function createServicePromptHooks(input: {
     runPlatformHook: (hook) => runPlatformHookProcess({ root: input.platformConfigRoot, ...hook }),
     recordTaskRun: (record) => recordPromptHookTaskRun(input.db, record),
     logger: input.logger,
-  });
+  };
 }
+
+export const createServicePromptHooks = (input: ServiceHooksInput) => createPromptHooksService(serviceHookDependencies(input));
+
+export const createServiceGenerationHooks = (input: ServiceHooksInput) => createGenerationHooksService(serviceHookDependencies(input));

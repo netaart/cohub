@@ -3,8 +3,14 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import type { Command } from "commander";
 import {
+  ASK_WAIT_DEFAULT_MS,
+  ASK_WAITING_EXIT_CODE,
   GenerationPolicyError,
   assertGenerationRequestAllowedByPolicy,
+  formatAskOutcome,
+  formatAskWaiting,
+  isHttpErrorCode,
+  type Ask,
   mimeTypeForPath,
   parseGenerationPolicyFromEnv,
   type CreateGenerationTaskResponse,
@@ -14,6 +20,7 @@ import {
 import { probeMediaInfo, type MediaInfo } from "@neta-art/cohub/media";
 import { createClient } from "../client.js";
 import { resolveSpace } from "../space.js";
+import { uploadOnce } from "../upload-cache.js";
 import { json as outJson, jsonRequested, ok, error, handleHttp, reportError, spinner } from "../output.js";
 
 type GenerationSource =
@@ -461,22 +468,22 @@ Examples:
         const client = createClient();
         // Validate everything first, so rejected requests never upload files.
         const upload: InputUploader = opts.inline ? null : async (path, mimeType) => {
-          const asset = await client.publicAssets.uploadGenerationInput({
+          const { url, reused } = await uploadOnce({ spaceId, path, mimeType }, async () => (await client.publicAssets.uploadGenerationInput({
             spaceId,
             sessionId,
             file: await openAsBlob(path, { type: mimeType }),
             mimeType,
             filename: basename(path),
-          });
-          process.stderr.write(`  Uploaded ${path} to an unlisted public URL; use --inline to keep inputs private.\n`);
-          return asset.publicUrl;
+          })).publicUrl);
+          if (!reused) process.stderr.write(`  Uploaded ${path} to an unlisted public URL; use --inline to keep inputs private.\n`);
+          return url;
         };
         const content: GenerationContentBlock[] = [
           ...(prompt === undefined ? [] : [{ type: "text" as const, text: prompt }]),
           ...texts.map(({ role, text }) => ({ type: "text" as const, text, meta: { role } })),
           ...await Promise.all(inputs.map((input) => mediaContent(input, upload))),
         ];
-        const created = await client.generations.create({
+        const submit = () => client.generations.create({
           spaceId,
           sessionId,
           turnId: envValue("COHUB_TURN_ID"),
@@ -486,6 +493,25 @@ Examples:
           meta,
           ...(count > 1 ? { count } : {}),
         });
+        let created: CreateGenerationTaskResponse | undefined;
+        while (!created) {
+          try {
+            created = await submit();
+          } catch (submitError) {
+            const ask = needsConfirmation(submitError);
+            if (!ask || !sessionId) throw submitError;
+            if (ask.continuation.kind === "suspend" && ask.status === "pending") {
+              if (jsonRequested(opts)) outJson({ ask });
+              else console.log(formatAskWaiting(ask.id, true));
+              process.exitCode = ASK_WAITING_EXIT_CODE;
+              return;
+            }
+            process.stderr.write(`  ${formatAskWaiting(ask.id, true)}\n`);
+            const settled = await client.space(spaceId).session(sessionId).getAsk(ask.id, { wait: true, timeoutMs: ASK_WAIT_DEFAULT_MS });
+            if (settled.status === "pending") return error("Still waiting", `Answer ask ${ask.id}, then run the command again.`);
+            if (settled.status !== "answered") return error("Not confirmed", formatAskOutcome(settled));
+          }
+        }
 
         if (count > 1) {
           return await waitForGenerations(client, created, count, opts);
@@ -535,6 +561,9 @@ Examples:
       }
     });
 }
+
+const needsConfirmation = (submitError: unknown) =>
+  isHttpErrorCode(submitError, "generation_needs_confirmation") ? (submitError.body as { ask?: Ask } | undefined)?.ask ?? null : null;
 
 const DEFAULT_WAIT_MS = 30 * 60 * 1000;
 

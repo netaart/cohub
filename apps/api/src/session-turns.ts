@@ -15,7 +15,7 @@ import type {
 import { isModelThinkingLevel, type ModelThinkingLevel, resolveHarness } from "@cohub/protocol";
 import { db } from "./db/index.js";
 import { sessionMessages, sessionTurnSegments, sessionTurns, spaceSessions } from "@cohub/db";
-import { addSessionParticipantMeta, interruptedSummaryPatch, interruptedTurnUsage, summarizeSessionTurnCompactions } from "@cohub/core/sessions";
+import { addSessionParticipantMeta, interruptedSummaryPatch, interruptedTurnUsage, summarizeSessionTurnCompactions, turnActiveDurationMs } from "@cohub/core/sessions";
 import { sanitizePostgresJsonValue, sanitizeContentBlocksForPostgresJson } from "@cohub/core/content/sanitize";
 import { unarchiveSessionInTx } from "@cohub/core/labels";
 import { publishSessionArchiveChange } from "./session-archive.js";
@@ -624,7 +624,7 @@ export const failSessionTurn = async (input: { sessionId: string; turnId: string
     errorMessage: input.errorMessage,
     summary: { finishReason: "failed", text: input.errorMessage },
     completedAt,
-    durationMs: sql<number>`greatest(0, floor(extract(epoch from (${completedAtIso}::timestamptz - ${sessionTurns.startedAt})) * 1000)::int)`,
+    durationMs: turnActiveDurationMs(completedAtIso),
     updatedAt: completedAt,
   }).where(and(eq(sessionTurns.id, input.turnId), eq(sessionTurns.sessionId, input.sessionId), inArray(sessionTurns.status, ["queued", "running", "abort_requested", "interrupted"]))).returning();
   return row ? toTurnRecord(row) : null;
@@ -673,7 +673,7 @@ export const finalizeSessionTurnFromMessage = async (input: {
     intermediateIndex: intermediate?.index ?? null,
     intermediateSummary: intermediate?.summary ?? null,
     completedAt,
-    durationMs: sql<number>`greatest(0, floor(extract(epoch from (${completedAtIso}::timestamptz - ${sessionTurns.startedAt})) * 1000)::int)`,
+    durationMs: turnActiveDurationMs(completedAtIso),
     updatedAt: completedAt,
   }).where(and(eq(sessionTurns.id, input.turnId), eq(sessionTurns.sessionId, input.sessionId), inArray(sessionTurns.status, ["running", "abort_requested", "interrupted"]))).returning();
   return row ? toTurnRecord(row) : null;
@@ -722,7 +722,7 @@ const finalizeInterruptedTurn = async (input: {
     intermediateIndex: intermediate?.index ?? null,
     intermediateSummary: intermediate?.summary ?? null,
     completedAt,
-    durationMs: sql<number>`greatest(0, floor(extract(epoch from (${completedAtIso}::timestamptz - ${sessionTurns.startedAt})) * 1000)::int)`,
+    durationMs: turnActiveDurationMs(completedAtIso),
     updatedAt: completedAt,
   }).where(and(eq(sessionTurns.id, input.turnId), eq(sessionTurns.sessionId, input.sessionId), inArray(sessionTurns.status, existing.status === "interrupted" ? ["interrupted"] : ["running", "abort_requested"]))).returning();
   return { turn: row ? toTurnRecord(row) : null, changed: Boolean(row), finalized: existing.status !== "interrupted" };

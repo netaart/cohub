@@ -322,8 +322,8 @@ export {
   sessionSourceForHostPlatform,
 } from "@cohub/protocol/model";
 export type { SessionInitiator, SessionAwaitingInput, SessionSourceKey } from "@cohub/protocol/model";
-export { ASK_DEFAULT_TTL_MS, ASK_MAX_QUESTIONS, ASK_MAX_TTL_MS, ASK_POLL_MAX_MS, ASK_WAIT_DEFAULT_MS, ASK_WAIT_MAX_MS, askAnswersError, describeAskAnswer, isAskSettled, isAskStalled, readAskAnswerRecord } from "@cohub/protocol";
-export type { AnswerAskInput, Ask, AskAnswer, AskAnswerRecord, AskQuestionSet, AskContinuation, AskContinuationStatus, AskStatus, CreateAskInput, HeldPromptResponse } from "@cohub/protocol";
+export { ASK_MAX_QUESTIONS, ASK_MAX_TTL_MS, ASK_POLL_MAX_MS, ASK_WAIT_DEFAULT_MS, ASK_WAITING_EXIT_CODE, askAnswersError, describeAskAnswer, formatAskAnswers, formatAskOutcome, formatAskWaiting, isAskSettled, isAskStalled } from "@cohub/protocol";
+export type { AnswerAskInput, Ask, AskAnswer, AskCancelReason, AskQuestionSet, AskContinuation, AskContinuationStatus, AskStatus, AskSubject, CreateAskInput, HeldPromptResponse } from "@cohub/protocol";
 export type { RequestSource, RequestSourceVia } from "@cohub/protocol/provenance";
 export {
   GENERATION_CATEGORIES,

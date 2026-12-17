@@ -5,6 +5,8 @@ import type { ChannelMessageContext } from "./space-hooks.js";
 import type { AskAnswer, AskQuestionSet } from "./ask.js";
 
 export const PROMPT_HOOK_EVENT = "session.prompt.submit";
+export const GENERATION_HOOK_EVENT = "generation.submit";
+export const isSyncHookEvent = (event: string) => event === PROMPT_HOOK_EVENT || event === GENERATION_HOOK_EVENT;
 export const PLATFORM_HOOKS_DIR = ".cohub/platform-hooks";
 export const PROMPT_HOOK_DEFAULT_TIMEOUT_SECS = 10;
 export const PROMPT_HOOK_MAX_TIMEOUT_SECS = 60;
@@ -51,6 +53,22 @@ export type PromptHookInput = {
   request: PromptHookRequest;
   submissionId: string;
   ask?: { id: string; answers: Record<string, AskAnswer>; answeredBy: string; data: unknown };
+};
+
+export type GenerationHookContext = {
+  spaceId: string;
+  sessionId: string | null;
+  turnId: string | null;
+  userId: string;
+  source: string;
+};
+
+export type GenerationHookInput = {
+  event: typeof GENERATION_HOOK_EVENT;
+  context: GenerationHookContext;
+  request: { model: string; parameters: Record<string, unknown>; count: number; content: unknown[] };
+  quoteUsd: number | null;
+  ask?: PromptHookInput["ask"];
 };
 
 export type PromptHookRun = {

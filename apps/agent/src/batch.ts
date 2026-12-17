@@ -1,15 +1,17 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
-import { sessionTurns, spaces } from "@cohub/db";
+import { sessionAsks, sessionTurns, spaces } from "@cohub/db";
+import { cancelTurnAsks, toAsk } from "@cohub/core/asks";
 import type { ContentBlock } from "@cohub/protocol/core";
 import { db } from "./db.js";
 import { env } from "./env.js";
 import type { AgentTurnJobData } from "./queue.js";
 import { HOME_SPACE_SLUG, resolveHarness, RUNTIME_MAX_BATCH_MESSAGES } from "@cohub/protocol";
-import { readSessionTurnReply } from "@cohub/protocol/model";
+import { readSessionTurnReply, readTurnSuspension } from "@cohub/protocol/model";
 import type { SettledTurn } from "@cohub/infra/session-turn-settled";
 import { limitBatchSize, limitBatchToCommands, limitBatchToExecutionSettings, limitBatchToFollowupDelivery } from "./runtime/batch-limit.js";
 import { readMessageQueueConfig } from "./runtime/message-queue-config.js";
 import { onTurnSettled } from "./turn-settled.js";
+import type { TurnResume } from "./turn-resume.js";
 
 type TurnRow = {
   id: string;
@@ -41,7 +43,7 @@ export type ClaimedTurnBatch = {
 };
 
 export type ClaimResult =
-  | { kind: "claimed"; batch: ClaimedTurnBatch }
+  | { kind: "claimed"; batch: ClaimedTurnBatch; resume?: TurnResume }
   | { kind: "busy"; activeTurnId: string; activeUpdatedAt: Date | null; activeStatus: string }
   | { kind: "noop" };
 
@@ -168,6 +170,48 @@ function limitQueuedBatch(turns: TurnRow[]): TurnRow[] {
   return limitBatchSize(compatible, (turn) => Buffer.byteLength(JSON.stringify(turn.userContent ?? []), "utf8"));
 }
 
+const TURN_COLUMNS = sql`id, session_id, user_uuid, sequence, status, intent, user_content, user_text, meta, updated_at`;
+
+async function firstQueuedSteer(tx: Transaction, sessionId: string) {
+  const [row] = await tx.execute(sql`
+    select id from v2.session_turns
+    where session_id = ${sessionId} and execution_kind = 'agent' and status = 'queued' and intent = 'steer'
+    order by sequence asc limit 1
+  `);
+  return row ? String((row as Record<string, unknown>).id) : null;
+}
+
+async function claimSuspendedTurn(tx: Transaction, turn: TurnRow): Promise<ClaimResult> {
+  const suspension = readTurnSuspension(turn.meta);
+  if (!suspension) throw new Error(`Suspended turn ${turn.id} has no suspension record`);
+  const [row] = await tx.select().from(sessionAsks).where(eq(sessionAsks.id, suspension.askId)).limit(1).for("update");
+  let ask: TurnResume["ask"] = row ? toAsk(row, null) : { status: "cancelled", cancelReason: "dismissed", questions: {}, answers: null, subject: null, title: "" };
+  let steeredByTurnId: string | null = null;
+  if (asRecord(asRecord(turn.meta).suspension).stopRequested === true) {
+    await cancelTurnAsks(tx, { turnId: turn.id, reason: "stopped", by: null });
+    ask = { ...ask, status: "cancelled", cancelReason: "stopped" };
+  } else if (ask.status === "pending") {
+    steeredByTurnId = await firstQueuedSteer(tx, turn.sessionId);
+    if (!steeredByTurnId) return { kind: "noop" };
+    await cancelTurnAsks(tx, { turnId: turn.id, reason: "steered", by: null });
+    ask = { ...ask, status: "cancelled", cancelReason: "steered" };
+  } else if (ask.status === "cancelled" && ask.cancelReason === "steered") {
+    steeredByTurnId = await firstQueuedSteer(tx, turn.sessionId);
+  }
+  const rows = await tx.execute(sql`
+    update v2.session_turns
+    set status = 'running',
+        updated_at = now(),
+        meta = (meta - 'suspension') || jsonb_build_object('pausedMs', coalesce((meta->>'pausedMs')::bigint, 0)
+          + greatest(0, floor(extract(epoch from (now() - ${suspension.suspendedAt}::timestamptz)) * 1000))::bigint)
+    where id = ${turn.id} and status = 'suspended'
+    returning ${TURN_COLUMNS}
+  `);
+  const resumed = rows[0] ? normalizeTurn(rows[0] as Record<string, unknown>) : null;
+  if (!resumed) return { kind: "noop" };
+  return { kind: "claimed", batch: await loadClaimedTurnBatch(resumed, tx), resume: { suspension, ask, steeredByTurnId } };
+}
+
 async function resolveQueueConfig(tx: Transaction, userUuid: string | null) {
   if (!userUuid) return null;
   const [home] = await tx.select({ id: spaces.id }).from(spaces)
@@ -196,6 +240,14 @@ export async function claimNextTurnBatch(input: Pick<AgentTurnJobData, "sessionI
         return { kind: "busy" as const, activeTurnId: active.id, activeUpdatedAt: active.updatedAt, activeStatus: active.status };
       }
     }
+
+    const [suspended] = await tx.execute(sql`
+      select ${TURN_COLUMNS} from v2.session_turns
+      where session_id = ${input.sessionId} and status = 'suspended'
+      limit 1
+      for update
+    `);
+    if (suspended) return claimSuspendedTurn(tx, normalizeTurn(suspended as Record<string, unknown>));
 
     const blockingRows = await tx.execute(sql`
       select sequence
@@ -243,7 +295,7 @@ export async function claimNextTurnBatch(input: Pick<AgentTurnJobData, "sessionI
 }
 
 /** Recover the original claim, never collect newer queued follow-ups into a replay. */
-export async function loadClaimedTurnBatch(owner: TurnRow): Promise<ClaimedTurnBatch> {
+export async function loadClaimedTurnBatch(owner: TurnRow, database: Pick<typeof db, "select"> = db): Promise<ClaimedTurnBatch> {
   const recorded = asRecord(asRecord(owner.meta).executionBatch);
   const ids = recorded.turnIds;
   let turns = [owner];
@@ -253,7 +305,7 @@ export async function loadClaimedTurnBatch(owner: TurnRow): Promise<ClaimedTurnB
       throw new Error("Invalid execution batch");
     }
     if (ids.length > 1) {
-      const rows = await db.select().from(sessionTurns)
+      const rows = await database.select().from(sessionTurns)
         .where(and(eq(sessionTurns.sessionId, owner.sessionId), inArray(sessionTurns.id, ids)))
         .orderBy(asc(sessionTurns.sequence));
       if (rows.length !== ids.length || rows.some((row, index) => row.id !== ids[index])

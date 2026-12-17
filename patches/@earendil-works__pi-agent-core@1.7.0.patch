@@ -1,0 +1,183 @@
+diff --git a/dist/agent-loop.js b/dist/agent-loop.js
+index cf5c4200c557dc8aac150c0903e21f64e24ccea1..fcb488f453f03d2bf5124537bd3070c955bdb007 100644
+--- a/dist/agent-loop.js
++++ b/dist/agent-loop.js
+@@ -86,6 +86,22 @@ async function runLoop(initialContext, newMessages, initialConfig, signal, emit,
+     let config = initialConfig;
+     let lastCompletedTurn;
+     let explicitContinuation = false;
++    // A run that suspended at a tool call resumes here: the host appended the suspended call's
++    // result, so run the calls of that assistant message that still have none, then go on.
++    const resumed = config.resumeToolCalls ? await resumeToolBatch(currentContext, newMessages, config, signal, emit) : undefined;
++    if (resumed) {
++        if (resumed.suspended) {
++            await emit({ type: "agent_end", messages: newMessages });
++            return;
++        }
++        lastCompletedTurn = resumed.completedTurn;
++        const decision = await config.finishTurn?.(lastCompletedTurn, signal);
++        await emit({ type: "turn_end", message: resumed.completedTurn.message, toolResults: resumed.completedTurn.toolResults });
++        if (decision?.action === "end" || resumed.terminate || config.resumeToolCalls === "end") {
++            await emit({ type: "agent_end", messages: newMessages });
++            return;
++        }
++    }
+     // Check for steering messages at start (user may have typed while waiting)
+     let pendingMessages = (await config.getSteeringMessages?.()) || [];
+     // Outer loop: continues when queued follow-up messages arrive after agent would stop
+@@ -174,6 +190,11 @@ async function runLoop(initialContext, newMessages, initialConfig, signal, emit,
+                     currentContext.messages.push(result);
+                     newMessages.push(result);
+                 }
++                if (executedToolBatch.suspended) {
++                    await emit({ type: "turn_end", message, toolResults, suspended: executedToolBatch.suspended });
++                    await emit({ type: "agent_end", messages: newMessages });
++                    return;
++                }
+             }
+             lastCompletedTurn = {
+                 message,
+@@ -211,6 +232,46 @@ async function runLoop(initialContext, newMessages, initialConfig, signal, emit,
+     }
+     await emit({ type: "agent_end", messages: newMessages });
+ }
++/**
++ * Run the tool calls of the latest assistant message that have no result yet, as the second half
++ * of a batch that suspended. Returns undefined when the transcript does not end in a tool batch.
++ */
++async function resumeToolBatch(currentContext, newMessages, config, signal, emit) {
++    const messages = currentContext.messages;
++    let assistantIndex = -1;
++    for (let i = messages.length - 1; i >= 0; i--) {
++        const role = messages[i].role;
++        if (role === "assistant") {
++            assistantIndex = i;
++            break;
++        }
++        if (role !== "toolResult")
++            return undefined;
++    }
++    if (assistantIndex < 0)
++        return undefined;
++    const assistantMessage = messages[assistantIndex];
++    if (assistantMessage.stopReason === "error" || assistantMessage.stopReason === "aborted")
++        return undefined;
++    const toolCalls = assistantMessage.content.filter((c) => c.type === "toolCall");
++    const done = new Set(messages.slice(assistantIndex + 1).map((m) => m.toolCallId));
++    const pending = toolCalls.filter((tc) => !done.has(tc.id));
++    const batch = pending.length === 0 || config.resumeToolCalls === "end" ? { messages: [], terminate: false } : await executeToolCalls(currentContext, { ...assistantMessage, content: assistantMessage.content.filter((c) => c.type !== "toolCall" || !done.has(c.id)) }, config, signal, emit);
++    for (const result of batch.messages) {
++        currentContext.messages.push(result);
++        newMessages.push(result);
++    }
++    const toolResults = currentContext.messages.slice(assistantIndex + 1);
++    if (batch.suspended) {
++        await emit({ type: "turn_end", message: assistantMessage, toolResults, suspended: batch.suspended });
++        return { suspended: true };
++    }
++    return {
++        suspended: false,
++        terminate: batch.terminate,
++        completedTurn: { message: assistantMessage, toolResults, context: currentContext, newMessages },
++    };
++}
+ /**
+  * Declare tool loadout changes to the model.
+  *
+@@ -399,6 +460,10 @@ async function executeToolCallsSequential(currentContext, assistantMessage, tool
+         else {
+             const executed = await executePreparedToolCall(preparation, signal, emitToolExecutionUpdate(toolCall, emit));
+             finalized = await finalizeExecutedToolCall(currentContext, assistantMessage, preparation, executed, config, signal);
++            // A suspended call has no result yet: later calls wait and the run ends here.
++            if (finalized.result.suspend === true && !signal?.aborted) {
++                return { messages, terminate: false, suspended: { toolCallId: toolCall.id, result: finalized.result } };
++            }
+         }
+         await emitToolExecutionEnd(finalized, emit);
+         const toolResultMessage = createToolResultMessage(finalized);
+diff --git a/dist/agent.d.ts b/dist/agent.d.ts
+index 0147d05470d36019e0db0bf236fa0046f384a9a3..0438d0a198d1b7d409cbce0d0db27d66e44adf41 100644
+--- a/dist/agent.d.ts
++++ b/dist/agent.d.ts
+@@ -122,6 +122,12 @@ export declare class Agent {
+     /** Start a new prompt from text, a single message, or a batch of messages. */
+     prompt(message: AgentMessage | AgentMessage[]): Promise<void>;
+     prompt(input: string, images?: ImageContent[]): Promise<void>;
++    /**
++     * Resume a run that suspended at a tool call. The host first appends the suspended call's
++     * result. With "continue", the calls after it run as the rest of that batch and the loop goes on;
++     * with "end", the host has closed every call and the run ends after that batch.
++     */
++    resumeToolCalls(mode?: "continue" | "end"): Promise<void>;
+     /** Continue from the current transcript. The last message must be a user or tool-result message. */
+     continue(): Promise<void>;
+     private normalizePromptInput;
+diff --git a/dist/agent.js b/dist/agent.js
+index e34d91afe7aa539ffff9f886352b02f23a1a51ea..00846af3b3d4a03d54405ebdbfcfe894e5d2f5d9 100644
+--- a/dist/agent.js
++++ b/dist/agent.js
+@@ -274,6 +274,22 @@ export class Agent {
+         }
+         await this.runContinuation();
+     }
++    /**
++     * Resume a run that suspended at a tool call. The host first appends the suspended call's
++     * result; the calls after it run as the rest of that batch, then the loop goes on.
++     */
++    async resumeToolCalls(mode = "continue") {
++        if (this.activeRun) {
++            throw new Error("Agent is already processing. Wait for completion before resuming.");
++        }
++        const lastMessage = this._state.messages[this._state.messages.length - 1];
++        if (lastMessage?.role !== "toolResult") {
++            throw new Error("Cannot resume tool calls: the transcript does not end with a tool result");
++        }
++        await this.runWithLifecycle(async (signal) => {
++            await runAgentLoopContinue(this.createContextSnapshot(), { ...this.createLoopConfig(), resumeToolCalls: mode }, (event) => this.processEvents(event), signal, this.streamFunction);
++        });
++    }
+     normalizePromptInput(input, images) {
+         if (Array.isArray(input)) {
+             return input;
+diff --git a/dist/types.d.ts b/dist/types.d.ts
+index 755596931fb25f42b9921af432a39e2bbd9dabb6..b1c451d53aed85cf84205573eeb341af7acc629f 100644
+--- a/dist/types.d.ts
++++ b/dist/types.d.ts
+@@ -269,6 +269,11 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
+      * Default: "parallel"
+      */
+     toolExecution?: ToolExecutionMode;
++    /**
++     * Finish the batch of the latest assistant message before the next request: "continue" runs its
++     * calls that have no result yet, "end" ends the run once that batch is recorded.
++     */
++    resumeToolCalls?: "continue" | "end";
+     /**
+      * Called before a tool is executed, after arguments have been validated.
+      *
+@@ -389,6 +394,13 @@ export interface AgentToolResult<T = JsonValue | undefined> {
+      * Early termination only happens when every finalized tool result in the batch sets this to true.
+      */
+     terminate?: boolean;
++    /**
++     * Pause the run at this call. Honored in sequential batches only: no tool-result message is
++     * emitted for the call, later calls in the batch do not run, and the run ends with a `turn_end`
++     * that names the call and this result in `suspended`. The host resumes by appending the call's
++     * result and calling `resumeToolCalls()`.
++     */
++    suspend?: boolean;
+ }
+ /** Final outcome of a tool call after hooks ran. */
+ export interface AgentToolCallOutcome {
+@@ -469,6 +481,11 @@ export type AgentEvent = {
+     type: "turn_end";
+     message: AgentMessage;
+     toolResults: ToolResultMessage[];
++    /** Set when the run paused at a tool call; its result and the calls after it are missing. */
++    suspended?: {
++        toolCallId: string;
++        result: AgentToolResult<any>;
++    };
+ } | {
+     type: "message_start";
+     message: AgentMessage;

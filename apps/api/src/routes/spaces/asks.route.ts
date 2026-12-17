@@ -16,7 +16,7 @@ const record = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
 const askErrorResponse = (c: Context, error: unknown) => {
-  if (error instanceof AskError) return c.json({ code: error.code, message: error.message }, error.status);
+  if (error instanceof AskError) return c.json({ code: error.code, message: error.message, ...(error.ask ? { ask: error.ask } : {}) }, error.status);
   throw error;
 };
 
@@ -71,13 +71,8 @@ router.get("/:id/sessions/:sessionId/asks/:askId", async (c) => {
   const askId = c.req.param("askId");
   if (!requireValidId(askId)) return c.json({ code: "ask_not_found", message: "Ask not found" }, 404);
   const waitMs = Math.min(Math.max(Number(c.req.query("waitMs")) || 0, 0), ASK_POLL_MAX_MS);
-  const execution = getExecutionPrincipal(c);
   try {
-    const ask = await askService.get(scope.sessionId, askId, scope.user.uuid, {
-      waitMs,
-      signal: c.req.raw.signal,
-      claimFor: c.req.query("claim") === "1" ? execution?.turnId ?? null : null,
-    });
+    const ask = await askService.get(scope.sessionId, askId, scope.user.uuid, { waitMs, signal: c.req.raw.signal });
     return c.json({ ask });
   } catch (error) {
     return askErrorResponse(c, error);
@@ -108,7 +103,7 @@ router.post("/:id/sessions/:sessionId/asks/:askId/cancel", async (c) => {
   const askId = c.req.param("askId");
   if (!requireValidId(askId)) return c.json({ code: "ask_not_found", message: "Ask not found" }, 404);
   try {
-    return c.json({ ask: await askService.cancel(scope.sessionId, askId, scope.user.uuid) });
+    return c.json({ ask: await askService.dismiss(scope.sessionId, askId, scope.user.uuid) });
   } catch (error) {
     return askErrorResponse(c, error);
   }

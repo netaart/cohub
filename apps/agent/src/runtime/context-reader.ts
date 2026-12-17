@@ -5,7 +5,8 @@ import { sessionMessages, sessionTurns, sessionTurnSegments, spaceSessions } fro
 import { findLatestCompactionIndex, harnessArchiveIndexSchema, isLocalHarness, LOCAL_HARNESSES, selectRuntimeContextMessages, SYSTEM_PROMPT_MESSAGE_KIND, type HarnessKind, type RuntimeContext, type RuntimeContextMessage } from "@cohub/protocol";
 import type { db } from "../db.js";
 
-type ContextInput = { spaceId: string; sessionId: string; beforeSequence?: number; throughTurnId?: string; harness?: HarnessKind; headOnly?: boolean; pendingTurnIds?: string[] };
+type ContextInput = { spaceId: string; sessionId: string; beforeSequence?: number; throughTurnId?: string; harness?: HarnessKind; headOnly?: boolean; pendingTurnIds?: string[];
+  resumingTurnId?: string };
 type ContextDatabase = Pick<typeof db, "select">;
 type ContextReaderDatabase = Pick<typeof db, "select" | "transaction">;
 type TurnRange = { sourceSessionId: string; fromSequence: number; toSequence: number | null };
@@ -149,7 +150,7 @@ export function createRuntimeContextReader(database: ContextReaderDatabase) {
       return head ?? null;
     }));
     const lastTurn = heads.filter((head) => head !== null).at(-1) ?? null;
-    if (hasUnsettledTurn(heads.map((head) => head?.status))) throw new Error("Cannot resume before an earlier turn has settled");
+    if (hasUnsettledTurn(heads.map((head) => head?.id === input.resumingTurnId ? null : head?.status))) throw new Error("Cannot resume before an earlier turn has settled");
     const revision = createHash("sha256").update(JSON.stringify(ranges.map((range, index) => [range.sourceSessionId, range.fromSequence, range.toSequence, heads[index]?.id, heads[index]?.sequence, heads[index]?.updatedAt]))).digest("hex");
     const result: RuntimeContext = { complete: !input.headOnly, revision, throughTurnId: lastTurn?.id ?? null, messages: [], resolvedTurnIds: [], settledTurnIds: [] };
     if (input.pendingTurnIds?.length) {
@@ -176,7 +177,8 @@ export function createRuntimeContextReader(database: ContextReaderDatabase) {
     await database.transaction(async (tx) => {
       // Literal statuses keep the active partial index provable; covers history before the compaction start too.
       const unsettled = await Promise.all(ranges.map((range) => tx.select({ id: sessionTurns.id }).from(sessionTurns)
-        .where(and(predicate(range), sql`${sessionTurns.status} in ('running', 'abort_requested')`)).limit(1)));
+        .where(and(predicate(range), sql`${sessionTurns.status} in ('running', 'abort_requested')`,
+          input.resumingTurnId ? ne(sessionTurns.id, input.resumingTurnId) : undefined)).limit(1)));
       if (unsettled.some((rows) => rows.length)) throw new Error("Cannot resume before an earlier turn has settled");
       const start = await findCompactionStart(tx, ranges, predicate);
       for (const [rangeIndex, range] of ranges.entries()) {

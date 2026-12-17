@@ -1,9 +1,11 @@
+import { cancelTurnAsks, publishAwaitingInput } from "@cohub/core/asks";
 import { staleModSandboxes } from "@cohub/core/space-mods";
 import { requestAgentTurnAbort } from "@cohub/core/sessions";
-import { sessionTurnIsActive, sessionTurns, spaceSandboxes, spaces, taskRuns } from "@cohub/db";
+import { sessionAsks, sessionTurnIsActive, sessionTurns, spaceSandboxes, spaces, taskRuns } from "@cohub/db";
 import { releaseSuspendedGeneration } from "../generation-billing.js";
 import { createSandboxLifecycleController } from "@cohub/sandbox-controller";
-import { and, eq, inArray, isNotNull, notInArray } from "drizzle-orm";
+import { and, eq, exists, inArray, isNotNull, notInArray } from "drizzle-orm";
+import { REALTIME_OUTBOUND_CHANNEL } from "@cohub/protocol/realtime";
 import { db } from "../db.js";
 import { redisCommandClient } from "../redis.js";
 import { registerSystemJob } from "./registry.js";
@@ -20,9 +22,12 @@ async function enforceSuspensions() {
   const cancelled = await db.update(sessionTurns).set({ status: "cancelled", stopReason: "space_suspended", completedAt: new Date(), updatedAt: new Date() })
     .where(and(turns, eq(sessionTurns.status, "queued"))).returning({ id: sessionTurns.id, kind: sessionTurns.executionKind });
   const generations = cancelled.filter((turn) => turn.kind === "direct_generation").map((turn) => turn.id);
-  const [running, sandboxes, tasks] = await Promise.all([
+  const [running, parked, sandboxes, tasks] = await Promise.all([
     db.select({ spaceId: sessionTurns.spaceId, sessionId: sessionTurns.sessionId, turnId: sessionTurns.id })
       .from(sessionTurns).where(and(turns, eq(sessionTurns.executionKind, "agent"), inArray(sessionTurns.status, ["running", "abort_requested"]))),
+    db.select({ sessionId: sessionTurns.sessionId, turnId: sessionTurns.id })
+      .from(sessionTurns).where(and(inArray(sessionTurns.spaceId, suspended), eq(sessionTurns.status, "suspended"), exists(db.select({ id: sessionAsks.id }).from(sessionAsks)
+        .where(and(eq(sessionAsks.turnId, sessionTurns.id), eq(sessionAsks.continuation, "suspend"), eq(sessionAsks.status, "pending")))))),
     db.select({ spaceId: spaceSandboxes.spaceId }).from(spaceSandboxes).where(and(
       inArray(spaceSandboxes.spaceId, suspended), eq(spaceSandboxes.provider, "cloud"),
       notInArray(spaceSandboxes.status, ["stopped", "terminated"]),
@@ -30,14 +35,21 @@ async function enforceSuspensions() {
     generations.length ? db.select({ id: taskRuns.id, payload: taskRuns.payload }).from(taskRuns)
       .where(inArray(taskRuns.turnId, generations)) : [],
   ]);
+  const stopped = (await Promise.all(parked.map(async (turn) =>
+    (await cancelTurnAsks(db, { turnId: turn.turnId, reason: "stopped", by: null })).length ? [turn.sessionId] : []))).flat();
   await Promise.all([
+    ...[...new Set(stopped)].map((sessionId) => publishAwaitingInput({
+      db,
+      redis: redisCommandClient,
+      publish: (event) => redisCommandClient.publish(REALTIME_OUTBOUND_CHANNEL, JSON.stringify(event)),
+    }, sessionId).catch(() => undefined)),
     ...tasks.map((task) => releaseSuspendedGeneration(task.id, task.payload)),
     ...running.map((turn) => turn.spaceId && requestAgentTurnAbort(redisCommandClient, {
       ...turn, spaceId: turn.spaceId, reason: "abort", actorUserId: null,
     })),
     ...sandboxes.map(({ spaceId }) => controller.stopSandbox({ spaceId, reason: "suspended" })),
   ]);
-  return { turns: running.length, sandboxes: sandboxes.length };
+  return { turns: running.length + stopped.length, sandboxes: sandboxes.length };
 }
 
 registerSystemJob(SPACE_SUSPENSION_JOB, async () => {

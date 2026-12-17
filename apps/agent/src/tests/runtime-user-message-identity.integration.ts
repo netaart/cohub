@@ -63,6 +63,8 @@ mock.module("../persistence.js", { exports: {
   },
   failSessionTurn: async (input: { turnId: string; errorMessage: string }) => { calls.push({ kind: "fail", turnId: input.turnId, text: input.errorMessage }); },
   publishSessionTurnsUpdated: async () => {},
+  suspendSessionTurn: unavailable,
+  endDismissedTurn: unavailable,
   persistCompactionEvent: unavailable,
   persistBatchUserMessages: unavailable,
 } });

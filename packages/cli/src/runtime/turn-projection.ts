@@ -138,7 +138,7 @@ export async function listSessionProjectionTurns(
   for (;;) {
     options.signal?.throwIfAborted();
     const page = await client.turns.listPaginated({ cursor, limit: 100, direction: "newer" }, { signal: options.signal });
-    const visible = page.turns.filter((turn) => (throughSequence == null || turn.sequence <= throughSequence) && turn.id !== options.excludeTurnId && !["queued", "running", "abort_requested"].includes(turn.status));
+    const visible = page.turns.filter((turn) => (throughSequence == null || turn.sequence <= throughSequence) && turn.id !== options.excludeTurnId && !["queued", "running", "abort_requested", "suspended"].includes(turn.status));
     turns.push(...visible);
     if (throughSequence != null && page.turns.some((turn) => turn.sequence >= throughSequence)) break;
     if (!page.hasMore) break;

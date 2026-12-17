@@ -142,7 +142,7 @@ export type SessionUserProfile = {
 export type SessionActiveTurn = {
   id: string;
   sequence: number;
-  status: "queued" | "running" | "abort_requested";
+  status: "queued" | "running" | "abort_requested" | "suspended";
   provider: string | null;
   model: string | null;
   startedAt: string | null;
@@ -168,7 +168,7 @@ export const sessionAwaitingInput = (
   const turn = session.activeTurn;
   if (approval && turn && turn.id === approval.turnId && turn.status !== "queued" && Date.parse(approval.expiresAt) > now) return "approval";
   const asks = session.awaitingInput?.asks;
-  return asks && asks.count > 0 && Date.parse(asks.expiresAt) > now ? "ask" : null;
+  return asks && asks.count > 0 && (asks.expiresAt === null || Date.parse(asks.expiresAt) > now) ? "ask" : null;
 };
 
 export const SESSION_ARCHIVED_LABEL_SYSTEM_KEY = "session:archived";

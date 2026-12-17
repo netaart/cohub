@@ -1122,7 +1122,7 @@ export class SessionClient {
       body: JSON.stringify(input),
       signal: options.signal,
     });
-    return options.wait ? this.getAsk(ask.id, { wait: true, timeoutMs: options.timeoutMs, claim: true, signal: options.signal }) : ask;
+    return options.wait ? this.getAsk(ask.id, { wait: true, timeoutMs: options.timeoutMs, signal: options.signal }) : ask;
   }
 
   async asks(options: { status?: "pending" | "all"; signal?: AbortSignal } = {}): Promise<Ask[]> {
@@ -1130,12 +1130,11 @@ export class SessionClient {
     return (await this.transport.request<{ asks: Ask[] }>(`${this.asksPath()}${query}`, { signal: options.signal })).asks;
   }
 
-  async getAsk(askId: string, options: { wait?: boolean; timeoutMs?: number; claim?: boolean; signal?: AbortSignal } = {}): Promise<Ask> {
+  async getAsk(askId: string, options: { wait?: boolean; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Ask> {
     const deadline = Date.now() + (options.timeoutMs ?? ASK_WAIT_DEFAULT_MS);
     for (;;) {
       const waitMs = options.wait ? Math.max(0, Math.min(ASK_POLL_MAX_MS, deadline - Date.now())) : 0;
-      const query = new URLSearchParams({ ...(waitMs ? { waitMs: String(waitMs) } : {}), ...(options.claim ? { claim: "1" } : {}) }).toString();
-      const { ask } = await this.transport.request<{ ask: Ask }>(`${this.asksPath(askId)}${query ? `?${query}` : ""}`, { signal: options.signal });
+      const { ask } = await this.transport.request<{ ask: Ask }>(`${this.asksPath(askId)}${waitMs ? `?waitMs=${waitMs}` : ""}`, { signal: options.signal });
       if (!options.wait || isAskSettled(ask) || Date.now() >= deadline) return ask;
     }
   }

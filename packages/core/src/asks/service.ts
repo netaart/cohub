@@ -1,17 +1,16 @@
-import { and, asc, count, desc, eq, gt, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, inArray, isNull, lt, lte, or, sql, TransactionRollbackError, type SQL } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { BillingAccessBlockedError } from "@cohub/billing";
 import { sessionAsks, sessionTurns, spaceSessions, spaces } from "@cohub/db";
 import {
-  ASK_DEFAULT_TTL_MS,
   ASK_MAX_PENDING_PER_SESSION,
   ASK_MAX_PER_SUBMISSION,
-  askAnswerRecord,
   askAnswersError,
-  formatAskAnswerText,
   PROMPT_HOOK_EVENT,
+  GENERATION_HOOK_EVENT,
   type Ask,
   type AskAnswer,
+  type AskCancelReason,
   type AskContinuationStatus,
   type AskQuestionSet,
   type NotificationSendItem,
@@ -22,7 +21,6 @@ import type { SessionInitiator } from "@cohub/protocol/model";
 import type { RequestSource } from "@cohub/protocol/provenance";
 import { hasPermission, type PermissionStore } from "../permissions/index.js";
 import {
-  ASK_PROMPT_SOURCE,
   HarnessUnavailableError,
   InvalidPromptError,
   ModelUnavailableError,
@@ -32,37 +30,46 @@ import {
   type HoldPromptInput,
   type SubmitSessionPromptInput,
 } from "../sessions/prompt.js";
-import { resumeSession } from "../sessions/reply.js";
 import type { SessionServices } from "../sessions/service.js";
 
 type Database = PostgresJsDatabase<Record<string, unknown>>;
 export type AskRow = typeof sessionAsks.$inferSelect;
 type StoredTrigger = { event: string; path: string; scope: "space" | "platform" };
+type SessionTarget = { spaceId: string; sessionId: string };
 
-const ACTIVE_TURN_STATUSES = ["queued", "running", "abort_requested"] as const;
 const CONTINUE_ATTEMPTS = 5;
 const CONTINUE_RETRY_AFTER_MS = 2 * 60_000;
+const WAKE_RETRY_AFTER_MS = 60_000;
 const STALLED = ["blocked", "failed"] as const;
 const HELD_RETENTION_MS = 7 * 24 * 60 * 60_000;
 const SWEEP_BATCH = 200;
 
 export class AskError extends Error {
-  constructor(message: string, readonly status: 403 | 404 | 409 | 410 | 422 | 429, readonly code: string) {
+  constructor(message: string, readonly status: 403 | 404 | 409 | 410 | 422 | 429, readonly code: string, readonly ask?: Ask) {
     super(message);
     this.name = "AskError";
   }
 }
 
-const isPending = (row: AskRow, now: number) => row.status === "pending" && row.expiresAt.getTime() > now;
+const isOpen = (row: Pick<AskRow, "status" | "expiresAt">, now: number) =>
+  row.status === "pending" && (row.expiresAt === null || row.expiresAt.getTime() > now);
 const isStalled = (row: AskRow) => (STALLED as readonly (string | null)[]).includes(row.continuationStatus);
+const notExpired = () => or(isNull(sessionAsks.expiresAt), gt(sessionAsks.expiresAt, sql`now()`));
+const open = () => and(eq(sessionAsks.status, "pending"), notExpired());
+const needsPerson = () => or(open(), inArray(sessionAsks.continuationStatus, [...STALLED]));
 
-const needsPerson = () => or(
-  and(eq(sessionAsks.status, "pending"), gt(sessionAsks.expiresAt, sql`now()`)),
-  inArray(sessionAsks.continuationStatus, [...STALLED]),
-);
+const canonical = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, canonical(item)]));
+  }
+  return value;
+};
+export const canonicalJson = (value: unknown) => JSON.stringify(canonical(value));
+const sameAnswers = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
 
 export function toAsk(row: AskRow, viewerId: string | null, now = Date.now()): Ask {
-  const status = row.status === "pending" && !isPending(row, now) ? "expired" : row.status;
+  const status = row.status === "pending" && !isOpen(row, now) ? "expired" : row.status;
   const answerer = viewerId !== null && viewerId === row.answererId;
   const trigger = row.trigger as StoredTrigger | null;
   const heldContent = answerer && row.heldPayload ? (row.heldPayload as { content?: ContentBlock[] }).content : undefined;
@@ -75,16 +82,18 @@ export function toAsk(row: AskRow, viewerId: string | null, now = Date.now()): A
     title: row.title,
     initiator: row.initiator,
     trigger: trigger ? { event: trigger.event, ...(trigger.scope === "space" ? { path: trigger.path } : {}) } : null,
+    subject: row.subject ? { kind: row.subject.kind } : null,
     ...(row.state != null ? { state: row.state } : {}),
     questions: row.questions,
     held: row.heldKind ? { kind: row.heldKind, ...(heldContent ? { content: heldContent } : {}) } : null,
     status,
+    cancelReason: row.cancelReason,
     requestedBy: row.requestedBy,
     answererId: row.answererId,
     canAnswer: answerer && status === "pending",
     canRetry: answerer && isStalled(row),
     requestedAt: row.createdAt.toISOString(),
-    expiresAt: row.expiresAt.toISOString(),
+    expiresAt: row.expiresAt?.toISOString() ?? null,
     answers: row.answers,
     answeredBy: row.answeredBy,
     answeredAt: row.answeredAt?.toISOString() ?? null,
@@ -100,8 +109,9 @@ export async function readAskSummaries(db: Database, sessionIds: readonly string
     sessionId: sessionAsks.sessionId,
     count: sql<number>`count(*)::int`,
     requestedAt: sql<string>`min(${sessionAsks.createdAt})`,
-    // A stalled continuation waits until the sweep drops it, past the Ask's own expiry.
-    expiresAt: sql<string>`max(case when ${sessionAsks.continuationStatus} in ('blocked', 'failed') then ${sessionAsks.updatedAt} + ${HELD_RETENTION_MS} * interval '1 millisecond' else ${sessionAsks.expiresAt} end)`,
+    // A stalled held message waits until the sweep drops it; an Ask without a deadline never expires.
+    expiresAt: sql<string | null>`case when bool_or(${sessionAsks.status} = 'pending' and ${sessionAsks.expiresAt} is null) then null
+      else max(case when ${sessionAsks.continuationStatus} in ('blocked', 'failed') then ${sessionAsks.updatedAt} + ${HELD_RETENTION_MS} * interval '1 millisecond' else ${sessionAsks.expiresAt} end) end`,
   }).from(sessionAsks)
     .where(and(inArray(sessionAsks.sessionId, [...sessionIds]), needsPerson()))
     .groupBy(sessionAsks.sessionId);
@@ -109,19 +119,27 @@ export async function readAskSummaries(db: Database, sessionIds: readonly string
     summaries.set(row.sessionId, {
       count: row.count,
       requestedAt: new Date(row.requestedAt).toISOString(),
-      expiresAt: new Date(row.expiresAt).toISOString(),
+      expiresAt: row.expiresAt === null ? null : new Date(row.expiresAt).toISOString(),
     });
   }
   return summaries;
 }
 
+export async function cancelTurnAsks(db: Pick<Database, "update">, input: { turnId: string; reason: Exclude<AskCancelReason, "dismissed">; by: string | null }) {
+  return db.update(sessionAsks)
+    .set({ status: "cancelled", cancelReason: input.reason, cancelledBy: input.by, updatedAt: new Date() })
+    .where(and(eq(sessionAsks.turnId, input.turnId), eq(sessionAsks.continuation, "suspend"), eq(sessionAsks.status, "pending")))
+    .returning({ id: sessionAsks.id, spaceId: sessionAsks.spaceId, sessionId: sessionAsks.sessionId });
+}
+
 export type AskServiceDependencies = {
   db: Database;
-  services: () => Pick<SessionServices, "submitPrompt" | "recordNote">;
+  services: () => Pick<SessionServices, "submitPrompt">;
   permissions: PermissionStore;
   enqueueContinue(askId: string): Promise<unknown>;
+  wakeSession(target: SessionTarget): Promise<unknown>;
   notify?(items: NotificationSendItem[]): Promise<unknown>;
-  onChanged?(session: { spaceId: string; sessionId: string }): Promise<unknown>;
+  onChanged?(session: SessionTarget): Promise<unknown>;
   logger?: Pick<Console, "warn">;
 };
 
@@ -135,13 +153,51 @@ export type CreateAskInput = AskQuestionSet & {
   initiator: SessionInitiator;
   title?: string | null;
   expiresInMs?: number | null;
+  gate?: { path: string; digest: string; quoteUsd: number | null; data: unknown };
 };
+
+export async function findGenerationPermits(db: Pick<Database, "select">, input: { sessionId: string; digest: string }) {
+  const rows = await db.select().from(sessionAsks)
+    .where(and(eq(sessionAsks.sessionId, input.sessionId), eq(sessionAsks.subjectDigest, input.digest), isNull(sessionAsks.consumedAt), eq(sessionAsks.status, "answered")))
+    .orderBy(desc(sessionAsks.answeredAt));
+  const permits = new Map<string, { quoteUsd: number | null; ask: { id: string; answers: Record<string, AskAnswer>; answeredBy: string; data: unknown } }>();
+  for (const row of rows) {
+    const path = (row.trigger as StoredTrigger | null)?.path;
+    if (!path || permits.has(path) || !row.answers || !row.answeredBy) continue;
+    permits.set(path, {
+      quoteUsd: row.subject?.quoteUsd ?? null,
+      ask: { id: row.id, answers: row.answers, answeredBy: row.answeredBy, data: (row.heldResume as { data?: unknown } | null)?.data ?? null },
+    });
+  }
+  return permits;
+}
+
+export async function consumeGenerationPermits(db: Pick<Database, "transaction">, input: { askIds: string[]; by: string }) {
+  return db.transaction(async (tx) => {
+    const rows = await tx.update(sessionAsks).set({ consumedAt: new Date(), consumedBy: input.by, updatedAt: new Date() })
+      .where(and(inArray(sessionAsks.id, input.askIds), isNull(sessionAsks.consumedAt))).returning({ id: sessionAsks.id });
+    if (rows.length === input.askIds.length) return true;
+    tx.rollback();
+    return false;
+  }).catch((error: unknown) => {
+    if (error instanceof TransactionRollbackError) return false;
+    throw error;
+  });
+}
+
+export async function releaseGenerationPermits(db: Pick<Database, "update">, input: { askIds: string[]; by: string }) {
+  await db.update(sessionAsks).set({ consumedAt: null, consumedBy: null, updatedAt: new Date() })
+    .where(and(inArray(sessionAsks.id, input.askIds), eq(sessionAsks.consumedBy, input.by)));
+}
 
 export function createAskService(deps: AskServiceDependencies) {
   const logger = deps.logger ?? console;
-  const changed = (row: Pick<AskRow, "spaceId" | "sessionId">) =>
+  const changed = (row: SessionTarget) =>
     void Promise.resolve(deps.onChanged?.({ spaceId: row.spaceId, sessionId: row.sessionId }))
       .catch((error: unknown) => logger.warn("[Asks] failed to publish awaiting input", { sessionId: row.sessionId, error }));
+  const wake = (row: SessionTarget) =>
+    void Promise.resolve(deps.wakeSession({ spaceId: row.spaceId, sessionId: row.sessionId }))
+      .catch((error: unknown) => logger.warn("[Asks] failed to wake the Session; the sweep retries it", { sessionId: row.sessionId, error }));
 
   async function notifyAnswerer(row: AskRow) {
     if (!deps.notify) return;
@@ -166,10 +222,29 @@ export function createAskService(deps: AskServiceDependencies) {
     return row;
   }
 
+  function settled(row: AskRow) {
+    changed(row);
+    if (row.continuation === "suspend") wake(row);
+    if (row.continuation === "resume" && row.continuationStatus === "pending") return enqueue(row.id);
+  }
+
   async function create(input: CreateAskInput): Promise<Ask> {
-    const [open] = await deps.db.select({ count: sql<number>`count(*)::int` }).from(sessionAsks)
-      .where(and(eq(sessionAsks.sessionId, input.sessionId), eq(sessionAsks.status, "pending"), gt(sessionAsks.expiresAt, sql`now()`)));
-    if ((open?.count ?? 0) >= ASK_MAX_PENDING_PER_SESSION) {
+    const suspends = Boolean(input.turnId && input.toolCallId);
+    if (input.gate && !suspends) {
+      const [waiting] = await deps.db.select().from(sessionAsks)
+        .where(and(eq(sessionAsks.sessionId, input.sessionId), eq(sessionAsks.subjectDigest, input.gate.digest), open())).limit(1);
+      if (waiting) return toAsk(waiting, input.userId);
+    }
+    const findSuspending = () => deps.db.select().from(sessionAsks)
+      .where(and(eq(sessionAsks.turnId, input.turnId ?? ""), eq(sessionAsks.toolCallId, input.toolCallId ?? ""), eq(sessionAsks.continuation, "suspend")))
+      .limit(1);
+    if (suspends) {
+      const [existing] = await findSuspending();
+      if (existing) return toAsk(existing, input.userId);
+    }
+    const [pending] = await deps.db.select({ count: sql<number>`count(*)::int` }).from(sessionAsks)
+      .where(and(eq(sessionAsks.sessionId, input.sessionId), open()));
+    if ((pending?.count ?? 0) >= ASK_MAX_PENDING_PER_SESSION) {
       throw new AskError(`This chat already has ${ASK_MAX_PENDING_PER_SESSION} open questions; cancel one first`, 429, "too_many_asks");
     }
     const [row] = await deps.db.insert(sessionAsks).values({
@@ -184,9 +259,19 @@ export function createAskService(deps: AskServiceDependencies) {
       title: input.title ?? null,
       state: input.state ?? null,
       questions: input.questions,
-      continuation: input.turnId ? "followup" : "none",
-      expiresAt: new Date(Date.now() + (input.expiresInMs ?? ASK_DEFAULT_TTL_MS)),
-    }).returning();
+      ...(input.gate ? {
+        trigger: { event: GENERATION_HOOK_EVENT, path: input.gate.path, scope: "space" } satisfies StoredTrigger,
+        subject: { kind: "generation" as const, quoteUsd: input.gate.quoteUsd },
+        subjectDigest: input.gate.digest,
+        heldResume: { data: input.gate.data },
+      } : {}),
+      continuation: suspends ? "suspend" : "none",
+      expiresAt: input.expiresInMs ? new Date(Date.now() + input.expiresInMs) : null,
+    }).onConflictDoNothing().returning();
+    if (!row && suspends) {
+      const [raced] = await findSuspending();
+      if (raced) return toAsk(raced, input.userId);
+    }
     return toAsk(await inserted(row), input.userId);
   }
 
@@ -218,7 +303,6 @@ export function createAskService(deps: AskServiceDependencies) {
       heldKind: "prompt",
       heldPayload: input as unknown as Record<string, unknown>,
       heldResume: resume as unknown as Record<string, unknown>,
-      expiresAt: new Date(Date.now() + ASK_DEFAULT_TTL_MS),
     }).onConflictDoNothing().returning();
     if (!row) {
       const [raced] = await latestFor(true);
@@ -243,34 +327,30 @@ export function createAskService(deps: AskServiceDependencies) {
     return rows.map((row) => toAsk(row, viewerId, now));
   }
 
-  async function get(sessionId: string, askId: string, viewerId: string, options: { waitMs?: number; claimFor?: string | null; signal?: AbortSignal } = {}): Promise<Ask> {
+  async function get(sessionId: string, askId: string, viewerId: string, options: { waitMs?: number; signal?: AbortSignal } = {}): Promise<Ask> {
     const deadline = Date.now() + Math.max(0, options.waitMs ?? 0);
     let row = await read(sessionId, askId);
-    while (isPending(row, Date.now()) && Date.now() < deadline && !options.signal?.aborted) {
+    while (isOpen(row, Date.now()) && Date.now() < deadline && !options.signal?.aborted) {
       await new Promise((resolve) => setTimeout(resolve, Math.min(1_000, deadline - Date.now())));
       row = await read(sessionId, askId);
-    }
-    if (options.claimFor && row.turnId === options.claimFor && row.status === "answered" && row.continuationStatus === "pending" && !row.takenAt) {
-      const [taken] = await deps.db.update(sessionAsks).set({ takenAt: new Date() })
-        .where(and(eq(sessionAsks.id, row.id), isNull(sessionAsks.takenAt))).returning();
-      row = taken ?? row;
     }
     return toAsk(row, viewerId);
   }
 
-  function settledError(row: AskRow): AskError {
-    if (row.status === "cancelled") return new AskError("This question was cancelled", 409, "ask_cancelled");
-    if (row.status === "answered") return new AskError("This question was already answered", 409, "ask_answered");
-    return new AskError("This question expired", 410, "ask_expired");
+  function settledError(row: AskRow, viewerId: string) {
+    const ask = toAsk(row, viewerId);
+    if (ask.status === "cancelled") return new AskError("This question was cancelled", 409, "ask_cancelled", ask);
+    if (ask.status === "answered") return new AskError("This question was already answered", 409, "ask_answered", ask);
+    return new AskError("This question expired", 410, "ask_expired", ask);
   }
 
   async function answer(sessionId: string, askId: string, viewerId: string, answers: Record<string, AskAnswer>): Promise<Ask> {
     const row = await read(sessionId, askId);
     if (row.answererId !== viewerId) throw new AskError("Only the person asked can answer", 403, "ask_not_answerer");
-    if (row.status === "answered" && row.answeredBy === viewerId) {
+    if (row.status === "answered" && row.answeredBy === viewerId && sameAnswers(row.answers, answers)) {
       return toAsk(isStalled(row) ? await retry(row) : row, viewerId);
     }
-    if (!isPending(row, Date.now())) throw settledError(row);
+    if (!isOpen(row, Date.now())) throw settledError(row, viewerId);
     const invalid = askAnswersError(row.questions, answers);
     if (invalid) throw new AskError(invalid, 422, "invalid_answer");
     const at = new Date();
@@ -279,12 +359,11 @@ export function createAskService(deps: AskServiceDependencies) {
       answers,
       answeredBy: viewerId,
       answeredAt: at,
-      continuationStatus: row.continuation === "none" ? null : "pending",
+      continuationStatus: row.continuation === "resume" ? "pending" : null,
       updatedAt: at,
-    }).where(and(eq(sessionAsks.id, row.id), eq(sessionAsks.status, "pending"), gt(sessionAsks.expiresAt, at))).returning();
-    if (!updated) throw settledError(await read(sessionId, askId));
-    changed(updated);
-    if (updated.continuationStatus === "pending") await enqueue(updated.id);
+    }).where(and(eq(sessionAsks.id, row.id), eq(sessionAsks.status, "pending"), or(isNull(sessionAsks.expiresAt), gt(sessionAsks.expiresAt, at)))).returning();
+    if (!updated) throw settledError(await read(sessionId, askId), viewerId);
+    await settled(updated);
     return toAsk(updated, viewerId);
   }
 
@@ -301,7 +380,7 @@ export function createAskService(deps: AskServiceDependencies) {
     return reset;
   }
 
-  async function cancel(sessionId: string, askId: string, viewerId: string): Promise<Ask> {
+  async function dismiss(sessionId: string, askId: string, viewerId: string): Promise<Ask> {
     const row = await read(sessionId, askId);
     if (viewerId !== row.answererId && viewerId !== row.requestedBy) throw new AskError("Only the asker or the person asked can cancel", 403, "ask_not_cancellable");
     if (row.status === "cancelled") return toAsk(row, viewerId);
@@ -311,46 +390,23 @@ export function createAskService(deps: AskServiceDependencies) {
       if (dropped) changed(dropped);
       return toAsk(dropped ?? await read(sessionId, askId), viewerId);
     }
-    if (!isPending(row, Date.now())) throw settledError(row);
-    const [updated] = await deps.db.update(sessionAsks).set({ status: "cancelled", cancelledBy: viewerId, updatedAt: new Date() })
+    if (!isOpen(row, Date.now())) throw settledError(row, viewerId);
+    const [updated] = await deps.db.update(sessionAsks).set({ status: "cancelled", cancelReason: "dismissed", cancelledBy: viewerId, updatedAt: new Date() })
       .where(and(eq(sessionAsks.id, row.id), eq(sessionAsks.status, "pending"))).returning();
-    if (!updated) throw settledError(await read(sessionId, askId));
-    changed(updated);
+    if (!updated) throw settledError(await read(sessionId, askId), viewerId);
+    await settled(updated);
     return toAsk(updated, viewerId);
   }
 
   async function settle(row: AskRow, status: AskContinuationStatus, fields: { turnId?: string | null; error?: string | null } = {}) {
-    const [settled] = await deps.db.update(sessionAsks).set({
+    const [done] = await deps.db.update(sessionAsks).set({
       continuationStatus: status,
       continuationTurnId: fields.turnId ?? null,
       continuationError: fields.error ?? null,
       updatedAt: new Date(),
     }).where(and(eq(sessionAsks.id, row.id), eq(sessionAsks.continuationStatus, "pending"))).returning();
-    if (settled && isStalled(settled)) changed(settled);
+    if (done && isStalled(done)) changed(done);
     return status;
-  }
-
-  async function followup(row: AskRow, answers: Record<string, AskAnswer>, answeredBy: string) {
-    if (row.turnId) {
-      const [turn] = await deps.db.select({ status: sessionTurns.status }).from(sessionTurns).where(eq(sessionTurns.id, row.turnId)).limit(1);
-      if (turn && (ACTIVE_TURN_STATUSES as readonly string[]).includes(turn.status)) return "deferred" as const;
-      if (row.takenAt && turn?.status === "completed") return settle(row, "completed", { turnId: row.turnId });
-    }
-    const ask = toAsk(row, null);
-    const resumed = await resumeSession({ db: deps.db, services: deps.services(), permissions: deps.permissions, logger }, {
-      spaceId: row.spaceId,
-      sessionId: row.sessionId,
-      userUuid: answeredBy,
-      settingsTurnId: row.turnId,
-      content: [{ type: "text", text: formatAskAnswerText(ask, answers), _meta: { ask: askAnswerRecord(ask, answers) } }],
-      clientMessageId: `ask:${row.id}`,
-      source: ASK_PROMPT_SOURCE,
-      askId: row.id,
-      wake: true,
-    });
-    if (!resumed) return settle(row, "failed", { error: "You can no longer write to this chat" });
-    if (resumed.mode === "blocked") return settle(row, "blocked", { error: resumed.reason });
-    return settle(row, resumed.mode === "prompt" ? "completed" : "noted", { turnId: resumed.turnId });
   }
 
   async function resume(row: AskRow, answers: Record<string, AskAnswer>, answeredBy: string) {
@@ -381,9 +437,9 @@ export function createAskService(deps: AskServiceDependencies) {
 
   async function proceed(askId: string) {
     const [row] = await deps.db.select().from(sessionAsks).where(eq(sessionAsks.id, askId)).limit(1);
-    if (row?.status !== "answered" || row.continuationStatus !== "pending" || !row.answers || !row.answeredBy) return "skipped" as const;
+    if (row?.continuation !== "resume" || row.status !== "answered" || row.continuationStatus !== "pending" || !row.answers || !row.answeredBy) return "skipped" as const;
     try {
-      return row.continuation === "resume" ? await resume(row, row.answers, row.answeredBy) : await followup(row, row.answers, row.answeredBy);
+      return await resume(row, row.answers, row.answeredBy);
     } catch (error) {
       const [counted] = await deps.db.update(sessionAsks).set({ continuationAttempts: sql`${sessionAsks.continuationAttempts} + 1`, updatedAt: new Date() })
         .where(and(eq(sessionAsks.id, row.id), eq(sessionAsks.continuationStatus, "pending"))).returning();
@@ -396,11 +452,19 @@ export function createAskService(deps: AskServiceDependencies) {
 
   async function sweep() {
     const now = new Date();
+    const batch = (where: SQL | undefined) => inArray(sessionAsks.id, deps.db.select({ id: sessionAsks.id }).from(sessionAsks).where(where).limit(SWEEP_BATCH));
     const overdue = and(eq(sessionAsks.status, "pending"), lte(sessionAsks.expiresAt, now));
     const expired = await deps.db.update(sessionAsks).set({ status: "expired", updatedAt: now })
-      .where(and(overdue, inArray(sessionAsks.id, deps.db.select({ id: sessionAsks.id }).from(sessionAsks).where(overdue).limit(SWEEP_BATCH))))
-      .returning({ spaceId: sessionAsks.spaceId, sessionId: sessionAsks.sessionId });
-    for (const session of new Map(expired.map((row) => [row.sessionId, row])).values()) changed(session);
+      .where(and(overdue, batch(overdue)))
+      .returning({ spaceId: sessionAsks.spaceId, sessionId: sessionAsks.sessionId, continuation: sessionAsks.continuation });
+    for (const row of new Map(expired.map((row) => [row.sessionId, row])).values()) changed(row);
+    for (const row of new Map(expired.filter((row) => row.continuation === "suspend").map((row) => [row.sessionId, row])).values()) wake(row);
+
+    const stranded = await deps.db.select({ spaceId: sessionAsks.spaceId, sessionId: sessionTurns.sessionId }).from(sessionTurns)
+      .innerJoin(sessionAsks, sql`${sessionAsks.id} = (${sessionTurns.meta}->'suspension'->>'askId')::uuid`)
+      .where(and(eq(sessionTurns.status, "suspended"), sql`${sessionAsks.status} <> 'pending'`, lt(sessionAsks.updatedAt, new Date(now.getTime() - WAKE_RETRY_AFTER_MS))))
+      .limit(SWEEP_BATCH);
+    for (const row of stranded) wake(row);
 
     const stalled = await deps.db.select({ id: sessionAsks.id }).from(sessionAsks)
       .where(and(eq(sessionAsks.continuationStatus, "pending"), lt(sessionAsks.updatedAt, new Date(now.getTime() - CONTINUE_RETRY_AFTER_MS))))
@@ -409,18 +473,18 @@ export function createAskService(deps: AskServiceDependencies) {
 
     const forgotten = and(inArray(sessionAsks.continuationStatus, [...STALLED]), lt(sessionAsks.updatedAt, new Date(now.getTime() - HELD_RETENTION_MS)));
     const abandoned = await deps.db.update(sessionAsks).set({ continuationStatus: "dropped", updatedAt: now })
-      .where(and(forgotten, inArray(sessionAsks.id, deps.db.select({ id: sessionAsks.id }).from(sessionAsks).where(forgotten).limit(SWEEP_BATCH))))
+      .where(and(forgotten, batch(forgotten)))
       .returning({ spaceId: sessionAsks.spaceId, sessionId: sessionAsks.sessionId });
     for (const session of new Map(abandoned.map((row) => [row.sessionId, row])).values()) changed(session);
 
-    const settled = and(sql`${sessionAsks.heldPayload} is not null`, sql`${sessionAsks.status} <> 'pending'`, sql`coalesce(${sessionAsks.continuationStatus}, '') not in ('pending', 'blocked', 'failed')`, lt(sessionAsks.updatedAt, new Date(now.getTime() - HELD_RETENTION_MS)));
+    const finished = and(sql`${sessionAsks.heldPayload} is not null`, sql`${sessionAsks.status} <> 'pending'`, sql`coalesce(${sessionAsks.continuationStatus}, '') not in ('pending', 'blocked', 'failed')`, lt(sessionAsks.updatedAt, new Date(now.getTime() - HELD_RETENTION_MS)));
     const purged = await deps.db.update(sessionAsks).set({ heldPayload: null, heldResume: null, heldPurgedAt: now })
-      .where(and(settled, inArray(sessionAsks.id, deps.db.select({ id: sessionAsks.id }).from(sessionAsks).where(settled).limit(SWEEP_BATCH))))
+      .where(and(finished, batch(finished)))
       .returning({ id: sessionAsks.id });
-    return { expired: expired.length, retried: stalled.length, dropped: abandoned.length, purged: purged.length };
+    return { expired: expired.length, woken: stranded.length, retried: stalled.length, dropped: abandoned.length, purged: purged.length };
   }
 
-  return { create, hold, list, get, answer, cancel, proceed, sweep };
+  return { create, hold, list, get, answer, dismiss, proceed, sweep };
 }
 
 export type AskService = ReturnType<typeof createAskService>;

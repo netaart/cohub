@@ -21,6 +21,7 @@ import { enqueueTask } from "../tasks.js";
 import { loadGenerationDeclaration } from "./declarations.js";
 import { resolveOutputReferences } from "./output-references.js";
 import { resolveGenerationRequestParameters } from "./schema.js";
+import { gateGeneration, releaseGenerationGate, type GenerationGateInput } from "./gate.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 
@@ -54,6 +55,7 @@ type EnqueueGenerationInput = GenerationRequestInput & {
   spaceId: string;
   sessionId?: string | null;
   turnId?: string | null;
+  gate?: { caller: GenerationGateInput["caller"] };
 } & Pick<GenerationTaskData, "requestSource" | "speech" | "appId" | "attribution">;
 
 export async function enqueueGeneration(input: EnqueueGenerationInput & { taskRunId?: string }): Promise<{
@@ -77,6 +79,10 @@ export async function enqueueGenerations(input: EnqueueGenerationInput & { count
   const context = { userId: input.userId, spaceId: input.spaceId, model: input.model };
 
   const requestedIds = input.taskRunIds ?? Array.from({ length: input.count ?? 1 }, () => crypto.randomUUID());
+  const permit = input.gate ? await gateGeneration({
+    userId: input.userId, spaceId: input.spaceId, sessionId: input.sessionId ?? null, model: input.model, provider: declaration.adapter?.type ?? null,
+    usageType, parameters: parameters ?? {}, content: input.content, count: requestedIds.length, requestSource: input.requestSource ?? null, caller: input.gate.caller,
+  }) : null;
   let admissions: GenerationAdmission[];
   try {
     admissions = await admitGenerations({
@@ -92,6 +98,7 @@ export async function enqueueGenerations(input: EnqueueGenerationInput & { count
       parameters,
     });
   } catch (error) {
+    await releaseGenerationGate(permit);
     if (error instanceof GenerationPricingUnavailableError) throw new GenerationRequestError(503, "generation_pricing_unavailable", error.message);
     if (error instanceof GenerationBillingUnavailableError) throw new GenerationRequestError(503, "generation_balance_unavailable", error.message);
     throw error;
@@ -131,6 +138,7 @@ export async function enqueueGenerations(input: EnqueueGenerationInput & { count
   }));
   const tasks = queued.filter((task) => task !== null);
   if (tasks.length === 0) {
+    await releaseGenerationGate(permit);
     throw new GenerationRequestError(503, "generation_queue_unavailable", "Generation queue is temporarily unavailable. Please try again later.");
   }
   return {

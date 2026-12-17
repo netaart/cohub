@@ -15,6 +15,7 @@ import { eq, and, inArray, desc, sql } from "drizzle-orm";
 import { hostPromptImages } from "../../session-images.js";
 import { useAuth, getAppSessionAppId, getAppSessionPrincipal, getExecutionPrincipal, requireValidId, authzDenied } from "../../lib/middleware.js";
 import { createGenerationSessionExecution, GenerationSessionExecutionError } from "../../generation-session-execution.js";
+import { GenerationGateError } from "../../generations/gate.js";
 import {
   createInitialSpaceSession,
   getSpaceById,
@@ -499,6 +500,7 @@ router.post("/:id/prompt", async (c) => {
     } catch (error) {
       if (error instanceof BillingAccessBlockedError) return billingBlockedResponse(c, error);
       if (error instanceof GenerationSessionExecutionError) return c.json({ code: error.code, message: error.message }, error.status);
+      if (error instanceof GenerationGateError) return c.json({ code: error.code, message: error.message, ...(error.ask ? { ask: error.ask } : {}) }, error.status);
       logger.error("[prompt] direct generation failed", { spaceId, userId: user.uuid, error });
       return c.json({ code: "generation_unavailable", message: "Generation is temporarily unavailable." }, 503);
     }

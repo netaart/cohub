@@ -1,5 +1,5 @@
 <script lang="ts">
-import { readAskAnswerRecord, readTurnHooksMeta } from "@cohub/protocol";
+import { readTurnHooksMeta } from "@cohub/protocol";
 import type { ContentBlock } from "@cohub/protocol/core";
 import {
 	canForkTurn,
@@ -29,7 +29,6 @@ import {
 	TriangleAlert,
 } from "lucide-svelte";
 import { type Snippet, tick, untrack } from "svelte";
-import AskAnswerRecord from "#lib/components/AskAnswerRecord.svelte";
 import HarnessIcon from "#lib/components/composer/HarnessIcon.svelte";
 import MessageContentFlow from "#lib/components/MessageContentFlow.svelte";
 import RelatedSessionLink from "#lib/components/RelatedSessionLink.svelte";
@@ -228,12 +227,6 @@ const replyStatusLabel = $derived(
 			: reply?.status === "cancelled"
 				? m.reply_status_cancelled({}, { locale })
 				: "",
-);
-
-const askAnswer = $derived(
-	message.role === "user"
-		? readAskAnswerRecord(message.meta?.turn?.meta, message.content ?? [])
-		: null,
 );
 
 const isUserMessage = $derived(message.role === "user" && !reply);
@@ -760,9 +753,6 @@ function handleCopy(button: HTMLButtonElement) {
         {/if}
       {/if}
       {#snippet messageBody()}
-        {#if askAnswer}
-          <AskAnswerRecord record={askAnswer} />
-        {:else}
         <MessageContentFlow
           content={reply ? reply.body : displayContent?.length ? displayContent : [{ type: 'text', text: message.text }]}
           {isUserMessage}
@@ -779,7 +769,6 @@ function handleCopy(button: HTMLButtonElement) {
           onOpenFile={reply ? undefined : onOpenFile}
           {onOpenUrl}
         />
-        {/if}
       {/snippet}
       {#if message.role === 'user'}
         {@const collapsed = bodyCollapsible && !bodyExpanded}

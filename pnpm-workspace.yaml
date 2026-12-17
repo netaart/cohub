@@ -46,3 +46,5 @@ catalogs:
   # svelte-check and SvelteKit still need the TypeScript 6 JS API.
   svelte-tooling:
     typescript: 6.0.3
+patchedDependencies:
+  "@earendil-works/pi-agent-core@1.7.0": patches/@earendil-works__pi-agent-core@1.7.0.patch

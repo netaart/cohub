@@ -22,6 +22,7 @@ export const SPACE_HOOKABLE_EVENTS = [
   "task.updated",
   "webhook",
   "session.prompt.submit",
+  "generation.submit",
   "connection.message",
   "connection.event",
 ] as const;

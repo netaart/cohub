@@ -357,7 +357,8 @@ task_runs.payload.data.event
 
 ## Prompt hooks
 
-`session.prompt.submit` is the one synchronous event. It runs while a prompt is
+`session.prompt.submit` is a synchronous event (so is
+[`generation.submit`](#generation-gates)). It runs while a prompt is
 submitted, before credentials, billing and the Turn, and can rewrite the prompt,
 switch its model, ask the sender first, or block it. Only `run` is supported.
 
@@ -436,8 +437,8 @@ the server: it does not reach the agent, and the prompt API answers `202`
 `{ mode: "held", askId, sessionId, ask }`. The sender sees the held message on the card above the
 composer and can answer or choose "Don't send", which puts the text back in the composer. A channel
 sender gets the reply "Confirm this message in Cohub to send it: …", and the connection owner
-confirms it in Cohub. The CLI prints the `cohub ask answer` command to run. Unanswered, the Ask
-expires after 24 hours and the message is dropped.
+confirms it in Cohub. The CLI prints the `cohub ask answer` command to run. The message waits until
+the sender answers or dismisses it; dismissing drops it.
 
 Once answered, the chain resumes at the hook that asked: hooks before it are not run again, and the
 asking hook runs once more with the request it first saw and the answer on stdin:
@@ -462,7 +463,7 @@ The answer resumes the policy in force when it is sent, not when it was asked:
 An `ask` never lets a message through unconfirmed. It blocks the message, even with
 `onError: continue`, when it is invalid (bad shape, over the limits, or `data` too large), when the
 hook asks again after being answered, or when nobody can answer: a prompt sent with an App's
-delegated authority, or the follow-up that delivers an answer to an agent's own Ask. The block reason
+delegated authority, or what Cohub hands back to a Turn (an answer, a Chat's reply). The block reason
 is the ask's `title`, or why it was refused. A message blocked after its answer stays on the card,
 where the sender can put it back in the composer.
 
@@ -550,6 +551,70 @@ its output goes to the service log.
 Deploy the agent before the API and worker: older agents reject the new
 `prompt_hook` job, and prompts in Spaces with prompt hooks would fall back to
 `onError`.
+
+## Generation gates
+
+`generation.submit` runs before a generation in a chat is admitted, whether it comes from
+`cohub generate`, an App or the Web composer, and lets it through, blocks it, or asks the person
+first. A generation that starts a new chat is gated too; one run outside any chat is not. Nothing is
+gated until a Space adds such a hook. Only `run` is supported; `timeoutSecs` and `onError` work as
+for prompt hooks, and matching hooks run one at a time in file order.
+
+```yaml
+schema: cohub.space-hook.v1
+
+on:
+  event: generation.submit
+
+run: node .cohub/hooks/cost-gate.mjs
+```
+
+The script reads JSON on stdin:
+
+```json
+{
+  "event": "generation.submit",
+  "context": { "spaceId": "…", "sessionId": "…", "turnId": "…", "userId": "…", "source": "bash" },
+  "request": { "model": "seedance-2-0", "parameters": { "duration": 10 }, "count": 1, "content": [{ "type": "text", "text": "…" }] },
+  "quoteUsd": 2.4
+}
+```
+
+`quoteUsd` is the most the request can cost the person when the model has a configured ceiling, and
+null otherwise; a hook can also estimate from `model` and `parameters`. `turnId` is the agent Turn
+that submitted it, or null. Inline media arrives as its `sha256`.
+
+| The script | Effect |
+| --- | --- |
+| exits 0, prints nothing | the generation is admitted |
+| exits 0, prints `{ "ask": { … } }` | refused with 409 `generation_needs_confirmation` and the Ask, until the person answers |
+| exits 2 | refused with 403 `generation_blocked`; stderr is the reason |
+| fails, times out, or prints invalid output | `onError` decides: `continue` ignores the hook, `block` blocks |
+
+`ask` and `data` take the same shape as a prompt hook's. When the same person submits the same
+request again after the answer, the hook that asked runs with the answer on stdin (`ask: { id,
+answers, answeredBy, data }`) and decides again; asking again then blocks. Later hooks may ask in
+turn, each keeping its own answer. The answers are spent together on the one run they let through. From an agent's tool call the Turn suspends at that call and resumes with the outcome; see
+[Asks → Generation gates](asks.md#generation-gates). When nobody can answer (a Turn from a channel or
+with App authority), an `ask` blocks the generation with its title.
+
+A cost gate that asks above $5:
+
+```js
+const input = JSON.parse(await new Response(process.stdin).text());
+if (input.ask) {
+  if (input.ask.answers.go?.noul) process.exit(0);
+  console.error("Not confirmed");
+  process.exit(2);
+}
+if ((input.quoteUsd ?? 0) <= 5) process.exit(0);
+console.log(JSON.stringify({
+  ask: {
+    title: `Spend up to $${input.quoteUsd}?`,
+    questions: { go: { type: "noul", instructions: "Run this generation?" } },
+  },
+}));
+```
 
 ## MVP limits
 

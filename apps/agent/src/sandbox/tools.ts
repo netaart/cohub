@@ -81,6 +81,7 @@ import { registerActiveAbortHandle } from "../active-turns.js";
 import { db } from "../db.js";
 import { dispatchTaskCreated } from "../realtime-events.js";
 import { env as agentEnv } from "../env.js";
+import { withAskSuspension } from "../ask-suspension.js";
 
 const taskQueue = createBullmqQueue(COHUB_TASKS_QUEUE, {
   redisUrl: agentEnv.BULLMQ_REDIS_URL,
@@ -500,7 +501,7 @@ function createRemoteBashOperations(): BashOperations {
             const spaceId = getCurrentSpaceId();
             const toolCtx = getCurrentToolExecutionContext();
             incrementToolCallCount(toolCtx?.metrics);
-            const toolCallId = randomUUID();
+            const toolCallId = toolCtx?.askKey ?? randomUUID();
             await runWithToolExecutionContext({
               spaceId: toolCtx?.spaceId ?? spaceId,
               sessionId: toolCtx?.sessionId ?? "",
@@ -536,7 +537,7 @@ function createRemoteBashOperations(): BashOperations {
                 ...(ctx?.spaceId ? { COHUB_SPACE_ID: ctx.spaceId } : {}),
                 ...(ctx?.sessionId ? { COHUB_SESSION_ID: ctx.sessionId } : {}),
                 ...(ctx?.turnId ? { COHUB_TURN_ID: ctx.turnId } : {}),
-                ...(ctx?.toolCallId ? { COHUB_TOOL_CALL_ID: ctx.toolCallId } : {}),
+                ...(toolCtx?.detached ? {} : { COHUB_TOOL_CALL_ID: toolCallId }),
                 ...(ctx?.sourceClientId ? { COHUB_SOURCE_CLIENT_ID: ctx.sourceClientId } : {}),
                 ...(actorUserId ? { COHUB_USER_UUID: actorUserId } : {}),
                 ...(executionToken ? { COHUB_EXECUTION_TOKEN: executionToken } : {}),
@@ -1366,7 +1367,7 @@ export function createSandboxCodingTools() {
       checkAccess: assertCurrentActorCanViewSpaceFiles,
       resolveSandboxProvider,
     })),
-    withSandboxFailureResult(createBashTool(toolCwd, { operations: createRemoteBashOperations() })),
+    withAskSuspension(withSandboxFailureResult(createBashTool(toolCwd, { operations: createRemoteBashOperations() }))),
     withSandboxFailureResult(createEditTool(toolCwd, { operations: createRemoteEditOperations() })),
     withSandboxFailureResult(createWriteTool(toolCwd, { operations: createRemoteWriteOperations() })),
     withSandboxFailureResult(createSpaceAwareLsTool({
