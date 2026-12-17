@@ -45,7 +45,7 @@ export function parseSpaceAddressPath(
 	let slug: string | null;
 	try {
 		username = parseUsername(decodeURIComponent(rawUsername));
-		slug = parseSpaceSlug(decodeURIComponent(rawSlug));
+		slug = parseSpaceSlug(decodeURIComponent(rawSlug).toLowerCase());
 	} catch {
 		return null;
 	}
