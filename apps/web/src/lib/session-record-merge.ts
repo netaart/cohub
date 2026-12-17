@@ -31,7 +31,9 @@ export const TURN_PHASE = { queued: 0, live: 1, settled: 2 } as const;
 export function turnPhase(status: string): number {
 	return status === "queued"
 		? TURN_PHASE.queued
-		: status === "running" || status === "abort_requested"
+		: status === "running" ||
+				status === "abort_requested" ||
+				status === "suspended"
 			? TURN_PHASE.live
 			: TURN_PHASE.settled;
 }

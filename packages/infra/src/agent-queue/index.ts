@@ -171,7 +171,7 @@ export const AGENT_TURN_JOB_NAME = "agent_turns";
 export type AgentTurnJobData = {
   spaceId: string;
   sessionId: string;
-  reason?: "prompt" | "steer" | "drain" | "retry" | "recovery" | "generation_complete" | "generation_failed";
+  reason?: "prompt" | "steer" | "drain" | "retry" | "recovery" | "generation_complete" | "generation_failed" | "ask";
   requestId?: string | null;
   trace?: Record<string, unknown>;
 };

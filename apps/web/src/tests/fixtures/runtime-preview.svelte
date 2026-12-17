@@ -9,7 +9,6 @@ import {
 	type HarnessKind,
 	type RuntimeStatus,
 } from "@neta-art/cohub";
-import AskAnswerRecord from "#lib/components/AskAnswerRecord.svelte";
 import type { ComposerGeneration } from "#lib/components/composer/composer-generation.ts";
 import type {
 	CloudModels,
@@ -257,10 +256,11 @@ const fixtureAsk: Ask = {
 	spaceId,
 	sessionId: fixtureSessionId,
 	turnId: "44444444-4444-4444-8444-444444444444",
-	toolCallId: null,
+	toolCallId: "call_fixture",
 	title: "Generate 10 videos?",
 	initiator: "agent",
 	trigger: null,
+	subject: null,
 	held: null,
 	state: "This batch uses a premium video model and costs about 2,000 credits.",
 	questions: {
@@ -279,13 +279,14 @@ const fixtureAsk: Ask = {
 	answererId: "77777777-7777-4777-8777-777777777777",
 	canAnswer: true,
 	requestedAt: new Date(approvalAt).toISOString(),
-	expiresAt: new Date(approvalAt + 24 * 60 * 60_000).toISOString(),
+	expiresAt: null,
 	answers: null,
 	answeredBy: null,
 	answeredAt: null,
 	cancelledBy: null,
+	cancelReason: null,
 	canRetry: false,
-	continuation: { kind: "followup", status: null, turnId: null, error: null },
+	continuation: { kind: "suspend", status: null, turnId: null, error: null },
 };
 const fixtureSession = fixtureSpace.session(fixtureSessionId);
 const heldPrompt = (text: string) => ({
@@ -676,7 +677,6 @@ const cloud = $derived<Pick<CloudModels, "list" | "onOpen">>({
 		<button class="rounded border border-border-subtle px-2 py-1" onclick={() => { cloudOnly = !cloudOnly; }}>cloud only</button>
 		<output aria-label="Approval selection">{approvalMode ?? "unset"}</output>
 		<output aria-label="Model selection">{JSON.stringify(localModel)}</output>
-		<div class="ml-auto max-w-md rounded-2xl bg-bg-surface px-3.5 py-2.5"><AskAnswerRecord record={{ id: fixtureAsk.id, title: fixtureAsk.title, questions: fixtureAsk.questions, answers: { go: { type: "choice", choice: "cheaper", text: "draft quality is fine" } } }} /></div>
 		<div>
 			<SessionAwaiting {spaceId} sessionId="55555555-5555-4555-8555-555555555555" withApprovals asksKey={undefined} harnessOf={() => (harness === "cohub" ? "codex" : harness)} />
 			<SessionComposer bind:value={input} bind:modelOpen={showPicker} {mode} onmodechange={(next) => (mode = next)} {runtime} {cloud} {generation} currentModel={cloudModel} onsubmit={noop} onpickattachment={noop} onpicksystemprompt={noop} />

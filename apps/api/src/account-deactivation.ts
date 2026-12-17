@@ -295,7 +295,7 @@ async function stopTurns(userUuid: string): Promise<{ cancelledTurns: number; ab
     .where(and(
       eq(sessionTurns.userUuid, userUuid),
       eq(sessionTurns.executionKind, "agent"),
-      inArray(sessionTurns.status, ["running", "abort_requested"]),
+      inArray(sessionTurns.status, ["running", "abort_requested", "suspended"]),
     ));
   for (const turn of running) {
     await enqueueSessionAbort({ sessionId: turn.sessionId, turnId: turn.id, actorUserId: null });

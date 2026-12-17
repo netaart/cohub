@@ -20,7 +20,7 @@ import { askService } from "./asks.js";
 const billingUsageGate = spaceWalletBilling.gate;
 const agentTurnQueue = createAgentTurnsQueue<AgentTurnJobData>(config.bullmqRedisUrl, "cohub-worker-agent-turns");
 
-export async function wakeAgentSession(spaceId: string, sessionId: string, reason: "generation_complete" | "generation_failed" = "generation_complete") {
+export async function wakeAgentSession(spaceId: string, sessionId: string, reason: "generation_complete" | "generation_failed" | "ask" = "generation_complete") {
   await agentTurnQueue.add(AGENT_TURN_JOB_NAME, { spaceId, sessionId, reason }, agentWakeupOptions(sessionId));
 }
 

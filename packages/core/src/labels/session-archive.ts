@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
+import { and, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { labelAssignments, labels, sessionTurnIsActive, sessionTurns, spaceSessions } from "@cohub/db";
@@ -82,7 +82,7 @@ export async function setSessionArchived(db: PostgresJsDatabase<Record<string, u
       return { changed: Boolean(labelId), labelId };
     }
     const [active] = await tx.select({ id: sessionTurns.id }).from(sessionTurns)
-      .where(and(eq(sessionTurns.sessionId, input.sessionId), sessionTurnIsActive(sessionTurns.status)))
+      .where(and(eq(sessionTurns.sessionId, input.sessionId), or(sessionTurnIsActive(sessionTurns.status), eq(sessionTurns.status, "suspended"))))
       .limit(1);
     if (active) throw new SessionRunningError();
     const [created] = await tx.insert(labelAssignments).values({

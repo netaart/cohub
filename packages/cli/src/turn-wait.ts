@@ -182,7 +182,7 @@ async function stopTurn(session: TurnWaitSessionClient, turnId: string, status: 
         const { turn } = await session.turns.get(turnId);
         if (turn.status === "queued") throw error;
         if (turn.status === "merged") throw new Error(`Turn was merged into ${turn.summary?.mergedIntoTurnId ?? "another turn"}, which was not stopped`);
-        if (turn.status !== "running" && turn.status !== "abort_requested") throw new Error(`Turn already ${turn.status}`);
+        if (turn.status !== "running" && turn.status !== "abort_requested" && turn.status !== "suspended") throw new Error(`Turn already ${turn.status}`);
       }
     }
     await session.abort({ turnId });
@@ -196,8 +196,8 @@ async function stopTurn(session: TurnWaitSessionClient, turnId: string, status: 
 }
 
 /**
- * Wait for a Session turn to reach a terminal status using Cohub's realtime WebSocket
- * paired with HTTP `turns.get` reconciliation.
+ * Wait for a Session turn to reach a terminal status, or to suspend on a question for a person,
+ * using Cohub's realtime WebSocket paired with HTTP `turns.get` reconciliation.
  *
  * - Reconciles immediately after subscribing and after every WS reconnect so fast turns
  *   or drops never hang.
@@ -331,7 +331,7 @@ export async function waitForTurn(options: WaitForTurnOptions): Promise<TurnWait
               continue;
             }
           }
-          if (TERMINAL_TURN_STATUSES.has(turn.status)) {
+          if (TERMINAL_TURN_STATUSES.has(turn.status) || turn.status === "suspended") {
             finish({
               spaceId,
               sessionId,

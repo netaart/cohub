@@ -11,6 +11,8 @@ import { getSessionTurnById } from "../session-turns.js";
 import type { RequestSource } from "@cohub/protocol/provenance";
 import { getRequestSource } from "../lib/request-source.js";
 import { getRequestAttribution } from "../lib/request-attribution.js";
+import { readCallerTurn } from "../caller-turn.js";
+import { GenerationGateError } from "../generations/gate.js";
 
 const router = new Hono();
 
@@ -80,6 +82,7 @@ router.post("/", async (c) => {
       count: request.count,
       requestSource: source,
       attribution: getRequestAttribution(c),
+      gate: { caller: sessionId ? await readCallerTurn(c, sessionId) : null },
     });
     const reserved = Number(holds.reduce((total, hold) => total + hold.amountUsd, 0).toFixed(6));
     return c.json({
@@ -93,6 +96,7 @@ router.post("/", async (c) => {
   } catch (error) {
     if (error instanceof BillingAccessBlockedError) return billingBlockedResponse(c, error);
     if (error instanceof GenerationRequestError) return generationError(c, error.status, error.code, error.message);
+    if (error instanceof GenerationGateError) return c.json({ code: error.code, message: error.message, ...(error.ask ? { ask: error.ask } : {}) }, error.status);
     throw error;
   }
 });

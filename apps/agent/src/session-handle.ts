@@ -49,6 +49,15 @@ type AssistantMessageContext = {
   patchSeq: number;
   streamStartedAt: string;
   startedAt: string;
+  replaceMessageId?: string | null;
+};
+
+export type SuspendedRound = {
+  askId: string;
+  toolCallId: string;
+  output: string;
+  ordinal: number;
+  messageId: string | null;
 };
 
 export type SessionHandle = {
@@ -82,6 +91,7 @@ export type SessionHandle = {
   currentUserMessageMeta: Record<string, unknown> | null;
   toolExecutionStartedAtById: Map<string, string>;
   activeAssistantContext: AssistantMessageContext | null;
+  suspendedRound: SuspendedRound | null;
   persistenceChain: Promise<void>;
   operationChain: Promise<void>;
   streamState: {

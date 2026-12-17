@@ -9,6 +9,7 @@ import {
   type GenerationUsageBilling,
 } from "@cohub/protocol/generation";
 import { sanitizeContentBlocksForPostgresJson } from "../content/sanitize.js";
+import { turnActiveDurationMs } from "./turn-duration.js";
 
 type Database = PostgresJsDatabase<Record<string, unknown>>;
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
@@ -217,7 +218,7 @@ export async function settleGenerationTurnTask(db: Database, input: {
             errorMessage: status === "failed" && outcome.status === "failed" ? outcome.error : null,
             summary: { text: view.text, finishReason: status },
             completedAt,
-            durationMs: sql<number>`greatest(0, floor(extract(epoch from (${completedAtIso}::timestamptz - ${sessionTurns.startedAt})) * 1000)::int)`,
+            durationMs: turnActiveDurationMs(completedAtIso),
           }
         : {}),
       updatedAt: completedAt,

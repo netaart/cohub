@@ -6,7 +6,7 @@ import { getActiveTraceIdentifiers, getOrCreateRequestId, setRequestContextAttri
 import { wrapAgentTurn, getAgentTracer } from "@cohub/infra/tracing/agent";
 import { runInActiveSpan, extractTrace } from "@cohub/infra/tracing/propagator";
 import { getSpace } from "./api.js";
-import { abortSessionTurn, failSessionTurn, interruptSessionTurn, publishSessionTurnsUpdated } from "./persistence.js";
+import { abortSessionTurn, endDismissedTurn, failSessionTurn, interruptSessionTurn, publishSessionTurnsUpdated, suspendSessionTurn } from "./persistence.js";
 import { ensureSandboxConnection } from "./sandbox-pool.js";
 import { createSandboxCodingTools } from "./sandbox/tools.js";
 import { CohubModelRegistry } from "./runtime/model-registry.js";
@@ -40,6 +40,10 @@ import { clearRetryState, deferTurnJob, retryBusyTurn } from "./turn-retry.js";
 import { type TurnUserMessage, clearActiveTurnContext, contentToAgentMessage, normalizeTurnUserMeta, setActiveTurnContext } from "./turn-context.js";
 import { getShellCommandBlock, runDirectShellCommandTurn } from "./shell-command-turn.js";
 import { normalizeUsageAttribution } from "@cohub/protocol/model-usage";
+import { cancelTurnAsks } from "@cohub/core/asks";
+import { db } from "./db.js";
+import { beginTurnResume } from "./turn-resume.js";
+import { publishSessionAwaitingInput } from "./awaiting-input.js";
 
 const sessionHandles = new Map<string, SessionHandle>();
 const tools = createSandboxCodingTools();
@@ -168,6 +172,7 @@ async function prepareHandle(input: {
   requestedThinkingLevel?: string | null;
   requestedContextWindow?: number | null;
   beforeTurnSequence?: number | null;
+  resumeTurnId?: string | null;
 }) {
   const [modelRegistry, imageToTextConfig] = await awaitPreparation(input.signal, () => Promise.all([
     getModelRegistryForUser(input.actorUserId, input.spaceId),
@@ -186,6 +191,7 @@ async function prepareHandle(input: {
     tools,
     model: input.requestedModel,
     beforeTurnSequence: input.beforeTurnSequence,
+    resumeTurnId: input.resumeTurnId,
     sessionHandles,
   });
 
@@ -281,6 +287,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
     let terminalHandled = false;
     let caughtError: unknown = null;
     let drainReason: string | undefined;
+    let suspended = false;
 
     try {
       lock.signal.throwIfAborted();
@@ -288,8 +295,9 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
       if (claim.kind === "busy") return await retryBusyTurn(job, claim);
       clearRetryState(data);
       if (claim.kind === "noop") return { skipped: "noop" };
-      const { batch } = claim;
+      const { batch, resume } = claim;
       claimedBatch = batch;
+      if (resume?.ask.status === "cancelled") void publishSessionAwaitingInput(data.sessionId);
       const abortController = new AbortController();
       const { signal } = abortController;
       activeTurn = { id: batch.ownerTurn.id, controller: abortController, preparing: true };
@@ -363,6 +371,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
         requestedThinkingLevel: resolveRequestedThinkingLevel(ownerMeta),
         requestedContextWindow: resolveBatchContextWindow(batch.turns),
         beforeTurnSequence: batch.turns[0]?.sequence ?? batch.ownerTurn.sequence,
+        resumeTurnId: resume ? batch.ownerTurn.id : null,
       });
       signal.throwIfAborted();
       const activeHandle = handle;
@@ -449,7 +458,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
       signal.throwIfAborted();
       activeTurn.preparing = false;
       setActiveAbortController(activeTurn.id, abortController, "round");
-      const directShellItem = accessMode === "full_access" && turnUserMessages.length === 1 ? turnUserMessages[0] : null;
+      const directShellItem = !resume && accessMode === "full_access" && turnUserMessages.length === 1 ? turnUserMessages[0] : null;
       const directShellCommand = directShellItem ? getShellCommandBlock(directShellItem.content) : null;
       if (directShellItem && directShellCommand) {
         await wrapAgentTurn(agentTracer, {
@@ -472,6 +481,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
             turnSeq: batch.ownerTurn.sequence,
             anchorUserMessageId: directShellItem.userMessageId,
             llmRound: 0,
+            detached: true,
             model: executionModel,
             actorUserId,
             executionToken,
@@ -521,9 +531,10 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
         };
       }
 
-      if (messages.length === 0) {
+      if (messages.length === 0 && !resume) {
         logger.info(`[Agent] batch has no new user messages; continuing ownerTurn=${batch.ownerTurn.id}`);
       }
+      let resumeMode: "continue" | "end" | null = null;
 
       await wrapAgentTurn(agentTracer, {
         action: "prompt",
@@ -585,7 +596,21 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
                 });
               },
             }, async () => {
-              if (messages.length > 0) {
+              if (resume) {
+                const lastUser = turnUserMessages.at(-1);
+                resumeMode = beginTurnResume(activeHandle, resume, {
+                  userMessageId: ownerUserMessageId,
+                  userMeta: lastUser ? normalizeTurnUserMeta(lastUser) : ownerMeta,
+                });
+                const mode = resumeMode;
+                await Promise.race([
+                  (async () => {
+                    await activeHandle.session.agent.resumeToolCalls(mode);
+                    await activeHandle.session.waitForIdle();
+                  })(),
+                  abortPromise,
+                ]);
+              } else if (messages.length > 0) {
                 await Promise.race([activeHandle.session.promptMessages(messages), abortPromise]);
               } else {
                 await Promise.race([
@@ -612,6 +637,8 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
                 logger.warn(`[Agent] failed to persist interrupted snapshot sessionId=${data.sessionId} turnId=${batch.ownerTurn.id}:`, snapshotError);
               });
               await activeHandle.persistenceChain.catch(() => undefined);
+              const steered = abortEvent?.reason === "interrupt" && Boolean(abortEvent.continuedByTurnId);
+              await closeTurnAsks(data.sessionId, batch.ownerTurn.id, steered ? "steered" : "stopped");
               if (abortEvent?.reason === "interrupt" && abortEvent.continuedByTurnId) {
                 await interruptSessionTurn({
                   spaceId: data.spaceId,
@@ -644,7 +671,29 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
 
       await settleSessionHandle(activeHandle, "strict");
       handleSettled = true;
-      if (!abortController.signal.aborted) terminalHandled = true;
+      if (!abortController.signal.aborted) {
+        terminalHandled = true;
+        const target = { spaceId: data.spaceId, sessionId: data.sessionId, turnId: batch.ownerTurn.id };
+        const round = activeHandle.suspendedRound;
+        activeHandle.suspendedRound = null;
+        if (round) {
+          if (!round.messageId || !round.askId) throw new Error("Suspended round was not persisted with its Ask");
+          const { askId, toolCallId, output, ordinal, messageId } = round;
+          const replays = resume?.suspension.toolCallId === toolCallId ? (resume.suspension.replays ?? 0) + 1 : 0;
+          const suspension = { askId, toolCallId, output, messageId, ordinal, suspendedAt: new Date().toISOString(), ...(replays ? { replays } : {}) };
+          if (await suspendSessionTurn({ ...target, suspension })) {
+            suspended = true;
+            return { ownerTurnId: batch.ownerTurn.id, suspended: true };
+          }
+          await closeTurnAsks(data.sessionId, batch.ownerTurn.id, "stopped");
+          await abortSessionTurn({ ...target, actorUserId, abortEvent: await getAbortEvent(batch.ownerTurn.id) });
+        } else if (resume && resumeMode === "end") {
+          const { cancelReason } = resume.ask;
+          if (cancelReason === "steered" && resume.steeredByTurnId) await interruptSessionTurn({ ...target, continuedByTurnId: resume.steeredByTurnId });
+          else if (cancelReason === "dismissed") await endDismissedTurn(target);
+          else await abortSessionTurn({ ...target, actorUserId, abortEvent: null });
+        }
+      }
       drainReason = "turn_complete";
       return {
         ownerTurnId: batch.ownerTurn.id,
@@ -698,6 +747,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
       const ownerTurnId = activeTurn?.id ?? claimedBatch?.ownerTurn.id ?? null;
       if (ownerTurnId) {
         logger.error(`[Agent] turn failed sessionId=${data.sessionId} turnId=${ownerTurnId}:`, error);
+        await closeTurnAsks(data.sessionId, ownerTurnId, "stopped");
         terminalHandled = await failActiveTurn({
           spaceId: data.spaceId,
           sessionId: data.sessionId,
@@ -717,6 +767,7 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
         lock.signal.removeEventListener("abort", onLeaseLost);
         await lock.release();
         if (drainReason) await drainNextQueuedTurn(data, drainReason);
+        if (suspended) await enqueueAgentTurnJob({ spaceId: data.spaceId, sessionId: data.sessionId, reason: "ask" });
       }
     }
 
@@ -774,6 +825,14 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
   // BullMQ uses this sentinel for manual delays. Capacity waits are successful spans.
   if (result instanceof DelayedError) throw result;
   return result;
+}
+
+async function closeTurnAsks(sessionId: string, turnId: string, reason: "steered" | "stopped") {
+  try {
+    if ((await cancelTurnAsks(db, { turnId, reason, by: null })).length) void publishSessionAwaitingInput(sessionId);
+  } catch (error) {
+    logger.warn(`[Ask] failed to close asks of turn ${turnId}:`, error);
+  }
 }
 
 export function getActiveSessionHandles() {

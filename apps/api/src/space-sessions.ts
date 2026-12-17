@@ -35,12 +35,13 @@ import {
   spaces,
 } from "@cohub/db";
 import { getSpaceSandboxBySpaceId, updateSpaceSandbox } from "./space-sandboxes.js";
-import { readAwaitingInput } from "@cohub/core/asks";
+import { cancelTurnAsks, readAwaitingInput } from "@cohub/core/asks";
 import { redisBestEffortCommandClient } from "./redis.js";
 import { buildSessionOutputsForPersistedMessage, dispatchSessionOutputs, dispatchTurnFinalized, dispatchTurnUpdated } from "./session-output.js";
 import { dispatchLabelAssignmentsUpdated, dispatchSessionCreated, dispatchSessionUpdated, dispatchTurnCreated, messageRecordFromRow } from "./realtime-events.js";
 import { finalizeSessionTurnFromMessage, getSessionTurnById, hydrateTurnAuthorProfiles } from "./session-turns.js";
-import { enqueueAgentSessionForkJob } from "./agent-turn-queue.js";
+import { enqueueAgentSessionForkJob, enqueueAgentTurnJob } from "./agent-turn-queue.js";
+import { publishSessionAwaitingInput } from "./awaiting-input.js";
 import { requestAgentTurnAbort } from "./agent-turn-abort.js";
 import { countToolCallsInContent, deriveMessagePreviewText } from "./session-content.js";
 import { fallbackPublicUserProfile, getProfilesByUuids } from "./user-profiles.js";
@@ -897,33 +898,42 @@ export const enqueueSessionAbort = async (input: { sessionId: string; actorUserI
   const session = await getSpaceSessionById(input.sessionId);
   if (!session) return;
   const explicitTurnId = input.turnId?.trim() || null;
-  const turnId = explicitTurnId ?? ((await db.select({ id: sessionTurns.id })
+  const [target] = await db.select({ id: sessionTurns.id, status: sessionTurns.status })
     .from(sessionTurns)
     .where(and(
       eq(sessionTurns.sessionId, input.sessionId),
       eq(sessionTurns.executionKind, "agent"),
-      inArray(sessionTurns.status, ["running", "abort_requested"]),
+      explicitTurnId ? eq(sessionTurns.id, explicitTurnId) : inArray(sessionTurns.status, ["running", "abort_requested", "suspended"]),
     ))
     .orderBy(desc(sessionTurns.sequence))
-    .limit(1))[0]?.id ?? null);
-
+    .limit(1);
+  const turnId = target?.id ?? explicitTurnId;
   if (!turnId) return;
 
+  const suspended = sql`${sessionTurns.status} = 'suspended'`;
   const [updated] = await db.update(sessionTurns).set({
-    status: "abort_requested",
-    meta: sql`coalesce(${sessionTurns.meta}, '{}'::jsonb) || ${JSON.stringify({
-      abortRequestedAt: new Date().toISOString(),
-      abortActorUserId: input.actorUserId ?? null,
-    })}::jsonb`,
+    status: sql`case when ${suspended} then ${sessionTurns.status} else 'abort_requested' end`,
+    meta: sql`case when ${suspended}
+      then jsonb_set(${sessionTurns.meta}, '{suspension,stopRequested}', 'true'::jsonb)
+      else coalesce(${sessionTurns.meta}, '{}'::jsonb) || ${JSON.stringify({
+        abortRequestedAt: new Date().toISOString(),
+        abortActorUserId: input.actorUserId ?? null,
+      })}::jsonb end`,
     updatedAt: new Date(),
   }).where(and(
     eq(sessionTurns.id, turnId),
     eq(sessionTurns.sessionId, input.sessionId),
     eq(sessionTurns.executionKind, "agent"),
-    inArray(sessionTurns.status, ["running", "abort_requested"]),
-  )).returning({ id: sessionTurns.id });
+    inArray(sessionTurns.status, ["running", "abort_requested", "suspended"]),
+  )).returning({ id: sessionTurns.id, status: sessionTurns.status });
 
   if (!updated) return;
+  if (updated.status === "suspended") {
+    await cancelTurnAsks(db, { turnId, reason: "stopped", by: input.actorUserId ?? null });
+    await publishSessionAwaitingInput(input.sessionId).catch((error) => logger.warn("[Ask] failed to publish stopped ask", error));
+    await enqueueAgentTurnJob({ spaceId: session.spaceId, sessionId: input.sessionId, reason: "ask" });
+    return;
+  }
   await getSessionTurnById(input.sessionId, updated.id)
     .then(async (turn) => {
       if (!turn) return;

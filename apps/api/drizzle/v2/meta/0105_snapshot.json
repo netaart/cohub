@@ -1,5 +1,5 @@
 {
-  "id": "1a01b0f8-53f7-44f6-85bc-bafca176339b",
+  "id": "a0ad4c2e-e047-44b8-bdc9-2d070466d303",
   "prevId": "81067b71-f5cb-4803-ace2-21ae4ca1010a",
   "version": "7",
   "dialect": "postgresql",
@@ -3509,193 +3509,6 @@
       },
       "isRLSEnabled": false
     },
-    "v2.machine_grants": {
-      "name": "machine_grants",
-      "schema": "v2",
-      "columns": {
-        "machine_id": {
-          "name": "machine_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "grantee_id": {
-          "name": "grantee_id",
-          "type": "varchar(255)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "v2_idx_machine_grants_grantee": {
-          "name": "v2_idx_machine_grants_grantee",
-          "columns": [
-            {
-              "expression": "grantee_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "v2_pk_machine_grants": {
-          "name": "v2_pk_machine_grants",
-          "columns": [
-            "machine_id",
-            "grantee_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "v2.machines": {
-      "name": "machines",
-      "schema": "v2",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true,
-          "default": "gen_random_uuid()"
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "varchar(255)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "name": {
-          "name": "name",
-          "type": "varchar(63)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "hostname": {
-          "name": "hostname",
-          "type": "varchar(255)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "os": {
-          "name": "os",
-          "type": "varchar(32)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "arch": {
-          "name": "arch",
-          "type": "varchar(32)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "version": {
-          "name": "version",
-          "type": "varchar(64)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "credential_hash": {
-          "name": "credential_hash",
-          "type": "varchar(64)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "connection_id": {
-          "name": "connection_id",
-          "type": "varchar(64)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "connected_at": {
-          "name": "connected_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_seen_at": {
-          "name": "last_seen_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "v2_uq_machines_user_name": {
-          "name": "v2_uq_machines_user_name",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "name",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "v2_uq_machines_credential_hash": {
-          "name": "v2_uq_machines_credential_hash",
-          "columns": [
-            {
-              "expression": "credential_hash",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "v2.model_usage_backfills": {
       "name": "model_usage_backfills",
       "schema": "v2",
@@ -5402,6 +5215,36 @@
           "primaryKey": false,
           "notNull": false
         },
+        "cancel_reason": {
+          "name": "cancel_reason",
+          "type": "varchar(20)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "subject": {
+          "name": "subject",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "subject_digest": {
+          "name": "subject_digest",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "consumed_at": {
+          "name": "consumed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "consumed_by": {
+          "name": "consumed_by",
+          "type": "varchar(255)",
+          "primaryKey": false,
+          "notNull": false
+        },
         "continuation": {
           "name": "continuation",
           "type": "varchar(20)",
@@ -5433,12 +5276,6 @@
           "notNull": true,
           "default": 0
         },
-        "taken_at": {
-          "name": "taken_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "held_kind": {
           "name": "held_kind",
           "type": "varchar(20)",
@@ -5467,7 +5304,7 @@
           "name": "expires_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -5539,7 +5376,51 @@
             }
           ],
           "isUnique": false,
-          "where": "\"v2\".\"session_asks\".\"status\" = 'pending'",
+          "where": "\"v2\".\"session_asks\".\"status\" = 'pending' and \"v2\".\"session_asks\".\"expires_at\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "v2_uidx_session_asks_turn_call": {
+          "name": "v2_uidx_session_asks_turn_call",
+          "columns": [
+            {
+              "expression": "turn_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "tool_call_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"v2\".\"session_asks\".\"continuation\" = 'suspend'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "v2_idx_session_asks_open_permit": {
+          "name": "v2_idx_session_asks_open_permit",
+          "columns": [
+            {
+              "expression": "session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "subject_digest",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"v2\".\"session_asks\".\"subject_digest\" is not null and \"v2\".\"session_asks\".\"consumed_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -6348,6 +6229,22 @@
           ],
           "isUnique": false,
           "where": "\"v2\".\"session_turns\".\"status\" in ('queued', 'running', 'abort_requested')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "v2_idx_session_turns_suspended": {
+          "name": "v2_idx_session_turns_suspended",
+          "columns": [
+            {
+              "expression": "session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"v2\".\"session_turns\".\"status\" = 'suspended'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -7556,18 +7453,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "machine_id": {
-          "name": "machine_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "machine_root": {
-          "name": "machine_root",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -7595,28 +7480,6 @@
             }
           ],
           "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "v2_uq_space_sandboxes_machine_root": {
-          "name": "v2_uq_space_sandboxes_machine_root",
-          "columns": [
-            {
-              "expression": "machine_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "machine_root",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"v2\".\"space_sandboxes\".\"machine_id\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -7732,10 +7595,6 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "v2_chk_space_sandboxes_machine": {
-          "name": "v2_chk_space_sandboxes_machine",
-          "value": "(\"v2\".\"space_sandboxes\".\"machine_id\" is null and \"v2\".\"space_sandboxes\".\"machine_root\" is null) or (\"v2\".\"space_sandboxes\".\"machine_id\" is not null and \"v2\".\"space_sandboxes\".\"machine_root\" is not null and \"v2\".\"space_sandboxes\".\"provider\" = 'local')"
-        },
         "v2_chk_space_sandboxes_provider": {
           "name": "v2_chk_space_sandboxes_provider",
           "value": "\"v2\".\"space_sandboxes\".\"provider\" in ('cloud', 'local')"

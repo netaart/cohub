@@ -7,6 +7,7 @@ RUN npm install -g "$(node -p 'require("./package.json").packageManager')" && rm
 
 FROM base AS builder
 COPY pnpm-workspace.yaml pnpm-lock.yaml package.json tsconfig.base.json ./
+COPY patches ./patches
 COPY packages/identity/package.json ./packages/identity/package.json
 COPY packages/identity/tsconfig.json ./packages/identity/tsconfig.json
 COPY packages/identity/tsconfig.build.json ./packages/identity/tsconfig.build.json

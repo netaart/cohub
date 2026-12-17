@@ -7,6 +7,8 @@ import {
   isConnectionHookEvent,
   PROMPT_HOOK_DEFAULT_TIMEOUT_SECS,
   PROMPT_HOOK_EVENT,
+  GENERATION_HOOK_EVENT,
+  isSyncHookEvent,
   PROMPT_HOOK_MAX_TIMEOUT_SECS,
   SPACE_HOOK_SCHEMA,
   SPACE_HOOK_WEBHOOK_EVENT,
@@ -136,7 +138,7 @@ export function parseSpaceHookDefinition(raw: string, path: string, options: { d
     throw new Error(`exactly one of run, prompt or uses is required in ${normalizedPath}`);
   }
 
-  const promptHook = eventValue === PROMPT_HOOK_EVENT;
+  const promptHook = isSyncHookEvent(eventValue);
   const timeoutSecs = promptHook
     ? normalizeTimeoutSecs(document.timeoutSecs ?? document.timeout, PROMPT_HOOK_MAX_TIMEOUT_SECS) ?? PROMPT_HOOK_DEFAULT_TIMEOUT_SECS
     : normalizeTimeoutSecs(document.timeoutSecs ?? document.timeout) ?? DEFAULT_TIMEOUT_SECS;
@@ -183,7 +185,7 @@ export function parseSpaceHookDefinition(raw: string, path: string, options: { d
   }
   const promptOptions = parsePromptHookOptions(document, normalizedPath, { promptHook, platform: dir === PLATFORM_HOOKS_DIR });
   if (promptHook && action !== "run") {
-    throw new Error(`${PROMPT_HOOK_EVENT} hooks support only run in ${normalizedPath}`);
+    throw new Error(`${eventValue} hooks support only run in ${normalizedPath}`);
   }
 
   const base = {
@@ -229,7 +231,7 @@ function parsePromptHookOptions(
   scope: { promptHook: boolean; platform: boolean },
 ): Pick<SpaceHookDefinition, "onError" | "passEnv"> {
   const onError = document.onError;
-  if (onError !== undefined && !scope.promptHook) throw new Error(`onError is only supported for ${PROMPT_HOOK_EVENT} in ${path}`);
+  if (onError !== undefined && !scope.promptHook) throw new Error(`onError is only supported for ${PROMPT_HOOK_EVENT} and ${GENERATION_HOOK_EVENT} in ${path}`);
   if (onError !== undefined && onError !== "continue" && onError !== "block") throw new Error(`onError must be continue or block in ${path}`);
   const passEnv = document.passEnv;
   if (passEnv !== undefined && !scope.platform) throw new Error(`passEnv is only supported for platform hooks in ${path}`);

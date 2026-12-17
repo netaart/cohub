@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { SpaceModListItem } from "@cohub/core/space-mods";
 import type { MountsPutParams, RpcMethod, RpcRequestMap, SandboxCapabilities } from "@cohub/protocol/sandbox";
 import { logger } from "../logger.js";
+import { awaitPreparation } from "../turn-preparation.js";
 import {
   getAgentModSnapshotPath,
   getAgentPlatformAgentsPath,
@@ -19,6 +20,7 @@ import {
 const MAX_MOUNT_BYTES = 128 * 1024 * 1024;
 const MAX_MOUNT_FILES = 20_000;
 const PUT_BYTES = 8 * 1024 * 1024;
+const READ_CONCURRENCY = 16;
 const LEGACY_MAX_MOUNT_BYTES = 16 * 1024 * 1024;
 const LEGACY_MAX_MOUNT_FILES = 5_000;
 const SCAN_TTL_MS = 15_000;
@@ -124,14 +126,37 @@ async function readPiece({ file, offset, length }: Piece): Promise<string> {
   }
 }
 
-async function uploadMountStaged(rpc: RpcCall, path: string, { revision, files }: Scan) {
+// Overlap PVC round trips without opening a descriptor for every small file in the batch.
+async function readBatch<T, R>(items: T[], signal: AbortSignal, read: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  const pending = items.entries();
+  let failed = false;
+  const worker = async () => {
+    for (const [index, item] of pending) {
+      if (failed) return;
+      signal.throwIfAborted();
+      try {
+        results[index] = await read(item);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(READ_CONCURRENCY, items.length) }, worker));
+  signal.throwIfAborted();
+  return results;
+}
+
+async function uploadMountStaged(rpc: RpcCall, path: string, { revision, files }: Scan, signal: AbortSignal) {
   assertWithin(path, files, MAX_MOUNT_FILES, MAX_MOUNT_BYTES);
   const upload = randomUUID();
   for (const pieces of planPuts(files)) {
-    const batch: MountsPutParams["files"] = [];
-    for (const piece of pieces) {
-      batch.push({ path: piece.file.path, contentBase64: await readPiece(piece), ...(piece.offset > 0 ? { offset: piece.offset } : {}) });
-    }
+    const start = Date.now();
+    const batch: MountsPutParams["files"] = await readBatch(pieces, signal, async (piece) => ({
+      path: piece.file.path, contentBase64: await readPiece(piece), ...(piece.offset > 0 ? { offset: piece.offset } : {}),
+    }));
+    logger.debug(`[LocalMounts] read ${path} pieces=${pieces.length} elapsedMs=${Date.now() - start}`);
     await rpc("mounts.put", { upload, files: batch });
   }
   await rpc("mounts.commit", {
@@ -142,16 +167,16 @@ async function uploadMountStaged(rpc: RpcCall, path: string, { revision, files }
   });
 }
 
-async function uploadMountLegacy(rpc: RpcCall, path: string, { revision, files }: Scan) {
+async function uploadMountLegacy(rpc: RpcCall, path: string, { revision, files }: Scan, signal: AbortSignal) {
   assertWithin(path, files, LEGACY_MAX_MOUNT_FILES, LEGACY_MAX_MOUNT_BYTES);
   await rpc("mounts.write", {
     path,
     revision,
-    files: await Promise.all(files.map(async (file) => ({
+    files: await readBatch(files, signal, async (file) => ({
       path: file.path,
       contentBase64: (await readFile(file.absolute)).toString("base64"),
       ...(file.executable ? { executable: true } : {}),
-    }))),
+    })),
   });
 }
 
@@ -162,14 +187,17 @@ async function uploadMountLegacy(rpc: RpcCall, path: string, { revision, files }
  */
 export async function syncLocalMounts(input: {
   rpc: RpcCall;
-  signal?: AbortSignal;
+  signal: AbortSignal;
   capabilities: SandboxCapabilities | undefined;
   spaceId: string;
   sources: LocalMountSource[];
 }): Promise<LocalMounts | null> {
   if (!input.capabilities?.mounts) return null;
-  const scanned = await Promise.all(input.sources.map(async (source) => ({ path: source.path, scan: await scanSource(source.dir) })));
-  const { mounts } = await input.rpc("mounts.sync", { mounts: scanned.map(({ path, scan }) => ({ path, revision: scan.revision })) });
+  const { signal } = input;
+  const start = Date.now();
+  const scanned = await awaitPreparation(signal, () => Promise.all(input.sources.map(async ({ path, dir }) => ({ path, scan: await scanSource(dir) }))));
+  logger.debug(`[LocalMounts] scanned spaceId=${input.spaceId} elapsedMs=${Date.now() - start}`);
+  const { mounts } = await awaitPreparation(signal, () => input.rpc("mounts.sync", { mounts: scanned.map(({ path, scan }) => ({ path, revision: scan.revision })) }));
   const holding = new Map(mounts.map((mount) => [mount.path, mount]));
   const uploadMount = input.capabilities.mountsStaged ? uploadMountStaged : uploadMountLegacy;
 
@@ -177,14 +205,14 @@ export async function syncLocalMounts(input: {
   const revisions: Record<string, string> = {};
   const files = new Set<string>();
   for (const { path, scan } of scanned) {
-    input.signal?.throwIfAborted();
     const mount = holding.get(path);
     if (!mount) continue;
     if (mount.revision !== scan.revision) {
+      // Even after the upload budget expires, include later mounts already held at this revision.
+      if (signal.aborted) continue;
       try {
-        await uploadMount(input.rpc, path, scan);
+        await awaitPreparation(signal, () => uploadMount(input.rpc, path, scan, signal));
       } catch (error) {
-        input.signal?.throwIfAborted();
         logger.warn(`[LocalMounts] failed to sync ${path} spaceId=${input.spaceId}`, error);
         continue;
       }

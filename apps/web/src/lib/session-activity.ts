@@ -44,7 +44,9 @@ export function getSessionRowStatus(
 	now?: number,
 ): SessionRowStatus {
 	const turn = session.activeTurn;
-	const awaiting = sessionAwaitingInput(session, now);
+	const awaiting =
+		sessionAwaitingInput(session, now) ??
+		(turn?.status === "suspended" ? "ask" : null);
 	if (awaiting) {
 		return {
 			kind: awaiting,

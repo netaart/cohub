@@ -8,7 +8,7 @@ import { config } from "./config.js";
 import { db } from "./db.js";
 import { getPromptTemplateService } from "./prompt-templates.js";
 import { redisCommandClient } from "./redis.js";
-import { getSessionDomainServices } from "./session-services.js";
+import { getSessionDomainServices, wakeAgentSession } from "./session-services.js";
 import { getSkillService } from "./skills.js";
 
 const queue = createBullmqQueue<AskContinueJobData | NotificationSendJobData>(COHUB_SYSTEM_QUEUE, {
@@ -30,6 +30,7 @@ export const askService = createAskService({
     removeOnComplete: true,
     removeOnFail: true,
   }),
+  wakeSession: ({ spaceId, sessionId }) => wakeAgentSession(spaceId, sessionId, "ask"),
   notify: (items) => queue.add(NOTIFICATION_SEND_JOB, { items }, { attempts: 3, backoff: { type: "exponential", delay: 5_000 }, ...defaultJobRetention }),
   onChanged: ({ sessionId }) => publishAwaitingInput({
     db,

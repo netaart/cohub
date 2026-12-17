@@ -7,6 +7,7 @@ export function sessionStatusText(session: Partial<SessionStatusFields>): string
   const turn = session.activeTurn;
   const awaiting = sessionAwaitingInput(session);
   if (awaiting) return awaiting === "approval" ? "awaiting approval" : "awaiting answer";
+  if (turn?.status === "suspended") return "awaiting answer";
   if (turn) return turn.status === "abort_requested" ? "stopping" : turn.status;
   if (session.archivedAt) return "archived";
   const issue = session.lastTurnIssue;

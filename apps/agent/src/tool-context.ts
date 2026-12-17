@@ -24,6 +24,8 @@ export type ToolExecutionContext = {
   llmRound?: number;
   model?: { provider: string; id: string } | null;
   toolCallId?: string;
+  detached?: boolean;
+  askKey?: string;
   actorUserId?: string | null;
   executionToken?: string | null;
   executionScopes?: Permission[] | null;

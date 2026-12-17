@@ -17,6 +17,7 @@ import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import { onAskAnnounced } from "#lib/stores/session-asks.ts";
 import AskCard from "./AskCard.svelte";
+import { keepAskDrafts } from "./ask-drafts.svelte.ts";
 import { subscribeSpaceChannel } from "./space-channel.ts";
 
 const {
@@ -41,7 +42,7 @@ type Item =
 			expiresAt: string;
 			approval: SessionApproval;
 	  }
-	| { kind: "ask"; id: string; expiresAt: string; ask: Ask };
+	| { kind: "ask"; id: string; expiresAt: string | null; ask: Ask };
 
 let approvals = $state<SessionApproval[]>([]);
 let canDecide = $state(false);
@@ -118,6 +119,11 @@ $effect(() => {
 				approvals = approvalList?.approvals ?? [];
 				canDecide = approvalList?.canDecide ?? false;
 				asks = askList.sort(byRequested);
+				if (withAsks)
+					keepAskDrafts(
+						target.sessionId,
+						asks.map((ask) => ask.id),
+					);
 			})
 			.catch(() => {});
 	};
@@ -147,8 +153,8 @@ $effect(() => {
 	});
 	const timer = setInterval(() => {
 		const now = Date.now();
-		const open = (item: { expiresAt: string }) =>
-			Date.parse(item.expiresAt) > now;
+		const open = (item: { expiresAt: string | null }) =>
+			item.expiresAt === null || Date.parse(item.expiresAt) > now;
 		if (!approvals.every(open)) approvals = approvals.filter(open);
 		const live = (ask: Ask) => ask.status !== "pending" || open(ask);
 		if (!asks.every(live)) asks = asks.filter(live);

@@ -360,7 +360,7 @@ async function runTurnWait(input: {
         else if (!input.json) process.stderr.write(`\n  ↳ Turn ${fromId} merged into ${toId}; continuing to wait\n`);
       },
     });
-    if (spin) spin.stop(`Turn ${waited.resolvedTurnId} ${waited.response.turn.status}`);
+    if (spin) spin.stop(`Turn ${waited.resolvedTurnId} ${waited.response.turn.status === "suspended" ? "waiting for an answer" : waited.response.turn.status}`);
     return waited;
   } catch (cause: unknown) {
     if (cause instanceof TurnWaitTimeoutError || cause instanceof TurnWaitAbortedError) {
@@ -421,6 +421,10 @@ function renderWaitedTurn(waited: TurnWaitResult, options: { stream: boolean; js
   if (succeeded) return;
   if (options.json) {
     process.exitCode = 1;
+    return;
+  }
+  if (turn.status === "suspended") {
+    reportError(`Turn ${turn.id} is waiting for an answer`, `Check it with: ${formatWaitResumeCommand(waited.spaceId, waited.sessionId, turn.id)}`);
     return;
   }
   const billingNote = turn.summary?.reason === "billing"

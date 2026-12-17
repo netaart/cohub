@@ -15,11 +15,9 @@ export const ASK_MAX_TITLE_CHARS = 200;
 export const ASK_MAX_TEXT_CHARS = 4_000;
 export const ASK_MAX_PENDING_PER_SESSION = 20;
 export const ASK_MAX_PER_SUBMISSION = 5;
-export const ASK_DEFAULT_TTL_MS = 24 * 60 * 60_000;
-export const ASK_MAX_TTL_MS = 7 * 24 * 60 * 60_000;
+export const ASK_MAX_TTL_MS = 30 * 24 * 60 * 60_000;
 export const ASK_POLL_MAX_MS = 25_000;
 export const ASK_WAIT_DEFAULT_MS = 60_000;
-export const ASK_WAIT_MAX_MS = 30 * 60_000;
 
 const MIN_CRITERIA = 2;
 const instructions = z.string().trim().min(1);
@@ -108,7 +106,9 @@ export function askAnswersError(questions: Record<string, DecisionQuestion>, ans
 
 export type AskStatus = "pending" | "answered" | "cancelled" | "expired";
 
-export type AskContinuation = "none" | "followup" | "resume";
+export type AskCancelReason = "dismissed" | "steered" | "stopped";
+
+export type AskContinuation = "none" | "suspend" | "resume";
 
 export type AskContinuationStatus = "pending" | "completed" | "noted" | "blocked" | "failed" | "dropped";
 
@@ -116,6 +116,8 @@ export const isAskStalled = (ask: Pick<Ask, "continuation">) =>
   ask.continuation.status === "blocked" || ask.continuation.status === "failed";
 
 export type AskTrigger = { event: string; path?: string };
+
+export type AskSubject = { kind: "generation" };
 
 export type Ask = AskQuestionSet & {
   id: string;
@@ -126,14 +128,16 @@ export type Ask = AskQuestionSet & {
   title: string | null;
   initiator: SessionInitiator;
   trigger: AskTrigger | null;
+  subject: AskSubject | null;
   held: { kind: "prompt"; content?: ContentBlock[] } | null;
   status: AskStatus;
+  cancelReason: AskCancelReason | null;
   requestedBy: string;
   answererId: string;
   canAnswer: boolean;
   canRetry: boolean;
   requestedAt: string;
-  expiresAt: string;
+  expiresAt: string | null;
   answers: Record<string, AskAnswer> | null;
   answeredBy: string | null;
   answeredAt: string | null;
@@ -151,39 +155,55 @@ export type HeldPromptResponse = { mode: "held"; askId: string; sessionId: strin
 
 export const isAskSettled = (ask: Pick<Ask, "status">) => ask.status !== "pending";
 
-export function formatAskAnswerText(ask: Pick<Ask, "id" | "title" | "turnId" | "questions" | "state">, answers: Record<string, AskAnswer>): string {
-  const lines = [`Answer to an earlier question (ask ${ask.id}${ask.turnId ? `, asked in turn ${ask.turnId}` : ""}).`];
-  if (ask.title) lines.push(`Title: ${ask.title}`);
-  if (typeof ask.state === "string") lines.push(`Context: ${ask.state}`);
-  for (const [key, question] of Object.entries(ask.questions)) {
+type AskOutcomeSource = Pick<Ask, "status" | "cancelReason" | "questions" | "answers" | "subject" | "title" | "state">;
+
+const GATE_NOT_RUN = "Not run: this generation needed the person's confirmation";
+
+export function formatAskAnswers(questions: Ask["questions"], answers: Record<string, AskAnswer>): string[] {
+  const lines: string[] = [];
+  for (const [key, question] of Object.entries(questions)) {
     const answer = answers[key];
-    lines.push("", `Original question (${key}): ${question.instructions}`, `User's answer: ${describeAskAnswer(question, answer)}`);
-    if (answer && answer.type !== "text" && answer.text) lines.push(`User's note: ${answer.text}`);
+    lines.push(`${question.instructions}: ${describeAskAnswer(question, answer)}`);
+    if (answer && answer.type !== "text" && answer.text) lines.push(`Note: ${answer.text}`);
   }
-  return lines.join("\n");
+  return lines;
 }
 
-export type AskAnswerRecord = Pick<Ask, "id" | "title" | "questions"> & { answers: Record<string, AskAnswer> };
-
-export const askAnswerRecord = (ask: Pick<Ask, "id" | "title" | "questions">, answers: Record<string, AskAnswer>): AskAnswerRecord =>
-  ({ id: ask.id, title: ask.title, questions: ask.questions, answers });
-
-const askAnswerRecordSchema = z.object({
-  id: z.string(),
-  title: z.string().nullable(),
-  questions: questionsSchema(ASK_MAX_QUESTIONS),
-  answers: askAnswersSchema,
-});
-
-export function readAskAnswerRecord(turnMeta: unknown, content: readonly ContentBlock[]): AskAnswerRecord | null {
-  const askId = turnMeta && typeof turnMeta === "object" ? (turnMeta as { askId?: unknown }).askId : undefined;
-  if (typeof askId !== "string") return null;
-  for (const block of content) {
-    const parsed = askAnswerRecordSchema.safeParse(block._meta?.ask);
-    if (parsed.success && parsed.data.id === askId) return parsed.data as AskAnswerRecord;
+export function formatAskOutcome(ask: AskOutcomeSource): string {
+  const gate = ask.subject?.kind === "generation";
+  if (ask.status === "answered" && ask.answers) {
+    const answered = ["The person answered.", ...formatAskAnswers(ask.questions, ask.answers)];
+    if (!gate) return answered.join("\n");
+    return [
+      `${GATE_NOT_RUN}.`,
+      ...(ask.title ? [ask.title] : []),
+      ...(typeof ask.state === "string" ? [ask.state] : []),
+      ...answered,
+      "If the answer allows it, run the same command again.",
+    ].join("\n");
   }
-  return null;
+  if (ask.status === "cancelled" && ask.cancelReason === "stopped") return "Stopped by the person.";
+  if (ask.status === "cancelled" && ask.cancelReason === "steered") {
+    return gate ? `${GATE_NOT_RUN}, and they sent a new message instead of answering.` : "The person sent a new message instead of answering.";
+  }
+  if (ask.status === "cancelled") return gate ? `${GATE_NOT_RUN}, and they dismissed it.` : "The person dismissed the question without answering.";
+  return gate ? `${GATE_NOT_RUN}, and no answer came before the deadline.` : "No answer came before the deadline.";
 }
+
+export const ASK_NOT_RUN_TEXT = "Not run: an earlier call in this batch did not complete.";
+
+export const formatAskWaiting = (askId: string, gate = false) =>
+  gate ? `Needs confirmation (ask ${askId}). Waiting for an answer.` : `Waiting for an answer (ask ${askId}).`;
+
+export const ASK_WAITING_EXIT_CODE = 75;
+
+const ASK_WAITING_LINES = [
+  /^(?:Waiting for an answer|Needs confirmation) \(ask [0-9a-f-]{36}\)\.(?: Waiting for an answer\.)?$/,
+  new RegExp(`^\\[Command exited with code ${ASK_WAITING_EXIT_CODE}\\]$`),
+];
+
+export const stripAskWaiting = (output: string) =>
+  output.split("\n").filter((line) => !ASK_WAITING_LINES.some((pattern) => pattern.test(line.trim()))).join("\n").trim();
 
 export function describeAskAnswer(question: DecisionQuestion, answer: AskAnswer | undefined): string {
   if (!answer) return "(no answer)";
@@ -201,11 +221,11 @@ export function describeAskAnswer(question: DecisionQuestion, answer: AskAnswer 
 
 export type SessionAwaitingInput = {
   approval: { turnId: string; requestedAt: string; expiresAt: string } | null;
-  asks: { count: number; requestedAt: string; expiresAt: string } | null;
+  asks: { count: number; requestedAt: string; expiresAt: string | null } | null;
 };
 
 export const ASK_SYSTEM_JOBS = {
   continue: "session.ask.continue",
   sweep: "session.ask.sweep",
 } as const;
-export type AskContinueJobData = { askId: string; waits?: number; trace?: Record<string, unknown> };
+export type AskContinueJobData = { askId: string; trace?: Record<string, unknown> };

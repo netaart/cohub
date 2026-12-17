@@ -33,9 +33,10 @@ import {
   applyToolExecutionUpdate,
   createAssistantStreamState,
 } from "./stream/assistant-stream-state.js";
-import { type PendingUserMessage, type SessionHandle, getSessionFileSignature, getSessionKey, removePendingUserMessage, sameSessionFileSignature, setSessionManagerFilePath } from "./session-handle.js";
+import { type PendingUserMessage, type SessionHandle, type SuspendedRound, getSessionFileSignature, getSessionKey, removePendingUserMessage, sameSessionFileSignature, setSessionManagerFilePath } from "./session-handle.js";
 import { buildStreamMessageId, clearAssistantMessageTiming, drainStreamStateBeforeReset, ensureProjectedStreamContent, flushProviderRenderUpdate, resetStreamState, resolveAssistantMessageStartedAt, resolvePersistedAssistantContent, schedulePersistence, scheduleProviderRenderUpdate } from "./session-stream.js";
 import { extractTextFromToolResult, extractToolResultContent, safeStringify } from "./session-tool-results.js";
+import { stripAskWaiting } from "@cohub/protocol";
 
 async function syncGenerationMessagesToSessionFile(sessionId: string, sessionManager: SessionManager, beforeTurnSequence?: number | null) {
   const rows = await db.select({ message: sessionMessages }).from(sessionMessages)
@@ -350,7 +351,18 @@ export function subscribeSessionEvents(handle: SessionHandle) {
         provider: currentModel.provider,
         model: currentModel.id,
       };
-      const enrichedEvent = { ...event, message: enrichedMessage };
+      const { suspended, ...roundEvent } = event;
+      const enrichedEvent = { ...roundEvent, message: enrichedMessage };
+      const suspendedRound: SuspendedRound | null = suspended
+        ? {
+            askId: String((suspended.result.details as { askId?: unknown } | undefined)?.askId ?? ""),
+            toolCallId: suspended.toolCallId,
+            output: stripAskWaiting(extractTextFromToolResult(suspended.result)),
+            ordinal: assistantContext.assistantOrdinal,
+            messageId: null,
+          }
+        : null;
+      if (suspendedRound) handle.suspendedRound = suspendedRound;
 
       schedulePersistence(handle, `assistant:${currentUserMessageId}`, async () => {
         const span = handle.turnTracer.startSpan("agent.persistence.assistant_message", {
@@ -363,7 +375,7 @@ export function subscribeSessionEvents(handle: SessionHandle) {
           },
         });
         try {
-          await persistAssistantMessage({
+          const persisted = await persistAssistantMessage({
             spaceId: handle.spaceId,
             spaceSessionId: handle.sessionId,
             userMessageId: currentUserMessageId,
@@ -377,7 +389,9 @@ export function subscribeSessionEvents(handle: SessionHandle) {
             contextWindow: handle.session.agent.state.model.contextWindow,
             contextWindowSource: (handle.session.agent.state.model as CohubModel).contextWindowSource,
             modelRegistry: handle.session.modelRegistry,
+            replaceMessageId: assistantContext.replaceMessageId,
           });
+          if (suspendedRound) suspendedRound.messageId = persisted?.message.id ?? null;
         } catch (error) {
           if (error instanceof Error) span.recordException(error);
           throw error;
@@ -434,6 +448,7 @@ export async function loadOrCreateSessionHandle(input: {
   tools: ReturnType<typeof createSandboxCodingTools>;
   model?: { provider: string; id: string };
   beforeTurnSequence?: number | null;
+  resumeTurnId?: string | null;
   sessionHandles: Map<string, SessionHandle>;
 }) {
   const sessionKey = getSessionKey(input.spaceId, input.sessionId);
@@ -446,7 +461,9 @@ export async function loadOrCreateSessionHandle(input: {
   const projectionOptions: ContextProjectionOptions = {
     resolveApi: ({ provider, model }) => provider && model ? input.modelRegistry.find(provider, model)?.api ?? null : null,
   };
-  const contextQuery = { spaceId: input.spaceId, sessionId: input.sessionId, beforeSequence: input.beforeTurnSequence ?? undefined };
+  const contextQuery = input.resumeTurnId
+    ? { spaceId: input.spaceId, sessionId: input.sessionId, throughTurnId: input.resumeTurnId, resumingTurnId: input.resumeTurnId }
+    : { spaceId: input.spaceId, sessionId: input.sessionId, beforeSequence: input.beforeTurnSequence ?? undefined };
   const durableHead = await awaitPreparation(input.signal, () => loadRuntimeContext({ ...contextQuery, headOnly: true }));
   // The session file's own marker says which durable revision it already holds, in memory or on disk
   // after a restart; history is read only when syncCloudContext would actually append something.
@@ -582,6 +599,7 @@ export async function loadOrCreateSessionHandle(input: {
     currentUserMessageMeta: null,
     toolExecutionStartedAtById: new Map(),
     activeAssistantContext: null,
+    suspendedRound: null,
     persistenceChain: Promise.resolve(),
     operationChain: Promise.resolve(),
     streamState: {

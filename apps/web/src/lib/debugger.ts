@@ -16,17 +16,25 @@ declare global {
 		cohubClearDebugLog: () => void;
 		cohubStopDebugger: () => void;
 		cohubSaveDebugLog: () => void;
+		cohubCaptureBodies: (enabled?: boolean) => void;
 	}
 }
 
+const captureBodies = (enabled: boolean) => ({
+	captureRequestBody: enabled,
+	captureResponseBody: enabled,
+});
+
 export function installCohubDebuggerConsoleExports() {
-	startCohubDebugger();
+	startCohubDebugger(captureBodies(false));
 
 	window.cohubDebugLog = () => exportCohubDebugLog();
 	window.cohubDebugHar = () => exportCohubDebugHar();
 	window.cohubClearDebugLog = () => clearCohubDebugLog();
 	window.cohubStopDebugger = () => stopCohubDebugger();
 	window.cohubSaveDebugLog = () => saveCohubDebugBundle();
+	window.cohubCaptureBodies = (enabled = true) =>
+		void startCohubDebugger(captureBodies(enabled));
 }
 
 export function saveCohubDebugBundle() {

@@ -1,8 +1,9 @@
 import {
   ASK_MAX_TTL_MS,
   ASK_WAIT_DEFAULT_MS,
-  ASK_WAIT_MAX_MS,
+  ASK_WAITING_EXIT_CODE,
   describeAskAnswer,
+  formatAskWaiting,
   isAskStalled,
   type Ask,
   type AskAnswer,
@@ -40,7 +41,7 @@ function questionLine(key: string, question: DecisionQuestion) {
 }
 
 function printAsk(ask: Ask) {
-  console.log(`${ask.title ?? "Question"}  [${ask.status}]  ${ask.id}`);
+  console.log(`${ask.title ?? "Question"}  [${ask.cancelReason ? `${ask.status}: ${ask.cancelReason}` : ask.status}]  ${ask.id}`);
   if (typeof ask.state === "string") console.log(ask.state);
   for (const [key, question] of Object.entries(ask.questions)) {
     const answer = ask.answers?.[key];
@@ -51,13 +52,12 @@ function printAsk(ask: Ask) {
     console.log(`  ${ask.continuation.kind} ${status}${reason ? `: ${reason}` : ""}`);
     if (isAskStalled(ask)) console.log(`  Retry with \`cohub ask retry ${ask.id}\`, or let it go with \`cohub ask cancel ${ask.id}\``);
   }
-  if (ask.status === "pending") console.log(`  Expires ${formatLocalDateTime(ask.expiresAt)}`);
+  if (ask.status === "pending" && ask.expiresAt) console.log(`  Expires ${formatLocalDateTime(ask.expiresAt)}`);
 }
 
 function waitTimeout(opts: { timeoutMs?: string }) {
   const requested = opts.timeoutMs ? Number(opts.timeoutMs) : ASK_WAIT_DEFAULT_MS;
-  const max = agentTurnId() ? ASK_WAIT_MAX_MS : ASK_MAX_TTL_MS;
-  if (!Number.isInteger(requested) || requested < 1 || requested > max) return error("Invalid timeout", `--timeout-ms must be between 1 and ${max}`);
+  if (!Number.isInteger(requested) || requested < 1 || requested > ASK_MAX_TTL_MS) return error("Invalid timeout", `--timeout-ms must be between 1 and ${ASK_MAX_TTL_MS}`);
   return requested;
 }
 
@@ -65,7 +65,6 @@ async function runAsk(command: Command, words: string[], opts: AskOptions) {
   if (!opts.questions && !opts.input) return error("Questions required", "Pass --questions or --input");
   const session = await sessionClient(command, opts);
   const expiresInMs = opts.expires ? parseDuration("--expires", opts.expires) : undefined;
-  const timeoutMs = opts.wait ? waitTimeout(opts) : undefined;
   try {
     const { base, questions, state } = await readQuestionInput(words, opts, { client: createClient(), spaceId: session.spaceId, stateRequired: false });
     const input = {
@@ -76,15 +75,18 @@ async function runAsk(command: Command, words: string[], opts: AskOptions) {
       questions,
     } as CreateAskInput;
     const created = await session.ask(input);
-    const ask = opts.wait ? await session.getAsk(created.id, { wait: true, timeoutMs, claim: true }) : created;
+    if (created.continuation.kind === "suspend" && created.status === "pending") {
+      if (jsonRequested(opts)) outJson(created);
+      else console.log(formatAskWaiting(created.id));
+      process.exitCode = ASK_WAITING_EXIT_CODE;
+      return;
+    }
+    const wait = opts.wait || Boolean(agentTurnId());
+    const ask = wait && created.status === "pending" ? await session.getAsk(created.id, { wait: true, timeoutMs: waitTimeout(opts) }) : created;
     if (jsonRequested(opts)) return outJson(ask);
     if (ask.status === "answered") return printAsk(ask);
     if (ask.status !== "pending") return error(`Ask ${ask.status}`, ask.id);
-    if (ask.turnId) {
-      console.log(`Question submitted (ask ${ask.id}, expires ${ask.expiresAt}). Do not proceed with work that depends on the answer; finish independent work or end this turn. The answer will arrive as a follow-up message.`);
-      return;
-    }
-    ok(`${opts.wait ? "Still waiting" : "Asked"} — ${ask.id}; read it with \`cohub ask get ${ask.id} --wait\``);
+    ok(`${wait ? "Still waiting" : "Asked"} — ${ask.id}; read it with \`cohub ask get ${ask.id} --wait\``);
   } catch (e: unknown) {
     handleHttp(e);
   }
@@ -130,14 +132,14 @@ export function parseAnswers(questions: Record<string, DecisionQuestion>, pairs:
 export function registerAskCommand(parent: Command): void {
   const ask = parent
     .command("ask [state...]")
-    .description("Ask a person in this chat; when an agent asks, the answer arrives as a follow-up message")
+    .description("Ask a person in this chat; an agent's Turn pauses here until they respond")
     .option("-q, --questions <json|path>", "Questions as inline JSON or a JSON file (same shape as `cohub decision`)")
     .option("--input <path>", "Full request JSON file (title, state, questions)")
     .option("--image <path-or-url>", "Attach an image to the state", collectOption, [])
     .option("--title <text>", "Short title shown on the card")
-    .option("--expires <duration>", "How long the question stays open (default 24h, max 7d)")
+    .option("--expires <duration>", "Close the question if nobody answers in time (default: no deadline, max 30d)")
     .option("--session <id>", "Chat to ask in (default: the current chat)")
-    .option("--wait", "Wait for the answer (in an agent's Turn, at most 30 minutes)")
+    .option("--wait", "Wait for the answer here (outside an agent's Turn)")
     .option("--timeout-ms <ms>", `How long --wait waits (default ${ASK_WAIT_DEFAULT_MS})`)
     .option("--json", "Output as JSON")
     .addHelpText("after", `
@@ -185,7 +187,7 @@ Examples:
       const session = await sessionClient(parent, opts);
       const timeoutMs = opts.wait ? waitTimeout(opts) : undefined;
       try {
-        const result = await session.getAsk(id, { wait: opts.wait, timeoutMs, claim: opts.wait });
+        const result = await session.getAsk(id, { wait: opts.wait, timeoutMs });
         if (jsonRequested(opts)) return outJson(result);
         printAsk(result);
       } catch (e: unknown) {
@@ -233,7 +235,7 @@ Examples:
     });
 
   ask.command("cancel <id>")
-    .description("Withdraw an open question (a held message is not sent), or let go of one that stopped short")
+    .description("Dismiss an open question without answering (a held message is not sent), or let go of one that stopped short")
     .option("--session <id>", "Chat (default: the current chat)")
     .option("--json", "Output as JSON")
     .action(async (id: string, _opts: unknown, command: Command) => {
@@ -242,7 +244,7 @@ Examples:
       try {
         const result = await session.cancelAsk(id);
         if (jsonRequested(opts)) return outJson(result);
-        ok("Cancelled");
+        ok("Dismissed");
       } catch (e: unknown) {
         handleHttp(e);
       }

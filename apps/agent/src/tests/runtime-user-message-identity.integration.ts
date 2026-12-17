@@ -63,6 +63,8 @@ mock.module("../persistence.js", { exports: {
   },
   failSessionTurn: async (input: { turnId: string; errorMessage: string }) => { calls.push({ kind: "fail", turnId: input.turnId, text: input.errorMessage }); },
   publishSessionTurnsUpdated: async () => {},
+  suspendSessionTurn: unavailable,
+  endDismissedTurn: unavailable,
   persistCompactionEvent: unavailable,
   persistBatchUserMessages: unavailable,
 } });
@@ -426,6 +428,28 @@ for (const [scenario, disconnectAgain] of [
     assert.equal(JSON.stringify(upstream[0]?.body.system).includes("Workspace 2"), !disconnectAgain);
   });
 }
+
+test("an expired mount budget still loads local project skills and instructions", async (t) => {
+  const sessionId = crypto.randomUUID();
+  const deadline = new AbortController();
+  const timeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => ms === 30_000 ? deadline.signal : timeout(ms));
+  localRpc = (_id, method, signal) => {
+    if (method === "mounts.sync") {
+      deadline.abort();
+      return new Promise(() => {});
+    }
+    signal.throwIfAborted();
+    if (method === "fs.ls") return { entries: ["project-demo/"] };
+    if (method === "fs.stat") return { path: "/host" };
+    return { content: "Project instructions" };
+  };
+  assert.equal(await run(sessionId, [makeTurn(sessionId, "slow mount")]), null);
+  assert.equal(handleOf(sessionId).promptWorkspace, "local:1:unmounted");
+  const prompt = JSON.stringify(upstream[0]?.body.system);
+  assert.match(prompt, /Project instructions/);
+  assert.match(prompt, /project-demo/);
+});
 
 test("a preparation deadline cancels pending reads and does not cache a partial prompt", async (t) => {
   const sessionId = crypto.randomUUID();

@@ -42,7 +42,7 @@ const rpc = async (method: string, params: Record<string, unknown>) => {
   return { path: params.path, hostPath: `/host${params.path}`, revision: params.revision };
 };
 const sources = localMountSources({ ownerUserId: null, mods: [{ modSpaceId, mountPath: "/mods/demo" }] as never });
-const sync = (capabilities: Record<string, boolean> = { mounts: true }) => syncLocalMounts({ rpc: rpc as never, capabilities: capabilities as never, spaceId: "s", sources });
+const sync = (capabilities: Record<string, boolean> = { mounts: true }) => syncLocalMounts({ signal: new AbortController().signal, rpc: rpc as never, capabilities: capabilities as never, spaceId: "s", sources });
 
 failWrites = true;
 assert.deepEqual((await sync())?.hostPaths, {}, "a mount whose upload failed is not reported as held");
@@ -68,7 +68,7 @@ await mkdir(largeDir, { recursive: true });
 await writeFile(join(largeDir, "large.bin"), large);
 await writeFile(join(largeDir, "run.sh"), "echo hi", { mode: 0o755 });
 const largeSources = localMountSources({ ownerUserId: null, mods: [{ modSpaceId: largeModId, mountPath: "/mods/large" }] as never });
-const syncLarge = (capabilities: Record<string, boolean>) => syncLocalMounts({ rpc: rpc as never, capabilities: capabilities as never, spaceId: "s", sources: largeSources });
+const syncLarge = (capabilities: Record<string, boolean>) => syncLocalMounts({ signal: new AbortController().signal, rpc: rpc as never, capabilities: capabilities as never, spaceId: "s", sources: largeSources });
 
 assert.equal((await syncLarge({ mounts: true }))?.hostPaths["/mods/large"], undefined, "an older Runtime cannot take a mount over one message");
 
@@ -80,3 +80,20 @@ assert.equal(new Set(puts.map((call) => call.params.upload)).size, 1);
 assert.ok(committed.get("/mods/large")?.get("large.bin")?.equals(large), "a file split across puts is reassembled");
 const manifest = calls.find((call) => call.method === "mounts.commit")?.params.files as Array<{ path: string; size: number; executable?: boolean }>;
 assert.deepEqual(manifest.find((file) => file.path === "run.sh"), { path: "run.sh", size: 7, executable: true });
+
+const deadline = new AbortController();
+const slowRpc = async (method: string, params: Record<string, unknown>) => {
+  if (method !== "mounts.put") return rpc(method, params);
+  deadline.abort();
+  return new Promise(() => {});
+};
+held.delete("/mods/large");
+calls.length = 0;
+const partial = await syncLocalMounts({
+  rpc: slowRpc as never, signal: deadline.signal, capabilities: { mounts: true, mountsStaged: true } as never, spaceId: "s",
+  sources: [...largeSources, ...sources.filter((source) => source.path === "/mods/demo")],
+});
+assert.deepEqual(partial?.hostPaths, mounted?.hostPaths, "a timeout preserves current mounts before and after the slow upload");
+assert.ok(partial?.files.has("/mods/demo/.agents/skills/demo/SKILL.md"));
+assert.ok(!partial?.files.has("/mods/large/large.bin"));
+assert.ok(!calls.some(({ method }) => method === "mounts.commit"));

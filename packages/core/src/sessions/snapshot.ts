@@ -86,7 +86,7 @@ export async function readSessionActiveTurns(
     .orderBy(desc(sessionTurns.sequence))
     .limit(1)
     .as("settled_turn");
-  // A queued follow-up must not hide the running Agent Turn.
+  // A queued follow-up must not hide the running or suspended Agent Turn.
   const activeTurn = db
     .select({
       id: sessionTurns.id,
@@ -104,7 +104,10 @@ export async function readSessionActiveTurns(
     .where(
       and(
         eq(sessionTurns.sessionId, spaceSessions.id),
-        sessionTurnIsActive(sessionTurns.status),
+        or(
+          sessionTurnIsActive(sessionTurns.status),
+          sql`${sessionTurns.status} = 'suspended'`,
+        ),
       ),
     )
     .orderBy(
