@@ -13,7 +13,8 @@ import { ensureSandboxConnection } from "../sandbox-pool.js";
 import { tracedRpc } from "./tools.js";
 
 const CONNECT_TIMEOUT_MS = 8_000;
-const PREPARE_TIMEOUT_MS = 20_000;
+const MOUNT_TIMEOUT_MS = 30_000;
+const WORKSPACE_READ_TIMEOUT_MS = 20_000;
 
 const isNotFound = (error: unknown) => error instanceof SandboxRpcError && error.rpcErrorCode === "NOT_FOUND";
 
@@ -33,11 +34,8 @@ type LocalPreparation = {
   signal: AbortSignal;
 };
 
-async function loadConnectedWorkspace(input: LocalPreparation, connection: SandboxConnection, disconnected: AbortController) {
-  const { signal, spaceId } = input;
-  const ownersRuntime = await isOwnersRuntime(spaceId, input.ownerUserId);
-  signal.throwIfAborted();
-  const rpc: RpcCall = async <M extends RpcMethod>(method: M, params: RpcRequestMap[M]["params"]) => {
+function workspaceRpc(input: LocalPreparation, connection: SandboxConnection, disconnected: AbortController, signal: AbortSignal): RpcCall {
+  return async <M extends RpcMethod>(method: M, params: RpcRequestMap[M]["params"]) => {
     signal.throwIfAborted();
     try {
       return await tracedRpc(connection, method, params, { context: input, signal }, false);
@@ -47,40 +45,55 @@ async function loadConnectedWorkspace(input: LocalPreparation, connection: Sandb
       throw error;
     }
   };
-  const mounts = await syncLocalMounts({
-    rpc, signal, spaceId, capabilities: connection.capabilities,
-    sources: localMountSources({ ownerUserId: ownersRuntime ? input.ownerUserId : null, mods: input.spaceMods }),
-  }).catch((error: unknown) => {
-    signal.throwIfAborted();
+}
+
+async function prepareMounts(input: LocalPreparation, connection: SandboxConnection, disconnected: AbortController) {
+  const { spaceId } = input;
+  const signal = AbortSignal.any([input.signal, disconnected.signal, AbortSignal.timeout(MOUNT_TIMEOUT_MS)]);
+  try {
+    const ownersRuntime = await awaitPreparation(signal, () => isOwnersRuntime(spaceId, input.ownerUserId));
+    return await syncLocalMounts({
+      rpc: workspaceRpc(input, connection, disconnected, signal), signal, spaceId, capabilities: connection.capabilities,
+      sources: localMountSources({ ownerUserId: ownersRuntime ? input.ownerUserId : null, mods: input.spaceMods }),
+    });
+  } catch (error) {
+    input.signal.throwIfAborted();
+    disconnected.signal.throwIfAborted();
     logger.warn(`[LocalWorkspace] Failed to sync mounts spaceId=${spaceId}`, error);
     return null;
-  });
-  const revisions = mounts ? Object.entries(mounts.revisions).sort(([a], [b]) => a.localeCompare(b)).map((entry) => entry.join("@")).join(",") : "unmounted";
-  const key = `local:${connection.connectionId}:${revisions}`;
-  const workspace = key === input.reusableKey ? null : await loadLocalPromptWorkspace({ rpc, mounts, spaceId, signal });
-  return { key, workspace };
+  }
 }
 
 export async function prepareLocalWorkspace(input: LocalPreparation) {
-  const deadline = AbortSignal.timeout(PREPARE_TIMEOUT_MS);
   let previous: SandboxConnection | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const disconnected = new AbortController();
-    const signal = AbortSignal.any([input.signal, deadline, disconnected.signal]);
-    const connection = await awaitPreparation(signal, () => ensureSandboxConnection(input.spaceId, { timeoutMs: CONNECT_TIMEOUT_MS, signal }))
+    const connectSignal = AbortSignal.any([input.signal, AbortSignal.timeout(CONNECT_TIMEOUT_MS)]);
+    const connection = await awaitPreparation(connectSignal, () => ensureSandboxConnection(input.spaceId, { timeoutMs: CONNECT_TIMEOUT_MS, signal: connectSignal }))
       .catch((error: unknown) => {
         input.signal.throwIfAborted();
         logger.warn(`[LocalWorkspace] Local Runtime unreachable spaceId=${input.spaceId}`, error);
         return null;
       });
     if (!connection || connection === previous) break;
+    const disconnected = new AbortController();
+    let readDeadline: AbortSignal | undefined;
     try {
-      return await awaitPreparation(signal, () => loadConnectedWorkspace({ ...input, signal }, connection, disconnected));
+      const mounts = await prepareMounts(input, connection, disconnected);
+      input.signal.throwIfAborted();
+      disconnected.signal.throwIfAborted();
+      const revisions = mounts ? Object.entries(mounts.revisions).sort(([a], [b]) => a.localeCompare(b)).map((entry) => entry.join("@")).join(",") : "unmounted";
+      const key = `local:${connection.connectionId}:${revisions}`;
+      if (key === input.reusableKey) return { key, workspace: null };
+      readDeadline = AbortSignal.timeout(WORKSPACE_READ_TIMEOUT_MS);
+      const signal = AbortSignal.any([input.signal, disconnected.signal, readDeadline]);
+      const rpc = workspaceRpc(input, connection, disconnected, signal);
+      const workspace = await awaitPreparation(signal, () => loadLocalPromptWorkspace({ rpc, mounts, spaceId: input.spaceId, signal }));
+      return { key, workspace };
     } catch (error) {
       input.signal.throwIfAborted();
-      if (!signal.aborted) throw error;
+      if (!disconnected.signal.aborted && !readDeadline?.aborted) throw error;
       logger.warn(`[LocalWorkspace] Local Runtime preparation interrupted spaceId=${input.spaceId}`, error);
-      if (deadline.aborted) break;
+      if (readDeadline?.aborted) break;
       previous = connection;
     }
   }
