@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, before, mock, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import * as schema from "@cohub/db";
+import { disconnectSandboxWsClient, resolveSandboxConnectionOptions, startSandboxWsClient, waitForSandboxConnection } from "@cohub/sandbox-client";
+import { serve } from "@hono/node-server";
+import { drizzle } from "drizzle-orm/pglite";
+import { Hono } from "hono";
+import { createTestDatabase } from "../../../scripts/test/database.mjs";
+import { FakeRedis } from "./machines-fake-redis.js";
+
+process.env.LOG_LEVEL = "silent";
+
+function hasGo() {
+  try {
+    execFileSync("go", ["version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const relay = { url: "", secret: "machines-e2e-secret" };
+const client = await createTestDatabase();
+mock.module("../src/db/index.js", { exports: { db: drizzle(client, { schema }) } });
+mock.module("../src/redis.js", { exports: { redisCommandClient: new FakeRedis() } });
+mock.module("../src/config.js", { exports: { config: { relay, appEncryptionKey: "test-app-key", apiOrigin: "https://api.test" } } });
+mock.module("../src/channels.js", { exports: { dispatchRealtimeEvent: async () => {} } });
+mock.module("../src/space-events.js", { exports: { dispatchSpaceDomainEvent: async () => {} } });
+
+const machines = await import("../src/machines.js");
+const router = (await import("../src/routes/machines.route.js")).default;
+const { localFileUrls } = await import("../src/local-file-urls.js");
+const { unstable_startWorker } = (await import(createRequire(new URL("../../relay/package.json", import.meta.url)).resolve("wrangler"))) as typeof import("wrangler");
+
+const OWNER = "owner-e2e";
+const work = mkdtempSync(join(tmpdir(), "cohub-machines-e2e-"));
+const root = join(work, "project");
+let api: ReturnType<typeof serve>;
+let apiUrl = "";
+let worker: Awaited<ReturnType<typeof unstable_startWorker>>;
+let sandboxd: ChildProcess | undefined;
+
+async function until<T>(read: () => Promise<T | null | undefined | false>, what: string, timeoutMs = 20_000): Promise<T> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const value = await read();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
+const sandboxRow = async (spaceId: string) =>
+  (await client.query<{ status: string; machine_id: string | null; provider: string }>("SELECT status, machine_id, provider FROM v2.space_sandboxes WHERE space_id = $1", [spaceId])).rows[0];
+
+before(async () => {
+  if (!hasGo()) return;
+  mkdirSync(root);
+  writeFileSync(join(root, "hello.txt"), "hello from the machine");
+  execFileSync("go", ["build", "-o", join(work, "sandboxd"), "."], { cwd: fileURLToPath(new URL("../../sandbox", import.meta.url)), stdio: "inherit" });
+
+  const app = new Hono().route("/api/machines", router);
+  api = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
+  await new Promise<void>((resolve) => api.once("listening", resolve));
+  apiUrl = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
+
+  worker = await unstable_startWorker({
+    config: fileURLToPath(new URL("../../relay/wrangler.toml", import.meta.url)),
+    bindings: { RELAY_TOKEN_SECRET: { type: "plain_text", value: relay.secret }, API_URL: { type: "plain_text", value: apiUrl } },
+    dev: { server: { port: 0 }, inspector: false, logLevel: "none" },
+  });
+  relay.url = (await worker.url).toString();
+});
+
+after(async () => {
+  sandboxd?.kill("SIGTERM");
+  await worker?.dispose();
+  api?.close();
+  await client.close();
+  rmSync(work, { recursive: true, force: true });
+});
+
+test("a paired machine serves a Space that the agent and the web reach through the relay", { skip: hasGo() ? false : "go is not installed" }, async () => {
+  const { code } = await machines.createMachinePairing(OWNER);
+  const enrolled = await fetch(`${apiUrl}/api/machines/enroll`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code, hostname: "e2e-box", os: "linux", arch: "x64" }),
+  });
+  assert.equal(enrolled.status, 201);
+  const { machine, credential } = (await enrolled.json()) as { machine: { id: string; name: string }; credential: string };
+
+  const configPath = join(work, "machine.json");
+  writeFileSync(configPath, JSON.stringify({ apiUrl, machineId: machine.id, name: machine.name, credential, roots: [root] }));
+  const child = spawn(join(work, "sandboxd"), ["--machine", "--config", configPath], { env: { ...process.env, HOME: work }, stdio: ["ignore", "ignore", "inherit"] });
+  sandboxd = child;
+  const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+  await until(async () => (await machines.listMachines(OWNER)).machines.find((item) => item.id === machine.id)?.online, "the machine to connect");
+
+  const spaceId = (await client.query<{ id: string }>("INSERT INTO v2.spaces (user_uuid, name) VALUES ($1, 'E2E') RETURNING id", [OWNER])).rows[0]?.id as string;
+  await client.query("INSERT INTO v2.space_sandboxes (space_id, provider, status) VALUES ($1, 'local', 'stopped')", [spaceId]);
+  await machines.bindMachineSpace(OWNER, machine.name, spaceId, root);
+  const sandbox = await until(async () => {
+    const row = await sandboxRow(spaceId);
+    return row?.status === "ready" ? row : null;
+  }, "the Space to be served");
+
+  const options = resolveSandboxConnectionOptions({ spaceId, sandbox: { ...sandbox, machineId: sandbox.machine_id }, signingKey: "unused", relay });
+  await startSandboxWsClient({ spaceId, wsUrl: options.wsUrl, identity: "machines-e2e", headers: options.headers });
+  try {
+    const connection = await waitForSandboxConnection(spaceId, 15_000);
+    const target = { spaceId, sandboxId: connection.sandboxId };
+    const output: string[] = [];
+    const run = await connection.request("process.start", { argv: ["sh", "-c", "pwd; printf ran-on-machine"] }, {
+      ...target,
+      onEvent: (event) => {
+        if (event.type === "stdout") output.push(event.chunk);
+      },
+    });
+    assert.equal(run.exitCode, 0);
+    assert.match(output.join(""), /ran-on-machine/);
+
+    const { readVersion } = await connection.request("fs.stat", { path: "hello.txt" }, target);
+    const link = localFileUrls(spaceId, "hello.txt", readVersion, machine.id);
+    assert.equal(await (await fetch(link.url)).text(), "hello from the machine");
+  } finally {
+    disconnectSandboxWsClient(spaceId);
+  }
+
+  await machines.removeMachine(OWNER, machine.name);
+  assert.equal(await exited, 3);
+  assert.equal((await sandboxRow(spaceId))?.machine_id, null);
+});

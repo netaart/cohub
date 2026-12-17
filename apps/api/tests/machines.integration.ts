@@ -6,49 +6,13 @@ import { MACHINE_CREDENTIAL_HEADER, RELAY_CALLBACK_HEADER } from "@cohub/protoco
 import { resolveSandboxConnectionOptions, signRelayCallbackToken, signRelayToken } from "@cohub/sandbox-client";
 import { drizzle } from "drizzle-orm/pglite";
 import { createTestDatabase } from "../../../scripts/test/database.mjs";
+import { FakeRedis } from "./machines-fake-redis.js";
 
 process.env.LOG_LEVEL = "silent";
 
 const relay = { url: "https://relay.test", secret: "relay-secret" };
 const client = await createTestDatabase();
 after(() => client.close());
-
-/** The few Redis commands pairing uses, in memory. */
-class FakeRedis {
-  values = new Map<string, string>();
-  async get(key: string) {
-    return this.values.get(key) ?? null;
-  }
-  async set(key: string, value: string, ..._options: unknown[]) {
-    if (this.values.has(key)) return null;
-    this.values.set(key, value);
-    return "OK";
-  }
-  async getdel(key: string) {
-    const value = this.values.get(key) ?? null;
-    this.values.delete(key);
-    return value;
-  }
-  pipeline() {
-    const commands: Array<() => unknown> = [];
-    const chain = {
-      incr: (key: string) => {
-        commands.push(() => {
-          const next = Number(this.values.get(key) ?? 0) + 1;
-          this.values.set(key, String(next));
-          return next;
-        });
-        return chain;
-      },
-      expire: () => {
-        commands.push(() => 1);
-        return chain;
-      },
-      exec: async () => commands.map((command) => [null, command()]),
-    };
-    return chain;
-  }
-}
 
 const redis = new FakeRedis();
 const published: Array<{ rooms?: string[]; payload: unknown }> = [];
