@@ -1,5 +1,22 @@
 [
 	{
+		"version": "2.137",
+		"date": "2026-12-17",
+		"tags": ["v2.137.0"],
+		"highlights": [
+			"**Offline-first app shell**: Every app route now boots instantly from a precached SPA shell with its statically imported chunks (budget-enforced at build time), while reachability-aware sync keeps cached screens and sessions on screen through network failures, shows one shared \"Waiting for network…\" state, and only signs a user out on a rejected credential rather than an unanswered refresh.",
+			"**Native self-update and download page**: A new `app.update` host capability reports current and ready versions and installs them — Velopack feeds on Windows/Linux, a channel-checked, verified APK installer on direct Android builds — alongside localized `/download` pages backed by CDN stable links, structured data, share images, and paired sitemap entries.",
+			"**Per-turn generation stats**: Each generation task a turn starts (generation tools, read-aloud) is recorded on that turn and surfaced per model with category, cost, and failures; turn timelines mark tool time spent waiting on generations, and session stats count each task once including read-aloud and direct-generation failures, with a backfill script for historical tasks.",
+			"**Live board playback scrubbing**: Dragging the playback bar previews the scrub on the local playhead so the Board follows the pointer, then sends a single seek on release that preserves shared speed and seed; the bar adds marker ticks with snapping, a back button to step through markers, total time, and a replay state.",
+			"**Server-side local Harness cost estimates**: Local Harness usage is now priced on the server from model catalogs and marked uncharged rather than relying on the client, with a reprice script for existing records so cost metrics stay consistent across local and hosted runs."
+		],
+		"fixes": [
+			"Board images stay sharp when zoomed: texels map exactly to screen pixels, full-resolution sources are sampled with nearest filtering once magnified, and the canvas pixel budget rises to 4096² outside low-tier devices.",
+			"Account deactivation now cancels personal renewals and resets always-on sandboxes instead of leaving them running.",
+			"Windows Local Runtimes can start as administrator, and realtime no longer waits on network checks once the connection is back."
+		]
+	},
+	{
 		"version": "2.136",
 		"date": "2026-12-16",
 		"tags": ["v2.136.0"],
