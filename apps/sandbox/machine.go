@@ -220,13 +220,16 @@ func (r *machineRouter) Session(space string, scope []string, path string) (tunn
 // file watcher, processes and mounts.
 type machine struct {
 	configPath string
-	logger     *slog.Logger
-	api        machineAPI
-	hostname   string
-	router     *machineRouter
-	syncs      chan struct{}
-	mu         sync.Mutex
-	send       func(tunnel.Frame) error
+	// config is the last machine.json that loaded; a file that fails to load
+	// (a typo, a half-written edit) keeps serving what it allowed.
+	config   machineConfig
+	logger   *slog.Logger
+	api      machineAPI
+	hostname string
+	router   *machineRouter
+	syncs    chan struct{}
+	mu       sync.Mutex
+	send     func(tunnel.Frame) error
 	// resync makes every Space report its whole tree after a reconnect, since
 	// changes made while offline never reached Cohub.
 	resync bool
@@ -393,8 +396,10 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 	// Re-read the allowed folders, which change on this computer while it serves.
 	config, err := loadMachineConfig(m.configPath)
 	if err != nil {
-		m.logger.Warn("failed to reload machine config", slog.String("error", err.Error()))
+		m.logger.Warn("failed to reload machine config; keeping the folders allowed before", slog.String("error", err.Error()))
+		config = m.config
 	}
+	m.config = config
 	refused := map[string]string{}
 	wanted := map[string]string{}
 	for _, item := range assignments {
@@ -503,6 +508,7 @@ func runMachine(logger *slog.Logger, configPath string) int {
 	hostname, _ := os.Hostname()
 	m := &machine{
 		configPath: configPath,
+		config:     config,
 		logger:     logger,
 		api:        machineAPI{base: config.APIURL, credential: config.Credential, client: &http.Client{Timeout: 30 * time.Second}},
 		hostname:   hostname,

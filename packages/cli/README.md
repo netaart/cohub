@@ -236,8 +236,9 @@ cohub machine up --allow-root ~/projects   # allow a folder for `serve -m <machi
 cohub machine unserve ./project | status | down | rename <name> <new> | rm <name>
 ```
 
-The computer serves only folders allowed on it; `serve` allows the folder it serves. Pairing asks
-first, since the agent runs commands as your user; `--yes` skips the question.
+The computer serves only folders allowed on it; `serve` allows the folder it serves. Commands the agent
+runs are not confined to those folders: they run as your user, with your user's access. Pairing asks
+first for that reason; `--yes` skips the question.
 
 See [Machines](../../docs/machines.md).
 

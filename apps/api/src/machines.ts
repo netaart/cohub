@@ -184,14 +184,17 @@ export async function createMachinePairing(userId: string): Promise<MachinePairi
   throw new Error("Could not allocate a pairing code");
 }
 
+/**
+ * A valid code always pairs: the failure limit is global, since the API sees no trusted client address,
+ * so it must not let anyone block other people's codes. Codes are too many to guess (31^12).
+ */
 async function consumePairingCode(raw: string): Promise<string> {
-  // Checked before the code is tried, so guessing stops working once the limit is hit.
-  const window = `machine:pairing:failures:${Math.floor(Date.now() / 60_000)}`;
-  if (Number(await redis.get(window)) >= ENROLL_FAILURES_PER_MINUTE) throw new MachineRequestError(429, "Too many pairing attempts; try again in a minute");
   const code = normalizePairingCode(raw);
   const userId = code.length === PAIRING_LENGTH ? await redis.getdel(pairingKey(code)) : null;
   if (userId) return userId;
-  await redis.pipeline().incr(window).expire(window, 60).exec();
+  const window = `machine:pairing:failures:${Math.floor(Date.now() / 60_000)}`;
+  const failures = Number((await redis.pipeline().incr(window).expire(window, 60).exec())?.[0]?.[1] ?? 0);
+  if (failures > ENROLL_FAILURES_PER_MINUTE) throw new MachineRequestError(429, "Too many pairing attempts; try again in a minute");
   throw new MachineRequestError(404, "Pairing code is invalid or expired; create a new one");
 }
 

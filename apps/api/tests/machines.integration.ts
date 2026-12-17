@@ -120,13 +120,13 @@ test("a pairing code enrolls one machine, named after its hostname", async () =>
   assert.equal((await token.json() as { relayUrl: string }).relayUrl, "wss://relay.test/machine");
 });
 
-test("too many wrong pairing codes stop even a right one from being tried", async () => {
+test("wrong pairing codes are limited, but a right one always pairs", async () => {
   const { code } = await machines.createMachinePairing("owner-limit");
   const minute = Math.floor(Date.now() / 60_000);
   for (const window of [minute, minute + 1]) redis.values.set(`machine:pairing:failures:${window}`, "600");
-  await assert.rejects(machines.enrollMachine({ code, hostname: "limited", os: "linux", arch: "x64" }), { status: 429 });
-  for (const window of [minute, minute + 1]) redis.values.delete(`machine:pairing:failures:${window}`);
+  await assert.rejects(machines.enrollMachine({ code: "WRONG-CODE-XXXX", hostname: "limited", os: "linux", arch: "x64" }), { status: 429 });
   assert.equal((await machines.enrollMachine({ code, hostname: "limited", os: "linux", arch: "x64" })).machine.name, "limited");
+  for (const window of [minute, minute + 1]) redis.values.delete(`machine:pairing:failures:${window}`);
 });
 
 test("a deactivated owner's machines are refused until the account returns", async () => {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -87,5 +88,23 @@ func TestMachineServesOnlyAllowedFolders(t *testing.T) {
 	}
 	if (machineConfig{}).checkRoot(allowed) == nil {
 		t.Error("a machine that allowed nothing served a folder")
+	}
+}
+
+func TestMachineKeepsAllowedFoldersWhenConfigBreaks(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "machine.json")
+	if err := os.WriteFile(path, []byte("{half written"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m := &machine{
+		configPath: path,
+		config:     machineConfig{Roots: []string{dir}},
+		logger:     slog.New(slog.DiscardHandler),
+		router:     &machineRouter{spaces: map[string]*machineSpace{}},
+	}
+	serving := m.reconcile([]assignment{{SpaceID: "space-1", Root: filepath.Join(dir, "gone")}})
+	if len(serving) != 1 || !strings.Contains(serving[0].Error, "does not exist") {
+		t.Fatalf("serving = %+v, want the folder still allowed", serving)
 	}
 }

@@ -21,7 +21,7 @@ For a computer that is not signed in, such as a server, open **Settings → Mach
 cohub machine up --pair ABCD-EFGH-JKMN
 ```
 
-Pairing asks you to confirm first, because Cohub's agent will run commands as your user in the folders you serve; pass `--yes` to skip the question in scripts. A code works once, within 10 minutes. The machine is named after its hostname, with `-2`, `-3`… added when you already have one by that name; rename it in Settings or with `cohub machine rename`.
+Pairing asks you to confirm first, because Cohub's agent will run commands on the computer as your user, with your user's access to its files; pass `--yes` to skip the question in scripts. A code works once, within 10 minutes. The machine is named after its hostname, with `-2`, `-3`… added when you already have one by that name; rename it in Settings or with `cohub machine rename`.
 
 `cohub machine up` runs in the foreground until you press Ctrl-C; `-d` keeps it running in the background, and `cohub machine down` stops it.
 
@@ -36,7 +36,7 @@ cohub machine serve ./project -s <space> # an existing local Space
 
 Each folder serves one Space. A folder linked by `cohub runtime up` keeps its Space; stop that Runtime with `cohub runtime down` first. The Space shows as **Serving** in Settings → Machines while the machine is online; **Can't open folder** shows the reason, such as a folder that was moved or one the computer has not allowed.
 
-A computer serves only folders allowed on it, and `cohub machine serve` allows the folder you serve. To serve a folder from another device with `cohub machine serve -m <machine> <path>`, allow it on that computer first:
+A computer serves only folders allowed on it, and `cohub machine serve` allows the folder you serve. This limits which folders Cohub opens as Spaces; commands the agent runs are not confined to them. To serve a folder from another device with `cohub machine serve -m <machine> <path>`, allow it on that computer first:
 
 ```bash
 cohub machine up -d --allow-root ~/projects   # this folder and everything in it

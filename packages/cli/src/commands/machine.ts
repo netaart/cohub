@@ -82,7 +82,7 @@ async function localFolder(dir: string | undefined): Promise<string> {
 }
 
 async function consentToPairing(yes: boolean | undefined) {
-  const notice = `Cohub's agents will read, write, and run commands as ${userInfo().username} in the folders you serve from this computer.`;
+  const notice = `Cohub's agents will run commands on this computer as ${userInfo().username}, with that user's access to all of its files. Cohub serves only folders you allow, but commands are not confined to them.`;
   if (yes) return;
   if (!process.stdin.isTTY || !process.stdout.isTTY) error("Confirmation required", `${notice} Pass --yes to pair it`);
   process.stdout.write(`${notice}\nPair this computer? [y/N] `);
