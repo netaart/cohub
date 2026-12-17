@@ -129,8 +129,11 @@ export async function normalizeImage(data: Buffer, mimeType?: string | null, pro
   };
 
   const upright = !metadata.orientation || metadata.orientation === 1;
+  // A camera JPEG's EXIF can carry GPS; re-encoding drops it from the converted image (a kept original still
+  // has it). Other formats keep their bytes so animations and lossless screenshots survive.
+  const bare = metadata.format !== "jpeg" || !metadata.exif;
   const fits = (metadata.width ?? Infinity) <= profile.maxEdge && (metadata.height ?? Infinity) <= profile.maxEdge;
-  const passthrough: NormalizedImage | null = passthroughMimeType && upright && fits && data.byteLength <= IMAGE_MAX_OUTPUT_BYTES
+  const passthrough: NormalizedImage | null = passthroughMimeType && upright && bare && fits && data.byteLength <= IMAGE_MAX_OUTPUT_BYTES
     ? { data, mimeType: passthroughMimeType, changed: false, width: original.width, height: original.height, original }
     : null;
   if (passthrough && KEPT_FORMATS.has(metadata.format)) return passthrough;

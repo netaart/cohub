@@ -71,6 +71,20 @@ test("TIFF and AVIF become WebP", async () => {
   }
 });
 
+test("a small JPEG carrying EXIF is re-encoded without it; other formats keep their bytes", async () => {
+  const solid = () => sharp({ create: { width: 16, height: 16, channels: 3, background: "#808080" } });
+  const exif = { IFD0: { Make: "Phone", Copyright: "owner" } };
+  const jpeg = await solid().jpeg().withExif(exif).toBuffer();
+  assert.ok((await sharp(jpeg).metadata()).exif);
+  const image = await normalizeImage(jpeg, "image/jpeg");
+  assert.equal(image.changed, true);
+  assert.equal((await sharp(image.data).metadata()).exif, undefined);
+
+  const webp = await solid().webp().withExif(exif).toBuffer();
+  assert.ok((await sharp(webp).metadata()).exif);
+  assert.equal((await normalizeImage(webp, "image/webp")).data, webp);
+});
+
 test("a BMP header claiming too many pixels is refused before decoding", async () => {
   const header = bmp(1, 1, 24, () => [0, 0, 0, 0]);
   header.writeInt32LE(50_000, 18);
