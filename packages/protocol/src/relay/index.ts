@@ -73,12 +73,16 @@ export type RelayClaims = RelayMachineClaims | RelayPeerClaims | RelayControlCla
 /** What a machine reports about each Space it was asked to serve. */
 export type RelayServing = { spaceId: string; error?: string }[];
 
+/** A watcher batch of one Space (`fs.changed`, `ports.changed`), sent on to the API. */
+export type RelayEvent = { space: string; type: string; payload: unknown };
+
 export type RelayHeaders = Record<string, string | string[]>;
 
 export type RelayFrame =
   | { t: "registered"; proto: number; window: number }
   | { t: "sync" }
   | { t: "serving"; spaces: RelayServing }
+  | { t: "events"; events: RelayEvent[] }
   | { t: "hreq"; id: string; space: string; scope: RelayScope[]; method: string; path: string; headers: Record<string, string>; stream?: true; pin?: RelayPin }
   | { t: "hreqend"; id: string }
   | { t: "hack"; id: string; n: number }

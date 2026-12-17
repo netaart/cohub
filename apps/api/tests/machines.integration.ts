@@ -54,6 +54,8 @@ mock.module("../src/db/index.js", { namedExports: { db: drizzle(client, { schema
 mock.module("../src/redis.js", { namedExports: { redisCommandClient: redis } });
 mock.module("../src/config.js", { namedExports: { config: { relay, appEncryptionKey: "test-app-key", apiOrigin: "https://api.test" } } });
 mock.module("../src/channels.js", { namedExports: { dispatchRealtimeEvent: async (event: { rooms?: string[]; payload: unknown }) => { published.push(event); } } });
+const spaceEvents: Array<{ spaceId: string; type: string; payload: Record<string, unknown> }> = [];
+mock.module("../src/space-events.js", { namedExports: { dispatchSpaceDomainEvent: async (event: { spaceId: string; type: string; payload: Record<string, unknown> }) => { spaceEvents.push(event); } } });
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: string | URL | Request) => {
@@ -90,6 +92,7 @@ const relayCall = (path: string, machineId: string, body: unknown, token = signR
 beforeEach(() => {
   published.length = 0;
   controls.length = 0;
+  spaceEvents.length = 0;
 });
 
 test("a pairing code enrolls one machine, named after its hostname", async () => {
@@ -192,4 +195,19 @@ test("a machine's file links go to the relay, pinned to one version", () => {
   const claims = JSON.parse(Buffer.from(link.searchParams.get("token")?.split(".")[1] ?? "", "base64url").toString());
   assert.deepEqual([claims.kind, claims.mid, claims.space, claims.scope, claims.path, claims.version], ["peer", machineId, spaceId, ["files:read"], "clips/a b.mp4", "10:20:30"]);
   assert.match(localFileUrls(spaceId, "a.mp4", "1", null).url, /^https:\/\/api\.test\/api\/spaces\/.+\/fs\/stream\?ticket=/);
+});
+
+test("a machine's file changes reach its own Spaces only, from its current connection", async () => {
+  const { machine } = await pair("owner-f", "watcher");
+  const spaceId = await localSpace("owner-f");
+  const foreign = await localSpace("owner-g");
+  await machines.bindMachineSpace("owner-f", machine.name, spaceId, "/w");
+  await relayCall("connected", machine.id, { connectionId: "c1" });
+  const change = { seq: 7, changes: [{ type: "created", path: "notes.md", nodeType: "file" }] };
+  const events = [{ space: spaceId, type: "fs.changed", payload: change }, { space: foreign, type: "fs.changed", payload: change }, { space: spaceId, type: "unknown", payload: {} }];
+
+  assert.equal((await relayCall("events", machine.id, { connectionId: "stale", events })).status, 200);
+  assert.equal(spaceEvents.length, 0);
+  assert.equal((await relayCall("events", machine.id, { connectionId: "c1", events })).status, 200);
+  assert.deepEqual(spaceEvents.map((event) => [event.spaceId, event.type, event.payload.source, event.payload.seq]), [[spaceId, "space.fs.changed", "sandbox-watch", 7]]);
 });

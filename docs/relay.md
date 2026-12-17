@@ -61,6 +61,7 @@ carry heads and control; binary frames `[kind u8][idLen u8][id][payload]` carry 
 | relay → machine | `ack {id, n}` |
 | relay → machine | `sync`: fetch the Spaces to serve again |
 | machine → relay | `serving {spaces: [{spaceId, error?}]}` after each fetch |
+| machine → relay | `events {events: [{space, type, payload}]}`: watcher batches, at most one frame per 500 ms |
 
 Flow control: the machine keeps at most `window` (1 MiB) unacknowledged bytes per stream; the relay
 acknowledges response bytes as the peer's response stream drains them and socket bytes as it hands
@@ -95,7 +96,7 @@ unbound. The screen and ports belong to the machine, so no Space shares a physic
 ports. A `401` from the API means the machine was removed: sandboxd exits with code 3.
 
 The relay reports each machine connection to the API (`POST /api/machines/relay/connected`, `serving`,
-`disconnected`), signing a one-minute token with audience `cohub-relay-callback` in `x-relay-token`; the
+`events`, `disconnected`), signing a one-minute token with audience `cohub-relay-callback` in `x-relay-token`; the
 API refuses relay tokens there. Every report names the relay's connection id, and the API ignores one for
 a connection it no longer knows, since a replaced socket closes after its successor connected. Reports
 from one object are sent in order and retried on a `5xx`. A `404` to `connected` means the machine was
@@ -106,7 +107,10 @@ marks it `ready` for `serving` reports and `stopped` on disconnect, and the agen
 `/spaces/:id/session` on the configured relay, never at an address stored on the row. The Gateway path
 refuses a Space a machine serves.
 
-Not yet: `fs.changed` and other watcher events reach attached sessions only, not the web.
+As with the Gateway, a Space's file watcher batches go to Cohub, not to attached sessions: sandboxd sends
+them in `events` frames, and the API publishes `space.fs.changed` and runs Space hooks for the Spaces bound
+to that machine. A Space with more than 500 batches waiting sends a resync instead, and every Space resyncs
+after a reconnect, since changes made while offline never arrived.
 
 ## Development
 

@@ -16,7 +16,8 @@ import {
   type SharedMachine,
 } from "@cohub/protocol";
 import { getRealtimeUserRoom } from "@cohub/protocol/realtime";
-import type { RelayServing } from "@cohub/protocol/relay";
+import { sandboxWatcherEvent } from "@cohub/protocol";
+import type { RelayEvent, RelayServing } from "@cohub/protocol/relay";
 import { relayControlUrl, relayMachineUrl, relaySessionUrl, signRelayToken, type RelayConfig } from "@cohub/sandbox-client";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { dispatchRealtimeEvent } from "./channels.js";
@@ -24,6 +25,7 @@ import { config } from "./config.js";
 import { db } from "./db/index.js";
 import { isPostgresUniqueViolation } from "./db/postgres-error.js";
 import { redisCommandClient as redis } from "./redis.js";
+import { dispatchSpaceDomainEvent } from "./space-events.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 
@@ -401,4 +403,26 @@ export async function machineServing(machineId: string, connectionId: string, se
     return machine;
   });
   if (row) await publishMachinesChanged(await machineAudience(row.id, row.userId));
+}
+
+/** Watcher batches from a machine's current connection, published for the Spaces bound to it only. */
+export async function machineEvents(machineId: string, connectionId: string, events: RelayEvent[]): Promise<void> {
+  const [machine] = await db.select({ id: machines.id }).from(machines)
+    .where(and(eq(machines.id, machineId), eq(machines.connectionId, connectionId))).limit(1);
+  if (!machine) return;
+  const bound = new Set((await db.select({ spaceId: spaceSandboxes.spaceId }).from(spaceSandboxes)
+    .where(eq(spaceSandboxes.machineId, machineId))).map((row) => row.spaceId));
+  await Promise.all(events.map(async (item) => {
+    const event = bound.has(item.space) ? sandboxWatcherEvent(item.type, item.payload) : null;
+    if (!event) return;
+    await dispatchSpaceDomainEvent({
+      id: crypto.randomUUID(),
+      timestamp: Date.now(),
+      domain: "space",
+      type: event.type,
+      spaceId: item.space,
+      sessionId: null,
+      payload: event.payload,
+    } as Parameters<typeof dispatchSpaceDomainEvent>[0]);
+  }));
 }

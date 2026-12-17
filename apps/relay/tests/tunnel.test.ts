@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { MACHINE_CREDENTIAL_HEADER, RELAY_CALLBACK_HEADER, type RelayScope, type RelayServing } from "@cohub/protocol/relay";
+import { MACHINE_CREDENTIAL_HEADER, RELAY_CALLBACK_HEADER, type RelayEvent, type RelayScope, type RelayServing } from "@cohub/protocol/relay";
 import {
   disconnectSandboxWsClient,
   relayControlUrl,
@@ -39,7 +39,7 @@ function hasGo() {
   }
 }
 
-type Report = { event: string; machineId: string; connectionId: string; spaces?: RelayServing };
+type Report = { event: string; machineId: string; connectionId: string; spaces?: RelayServing; events?: RelayEvent[] };
 
 /** The API's side of a machine: its token, its Spaces, and the relay's reports. */
 class StubApi {
@@ -171,6 +171,16 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
     assert.deepEqual(serving.spaces?.map((item) => item.spaceId).sort(), [spaceId, otherSpaceId].sort());
     assert.ok(serving.spaces?.every((item) => !item.error));
     assert.ok(api.reports.indexOf(connected) < api.reports.indexOf(serving));
+  });
+
+  it("reports file changes made on the machine", async () => {
+    // The watcher reports its first scan once it watches; a change before that is part of the scan.
+    await api.next((item) => item.event === "events");
+    writeFileSync(join(root, "changed-on-machine.txt"), "edited locally");
+    const report = await api.next((item) => item.event === "events" && Boolean(item.events?.some((event) => JSON.stringify(event.payload).includes("changed-on-machine.txt"))));
+    const event = report.events?.find((item) => JSON.stringify(item.payload).includes("changed-on-machine.txt"));
+    assert.equal(event?.space, spaceId);
+    assert.equal(event?.type, "fs.changed");
   });
 
   it("serves a byte range with the headers of a file link", async () => {

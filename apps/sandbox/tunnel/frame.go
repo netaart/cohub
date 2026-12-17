@@ -48,6 +48,14 @@ type Frame struct {
 	Proto   int               `json:"proto,omitempty"`
 	Window  int64             `json:"window,omitempty"`
 	Spaces  []Serving         `json:"spaces,omitempty"`
+	Events  []Event           `json:"events,omitempty"`
+}
+
+// Event is a watcher batch of one Space, which the relay hands to Cohub.
+type Event struct {
+	Space   string      `json:"space"`
+	Type    string      `json:"type"`
+	Payload interface{} `json:"payload"`
 }
 
 // Serving is what a machine reports about one Space it was asked to serve.

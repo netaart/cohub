@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { MACHINE_CREDENTIAL_HEADER, RELAY_CALLBACK_HEADER, type RelayServing } from "@cohub/protocol/relay";
+import { MACHINE_CREDENTIAL_HEADER, RELAY_CALLBACK_HEADER, type RelayEvent, type RelayServing } from "@cohub/protocol/relay";
 import { verifyRelayCallbackToken } from "@cohub/sandbox-client";
 import {
   authenticateMachine,
@@ -8,6 +8,7 @@ import {
   machineAssignments,
   machineConnected,
   machineDisconnected,
+  machineEvents,
   MachineRequestError,
   machineServing,
   parseEnrollInput,
@@ -76,6 +77,29 @@ router.post("/relay/serving", (c) => guarded(c, async () => {
   const serving = parseServing(body?.spaces);
   if (!id || !serving) return c.json({ message: "connectionId and spaces are required" }, 400);
   await machineServing(machineId, id, serving);
+  return c.json({ ok: true });
+}));
+
+const MAX_EVENTS = 1000;
+
+function parseEvents(value: unknown): RelayEvent[] | null {
+  if (!Array.isArray(value) || value.length > MAX_EVENTS) return null;
+  const events: RelayEvent[] = [];
+  for (const item of value as Array<{ space?: unknown; type?: unknown; payload?: unknown }>) {
+    if (typeof item?.space !== "string" || typeof item.type !== "string") return null;
+    events.push({ space: item.space, type: item.type, payload: item.payload });
+  }
+  return events;
+}
+
+router.post("/relay/events", (c) => guarded(c, async () => {
+  const machineId = relayMachine(c);
+  if (machineId instanceof Response) return machineId;
+  const body = await c.req.json().catch(() => null) as { connectionId?: unknown; events?: unknown } | null;
+  const id = connectionId(body);
+  const events = parseEvents(body?.events);
+  if (!id || !events) return c.json({ message: "connectionId and events are required" }, 400);
+  await machineEvents(machineId, id, events);
   return c.json({ ok: true });
 }));
 

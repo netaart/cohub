@@ -20,6 +20,7 @@ import (
 
 	"github.com/cohub/apps/sandbox/env"
 	"github.com/cohub/apps/sandbox/local"
+	"github.com/cohub/apps/sandbox/protocol"
 	"github.com/cohub/apps/sandbox/rpc"
 	"github.com/cohub/apps/sandbox/tunnel"
 	"github.com/cohub/apps/sandbox/ws"
@@ -122,6 +123,7 @@ type machineSpace struct {
 	root       string
 	dispatcher *rpc.Dispatcher
 	session    *ws.Server
+	resync     func()
 	close      func()
 }
 
@@ -187,7 +189,20 @@ type machine struct {
 	syncs    chan struct{}
 	mu       sync.Mutex
 	send     func(tunnel.Frame) error
+	// resync makes every Space report its whole tree after a reconnect, since
+	// changes made while offline never reached Cohub.
+	resync bool
+
+	eventsMu   sync.Mutex
+	events     []tunnel.Event
+	overflowed map[string]bool
+	flush      *time.Timer
 }
+
+const (
+	eventFlushDelay = 500 * time.Millisecond
+	maxQueuedEvents = 500
+)
 
 func (m *machine) requestSync() {
 	select {
@@ -199,8 +214,61 @@ func (m *machine) requestSync() {
 func (m *machine) connected(send func(tunnel.Frame) error) {
 	m.mu.Lock()
 	m.send = send
+	m.resync = true
 	m.mu.Unlock()
 	m.requestSync()
+}
+
+func (m *machine) sender() func(tunnel.Frame) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.send
+}
+
+// publish queues a watcher batch for the relay. Batches go out together every
+// eventFlushDelay, so a burst of changes wakes the relay and the API once; a
+// Space with more than the queue holds is asked for a resync instead.
+func (m *machine) publish(spaceID, kind string, payload interface{}) {
+	m.eventsMu.Lock()
+	defer m.eventsMu.Unlock()
+	if m.overflowed[spaceID] {
+		return
+	}
+	if len(m.events) >= maxQueuedEvents {
+		if m.overflowed == nil {
+			m.overflowed = map[string]bool{}
+		}
+		m.overflowed[spaceID] = true
+		kept := m.events[:0]
+		for _, event := range m.events {
+			if event.Space != spaceID {
+				kept = append(kept, event)
+			}
+		}
+		m.events = kept
+	} else {
+		m.events = append(m.events, tunnel.Event{Space: spaceID, Type: kind, Payload: payload})
+	}
+	if m.flush == nil {
+		m.flush = time.AfterFunc(eventFlushDelay, m.flushEvents)
+	}
+}
+
+func (m *machine) flushEvents() {
+	m.eventsMu.Lock()
+	events, overflowed := m.events, m.overflowed
+	m.events, m.overflowed, m.flush = nil, nil, nil
+	m.eventsMu.Unlock()
+	if send := m.sender(); send != nil && len(events) > 0 {
+		if err := send(tunnel.Frame{T: "events", Events: events}); err != nil {
+			m.logger.Warn("failed to send file changes", slog.String("error", err.Error()))
+		}
+	}
+	for spaceID := range overflowed {
+		if served := m.router.space(spaceID); served != nil {
+			served.resync()
+		}
+	}
 }
 
 func (m *machine) disconnected() {
@@ -233,12 +301,20 @@ func (m *machine) syncLoop(ctx context.Context) {
 		}
 		serving := m.reconcile(assignments)
 		m.mu.Lock()
-		send := m.send
+		send, resync := m.send, m.resync
+		m.resync = false
 		m.mu.Unlock()
 		if send != nil {
 			if err := send(tunnel.Frame{T: "serving", Spaces: serving}); err != nil {
 				m.logger.Warn("failed to report served Spaces", slog.String("error", err.Error()))
 			}
+		}
+		if resync {
+			m.router.mu.RLock()
+			for _, served := range m.router.spaces {
+				served.resync()
+			}
+			m.router.mu.RUnlock()
 		}
 	}
 }
@@ -292,13 +368,15 @@ func (m *machine) serve(spaceID, root string) (*machineSpace, error) {
 	if err := rpc.ClearMounts(cfg); err != nil {
 		logger.Warn("failed to clear mounts", slog.String("error", err.Error()))
 	}
-	sandbox := buildRuntime(logger, cfg, &prepareState{status: "ready"}, nil, m.hostname, nil, nil)
-	sandbox.server.SetFSResyncOnAttach(true)
+	// Like the Gateway, watcher batches go to Cohub rather than to attached sessions; Cohub publishes them.
+	fsSink := func(payload protocol.FSChangedPayload) { m.publish(spaceID, "fs.changed", payload) }
+	sandbox := buildRuntime(logger, cfg, &prepareState{status: "ready"}, nil, m.hostname, fsSink, nil)
 	logger.Info("serving Space", slog.String("workspaceDir", cfg.WorkspaceDir))
 	return &machineSpace{
 		root:       root,
 		dispatcher: sandbox.dispatcher,
 		session:    sandbox.server,
+		resync:     sandbox.requestFSResync,
 		close: func() {
 			sandbox.close()
 			if err := rpc.ClearMounts(cfg); err != nil {

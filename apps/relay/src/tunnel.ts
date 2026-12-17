@@ -179,7 +179,7 @@ export class MachineTunnel extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  private report(attachment: MachineAttachment, event: "connected" | "serving" | "disconnected", body: Record<string, unknown>, then?: (status: number) => void) {
+  private report(attachment: MachineAttachment, event: "connected" | "serving" | "events" | "disconnected", body: Record<string, unknown>, then?: (status: number) => void) {
     const sent = this.reports.then(async () => {
       const status = await reportToApi(this.env, attachment.machineId, event, { connectionId: attachment.connectionId, ...body });
       then?.(status);
@@ -269,6 +269,9 @@ export class MachineTunnel extends DurableObject<Env> {
     switch (frame.t) {
       case "serving":
         if (Array.isArray(frame.spaces)) this.report(attachment, "serving", { spaces: frame.spaces satisfies RelayServing });
+        return;
+      case "events":
+        if (Array.isArray(frame.events) && frame.events.length) this.report(attachment, "events", { events: frame.events });
         return;
       case "hres": {
         const entry = this.pending.get(frame.id);
