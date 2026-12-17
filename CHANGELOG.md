@@ -4,6 +4,18 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.138 — 2026-12-17
+
+- **Discord slash commands**: Define native commands in a channel's `config.commands` with options, choices, attachments, private replies and admin-only defaults. Space hooks receive a `command` event and can reply with text or files. The bot updates its commands without reconnecting.
+- **Automatic context compaction**: When a long chat's prompt cache expires, the web app now compacts the context before sending your next message. Choose "Send as is" to skip compaction. Cache estimates now respect one-hour cache requests even when only the turn index is loaded.
+- **Chat image preparation**: The SDK's `prepareImage` in `@neta-art/cohub/media` corrects image orientation, resizes large images and encodes them as WebP or JPEG before upload. The CLI now accepts BMP, TIFF and AVIF with `cohub spaces prompt --image`, and the server converts these formats before sending them to a model.
+
+### Bug Fixes
+
+- Mixed-case public Space and App links now redirect to the lowercase address instead of returning a 404. Space Apps also follow redirects during in-app navigation.
+- Audio transcription now accepts valid empty results for music and silence. Validation errors no longer include raw transcript text in task records.
+- The worker Docker build now includes `@cohub/media`, fixing a missing dependency introduced by image conversion.
+
 ## v2.137 — 2026-12-17
 
 - **Offline-first app shell**: Every app route now boots instantly from a precached SPA shell with its statically imported chunks (budget-enforced at build time), while reachability-aware sync keeps cached screens and sessions on screen through network failures, shows one shared "Waiting for network…" state, and only signs a user out on a rejected credential rather than an unanswered refresh.
