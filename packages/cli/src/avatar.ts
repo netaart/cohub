@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { LIKE_STICKER_MAX_EDGE, LIKE_STICKER_MAX_FILE_BYTES, type CohubHttpClient, type PublicAssetPurpose } from "@neta-art/cohub";
 
 const loadSharp = async () => (await import("sharp")).default;
@@ -95,17 +95,16 @@ export async function uploadLikeStickerAsset(input: { client: CohubHttpClient; s
   });
 }
 
-const CHAT_IMAGE_MAX_EDGE = 1984;
-const CHAT_IMAGE_QUALITY = 86;
-
+/** Same conversion the server applies: oversized or model-rejected images such as BMP become WebP. */
 export async function normalizeChatImageFile(path: string) {
-  const sharp = await loadSharp();
-  const { data, info } = await sharp(path)
-    .rotate()
-    .resize(CHAT_IMAGE_MAX_EDGE, CHAT_IMAGE_MAX_EDGE, { fit: "inside", withoutEnlargement: true })
-    .webp({ quality: CHAT_IMAGE_QUALITY })
-    .toBuffer({ resolveWithObject: true });
-  return { body: data, width: info.width, height: info.height };
+  const { IMAGE_MAX_INPUT_BYTES, normalizeImage } = await import("@cohub/media");
+  const { size } = await stat(path);
+  if (size > IMAGE_MAX_INPUT_BYTES) throw new Error(`${path} is ${size} bytes; images can be at most ${IMAGE_MAX_INPUT_BYTES} bytes`);
+  const image = await normalizeImage(await readFile(path)).catch((error: unknown) => {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(`Could not read ${path} as an image (${reason}); use JPEG, PNG, GIF, WebP, BMP, TIFF or AVIF`);
+  });
+  return { body: image.data, mimeType: image.mimeType, width: image.width, height: image.height };
 }
 
 export async function uploadChatImageAsset(input: {
@@ -114,13 +113,14 @@ export async function uploadChatImageAsset(input: {
   sessionId?: string;
   path: string;
 }) {
-  const { body, width, height } = await normalizeChatImageFile(input.path);
-  const asset = await input.client.publicAssets.uploadChatImageAttachment({
+  const { body, mimeType, width, height } = await normalizeChatImageFile(input.path);
+  const extension = mimeType === "image/jpeg" ? "jpg" : mimeType.slice("image/".length);
+  const asset = await input.client.publicAssets.uploadChatAttachment({
     spaceId: input.spaceId,
     sessionId: input.sessionId,
-    file: new Blob([new Uint8Array(body)], { type: "image/webp" }),
-    mimeType: "image/webp",
-    filename: "image.webp",
+    file: new Blob([new Uint8Array(body)], { type: mimeType }),
+    mimeType,
+    filename: `image.${extension}`,
   });
-  return { ...asset, size: body.byteLength, width, height };
+  return { ...asset, mimeType, size: body.byteLength, width, height };
 }

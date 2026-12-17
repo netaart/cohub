@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
-import { sniffImageMimeType } from "@cohub/protocol/core";
+import { sniffImageMimeType, STORED_IMAGE } from "@cohub/protocol/core";
 import { decode as decodeBmp } from "bmp-ts";
 import sharp, { type Sharp, type SharpOptions } from "sharp";
 
-export const IMAGE_MAX_EDGE = 1984;
+export { STORED_IMAGE };
 export const IMAGE_MAX_INPUT_BYTES = 32 * 1024 * 1024;
 export const IMAGE_MAX_OUTPUT_BYTES = 4 * 1024 * 1024;
 const IMAGE_MAX_INPUT_PIXELS = 64_000_000;
@@ -78,8 +78,6 @@ export async function normalizeJevImage(data: Buffer): Promise<{ data: Buffer; m
 }
 
 export type ImageProfile = { maxEdge: number; quality: number };
-
-export const STORED_IMAGE: ImageProfile = { maxEdge: IMAGE_MAX_EDGE, quality: 86 };
 
 const FALLBACK_EDGES = [1600, 1280, 1024];
 const QUALITY_STEP = 8;
