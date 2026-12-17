@@ -61,14 +61,16 @@ async function run(...argv: string[]) {
 }
 
 test("up pairs a signed-in computer, keeps its credential private, and serves in the background", async () => {
-  const output = await run("up", "--detach");
+  const allowed = join(home, "allowed");
+  mkdirSync(allowed);
+  const output = await run("up", "--detach", "--yes", "--allow-root", allowed);
   assert.match(output, /Paired as studio/);
   const pairing = requests.find((request) => request.path === "/api/machines/enroll");
   assert.equal(pairing?.body && (pairing.body as { code: string }).code, "ABCD-EFGH-JKMN");
   assert.equal(pairing?.authorization, null);
 
   const config = JSON.parse(readFileSync(machineConfigPath(), "utf8"));
-  assert.deepEqual(config, { apiUrl: "https://cohub-machine-test.invalid", machineId: "m-1", name: "studio", credential: "chm_secret" });
+  assert.deepEqual(config, { apiUrl: "https://cohub-machine-test.invalid", machineId: "m-1", name: "studio", credential: "chm_secret", roots: [realpathSync(allowed)] });
   assert.equal(statSync(machineConfigPath()).mode & 0o777, 0o600);
   const pid = runningMachinePid();
   assert.ok(pid);
@@ -78,7 +80,7 @@ test("up pairs a signed-in computer, keeps its credential private, and serves in
   assert.equal(runningMachinePid(), null);
 });
 
-test("serve makes a folder a new local Space on this machine", async () => {
+test("serve allows a folder on this computer and makes it a new local Space", async () => {
   const folder = join(home, "project");
   mkdirSync(folder);
   await run("serve", folder);
@@ -86,8 +88,32 @@ test("serve makes a folder a new local Space on this machine", async () => {
   assert.deepEqual(created?.body, { name: "project", config: { sandbox: { provider: "local" } } });
   const bound = requests.find((request) => request.method === "PUT");
   assert.deepEqual(bound?.body, { root: realpathSync(folder) });
+  assert.deepEqual(JSON.parse(readFileSync(machineConfigPath(), "utf8")).roots, [realpathSync(join(home, "allowed")), realpathSync(folder)]);
 
   const before = requests.length;
   await run("serve", folder);
   assert.equal(requests.slice(before).filter((request) => request.method !== "GET").length, 0);
+});
+
+test("up explains that an older sandboxd cannot serve machines", async () => {
+  const outdated = join(home, "old-sandboxd");
+  writeFileSync(outdated, "#!/bin/sh\necho 'flag provided but not defined: -machine' >&2\nexit 2\n");
+  chmodSync(outdated, 0o755);
+  process.env.COHUB_SANDBOXD_BIN = outdated;
+  const errors: string[] = [];
+  const writeErr = process.stderr.write.bind(process.stderr);
+  const exit = process.exit;
+  process.stderr.write = ((chunk: string) => {
+    errors.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  process.exit = ((code?: number) => { throw new Error(`exit ${code}`); }) as typeof process.exit;
+  try {
+    await assert.rejects(run("up", "--detach"), /exit 1/);
+  } finally {
+    process.stderr.write = writeErr;
+    process.exit = exit;
+    process.env.COHUB_SANDBOXD_BIN = fakeSandboxd;
+  }
+  assert.match(errors.join(""), /This sandboxd cannot serve machines/);
 });

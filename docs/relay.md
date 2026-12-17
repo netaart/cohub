@@ -2,11 +2,13 @@
 
 The relay connects machines to Cohub. A machine's sandboxd dials one WebSocket to it and serves every
 Space bound to that machine over it; Cohub's services and browsers reach those Spaces through the relay,
-so file bytes never pass through the API or the Gateway. It runs on Cloudflare Workers
+and the Gateway is not involved. File links and downloads go straight to the relay; the API still makes
+its own small reads, listings and writes through it. It runs on Cloudflare Workers
 (`apps/relay`): one Durable Object per machine, hibernating while nothing flows.
 
 Relay 负责连接机器与 Cohub。机器上的 sandboxd 拨出一条 WebSocket，经它服务绑定到这台机器的所有 Space；
-云端服务和浏览器通过 Relay 访问这些 Space，文件字节不经过 API 与 Gateway。Relay 运行在 Cloudflare Workers 上，
+云端服务和浏览器通过 Relay 访问这些 Space，不经过 Gateway。文件链接与下载直连 Relay；API 自己的小文件读取、
+列目录和写入仍经由它转发。Relay 运行在 Cloudflare Workers 上，
 每台机器一个 Durable Object，空闲时休眠。
 
 ```
@@ -26,7 +28,7 @@ only verifies them.
 | --- | --- | --- |
 | `machine` | `sub` machine id | `GET /machine` (WebSocket); the API issues it for the machine's credential |
 | `peer` | `sub` actor, `mid` machine id, `space`, `scope` | `/spaces/:space/files`, `/spaces/:space/session` |
-| `control` | `sub` machine id | `POST /internal/machines/:id/evict` and `/sync`, from the API |
+| `control` | `sub` machine id | `POST /internal/machines/:id/evict`, `/reconnect` and `/sync`, from the API |
 
 Scopes: `files:read` (GET/HEAD `/files`), `files:write` (PUT `/files`), `session` (the agent-sandbox
 protocol over a WebSocket). A peer sends its token as `Authorization: Bearer`, or as `?token=` where it
@@ -38,7 +40,7 @@ A peer token may also carry `path`, and with it `version` (the `readVersion` of 
 opens only that file, and a read fails with `412` once the file is no longer that version, so a link never
 splices two versions. File requests stay inside the workspace: the mounts (platform, user and Mod
 skills) are reachable only in a session. The API hands these out as a machine Space's file links and
-redirects its downloads to them, so file bytes skip the API.
+redirects its downloads to them, so those bytes skip the API.
 
 A file response keeps only the machine's content, range and validator headers. The relay adds
 `content-security-policy: sandbox`, `nosniff`, `no-store`, `referrer-policy: no-referrer` and

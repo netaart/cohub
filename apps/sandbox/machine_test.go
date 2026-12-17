@@ -2,6 +2,9 @@ package main
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/cohub/apps/sandbox/tunnel"
@@ -49,5 +52,40 @@ func TestMachineRouterChecksScopes(t *testing.T) {
 	}
 	if serve, _ := router.Session("space-2", []string{"session"}, "/session"); serve != nil {
 		t.Fatal("unknown Space accepted")
+	}
+}
+
+func TestMachineServesOnlyAllowedFolders(t *testing.T) {
+	base := t.TempDir()
+	allowed := filepath.Join(base, "projects")
+	sibling := filepath.Join(base, "projects-private")
+	for _, dir := range []string{filepath.Join(allowed, "site"), sibling} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	escape := filepath.Join(allowed, "escape")
+	if err := os.Symlink(sibling, escape); err != nil {
+		t.Fatal(err)
+	}
+	config := machineConfig{Roots: []string{allowed}}
+	cases := map[string]string{
+		allowed:                        "",
+		filepath.Join(allowed, "site"): "",
+		sibling:                        "not a folder this computer allows",
+		escape:                         "not a folder this computer allows",
+		base:                           "not a folder this computer allows",
+		filepath.Join(allowed, "..", "projects-private"): "not a folder this computer allows",
+		filepath.Join(allowed, "gone"):                   "does not exist",
+		filepath.Join(sibling, "gone"):                   "not a folder this computer allows",
+	}
+	for root, want := range cases {
+		err := config.checkRoot(root)
+		if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), want)) {
+			t.Errorf("checkRoot(%s) = %v, want %q", root, err, want)
+		}
+	}
+	if (machineConfig{}).checkRoot(allowed) == nil {
+		t.Error("a machine that allowed nothing served a folder")
 	}
 }

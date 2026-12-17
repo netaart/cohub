@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { realpath, stat } from "node:fs/promises";
-import { arch, platform } from "node:os";
+import { arch, platform, userInfo } from "node:os";
 import { basename, isAbsolute, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { CohubHttpClient, type Machine, type Machines, type MachineUser } from "@neta-art/cohub";
@@ -8,16 +8,19 @@ import type { Command } from "commander";
 import { readAuthSession } from "../auth.js";
 import { createClient } from "../client.js";
 import {
+  allowMachineRoot,
   currentApiUrl,
   detectHostname,
   forgetLocalMachine,
   formatMachineLog,
   machineConfigPath,
   machineLogPath,
+  OUTDATED_SANDBOXD_LOG,
   readMachineConfig,
   runningMachinePid,
   startMachineInBackground,
   stopMachine,
+  waitForBackgroundMachine,
   writeMachineConfig,
   type MachineConfig,
 } from "../machine/local.js";
@@ -72,6 +75,25 @@ async function findOwned(name: string): Promise<Machine> {
   return machine;
 }
 
+async function localFolder(dir: string | undefined): Promise<string> {
+  const root = await realpath(resolve(dir ?? process.cwd())).catch(() => error(`No such folder: ${dir ?? process.cwd()}`));
+  if (!(await stat(root)).isDirectory()) error(`${root} is not a folder`);
+  return root;
+}
+
+async function consentToPairing(yes: boolean | undefined) {
+  const notice = `Cohub's agents will read, write, and run commands as ${userInfo().username} in the folders you serve from this computer.`;
+  if (yes) return;
+  if (!process.stdin.isTTY || !process.stdout.isTTY) error("Confirmation required", `${notice} Pass --yes to pair it`);
+  process.stdout.write(`${notice}\nPair this computer? [y/N] `);
+  for await (const chunk of process.stdin) {
+    const answer = String(chunk).trim().toLowerCase();
+    if (answer === "y" || answer === "yes") return;
+    break;
+  }
+  error("Cancelled");
+}
+
 /** Pair this machine: with a code from another device, or directly when this CLI is signed in. */
 async function pairThisMachine(code: string | undefined): Promise<MachineConfig> {
   const apiUrl = currentApiUrl();
@@ -85,16 +107,32 @@ async function pairThisMachine(code: string | undefined): Promise<MachineConfig>
   }
   const anonymous = new CohubHttpClient({ getAccessToken: () => null });
   const { machine, credential } = await anonymous.machines.enroll({ ...input, code: pairing });
-  const config = { apiUrl, machineId: machine.id, name: machine.name, credential };
+  const config = { apiUrl, machineId: machine.id, name: machine.name, credential, roots: [] };
   writeMachineConfig(config);
   return config;
 }
 
+function outdatedSandboxd(): never {
+  error("This sandboxd cannot serve machines", "Update the CLI with `npm install -g @neta-art/cohub-cli@latest`, or point COHUB_SANDBOXD_BIN at a newer sandboxd");
+}
+
+function machineExited(code: number | null, log: string[]): never {
+  if (log.some((line) => OUTDATED_SANDBOXD_LOG.test(line))) outdatedSandboxd();
+  if (code === 3) error("Cohub stopped this machine", "It was removed, or another `cohub machine up` took over. Run `cohub machine status`");
+  const last = log.map(formatMachineLog).filter(Boolean).slice(-3).join("\n  ");
+  error(`sandboxd exited with code ${code ?? "unknown"}`, `${last ? `${last}\n  ` : ""}Logs  ${machineLogPath()}`);
+}
+
 async function runInForeground(sandboxd: string, config: MachineConfig): Promise<number> {
-  const child = spawn(sandboxd, ["--machine", "--config", machineConfigPath()], { stdio: ["ignore", "pipe", "inherit"] });
+  const child = spawn(sandboxd, ["--machine", "--config", machineConfigPath()], { stdio: ["ignore", "pipe", "pipe"] });
+  let outdated = false;
   createInterface({ input: child.stdout }).on("line", (line) => {
     const text = formatMachineLog(line);
     if (text) process.stdout.write(`${text}\n`);
+  });
+  createInterface({ input: child.stderr }).on("line", (line) => {
+    if (OUTDATED_SANDBOXD_LOG.test(line)) outdated = true;
+    else process.stderr.write(`${line}\n`);
   });
   const forward = (signal: NodeJS.Signals) => child.kill(signal);
   process.on("SIGINT", forward);
@@ -103,6 +141,7 @@ async function runInForeground(sandboxd: string, config: MachineConfig): Promise
   const code = await new Promise<number>((done) => child.once("exit", (exitCode) => done(exitCode ?? 1)));
   process.off("SIGINT", forward);
   process.off("SIGTERM", forward);
+  if (outdated) outdatedSandboxd();
   return code;
 }
 
@@ -133,14 +172,22 @@ export function registerMachine(program: Command): void {
     .command("up")
     .description("Pair this computer if needed, then serve its Spaces")
     .option("--pair <code>", "Pair with a code from Settings → Machines or `cohub machine pair`")
+    .option("--allow-root <dir>", "Let Cohub serve this folder and everything in it (repeatable)", (dir: string, dirs: string[]) => [...dirs, dir], [] as string[])
     .option("-d, --detach", "Run in the background")
-    .action(async (options: { pair?: string; detach?: boolean }) => {
+    .option("-y, --yes", "Pair without asking")
+    .action(async (options: { pair?: string; allowRoot: string[]; detach?: boolean; yes?: boolean }) => {
       let config = readMachineConfig();
       if (config && config.apiUrl !== currentApiUrl()) error(`This machine is paired with ${config.apiUrl}`, `Switch to that endpoint, or remove ${machineConfigPath()} to pair again`);
       if (config && options.pair) error(`This machine is already paired as ${config.name}`, "Remove it with `cohub machine rm` first to pair it again");
+      const allowed = await Promise.all(options.allowRoot.map(localFolder));
       if (!config) {
+        await consentToPairing(options.yes);
         config = await pairThisMachine(options.pair).catch(handleHttp);
         process.stdout.write(`Paired as ${config.name}\n`);
+      }
+      for (const root of allowed) {
+        config = allowMachineRoot(config, root);
+        process.stdout.write(`Allowed ${root}\n`);
       }
       const running = runningMachinePid();
       if (running) {
@@ -149,12 +196,17 @@ export function registerMachine(program: Command): void {
       }
       const sandboxd = await ensureSandboxdBinary({ onStatus: (message) => process.stderr.write(`${message}\n`) });
       if (options.detach) {
-        const pid = startMachineInBackground(sandboxd);
-        process.stdout.write(`${config.name} is serving in the background (pid ${pid})\n  Logs  ${machineLogPath()}\n`);
+        const started = startMachineInBackground(sandboxd);
+        const { state, code, log } = await waitForBackgroundMachine(started);
+        if (state === "exited") machineExited(code, log);
+        const waiting = state === "connecting" ? log.map(formatMachineLog).filter(Boolean).at(-1) : null;
+        process.stdout.write(state === "connected"
+          ? `${config.name} is serving in the background (pid ${started.pid})\n  Logs  ${machineLogPath()}\n`
+          : `${config.name} started in the background (pid ${started.pid}) and is still connecting${waiting ? `: ${waiting}` : ""}\n  Logs  ${machineLogPath()}\n`);
         return;
       }
       const code = await runInForeground(sandboxd, config);
-      if (code === 3) error("Cohub stopped this machine", "It was removed, or another `cohub machine up` took over. Run `cohub machine status`");
+      if (code === 3) machineExited(code, []);
       process.exitCode = code;
     });
 
@@ -195,14 +247,18 @@ export function registerMachine(program: Command): void {
     .option("--json", "JSON output")
     .action(async (dir: string | undefined, options: { space?: string; name?: string; machine?: string; json?: boolean }) => {
       const remote = Boolean(options.machine);
-      const machineName = options.machine ?? requireLocalMachine().name;
+      let machineName: string;
       let root: string;
-      if (remote) {
+      if (options.machine) {
         if (!dir || !isAbsolute(dir)) error("Give the folder's absolute path on that machine");
+        machineName = options.machine;
         root = dir;
       } else {
-        root = await realpath(resolve(dir ?? process.cwd())).catch(() => error(`No such folder: ${dir ?? process.cwd()}`));
-        if (!(await stat(root)).isDirectory()) error(`${root} is not a folder`);
+        const local = requireLocalMachine();
+        machineName = local.name;
+        root = await localFolder(dir);
+        // Serving a folder from this computer is the consent to serve it.
+        allowMachineRoot(local, root);
       }
       const client = createClient();
       const machine = await findOwned(machineName);
@@ -219,6 +275,7 @@ export function registerMachine(program: Command): void {
       await client.machines.serve(machine.name, spaceId, root).catch(handleHttp);
       if (jsonRequested(options)) return outJson({ spaceId, root, machine: machine.name });
       ok(`${machine.name} serves ${root}\n    ${runtimeWebUrl(spaceId)}`);
+      if (remote) process.stdout.write(`  ${machine.name} serves only folders it allows; if it refuses, run \`cohub machine serve ${root}\` on it\n`);
     });
 
   cmd

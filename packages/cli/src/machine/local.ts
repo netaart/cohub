@@ -1,12 +1,16 @@
 import { execFileSync, spawn } from "node:child_process";
-import { closeSync, existsSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname as osHostname, platform } from "node:os";
+import { sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { resolveApiBaseUrl } from "@neta-art/cohub";
 import { endpointConfigPath, writePrivateJson } from "../auth.js";
 
-/** What `cohub machine up` keeps on the machine; sandboxd reads it with `--machine --config`. */
-export type MachineConfig = { apiUrl: string; machineId: string; name: string; credential: string };
+/**
+ * What `cohub machine up` keeps on the machine; sandboxd reads it with `--machine --config`.
+ * `roots` are the folders this computer's user allowed; sandboxd serves nothing outside them.
+ */
+export type MachineConfig = { apiUrl: string; machineId: string; name: string; credential: string; roots: string[] };
 
 export const machineConfigPath = () => endpointConfigPath("machine");
 const pidPath = () => endpointConfigPath("machine", "pid");
@@ -19,11 +23,21 @@ export function readMachineConfig(): MachineConfig | null {
   if (!config.apiUrl || !config.machineId || !config.name || !config.credential?.startsWith("chm_")) {
     throw new Error(`Machine config is invalid: ${path}. Remove it and pair again`);
   }
-  return config as MachineConfig;
+  return { ...config, roots: Array.isArray(config.roots) ? config.roots : [] } as MachineConfig;
 }
 
 export function writeMachineConfig(config: MachineConfig) {
   writePrivateJson(machineConfigPath(), config);
+}
+
+const within = (root: string, folder: string) => folder === root || folder.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+
+/** Lets this computer serve `folder` (a real path); returns the config as saved. */
+export function allowMachineRoot(config: MachineConfig, folder: string): MachineConfig {
+  if (config.roots.some((root) => within(root, folder))) return config;
+  const next = { ...config, roots: [...config.roots, folder] };
+  writeMachineConfig(next);
+  return next;
 }
 
 export function forgetLocalMachine() {
@@ -67,16 +81,39 @@ export function runningMachinePid(): number | null {
   return null;
 }
 
-export function startMachineInBackground(sandboxd: string): number {
+/** Printed by sandboxd once the relay accepted this machine. */
+const MACHINE_CONNECTED_LOG = "relay tunnel connected";
+/** What an older sandboxd, one that cannot serve machines, prints for `--machine`. */
+export const OUTDATED_SANDBOXD_LOG = /flag provided but not defined: -(machine|config)/;
+
+export type BackgroundMachine = { pid: number; exited: Promise<number | null>; logOffset: number };
+
+export function startMachineInBackground(sandboxd: string): BackgroundMachine {
+  const logOffset = existsSync(machineLogPath()) ? statSync(machineLogPath()).size : 0;
   const log = openSync(machineLogPath(), "a", 0o600);
   try {
     const child = spawn(sandboxd, ["--machine", "--config", machineConfigPath()], { detached: true, stdio: ["ignore", log, log], windowsHide: true });
     if (!child.pid) throw new Error("sandboxd did not start");
+    const exited = new Promise<number | null>((done) => child.once("exit", (code) => done(code)));
     child.unref();
     writeFileSync(pidPath(), `${child.pid}\n`, { mode: 0o600 });
-    return child.pid;
+    return { pid: child.pid, exited, logOffset };
   } finally {
     closeSync(log);
+  }
+}
+
+/** Waits until a background sandboxd connects or exits, reading what it logged since it started. */
+export async function waitForBackgroundMachine(machine: BackgroundMachine, timeoutMs = 20_000): Promise<{ state: "connected" | "connecting" | "exited"; code: number | null; log: string[] }> {
+  let code: number | null | undefined;
+  void machine.exited.then((exitCode) => (code = exitCode));
+  const read = () => readFileSync(machineLogPath()).subarray(machine.logOffset).toString("utf8").split("\n").filter(Boolean);
+  for (let waited = 0; ; waited += 200) {
+    const log = read();
+    if (log.some((line) => line.includes(MACHINE_CONNECTED_LOG))) return { state: "connected", code: null, log };
+    if (code !== undefined) return { state: "exited", code, log };
+    if (waited >= timeoutMs) return { state: "connecting", code: null, log };
+    await delay(200);
   }
 }
 

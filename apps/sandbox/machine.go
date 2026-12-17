@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ import (
 	"github.com/cohub/apps/sandbox/rpc"
 	"github.com/cohub/apps/sandbox/tunnel"
 	"github.com/cohub/apps/sandbox/ws"
+	"github.com/fsnotify/fsnotify"
 )
 
 // machineConfig is written by `cohub machine up` when it pairs the machine.
@@ -33,6 +35,41 @@ type machineConfig struct {
 	MachineID  string `json:"machineId"`
 	Name       string `json:"name"`
 	Credential string `json:"credential"`
+	// Roots are the folders, with everything inside them, that this computer's
+	// user allowed Cohub to serve. Cohub assigns Spaces; the machine decides.
+	Roots []string `json:"roots"`
+}
+
+func within(base, path string) bool {
+	rel, err := filepath.Rel(base, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// checkRoot refuses root unless it lies, symlinks resolved, within a folder
+// the user allowed. Nothing is said about paths outside those folders.
+func (c machineConfig) checkRoot(root string) error {
+	refused := fmt.Errorf("%s is not a folder this computer allows; run `cohub machine serve %s` on it", root, root)
+	var bases []string
+	for _, allowed := range c.Roots {
+		if base, err := filepath.EvalSymlinks(allowed); err == nil {
+			bases = append(bases, base)
+		}
+	}
+	if !slices.ContainsFunc(bases, func(base string) bool { return within(base, filepath.Clean(root)) }) &&
+		!slices.ContainsFunc(c.Roots, func(allowed string) bool { return within(filepath.Clean(allowed), filepath.Clean(root)) }) {
+		return refused
+	}
+	resolved, err := filepath.EvalSymlinks(root)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%s does not exist on this computer", root)
+	}
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(bases, func(base string) bool { return within(base, resolved) }) {
+		return refused
+	}
+	return nil
 }
 
 const machineCredentialHeader = "x-machine-credential"
@@ -182,13 +219,14 @@ func (r *machineRouter) Session(space string, scope []string, path string) (tunn
 // machine serves the Spaces Cohub assigns to it, each with its own fence,
 // file watcher, processes and mounts.
 type machine struct {
-	logger   *slog.Logger
-	api      machineAPI
-	hostname string
-	router   *machineRouter
-	syncs    chan struct{}
-	mu       sync.Mutex
-	send     func(tunnel.Frame) error
+	configPath string
+	logger     *slog.Logger
+	api        machineAPI
+	hostname   string
+	router     *machineRouter
+	syncs      chan struct{}
+	mu         sync.Mutex
+	send       func(tunnel.Frame) error
 	// resync makes every Space report its whole tree after a reconnect, since
 	// changes made while offline never reached Cohub.
 	resync bool
@@ -319,12 +357,58 @@ func (m *machine) syncLoop(ctx context.Context) {
 	}
 }
 
+// watchConfig serves again when machine.json changes, so a folder allowed
+// on this computer is served at once rather than at the next sync.
+func (m *machine) watchConfig(ctx context.Context) {
+	watcher, err := fsnotify.NewWatcher()
+	if err != nil {
+		m.logger.Warn("cannot watch machine config", slog.String("error", err.Error()))
+		return
+	}
+	defer watcher.Close()
+	if err := watcher.Add(filepath.Dir(m.configPath)); err != nil {
+		m.logger.Warn("cannot watch machine config", slog.String("error", err.Error()))
+		return
+	}
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case event, ok := <-watcher.Events:
+			if !ok {
+				return
+			}
+			if filepath.Clean(event.Name) == filepath.Clean(m.configPath) && event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename) != 0 {
+				m.requestSync()
+			}
+		case _, ok := <-watcher.Errors:
+			if !ok {
+				return
+			}
+		}
+	}
+}
+
 func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
+	// Re-read the allowed folders, which change on this computer while it serves.
+	config, err := loadMachineConfig(m.configPath)
+	if err != nil {
+		m.logger.Warn("failed to reload machine config", slog.String("error", err.Error()))
+	}
+	refused := map[string]string{}
 	wanted := map[string]string{}
 	for _, item := range assignments {
-		if _, duplicate := wanted[item.SpaceID]; !duplicate {
-			wanted[item.SpaceID] = item.Root
+		if _, duplicate := wanted[item.SpaceID]; duplicate {
+			continue
 		}
+		if _, duplicate := refused[item.SpaceID]; duplicate {
+			continue
+		}
+		if err := config.checkRoot(item.Root); err != nil {
+			refused[item.SpaceID] = err.Error()
+			continue
+		}
+		wanted[item.SpaceID] = item.Root
 	}
 	m.router.mu.Lock()
 	var stale []*machineSpace
@@ -339,7 +423,10 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 		served.close()
 	}
 
-	serving := make([]tunnel.Serving, 0, len(wanted))
+	serving := make([]tunnel.Serving, 0, len(wanted)+len(refused))
+	for id, reason := range refused {
+		serving = append(serving, tunnel.Serving{SpaceID: id, Error: reason})
+	}
 	for id, root := range wanted {
 		if m.router.space(id) == nil {
 			served, err := m.serve(id, root)
@@ -415,14 +502,16 @@ func runMachine(logger *slog.Logger, configPath string) int {
 	defer stop()
 	hostname, _ := os.Hostname()
 	m := &machine{
-		logger:   logger,
-		api:      machineAPI{base: config.APIURL, credential: config.Credential, client: &http.Client{Timeout: 30 * time.Second}},
-		hostname: hostname,
-		router:   &machineRouter{spaces: map[string]*machineSpace{}},
-		syncs:    make(chan struct{}, 1),
+		configPath: configPath,
+		logger:     logger,
+		api:        machineAPI{base: config.APIURL, credential: config.Credential, client: &http.Client{Timeout: 30 * time.Second}},
+		hostname:   hostname,
+		router:     &machineRouter{spaces: map[string]*machineSpace{}},
+		syncs:      make(chan struct{}, 1),
 	}
 	defer m.closeAll()
 	go m.syncLoop(ctx)
+	go m.watchConfig(ctx)
 
 	err = tunnel.Run(ctx, tunnel.Options{
 		Dial:           m.api.token,

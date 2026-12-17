@@ -58,6 +58,12 @@ export type RelayPeerClaims = {
   exp: number;
 };
 
+/**
+ * What the API can ask of a machine's connection: `evict` ends it for good,
+ * `reconnect` makes the machine dial again, `sync` makes it refetch its Spaces.
+ */
+export type RelayControlAction = "evict" | "reconnect" | "sync";
+
 /** The API asking the relay to act on a machine's connection. */
 export type RelayControlClaims = {
   aud: typeof RELAY_AUDIENCE;

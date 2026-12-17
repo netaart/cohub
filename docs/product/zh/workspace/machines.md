@@ -21,7 +21,7 @@ cohub machine up -d
 cohub machine up --pair ABCD-EFGH-JKMN
 ```
 
-配对码只能使用一次，10 分钟内有效。机器以主机名命名；若你已有同名机器，会追加 `-2`、`-3`……可在设置中或用 `cohub machine rename` 重命名。
+配对前会先请你确认，因为 Cohub 的 Agent 将以你的用户身份在你提供的文件夹中运行命令；在脚本中可传 `--yes` 跳过确认。配对码只能使用一次，10 分钟内有效。机器以主机名命名；若你已有同名机器，会追加 `-2`、`-3`……可在设置中或用 `cohub machine rename` 重命名。
 
 `cohub machine up` 在前台运行，按 Ctrl-C 停止；`-d` 让它在后台运行，`cohub machine down` 停止它。
 
@@ -34,14 +34,20 @@ cohub machine serve ./project            # 以文件夹命名的新 Space
 cohub machine serve ./project -s <space> # 已有的本地 Space
 ```
 
-每个文件夹提供一个 Space。已用 `cohub runtime up` 关联的文件夹沿用原来的 Space。机器在线时，该 Space 在设置 → 机器中显示为 **已提供**；**无法打开文件夹** 表示文件夹已被移动或删除。
+每个文件夹提供一个 Space。已用 `cohub runtime up` 关联的文件夹沿用原来的 Space，需先用 `cohub runtime down` 停止该 Runtime。机器在线时，该 Space 在设置 → 机器中显示为 **已提供**；**无法打开文件夹** 会附上原因，例如文件夹已被移动，或这台电脑尚未允许它。
+
+电脑只提供在本机允许过的文件夹，`cohub machine serve` 会允许你提供的文件夹。若要在其他设备上用 `cohub machine serve -m <机器> <路径>` 提供文件夹，请先在那台电脑上允许它：
+
+```bash
+cohub machine up -d --allow-root ~/projects   # 该文件夹及其中的一切
+```
 
 `cohub machine unserve ./project` 停止提供。Space 及其对话会保留，在再次由机器提供之前处于离线状态。
 
 ## 各部分在哪里运行
 
 - Space 中的对话在云端运行 Cohub 的 Agent，其文件与命令工具经 Relay 以你在那台电脑上的用户身份作用于该文件夹。
-- 在网页中打开和下载文件时，经 Relay 直接从电脑读取，文件内容不经过 Cohub 的 API。
+- 网页中的下载和音视频经 Relay 直接从电脑传输，不经过 Cohub 的 API。
 - 每个 Space 有独立的文件监听与进程。电脑的屏幕和端口不会共享。
 
 ## 移除机器

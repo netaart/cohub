@@ -12,7 +12,7 @@ export type Env = {
 };
 
 const SPACE_PATH = /^\/spaces\/([0-9a-f-]{36})\/(files|session)$/;
-const CONTROL_PATH = /^\/internal\/machines\/([0-9a-f-]{36})\/(evict|sync)$/;
+const CONTROL_PATH = /^\/internal\/machines\/([0-9a-f-]{36})\/(evict|reconnect|sync)$/;
 
 /** Response headers a machine may set on a file; the relay sets the rest itself. */
 const FILE_RESPONSE_HEADERS = ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"];

@@ -232,8 +232,12 @@ cohub machine serve ./project    # serve a folder as a new local Space; -s <spac
 cohub machine                    # machines, their Spaces, and machines shared with you
 cohub machine pair               # a one-time code for a computer that is not signed in
 cohub machine up --pair <code>   # run there to pair it
+cohub machine up --allow-root ~/projects   # allow a folder for `serve -m <machine>` from elsewhere
 cohub machine unserve ./project | status | down | rename <name> <new> | rm <name>
 ```
+
+The computer serves only folders allowed on it; `serve` allows the folder it serves. Pairing asks
+first, since the agent runs commands as your user; `--yes` skips the question.
 
 See [Machines](../../docs/machines.md).
 

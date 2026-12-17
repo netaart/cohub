@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -111,6 +111,19 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
   const otherRoot = join(work, "other");
   const large = randomBytes(3 * 1024 * 1024 + 17);
 
+  function writeConfig(roots: string[]) {
+    writeFileSync(`${config}.tmp`, JSON.stringify({ apiUrl: api.url, machineId, name: "test", credential: CREDENTIAL, roots }));
+    renameSync(`${config}.tmp`, config);
+  }
+
+  const sync = (before: number) => {
+    void fetch(relayControlUrl(base.toString(), machineId, "sync"), {
+      method: "POST",
+      headers: { authorization: `Bearer ${sign({ kind: "control", sub: machineId })}` },
+    });
+    return api.next((report) => report.event === "serving" && api.reports.indexOf(report) >= before);
+  };
+
   function startSandboxd() {
     const child = spawn(binary, ["--machine", "--config", config], { env: { ...process.env, HOME: work }, stdio: ["ignore", "pipe", "inherit"] });
     const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
@@ -147,7 +160,7 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
 
     api.assignments = [{ spaceId, root }, { spaceId: otherSpaceId, root: otherRoot }];
     config = join(work, "machine.json");
-    writeFileSync(config, JSON.stringify({ apiUrl: api.url, machineId, name: "test", credential: CREDENTIAL }));
+    writeConfig([root, otherRoot]);
     const started = startSandboxd();
     sandboxd = started.child;
     await started.connected;
@@ -298,7 +311,7 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
   });
 
   it("serves the Spaces Cohub assigns after a sync", async () => {
-    const missing = join(work, "missing");
+    const missing = join(otherRoot, "missing");
     api.assignments = [{ spaceId, root }, { spaceId: otherSpaceId, root: missing }];
     const before = api.reports.length;
     const response = await fetch(relayControlUrl(base.toString(), machineId, "sync"), {
@@ -307,17 +320,52 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
     });
     assert.deepEqual(await response.json(), { ok: true, online: true });
     const serving = await api.next((report) => report.event === "serving" && api.reports.indexOf(report) >= before);
-    assert.ok(serving.spaces?.find((item) => item.spaceId === otherSpaceId)?.error);
+    assert.match(serving.spaces?.find((item) => item.spaceId === otherSpaceId)?.error ?? "", /does not exist/);
     assert.equal(serving.spaces?.find((item) => item.spaceId === spaceId)?.error, undefined);
     const other = new URL(`/spaces/${otherSpaceId}/files?path=private.txt`, base);
     assert.equal((await fetch(other, { headers: { authorization: `Bearer ${peerToken(["files:read"], otherSpaceId)}` } })).status, 404);
   });
 
+  it("serves a folder only once this computer allows it", async () => {
+    const outside = join(work, "outside");
+    mkdirSync(outside);
+    writeFileSync(join(outside, "notes.txt"), "allowed later");
+    api.assignments = [{ spaceId, root }, { spaceId: otherSpaceId, root: outside }];
+    const refused = await sync(api.reports.length);
+    assert.match(refused.spaces?.find((item) => item.spaceId === otherSpaceId)?.error ?? "", /not a folder this computer allows/);
+    const notes = new URL(`/spaces/${otherSpaceId}/files?path=notes.txt`, base);
+    const read = () => fetch(notes, { headers: { authorization: `Bearer ${peerToken(["files:read"], otherSpaceId)}` } });
+    assert.equal((await read()).status, 404);
+
+    const before = api.reports.length;
+    writeConfig([root, otherRoot, outside]);
+    const allowed = await api.next((report) => report.event === "serving" && api.reports.indexOf(report) >= before);
+    assert.equal(allowed.spaces?.find((item) => item.spaceId === otherSpaceId)?.error, undefined);
+    assert.equal(await (await read()).text(), "allowed later");
+  });
+
+  it("makes the machine dial again when Cohub asks it to reconnect", async () => {
+    const before = api.reports.length;
+    const connectionId = api.reports.filter((report) => report.event === "connected").at(-1)?.connectionId;
+    assert.ok(connectionId);
+    const response = await fetch(relayControlUrl(base.toString(), machineId, "reconnect"), {
+      method: "POST",
+      headers: { authorization: `Bearer ${sign({ kind: "control", sub: machineId })}` },
+    });
+    assert.equal(response.status, 200);
+    const after = (report: Report) => api.reports.indexOf(report) >= before;
+    assert.equal((await api.next((report) => report.event === "disconnected" && after(report))).connectionId, connectionId);
+    const again = await api.next((report) => report.event === "connected" && after(report));
+    assert.notEqual(again.connectionId, connectionId);
+    await api.next((report) => report.event === "serving" && report.connectionId === again.connectionId);
+  });
+
   it("reports a disconnect", async () => {
-    const { connectionId } = await api.next((report) => report.event === "connected");
+    const connectionId = api.reports.filter((report) => report.event === "connected").at(-1)?.connectionId;
+    const before = api.reports.length;
     disconnectSandboxWsClient(spaceId);
     sandboxd.kill("SIGTERM");
-    const disconnected = await api.next((report) => report.event === "disconnected");
+    const disconnected = await api.next((report) => report.event === "disconnected" && api.reports.indexOf(report) >= before);
     assert.equal(disconnected.connectionId, connectionId);
     assert.equal((await fetch(files("hello.txt"), { headers: { authorization: `Bearer ${peerToken(["files:read"])}` } })).status, 503);
   });

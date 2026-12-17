@@ -22,6 +22,7 @@ import { syncListeners } from "./channel-listeners.js";
 import { db } from "./db/index.js";
 import { revokeAppBrowserSessions } from "./lib/app-browser-epoch.js";
 import { suspendLogtoUser } from "./logto-management.js";
+import { reconnectUserMachines } from "./machines.js";
 import { enqueueSandboxIdleCheck } from "./sandbox-idle-scheduler.js";
 import { enqueueSessionAbort } from "./space-sessions.js";
 import { disableCronJob } from "./tasks.js";
@@ -97,6 +98,7 @@ export async function deactivateAccount(input: {
 
   const { record, changes, resumed } = closed;
   await revokeAppBrowserSessions(input.userUuid);
+  await reconnectUserMachines(input.userUuid);
   for (const cronJobId of record.changes.cronJobs) await disableCronJob(cronJobId);
   const connectionIds = record.changes.connections.map((connection) => connection.id);
   if (connectionIds.length > 0) {

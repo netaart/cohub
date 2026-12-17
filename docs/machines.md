@@ -31,7 +31,13 @@ cohub machine status | down | rename <name> <new> | rm <name>
 
 The credential lives in `~/.config/cohub/machine.json` (mode 600), one per Cohub endpoint, beside the
 CLI's sign-in. `up` runs sandboxd in machine mode; set `COHUB_SANDBOXD_BIN` to use a local build.
-`serve` reuses the Space a folder was linked to by `cohub runtime up`.
+`serve` reuses the Space a folder was linked to by `cohub runtime up`. Pairing asks first, since Cohub's
+agents then run commands as this computer's user; `--yes` skips the question.
+
+The machine decides what it serves. `machine.json` keeps `roots`, the folders its user allowed:
+`cohub machine serve <dir>` on the computer adds that folder, and `up --allow-root <dir>` adds one ahead
+of a remote `serve -m`. sandboxd re-reads the list whenever the file changes and reports any Space
+outside it as an error, without saying whether the path exists.
 
 ## API
 
@@ -48,7 +54,9 @@ CLI's sign-in. `up` runs sandboxd in machine mode; set `COHUB_SANDBOXD_BIN` to u
 | `GET /api/machines/spaces` | machine | `{ spaces: [{ spaceId, root }] }` to serve |
 
 A machine authenticates with `x-machine-credential`, never `Authorization`. One folder serves at most one
-Space on a machine. Changes publish `machines.changed` with the user's lists to the owner and the users
+Space on a machine, and a Space a local Runtime serves (`cohub runtime up`) cannot be bound until that
+Runtime stops. While its owner's account is deactivated, a machine gets no relay token and the relay
+asks it to reconnect, so it waits and resumes on its own if the account returns. Changes publish `machines.changed` with the user's lists to the owner and the users
 the machine is shared with.
 
 A Space's status follows its machine: `serving` once the machine reports it serves it, `error` when it

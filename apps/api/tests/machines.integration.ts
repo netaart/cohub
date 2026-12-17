@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, beforeEach, mock, test } from "node:test";
 import * as schema from "@cohub/db";
+import { runtimeRegistrationKey } from "@cohub/protocol";
 import { MACHINE_CREDENTIAL_HEADER, RELAY_CALLBACK_HEADER } from "@cohub/protocol/relay";
 import { resolveSandboxConnectionOptions, signRelayCallbackToken, signRelayToken } from "@cohub/sandbox-client";
 import { drizzle } from "drizzle-orm/pglite";
@@ -15,6 +16,9 @@ after(() => client.close());
 /** The few Redis commands pairing uses, in memory. */
 class FakeRedis {
   values = new Map<string, string>();
+  async get(key: string) {
+    return this.values.get(key) ?? null;
+  }
   async set(key: string, value: string, ..._options: unknown[]) {
     if (this.values.has(key)) return null;
     this.values.set(key, value);
@@ -116,6 +120,29 @@ test("a pairing code enrolls one machine, named after its hostname", async () =>
   assert.equal((await token.json() as { relayUrl: string }).relayUrl, "wss://relay.test/machine");
 });
 
+test("too many wrong pairing codes stop even a right one from being tried", async () => {
+  const { code } = await machines.createMachinePairing("owner-limit");
+  const minute = Math.floor(Date.now() / 60_000);
+  for (const window of [minute, minute + 1]) redis.values.set(`machine:pairing:failures:${window}`, "600");
+  await assert.rejects(machines.enrollMachine({ code, hostname: "limited", os: "linux", arch: "x64" }), { status: 429 });
+  for (const window of [minute, minute + 1]) redis.values.delete(`machine:pairing:failures:${window}`);
+  assert.equal((await machines.enrollMachine({ code, hostname: "limited", os: "linux", arch: "x64" })).machine.name, "limited");
+});
+
+test("a deactivated owner's machines are refused until the account returns", async () => {
+  const { machine, credential } = await pair("owner-closed", "closed");
+  await client.query("INSERT INTO v2.user_profiles (user_uuid, logto_user_id, display_name, source, deactivated_at) VALUES ($1, $1, 'Closed', '{}', now())", ["owner-closed"]);
+  const token = () => router.request("/token", { method: "POST", headers: { [MACHINE_CREDENTIAL_HEADER]: credential } });
+  assert.equal((await token()).status, 403);
+  assert.equal((await relayCall("connected", machine.id, { connectionId: "conn-closed" })).status, 403);
+  await machines.reconnectUserMachines("owner-closed");
+  assert.ok(controls.some((url) => url.endsWith(`/internal/machines/${machine.id}/reconnect`)));
+
+  await client.query("UPDATE v2.user_profiles SET deactivated_at = NULL WHERE user_uuid = $1", ["owner-closed"]);
+  assert.equal((await token()).status, 200);
+  assert.equal((await relayCall("connected", machine.id, { connectionId: "conn-open" })).status, 200);
+});
+
 test("a machine serves the owner's local Spaces, one per folder", async () => {
   const { machine, credential } = await pair("owner-c", "studio");
   const spaceId = await localSpace("owner-c");
@@ -128,6 +155,9 @@ test("a machine serves the owner's local Spaces, one per folder", async () => {
   await assert.rejects(machines.bindMachineSpace("owner-c", machine.name, await localSpace("owner-c", "Cloud", "cloud"), "/home/c/cloud"), { status: 409 });
   await assert.rejects(machines.bindMachineSpace("owner-c", machine.name, await localSpace("someone-else"), "/home/c/theirs"), { status: 404 });
   await assert.rejects(machines.bindMachineSpace("owner-c", machine.name, spaceId, "relative/path"), { status: 400 });
+  const running = await localSpace("owner-c");
+  redis.values.set(runtimeRegistrationKey(running), "{}");
+  await assert.rejects(machines.bindMachineSpace("owner-c", machine.name, running, "/home/c/running"), { status: 409, message: /cohub runtime down/ });
 });
 
 test("the relay's reports decide what is served, and only for the current connection", async () => {

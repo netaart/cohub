@@ -16,8 +16,8 @@ import {
   type SharedMachine,
 } from "@cohub/protocol";
 import { getRealtimeUserRoom } from "@cohub/protocol/realtime";
-import { sandboxWatcherEvent } from "@cohub/protocol";
-import type { RelayEvent, RelayServing } from "@cohub/protocol/relay";
+import { runtimeRegistrationKey, sandboxWatcherEvent } from "@cohub/protocol";
+import type { RelayControlAction, RelayEvent, RelayServing } from "@cohub/protocol/relay";
 import { relayControlUrl, relayMachineUrl, relaySessionUrl, signRelayToken, type RelayConfig } from "@cohub/sandbox-client";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { dispatchRealtimeEvent } from "./channels.js";
@@ -157,7 +157,7 @@ export async function publishMachinesChanged(userIds: Iterable<string>): Promise
 }
 
 /** Ask the relay to act on a machine's connection; the machine also catches up when it next connects. */
-export async function controlMachine(machineId: string, action: "evict" | "sync"): Promise<void> {
+export async function controlMachine(machineId: string, action: RelayControlAction): Promise<void> {
   const relay = config.relay;
   if (!relay) return;
   const { token } = signRelayToken(relay.secret, { kind: "control", sub: machineId }, 60);
@@ -185,12 +185,13 @@ export async function createMachinePairing(userId: string): Promise<MachinePairi
 }
 
 async function consumePairingCode(raw: string): Promise<string> {
+  // Checked before the code is tried, so guessing stops working once the limit is hit.
+  const window = `machine:pairing:failures:${Math.floor(Date.now() / 60_000)}`;
+  if (Number(await redis.get(window)) >= ENROLL_FAILURES_PER_MINUTE) throw new MachineRequestError(429, "Too many pairing attempts; try again in a minute");
   const code = normalizePairingCode(raw);
   const userId = code.length === PAIRING_LENGTH ? await redis.getdel(pairingKey(code)) : null;
   if (userId) return userId;
-  const window = `machine:pairing:failures:${Math.floor(Date.now() / 60_000)}`;
-  const failures = Number((await redis.pipeline().incr(window).expire(window, 60).exec())?.[0]?.[1] ?? 0);
-  if (failures > ENROLL_FAILURES_PER_MINUTE) throw new MachineRequestError(429, "Too many pairing attempts; try again in a minute");
+  await redis.pipeline().incr(window).expire(window, 60).exec();
   throw new MachineRequestError(404, "Pairing code is invalid or expired; create a new one");
 }
 
@@ -231,10 +232,22 @@ export async function enrollMachine(input: MachineEnrollInput): Promise<MachineE
 /** The machine a credential belongs to. */
 export async function authenticateMachine(credential: string | undefined): Promise<MachineRow> {
   const [row] = credential?.startsWith("chm_")
-    ? await db.select().from(machines).where(eq(machines.credentialHash, hashCredential(credential))).limit(1)
+    ? await db
+      .select({ machine: machines, deactivatedAt: userProfiles.deactivatedAt })
+      .from(machines)
+      .leftJoin(userProfiles, eq(userProfiles.userUuid, machines.userId))
+      .where(eq(machines.credentialHash, hashCredential(credential)))
+      .limit(1)
     : [];
   if (!row) throw new MachineRequestError(401, "Machine credential is invalid; pair this machine again");
-  return row;
+  if (row.deactivatedAt) throw new MachineRequestError(403, "The account this machine belongs to is deactivated");
+  return row.machine;
+}
+
+/** Drops the connections of a user's machines; they dial again and are refused while the account stays closed. */
+export async function reconnectUserMachines(userId: string): Promise<void> {
+  const rows = await db.select({ id: machines.id }).from(machines).where(eq(machines.userId, userId));
+  await Promise.all(rows.map((row) => controlMachine(row.id, "reconnect")));
 }
 
 export async function issueMachineToken(machine: MachineRow, version: string | undefined): Promise<MachineToken> {
@@ -312,6 +325,9 @@ export async function bindMachineSpace(userId: string, name: string, spaceId: st
     .limit(1);
   if (!space || space.ownerId !== userId) throw new MachineRequestError(404, "Space not found");
   if (space.provider !== "local") throw new MachineRequestError(409, "Only a local Space can be served from a machine");
+  if (space.machineId !== machine.id && await redis.get(runtimeRegistrationKey(spaceId))) {
+    throw new MachineRequestError(409, "A local Runtime serves this Space; stop it with `cohub runtime down` on that computer first");
+  }
   const now = new Date();
   const updated = await db
     .update(spaceSandboxes)
@@ -340,15 +356,24 @@ export async function unbindMachineSpace(userId: string, name: string, spaceId: 
   return machineAudience(machine.id, userId);
 }
 
-/** The relay accepted the machine's connection. False when the machine was removed, so the relay drops it. */
+const ownerActive = sql`not exists (select 1 from ${userProfiles} where ${userProfiles.userUuid} = ${machines.userId} and ${userProfiles.deactivatedAt} is not null)`;
+
+/**
+ * The relay accepted the machine's connection. False when the machine was removed, so the relay drops it
+ * for good; refused while its owner's account is deactivated, so the relay makes it dial again later.
+ */
 export async function machineConnected(machineId: string, connectionId: string): Promise<boolean> {
   const now = new Date();
   const [row] = await db
     .update(machines)
     .set({ connectionId, connectedAt: now, lastSeenAt: now, updatedAt: now })
-    .where(eq(machines.id, machineId))
+    .where(and(eq(machines.id, machineId), ownerActive))
     .returning();
-  if (!row) return false;
+  if (!row) {
+    const [exists] = await db.select({ id: machines.id }).from(machines).where(eq(machines.id, machineId)).limit(1);
+    if (exists) throw new MachineRequestError(403, "The account this machine belongs to is deactivated");
+    return false;
+  }
   await publishMachinesChanged(await machineAudience(row.id, row.userId));
   return true;
 }

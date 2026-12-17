@@ -173,8 +173,9 @@ export class MachineTunnel extends DurableObject<Env> {
     server.serializeAttachment(attachment);
     this.send(server, { t: "registered", proto: RELAY_PROTOCOL, window: RELAY_STREAM_WINDOW });
     this.report(attachment, "connected", {}, (status) => {
-      // The API no longer knows this machine: it was removed, so its connection ends here.
+      // 404: the machine was removed, so its connection ends here. 403: refused for now; it dials again.
       if (status === 404) this.evict();
+      else if (status === 403) this.closeMachine(1012, "Cohub refused this machine for now");
     });
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -193,6 +194,10 @@ export class MachineTunnel extends DurableObject<Env> {
       this.evict();
       return json(200, { ok: true });
     }
+    if (action === "reconnect") {
+      this.closeMachine(1012, "Cohub asked this machine to reconnect");
+      return json(200, { ok: true });
+    }
     if (action === "sync") {
       const machine = this.machineSocket();
       return json(200, { ok: true, online: machine ? this.send(machine, { t: "sync" }) : false });
@@ -201,13 +206,18 @@ export class MachineTunnel extends DurableObject<Env> {
   }
 
   private evict() {
+    this.closeMachine(RELAY_CLOSE.revoked, "This machine was removed from Cohub");
+  }
+
+  private closeMachine(code: number, reason: string) {
     const machine = this.machineSocket();
     if (!machine) return;
     const attachment = machine.deserializeAttachment() as MachineAttachment;
     machine.serializeAttachment({ ...attachment, replaced: true } satisfies Attachment);
-    this.dropStreams("The machine was removed");
+    this.dropStreams(reason);
+    if (code !== RELAY_CLOSE.revoked) this.report(attachment, "disconnected", {});
     try {
-      machine.close(RELAY_CLOSE.revoked, "This machine was removed from Cohub");
+      machine.close(code, reason);
     } catch {
       // Already closed.
     }

@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { RELAY_AUDIENCE, RELAY_CALLBACK_AUDIENCE, type RelayScope } from "@cohub/protocol/relay";
+import { RELAY_AUDIENCE, RELAY_CALLBACK_AUDIENCE, type RelayControlAction, type RelayScope } from "@cohub/protocol/relay";
 
 export type RelayConfig = { url: string; secret: string };
 
@@ -58,5 +58,5 @@ function relayUrl(base: string, path: string, protocol: "http" | "ws") {
 export const relayMachineUrl = (base: string) => relayUrl(base, "/machine", "ws").toString();
 export const relaySessionUrl = (base: string, spaceId: string) => relayUrl(base, `/spaces/${spaceId}/session`, "ws").toString();
 export const relayFilesUrl = (base: string, spaceId: string) => relayUrl(base, `/spaces/${spaceId}/files`, "http");
-export const relayControlUrl = (base: string, machineId: string, action: "evict" | "sync") =>
+export const relayControlUrl = (base: string, machineId: string, action: RelayControlAction) =>
   relayUrl(base, `/internal/machines/${machineId}/${action}`, "http").toString();
