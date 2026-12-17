@@ -103,12 +103,14 @@ const locale = $derived(getLocale());
 // reader nears the top; mounted turns are never unmounted.
 const INITIAL_MOUNTED_TURNS = 2;
 const MOUNT_BATCH_TURNS = 3;
-const PRELOAD_VIEWPORTS = 3;
+const PRELOAD_VIEWPORTS = 1;
+const FILL_IDLE_TIMEOUT_MS = 200;
 
 let observedNodes = new Set<HTMLElement>();
 let farObserver: IntersectionObserver | null = null;
 let mountFrom = $state<number | null>(null);
 let fillFrame = 0;
+let fillIdle = 0;
 
 type TimelineScrollAnchor = {
 	itemKey: string;
@@ -236,12 +238,30 @@ $effect(() => {
 	if (turnStarts.length > 0 && mountFloor !== mountFrom) mountFrom = mountFloor;
 });
 
-function scheduleFill() {
-	fillFrame ||= requestAnimationFrame(() => void fillAbove());
+function cancelFill() {
+	cancelAnimationFrame(fillFrame);
+	if (fillIdle) cancelIdleCallback(fillIdle);
+	fillFrame = fillIdle = 0;
 }
 
+function runFill() {
+	cancelFill();
+	void fillAbove();
+}
+
+function scheduleFill(urgent = false) {
+	if (fillFrame) return;
+	if (urgent || typeof requestIdleCallback !== "function") {
+		cancelFill();
+		fillFrame = requestAnimationFrame(runFill);
+		return;
+	}
+	fillIdle ||= requestIdleCallback(runFill, { timeout: FILL_IDLE_TIMEOUT_MS });
+}
+
+const fillOnScroll = () => scheduleFill(true);
+
 async function fillAbove() {
-	fillFrame = 0;
 	const list = bindListEl;
 	if (
 		holdFill ||
@@ -272,11 +292,10 @@ $effect(() => {
 $effect(() => {
 	const list = bindListEl;
 	if (!list) return;
-	list.addEventListener("scroll", scheduleFill, { passive: true });
+	list.addEventListener("scroll", fillOnScroll, { passive: true });
 	return () => {
-		list.removeEventListener("scroll", scheduleFill);
-		cancelAnimationFrame(fillFrame);
-		fillFrame = 0;
+		list.removeEventListener("scroll", fillOnScroll);
+		cancelFill();
 	};
 });
 

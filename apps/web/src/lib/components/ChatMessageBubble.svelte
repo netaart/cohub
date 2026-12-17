@@ -660,9 +660,9 @@ function getTokenDisplayClass(percent: number | null) {
 }
 
 let bubble = $state<HTMLDivElement>();
-let bodyHeight = $state(0);
+let bodyRect = $state<DOMRectReadOnly>();
 let bodyExpanded = $state(false);
-const bodyCollapsible = $derived(bodyHeight > 400);
+const bodyCollapsible = $derived((bodyRect?.height ?? 0) > 400);
 
 async function toggleBody() {
 	bodyExpanded = !bodyExpanded;
@@ -776,7 +776,7 @@ function handleCopy(button: HTMLButtonElement) {
           class={collapsed ? 'max-h-[300px] overflow-clip mask-b-from-[calc(100%-64px)]' : ''}
           onfocusin={collapsed ? revealFocusedControl : undefined}
         >
-          <div bind:clientHeight={bodyHeight}>
+          <div bind:contentRect={bodyRect}>
             {@render messageBody()}
           </div>
         </div>

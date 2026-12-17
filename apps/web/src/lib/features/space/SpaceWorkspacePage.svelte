@@ -3091,6 +3091,7 @@ async function bootstrapSpace(currentSpaceId: string) {
 		}
 		if (routeSession) {
 			await sessionLoad;
+			if (spaceId !== currentSpaceId) return;
 			void sessionChat.loadTurnIndex(routeSession);
 		}
 	} catch {
