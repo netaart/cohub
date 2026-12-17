@@ -193,6 +193,7 @@ export type SessionTurnIndexItem = {
   intent?: SessionTurnIntent;
   harness?: HarnessKind;
   mode?: "chat";
+  cacheTtl?: "1h";
   systemPrompt?: { filename: string | null };
   userUuid?: string | null;
   authorProfile?: SessionTurnAuthorProfile | null;

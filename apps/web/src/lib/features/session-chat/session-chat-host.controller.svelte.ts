@@ -987,9 +987,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	);
 	// Re-evaluated when the estimated cache lifetime ends or the tab returns.
 	let cacheClock = $state(Date.now());
-	// Per chat: queued "compact first" choices and the Turn whose notice was dismissed.
-	let compactFirstBySessionId = $state<Record<string, boolean>>({});
-	let dismissedColdResendBySessionId = $state<Record<string, string>>({});
+	let skippedCompactBySessionId = $state<Record<string, string>>({});
 	const coldResendEligible = $derived(
 		Boolean(activeSessionId) &&
 			composerRunsLlm &&
@@ -1012,15 +1010,10 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		coldResendEstimate &&
 			activeSessionId &&
 			cacheClock >= coldResendEstimate.expiresAt &&
-			dismissedColdResendBySessionId[activeSessionId] !==
-				coldResendEstimate.turnId
+			skippedCompactBySessionId[activeSessionId] !== coldResendEstimate.turnId
 			? coldResendEstimate
 			: null,
 	);
-	const compactFirstQueued = $derived(
-		Boolean(activeSessionId && compactFirstBySessionId[activeSessionId]),
-	);
-	const compactFirst = $derived(coldResendEligible && compactFirstQueued);
 	$effect(() => {
 		const expiresAt = coldResendEstimate?.expiresAt;
 		if (expiresAt == null) return;
@@ -3851,9 +3844,8 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			return false;
 		}
 		const sentSystemPromptDraft = isChat ? systemPromptDraft : undefined;
-		// The queued choice applies even if the notice is hidden by a running Turn.
 		const sendCompactFirst =
-			!isNote && harness === "cohub" && compactFirstQueued;
+			!isNote && harness === "cohub" && Boolean(coldResend);
 		// Fail closed: a disconnected Runtime must never dispatch a local turn.
 		if (!isNote && !canUseHarness(harness)) {
 			setComposerError(m.runtime_harness_unavailable());
@@ -4270,11 +4262,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 				writeApprovalChoice(sentApprovalKey, null);
 				approvalChoices = { ...approvalChoices, [sentApprovalKey]: null };
 			}
-			if (sendCompactFirst && sessionId)
-				compactFirstBySessionId = {
-					...compactFirstBySessionId,
-					[sessionId]: false,
-				};
 			// The server accepted the prompt even if this host moved elsewhere.
 			// Invalidate before the UI-only early return so Recent revalidates later.
 			noteViewerActivity();
@@ -5679,20 +5666,10 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		get coldResend() {
 			return coldResend;
 		},
-		get compactFirst() {
-			return compactFirst;
-		},
-		setCompactFirst(value: boolean) {
-			if (!activeSessionId) return;
-			compactFirstBySessionId = {
-				...compactFirstBySessionId,
-				[activeSessionId]: value,
-			};
-		},
-		dismissColdResend() {
+		skipCompact() {
 			if (!activeSessionId || !coldResend) return;
-			dismissedColdResendBySessionId = {
-				...dismissedColdResendBySessionId,
+			skippedCompactBySessionId = {
+				...skippedCompactBySessionId,
 				[activeSessionId]: coldResend.turnId,
 			};
 		},

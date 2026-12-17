@@ -227,6 +227,7 @@ export type SessionTurnIndexRow = {
   intent: SessionTurnIntent;
   harness: string | null;
   mode?: string | null;
+  cacheTtl?: string | null;
   systemPromptFilename?: string | null;
   userUuid: string | null;
   startedAt: Date | string | null;
@@ -245,6 +246,7 @@ export type SessionTurnIndexRow = {
 
 export const turnIndexModeColumns = {
   mode: sql<string | null>`${sessionTurns.meta}->>'mode'`,
+  cacheTtl: sql<string | null>`${sessionTurns.meta}->'cacheControl'->>'ttl'`,
   systemPromptFilename: sql<string | null>`case when ${sessionTurns.executionKind} = 'system_prompt' then ${sessionTurns.meta}->>'filename' end`,
 };
 
@@ -257,6 +259,7 @@ export const toTurnIndexItem = (row: SessionTurnIndexRow): SessionTurnIndexItem 
   intent: row.intent,
   harness: resolveHarness({ harness: row.harness }),
   ...(row.mode === "chat" ? { mode: "chat" as const } : {}),
+  ...(row.cacheTtl === "1h" ? { cacheTtl: "1h" as const } : {}),
   ...(row.executionKind === "system_prompt" ? { systemPrompt: { filename: row.systemPromptFilename || null } } : {}),
   userUuid: row.userUuid ?? null,
   startedAt: row.startedAt ? toIso(row.startedAt) : null,

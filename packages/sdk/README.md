@@ -112,10 +112,11 @@ finite, non-negative number; other values throw `RangeError`. If you combine
 full Turns and index items, pass the full Turns first.
 
 The estimate returns `costUsd`, `contextTokens`, `expiresAt` (Unix milliseconds), and `turnId`
-for dismissing the notice. A model switch is treated as a cold cache. If there
+for remembering a skipped notice. A model switch is treated as a cold cache, and a chat Turn
+that requested `cacheControl.ttl: "1h"` uses the model's long cache lifetime. If there
 isn't enough usage, pricing, or cache lifetime data, the helper returns `null`.
-If the user chooses to compact, pass `compactFirst: true` with the next
-immediate agent message to the existing Cohub chat.
+Web compacts by default while the estimate is cold; to do the same, pass
+`compactFirst: true` with the next immediate agent message to the existing Cohub chat.
 
 ## Space files
 

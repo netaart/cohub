@@ -626,17 +626,10 @@ async function handleDraftDrop(event: DragEvent) {
 						</div>
 					</div>
 				{/if}
-				{#if !archivedSession}
-					{#if !shortViewport}
-						<PricingNotice models={announcedModels} />
-					{/if}
-					<SessionCacheNotice
-						coldResend={host.coldResend}
-						compactFirst={host.compactFirst}
-						oncompactfirst={host.setCompactFirst}
-						ondismiss={host.dismissColdResend}
-					/>
+				{#if !archivedSession && !shortViewport}
+					<PricingNotice models={announcedModels} />
 				{/if}
+				<SessionCacheNotice coldResend={host.coldResend} onskip={host.skipCompact} />
 				{#if activeSessionId}
 					<SessionAwaiting spaceId={host.spaceId} sessionId={activeSessionId} withApprovals={host.runtimeCatalog?.kind === "local"} asksKey={asksKey(activeSessionState?.session?.awaitingInput)} harnessOf={(turnId) => resolveTurnHarness(activeSessionState?.turns.find((turn) => turn.id === turnId) ?? activeSessionState?.turns.findLast((turn) => resolveTurnHarness(turn) !== "cohub"))} />
 				{/if}
