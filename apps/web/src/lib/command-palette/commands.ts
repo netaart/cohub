@@ -127,6 +127,7 @@ const SETTINGS_ALIASES: Record<SettingsSection, string[]> = {
 	billing: ["billing", "plan", "subscription", "balance", "credits"],
 	rules: ["rules", "user rules", "instructions"],
 	byok: ["byok", "providers", "codex", "chatgpt"],
+	machines: ["machines", "computers", "pair", "local"],
 };
 
 const SETTINGS_COMMANDS: CommandPaletteItem[] = SETTINGS_SECTIONS.map(

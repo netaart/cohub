@@ -1,0 +1,49 @@
+---
+title: 机器
+description: 将电脑与 Cohub 配对，把它的文件夹作为 Space 提供：Cohub 的 Agent 在云端处理这些文件夹，文件始终留在电脑上。
+seoDescription: 用 cohub machine up 将电脑与 Cohub 配对，经 Relay 把它的文件夹作为 Space 提供：Cohub 的 Agent 在云端处理这些文件夹，文件始终留在电脑上，电脑只发起出站连接；并可在设置 → 机器中查看在线状态、重命名或移除已配对的机器。
+---
+
+本页说明如何将电脑与 Cohub 配对、把它的文件夹作为 Space 提供，以及如何管理已配对的机器。Cohub 的 Agent 在云端运行并处理该文件夹；文件留在电脑上，电脑只发起出站连接。
+
+## 配对电脑
+
+在已登录 Cohub CLI 的电脑上：
+
+```bash
+npm install -g @neta-art/cohub-cli
+cohub machine up -d
+```
+
+对于未登录的电脑（例如服务器），打开 **设置 → 机器**（`/settings/machines`）并选择 **获取配对码**，或在其他地方运行 `cohub machine pair`，然后在那台电脑上运行显示的命令：
+
+```bash
+cohub machine up --pair ABCD-EFGH-JKMN
+```
+
+配对码只能使用一次，10 分钟内有效。机器以主机名命名；若你已有同名机器，会追加 `-2`、`-3`……可在设置中或用 `cohub machine rename` 重命名。
+
+`cohub machine up` 在前台运行，按 Ctrl-C 停止；`-d` 让它在后台运行，`cohub machine down` 停止它。
+
+## 提供文件夹
+
+在已配对的电脑上：
+
+```bash
+cohub machine serve ./project            # 以文件夹命名的新 Space
+cohub machine serve ./project -s <space> # 已有的本地 Space
+```
+
+每个文件夹提供一个 Space。已用 `cohub runtime up` 关联的文件夹沿用原来的 Space。机器在线时，该 Space 在设置 → 机器中显示为 **已提供**；**无法打开文件夹** 表示文件夹已被移动或删除。
+
+`cohub machine unserve ./project` 停止提供。Space 及其对话会保留，在再次由机器提供之前处于离线状态。
+
+## 各部分在哪里运行
+
+- Space 中的对话在云端运行 Cohub 的 Agent，其文件与命令工具经 Relay 以你在那台电脑上的用户身份作用于该文件夹。
+- 在网页中打开和下载文件时，经 Relay 直接从电脑读取，文件内容不经过 Cohub 的 API。
+- 每个 Space 有独立的文件监听与进程。电脑的屏幕和端口不会共享。
+
+## 移除机器
+
+在设置 → 机器中或用 `cohub machine rm <name>` 移除。它的 Space 会保留并处于离线状态，电脑会立即断开。在该电脑上运行 `rm` 还会删除本地凭据。
