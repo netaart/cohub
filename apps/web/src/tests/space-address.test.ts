@@ -27,6 +27,10 @@ test("friendly paths parse only outside platform and public routes", () => {
 		address: { username: "alice", slug: "notes" },
 		rest: "/sessions/1",
 	});
+	assert.deepEqual(parseSpaceAddressPath("/Alice/Notes/sessions/AbC"), {
+		address: { username: "alice", slug: "notes" },
+		rest: "/sessions/AbC",
+	});
 	assert.equal(parseSpaceAddressPath("/spaces/abc"), null);
 	assert.equal(parseSpaceAddressPath("/dev/board"), null);
 	assert.equal(parseSpaceAddressPath("/alice/notes/w/app"), null);
@@ -56,6 +60,12 @@ test("links and the address bar use confirmed addresses only", () => {
 		canonicalSpaceLocation(url("/spaces/x/sessions/s1?turn=2"), "x"),
 		{
 			replace: "/alice/notes/sessions/s1?turn=2",
+		},
+	);
+	assert.deepEqual(
+		canonicalSpaceLocation(url("/Alice/Notes/sessions/s1"), "x"),
+		{
+			replace: "/alice/notes/sessions/s1",
 		},
 	);
 });

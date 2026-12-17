@@ -21,6 +21,12 @@ export const load: PageServerLoad = async ({
 	url,
 	setHeaders,
 }) => {
+	// Public identifiers are lowercase; mixed-case links land on the canonical address.
+	const canonicalPathname = url.pathname.toLowerCase();
+	if (canonicalPathname !== url.pathname) {
+		setHeaders({ "cache-control": SLUG_REDIRECT_CACHE_CONTROL });
+		redirect(308, `${canonicalPathname}${url.search}`);
+	}
 	const path = {
 		username: params.username,
 		spaceSlug: params.spaceSlug,

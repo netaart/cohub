@@ -30,6 +30,7 @@ import {
 	offerAppOpen,
 	openAppFromPage,
 } from "#lib/features/app/cohub-host.ts";
+import { publicSlugRedirectLocation } from "#lib/public-slug-redirect.ts";
 import { sdk } from "#lib/sdk.ts";
 import { goto } from "$app/navigation";
 import { page } from "$app/state";
@@ -371,10 +372,14 @@ $effect(() => {
 			version: version ?? undefined,
 		})
 		.then((detail) => {
-			if (!cancelled) {
-				clientDetail = detail;
-				clientLoading = false;
+			if (cancelled) return;
+			const location = publicSlugRedirectLocation(detail.redirectTo, page.url);
+			if (location) {
+				void goto(location, { replaceState: true });
+				return;
 			}
+			clientDetail = detail;
+			clientLoading = false;
 		})
 		.catch((err: unknown) => {
 			if (cancelled) return;
