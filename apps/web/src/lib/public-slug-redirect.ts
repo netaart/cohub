@@ -4,7 +4,7 @@
  */
 export function publicSlugRedirectLocation(
 	redirectTo: unknown,
-	url: URL,
+	url: Pick<URL, "origin" | "pathname" | "search">,
 ): string | null {
 	if (typeof redirectTo !== "string") return null;
 	const pathname = new URL(redirectTo, url.origin).pathname;
