@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AssistantMessage } from "@earendil-works/pi-ai";
+import { getAssistantRetryOutcome } from "../runtime/assistant-retry.js";
 import { isRetryableProviderError } from "../runtime/provider-errors.js";
 
 const http2Error = "Error Code upstream_http2_stream_error: Upstream HTTP/2 stream failed";
@@ -22,6 +23,29 @@ function assistantError(errorMessage: string): AssistantMessage {
     },
   };
 }
+
+test("retries placeholder blocks within the same budget as an empty message", () => {
+  const message = assistantError("");
+  message.stopReason = "stop";
+  message.content = [{ type: "text", text: "" }, { type: "thinking", thinking: "" }];
+  assert.equal(getAssistantRetryOutcome(message, 0).retryDelayMs, 1000);
+  assert.equal(getAssistantRetryOutcome(message, 1).retryDelayMs, 2000);
+  assert.equal(getAssistantRetryOutcome(message, 2).retryReason, "retry_exhausted");
+  for (const block of [
+    { type: "text", text: "answer" }, { type: "thinking", thinking: "", redacted: true },
+    { type: "toolCall", id: "call", name: "read", arguments: {} },
+  ] satisfies AssistantMessage["content"]) {
+    message.content = [block];
+    assert.equal(getAssistantRetryOutcome(message, 0).shouldRetry, false);
+  }
+  message.stopReason = "error";
+  message.errorMessage = "LLM returned an empty assistant message after streaming completed.";
+  assert.equal(getAssistantRetryOutcome(message, 0).shouldRetry, false);
+  message.content = [];
+  assert.equal(getAssistantRetryOutcome(message, 0).shouldRetry, true);
+  message.stopReason = "aborted";
+  assert.equal(getAssistantRetryOutcome(message, 0).shouldRetry, false);
+});
 
 test("retries upstream HTTP/2 stream failures and blocked replays unless aborted", () => {
   for (const errorMessage of [http2Error, "upstream_http2_stream_error", "Upstream HTTP/2 stream failed"]) {
