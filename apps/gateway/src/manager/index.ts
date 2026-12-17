@@ -50,7 +50,7 @@ export class GatewayManager {
   private readonly onStaleNodesPruned?: GatewayManagerOptions["onStaleNodesPruned"];
   private syncInFlight = false;
 
-  private listeners = new Map<string, { rev: number; listener: ConnectorListener }>();
+  private listeners = new Map<string, { rev: number; channels?: string; listener: ConnectorListener }>();
 
   constructor(options: GatewayManagerOptions = {}) {
     // 优先使用 k8s 的 pod name (如 gateway-0)，回退到 hostname，再回退到随机生成的 id
@@ -142,16 +142,22 @@ export class GatewayManager {
       for (const connectionId of [...this.listeners.keys()]) {
         if (!(connectionId in assigned)) await this.stopListener(connectionId);
       }
-      const due = Object.entries(assigned)
-        .flatMap(([connectionId, raw]) => {
-          try {
-            return [{ connectionId, task: JSON.parse(raw) as GatewayListenerTask }];
-          } catch {
-            logger.error(`[Manager] Unreadable listener task for connection ${connectionId}, skipping`);
-            return [];
-          }
-        })
-        .filter(({ connectionId, task }) => this.listeners.get(connectionId)?.rev !== task.rev);
+      const tasks = Object.entries(assigned).flatMap(([connectionId, raw]) => {
+        try {
+          return [{ connectionId, task: JSON.parse(raw) as GatewayListenerTask }];
+        } catch {
+          logger.error(`[Manager] Unreadable listener task for connection ${connectionId}, skipping`);
+          return [];
+        }
+      });
+      for (const { connectionId, task } of tasks) {
+        const active = this.listeners.get(connectionId);
+        if (active?.rev !== task.rev || active.channels === task.channels) continue;
+        active.channels = task.channels;
+        forgetListener(connectionId);
+        active.listener.channelsChanged?.();
+      }
+      const due = tasks.filter(({ connectionId, task }) => this.listeners.get(connectionId)?.rev !== task.rev);
       // A cold node starts every listener at once; each asks the API for its sign-in.
       for (let index = 0; index < due.length; index += START_CONCURRENCY) {
         await Promise.all(due.slice(index, index + START_CONCURRENCY).map(async ({ connectionId, task }) => {
@@ -173,7 +179,7 @@ export class GatewayManager {
       const factory = listenerFactories[task.connector];
       if (!factory) throw new Error(`No listener for connector ${task.connector}`);
       const signIn = task.connector === "github" ? { credentials: {} } : await requestListenerSignIn(connectionId);
-      this.listeners.set(connectionId, { rev: task.rev, listener: factory(createListenerContext(connectionId, task, signIn.credentials)) });
+      this.listeners.set(connectionId, { rev: task.rev, channels: task.channels, listener: factory(createListenerContext(connectionId, task, signIn.credentials)) });
     } catch (error) {
       // Left out of the map, so the next sync tries again.
       logger.error(`[Manager] Error starting listener for ${connectionId}:`, error);

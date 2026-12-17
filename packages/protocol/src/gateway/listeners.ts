@@ -25,6 +25,7 @@ export type GatewayListenerTask = {
   connector: ChannelConnectorId;
   rev: number;
   userId: string;
+  channels?: string;
 };
 
 /** A Space channel as the listener routes to it. `scope` lists the chats it covers; null covers the rest. */

@@ -1,5 +1,5 @@
-import type { ConnectionEventType } from "@cohub/protocol";
-import type { ChannelConfig, GatewayInboundEvent, PlannedGatewayOutboundCommand } from "@cohub/protocol/gateway";
+import type { ChannelSenderRole, ConnectionEventType } from "@cohub/protocol";
+import type { ChannelConfig, GatewayInboundEvent, GatewayListenerChannel, PlannedGatewayOutboundCommand } from "@cohub/protocol/gateway";
 
 export class OutboundDeliveryUnknownError extends Error {
   override name = "OutboundDeliveryUnknownError";
@@ -40,7 +40,7 @@ export type ListenerEvent = {
   type: Exclude<ConnectionEventType, "message">;
   scope: string[];
   messageId?: string | null;
-  actor?: { id: string; name?: string | null } | null;
+  actor?: { id: string; name?: string | null; role?: ChannelSenderRole | null } | null;
   data: Record<string, unknown>;
 };
 
@@ -48,6 +48,8 @@ export type ListenerContext = {
   /** The connection it listens on; names its health and stored state. */
   id: string;
   credentials: Record<string, unknown>;
+  /** Every Space channel on the connection, read afresh; throws rather than answer with none when it cannot read them. */
+  channels(): Promise<GatewayListenerChannel[]>;
   /** The Space channel that owns a conversation, whatever the message says. */
   route(scope: string[]): Promise<Admission | null>;
   /** The Space channel that answers this message, or null when nobody does: ask before doing any work for it. */
@@ -62,6 +64,7 @@ export type ListenerContext = {
 export interface ConnectorListener {
   destroy(): void;
   receive?(payload: unknown): Promise<void>;
+  channelsChanged?(): void;
   deliver(cmd: PlannedGatewayOutboundCommand, admission: Admission, context?: GatewayOutboundContext): Promise<GatewayOutboundResult>;
 }
 

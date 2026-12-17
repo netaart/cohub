@@ -247,6 +247,7 @@ GitHub channels receive repository events without opening Chats. `chatId` is low
 | `message.deleted` | A message was deleted | A message was recalled | — | A message was deleted |
 | `reaction.added`, `reaction.removed` | Yes | Yes | In groups where the bot is an administrator, and direct chats | In channels the app is in |
 | `interaction` | A button or select menu on the bot's message | A button, select or form on the bot's card (`data.value` is the element's value) | A button with data on the bot's message (`data.value`) | A button or menu on the app's message (`data.actionId`, `data.value`) |
+| `command` | A slash command the channel declares | — | — | — |
 | `bot.added`, `bot.removed` | The bot joined or left a server | The bot was added to or removed from a group | The bot was added to or removed from a group, or started or blocked in a direct chat | The app joined or left a channel |
 | `member.joined`, `member.left` | Server members (needs the Server Members intent) | Group members | Group members (the bot must be an administrator) | Channel members |
 | `direct.opened` | — | Someone opened a direct chat with the bot | — | — |
@@ -268,7 +269,29 @@ run: |
     --input "$(jq -n --arg chat "$chat" --arg text "Approved: $value" '{receiveId:$chat,text:$text}')"
 ```
 
-`COHUB_HOOK_CONNECTION_EVENT` is JSON: `{ connectionId, connector, type, chatId, messageId, actor: { id, name }, data }`. `on.chats` works as for `connection.message`; `on.types` rejects unknown types.
+`COHUB_HOOK_CONNECTION_EVENT` is JSON: `{ connectionId, connector, type, chatId, messageId, actor: { id, name, role }, data }`. `actor.role` is `owner`, `admin` or `member` when the platform says, else `null`. `on.chats` works as for `connection.message`; `on.types` rejects unknown types.
+
+A Discord channel's [slash commands](/docs/collaborate/channels#discord-slash-commands) arrive as `command` events. `data` holds the command `name`, its `options` by name (users, roles and channels as `{ id, name }`, attachments as `{ id, name, contentType, size, url }`), the `guildId`, and the `token` the hook answers with:
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: connection.event
+  types: [command]
+  connections: [discord_bot]
+run: |
+  token=$(jq -r .data.token <<<"$COHUB_HOOK_CONNECTION_EVENT")
+  prompt=$(jq -r .data.options.prompt <<<"$COHUB_HOOK_CONNECTION_EVENT")
+  if ./generate.sh "$prompt" image.png; then
+    cohub spaces channels run "$COHUB_HOOK_CONNECTION_ID" reply_command_file \
+      --input "$(jq -n --arg token "$token" '{token:$token}')" --file image.png
+  else
+    cohub spaces channels run "$COHUB_HOOK_CONNECTION_ID" reply_command \
+      --input "$(jq -n --arg token "$token" '{token:$token,content:"Try again later"}')"
+  fi
+```
+
+An attachment option is downloaded with `download_attachment --input '{"url":"…"}' --output <path>`. If `data.truncated` is `true`, the options were too long to pass on; `data.token` is still there, so answer in your own words.
 
 - An event in a chat reaches the Space whose channel answers that chat. One outside any chat (a document or calendar change) reaches only the Space whose channel has no chat list, if there is one.
 - Events never open a Chat.

@@ -178,6 +178,7 @@ cohub -s <space> spaces channels unbind feishu_bot
 | `inbound.requireMentionInGuild` | Discord | 设为 `false` 时，服务器消息无需 `@提及` 也会应答（默认 `true`） |
 | `inbound.requireMentionInGroup` | 飞书 / Lark、QQ、Telegram、Slack | 设为 `false` 时，群消息无需 `@提及` 也会应答（默认 `true`） |
 | `inbound.chat` | 全部 | 设为 `false` 时只在 Hook 中处理消息，见 [Hook 与允许的动作](#hook-与允许的动作)（默认 `true`） |
+| `commands` | Discord | 机器人注册的斜杠命令，见 [Discord 原生斜杠命令](#discord-原生斜杠命令) |
 | `outbound.showThinking`、`outbound.showToolCalls` | Discord、飞书 / Lark、Telegram、Slack | 回复生成过程中展示思考过程与工具调用（默认关闭） |
 | `outbound.renderMode`（`card` 或 `post`） | 飞书 / Lark | 回复的呈现形式（默认 `post`） |
 | `outbound.showIntermediateStatus` | 微信 | 在最终回复之前发送进度消息（默认关闭） |
@@ -271,6 +272,42 @@ cohub -s support spaces channels set feishu_bot --all-chats
 | `/model [provider/model_id]` | 不带参数时查看当前模型及全部可用（非隐藏）模型列表；带 `provider/model_id` 时切换当前会话模型 |
 | `/models` | 列出可用模型（`/model` 的别名） |
 
+### Discord 原生斜杠命令
+
+Discord 渠道可以声明自己的斜杠命令。Discord 会在 `/` 菜单里显示它们，并给出参数提示和可选值；服务器管理员可以在 **服务器设置 → 整合** 里决定每个命令谁能用。每次使用都会以 `command` [渠道事件](/zh/docs/extend/hooks-and-webhooks#渠道事件) 交给 Space 的 Hook。Cohub 不会在聊天里发任何文字，机器人说的每句话都来自你的 Hook。
+
+```bash
+cohub -s <space> spaces channels set discord_bot --config '{
+  "inbound": { "chat": false },
+  "commands": [
+    { "name": "imagine", "description": "生成图片",
+      "options": [
+        { "name": "prompt", "type": "string", "required": true, "max": 1000 },
+        { "name": "image", "type": "attachment", "description": "参考图" },
+        { "name": "ratio", "type": "string", "choices": ["1:1", "16:9", { "name": "竖屏", "value": "9:16" }] } ] },
+    { "name": "quota", "description": "今日剩余次数", "ephemeral": true },
+    { "name": "reset", "description": "清零某人的次数", "adminOnly": true,
+      "options": [{ "name": "user", "type": "user", "required": true }] }
+  ] }'
+```
+
+| 字段 | 含义 |
+| --- | --- |
+| `name`、`description` | 最多 32 个小写字母、数字、`-` 或 `_`（也可用中文），以及 Discord 显示的说明 |
+| `options[].type` | `string`、`integer`、`number`、`boolean`、`user`、`channel`、`role` 或 `attachment` |
+| `options[].required` | 必填参数要排在可选参数前面 |
+| `options[].choices` | 最多 25 个值，或 `{ "name", "value" }`，用于 `string`、`integer`、`number` 参数 |
+| `options[].min`、`options[].max` | 数字的取值范围，或字符串的长度范围（单个字符串最长 6000，同一命令的字符串参数合计最长 12000） |
+| `ephemeral` | 只有执行命令的人能看到回复 |
+| `adminOnly` | 默认只有管理员能看到和使用，管理员可以在「整合」里再放开给其他身份组 |
+
+- `commands` 是完整列表：每次在 `--config` 里写它都会整体替换，`"commands": []` 会全部撤掉。保存时 Cohub 就会校验声明。
+- 改动后约十秒内机器人会重新注册命令，不需要重连。如果 Discord 拒绝，渠道的健康状态会写明原因。
+- 一个机器人服务多个 Space 时会注册所有 Space 的命令，所以不同 Space 声明同名命令时必须写得完全一样。在没有声明该命令的 Space 所负责的聊天里执行它，不会有任何反应。
+- 上面的内置命令只在机器人至少有一个渠道会创建 Chat（`inbound.chat` 不是 `false`）时注册。声明的命令与内置命令同名时，以声明的为准。
+
+命令执行期间，Discord 会显示机器人「正在思考」。Hook 用 `reply_command`（文字）或 `reply_command_file`（文件，可附文字）回复，并传入事件里的 `data.token`；再次调用会替换之前的回复。先在渠道上允许这两个动作。请在 15 分钟内回复，生成失败时也要回复，否则 Discord 会显示机器人未响应。
+
 ## Hook 与允许的动作
 
 渠道接收的每条消息（私聊消息，或通过提及规则的群消息）同时也是 Space Hook 的 `connection.message` 事件。Hook 可以记录、分流消息，或按自己的逻辑回复。过滤字段、环境变量与示例见 [Space Hooks 与 Webhooks](/zh/docs/extend/hooks-and-webhooks#渠道消息)。
@@ -291,7 +328,7 @@ cohub -s <space> spaces channels run feishu_bot reply_message \
 | 连接器 | 动作 |
 | --- | --- |
 | `feishu_bot` | `send_message`、`reply_message`、`get_message`、`edit_message`、`recall_message`、`list_messages`、`add_reaction`、`remove_reaction`、`list_chats`、`get_chat`、`list_chat_members`、`send_file`、`upload_file`、`download_resource` |
-| `discord_bot` | `send_message`、`edit_message`、`delete_message`、`list_messages`、`add_reaction`、`remove_reaction`、`list_channels`、`get_channel`、`create_thread`、`send_file`、`download_attachment` |
+| `discord_bot` | `send_message`、`edit_message`、`delete_message`、`list_messages`、`add_reaction`、`remove_reaction`、`list_channels`、`get_channel`、`create_thread`、`send_file`、`download_attachment`、`reply_command`、`reply_command_file` |
 | `dingtalk_bot` | `send_message`、`send_file`、`recall_message`、`download_file` |
 | `slack_bot` | `send_message`、`update_message`、`delete_message`、`add_reaction`、`remove_reaction`、`list_messages`、`get_thread`、`list_channels`、`get_user`、`send_file`、`download_file` |
 | `telegram_bot` | `send_message`、`edit_message`、`delete_message`、`set_reaction`、`pin_message`、`get_chat`、`get_chat_member`、`send_file`、`download_file` |

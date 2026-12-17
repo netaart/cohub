@@ -179,6 +179,7 @@ cohub -s <space> spaces channels unbind feishu_bot
 | `inbound.requireMentionInGuild` | Discord | `false` answers server messages without an `@mention` (default `true`) |
 | `inbound.requireMentionInGroup` | Feishu / Lark, QQ, Telegram, Slack | `false` answers group messages without an `@mention` (default `true`) |
 | `inbound.chat` | All | `false` handles messages only in hooks, see [Hooks and allowed actions](#hooks-and-allowed-actions) (default `true`) |
+| `commands` | Discord | Slash commands the bot registers, see [Discord slash commands](#discord-slash-commands) |
 | `outbound.showThinking`, `outbound.showToolCalls` | Discord, Feishu / Lark, Telegram, Slack | Show thinking and tool calls while a reply is in progress (default off) |
 | `outbound.renderMode` (`card` or `post`) | Feishu / Lark | How replies are rendered (default `post`) |
 | `outbound.showIntermediateStatus` | WeChat | Send progress updates before the final reply (default off) |
@@ -272,6 +273,42 @@ Users messaging the bot from an external platform can send built-in slash comman
 | `/model [provider/model_id]` | With no argument, list the current model and available non-hidden models; with `provider/model_id`, switch the model for the current conversation |
 | `/models` | Alias for listing models via `/model` |
 
+### Discord slash commands
+
+A Discord channel can declare its own slash commands. Discord shows them in its `/` menu with their options and choices, and server admins choose who may use each one under **Server Settings → Integrations**. Each use reaches the Space's hooks as a `command` [connection event](/docs/extend/hooks-and-webhooks#connection-events). Cohub posts nothing in the chat, so everything the bot says comes from your hook.
+
+```bash
+cohub -s <space> spaces channels set discord_bot --config '{
+  "inbound": { "chat": false },
+  "commands": [
+    { "name": "imagine", "description": "Generate an image",
+      "options": [
+        { "name": "prompt", "type": "string", "required": true, "max": 1000 },
+        { "name": "image", "type": "attachment", "description": "Reference image" },
+        { "name": "ratio", "type": "string", "choices": ["1:1", "16:9", { "name": "Portrait", "value": "9:16" }] } ] },
+    { "name": "quota", "description": "Uses left today", "ephemeral": true },
+    { "name": "reset", "description": "Reset someone's uses", "adminOnly": true,
+      "options": [{ "name": "user", "type": "user", "required": true }] }
+  ] }'
+```
+
+| Field | Meaning |
+| --- | --- |
+| `name`, `description` | Up to 32 lowercase letters, digits, `-` or `_`, and the description Discord shows |
+| `options[].type` | `string`, `integer`, `number`, `boolean`, `user`, `channel`, `role` or `attachment` |
+| `options[].required` | Required options come before optional ones |
+| `options[].choices` | Up to 25 values, or `{ "name", "value" }` pairs, for `string`, `integer` and `number` options |
+| `options[].min`, `options[].max` | Bounds for numbers, or lengths for strings (a string takes up to 6000; a command's strings together up to 12000) |
+| `ephemeral` | Only the person who ran the command sees the answer |
+| `adminOnly` | Hidden from members without Administrator until an admin allows more roles under Integrations |
+
+- `commands` is the whole list: each `--config` that names it replaces it, and `"commands": []` removes them all. Cohub checks the declarations when you save them.
+- The bot registers its commands within about ten seconds, without reconnecting. If Discord refuses them, the channel's health says why.
+- A bot serving several Spaces registers every Space's commands, so Spaces that declare the same name must declare it the same way. A command run in a chat whose Space did not declare it does nothing.
+- The built-in commands above are registered only while one of the bot's channels opens Chats (`inbound.chat` is not `false`). A declared command with a built-in's name replaces it.
+
+While a command runs, Discord shows the bot thinking. The hook answers with `reply_command` (text) or `reply_command_file` (a file with optional text), passing the event's `data.token`; running either again replaces the answer. Allow both actions on the channel first. Answer within 15 minutes, including when the work fails, or Discord shows that the bot did not respond.
+
 ## Hooks and allowed actions
 
 Every message a channel admits (a direct message, or a group message that passes the mention rule) is also a `connection.message` event for the Space's hooks. A hook can log it, route it, or answer it with its own logic. See [Space Hooks & Webhooks](/docs/extend/hooks-and-webhooks#connection-messages) for the filters, variables, and an example.
@@ -292,7 +329,7 @@ cohub -s <space> spaces channels run feishu_bot reply_message \
 | Connector | Actions |
 | --- | --- |
 | `feishu_bot` | `send_message`, `reply_message`, `get_message`, `edit_message`, `recall_message`, `list_messages`, `add_reaction`, `remove_reaction`, `list_chats`, `get_chat`, `list_chat_members`, `send_file`, `upload_file`, `download_resource` |
-| `discord_bot` | `send_message`, `edit_message`, `delete_message`, `list_messages`, `add_reaction`, `remove_reaction`, `list_channels`, `get_channel`, `create_thread`, `send_file`, `download_attachment` |
+| `discord_bot` | `send_message`, `edit_message`, `delete_message`, `list_messages`, `add_reaction`, `remove_reaction`, `list_channels`, `get_channel`, `create_thread`, `send_file`, `download_attachment`, `reply_command`, `reply_command_file` |
 | `dingtalk_bot` | `send_message`, `send_file`, `recall_message`, `download_file` |
 | `slack_bot` | `send_message`, `update_message`, `delete_message`, `add_reaction`, `remove_reaction`, `list_messages`, `get_thread`, `list_channels`, `get_user`, `send_file`, `download_file` |
 | `telegram_bot` | `send_message`, `edit_message`, `delete_message`, `set_reaction`, `pin_message`, `get_chat`, `get_chat_member`, `send_file`, `download_file` |

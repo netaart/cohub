@@ -201,7 +201,7 @@ run: |
     --input "$(jq -n --arg chat "$chat" --arg text "Approved: $value" '{receiveId:$chat,text:$text}')"
 ```
 
-`COHUB_HOOK_CONNECTION_EVENT` is JSON: `{ connectionId, connector, type, chatId, messageId, actor: { id, name }, data }`; `COHUB_HOOK_CONNECTION_EVENT_TYPE` is its `type`. Types are listed in [Connections → Events](./connections.md#events); `on.types` rejects unknown ones. An event in a chat reaches the Space whose channel answers that chat; one outside any chat (a document or calendar change) reaches the Space whose channel covers the rest (the one without a chat list), if any. Like messages, events are written outside Cohub: what a hook runs for them acts on the bot only through the channel's allowed actions, and a `prompt` hook gets the event quoted and marked as such.
+`COHUB_HOOK_CONNECTION_EVENT` is JSON: `{ connectionId, connector, type, chatId, messageId, actor: { id, name, role }, data }` (`role` is `owner`, `admin` or `member` when the platform says, else `null`); a Discord `command` event is answered with `reply_command` or `reply_command_file` and its `data.token`; `COHUB_HOOK_CONNECTION_EVENT_TYPE` is its `type`. Types are listed in [Connections → Events](./connections.md#events); `on.types` rejects unknown ones. An event in a chat reaches the Space whose channel answers that chat; one outside any chat (a document or calendar change) reaches the Space whose channel covers the rest (the one without a chat list), if any. Like messages, events are written outside Cohub: what a hook runs for them acts on the bot only through the channel's allowed actions, and a `prompt` hook gets the event quoted and marked as such.
 
 ## Trigger
 

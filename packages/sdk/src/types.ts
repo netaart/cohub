@@ -116,6 +116,9 @@ export type {
   ChannelHealthReasonCode,
   ChannelRuntimeState,
   DiscordChannelConfig,
+  DiscordCommand,
+  DiscordCommandOption,
+  DiscordCommandOptionType,
   FeishuChannelConfig,
 } from "@cohub/protocol/gateway/types";
 

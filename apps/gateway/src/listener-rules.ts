@@ -67,7 +67,7 @@ export function connectionEvent(connection: { id: string; connector: ChannelConn
       type: event.type,
       chatId: event.scope[0] ?? null,
       messageId: event.messageId ?? null,
-      actor: event.actor ? { id: event.actor.id, name: event.actor.name ?? null } : null,
+      actor: event.actor ? { id: event.actor.id, name: event.actor.name ?? null, role: event.actor.role ?? null } : null,
       data: boundedEventData(event.data),
     } satisfies ConnectionEventPayload,
   };

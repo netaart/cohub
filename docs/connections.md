@@ -86,6 +86,7 @@ The chat bridge (a message opens a Chat, the reply goes back) and [Space hooks](
 | `message.deleted` | message deleted | message recalled | message deleted | |
 | `reaction.added`, `reaction.removed` | ✓ | ✓ | ✓ | direct chats, and groups where the bot is an administrator |
 | `interaction` | button or select menu on the bot's message | button, select or form on the bot's card | button or menu on the bot's message (Interactivity) | button with data on the bot's message |
+| `command` | a slash command the channel declares | | | |
 | `bot.added`, `bot.removed` | server joined or left | group joined or left | channel joined or left | group joined or left, direct chat started or blocked |
 | `member.joined`, `member.left` | server members, with the Server Members intent | group members | channel members | group members, where the bot is an administrator |
 | `direct.opened` | | someone opened a direct chat | | |
@@ -95,7 +96,7 @@ A listener reports each one to `context.event({ id, type, scope, messageId, acto
 
 Feishu delivers every event to the app, over the bot's long connection: an event arrives only while a Space listens on that app's `feishu_bot` connection, and only after the app adds it under **Events & Callbacks** (each event's description names the Feishu event). Document and calendar events also need a subscription per document or calendar, made with the user's identity (`feishu` actions `subscribe_document_events`, `subscribe_calendar_events`). Those actions declare `heardBy: "feishu_bot"`: they fail with `connection_listener_missing` (409) unless the same user has a `feishu_bot` connection of the same app (`ConnectorDefinition.app`) that a Space listens on for all chats (no scope), since that is where events outside chats go.
 
-**One listener per connection.** The API writes to Redis which node listens on which connection and the Space channels of each (`packages/protocol/src/gateway/listeners.ts`); gateway nodes follow that, and ask the API for the sign-in when they start a listener (`POST /internal/gateway/listener-sign-in`), so credentials are never in Redis. A connection that is signed in again restarts its listener (renewed tokens do not); one whose sign-in the service refuses is marked `needs_reauth`.
+**One listener per connection.** The API writes to Redis which node listens on which connection and the Space channels of each (`packages/protocol/src/gateway/listeners.ts`); gateway nodes follow that, and ask the API for the sign-in when they start a listener (`POST /internal/gateway/listener-sign-in`), so credentials are never in Redis. A connection that is signed in again restarts its listener (renewed tokens do not); one whose sign-in the service refuses is marked `needs_reauth`. The task also carries a digest of the connection's channels: when only that changes, the node tells the running listener (`channelsChanged`) instead of restarting it.
 
 **Routing.** A listener reports each message's `scope`: the chat, then what encloses it (thread, channel, server). The message goes to the Space channel whose `scope` names one of those ids, else to the one without a scope. Scopes of one connection do not overlap, and at most one channel is unscoped. The mention rule (`config.inbound.requireMentionIn…`) is applied in the gateway before any work.
 
@@ -106,6 +107,12 @@ Feishu delivers every event to the app, over the bot's long connection: an event
 `POST /api/spaces/<space>/channels/<connection>/actions/<action> { input }` runs an allowed action as the connection's owner. It accepts members who can run commands in the Space and the Space's own executions (agent turns, scheduled prompts, hooks); not Apps, App viewers or delegated prompts. Channel Chats cannot call it except for explicitly enabled Discord replies. `actions` is empty until the owner allows some.
 
 `config.inbound.chat: false` keeps messages out of Chats, for a Space that only handles them in hooks: the listener then sends no typing signal and fetches no attachments.
+
+### Discord slash commands
+
+`config.commands` declares a Discord channel's slash commands (`packages/protocol/src/gateway/discord-commands.ts`). The API validates them on write, refuses them on other connectors, and refuses a name another Space's channel on the same bot declares differently. A bot registers one global set for all its channels: every declared command, plus the built-ins while any channel has `inbound.chat` on, a declared name replacing a built-in. The listener bulk-overwrites the set on ready and on `channelsChanged`, only when it differs from what it last registered; a refusal marks the channel degraded.
+
+A use routed to a channel that declares it is deferred (ephemeral when `ephemeral`) and raised as a `command` event: `actor` with the sender's `role`, `data: { name, options, guildId, token }`. The interaction token answers that one interaction for 15 minutes; `reply_command` and `reply_command_file` edit the deferred response with it, so the hook writes every visible word. A use no channel answers is acknowledged and deleted without text.
 
 ### Discord replies
 

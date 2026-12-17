@@ -31,7 +31,7 @@ export const isChannelConnectorId = (value: unknown): value is ChannelConnectorI
  */
 export const CONNECTION_EVENT_TYPES = {
   dingtalk_bot: ["message"],
-  discord_bot: ["message", "message.deleted", "reaction.added", "reaction.removed", "interaction", "bot.added", "bot.removed", "member.joined", "member.left"],
+  discord_bot: ["message", "message.deleted", "reaction.added", "reaction.removed", "interaction", "command", "bot.added", "bot.removed", "member.joined", "member.left"],
   feishu_bot: [
     "message",
     "message.deleted",

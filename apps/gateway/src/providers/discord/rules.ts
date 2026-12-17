@@ -58,3 +58,23 @@ export function reactionEvent(
     data: { emoji: { name: facts.emoji.name, id: facts.emoji.id } },
   };
 }
+
+type CommandOption = {
+  name: string;
+  value?: string | number | boolean;
+  user?: { id: string; username: string } | null;
+  role?: { id: string; name: string } | null;
+  channel?: { id: string; name?: string | null } | null;
+  attachment?: { id: string; name: string; contentType: string | null; size: number; url: string } | null;
+};
+
+export function commandOptionsOf(options: readonly CommandOption[]): Record<string, unknown> {
+  return Object.fromEntries(options.map((option) => {
+    const { attachment, user, role, channel } = option;
+    if (attachment) return [option.name, { id: attachment.id, name: attachment.name, contentType: attachment.contentType, size: attachment.size, url: attachment.url }];
+    if (user) return [option.name, { id: user.id, name: user.username }];
+    if (role) return [option.name, { id: role.id, name: role.name }];
+    if (channel) return [option.name, { id: channel.id, name: channel.name ?? null }];
+    return [option.name, option.value ?? null];
+  }));
+}

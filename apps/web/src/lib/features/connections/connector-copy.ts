@@ -137,6 +137,7 @@ const EVENT_LABELS: Record<ConnectionEventType, (locale: Locale) => string> = {
 	"reaction.removed": (locale) =>
 		m.connections_event_reaction_removed({}, { locale }),
 	interaction: (locale) => m.connections_event_interaction({}, { locale }),
+	command: (locale) => m.connections_event_command({}, { locale }),
 	"bot.added": (locale) => m.connections_event_bot_added({}, { locale }),
 	"bot.removed": (locale) => m.connections_event_bot_removed({}, { locale }),
 	"member.joined": (locale) =>

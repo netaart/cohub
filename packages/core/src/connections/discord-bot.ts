@@ -11,6 +11,7 @@ import {
   type ConnectorContext,
   type ConnectorDefinition,
   type ConnectorEventDefinition,
+  type ConnectorUpload,
 } from "./connector.js";
 import { DISCORD_API, discordAvatarUrl, snowflake, type DiscordUser } from "./discord.js";
 import { ConnectionError } from "./errors.js";
@@ -105,6 +106,44 @@ const postOf = (input: { content?: string; replyTo?: string }) => ({
   ...(input.replyTo ? { message_reference: { message_id: input.replyTo, fail_if_not_exists: false } } : {}),
 });
 
+async function replyCommand(context: ConnectorContext, input: { token: string; content?: string }, upload: ConnectorUpload | null) {
+  const applicationId = context.settings.applicationId || (await discord<{ id: string }>(context, "/applications/@me")).id;
+  const payload = {
+    content: input.content ?? "",
+    allowed_mentions: ALLOWED_MENTIONS,
+    attachments: upload ? [{ id: 0, filename: upload.name }] : [],
+  };
+  let body: unknown = payload;
+  if (upload) {
+    const form = new FormData();
+    form.set("payload_json", JSON.stringify(payload));
+    form.set("files[0]", uploadBlob(upload), upload.name);
+    body = form;
+  }
+  return sent(await discord<DiscordMessage>(context, `/webhooks/${applicationId}/${encodeURIComponent(input.token)}/messages/@original`, { method: "PATCH", body }));
+}
+
+const commandToken = z.string().regex(/^[^\s/?#]{20,1000}$/, "must be the token of a command event").describe("data.token of the command event");
+
+function fileNameOf(url: URL) {
+  const name = url.pathname.split("/").at(-1) || "attachment";
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
+async function downloadFromCdn(context: ConnectorContext, href: string, name: string) {
+  const url = new URL(href);
+  if (url.protocol !== "https:" || !CDN_HOSTS.includes(url.hostname)) {
+    throw new ConnectionError(502, CODES.providerError, `${url.hostname} is not Discord's CDN; the attachment was not fetched`);
+  }
+  const response = await context.fetch(url, { signal: context.signal });
+  if (!response.ok) throw new ServiceResponseError(response.status, `Discord's CDN answered ${response.status} for ${name}`, null);
+  return downloadOf(response, name);
+}
+
 const emoji = z.string().trim().min(1).max(100).describe("A unicode emoji such as 👍, or a custom emoji as name:id (or <:name:id> as messages write it)");
 
 const messageRef = { channelId: snowflake.describe("The channel or thread id"), messageId: snowflake };
@@ -130,6 +169,10 @@ const EVENTS = {
   },
   interaction: {
     description: "Someone pressed a button or picked from a select menu on a message the bot sent; data has the component's customId, componentType (button or select) and the picked values. Discord is answered right away, so the user sees no error. Discord event INTERACTION_CREATE.",
+    scopes: [],
+  },
+  command: {
+    description: "Someone ran one of the slash commands the channel config declares. data has the command name, its options by name (users, roles and channels as { id, name }; attachments as { id, name, contentType, size, url }), the guildId, and the token to answer with: Discord shows the bot thinking until reply_command or reply_command_file answers, within 15 minutes. actor.role is the person's role in the server. Discord event INTERACTION_CREATE.",
     scopes: [],
   },
   "bot.added": {
@@ -220,6 +263,25 @@ export const discordBotConnector: ConnectorDefinition = {
         form.set("payload_json", JSON.stringify({ ...postOf(input), attachments: [{ id: 0, filename: upload.name }] }));
         form.set("files[0]", uploadBlob(upload), upload.name);
         return sent(await discord<DiscordMessage>(context, `/channels/${input.channelId}/messages`, { method: "POST", body: form }));
+      },
+    }),
+    reply_command: defineAction({
+      description: "Answer a command event with text, replacing the bot's thinking indicator, or the earlier answer when run again. Mentions work as in send_message.",
+      effect: "write",
+      scopes: [],
+      input: z.object({ token: commandToken, content: z.string().min(1).max(2000) }),
+      async run(context, input) {
+        return replyCommand(context, input, null);
+      },
+    }),
+    reply_command_file: defineAction({
+      description: "Answer a command event with a file and optional text, replacing the bot's thinking indicator, or the earlier answer when run again. Images and videos show inline; Discord takes up to 10 MB per file (more in boosted servers).",
+      effect: "write",
+      scopes: [],
+      file: "upload",
+      input: z.object({ token: commandToken, content: z.string().min(1).max(2000).optional() }),
+      async run(context, input, file) {
+        return replyCommand(context, input, requireUpload(file));
       },
     }),
     list_messages: defineAction({
@@ -321,22 +383,25 @@ export const discordBotConnector: ConnectorDefinition = {
       },
     }),
     download_attachment: defineAction({
-      description: "Download a file attached to a message, by the attachment id list_messages gives.",
+      description: "Download a file attached to a message, by the attachment id list_messages gives, or one passed to a slash command, by the url its command event gives.",
       effect: "read",
       scopes: [],
       file: "download",
-      input: z.object({ ...messageRef, attachmentId: snowflake }),
+      input: z.object({
+        channelId: snowflake.optional().describe("The channel or thread id"),
+        messageId: snowflake.optional(),
+        attachmentId: snowflake.optional(),
+        url: z.url().optional().describe("A command event's attachment url, instead of channelId, messageId and attachmentId"),
+      }).refine(
+        (input) => input.url ? !(input.channelId || input.messageId || input.attachmentId) : Boolean(input.channelId && input.messageId && input.attachmentId),
+        "Pass channelId, messageId and attachmentId, or url",
+      ),
       async run(context, input) {
+        if (input.url) return downloadFromCdn(context, input.url, fileNameOf(new URL(input.url)));
         const message = await discord<DiscordMessage>(context, `/channels/${input.channelId}/messages/${input.messageId}`);
         const attachment = message.attachments.find((candidate) => candidate.id === input.attachmentId);
         if (!attachment) throw invalid(`Message ${input.messageId} has no attachment ${input.attachmentId}`);
-        const url = new URL(attachment.url);
-        if (url.protocol !== "https:" || !CDN_HOSTS.includes(url.hostname)) {
-          throw new ConnectionError(502, CODES.providerError, `Discord gave attachment ${attachment.id} a URL outside its CDN (${url.hostname}); it was not fetched`);
-        }
-        const response = await context.fetch(url, { signal: context.signal });
-        if (!response.ok) throw new ServiceResponseError(response.status, `Discord's CDN answered ${response.status} for attachment ${attachment.id}`, null);
-        return downloadOf(response, attachment.filename);
+        return downloadFromCdn(context, attachment.url, attachment.filename);
       },
     }),
   },

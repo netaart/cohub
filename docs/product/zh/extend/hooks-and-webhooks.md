@@ -247,6 +247,7 @@ GitHub 渠道只接收仓库事件，不开启会话。`chatId` 为小写的 `ow
 | `message.deleted` | 消息被删除 | 消息被撤回 | — | 消息被删除 |
 | `reaction.added`、`reaction.removed` | 支持 | 支持 | 私聊，以及机器人是管理员的群 | 应用所在的频道 |
 | `interaction` | 机器人消息上的按钮或下拉菜单 | 机器人卡片上的按钮、下拉选择或表单（`data.value` 是该组件的值） | 机器人消息上带 data 的按钮（`data.value`） | 应用消息上的按钮或菜单（`data.actionId`、`data.value`） |
+| `command` | 渠道声明的斜杠命令 | — | — | — |
 | `bot.added`、`bot.removed` | 机器人加入或离开服务器 | 机器人被拉进或移出群 | 机器人被拉进或移出群，或在私聊中被启动或屏蔽 | 应用加入或离开频道 |
 | `member.joined`、`member.left` | 服务器成员（需要 Server Members 特权 Intent） | 群成员 | 群成员（机器人需是管理员） | 频道成员 |
 | `direct.opened` | — | 有人打开了与机器人的单聊 | — | — |
@@ -268,7 +269,29 @@ run: |
     --input "$(jq -n --arg chat "$chat" --arg text "Approved: $value" '{receiveId:$chat,text:$text}')"
 ```
 
-`COHUB_HOOK_CONNECTION_EVENT` 是一段 JSON：`{ connectionId, connector, type, chatId, messageId, actor: { id, name }, data }`。`on.chats` 的用法与 `connection.message` 相同；`on.types` 写了未知类型会被拒绝。
+`COHUB_HOOK_CONNECTION_EVENT` 是一段 JSON：`{ connectionId, connector, type, chatId, messageId, actor: { id, name, role }, data }`。平台提供身份时 `actor.role` 为 `owner`、`admin` 或 `member`，否则为 `null`。`on.chats` 的用法与 `connection.message` 相同；`on.types` 写了未知类型会被拒绝。
+
+Discord 渠道声明的[斜杠命令](/zh/docs/collaborate/channels#discord-原生斜杠命令)以 `command` 事件到达。`data` 包含命令名 `name`、按参数名排列的 `options`（用户、身份组和频道是 `{ id, name }`，附件是 `{ id, name, contentType, size, url }`）、`guildId`，以及回复时要用的 `token`：
+
+```yaml
+schema: cohub.space-hook.v1
+on:
+  event: connection.event
+  types: [command]
+  connections: [discord_bot]
+run: |
+  token=$(jq -r .data.token <<<"$COHUB_HOOK_CONNECTION_EVENT")
+  prompt=$(jq -r .data.options.prompt <<<"$COHUB_HOOK_CONNECTION_EVENT")
+  if ./generate.sh "$prompt" image.png; then
+    cohub spaces channels run "$COHUB_HOOK_CONNECTION_ID" reply_command_file \
+      --input "$(jq -n --arg token "$token" '{token:$token}')" --file image.png
+  else
+    cohub spaces channels run "$COHUB_HOOK_CONNECTION_ID" reply_command \
+      --input "$(jq -n --arg token "$token" '{token:$token,content:"稍后再试"}')"
+  fi
+```
+
+附件参数用 `download_attachment --input '{"url":"…"}' --output <path>` 下载。如果 `data.truncated` 为 `true`，说明参数太长没能传过来；`data.token` 仍在，可以用你自己的文案回复。
 
 - 发生在某个外部会话里的事件，交给应答该外部会话的渠道所在的 Space；不属于任何外部会话的事件（文档或日历变更）只交给外部会话列表留空的那个渠道所在的 Space（如果有）。
 - 事件不会创建 Chat。

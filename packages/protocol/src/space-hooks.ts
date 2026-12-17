@@ -73,7 +73,7 @@ export type ConnectionEventPayload = {
   type: string;
   chatId: string | null;
   messageId: string | null;
-  actor: { id: string; name: string | null } | null;
+  actor: ChannelSender | null;
   data: Record<string, unknown>;
 };
 

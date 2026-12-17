@@ -2,7 +2,7 @@ import { CONNECTORS } from "@cohub/core/connections";
 import { spaceChannels, userConnections } from "@cohub/db";
 import { createLogger } from "@cohub/infra/logging";
 import { isChannelConnectorId, SPACE_CHANNEL_ERROR_CODES as CODES, type SpaceChannelErrorCode } from "@cohub/protocol";
-import type { ChannelConfig } from "@cohub/protocol/gateway";
+import { DISCORD_COMMANDS_MAX, discordApplicationCommands, discordCommandBody, discordCommandsOf, type ChannelConfig } from "@cohub/protocol/gateway";
 import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { announceChannels } from "./channel-events.js";
 import { syncListeners } from "./channel-listeners.js";
@@ -69,6 +69,21 @@ async function assertScopeFree(tx: Tx, channel: Pick<SpaceChannelRow, "spaceId" 
   if (taken) throw new SpaceChannelError(409, CODES.chatTaken, `Another Space's channel already covers ${taken}`, taken);
 }
 
+async function assertCommands(tx: Tx, channel: { spaceId: string; connectionId: string; config: ChannelConfig | null }, connector: string) {
+  const commands = discordCommandsOf(channel.config);
+  if (connector !== "discord_bot") {
+    if (commands.length > 0) throw new SpaceChannelError(400, CODES.inputInvalid, "Only Discord channels declare slash commands");
+    return;
+  }
+  const others = await tx.select({ config: spaceChannels.config }).from(spaceChannels)
+    .where(and(eq(spaceChannels.connectionId, channel.connectionId), ne(spaceChannels.spaceId, channel.spaceId)));
+  const declared = new Map(others.flatMap((other) => discordCommandsOf(other.config as ChannelConfig | null)).map((command) => [command.name, JSON.stringify(discordCommandBody(command))]));
+  const clash = commands.find((command) => declared.has(command.name) && declared.get(command.name) !== JSON.stringify(discordCommandBody(command)));
+  if (clash) throw new SpaceChannelError(409, CODES.inputInvalid, `Another Space's channel on this bot declares /${clash.name} differently. Declare it the same way, or use another name.`);
+  const total = discordApplicationCommands([...others.map((other) => ({ config: other.config as ChannelConfig | null })), channel]).length;
+  if (total > DISCORD_COMMANDS_MAX) throw new SpaceChannelError(400, CODES.inputInvalid, `This bot would register ${total} slash commands; Discord takes at most ${DISCORD_COMMANDS_MAX}`);
+}
+
 /** Serializes binds of one bot account, across the Cohub accounts that connected it, and against its disconnect. */
 async function lockConnection(tx: Tx, userId: string, connectionId: string) {
   const [connection] = await tx.select().from(userConnections)
@@ -105,8 +120,10 @@ export async function insertSpaceChannel(tx: Tx, input: { userId: string; spaceI
   if (existing) throw new SpaceChannelError(409, CODES.alreadyBound, "This connection is already a channel of the Space");
   const scope = normalizedScope(connection, input.scope);
   await assertScopeFree(tx, { ...input, scope });
+  const config = connection.connector === "github" ? { inbound: { chat: false } } : input.config as ChannelConfig | null;
+  await assertCommands(tx, { ...input, config }, connection.connector);
   const [channel] = await tx.insert(spaceChannels)
-    .values({ spaceId: input.spaceId, connectionId: input.connectionId, config: connection.connector === "github" ? { inbound: { chat: false } } : input.config, scope, actions: input.actions ?? [] })
+    .values({ spaceId: input.spaceId, connectionId: input.connectionId, config, scope, actions: input.actions ?? [] })
     .returning();
   return channel as SpaceChannelRow;
 }
@@ -129,6 +146,11 @@ export async function updateSpaceChannel(input: { userId: string; spaceId: strin
       .where(and(eq(spaceChannels.spaceId, input.spaceId), eq(spaceChannels.connectionId, input.connectionId))).limit(1);
     if (!current) throw new SpaceChannelError(404, CODES.notBound, "channel not bound to this space");
     if (input.patch.scope !== undefined) await assertScopeFree(tx, { ...current, scope: input.patch.scope });
+    if (input.patch.config !== undefined) {
+      const [connection] = await tx.select({ connector: userConnections.connector }).from(userConnections)
+        .where(eq(userConnections.id, current.connectionId)).for("update").limit(1);
+      await assertCommands(tx, { ...current, config: input.patch.config }, connection?.connector ?? "");
+    }
     const [updated] = await tx.update(spaceChannels)
       .set({
         ...(input.patch.config !== undefined ? { config: input.patch.config } : {}),

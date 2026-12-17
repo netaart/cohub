@@ -56,6 +56,7 @@ A channel binds a connection to a Space. Messages open Chats; GitHub events trig
   cohub spaces channels bind feishu_bot
   cohub spaces channels bind feishu_bot --chat oc_1a2b3c
   cohub spaces channels set feishu_bot --config '{"inbound":{"requireMentionInGroup":false}}'
+  cohub spaces channels set discord_bot --config '{"commands":[{"name":"imagine","description":"Generate an image","options":[{"name":"prompt","type":"string","required":true}]}]}'
 
 Hooks see each message as a connection.message event. What the Space's hooks, scheduled
 prompts and agents may do with the bot is the list of connector actions its owner allows:
@@ -126,7 +127,7 @@ prompts and agents may do with the bot is the list of connector actions its owne
     .option("--repo <name...>", "GitHub: listen only to these owner/repo names or organizations")
     .option("--chat <id...>", "Only these chats, threads or servers")
     .option("--all-chats", "Every chat no other Space's channel names")
-    .option("--config <json>", "Config keys to merge in, or null to clear the config")
+    .option("--config <json>", "Config keys to merge in (commands replace the whole list), or null to clear the config")
     .option("--action <name...>", "The connector actions the Space may run on it, replacing the current list")
     .option("--no-actions", "Allow no actions")
     .option("--json", "Output as JSON")

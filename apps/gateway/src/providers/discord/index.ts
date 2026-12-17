@@ -1,7 +1,7 @@
 import {
-  ApplicationCommandOptionType,
   Client,
   Events,
+  MessageFlags,
   type AnyThreadChannel,
   type ChatInputCommandInteraction,
   type GuildMember,
@@ -11,17 +11,17 @@ import {
   type PartialGuildMember,
   type PartialMessageReaction,
   type PartialUser,
+  type RESTPostAPIChatInputApplicationCommandsJSONBody,
   type User,
 } from "discord.js";
 import { randomUUID } from "node:crypto";
 import { chatKindOf } from "@cohub/protocol";
 import type { ContentBlock } from "@cohub/protocol/core";
-import type { DiscordChannelConfig, GatewayInboundEvent } from "@cohub/protocol/gateway";
+import { discordApplicationCommands, discordCommandsOf, type DiscordChannelConfig, type DiscordCommand, type GatewayInboundEvent } from "@cohub/protocol/gateway";
 import type { PlannedGatewayOutboundCommand } from "@cohub/protocol/gateway";
 import type { Admission, ConnectorListener, GatewayOutboundContext, ListenerContext, ListenerEvent } from "../base.js";
 import { deliverDiscordReply, DISCORD_NATIVE_COMMAND_MESSAGE_PREFIX } from "./outbound.js";
-import { clientOptionsOf, rawInboundEvent, reactionEvent, scopeOf, senderRole } from "./rules.js";
-import { GATEWAY_CHANNEL_COMMAND_SPECS } from "@cohub/protocol/gateway";
+import { clientOptionsOf, commandOptionsOf, rawInboundEvent, reactionEvent, scopeOf, senderRole } from "./rules.js";
 import { conversationCreateEvent } from "../../bus.js";
 import { resolveChannelCommand } from "../../channel-commands.js";
 import { getTurnMessageExternalRef, setTurnMessageExternalRef } from "../../redis.js";
@@ -61,6 +61,8 @@ const buildDiscordBindingKey = (message: Message) => {
 const buildDiscordBindingKeyForChannel = (channelId: string) => `discord:conversation:${channelId}`;
 
 const DISCORD_RAW_EVENT_MAX_ENTRIES = 1_000;
+const COMMANDS_RETRY_MS = 60_000;
+const FAILED = "failed";
 
 const buildDiscordSourceChannel = (input: {
   isDM: boolean;
@@ -189,6 +191,10 @@ export class DiscordListener implements ConnectorListener {
   }
 
   private readonly rawInboundEvents = new Map<string, unknown>();
+  private commandsSync = Promise.resolve();
+  private registeredCommands: string | null = null;
+  private declaredCommands = new Set<string>();
+  private commandsRetry: ReturnType<typeof setTimeout> | null = null;
 
   private storeRawInboundEvent(id: string, event: unknown) {
     if (this.rawInboundEvents.size >= DISCORD_RAW_EVENT_MAX_ENTRIES) {
@@ -230,9 +236,8 @@ export class DiscordListener implements ConnectorListener {
           guildCount: readyClient.guilds.cache.size,
         },
       }).catch(() => undefined);
-      this.registerNativeCommands().catch((error) => {
-        logger.warn(`[Discord:${this.id}] Failed to register native commands:`, error);
-      });
+      this.registeredCommands = null;
+      this.channelsChanged();
     });
 
     this.client.on(Events.Debug, (message) => {
@@ -686,32 +691,75 @@ export class DiscordListener implements ConnectorListener {
     return [...blocks, ...ingested.blocks];
   }
 
-  private async registerNativeCommands() {
-    if (!this.client.application) {
-      logger.warn(`[Discord:${this.id}] Application unavailable; native command registration skipped`);
-      return;
-    }
+  public channelsChanged() {
+    if (this.commandsRetry) clearTimeout(this.commandsRetry);
+    this.commandsRetry = null;
+    this.commandsSync = this.commandsSync.then(() => this.registerCommands());
+  }
 
-    await this.client.application.commands.set(GATEWAY_CHANNEL_COMMAND_SPECS.map((command) => ({
-      name: command.name,
-      description: command.description,
-      options: command.name === "model" || command.name === "models"
-        ? [{ type: ApplicationCommandOptionType.String, name: "model", description: "Provider/model ID or default; omit to list models." }]
-        : [],
-    })));
-    logger.info(`[Discord:${this.id}] Native commands registered: ${GATEWAY_CHANNEL_COMMAND_SPECS.map((command) => command.slash).join(", ")}`);
+  private async registerCommands() {
+    const application = this.client.application;
+    if (!application || !this.client.isReady()) return;
+    const failed = this.registeredCommands === FAILED;
+    try {
+      const channels = await this.context.channels();
+      this.declaredCommands = new Set(channels.flatMap((channel) => discordCommandsOf(channel.config).map((command) => command.name)));
+      const commands = discordApplicationCommands(channels);
+      const key = JSON.stringify(commands);
+      if (key === this.registeredCommands) return;
+      await application.commands.set(commands as RESTPostAPIChatInputApplicationCommandsJSONBody[]);
+      this.registeredCommands = key;
+      logger.info(`[Discord:${this.id}] Slash commands registered: ${commands.map((command) => `/${command.name}`).join(", ") || "none"}`);
+      if (failed) await markChannelReady(this.id).catch(() => undefined);
+    } catch (error) {
+      logger.warn(`[Discord:${this.id}] Failed to register slash commands:`, error);
+      this.registeredCommands = FAILED;
+      if (this.client.isReady()) this.commandsRetry = setTimeout(() => this.channelsChanged(), COMMANDS_RETRY_MS);
+      await markChannelDegraded(this.id, error).catch(() => undefined);
+    }
+  }
+
+  /** Answers without a word, for a command that is not this channel's: Discord fails it unless answered. */
+  private async dismiss(interaction: ChatInputCommandInteraction) {
+    await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+    await interaction.deleteReply();
+  }
+
+  private async reportCommand(interaction: ChatInputCommandInteraction, command: DiscordCommand, scope: string[]) {
+    await interaction.deferReply(command.ephemeral ? { flags: MessageFlags.Ephemeral } : {});
+    this.report({
+      id: `command:${interaction.id}`,
+      type: "command",
+      scope,
+      messageId: null,
+      actor: {
+        id: interaction.user.id,
+        name: interaction.user.username,
+        role: senderRole(interaction.user.id, interaction.guild?.ownerId, interaction.memberPermissions),
+      },
+      data: {
+        name: interaction.commandName,
+        options: commandOptionsOf(interaction.options.data),
+        guildId: interaction.guildId,
+        token: interaction.token,
+      },
+    });
   }
 
   private async handleCommandInteraction(interaction: ChatInputCommandInteraction, providerEvent: unknown) {
-    const model = interaction.options.getString("model");
-    const command = resolveChannelCommand(`/${interaction.commandName}${typeof model === "string" ? ` ${model}` : ""}`);
-    if (!command) return;
-
     const channelId = interaction.channelId;
     const channel = interaction.channel;
     const isDM = channel?.isDMBased?.() ?? !interaction.guildId;
     const isThread = channel?.isThread?.() ?? false;
     const parentConversationId = isThread && channel && "parentId" in channel ? (channel.parentId ?? null) : null;
+    const scope = scopeOf(channelId, parentConversationId, interaction.guildId);
+    const admission = await this.context.route(scope);
+    const declared = admission && discordCommandsOf(admission.config).find((candidate) => candidate.name === interaction.commandName);
+    if (declared) return this.reportCommand(interaction, declared, scope);
+    const model = interaction.options.get("model")?.value;
+    const command = admission?.chat && !this.declaredCommands.has(interaction.commandName) ? resolveChannelCommand(`/${interaction.commandName}${typeof model === "string" ? ` ${model}` : ""}`) : null;
+    if (!admission || !command) return this.dismiss(interaction);
+
     const channelName = channel && "name" in channel ? channel.name ?? null : null;
     const parentChannelName =
       isThread && channel && "parent" in channel && channel.parent && "name" in channel.parent
@@ -728,15 +776,8 @@ export class DiscordListener implements ConnectorListener {
       fallbackId: channelId,
     });
 
-    const admission = await this.context.route(scopeOf(channelId, parentConversationId, interaction.guildId));
-    if (!admission) return;
-    if (!admission.chat) {
-      await interaction.reply({ content: "This bot takes no commands here.", ephemeral: true }).catch(() => undefined);
-      return;
-    }
-
     if (!interaction.deferred && !interaction.replied) {
-      await interaction.reply({ content: "Command received.", ephemeral: true }).catch((error) => {
+      await interaction.reply({ content: "Command received.", flags: MessageFlags.Ephemeral }).catch((error) => {
         logger.warn(`[Discord:${this.id}] Failed to acknowledge command interaction:`, error);
       });
     }
@@ -841,6 +882,7 @@ export class DiscordListener implements ConnectorListener {
 
   public destroy() {
     logger.info(`[Discord:${this.id}] Destroying Discord client...`);
+    if (this.commandsRetry) clearTimeout(this.commandsRetry);
     this.client.destroy();
     logger.info(`[Discord:${this.id}] Discord client destroyed`);
   }

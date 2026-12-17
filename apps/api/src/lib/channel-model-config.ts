@@ -14,9 +14,10 @@ import { listByokRuntimeProviders } from "@cohub/core/byok";
 import { loadSpaceModModelLayers } from "@cohub/core/space-mods";
 import { withByokProviders } from "@cohub/model-runtime/byok";
 import { createLogger } from "@cohub/infra/logging";
-import type { ChannelConfig } from "@cohub/protocol/gateway";
+import { discordCommandsSchema, type ChannelConfig } from "@cohub/protocol/gateway";
 import type { InferSelectModel } from "drizzle-orm";
 import { eq } from "drizzle-orm";
+import * as z from "zod";
 import { spaces } from "@cohub/db";
 import type { db as dbClient } from "../db/index.js";
 import { config } from "../config.js";
@@ -151,6 +152,11 @@ export function parseChannelConfigPatch(value: unknown): ChannelConfig | null {
       throw new Error("model must use provider and id");
     }
     next.model = normalizeChannelModelConfig(config.model);
+  }
+  if ("commands" in config) {
+    const commands = discordCommandsSchema.safeParse(config.commands);
+    if (!commands.success) throw new Error(`commands are invalid:\n${z.prettifyError(commands.error)}`);
+    next.commands = commands.data;
   }
   return next as ChannelConfig;
 }

@@ -112,6 +112,7 @@ export function createListenerContext(id: string, task: GatewayListenerTask, cre
   return {
     id,
     credentials,
+    channels: () => channelsOf(id, true),
     route,
     async admit(facts) {
       rememberChats(id, facts);

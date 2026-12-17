@@ -168,10 +168,16 @@ async function syncNow(only?: string[]): Promise<ListenerSyncStats> {
         spaceId: channel.spaceId,
         scope: channel.scope,
         config: (channel.config as ChannelConfig | null) ?? null,
-      } satisfies GatewayListenerChannel));
-      const task: GatewayListenerTask = { connector: connection.connector, rev: connection.signedInAt.getTime(), userId: connection.userId };
+      } satisfies GatewayListenerChannel)).sort((a, b) => a.id.localeCompare(b.id));
+      const serialized = JSON.stringify(listenerChannels);
+      const task: GatewayListenerTask = {
+        connector: connection.connector,
+        rev: connection.signedInAt.getTime(),
+        userId: connection.userId,
+        channels: createHash("sha256").update(serialized).digest("base64url").slice(0, 16),
+      };
       const pipeline = redis.multi()
-        .set(gatewayListenerChannelsKey(id), JSON.stringify(listenerChannels))
+        .set(gatewayListenerChannelsKey(id), serialized)
         .hset(gatewayNodeListenersKey(nodeId), id, JSON.stringify(task))
         .hset(GATEWAY_LISTENER_ROUTING_KEY, id, nodeId);
       if (routed && routed !== nodeId) {

@@ -14,6 +14,26 @@ export type BaseChannelConfig = {
   };
 };
 
+export type DiscordCommandOptionType = "string" | "integer" | "number" | "boolean" | "user" | "channel" | "role" | "attachment";
+
+export type DiscordCommandOption = {
+  name: string;
+  description?: string;
+  type: DiscordCommandOptionType;
+  required?: boolean;
+  choices?: Array<string | number | { name: string; value: string | number }>;
+  min?: number;
+  max?: number;
+};
+
+export type DiscordCommand = {
+  name: string;
+  description: string;
+  options?: DiscordCommandOption[];
+  ephemeral?: boolean;
+  adminOnly?: boolean;
+};
+
 export type DiscordChannelConfig = BaseChannelConfig & {
   inbound?: {
     requireMentionInGuild?: boolean;
@@ -22,6 +42,7 @@ export type DiscordChannelConfig = BaseChannelConfig & {
     showThinking?: boolean;
     showToolCalls?: boolean;
   };
+  commands?: DiscordCommand[];
 };
 
 export type FeishuChannelConfig = BaseChannelConfig & {
