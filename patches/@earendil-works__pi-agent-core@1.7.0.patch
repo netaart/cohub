@@ -1,7 +1,25 @@
 diff --git a/dist/agent-loop.js b/dist/agent-loop.js
-index cf5c4200c557dc8aac150c0903e21f64e24ccea1..fcb488f453f03d2bf5124537bd3070c955bdb007 100644
+index cf5c4200c557dc8aac150c0903e21f64e24ccea1..72dd7a826c5a3282568e882f20fbd9854254567b 100644
 --- a/dist/agent-loop.js
 +++ b/dist/agent-loop.js
+@@ -34,7 +34,7 @@ export function agentLoopContinue(context, config, signal, streamFn) {
+     if (context.messages.length === 0) {
+         throw new Error("Cannot continue: no messages in context");
+     }
+-    if (context.messages[context.messages.length - 1].role === "assistant") {
++    if (context.messages[context.messages.length - 1].role === "assistant" && !config.resumeToolCalls) {
+         throw new Error("Cannot continue from message role: assistant");
+     }
+     const stream = createAgentStream();
+@@ -65,7 +65,7 @@ export async function runAgentLoopContinue(context, config, emit, signal, stream
+     if (context.messages.length === 0) {
+         throw new Error("Cannot continue: no messages in context");
+     }
+-    if (context.messages[context.messages.length - 1].role === "assistant") {
++    if (context.messages[context.messages.length - 1].role === "assistant" && !config.resumeToolCalls) {
+         throw new Error("Cannot continue from message role: assistant");
+     }
+     const newMessages = [];
 @@ -86,6 +86,22 @@ async function runLoop(initialContext, newMessages, initialConfig, signal, emit,
      let config = initialConfig;
      let lastCompletedTurn;
@@ -96,7 +114,7 @@ index cf5c4200c557dc8aac150c0903e21f64e24ccea1..fcb488f453f03d2bf5124537bd3070c9
          await emitToolExecutionEnd(finalized, emit);
          const toolResultMessage = createToolResultMessage(finalized);
 diff --git a/dist/agent.d.ts b/dist/agent.d.ts
-index 0147d05470d36019e0db0bf236fa0046f384a9a3..0438d0a198d1b7d409cbce0d0db27d66e44adf41 100644
+index 0147d05470d36019e0db0bf236fa0046f384a9a3..8a557a056922a48faff41221a768cb4a8c7c2feb 100644
 --- a/dist/agent.d.ts
 +++ b/dist/agent.d.ts
 @@ -122,6 +122,12 @@ export declare class Agent {
@@ -105,7 +123,7 @@ index 0147d05470d36019e0db0bf236fa0046f384a9a3..0438d0a198d1b7d409cbce0d0db27d66
      prompt(input: string, images?: ImageContent[]): Promise<void>;
 +    /**
 +     * Resume a run that suspended at a tool call. The host first appends the suspended call's
-+     * result. With "continue", the calls after it run as the rest of that batch and the loop goes on;
++     * result, or leaves the call open to run it again. With "continue", the calls after it run as the rest of that batch and the loop goes on;
 +     * with "end", the host has closed every call and the run ends after that batch.
 +     */
 +    resumeToolCalls(mode?: "continue" | "end"): Promise<void>;
@@ -113,24 +131,26 @@ index 0147d05470d36019e0db0bf236fa0046f384a9a3..0438d0a198d1b7d409cbce0d0db27d66
      continue(): Promise<void>;
      private normalizePromptInput;
 diff --git a/dist/agent.js b/dist/agent.js
-index e34d91afe7aa539ffff9f886352b02f23a1a51ea..00846af3b3d4a03d54405ebdbfcfe894e5d2f5d9 100644
+index e34d91afe7aa539ffff9f886352b02f23a1a51ea..8db971e76481868ee8eb22e1a573d98889f215b8 100644
 --- a/dist/agent.js
 +++ b/dist/agent.js
-@@ -274,6 +274,22 @@ export class Agent {
+@@ -274,6 +274,24 @@ export class Agent {
          }
          await this.runContinuation();
      }
 +    /**
 +     * Resume a run that suspended at a tool call. The host first appends the suspended call's
-+     * result; the calls after it run as the rest of that batch, then the loop goes on.
++     * result, or leaves the call open to run it again; the calls still without a result run as the
++     * rest of that batch, then the loop goes on.
 +     */
 +    async resumeToolCalls(mode = "continue") {
 +        if (this.activeRun) {
 +            throw new Error("Agent is already processing. Wait for completion before resuming.");
 +        }
 +        const lastMessage = this._state.messages[this._state.messages.length - 1];
-+        if (lastMessage?.role !== "toolResult") {
-+            throw new Error("Cannot resume tool calls: the transcript does not end with a tool result");
++        const openBatch = lastMessage?.role === "assistant" && lastMessage.content.some((c) => c.type === "toolCall");
++        if (lastMessage?.role !== "toolResult" && !openBatch) {
++            throw new Error("Cannot resume tool calls: the transcript does not end in a tool batch");
 +        }
 +        await this.runWithLifecycle(async (signal) => {
 +            await runAgentLoopContinue(this.createContextSnapshot(), { ...this.createLoopConfig(), resumeToolCalls: mode }, (event) => this.processEvents(event), signal, this.streamFunction);

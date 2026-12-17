@@ -1,4 +1,4 @@
-import { createAskService } from "@cohub/core/asks";
+import { claimAskCall, createAskService } from "@cohub/core/asks";
 import { publishSessionAwaitingInput } from "./awaiting-input.js";
 import { enqueueAgentTurnJob } from "./agent-turn-queue.js";
 import { createBatchDrizzlePermissionStore } from "@cohub/core/permissions";
@@ -8,6 +8,7 @@ import { ASK_SYSTEM_JOBS, NOTIFICATION_SEND_JOB, type AskContinueJobData, type N
 import { config } from "./config.js";
 import { db } from "./db/index.js";
 import { getSessionDomainServices } from "./session-services.js";
+import { redisCommandClient } from "./redis.js";
 import { isSpaceSuspended } from "./space-suspension.js";
 
 const queue = createBullmqQueue<AskContinueJobData | NotificationSendJobData>(COHUB_SYSTEM_QUEUE, {
@@ -30,4 +31,5 @@ export const askService = createAskService({
   wakeSession: ({ spaceId, sessionId }) => enqueueAgentTurnJob({ spaceId, sessionId, reason: "ask" }),
   notify: (items) => queue.add(NOTIFICATION_SEND_JOB, { items }, { attempts: 3, backoff: { type: "exponential", delay: 5_000 }, ...defaultJobRetention }),
   onChanged: ({ sessionId }) => publishSessionAwaitingInput(sessionId),
+  claimToolCall: async (toolCallId) => await claimAskCall(redisCommandClient, toolCallId, "ask") === "ask",
 });

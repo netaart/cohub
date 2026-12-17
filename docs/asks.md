@@ -78,16 +78,25 @@ settles the Ask as `stopped`. A Turn's `durationMs` counts only the time it ran 
 holds the time it was suspended).
 
 A background command (`run_in_background`) or a person's direct shell command has no tool call to
-suspend: its Ask is `none`, and the CLI waits in place.
+suspend: its Ask is `none`, and the CLI waits in place. So does a command that outlived its call (one
+started with `&`) or its Turn: a call can be suspended only while it runs. When the call returns, the
+agent and the API race for the Redis key `ask:call:<COHUB_TOOL_CALL_ID>`; the API claims it just
+before inserting a `suspend` Ask, the agent right after the call returns, and whoever loses yields.
+A Turn that is not `running` gives its calls to nobody.
 
 ## Generation gates
 
 A `generation.submit` hook (see [Space hooks](space-hooks.md#generation-gates)) can ask before a
 generation is admitted. The API refuses the request with 409 `generation_needs_confirmation` and the
 Ask, which carries `subject: { kind: "generation" }`, the request's digest and the quote the person
-saw. From an agent's tool call the Turn suspends as above; the waiting call's result starts with
-`Not run: this generation needed the person's confirmation.`, gives the answer, and ends with
-`If the answer allows it, run the same command again.` The calls after it do not run.
+saw. From an agent's tool call the Turn suspends as above.
+
+When the person picks an answer without words and the call was a lone `cohub generate` (quoted
+arguments, nothing to expand, chain or redirect), the resumed Turn runs that same call again, and
+the calls after it: the hook decides with the answer, and the model sees only the final result. A
+hook that asks again suspends the call again, up to 3 times. Otherwise the waiting call's result
+starts with `Not run: this generation needed the person's confirmation.`, gives the answer, and ends
+with `If the answer allows it, run the same command again.`; the calls after it do not run.
 
 The same person submitting the same request again (same model, parameters, count and inputs; URLs
 match exactly, so a re-signed URL is a new request; inline media is hashed) finds the answered Ask,

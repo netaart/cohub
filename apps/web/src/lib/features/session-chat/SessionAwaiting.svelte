@@ -17,6 +17,7 @@ import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import { onAskAnnounced } from "#lib/stores/session-asks.ts";
 import AskCard from "./AskCard.svelte";
+import { keepAskDrafts } from "./ask-drafts.svelte.ts";
 import { subscribeSpaceChannel } from "./space-channel.ts";
 
 const {
@@ -118,6 +119,11 @@ $effect(() => {
 				approvals = approvalList?.approvals ?? [];
 				canDecide = approvalList?.canDecide ?? false;
 				asks = askList.sort(byRequested);
+				if (withAsks)
+					keepAskDrafts(
+						target.sessionId,
+						asks.map((ask) => ask.id),
+					);
 			})
 			.catch(() => {});
 	};

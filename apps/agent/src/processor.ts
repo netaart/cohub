@@ -679,7 +679,9 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
         if (round) {
           if (!round.messageId || !round.askId) throw new Error("Suspended round was not persisted with its Ask");
           const { askId, toolCallId, output, ordinal, messageId } = round;
-          if (await suspendSessionTurn({ ...target, suspension: { askId, toolCallId, output, messageId, ordinal, suspendedAt: new Date().toISOString() } })) {
+          const replays = resume?.suspension.toolCallId === toolCallId ? (resume.suspension.replays ?? 0) + 1 : 0;
+          const suspension = { askId, toolCallId, output, messageId, ordinal, suspendedAt: new Date().toISOString(), ...(replays ? { replays } : {}) };
+          if (await suspendSessionTurn({ ...target, suspension })) {
             suspended = true;
             return { ownerTurnId: batch.ownerTurn.id, suspended: true };
           }

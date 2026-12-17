@@ -29,9 +29,16 @@ const db = new Proxy(database, { get(target, key) {
 
 mock.module("../db.js", { exports: { db } });
 mock.module("../env.js", { exports: { env: { ENV: "test", AGENT_STALE_ACTIVE_TURN_MS: 60_000 } } });
+const claims = new Map<string, unknown>();
+const redis = { async eval(_script: string, _keys: number, key: string, by: string) {
+  if (!claims.has(key)) claims.set(key, by);
+  return claims.get(key);
+} };
+mock.module("../redis.js", { exports: { redis } });
 const { claimNextTurnBatch } = await import("../batch.js");
 const { withAskSuspension } = await import("../ask-suspension.js");
 const { getCurrentToolExecutionContext, runWithToolExecutionContext } = await import("../tool-context.js");
+const { claimAskCall } = await import("@cohub/core/asks");
 
 after(async () => {
   await engine.close();
@@ -121,7 +128,7 @@ test("a call pauses on the question its own run asked, even when the provider re
     name: "bash", label: "bash", description: "", parameters: {} as never,
     async execute() {
       const { askKey } = getCurrentToolExecutionContext() ?? {};
-      if (asks && askKey) {
+      if (asks && askKey && await claimAskCall(redis, askKey, "ask") === "ask") {
         await database.insert(schema.sessionAsks).values({
           spaceId: crypto.randomUUID(), sessionId, turnId, toolCallId: askKey, initiator: "agent", requestedBy: "agent", answererId: "user",
           questions: question as never, status: "pending", continuation: "suspend", continuationAttempts: 0,

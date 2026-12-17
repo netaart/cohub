@@ -238,7 +238,7 @@ overrides:
   workbox-build@7.4.1>glob: ^14.0.6
 
 patchedDependencies:
-  '@earendil-works/pi-agent-core@1.7.0': 5274f3539516951de73b806b1b7d3646ca0b7860c4c2028c590e5716db9ac443
+  '@earendil-works/pi-agent-core@1.7.0': 9f11362561c5850c9be584bc3fe2aa66dfc08063b6a2355bb18a8e86349b498a
 
 importers:
 
@@ -303,7 +303,7 @@ importers:
         version: link:../../packages/sandbox-controller
       '@earendil-works/pi-agent-core':
         specifier: 'catalog:'
-        version: 1.7.0(patch_hash=5274f3539516951de73b806b1b7d3646ca0b7860c4c2028c590e5716db9ac443)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@10.2.2))(supports-color@10.2.2)(undici@8.12.4)(ws@8.23.0)(zod@4.6.7)
+        version: 1.7.0(patch_hash=9f11362561c5850c9be584bc3fe2aa66dfc08063b6a2355bb18a8e86349b498a)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@10.2.2))(supports-color@10.2.2)(undici@8.12.4)(ws@8.23.0)(zod@4.6.7)
       '@earendil-works/pi-ai':
         specifier: 'catalog:'
         version: 1.7.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@10.2.2))(supports-color@10.2.2)(undici@8.12.4)(ws@8.23.0)(zod@4.6.7)
@@ -8237,7 +8237,7 @@ snapshots:
 
   '@drizzle-team/brocli@0.10.2': {}
 
-  '@earendil-works/pi-agent-core@1.7.0(patch_hash=5274f3539516951de73b806b1b7d3646ca0b7860c4c2028c590e5716db9ac443)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@10.2.2))(supports-color@10.2.2)(undici@8.12.4)(ws@8.23.0)(zod@4.6.7)':
+  '@earendil-works/pi-agent-core@1.7.0(patch_hash=9f11362561c5850c9be584bc3fe2aa66dfc08063b6a2355bb18a8e86349b498a)(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@10.2.2))(supports-color@10.2.2)(undici@8.12.4)(ws@8.23.0)(zod@4.6.7)':
     dependencies:
       '@earendil-works/pi-ai': 1.7.0(@smithy/signature-v4@5.7.5)(google-auth-library@10.9.1(supports-color@10.2.2))(supports-color@10.2.2)(undici@8.12.4)(ws@8.23.0)(zod@4.6.7)
       '@earendil-works/pi-schema': 1.7.0

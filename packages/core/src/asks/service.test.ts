@@ -42,6 +42,7 @@ async function newTurn(sessionId: string, status: string, meta: Record<string, u
 
 const submitted: SubmitSessionPromptInput[] = [];
 const woken: string[] = [];
+let callRunning = true;
 const asks = createAskService({
   db,
   permissions,
@@ -53,6 +54,7 @@ const asks = createAskService({
   }),
   enqueueContinue: async () => undefined,
   wakeSession: async ({ sessionId }) => woken.push(sessionId),
+  claimToolCall: async () => callRunning,
   logger: { warn: () => undefined },
 });
 
@@ -92,6 +94,20 @@ const held = (sessionId: string, clientMessageId: string, extra: Partial<SubmitS
     resume: { path: ".cohub/hooks/cost.ts", completed: [], revisions: {}, request, data: { estimate: 20 }, runs: [], durationMs: 1, taskRunId: "task-1" },
   });
 };
+
+test("a question from a call that already returned waits in place instead of suspending", async () => {
+  const sessionId = await newSession();
+  const turnId = await newTurn(sessionId, "running");
+  callRunning = false;
+  try {
+    const ask = await agentAsk(sessionId, turnId);
+    assert.equal(ask.continuation.kind, "none");
+    await asks.answer(sessionId, ask.id, owner, go);
+    assert.deepEqual(woken.splice(0), [], "nothing waits on the Turn");
+  } finally {
+    callRunning = true;
+  }
+});
 
 test("a held prompt is sent once, as a follow-up, after its answer", async () => {
   const sessionId = await newSession();

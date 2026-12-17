@@ -7,6 +7,11 @@ import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import { insertComposerSnippet } from "#lib/stores/composer-insert.ts";
+import {
+	askDraft,
+	clearAskDraft,
+	type AskPick as Pick,
+} from "./ask-drafts.svelte.ts";
 
 const {
 	ask,
@@ -17,10 +22,7 @@ const {
 } = $props();
 const locale = $derived(getLocale());
 
-type Pick = string | number | boolean;
-let picks = $state<Record<string, Pick>>({});
-let texts = $state<Record<string, string>>({});
-let writing = $state<Record<string, boolean>>({});
+const draft = $derived(askDraft(ask));
 let busy = $state<"answer" | "cancel" | "retry" | null>(null);
 let error = $state("");
 
@@ -34,9 +36,11 @@ const heldText = $derived(
 		.join("\n\n"),
 );
 const complete = $derived(
-	entries.every(([key]) => key in picks || Boolean(texts[key]?.trim())),
+	entries.every(
+		([key]) => key in draft.picks || Boolean(draft.texts[key]?.trim()),
+	),
 );
-const instant = $derived(single && !writing[entries[0]?.[0] ?? ""]);
+const instant = $derived(single && !draft.writing[entries[0]?.[0] ?? ""]);
 const answered = $derived(
 	entries.flatMap(([key, question]) => {
 		const answer = ask.answers?.[key];
@@ -70,12 +74,12 @@ const optionClass = (key: string, question: DecisionQuestion, value: Pick) => {
 		return question.type === "noul" && value === true
 			? "primary-key"
 			: "secondary-key";
-	return picks[key] === value ? "primary-key" : "secondary-key";
+	return draft.picks[key] === value ? "primary-key" : "secondary-key";
 };
 
 function answerFor(key: string, question: DecisionQuestion): AskAnswer | null {
-	const text = texts[key]?.trim() || undefined;
-	const pick = picks[key];
+	const text = draft.texts[key]?.trim() || undefined;
+	const pick = draft.picks[key];
 	if (pick === undefined) return text ? { type: "text", text } : null;
 	const note = text ? { text } : {};
 	if (question.type === "noul")
@@ -87,6 +91,11 @@ function answerFor(key: string, question: DecisionQuestion): AskAnswer | null {
 
 const settledElsewhere = (cause: unknown) =>
 	cause instanceof HttpError && (cause.status === 409 || cause.status === 410);
+
+function settle() {
+	clearAskDraft(ask.id);
+	onsettled();
+}
 
 async function run(kind: "answer" | "cancel" | "retry") {
 	if (busy) return;
@@ -107,9 +116,9 @@ async function run(kind: "answer" | "cancel" | "retry") {
 			}
 			await session.answerAsk(ask.id, answers);
 		}
-		onsettled();
+		settle();
 	} catch (cause) {
-		if (settledElsewhere(cause)) onsettled();
+		if (settledElsewhere(cause)) settle();
 		else error = cause instanceof Error ? cause.message : String(cause);
 	} finally {
 		busy = null;
@@ -117,7 +126,7 @@ async function run(kind: "answer" | "cancel" | "retry") {
 }
 
 function pick(key: string, value: Pick) {
-	picks[key] = value;
+	draft.picks[key] = value;
 	if (instant) void run("answer");
 }
 
@@ -215,28 +224,28 @@ const dismissLabel = $derived(
 							<button
 								type="button"
 								class="{optionClass(key, question, option.value)} min-h-9 px-3 py-1.5 text-start"
-								aria-pressed={instant ? undefined : picks[key] === option.value}
-								aria-busy={instant && busy === "answer" && picks[key] === option.value}
+								aria-pressed={instant ? undefined : draft.picks[key] === option.value}
+								aria-busy={instant && busy === "answer" && draft.picks[key] === option.value}
 								disabled={busy !== null}
 								onclick={() => pick(key, option.value)}
-							>{@render spinner(instant && busy === "answer" && picks[key] === option.value)}{option.label}</button>
+							>{@render spinner(instant && busy === "answer" && draft.picks[key] === option.value)}{option.label}</button>
 						{/each}
-						{#if !writing[key]}
-							<button type="button" class="min-h-9 rounded-md px-2 text-[13px] text-text-secondary hover:text-text-primary disabled:opacity-50" disabled={busy !== null} onclick={() => (writing[key] = true)}>{m.ask_other({}, { locale })}</button>
+						{#if !draft.writing[key]}
+							<button type="button" class="min-h-9 rounded-md px-2 text-[13px] text-text-secondary hover:text-text-primary disabled:opacity-50" disabled={busy !== null} onclick={() => (draft.writing[key] = true)}>{m.ask_other({}, { locale })}</button>
 						{/if}
 						{#if instant}
 							<button type="button" class="secondary-key ms-auto min-h-9 px-3 text-text-secondary" disabled={busy !== null} aria-busy={busy === "cancel"} onclick={() => void run("cancel")}>{dismissLabel}</button>
 						{/if}
 					</div>
-					{#if writing[key]}
+					{#if draft.writing[key]}
 						<!-- svelte-ignore a11y_autofocus -->
 						<textarea
 							class="min-h-16 w-full resize-y rounded-md border border-border-subtle bg-bg-surface px-2.5 py-1.5 text-[13px] text-text-primary placeholder:text-text-placeholder focus:outline-2 focus:outline-brand/60"
 							maxlength={4000}
 							disabled={busy !== null}
 							autofocus
-							placeholder={key in picks ? m.ask_note_placeholder({}, { locale }) : m.ask_other_placeholder({}, { locale })}
-							bind:value={texts[key]}
+							placeholder={key in draft.picks ? m.ask_note_placeholder({}, { locale }) : m.ask_other_placeholder({}, { locale })}
+							bind:value={draft.texts[key]}
 						></textarea>
 					{/if}
 				{/if}

@@ -37,14 +37,18 @@ export type TurnSuspension = {
   messageId: string;
   ordinal: number;
   suspendedAt: string;
+  replays?: number;
 };
 
 export function readTurnSuspension(meta: unknown): TurnSuspension | null {
   const value = meta && typeof meta === "object" ? (meta as { suspension?: unknown }).suspension : null;
   if (!value || typeof value !== "object") return null;
-  const { askId, toolCallId, output, messageId, ordinal, suspendedAt } = value as Record<string, unknown>;
+  const { askId, toolCallId, output, messageId, ordinal, suspendedAt, replays } = value as Record<string, unknown>;
   if (typeof askId !== "string" || typeof toolCallId !== "string" || typeof messageId !== "string" || typeof ordinal !== "number") return null;
-  return { askId, toolCallId, output: typeof output === "string" ? output : "", messageId, ordinal, suspendedAt: typeof suspendedAt === "string" ? suspendedAt : "" };
+  return {
+    askId, toolCallId, output: typeof output === "string" ? output : "", messageId, ordinal, suspendedAt: typeof suspendedAt === "string" ? suspendedAt : "",
+    ...(typeof replays === "number" && replays > 0 ? { replays } : {}),
+  };
 }
 
 /** Turn states that end a Turn; a native Turn in one of them is settled on both sides. */

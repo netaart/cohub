@@ -7,6 +7,8 @@ import { applyAssistantMessageEvent, applyToolExecutionEnd } from "./stream/assi
 
 export type AskOutcome = Pick<Ask, "status" | "cancelReason" | "questions" | "answers" | "subject" | "title" | "state">;
 
+const GENERATION_REPLAY_LIMIT = 3;
+
 export type TurnResume = {
   suspension: TurnSuspension;
   ask: AskOutcome;
@@ -71,14 +73,44 @@ export function beginTurnResume(handle: SessionHandle, resume: TurnResume, conte
     replaceMessageId: suspension.messageId,
   };
 
-  const outcome = [suspension.output, formatAskOutcome(ask)].filter(Boolean).join("\n\n");
-  const runsRest = ask.status === "answered" && ask.subject?.kind !== "generation";
-  appendToolResults(handle, [toolResult(call, outcome, false)]);
-  if (!runsRest) closeOpenCalls(handle, ASK_NOT_RUN_TEXT);
+  if (!replaysGeneration(call, ask, suspension)) {
+    const outcome = [suspension.output, formatAskOutcome(ask)].filter(Boolean).join("\n\n");
+    appendToolResults(handle, [toolResult(call, outcome, false)]);
+    if (ask.status !== "answered" || ask.subject?.kind === "generation") closeOpenCalls(handle, ASK_NOT_RUN_TEXT);
+  }
 
   resetStreamState(handle);
   seedStreamState(handle, batch.assistant, openBatch(handle.session.agent.state.messages)?.results ?? []);
   return ask.status === "cancelled" ? "end" : "continue";
+}
+
+function replaysGeneration(call: ToolCallBlock, ask: AskOutcome, suspension: TurnSuspension) {
+  if (ask.status !== "answered" || ask.subject?.kind !== "generation" || !ask.answers) return false;
+  if ((suspension.replays ?? 0) >= GENERATION_REPLAY_LIMIT) return false;
+  if (Object.values(ask.answers).some((answer) => answer.type === "text" || Boolean(answer.text?.trim()))) return false;
+  return call.name === "bash" && typeof call.arguments?.command === "string" && isLoneGenerateCommand(call.arguments.command);
+}
+
+function isLoneGenerateCommand(command: string) {
+  const text = command.trim();
+  if (!/^cohub\s+generate(\s|$)/.test(text)) return false;
+  let quote: "'" | "\"" | null = null;
+  for (let index = 0; index < text.length; index++) {
+    const char = text[index] as string;
+    if (quote === "'") {
+      if (char === "'") quote = null;
+    } else if (char === "\\") {
+      index++;
+    } else if (quote === "\"") {
+      if (char === "\"") quote = null;
+      else if (char === "$" || char === "`") return false;
+    } else if (char === "'" || char === "\"") {
+      quote = char;
+    } else if (";&|<>()`$\n\r".includes(char)) {
+      return false;
+    }
+  }
+  return quote === null;
 }
 
 function seedStreamState(handle: SessionHandle, assistant: AgentMessage, results: ToolResult[]) {
