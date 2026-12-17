@@ -1,6 +1,7 @@
 <script lang="ts">
 import {
 	MACHINE_NAME_PATTERN,
+	MACHINE_RUNS_ROOT,
 	type Machine,
 	type MachineSpace,
 } from "@neta-art/cohub";
@@ -151,7 +152,11 @@ async function remove() {
 				<li class="flex min-w-0 items-start gap-2">
 					<div class="min-w-0 flex-1">
 						<a href={`/spaces/${space.id}`} class="block truncate text-[13px] text-text-primary underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand/50">{space.name}</a>
-						<p class="truncate font-mono text-[11px] text-text-tertiary" title={space.root}>{space.root}</p>
+						{#if space.root === MACHINE_RUNS_ROOT}
+							<p class="truncate text-[11px] text-text-tertiary">{m.machines_space_runs({}, { locale })}</p>
+						{:else}
+							<p class="truncate font-mono text-[11px] text-text-tertiary" title={space.root}>{space.root}</p>
+						{/if}
 						{#if space.error}<p class="mt-0.5 line-clamp-2 break-words text-[11px] leading-4 text-error-soft" title={space.error}>{space.error}</p>{/if}
 					</div>
 					<span class="tag mt-0.5" data-tone={status.tone}>{status.label}</span>

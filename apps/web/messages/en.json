@@ -3703,6 +3703,7 @@
 	"machines_space_offline": "Offline",
 	"machines_space_error": "Can't open folder",
 	"machines_no_spaces": "No folders served yet. To serve one, run this on the computer:",
+	"machines_space_runs": "Folders for cohub run -m",
 	"machines_name": "Machine name",
 	"machines_name_hint": "Lowercase letters, digits and dashes.",
 	"machines_rename_failed": "Couldn't rename the machine.",

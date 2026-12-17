@@ -2,14 +2,14 @@ import type { TaskRunDetailResponse } from "@neta-art/cohub";
 import { consumeBaseUrlOption } from "../endpoint-options.js";
 import { createClient } from "../client.js";
 import { error, handleHttp, json as outJson, spinner } from "../output.js";
+import { ensureRunsSpace } from "../machine/runs.js";
 import { resolveSpaceTarget } from "../space.js";
 
 type RunCliOptions = {
-  spaceId: string;
   json: boolean;
   async: boolean;
   command: string;
-};
+} & ({ spaceId: string } | { machine: string });
 
 type RunCommandResult = {
   exitCode: number | null;
@@ -94,6 +94,7 @@ export async function parseRunCliOptions(
 
   let json = beforeRun.includes("--json");
   let async = false;
+  let machine: string | null = null;
   let commandOption: string | null = null;
   let positionalTokens: string[] = [];
 
@@ -110,6 +111,14 @@ export async function parseRunCliOptions(
     if (spaceOption) {
       explicitSpaceId = spaceOption.value;
       index = spaceOption.nextIndex;
+      continue;
+    }
+
+    if (token === "-m" || token === "--machine" || token.startsWith("--machine=")) {
+      const value = token.startsWith("--machine=") ? token.slice("--machine=".length).trim() : afterRun[index + 1]?.trim();
+      if (!value) return error("Missing machine", `${token.split("=")[0]} requires a value`);
+      machine = value;
+      if (!token.startsWith("--machine=")) index += 1;
       continue;
     }
 
@@ -168,6 +177,10 @@ export async function parseRunCliOptions(
     return error("No command", "Pass --command <shell command>, or use `--` followed by the command.");
   }
 
+  if (machine) {
+    if (explicitSpaceId) return error("Conflicting target", "Use either -s <space> or -m <machine>, not both.");
+    return { machine, json, async, command };
+  }
   const spaceId = await resolveSpaceTarget(explicitSpaceId, spaceOptions);
   return { spaceId, json, async, command };
 }
@@ -178,9 +191,11 @@ Usage:
   cohub [--base-url <url>] [-s <space>] run [options] -- <shell command>
   cohub run [-s <space>] [options] -- <shell command>
   cohub [-s <space>] run --command <shell command>
+  cohub run -m <machine> [options] -- <shell command>
 
 Options:
   -s, --space <space>      Target Space: ID, slug, or username/slug
+  -m, --machine <machine>  Run on one of your machines, in a fresh folder of its runs Space
       --base-url <url>     API base URL (overrides COHUB_BASE_URL)
   -c, --command <command>  Shell command to execute in the space workspace
       --async              Queue the command and return immediately
@@ -195,7 +210,7 @@ Examples:
 Notes:
   - Without -s or COHUB_SPACE_ID, the command uses the current directory Runtime binding; it never falls back to Home.
   - Use --command for commands that contain leading flags, or use -- before the shell command.
-  - The command runs in /workspace.
+  - The command runs in /workspace; with -m, in a new folder of the machine's runs Space.
 `);
 }
 
@@ -273,7 +288,15 @@ async function handleRunCli(argv: string[]): Promise<void> {
   const client = createClient();
 
   try {
-    const { taskRunId } = await client.space(opts.spaceId).runCommand({ command: opts.command });
+    let taskRunId: string;
+    if ("machine" in opts) {
+      await ensureRunsSpace(client, opts.machine);
+      const run = await client.machines.run(opts.machine, opts.command);
+      taskRunId = run.taskRunId;
+      if (!opts.json) process.stderr.write(`  Running on ${opts.machine} in ${run.cwd}\n`);
+    } else {
+      taskRunId = (await client.space(opts.spaceId).runCommand({ command: opts.command })).taskRunId;
+    }
 
     if (opts.async) {
       if (opts.json) return outJson({ taskRunId });

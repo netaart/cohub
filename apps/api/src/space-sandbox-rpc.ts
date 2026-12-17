@@ -77,6 +77,8 @@ function scheduleIdleEviction(entry: PoolEntry) {
     }
     disconnectEntry(current.spaceId, "api sandbox pool idle eviction");
   }, IDLE_TTL_MS);
+  // Eviction is housekeeping; it must not keep the process alive.
+  entry.idleTimer.unref();
 }
 
 function touch(spaceId: string) {

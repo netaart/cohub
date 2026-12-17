@@ -1,4 +1,4 @@
-import type { MachineEnrollInput, MachineEnrollment, MachinePairing, Machines } from "@cohub/protocol";
+import type { MachineEnrollInput, MachineEnrollment, MachinePairing, MachineRun, Machines } from "@cohub/protocol";
 import type { HttpTransport } from "../transport.js";
 
 const json = (body: unknown) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -38,5 +38,10 @@ export class MachinesApi {
 
   unserve(name: string, spaceId: string) {
     return this.transport.request<Machines>(`${path(name)}/spaces/${encodeURIComponent(spaceId)}`, { method: "DELETE" });
+  }
+
+  /** Queue a shell command on a machine, in a fresh folder of its runs Space; follow it with `tasks.get`. */
+  run(name: string, command: string) {
+    return this.transport.request<MachineRun>(`${path(name)}/runs`, json({ command }));
   }
 }

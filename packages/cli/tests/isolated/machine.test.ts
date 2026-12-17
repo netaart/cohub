@@ -34,6 +34,8 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   if (method === "POST" && url.pathname === "/api/machines/enroll") return json({ machine: { id: "m-1", name: "studio" }, credential: "chm_secret" }, 201);
   if (method === "GET" && url.pathname === "/api/me/machines") return json({ machines: [{ ...machine, spaces: served }], shared: [] });
   if (method === "POST" && url.pathname === "/api/spaces") return json({ space: { id: "space-1", name: body.name }, taskRunId: null }, 201);
+  if (method === "GET" && url.pathname === "/api/spaces") return json({ items: [], pageInfo: { nextCursor: null, hasMore: false } });
+  if (method === "POST" && url.pathname === "/api/me/machines/studio/runs") return json({ spaceId: "space-1", taskRunId: "task-1", cwd: "run-1" }, 201);
   if (method === "PUT" && url.pathname === "/api/me/machines/studio/spaces/space-1") {
     served.push({ id: "space-1", name: "project", root: body.root, status: "offline", error: null });
     return json({ machines: [{ ...machine, spaces: served }], shared: [] });
@@ -44,6 +46,10 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
 async function run(...argv: string[]) {
   const program = new Command("cohub").exitOverride();
   registerMachine(program);
+  return capture(() => program.parseAsync(["node", "cohub", "machine", ...argv]));
+}
+
+async function capture(command: () => Promise<unknown>) {
   const output: string[] = [];
   const write = process.stdout.write.bind(process.stdout);
   // The test runner reports over stdout in bytes; only the command's text is captured.
@@ -53,7 +59,7 @@ async function run(...argv: string[]) {
     return true;
   }) as typeof process.stdout.write;
   try {
-    await program.parseAsync(["node", "cohub", "machine", ...argv]);
+    await command();
   } finally {
     process.stdout.write = write;
   }
@@ -93,6 +99,23 @@ test("serve allows a folder on this computer and makes it a new local Space", as
   const before = requests.length;
   await run("serve", folder);
   assert.equal(requests.slice(before).filter((request) => request.method !== "GET").length, 0);
+});
+
+test("run -m serves a runs Space on the machine once, then queues commands in it", async () => {
+  const { maybeHandleRunCommand } = await import("../../src/commands/run.js");
+  const before = requests.length;
+  const output = await capture(() => maybeHandleRunCommand(["run", "-m", "studio", "--async", "--json", "--", "echo", "hi"]));
+  assert.equal(JSON.parse(output).taskRunId, "task-1");
+  const sent = requests.slice(before).filter((request) => request.method !== "GET");
+  assert.deepEqual(sent.map((request) => [request.method, request.path, request.body]), [
+    ["POST", "/api/spaces", { name: "studio runs", config: { sandbox: { provider: "local" } } }],
+    ["PUT", "/api/me/machines/studio/spaces/space-1", { root: "@runs" }],
+    ["POST", "/api/me/machines/studio/runs", { command: "echo hi" }],
+  ]);
+
+  const again = requests.length;
+  await capture(() => maybeHandleRunCommand(["run", "-m", "studio", "--async", "--json", "--", "echo", "again"]));
+  assert.deepEqual(requests.slice(again).filter((request) => request.method !== "GET").map((request) => request.path), ["/api/me/machines/studio/runs"]);
 });
 
 test("up explains that an older sandboxd cannot serve machines", async () => {

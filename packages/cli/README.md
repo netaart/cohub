@@ -234,6 +234,7 @@ cohub machine pair               # a one-time code for a computer that is not si
 cohub machine up --pair <code>   # run there to pair it
 cohub machine up --allow-root ~/projects   # allow a folder for `serve -m <machine>` from elsewhere
 cohub machine unserve ./project | status | down | rename <name> <new> | rm <name>
+cohub run -m <machine> -- make render     # a command in a fresh folder of the machine's runs Space
 ```
 
 The computer serves only folders allowed on it; `serve` allows the folder it serves. Commands the agent

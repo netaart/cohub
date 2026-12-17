@@ -72,6 +72,22 @@ func (c machineConfig) checkRoot(root string) error {
 	return nil
 }
 
+// machineRunsRoot names the runs Space's folder, which this machine keeps in
+// its own cache rather than among the user's folders, so it needs no allowing.
+const machineRunsRoot = "@runs"
+
+func runsFolder() (string, error) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		return "", fmt.Errorf("no cache folder for runs: %w", err)
+	}
+	folder := filepath.Join(cache, "cohub", "machine", "runs")
+	if err := os.MkdirAll(folder, 0o700); err != nil {
+		return "", fmt.Errorf("cannot create %s: %w", folder, err)
+	}
+	return folder, nil
+}
+
 const machineCredentialHeader = "x-machine-credential"
 
 func loadMachineConfig(path string) (machineConfig, error) {
@@ -407,6 +423,15 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 			continue
 		}
 		if _, duplicate := refused[item.SpaceID]; duplicate {
+			continue
+		}
+		if item.Root == machineRunsRoot {
+			runs, err := runsFolder()
+			if err != nil {
+				refused[item.SpaceID] = err.Error()
+				continue
+			}
+			wanted[item.SpaceID] = runs
 			continue
 		}
 		if err := config.checkRoot(item.Root); err != nil {

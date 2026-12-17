@@ -4,6 +4,7 @@ import { createLogger } from "@cohub/infra/logging";
 import {
   MACHINE_NAME_PATTERN,
   MACHINE_PAIRING_TTL_SECONDS,
+  MACHINE_RUNS_ROOT,
   type Machine,
   type MachineAssignments,
   type MachineEnrollInput,
@@ -270,7 +271,7 @@ export async function machineAssignments(machineId: string): Promise<MachineAssi
   return { spaces: rows.flatMap((row) => row.root ? [{ spaceId: row.spaceId, root: row.root }] : []) };
 }
 
-async function findOwned(userId: string, name: string): Promise<MachineRow> {
+export async function findOwned(userId: string, name: string): Promise<MachineRow> {
   const [row] = await db.select().from(machines).where(and(eq(machines.userId, userId), eq(machines.name, name))).limit(1);
   if (!row) throw new MachineRequestError(404, `No machine named "${name}"`);
   return row;
@@ -318,7 +319,9 @@ export async function removeMachine(userId: string, name: string): Promise<strin
 /** Serve a Space the user owns from a folder on their machine. */
 export async function bindMachineSpace(userId: string, name: string, spaceId: string, rawRoot: unknown): Promise<string[]> {
   const root = typeof rawRoot === "string" ? rawRoot.trim() : "";
-  if (!root || root.length > 4096 || !/^(\/|[A-Za-z]:[\\/])/.test(root)) throw new MachineRequestError(400, "root must be an absolute folder path on the machine");
+  if (root !== MACHINE_RUNS_ROOT && (!root || root.length > 4096 || !/^(\/|[A-Za-z]:[\\/])/.test(root))) {
+    throw new MachineRequestError(400, `root must be an absolute folder path on the machine, or ${MACHINE_RUNS_ROOT}`);
+  }
   const machine = await findOwned(userId, name);
   const [space] = await db
     .select({ ownerId: spaces.userUuid, provider: spaceSandboxes.provider, machineId: spaceSandboxes.machineId })

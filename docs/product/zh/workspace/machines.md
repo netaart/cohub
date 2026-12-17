@@ -44,6 +44,15 @@ cohub machine up -d --allow-root ~/projects   # 该文件夹及其中的一切
 
 `cohub machine unserve ./project` 停止提供。Space 及其对话会保留，在再次由机器提供之前处于离线状态。
 
+## 在机器上运行命令
+
+```bash
+cohub run -m <机器> -- nvidia-smi
+cohub run -m <机器> --async -- make render
+```
+
+首次运行会创建名为 `<机器> runs` 的 Space，由那台电脑上 Cohub 的缓存文件夹提供。每条命令以你的用户身份在其中的新文件夹里运行，产生的文件留在那里。若要在项目文件夹中运行，请先提供该文件夹，再使用 `cohub run -s <space>`。
+
 ## 各部分在哪里运行
 
 - Space 中的对话在云端运行 Cohub 的 Agent，其文件与命令工具经 Relay 以你在那台电脑上的用户身份作用于该文件夹。

@@ -9,7 +9,12 @@ import {
   renameMachine,
   unbindMachineSpace,
 } from "../machines.js";
-import type { AuthUser, RequestPrincipal } from "../lib/middleware.js";
+import { inheritedSource } from "../lib/connection-authority.js";
+import { getExecutionPrincipal, type AuthUser, type RequestPrincipal } from "../lib/middleware.js";
+import { getRequestAttribution } from "../lib/request-attribution.js";
+import { getRequestSource } from "../lib/request-source.js";
+import { runOnMachine } from "../machine-runs.js";
+import { SandboxOfflineError } from "../space-sandbox-rpc.js";
 
 const router = new Hono();
 
@@ -74,6 +79,32 @@ router.delete("/machines/:name/spaces/:spaceId", async (c) => {
   const user = owner(c);
   if (user instanceof Response) return user;
   return respond(c, user.uuid, () => unbindMachineSpace(user.uuid, c.req.param("name"), c.req.param("spaceId")));
+});
+
+const MAX_COMMAND_LENGTH = 16 * 1024;
+
+router.post("/machines/:name/runs", async (c) => {
+  const user = owner(c);
+  if (user instanceof Response) return user;
+  const body = await c.req.json().catch(() => null) as { command?: unknown } | null;
+  const command = typeof body?.command === "string" ? body.command.trim() : "";
+  if (!command) return c.json({ message: "command is required" }, 400);
+  if (command.length > MAX_COMMAND_LENGTH) return c.json({ message: `command is too long; max ${MAX_COMMAND_LENGTH} characters` }, 400);
+  try {
+    const run = await runOnMachine({
+      userId: user.uuid,
+      name: c.req.param("name"),
+      command,
+      source: inheritedSource(getExecutionPrincipal(c)) ?? "command_palette",
+      sourceClientId: getRequestSource(c)?.clientId,
+      attribution: getRequestAttribution(c),
+    });
+    return c.json(run, 201);
+  } catch (error) {
+    if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
+    if (error instanceof SandboxOfflineError) return c.json({ message: `${c.req.param("name")} went offline; check it with \`cohub machine status\`` }, 409);
+    throw error;
+  }
 });
 
 export default router;

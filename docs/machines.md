@@ -48,11 +48,17 @@ commands reach: they run as the user, unconfined.
 | `POST /api/me/machines/pairings` | user | a pairing code |
 | `PATCH /api/me/machines/:name` `{ name }` | owner | rename |
 | `DELETE /api/me/machines/:name` | owner | forget it: its Spaces stay, unbound and offline, and the relay drops it |
-| `PUT /api/me/machines/:name/spaces/:spaceId` `{ root }` | owner | serve a local Space the user owns from an absolute folder |
+| `PUT /api/me/machines/:name/spaces/:spaceId` `{ root }` | owner | serve a local Space the user owns from an absolute folder, or `@runs` |
+| `POST /api/me/machines/:name/runs` `{ command }` | owner | queue a command in a new folder of the machine's runs Space: `{ spaceId, taskRunId, cwd }` |
 | `DELETE /api/me/machines/:name/spaces/:spaceId` | owner | stop serving it |
 | `POST /api/machines/enroll` | anyone with a code | pair |
 | `POST /api/machines/token` | machine | a 10-minute relay token and the relay URL |
 | `GET /api/machines/spaces` | machine | `{ spaces: [{ spaceId, root }] }` to serve |
+
+`@runs` is the root of a machine's runs Space: a folder sandboxd keeps in its own cache
+(`~/.cache/cohub/machine/runs` on Linux), so it needs no allowing. `cohub run -m <machine>` serves a
+local Space named `<machine> runs` from it on first use, then each run creates a folder there through
+the relay and queues the usual run-command task with that folder as its working directory.
 
 A machine authenticates with `x-machine-credential`, never `Authorization`. One folder serves at most one
 Space on a machine, and a Space a local Runtime serves (`cohub runtime up`) cannot be bound until that

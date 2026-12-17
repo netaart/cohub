@@ -44,6 +44,15 @@ cohub machine up -d --allow-root ~/projects   # this folder and everything in it
 
 `cohub machine unserve ./project` stops serving it. The Space and its Chats stay; it is offline until a machine serves it again.
 
+## Run a command on a machine
+
+```bash
+cohub run -m <machine> -- nvidia-smi
+cohub run -m <machine> --async -- make render
+```
+
+The first run sets up a Space named `<machine> runs`, served from Cohub's cache folder on that computer. Each command runs in a new folder of it, as your user, and its files stay there. To run in a project folder instead, serve the folder and use `cohub run -s <space>`.
+
 ## What runs where
 
 - Chats in the Space run Cohub's agent in the cloud. Its file and command tools act in the folder, as your user on that computer, through the relay.

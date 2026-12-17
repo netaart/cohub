@@ -4,6 +4,12 @@ export const MACHINE_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 /** A pairing code works once, within this many seconds. */
 export const MACHINE_PAIRING_TTL_SECONDS = 10 * 60;
 
+/**
+ * The root of a machine's runs Space: a folder sandboxd keeps in its own cache, where
+ * `cohub run -m` gives each command a fresh folder. Not a path on the machine.
+ */
+export const MACHINE_RUNS_ROOT = "@runs";
+
 export type MachineUser = {
   id: string;
   username: string | null;
@@ -58,3 +64,6 @@ export type MachineEnrollment = {
 /** What a machine's credential buys: a short-lived relay token, and the folders to serve. */
 export type MachineToken = { token: string; expiresAt: string; relayUrl: string };
 export type MachineAssignments = { spaces: { spaceId: string; root: string }[] };
+
+/** A command queued on a machine's runs Space, in the run folder `cwd`. */
+export type MachineRun = { spaceId: string; taskRunId: string; cwd: string };

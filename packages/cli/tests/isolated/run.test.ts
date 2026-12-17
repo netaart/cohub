@@ -64,3 +64,14 @@ test("cohub run accepts -s/--space after run without taking the command's own fl
     else process.env.COHUB_SPACE_ID = previousSpace;
   }
 });
+
+test("cohub run -m targets a machine instead of a Space", async () => {
+  assert.deepEqual(
+    await parseRunCliOptions(["run", "-m", "studio", "--", "nvidia-smi", "-L"]),
+    { machine: "studio", json: false, async: false, command: "nvidia-smi -L" },
+  );
+  assert.deepEqual(
+    await parseRunCliOptions(["run", "--machine=studio", "--async", "-c", "make render"]),
+    { machine: "studio", json: false, async: true, command: "make render" },
+  );
+});

@@ -3583,6 +3583,7 @@
 	"machines_space_offline": "离线",
 	"machines_space_error": "无法打开文件夹",
 	"machines_no_spaces": "还没有提供文件夹。要提供一个，请在这台电脑上运行：",
+	"machines_space_runs": "cohub run -m 的运行目录",
 	"machines_name": "机器名称",
 	"machines_name_hint": "小写字母、数字和连字符。",
 	"machines_rename_failed": "无法重命名机器。",
