@@ -2,4 +2,4 @@
 "@neta-art/cohub-cli": patch
 ---
 
-Allow `cohub generate` to submit parameter-only operations when the model does not need a prompt or a media input.
+Allow `cohub generate` to submit empty content when an operation and an additional parameter are supplied. The server checks whether the selected model operation requires content.
