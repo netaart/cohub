@@ -20,8 +20,13 @@ const { machineConfigPath, runningMachinePid } = await import("../../src/machine
 
 type Request = { method: string; path: string; body: unknown; credential: string | null; authorization: string | null };
 const requests: Request[] = [];
-const served: Array<{ id: string; name: string; root: string; status: string; error: null }> = [];
-const machine = { id: "m-1", name: "studio", hostname: "studio", os: "linux", arch: "x64", version: null, online: true, lastSeenAt: null, createdAt: "2026-12-17T00:00:00.000Z", grants: [] };
+const me = { id: "me", username: "me", displayName: "Me", avatarUrl: null };
+const bob = { id: "u-bob", username: "bob", displayName: "Bob", avatarUrl: null };
+const served: Array<{ id: string; name: string; root: string; owner: typeof me; status: string; error: null }> = [];
+const grants: Array<{ user: typeof bob; createdAt: string }> = [];
+const machine = { id: "m-1", name: "studio", hostname: "studio", os: "linux", arch: "x64", version: null, online: true, lastSeenAt: null, createdAt: "2026-12-17T00:00:00.000Z", grants };
+const gpu = { ...machine, id: "m-2", name: "alice/gpu", hostname: "gpu", owner: { id: "u-alice", username: "alice", displayName: "Alice", avatarUrl: null }, spaces: [], sharedAt: "2026-12-17T00:00:00.000Z" };
+const machines = () => ({ machines: [{ ...machine, spaces: served }], shared: [gpu] });
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(String(input instanceof Request ? input.url : input));
@@ -32,7 +37,18 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const json = (payload: unknown, status = 200) => new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } });
   if (method === "POST" && url.pathname === "/api/me/machines/pairings") return json({ code: "ABCD-EFGH-JKMN", expiresAt: "2026-12-17T00:10:00.000Z" }, 201);
   if (method === "POST" && url.pathname === "/api/machines/enroll") return json({ machine: { id: "m-1", name: "studio" }, credential: "chm_secret" }, 201);
-  if (method === "GET" && url.pathname === "/api/me/machines") return json({ machines: [{ ...machine, spaces: served }], shared: [] });
+  if (method === "GET" && url.pathname === "/api/me/machines") return json(machines());
+  if (method === "GET" && url.pathname === "/api/me") return json({ uuid: me.id, profile: {}, email: null });
+  if (method === "POST" && url.pathname === "/api/me/machines/studio/grants") {
+    grants.push({ user: bob, createdAt: "2026-12-17T00:00:00.000Z" });
+    return json(machines());
+  }
+  if (method === "DELETE" && url.pathname === "/api/me/machines/studio/grants/u-bob") {
+    grants.length = 0;
+    return json(machines());
+  }
+  if (method === "DELETE" && url.pathname === "/api/me/machines/shared/alice%2Fgpu") return json({ machines: [{ ...machine, spaces: served }], shared: [] });
+  if (method === "PUT" && url.pathname === "/api/me/machines/alice%2Fgpu/spaces/space-1") return json(machines());
   if (method === "POST" && url.pathname === "/api/spaces") return json({ space: { id: "space-1", name: body.name }, taskRunId: null }, 201);
   if (method === "GET" && url.pathname === "/api/spaces") return json({ items: [], pageInfo: { nextCursor: null, hasMore: false } });
   if (method === "GET" && url.pathname === "/api/me/machines/studio/folders") {
@@ -41,8 +57,8 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   if (method === "POST" && url.pathname === "/api/me/machines/studio/runs") return json({ spaceId: "space-1", taskRunId: "task-1", cwd: "run-1" }, 201);
   if (method === "PUT" && url.pathname === "/api/me/machines/studio/spaces/space-1") {
-    served.push({ id: "space-1", name: "project", root: body.root, status: "offline", error: null });
-    return json({ machines: [{ ...machine, spaces: served }], shared: [] });
+    served.push({ id: "space-1", name: "project", root: body.root, owner: me, status: "offline", error: null });
+    return json(machines());
   }
   return json({ message: `unexpected ${method} ${url.pathname}` }, 404);
 }) as typeof fetch;
@@ -129,11 +145,8 @@ test("folders lists what a machine allows, then inside one of them", async () =>
   assert.equal(await run("folders", "/srv/projects"), "/srv/projects/site\n");
 });
 
-test("up explains that an older sandboxd cannot serve machines", async () => {
-  const outdated = join(home, "old-sandboxd");
-  writeFileSync(outdated, "#!/bin/sh\necho 'flag provided but not defined: -machine' >&2\nexit 2\n");
-  chmodSync(outdated, 0o755);
-  process.env.COHUB_SANDBOXD_BIN = outdated;
+/** Runs a command that should fail, and returns what it printed to stderr. */
+async function failing(...argv: string[]) {
   const errors: string[] = [];
   const writeErr = process.stderr.write.bind(process.stderr);
   const exit = process.exit;
@@ -143,11 +156,37 @@ test("up explains that an older sandboxd cannot serve machines", async () => {
   }) as typeof process.stderr.write;
   process.exit = ((code?: number) => { throw new Error(`exit ${code}`); }) as typeof process.exit;
   try {
-    await assert.rejects(run("up", "--detach"), /exit 1/);
+    await assert.rejects(run(...argv), /exit 1/);
   } finally {
     process.stderr.write = writeErr;
     process.exit = exit;
+  }
+  return errors.join("");
+}
+
+test("up explains that an older sandboxd cannot serve machines", async () => {
+  const outdated = join(home, "old-sandboxd");
+  writeFileSync(outdated, "#!/bin/sh\necho 'flag provided but not defined: -machine' >&2\nexit 2\n");
+  chmodSync(outdated, 0o755);
+  process.env.COHUB_SANDBOXD_BIN = outdated;
+  try {
+    assert.match(await failing("up", "--detach"), /This sandboxd cannot serve machines/);
+  } finally {
     process.env.COHUB_SANDBOXD_BIN = fakeSandboxd;
   }
-  assert.match(errors.join(""), /This sandboxd cannot serve machines/);
+});
+
+test("share asks first, since the user's commands run as this computer's user", async () => {
+  assert.match(await failing("share", "studio", "@bob"), /Confirmation required[\s\S]*run as the user studio runs as/);
+  assert.equal(requests.filter((request) => request.path.endsWith("/grants")).length, 0);
+  assert.match(await run("share", "studio", "@bob", "--yes"), /Shared studio with @bob · now shared with 1/);
+  assert.deepEqual(requests.at(-1)?.body, { username: "bob" });
+  assert.match(await run("list"), /shared with @bob[\s\S]*Shared with you[\s\S]*alice\/gpu/);
+  assert.match(await run("unshare", "studio", "bob"), /Stopped sharing studio with @bob/);
+});
+
+test("a machine shared with you is served from and left as <owner>/<name>", async () => {
+  await run("serve", "-m", "alice/gpu", "/srv/data");
+  assert.deepEqual(requests.at(-1)?.body, { root: "/srv/data" });
+  assert.match(await run("leave", "alice/gpu"), /Left alice\/gpu/);
 });

@@ -2,13 +2,16 @@ import { Hono, type Context } from "hono";
 import {
   bindMachineSpace,
   createMachinePairing,
+  leaveMachine,
   listMachineFolders,
   listMachines,
   MachineRequestError,
   publishMachinesChanged,
   removeMachine,
   renameMachine,
+  shareMachine,
   unbindMachineSpace,
+  unshareMachine,
 } from "../machines.js";
 import { inheritedSource } from "../lib/connection-authority.js";
 import { getExecutionPrincipal, type AuthUser, type RequestPrincipal } from "../lib/middleware.js";
@@ -67,6 +70,27 @@ router.delete("/machines/:name", async (c) => {
   const user = owner(c);
   if (user instanceof Response) return user;
   return respond(c, user.uuid, () => removeMachine(user.uuid, c.req.param("name")));
+});
+
+router.post("/machines/:name/grants", async (c) => {
+  const user = owner(c);
+  if (user instanceof Response) return user;
+  const body = await c.req.json().catch(() => null) as { username?: unknown } | null;
+  if (typeof body?.username !== "string" || !body.username.trim()) return c.json({ message: "username is required" }, 400);
+  const username = body.username;
+  return respond(c, user.uuid, () => shareMachine(user.uuid, c.req.param("name"), username));
+});
+
+router.delete("/machines/:name/grants/:userId", async (c) => {
+  const user = owner(c);
+  if (user instanceof Response) return user;
+  return respond(c, user.uuid, () => unshareMachine(user.uuid, c.req.param("name"), c.req.param("userId")));
+});
+
+router.delete("/machines/shared/:name{.+}", async (c) => {
+  const user = owner(c);
+  if (user instanceof Response) return user;
+  return respond(c, user.uuid, () => leaveMachine(user.uuid, c.req.param("name")));
 });
 
 router.get("/machines/:name/folders", async (c) => {

@@ -58,6 +58,7 @@ const { runOnMachine } = await import("../src/machine-runs.js");
 const { unstable_startWorker } = (await import(createRequire(new URL("../../relay/package.json", import.meta.url)).resolve("wrangler"))) as typeof import("wrangler");
 
 const OWNER = "owner-e2e";
+const GUEST = "guest-e2e";
 const work = mkdtempSync(join(tmpdir(), "cohub-machines-e2e-"));
 const root = join(work, "project");
 let api: ReturnType<typeof serve>;
@@ -73,6 +74,12 @@ async function until<T>(read: () => Promise<T | null | undefined | false>, what:
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
+}
+
+async function localSpace(userId: string, name: string) {
+  const id = (await client.query<{ id: string }>("INSERT INTO v2.spaces (user_uuid, name) VALUES ($1, $2) RETURNING id", [userId, name])).rows[0]?.id as string;
+  await client.query("INSERT INTO v2.space_sandboxes (space_id, provider, status) VALUES ($1, 'local', 'stopped')", [id]);
+  return id;
 }
 
 const sandboxRow = async (spaceId: string) =>
@@ -106,6 +113,9 @@ after(async () => {
 });
 
 test("a paired machine serves Spaces that the agent, the web and cohub run -m reach through the relay", { skip: hasGo() ? false : "go is not installed" }, async () => {
+  for (const [id, username] of [[OWNER, "owner"], [GUEST, "guest"]]) {
+    await client.query("INSERT INTO v2.user_profiles (user_uuid, logto_user_id, display_name, username, source) VALUES ($1, $1, $2, $2, '{}')", [id, username]);
+  }
   const { code } = await machines.createMachinePairing(OWNER);
   const enrolled = await fetch(`${apiUrl}/api/machines/enroll`, {
     method: "POST",
@@ -126,8 +136,7 @@ test("a paired machine serves Spaces that the agent, the web and cohub run -m re
   assert.deepEqual((await machines.listMachineFolders(OWNER, machine.name, undefined)).folders.map((folder) => folder.path), [root]);
   await assert.rejects(machines.listMachineFolders(OWNER, machine.name, work), { status: 403 });
 
-  const spaceId = (await client.query<{ id: string }>("INSERT INTO v2.spaces (user_uuid, name) VALUES ($1, 'E2E') RETURNING id", [OWNER])).rows[0]?.id as string;
-  await client.query("INSERT INTO v2.space_sandboxes (space_id, provider, status) VALUES ($1, 'local', 'stopped')", [spaceId]);
+  const spaceId = await localSpace(OWNER, "E2E");
   await machines.bindMachineSpace(OWNER, machine.name, spaceId, root);
   const sandbox = await until(async () => {
     const row = await sandboxRow(spaceId);
@@ -156,17 +165,27 @@ test("a paired machine serves Spaces that the agent, the web and cohub run -m re
     disconnectSandboxWsClient(spaceId);
   }
 
-  const runsSpaceId = (await client.query<{ id: string }>("INSERT INTO v2.spaces (user_uuid, name) VALUES ($1, 'e2e-box runs') RETURNING id", [OWNER])).rows[0]?.id as string;
-  await client.query("INSERT INTO v2.space_sandboxes (space_id, provider, status) VALUES ($1, 'local', 'stopped')", [runsSpaceId]);
+  // The owner and a user the machine is shared with each run in their own runs Space.
+  await machines.shareMachine(OWNER, machine.name, "guest");
+  const runsSpaceId = await localSpace(OWNER, "e2e-box runs");
+  const guestRunsSpaceId = await localSpace(GUEST, "owner/e2e-box runs");
   await machines.bindMachineSpace(OWNER, machine.name, runsSpaceId, "@runs");
+  await machines.bindMachineSpace(GUEST, `owner/${machine.name}`, guestRunsSpaceId, "@runs");
   const run = await runOnMachine({ userId: OWNER, name: machine.name, command: "make render", source: "cli" });
+  const guestRun = await runOnMachine({ userId: GUEST, name: `owner/${machine.name}`, command: "nvidia-smi", source: "cli" });
   disconnectSandboxWsClient(runsSpaceId);
-  assert.equal(run.spaceId, runsSpaceId);
-  const cache = process.platform === "darwin" ? join(work, "Library", "Caches") : join(work, ".cache");
-  assert.ok(statSync(join(cache, "cohub", "machine", "runs", run.cwd)).isDirectory());
-  assert.deepEqual(queued.map((task) => [task.spaceId, task.data.command, task.data.cwd]), [[runsSpaceId, "make render", `/workspace/${run.cwd}`]]);
+  disconnectSandboxWsClient(guestRunsSpaceId);
+  assert.deepEqual([run.spaceId, guestRun.spaceId], [runsSpaceId, guestRunsSpaceId]);
+  const runs = join(process.platform === "darwin" ? join(work, "Library", "Caches") : join(work, ".cache"), "cohub", "machine", "runs");
+  assert.ok(statSync(join(runs, runsSpaceId, run.cwd)).isDirectory());
+  assert.ok(statSync(join(runs, guestRunsSpaceId, guestRun.cwd)).isDirectory());
+  assert.deepEqual(queued.map((task) => [task.spaceId, task.data.command, task.data.cwd]), [
+    [runsSpaceId, "make render", `/workspace/${run.cwd}`],
+    [guestRunsSpaceId, "nvidia-smi", `/workspace/${guestRun.cwd}`],
+  ]);
 
   await machines.removeMachine(OWNER, machine.name);
   assert.equal(await exited, 3);
   assert.equal((await sandboxRow(spaceId))?.machine_id, null);
+  assert.equal((await sandboxRow(guestRunsSpaceId))?.machine_id, null);
 });

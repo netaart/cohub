@@ -4,6 +4,7 @@ import { ensureAuth } from "#lib/auth.ts";
 import * as account from "#lib/features/settings/account-data.ts";
 import OwnedMachine from "#lib/features/settings/machines/OwnedMachine.svelte";
 import PairMachine from "#lib/features/settings/machines/PairMachine.svelte";
+import SharedMachine from "#lib/features/settings/machines/SharedMachine.svelte";
 import { onSettingsPageActive } from "#lib/features/settings/page-context.svelte.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -74,17 +75,7 @@ $effect(() => {
 					<h2 class="text-[13px] font-medium text-text-primary">{m.machines_shared_heading({}, { locale })}</h2>
 					<ul class="divide-y divide-border-subtle">
 						{#each shared as machine (machine.id)}
-							<li class="flex min-w-0 items-center gap-2 py-3">
-								<div class="min-w-0 flex-1">
-									<p class="truncate font-mono text-[13px] text-text-primary">{machine.owner.username ?? machine.owner.displayName}/{machine.name}</p>
-									<p class="truncate text-[12px] text-text-tertiary">{m.machines_shared_by({ user: machine.owner.username ? `@${machine.owner.username}` : machine.owner.displayName }, { locale })}</p>
-								</div>
-								{#if machine.online}
-									<span class="tag" data-tone="success">{m.machines_online({}, { locale })}</span>
-								{:else}
-									<span class="tag">{m.machines_offline({}, { locale })}</span>
-								{/if}
-							</li>
+							<SharedMachine {machine} {locale} />
 						{/each}
 					</ul>
 				</section>

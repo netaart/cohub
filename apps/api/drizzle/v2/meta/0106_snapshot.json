@@ -7700,7 +7700,7 @@
             }
           ],
           "isUnique": true,
-          "where": "\"v2\".\"space_sandboxes\".\"machine_id\" is not null",
+          "where": "\"v2\".\"space_sandboxes\".\"machine_id\" is not null and \"v2\".\"space_sandboxes\".\"machine_root\" <> '@runs'",
           "concurrently": false,
           "method": "btree",
           "with": {}

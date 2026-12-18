@@ -1,5 +1,5 @@
 <script lang="ts">
-import type { Machine, MachineFolders } from "@neta-art/cohub";
+import type { MachineFolders, MachineSpace } from "@neta-art/cohub";
 import { ChevronRight, Folder } from "lucide-svelte";
 import Spinner from "#lib/components/Spinner.svelte";
 import * as account from "#lib/features/settings/account-data.ts";
@@ -15,7 +15,12 @@ const {
 	machine,
 	locale,
 	onclose,
-}: { machine: Machine; locale: Locale; onclose: () => void } = $props();
+}: {
+	/** One of the user's machines, or one shared with them, named `<owner>/<name>`. */
+	machine: { name: string; spaces: MachineSpace[] };
+	locale: Locale;
+	onclose: () => void;
+} = $props();
 
 /** Folders opened from an allowed folder down; empty while showing the allowed folders. */
 let trail = $state<string[]>([]);

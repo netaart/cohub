@@ -234,8 +234,10 @@ cohub machine pair               # a one-time code for a computer that is not si
 cohub machine up --pair <code>   # run there to pair it
 cohub machine allow ~/projects   # allow a folder for `serve -m <machine>` from elsewhere; disallow to revoke
 cohub machine folders -m <machine> [path]  # the folders a machine allows, or the subfolders of one
+cohub machine share <name> @user   # let a user serve their Spaces from it and run commands on it, as <you>/<name>
+cohub machine unshare <name> @user | leave <owner>/<name>
 cohub machine unserve ./project | status | down | rename <name> <new> | rm <name>
-cohub run -m <machine> -- make render     # a command in a fresh folder of the machine's runs Space
+cohub run -m <machine> -- make render     # a command in a fresh folder of your runs Space on the machine
 ```
 
 The computer serves only folders allowed on it; `serve` allows the folder it serves. Commands the agent

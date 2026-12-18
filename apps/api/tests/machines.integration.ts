@@ -205,3 +205,75 @@ test("a machine's file changes reach its own Spaces only, from its current conne
   assert.equal((await relayCall("events", machine.id, { connectionId: "c1", events })).status, 200);
   assert.deepEqual(spaceEvents.map((event) => [event.spaceId, event.type, event.payload.source, event.payload.seq]), [[spaceId, "space.fs.changed", "sandbox-watch", 7]]);
 });
+
+async function profile(userId: string, username: string) {
+  await client.query("INSERT INTO v2.user_profiles (user_uuid, logto_user_id, display_name, username, source) VALUES ($1, $1, $2, $2, '{}')", [userId, username]);
+}
+
+test("a shared machine serves its grantees' own Spaces until the grant ends", async () => {
+  await profile("owner-s", "alice");
+  await profile("guest-s", "bob");
+  await profile("other-s", "carol");
+  const { machine, credential } = await pair("owner-s", "gpu");
+  await assert.rejects(machines.bindMachineSpace("guest-s", "alice/gpu", await localSpace("guest-s"), "/srv/bob"), { status: 404 });
+
+  await machines.shareMachine("owner-s", "gpu", "@Bob");
+  await machines.shareMachine("owner-s", "gpu", "bob");
+  const { rows: notices } = await client.query<{ payload: { machine?: string }; count: number }>("SELECT payload, count FROM v2.inbox_items WHERE recipient_id = $1", ["guest-s"]);
+  assert.deepEqual(notices.map((notice) => [notice.payload.machine, notice.count]), [["alice/gpu", 1]]);
+  await assert.rejects(machines.shareMachine("owner-s", "gpu", "alice"), { status: 400 });
+  await assert.rejects(machines.shareMachine("owner-s", "gpu", "nobody"), { status: 404 });
+  await assert.rejects(machines.shareMachine("guest-s", "alice/gpu", "carol"), { status: 404 });
+
+  const ownerSpace = await localSpace("owner-s", "Alice work");
+  const guestSpace = await localSpace("guest-s", "Bob work");
+  await machines.bindMachineSpace("owner-s", "alice/gpu", ownerSpace, "/srv/alice");
+  await machines.bindMachineSpace("guest-s", "alice/gpu", guestSpace, "/srv/bob");
+  await assert.rejects(machines.bindMachineSpace("guest-s", "alice/gpu", await localSpace("guest-s"), "/srv/alice"), { status: 409 });
+  await assert.rejects(machines.bindMachineSpace("guest-s", "alice/gpu", await localSpace("owner-s"), "/srv/taken"), { status: 404 });
+  await assert.rejects(machines.bindMachineSpace("other-s", "alice/gpu", await localSpace("other-s"), "/srv/carol"), { status: 404 });
+  await assert.rejects(machines.unbindMachineSpace("guest-s", "alice/gpu", ownerSpace), { status: 404 });
+  await assert.rejects(machines.renameMachine("guest-s", "alice/gpu", "mine"), { status: 404 });
+  await assert.rejects(machines.removeMachine("guest-s", "alice/gpu"), { status: 404 });
+
+  const ownerRuns = await localSpace("owner-s", "gpu runs");
+  const guestRuns = await localSpace("guest-s", "alice/gpu runs");
+  await machines.bindMachineSpace("owner-s", "gpu", ownerRuns, "@runs");
+  await machines.bindMachineSpace("guest-s", "alice/gpu", guestRuns, "@runs");
+  const assigned = await (await router.request("/spaces", { headers: { [MACHINE_CREDENTIAL_HEADER]: credential } })).json() as { spaces: { spaceId: string }[] };
+  assert.deepEqual(new Set(assigned.spaces.map((space) => space.spaceId)), new Set([ownerSpace, guestSpace, ownerRuns, guestRuns]));
+
+  const owned = (await machines.listMachines("owner-s")).machines[0];
+  assert.deepEqual(owned?.spaces.map((space) => [space.name, space.owner.username]), [["Alice work", "alice"], ["Bob work", "bob"], ["alice/gpu runs", "bob"], ["gpu runs", "alice"]]);
+  assert.deepEqual(owned?.grants.map((grant) => grant.user.username), ["bob"]);
+  const shared = (await machines.listMachines("guest-s")).shared;
+  assert.deepEqual(shared.map((item) => [item.name, item.owner.username, item.spaces.map((space) => space.name)]), [["alice/gpu", "alice", ["Bob work", "alice/gpu runs"]]]);
+  assert.ok(published.some((event) => event.rooms?.some((room) => room.includes("guest-s"))));
+
+  controls.length = 0;
+  await machines.unshareMachine("owner-s", "gpu", "guest-s");
+  assert.ok(controls.some((url) => url.endsWith(`/internal/machines/${machine.id}/sync`)));
+  assert.deepEqual([(await sandboxRow(guestSpace))?.machine_id, (await sandboxRow(guestRuns))?.machine_id, (await sandboxRow(ownerSpace))?.machine_id], [null, null, machine.id]);
+  assert.deepEqual((await machines.listMachines("guest-s")).shared, []);
+  await assert.rejects(machines.unshareMachine("owner-s", "gpu", "guest-s"), { status: 404 });
+});
+
+test("a grantee leaves a shared machine, and the owner may stop serving their Spaces", async () => {
+  await profile("owner-l", "dana");
+  await profile("guest-l", "erin");
+  const { machine } = await pair("owner-l", "box");
+  await machines.shareMachine("owner-l", "box", "erin");
+  const first = await localSpace("guest-l");
+  const second = await localSpace("guest-l");
+  await machines.bindMachineSpace("guest-l", "dana/box", first, "/data/one");
+  await machines.bindMachineSpace("guest-l", "dana/box", second, "/data/two");
+
+  await machines.unbindMachineSpace("owner-l", "box", first);
+  assert.equal((await sandboxRow(first))?.machine_id, null);
+  await assert.rejects(machines.leaveMachine("owner-l", "box"), { status: 400 });
+
+  await machines.leaveMachine("guest-l", "dana/box");
+  assert.equal((await sandboxRow(second))?.machine_id, null);
+  assert.deepEqual((await machines.listMachines("owner-l")).machines.find((item) => item.id === machine.id)?.grants, []);
+  await assert.rejects(machines.leaveMachine("guest-l", "dana/box"), { status: 404 });
+});

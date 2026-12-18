@@ -3,7 +3,7 @@ import { realpath, stat } from "node:fs/promises";
 import { arch, platform, userInfo } from "node:os";
 import { basename, isAbsolute, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { CohubHttpClient, type Machine, type Machines, type MachineUser } from "@neta-art/cohub";
+import { CohubHttpClient, type Machine, type Machines, type MachineSpace, type MachineUser, type SharedMachine } from "@neta-art/cohub";
 import type { Command } from "commander";
 import { readAuthSession } from "../auth.js";
 import { createClient } from "../client.js";
@@ -25,7 +25,7 @@ import {
   writeMachineConfig,
   type MachineConfig,
 } from "../machine/local.js";
-import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok, table } from "../output.js";
+import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok } from "../output.js";
 import { runtimeWebUrl } from "../runtime/presentation.js";
 import { getRuntimeSpaceBinding } from "../runtime/space-binding.js";
 import { currentIdentityKey, resolveSpaceRef } from "../space.js";
@@ -39,6 +39,15 @@ function machineState(machine: { online: boolean; lastSeenAt: string | null }) {
   return machine.lastSeenAt ? `offline since ${formatLocalDateTime(machine.lastSeenAt)}` : "never connected";
 }
 
+/** A machine's Spaces, with whose they are when the machine's owner shared it with them. */
+function printSpaces(machine: { spaces: MachineSpace[]; grants?: Machine["grants"] }, indent: string) {
+  const grantees = new Set(machine.grants?.map((grant) => grant.user.id));
+  for (const space of machine.spaces) {
+    const whose = grantees.has(space.owner.id) ? `  ${userLabel(space.owner)}` : "";
+    process.stdout.write(`${indent}${space.status.padEnd(7)}  ${space.name}  ${space.root}${whose}${space.error ? `  ${space.error}` : ""}\n`);
+  }
+}
+
 function printMachines(result: Machines, local: MachineConfig | null) {
   if (!result.machines.length && !result.shared.length) {
     process.stdout.write("No machines. Pair this one with `cohub machine up`, or another with `cohub machine pair`\n");
@@ -47,17 +56,13 @@ function printMachines(result: Machines, local: MachineConfig | null) {
   for (const machine of result.machines) {
     const here = machine.id === local?.machineId ? " (this machine)" : "";
     process.stdout.write(`\n  ${machine.name}${here}  ${machineState(machine)}  ${machine.os}/${machine.arch}\n`);
-    for (const space of machine.spaces) {
-      process.stdout.write(`    ${space.status.padEnd(7)}  ${space.name}  ${space.root}${space.error ? `  ${space.error}` : ""}\n`);
-    }
+    printSpaces(machine, "    ");
     if (machine.grants.length) process.stdout.write(`    shared with ${machine.grants.map((grant) => userLabel(grant.user)).join(", ")}\n`);
   }
-  if (result.shared.length) {
-    process.stdout.write("\n  Shared with you\n");
-    table(result.shared.map((machine) => ({ name: `${machine.owner.username ?? machine.owner.displayName}/${machine.name}`, state: machineState(machine) })), [
-      { key: "name", label: "Machine" },
-      { key: "state", label: "State" },
-    ]);
+  if (result.shared.length) process.stdout.write("\n  Shared with you\n");
+  for (const machine of result.shared) {
+    process.stdout.write(`\n  ${machine.name}  ${machineState(machine)}  ${machine.os}/${machine.arch}\n`);
+    printSpaces(machine, "    ");
   }
   process.stdout.write("\n");
 }
@@ -76,17 +81,25 @@ async function findOwned(name: string): Promise<Machine> {
   return machine;
 }
 
+/** One of the user's machines, or one shared with them by `<owner>/<name>`. */
+async function findReachable(name: string): Promise<Machine | SharedMachine> {
+  const result = await createClient().machines.list();
+  const reachable = [...result.machines, ...result.shared];
+  const machine = reachable.find((item) => item.name === name);
+  if (!machine) error(`Machine "${name}" not found`, `Yours and shared with you: ${reachable.map((item) => item.name).join(", ") || "none"}`);
+  return machine;
+}
+
 async function localFolder(dir: string | undefined): Promise<string> {
   const root = await realpath(resolve(dir ?? process.cwd())).catch(() => error(`No such folder: ${dir ?? process.cwd()}`));
   if (!(await stat(root)).isDirectory()) error(`${root} is not a folder`);
   return root;
 }
 
-async function consentToPairing(yes: boolean | undefined) {
-  const notice = `Cohub's agents will run commands on this computer as ${userInfo().username}, with that user's access to all of its files. Cohub serves only folders you allow, but commands are not confined to them.`;
+async function confirm(notice: string, question: string, yes: boolean | undefined) {
   if (yes) return;
-  if (!process.stdin.isTTY || !process.stdout.isTTY) error("Confirmation required", `${notice} Pass --yes to pair it`);
-  process.stdout.write(`${notice}\nPair this computer? [y/N] `);
+  if (!process.stdin.isTTY || !process.stdout.isTTY) error("Confirmation required", `${notice} Pass --yes to go ahead`);
+  process.stdout.write(`${notice}\n${question} [y/N] `);
   for await (const chunk of process.stdin) {
     const answer = String(chunk).trim().toLowerCase();
     if (answer === "y" || answer === "yes") return;
@@ -94,6 +107,18 @@ async function consentToPairing(yes: boolean | undefined) {
   }
   error("Cancelled");
 }
+
+const consentToPairing = (yes: boolean | undefined) => confirm(
+  `Cohub's agents will run commands on this computer as ${userInfo().username}, with that user's access to all of its files. Cohub serves only folders you allow, but commands are not confined to them.`,
+  "Pair this computer?",
+  yes,
+);
+
+const consentToSharing = (name: string, username: string, yes: boolean | undefined) => confirm(
+  `@${username} will be able to serve folders ${name} allows as their own Spaces and run commands on ${name}. Commands from their Spaces run as the user ${name} runs as, with that user's access to all of its files, not only the folders it allows.`,
+  `Share ${name} with @${username}?`,
+  yes,
+);
 
 /** Pair this machine: with a code from another device, or directly when this CLI is signed in. */
 async function pairThisMachine(code: string | undefined): Promise<MachineConfig> {
@@ -236,14 +261,15 @@ export function registerMachine(program: Command): void {
       if (!config) return void process.stdout.write("Not paired. Run `cohub machine up`\n");
       if (!machine) return error(`${config.name} was removed from Cohub`, `Remove ${machineConfigPath()} and run \`cohub machine up\` to pair again`);
       process.stdout.write(`${machine.name}  ${machineState(machine)}  ${pid ? `background pid ${pid}` : "not running in the background"}\n`);
-      for (const space of machine.spaces) process.stdout.write(`  ${space.status.padEnd(7)}  ${space.name}  ${space.root}${space.error ? `  ${space.error}` : ""}\n`);
+      printSpaces(machine, "  ");
+      if (machine.grants.length) process.stdout.write(`Shared with ${machine.grants.map((grant) => userLabel(grant.user)).join(", ")}\n`);
       process.stdout.write(config.roots.length ? `Allowed folders\n${config.roots.map((root) => `  ${root}\n`).join("")}` : "No folders allowed yet. Allow one with `cohub machine allow <dir>`\n");
     });
 
   cmd
     .command("folders [path]")
     .description("List the folders a machine allows, or the subfolders of one")
-    .option("-m, --machine <name>", "Another of your machines")
+    .option("-m, --machine <name>", "Another machine: yours, or <owner>/<name> shared with you")
     .option("--json", "JSON output")
     .action(async (path: string | undefined, options: { machine?: string; json?: boolean }) => {
       const name = options.machine ?? requireLocalMachine().name;
@@ -277,7 +303,7 @@ export function registerMachine(program: Command): void {
     .description("Serve a folder of this computer as a Space")
     .option("-s, --space <space>", "Serve an existing local Space: ID, slug, or username/slug")
     .option("--name <name>", "Name of the new Space")
-    .option("-m, --machine <name>", "Serve from another of your machines; dir is then an absolute path on it")
+    .option("-m, --machine <name>", "Serve from another machine, yours or <owner>/<name> shared with you; dir is then an absolute path on it")
     .option("--json", "JSON output")
     .action(async (dir: string | undefined, options: { space?: string; name?: string; machine?: string; json?: boolean }) => {
       const remote = Boolean(options.machine);
@@ -295,7 +321,7 @@ export function registerMachine(program: Command): void {
         allowMachineRoot(local, root);
       }
       const client = createClient();
-      const machine = await findOwned(machineName);
+      const machine = await findReachable(machineName);
       const existing = machine.spaces.find((space) => space.root === root);
       if (existing && !options.space) {
         if (jsonRequested(options)) return outJson({ spaceId: existing.id, root, machine: machine.name });
@@ -309,22 +335,58 @@ export function registerMachine(program: Command): void {
       await client.machines.serve(machine.name, spaceId, root).catch(handleHttp);
       if (jsonRequested(options)) return outJson({ spaceId, root, machine: machine.name });
       ok(`${machine.name} serves ${root}\n    ${runtimeWebUrl(spaceId)}`);
-      if (remote) process.stdout.write(`  ${machine.name} serves only folders it allows; if it refuses, run \`cohub machine serve ${root}\` on it\n`);
+      if (remote) {
+        const fix = "owner" in machine ? `ask ${userLabel(machine.owner)} to run \`cohub machine allow ${root}\` on it` : `run \`cohub machine serve ${root}\` on it`;
+        process.stdout.write(`  ${machine.name} serves only folders it allows; if it refuses, ${fix}\n`);
+      }
     });
 
   cmd
     .command("unserve [dir]")
     .description("Stop serving a folder; its Space stays, offline")
     .option("-s, --space <space>", "The Space instead of its folder")
-    .option("-m, --machine <name>", "Another of your machines")
+    .option("-m, --machine <name>", "Another machine: yours, or <owner>/<name> shared with you")
     .action(async (dir: string | undefined, options: { space?: string; machine?: string }) => {
-      const machine = await findOwned(options.machine ?? requireLocalMachine().name);
+      const machine = await findReachable(options.machine ?? requireLocalMachine().name);
       const spaceId = options.space ? await resolveSpaceRef(options.space).catch(handleHttp) : null;
       const root = spaceId ? null : options.machine ? dir : await realpath(resolve(dir ?? process.cwd())).catch(() => resolve(dir ?? process.cwd()));
       const space = machine.spaces.find((item) => item.id === spaceId || item.root === root);
       if (!space) error(`${machine.name} does not serve ${spaceId ?? root}`);
       await createClient().machines.unserve(machine.name, space.id).catch(handleHttp);
       ok(`${machine.name} no longer serves ${space.root}`);
+    });
+
+  cmd
+    .command("share <name> <username>")
+    .description("Let a user serve their Spaces from a machine's allowed folders and run commands on it, as <your username>/<name>")
+    .option("-y, --yes", "Share without asking")
+    .action(async (name: string, username: string, options: { yes?: boolean }) => {
+      const handle = username.trim().replace(/^@/, "");
+      await findOwned(name);
+      await consentToSharing(name, handle, options.yes);
+      const result = await createClient().machines.share(name, handle).catch(handleHttp);
+      const shared = result.machines.find((item) => item.name === name)?.grants.length ?? 1;
+      ok(`Shared ${name} with @${handle} · now shared with ${shared}`);
+    });
+
+  cmd
+    .command("unshare <name> <username>")
+    .description("Stop sharing a machine with a user; their Spaces on it stay, offline")
+    .action(async (name: string, username: string) => {
+      const machine = await findOwned(name);
+      const handle = username.trim().replace(/^@/, "").toLowerCase();
+      const grant = machine.grants.find((item) => item.user.username?.toLowerCase() === handle || item.user.id === username);
+      if (!grant) error(`${name} is not shared with ${username}`, `Shared with: ${machine.grants.map((item) => userLabel(item.user)).join(", ") || "nobody"}`);
+      await createClient().machines.unshare(name, grant.user.id).catch(handleHttp);
+      ok(`Stopped sharing ${name} with ${userLabel(grant.user)}`);
+    });
+
+  cmd
+    .command("leave <name>")
+    .description("Remove a machine someone shared with you (named <owner>/<name>); your Spaces on it stay, offline")
+    .action(async (name: string) => {
+      await createClient().machines.leave(name).catch(handleHttp);
+      ok(`Left ${name}`);
     });
 
   cmd

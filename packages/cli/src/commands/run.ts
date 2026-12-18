@@ -195,7 +195,7 @@ Usage:
 
 Options:
   -s, --space <space>      Target Space: ID, slug, or username/slug
-  -m, --machine <machine>  Run on one of your machines, in a fresh folder of its runs Space
+  -m, --machine <machine>  Run on a machine, yours or <owner>/<name> shared with you, in a fresh folder of your runs Space on it
       --base-url <url>     API base URL (overrides COHUB_BASE_URL)
   -c, --command <command>  Shell command to execute in the space workspace
       --async              Queue the command and return immediately
@@ -210,7 +210,7 @@ Examples:
 Notes:
   - Without -s or COHUB_SPACE_ID, the command uses the current directory Runtime binding; it never falls back to Home.
   - Use --command for commands that contain leading flags, or use -- before the shell command.
-  - The command runs in /workspace; with -m, in a new folder of the machine's runs Space.
+  - The command runs in /workspace; with -m, in a new folder of your runs Space on the machine.
 `);
 }
 

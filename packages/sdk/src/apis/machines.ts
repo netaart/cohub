@@ -31,7 +31,28 @@ export class MachinesApi {
     return this.transport.request<Machines>(path(name), { method: "DELETE" });
   }
 
-  /** The folders a machine allows, or with `folder`, the subfolders of one of them. */
+  /**
+   * Let a user serve their own Spaces from folders the machine allows and run commands on it,
+   * as `<your username>/<name>`. Their commands run as the user the machine runs as.
+   */
+  share(name: string, username: string) {
+    return this.transport.request<Machines>(`${path(name)}/grants`, json({ username }));
+  }
+
+  /** Stop sharing a machine with a user; their Spaces on it stay, offline. */
+  unshare(name: string, userId: string) {
+    return this.transport.request<Machines>(`${path(name)}/grants/${encodeURIComponent(userId)}`, { method: "DELETE" });
+  }
+
+  /** Remove a machine someone shared with you, by its `<owner>/<name>`; your Spaces on it stay, offline. */
+  leave(name: string) {
+    return this.transport.request<Machines>(`/api/me/machines/shared/${encodeURIComponent(name)}`, { method: "DELETE" });
+  }
+
+  /**
+   * The folders a machine allows, or with `folder`, the subfolders of one of them. Here and below,
+   * `name` is one of your machines, or `<owner>/<name>` for one shared with you.
+   */
   folders(name: string, folder?: string) {
     return this.transport.request<MachineFolders>(`${path(name)}/folders${folder ? `?path=${encodeURIComponent(folder)}` : ""}`);
   }
@@ -45,7 +66,7 @@ export class MachinesApi {
     return this.transport.request<Machines>(`${path(name)}/spaces/${encodeURIComponent(spaceId)}`, { method: "DELETE" });
   }
 
-  /** Queue a shell command on a machine, in a fresh folder of its runs Space; follow it with `tasks.get`. */
+  /** Queue a shell command on a machine, in a fresh folder of your runs Space on it; follow it with `tasks.get`. */
   run(name: string, command: string) {
     return this.transport.request<MachineRun>(`${path(name)}/runs`, json({ command }));
   }

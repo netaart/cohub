@@ -21,11 +21,12 @@ import { getRealtimeUserRoom } from "@cohub/protocol/realtime";
 import { runtimeRegistrationKey, sandboxWatcherEvent } from "@cohub/protocol";
 import type { RelayControlAction, RelayEvent, RelayServing } from "@cohub/protocol/relay";
 import { relayControlUrl, relayFoldersUrl, relayMachineUrl, relaySessionUrl, signRelayToken, type RelayConfig } from "@cohub/sandbox-client";
-import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { dispatchRealtimeEvent } from "./channels.js";
 import { config } from "./config.js";
 import { db } from "./db/index.js";
 import { isPostgresUniqueViolation } from "./db/postgres-error.js";
+import { notifier } from "./notifications.js";
 import { redisCommandClient as redis } from "./redis.js";
 import { dispatchSpaceDomainEvent } from "./space-events.js";
 
@@ -96,48 +97,70 @@ function machineSpaceError(meta: unknown): string | null {
   return typeof error === "string" && error ? error : null;
 }
 
-/** The user's machines with their Spaces and grants, and the machines shared with them. */
+/** `<owner username>/<name>`: how users a machine is shared with address it. */
+const sharedMachineRef = (ownerUsername: string, name: string) => `${ownerUsername}/${name}`;
+
+/**
+ * The user's machines with every Space they serve and their grants, and the machines shared with
+ * them, each with the user's own Spaces on it.
+ */
 export async function listMachines(userId: string): Promise<Machines> {
   const [owned, shared] = await Promise.all([
     db.select().from(machines).where(eq(machines.userId, userId)).orderBy(asc(machines.createdAt)),
     db
-      .select({ machine: machines })
+      .select({ machine: machines, ownerUsername: userProfiles.username, sharedAt: machineGrants.createdAt })
       .from(machineGrants)
       .innerJoin(machines, eq(machines.id, machineGrants.machineId))
-      .where(eq(machineGrants.granteeId, userId))
+      .innerJoin(userProfiles, eq(userProfiles.userUuid, machines.userId))
+      .where(and(eq(machineGrants.granteeId, userId), isNotNull(userProfiles.username)))
       .orderBy(asc(machineGrants.createdAt)),
   ]);
-  const ids = owned.map((row) => row.id);
-  const [bound, grants] = ids.length
-    ? await Promise.all([
-      db
-        .select({ spaceId: spaceSandboxes.spaceId, machineId: spaceSandboxes.machineId, root: spaceSandboxes.machineRoot, status: spaceSandboxes.status, meta: spaceSandboxes.meta, name: spaces.name })
+  const ownedIds = owned.map((row) => row.id);
+  const sharedIds = shared.map(({ machine }) => machine.id);
+  const boundTo = [
+    ...(ownedIds.length ? [inArray(spaceSandboxes.machineId, ownedIds)] : []),
+    ...(sharedIds.length ? [and(inArray(spaceSandboxes.machineId, sharedIds), eq(spaces.userUuid, userId))] : []),
+  ];
+  const [bound, grants] = await Promise.all([
+    boundTo.length
+      ? db
+        .select({ spaceId: spaceSandboxes.spaceId, machineId: spaceSandboxes.machineId, root: spaceSandboxes.machineRoot, status: spaceSandboxes.status, meta: spaceSandboxes.meta, name: spaces.name, ownerId: spaces.userUuid })
         .from(spaceSandboxes)
         .innerJoin(spaces, eq(spaces.id, spaceSandboxes.spaceId))
-        .where(inArray(spaceSandboxes.machineId, ids))
-        .orderBy(asc(spaces.name)),
-      db.select().from(machineGrants).where(inArray(machineGrants.machineId, ids)).orderBy(asc(machineGrants.createdAt)),
-    ])
-    : [[], []];
-  const users = await loadUsers([...grants.map((grant) => grant.granteeId), ...shared.map(({ machine }) => machine.userId)]);
+        .where(or(...boundTo))
+        .orderBy(asc(spaces.name))
+      : [],
+    ownedIds.length
+      ? db.select().from(machineGrants).where(inArray(machineGrants.machineId, ownedIds)).orderBy(asc(machineGrants.createdAt))
+      : [],
+  ]);
+  const users = await loadUsers([...grants.map((grant) => grant.granteeId), ...shared.map(({ machine }) => machine.userId), ...bound.map((space) => space.ownerId)]);
   const user = (id: string) => users.get(id) as MachineUser;
+  const spacesOn = (row: MachineRow) => bound.filter((space) => space.machineId === row.id).map((space): MachineSpace => {
+    const error = machineSpaceError(space.meta);
+    return {
+      id: space.spaceId,
+      name: space.name,
+      root: space.root ?? "",
+      owner: user(space.ownerId),
+      status: !row.connectionId ? "offline" : error ? "error" : space.status === "ready" ? "serving" : "offline",
+      error,
+    };
+  });
 
   return {
     machines: owned.map((row): Machine => ({
       ...describe(row),
-      spaces: bound.filter((space) => space.machineId === row.id).map((space): MachineSpace => {
-        const error = machineSpaceError(space.meta);
-        return {
-          id: space.spaceId,
-          name: space.name,
-          root: space.root ?? "",
-          status: !row.connectionId ? "offline" : error ? "error" : space.status === "ready" ? "serving" : "offline",
-          error,
-        };
-      }),
+      spaces: spacesOn(row),
       grants: grants.filter((grant) => grant.machineId === row.id).map((grant) => ({ user: user(grant.granteeId), createdAt: grant.createdAt.toISOString() })),
     })),
-    shared: shared.map(({ machine }): SharedMachine => ({ ...describe(machine), owner: user(machine.userId) })),
+    shared: shared.map(({ machine, ownerUsername, sharedAt }): SharedMachine => ({
+      ...describe(machine),
+      name: sharedMachineRef(ownerUsername as string, machine.name),
+      owner: user(machine.userId),
+      spaces: spacesOn(machine),
+      sharedAt: sharedAt.toISOString(),
+    })),
   };
 }
 
@@ -278,12 +301,32 @@ export async function findOwned(userId: string, name: string): Promise<MachineRo
   return row;
 }
 
+/** One of the user's machines by its name, or a machine shared with them by `<owner username>/<name>`. */
+export async function findMachine(userId: string, ref: string): Promise<{ machine: MachineRow; owned: boolean }> {
+  const slash = ref.indexOf("/");
+  if (slash < 0) return { machine: await findOwned(userId, ref), owned: true };
+  const owner = ref.slice(0, slash).replace(/^@/, "").toLowerCase();
+  const [row] = await db
+    .select({ machine: machines })
+    .from(machines)
+    .innerJoin(userProfiles, eq(userProfiles.userUuid, machines.userId))
+    .leftJoin(machineGrants, and(eq(machineGrants.machineId, machines.id), eq(machineGrants.granteeId, userId)))
+    .where(and(
+      eq(machines.name, ref.slice(slash + 1)),
+      sql`lower(${userProfiles.username}) = ${owner}`,
+      or(eq(machines.userId, userId), isNotNull(machineGrants.granteeId)),
+    ))
+    .limit(1);
+  if (!row) throw new MachineRequestError(404, `No machine named "${ref}" is shared with you`);
+  return { machine: row.machine, owned: row.machine.userId === userId };
+}
+
 const FOLDERS_TIMEOUT_MS = 10_000;
 
 /** The folders a machine allows, or the subfolders of one, read from the machine through the relay. */
 export async function listMachineFolders(userId: string, name: string, path: string | undefined): Promise<MachineFolders> {
   const relay = requireRelay();
-  const machine = await findOwned(userId, name);
+  const { machine } = await findMachine(userId, name);
   if (!machine.connectionId) throw new MachineRequestError(409, `${name} is offline; start it with \`cohub machine up\``);
   const { token } = signRelayToken(relay.secret, { kind: "peer", sub: userId, mid: machine.id, space: "", scope: ["folders:read"] }, 60);
   const url = relayFoldersUrl(relay.url, machine.id);
@@ -328,25 +371,27 @@ export async function removeMachine(userId: string, name: string): Promise<strin
   const audience = await machineAudience(row.id, userId);
   const now = new Date();
   await db.transaction(async (tx) => {
-    await tx.update(spaceSandboxes).set({ ...offlineSandbox(now), machineId: null, machineRoot: null }).where(eq(spaceSandboxes.machineId, row.id));
+    // Deleting first waits out a Space being bound, so the unbinding sees it.
     await tx.delete(machineGrants).where(eq(machineGrants.machineId, row.id));
     await tx.delete(machines).where(eq(machines.id, row.id));
+    await tx.update(spaceSandboxes).set({ ...offlineSandbox(now), machineId: null, machineRoot: null }).where(eq(spaceSandboxes.machineId, row.id));
   });
   await controlMachine(row.id, "evict");
   return audience;
 }
 
-/** Serve a Space the user owns from a folder on their machine. */
+/** Serve a Space the user owns from a folder on their machine, or on one shared with them. */
 export async function bindMachineSpace(userId: string, name: string, spaceId: string, rawRoot: unknown): Promise<string[]> {
   const root = typeof rawRoot === "string" ? rawRoot.trim() : "";
   if (root !== MACHINE_RUNS_ROOT && (!root || root.length > 4096 || !/^(\/|[A-Za-z]:[\\/])/.test(root))) {
     throw new MachineRequestError(400, `root must be an absolute folder path on the machine, or ${MACHINE_RUNS_ROOT}`);
   }
-  const machine = await findOwned(userId, name);
+  const { machine, owned } = await findMachine(userId, name);
   const [space] = await db
-    .select({ ownerId: spaces.userUuid, provider: spaceSandboxes.provider, machineId: spaceSandboxes.machineId })
+    .select({ ownerId: spaces.userUuid, provider: spaceSandboxes.provider, machineId: spaceSandboxes.machineId, machineOwnerId: machines.userId })
     .from(spaces)
     .leftJoin(spaceSandboxes, eq(spaceSandboxes.spaceId, spaces.id))
+    .leftJoin(machines, eq(machines.id, spaceSandboxes.machineId))
     .where(eq(spaces.id, spaceId))
     .limit(1);
   if (!space || space.ownerId !== userId) throw new MachineRequestError(404, "Space not found");
@@ -355,31 +400,111 @@ export async function bindMachineSpace(userId: string, name: string, spaceId: st
     throw new MachineRequestError(409, "A local Runtime serves this Space; stop it with `cohub runtime down` on that computer first");
   }
   const now = new Date();
-  const updated = await db
-    .update(spaceSandboxes)
-    .set({ ...offlineSandbox(now), machineId: machine.id, machineRoot: root })
-    .where(eq(spaceSandboxes.spaceId, spaceId))
-    .returning({ spaceId: spaceSandboxes.spaceId })
-    .catch((error: unknown) => {
-      if (isPostgresUniqueViolation(error, "v2_uq_space_sandboxes_machine_root")) throw new MachineRequestError(409, `Another Space is already served from ${root} on ${name}`);
-      throw error;
-    });
+  const updated = await db.transaction(async (tx) => {
+    // Holds off removing the machine or ending the grant until the Space is bound, so they unbind it.
+    const [access] = owned
+      ? await tx.select({ id: machines.id }).from(machines).where(eq(machines.id, machine.id)).for("share")
+      : await tx.select({ id: machineGrants.machineId }).from(machineGrants)
+        .where(and(eq(machineGrants.machineId, machine.id), eq(machineGrants.granteeId, userId))).for("share");
+    if (!access) throw new MachineRequestError(404, `No machine named "${name}"`);
+    return tx
+      .update(spaceSandboxes)
+      .set({ ...offlineSandbox(now), machineId: machine.id, machineRoot: root })
+      .where(eq(spaceSandboxes.spaceId, spaceId))
+      .returning({ spaceId: spaceSandboxes.spaceId });
+  }).catch((error: unknown) => {
+    if (isPostgresUniqueViolation(error, "v2_uq_space_sandboxes_machine_root")) throw new MachineRequestError(409, `Another Space is already served from ${root} on ${name}`);
+    throw error;
+  });
   if (!updated.length) throw new MachineRequestError(404, "Space not found");
-  const audience = await machineAudience(machine.id, userId);
-  await Promise.all([controlMachine(machine.id, "sync"), space.machineId && space.machineId !== machine.id ? controlMachine(space.machineId, "sync") : null]);
-  return audience;
+  const previous = space.machineId && space.machineId !== machine.id && space.machineOwnerId ? { id: space.machineId, ownerId: space.machineOwnerId } : null;
+  const [audience, left] = await Promise.all([
+    machineAudience(machine.id, machine.userId),
+    previous ? machineAudience(previous.id, previous.ownerId) : [],
+  ]);
+  await Promise.all([controlMachine(machine.id, "sync"), previous ? controlMachine(previous.id, "sync") : null]);
+  return [...audience, ...left];
 }
 
+const ownedBy = (userId: string) => inArray(spaceSandboxes.spaceId, db.select({ id: spaces.id }).from(spaces).where(eq(spaces.userUuid, userId)));
+
+/** Stop serving a Space: the owner may stop any on their machine, a user it is shared with only their own. */
 export async function unbindMachineSpace(userId: string, name: string, spaceId: string): Promise<string[]> {
-  const machine = await findOwned(userId, name);
+  const { machine, owned } = await findMachine(userId, name);
   const updated = await db
     .update(spaceSandboxes)
     .set({ ...offlineSandbox(new Date()), machineId: null, machineRoot: null })
-    .where(and(eq(spaceSandboxes.spaceId, spaceId), eq(spaceSandboxes.machineId, machine.id)))
+    .where(and(eq(spaceSandboxes.spaceId, spaceId), eq(spaceSandboxes.machineId, machine.id), owned ? undefined : ownedBy(userId)))
     .returning({ spaceId: spaceSandboxes.spaceId });
   if (!updated.length) throw new MachineRequestError(404, `${name} does not serve that Space`);
   await controlMachine(machine.id, "sync");
-  return machineAudience(machine.id, userId);
+  return machineAudience(machine.id, machine.userId);
+}
+
+/**
+ * Share a machine with a user by username: they may serve their own Spaces from folders it allows and
+ * run commands on it, as the user it runs as. Sharing again changes nothing.
+ */
+export async function shareMachine(ownerId: string, name: string, rawUsername: string): Promise<string[]> {
+  const machine = await findOwned(ownerId, name);
+  const [owner] = await db.select({ username: userProfiles.username }).from(userProfiles).where(eq(userProfiles.userUuid, ownerId)).limit(1);
+  if (!owner?.username) throw new MachineRequestError(400, "Set a username before sharing a machine");
+  const username = rawUsername.trim().replace(/^@/, "").toLowerCase();
+  const [grantee] = await db
+    .select({ id: userProfiles.userUuid })
+    .from(userProfiles)
+    .where(sql`lower(${userProfiles.username}) = ${username}`)
+    .limit(1);
+  if (!grantee) throw new MachineRequestError(404, `User @${username} not found`);
+  if (grantee.id === ownerId) throw new MachineRequestError(400, "A machine cannot be shared with its owner");
+  const inserted = await db
+    .insert(machineGrants)
+    .values({ machineId: machine.id, granteeId: grantee.id })
+    .onConflictDoNothing()
+    .returning({ granteeId: machineGrants.granteeId });
+  if (inserted.length) {
+    await notifier.notify([{
+      recipientId: grantee.id,
+      kind: "mention",
+      groupKey: `machine.shared:${machine.id}`,
+      actorId: ownerId,
+      payload: { spaceTitle: null, sessionTitle: null, preview: null, machine: sharedMachineRef(owner.username, machine.name) },
+    }]).catch((error) => logger.warn("[Machines] failed to notify grantee", { error }));
+  }
+  return [ownerId, grantee.id];
+}
+
+/** End a grant; the grantee's Spaces on the machine stay, unbound and offline. False when there was none. */
+async function endGrant(machineId: string, granteeId: string): Promise<boolean> {
+  const ended = await db.transaction(async (tx) => {
+    const removed = await tx
+      .delete(machineGrants)
+      .where(and(eq(machineGrants.machineId, machineId), eq(machineGrants.granteeId, granteeId)))
+      .returning({ granteeId: machineGrants.granteeId });
+    if (removed.length) {
+      await tx
+        .update(spaceSandboxes)
+        .set({ ...offlineSandbox(new Date()), machineId: null, machineRoot: null })
+        .where(and(eq(spaceSandboxes.machineId, machineId), ownedBy(granteeId)));
+    }
+    return removed.length > 0;
+  });
+  if (ended) await controlMachine(machineId, "sync");
+  return ended;
+}
+
+export async function unshareMachine(ownerId: string, name: string, granteeId: string): Promise<string[]> {
+  const machine = await findOwned(ownerId, name);
+  if (!await endGrant(machine.id, granteeId)) throw new MachineRequestError(404, `${name} is not shared with that user`);
+  return [ownerId, granteeId];
+}
+
+/** A user removes a machine shared with them, and stops serving their Spaces from it. */
+export async function leaveMachine(userId: string, ref: string): Promise<string[]> {
+  const { machine, owned } = await findMachine(userId, ref);
+  if (owned) throw new MachineRequestError(400, `${ref} is yours; remove it instead`);
+  await endGrant(machine.id, userId);
+  return [userId, machine.userId];
 }
 
 const ownerActive = sql`not exists (select 1 from ${userProfiles} where ${userProfiles.userUuid} = ${machines.userId} and ${userProfiles.deactivatedAt} is not null)`;

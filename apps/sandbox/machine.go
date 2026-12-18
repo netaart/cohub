@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -74,16 +75,22 @@ func (c machineConfig) checkRoot(root string) error {
 	return nil
 }
 
-// machineRunsRoot names the runs Space's folder, which this machine keeps in
+// machineRunsRoot names a runs Space's folder, which this machine keeps in
 // its own cache rather than among the user's folders, so it needs no allowing.
+// Each runs Space has its own, since each user of the machine has one.
 const machineRunsRoot = "@runs"
 
-func runsFolder() (string, error) {
+var spaceIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+
+func runsFolder(spaceID string) (string, error) {
+	if !spaceIDPattern.MatchString(spaceID) {
+		return "", fmt.Errorf("invalid Space ID %q for a runs folder", spaceID)
+	}
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return "", fmt.Errorf("no cache folder for runs: %w", err)
 	}
-	folder := filepath.Join(cache, "cohub", "machine", "runs")
+	folder := filepath.Join(cache, "cohub", "machine", "runs", spaceID)
 	if err := os.MkdirAll(folder, 0o700); err != nil {
 		return "", fmt.Errorf("cannot create %s: %w", folder, err)
 	}
@@ -519,7 +526,7 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 			continue
 		}
 		if item.Root == machineRunsRoot {
-			runs, err := runsFolder()
+			runs, err := runsFolder(item.SpaceID)
 			if err != nil {
 				refused[item.SpaceID] = err.Error()
 				continue

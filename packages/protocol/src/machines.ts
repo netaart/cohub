@@ -5,8 +5,9 @@ export const MACHINE_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 export const MACHINE_PAIRING_TTL_SECONDS = 10 * 60;
 
 /**
- * The root of a machine's runs Space: a folder sandboxd keeps in its own cache, where
- * `cohub run -m` gives each command a fresh folder. Not a path on the machine.
+ * The root of a runs Space: a folder sandboxd keeps for that Space in its own cache, where
+ * `cohub run -m` gives each command a fresh folder. Not a path on the machine; each user
+ * who runs commands on a machine has their own runs Space there.
  */
 export const MACHINE_RUNS_ROOT = "@runs";
 
@@ -22,6 +23,8 @@ export type MachineSpace = {
   id: string;
   name: string;
   root: string;
+  /** The machine's owner, or a user it is shared with. */
+  owner: MachineUser;
   /** `serving` while the machine serves it; `error` when the machine could not open its folder. */
   status: "serving" | "offline" | "error";
   error: string | null;
@@ -46,8 +49,11 @@ export type Machine = MachineFields & {
   grants: MachineGrant[];
 };
 
-/** A machine another user shared, addressed as `<owner username>/<name>`. */
-export type SharedMachine = MachineFields & { owner: MachineUser };
+/**
+ * A machine another user shared. Its `name` is `<owner username>/<name>`, which addresses it;
+ * `spaces` are the caller's own Spaces on it.
+ */
+export type SharedMachine = MachineFields & { owner: MachineUser; spaces: MachineSpace[]; sharedAt: string };
 
 export type Machines = { machines: Machine[]; shared: SharedMachine[] };
 

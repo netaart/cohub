@@ -245,7 +245,8 @@ export const spaceSandboxes = v2.table(
   },
   (table) => ({
     spaceIdx: uniqueIndex("v2_uq_space_sandboxes_space_id").on(table.spaceId),
-    machineRootUniqueIdx: uniqueIndex("v2_uq_space_sandboxes_machine_root").on(table.machineId, table.machineRoot).where(sql`${table.machineId} is not null`),
+    // `@runs` is not a folder on the machine: each runs Space gets its own in the machine's cache.
+    machineRootUniqueIdx: uniqueIndex("v2_uq_space_sandboxes_machine_root").on(table.machineId, table.machineRoot).where(sql`${table.machineId} is not null and ${table.machineRoot} <> '@runs'`),
     machineCheck: check(
       "v2_chk_space_sandboxes_machine",
       sql`(${table.machineId} is null and ${table.machineRoot} is null) or (${table.machineId} is not null and ${table.machineRoot} is not null and ${table.provider} = 'local')`,

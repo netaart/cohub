@@ -4,7 +4,7 @@ description: Pair a computer with Cohub and serve its folders as Spaces, so Cohu
 seoDescription: Pair a computer with Cohub using cohub machine up, serve its folders as Spaces through the relay, and manage your paired machines in Settings → Machines.
 ---
 
-This page explains how to pair a computer with Cohub, serve its folders as Spaces, and manage paired machines. Cohub's agent runs in the cloud and works in the folder; the files stay on the computer, which only makes an outgoing connection.
+This page explains how to pair a computer with Cohub, serve its folders as Spaces, share it, and manage paired machines. Cohub's agent runs in the cloud and works in the folder; the files stay on the computer, which only makes an outgoing connection.
 
 ## Pair a computer
 
@@ -55,6 +55,19 @@ cohub run -m <machine> --async -- make render
 ```
 
 The first run sets up a Space named `<machine> runs`, served from Cohub's cache folder on that computer. Each command runs in a new folder of it, as your user, and its files stay there. To run in a project folder instead, serve the folder and use `cohub run -s <space>`.
+
+## Share a machine
+
+```bash
+cohub machine share <machine> @alex     # asks first; --yes skips the question
+cohub machine unshare <machine> @alex
+```
+
+You can also choose **Share** on the machine in Settings → Machines. Sharing needs a username, set in General settings: the people you share with see the machine as `<your username>/<machine>`.
+
+They find it under **Shared with you** in Settings → Machines and in `cohub machine`. They can serve folders it allows as their own Spaces, with **Serve a folder** or `cohub machine serve -m <owner>/<machine> <path>`, and run commands on it with `cohub run -m <owner>/<machine>`, in a runs Space of their own. Commands from their Spaces run as your user on that computer, with your user's access to all of its files, not only the allowed folders. Share a machine only with people you would give that access.
+
+You see their Spaces on your machine and can stop serving any of them. Stopping sharing, or `cohub machine leave <owner>/<machine>` on their side, takes their Spaces offline; the Spaces and their Chats stay.
 
 ## What runs where
 

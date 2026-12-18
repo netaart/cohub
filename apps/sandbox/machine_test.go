@@ -109,6 +109,29 @@ func TestMachineKeepsAllowedFoldersWhenConfigBreaks(t *testing.T) {
 	}
 }
 
+func TestMachineGivesEachRunsSpaceItsOwnFolder(t *testing.T) {
+	cache := t.TempDir()
+	t.Setenv("XDG_CACHE_HOME", cache)
+	t.Setenv("HOME", cache)
+	t.Setenv("LocalAppData", cache)
+	first, err := runsFolder("space-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := runsFolder("space-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first == second || filepath.Dir(first) != filepath.Dir(second) {
+		t.Fatalf("runs folders %s and %s, want siblings", first, second)
+	}
+	for _, id := range []string{"", "..", "a/b", `a\b`, "../x"} {
+		if folder, err := runsFolder(id); err == nil {
+			t.Errorf("runsFolder(%q) = %s, want refused", id, folder)
+		}
+	}
+}
+
 func TestMachineListsOnlyAllowedFolders(t *testing.T) {
 	base := t.TempDir()
 	allowed := filepath.Join(base, "projects")
