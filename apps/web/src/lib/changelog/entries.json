@@ -1,5 +1,20 @@
 [
 	{
+		"version": "2.139",
+		"date": "2026-12-18",
+		"tags": ["v2.139.0"],
+		"highlights": [
+			"**Turn suspension on asks**: an agent's `cohub ask` now pauses its Turn at that tool call — checkpointed and resumed in place once the ask is answered, dismissed, expired, or replaced by a steer, with paused time excluded from Turn duration; `cohub generate` suspends the same way, and `cohub spaces sessions turns wait` reports a Turn waiting for an answer.",
+			"**Generation submit hooks with permits**: a Space `generation.submit` hook can block a generation or ask first, and a confirmation covers one run of the same person's exact request at the quoted price across all hooks that asked, spent all or none.",
+			"**Discord mobile authorization**: `connections.authorize({ mobile: true })` starts a consent that returns to Discord's mobile app, and `connections.grant(id, code)` completes it with the code the Discord Social SDK received.",
+			"**Faster session switching**: older turns mount in idle time with one viewport of preload, message height comes from ResizeObserver instead of a mount-time layout read, turn index loads for a left Space are skipped, and the debugger captures metadata only by default (`cohubCaptureBodies()` turns body capture on, now also gating WebSocket and EventSource payloads)."
+		],
+		"fixes": [
+			"Suspension now happens only for an Ask from a call that is still running: a command backgrounded with `&` could ask after its call returned and leave nothing to resume.",
+			"Local mount reads are parallelized and sync timeouts isolated so one stalled mount no longer delays the rest."
+		]
+	},
+	{
 		"version": "2.138",
 		"date": "2026-12-17",
 		"tags": ["v2.138.0"],
