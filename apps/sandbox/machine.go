@@ -50,18 +50,33 @@ func within(base, path string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
 }
 
+// folderChecks holds the allowed folders with their symlinks resolved once, so
+// one sync or listing does not resolve each allowed folder for every path.
+type folderChecks struct {
+	roots []string
+	bases []string
+}
+
+func (c machineConfig) folderChecks() folderChecks {
+	checks := folderChecks{roots: c.Roots, bases: make([]string, 0, len(c.Roots))}
+	for _, allowed := range c.Roots {
+		if base, err := filepath.EvalSymlinks(allowed); err == nil {
+			checks.bases = append(checks.bases, base)
+		}
+	}
+	return checks
+}
+
 // checkRoot refuses root unless it lies, symlinks resolved, within a folder
 // the user allowed. Nothing is said about paths outside those folders.
 func (c machineConfig) checkRoot(root string) error {
+	return c.folderChecks().check(root)
+}
+
+func (c folderChecks) check(root string) error {
 	refused := fmt.Errorf("%s is not a folder this computer allows; run `cohub machine serve %s` on it", root, root)
-	var bases []string
-	for _, allowed := range c.Roots {
-		if base, err := filepath.EvalSymlinks(allowed); err == nil {
-			bases = append(bases, base)
-		}
-	}
-	if !slices.ContainsFunc(bases, func(base string) bool { return within(base, filepath.Clean(root)) }) &&
-		!slices.ContainsFunc(c.Roots, func(allowed string) bool { return within(filepath.Clean(allowed), filepath.Clean(root)) }) {
+	if !slices.ContainsFunc(c.bases, func(base string) bool { return within(base, filepath.Clean(root)) }) &&
+		!slices.ContainsFunc(c.roots, func(allowed string) bool { return within(filepath.Clean(allowed), filepath.Clean(root)) }) {
 		return refused
 	}
 	resolved, err := filepath.EvalSymlinks(root)
@@ -71,7 +86,7 @@ func (c machineConfig) checkRoot(root string) error {
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(bases, func(base string) bool { return within(base, resolved) }) {
+	if !slices.ContainsFunc(c.bases, func(base string) bool { return within(base, resolved) }) {
 		return refused
 	}
 	return nil
@@ -100,7 +115,8 @@ func (c machineConfig) listFolders(path string) (folderListing, int, error) {
 		}
 		return folderListing{Folders: folders}, 0, nil
 	}
-	if err := c.checkRoot(path); err != nil {
+	checks := c.folderChecks()
+	if err := checks.check(path); err != nil {
 		if errors.Is(err, errFolderMissing) {
 			return folderListing{}, http.StatusNotFound, err
 		}
@@ -118,13 +134,13 @@ func (c machineConfig) listFolders(path string) (folderListing, int, error) {
 		if strings.HasPrefix(entry.Name(), ".") {
 			continue
 		}
-		if info, err := os.Stat(full); err != nil || !info.IsDir() || c.checkRoot(full) != nil {
+		if info, err := os.Stat(full); err != nil || !info.IsDir() || checks.check(full) != nil {
 			continue
 		}
 		folders = append(folders, folderEntry{Name: entry.Name(), Path: full})
 	}
 	listing := folderListing{Path: &path, Folders: folders}
-	if parent := filepath.Dir(path); parent != path && c.checkRoot(parent) == nil {
+	if parent := filepath.Dir(path); parent != path && checks.check(parent) == nil {
 		listing.Parent = &parent
 	}
 	return listing, 0, nil
@@ -686,7 +702,7 @@ func claimedByOther(resolved []resolvedOwnership, spaceID, root string, info os.
 }
 
 func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
-	config := m.currentConfig()
+	checks := m.currentConfig().folderChecks()
 	type wantedSpace struct {
 		root    string
 		binding string
@@ -718,14 +734,14 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 			continue
 		}
 		seenIDs[item.SpaceID] = true
-		if err := config.checkRoot(item.Root); err != nil {
+		if err := checks.check(item.Root); err != nil {
 			refused[item.SpaceID] = refusedSpace{err.Error(), item.Binding}
 			continue
 		}
 		root := canonicalRoot(item.Root)
 		// A symlink inside an allowed folder may not name a folder outside it.
 		if root != filepath.Clean(item.Root) {
-			if err := config.checkRoot(root); err != nil {
+			if err := checks.check(root); err != nil {
 				refused[item.SpaceID] = refusedSpace{err.Error(), item.Binding}
 				continue
 			}

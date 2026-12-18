@@ -141,6 +141,9 @@ test("a machine serves the owner's local Spaces, one per folder", async () => {
   const assignment = await assigned.json() as { spaces: { spaceId: string; root: string; binding: string }[] };
   assert.deepEqual(assignment.spaces.map(({ spaceId: id, root }) => ({ spaceId: id, root })), [{ spaceId, root: "/home/c/project" }]);
   assert.match(assignment.spaces[0]?.binding ?? "", /^[0-9a-f-]{36}$/);
+  const firstBinding = assignment.spaces[0]?.binding;
+  await machines.bindMachineSpace("owner-c", machine.name, spaceId, "/home/c/project");
+  assert.equal((await machines.machineAssignments(machine.id)).spaces[0]?.binding, firstBinding);
 
   const spaced = await localSpace("owner-c", "Spaced");
   await machines.bindMachineSpace("owner-c", machine.name, spaced, "/home/c/project ");

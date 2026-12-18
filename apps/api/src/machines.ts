@@ -493,22 +493,45 @@ export async function bindMachineSpace(userId: string, name: string, spaceId: st
     throw new MachineRequestError(409, "A local Runtime serves this Space; stop it with `cohub runtime down` on that computer first");
   }
   const now = new Date();
-  const updated = await db.transaction(async (tx) => {
+  const outcome = await db.transaction(async (tx) => {
     await holdMachineAccess(tx, machine, owned, userId, name, true);
+    const [existing] = await tx
+      .select({
+        machineId: spaceSandboxes.machineId,
+        machineRoot: spaceSandboxes.machineRoot,
+        machineBinding: spaceSandboxes.machineBinding,
+        machineOwnerId: machines.userId,
+      })
+      .from(spaceSandboxes)
+      .leftJoin(machines, eq(machines.id, spaceSandboxes.machineId))
+      .where(eq(spaceSandboxes.spaceId, spaceId))
+      .limit(1);
+    if (!existing) throw new MachineRequestError(404, "Space not found");
+    // Serving the same folder again keeps the binding and whatever serves it now.
+    if (existing.machineId === machine.id && existing.machineRoot === root && existing.machineBinding) {
+      return { changed: false, previous: null };
+    }
     await ensureMachineSpaceCapacity(tx, machine.id, name, spaceId);
-    return tx
+    await tx
       .update(spaceSandboxes)
       .set({ ...offlineSandbox(now), machineId: machine.id, machineRoot: root, machineBinding: randomUUID() })
       .where(eq(spaceSandboxes.spaceId, spaceId))
       .returning({ spaceId: spaceSandboxes.spaceId });
+    return {
+      changed: true,
+      previous: existing.machineId && existing.machineId !== machine.id && existing.machineOwnerId
+        ? { id: existing.machineId, ownerId: existing.machineOwnerId }
+        : null,
+    };
   }).catch((error: unknown) => {
     if (isPostgresUniqueViolation(error, "v2_uq_space_sandboxes_machine_root")) throw new MachineRequestError(409, `Another Space is already served from ${root} on ${name}`);
     throw error;
   });
-  if (!updated.length) throw new MachineRequestError(404, "Space not found");
-  // A connection opened for the old binding must not keep reaching the old folder or machine.
-  dropSpaceConnections([spaceId], "The Space is served from another folder");
-  const previous = space.machineId && space.machineId !== machine.id && space.machineOwnerId ? { id: space.machineId, ownerId: space.machineOwnerId } : null;
+  if (outcome.changed) {
+    // A connection opened for the old binding must not keep reaching the old folder or machine.
+    dropSpaceConnections([spaceId], "The Space is served from another folder");
+  }
+  const previous = outcome.previous;
   const [audience, left] = await Promise.all([
     machineAudience(machine.id, machine.userId),
     previous ? machineAudience(previous.id, previous.ownerId) : [],
@@ -597,36 +620,49 @@ export async function unbindMachineSpace(userId: string, name: string, spaceId: 
  */
 export async function shareMachine(ownerId: string, name: string, rawUsername: string): Promise<string[]> {
   const machine = await findOwned(ownerId, name);
-  const [owner] = await db.select({ username: userProfiles.username }).from(userProfiles).where(eq(userProfiles.userUuid, ownerId)).limit(1);
-  if (!owner?.username) throw new MachineRequestError(400, "Set a username before sharing a machine");
   const username = rawUsername.trim().replace(/^@/, "").toLowerCase();
-  const [grantee] = await db
-    .select({ id: userProfiles.userUuid })
-    .from(userProfiles)
-    .where(sql`lower(${userProfiles.username}) = ${username}`)
-    .limit(1);
-  if (!grantee) throw new MachineRequestError(404, `User @${username} not found`);
-  if (grantee.id === ownerId) throw new MachineRequestError(400, "A machine cannot be shared with its owner");
-  const inserted = await db.transaction(async (tx) => {
+  const outcome = await db.transaction(async (tx) => {
+    const [grantee] = await tx
+      .select({ id: userProfiles.userUuid })
+      .from(userProfiles)
+      .where(sql`lower(${userProfiles.username}) = ${username}`)
+      .limit(1);
+    if (!grantee) throw new MachineRequestError(404, `User @${username} not found`);
+    if (grantee.id === ownerId) throw new MachineRequestError(400, "A machine cannot be shared with its owner");
+    // Accounts are locked in id order before the machine, so deactivation and sharing settle one way.
+    const profiles = await tx
+      .select({ id: userProfiles.userUuid, username: userProfiles.username, deactivatedAt: userProfiles.deactivatedAt })
+      .from(userProfiles)
+      .where(inArray(userProfiles.userUuid, [ownerId, grantee.id]))
+      .orderBy(asc(userProfiles.userUuid))
+      .for("update");
+    const owner = profiles.find((profile) => profile.id === ownerId);
+    const sharee = profiles.find((profile) => profile.id === grantee.id);
+    if (!owner?.username) throw new MachineRequestError(400, "Set a username before sharing a machine");
+    if (owner.deactivatedAt) throw new MachineRequestError(403, "The account this machine belongs to is deactivated");
+    if (!sharee?.username || sharee.deactivatedAt || sharee.username.toLowerCase() !== username) {
+      throw new MachineRequestError(404, `User @${username} not found`);
+    }
     // Taken before the grant, as removal and bindings do; a removed machine cannot be shared.
     const [locked] = await tx.select({ id: machines.id }).from(machines).where(eq(machines.id, machine.id)).for("update");
     if (!locked) throw new MachineRequestError(404, `No machine named "${name}"`);
-    return tx
+    const inserted = await tx
       .insert(machineGrants)
       .values({ machineId: machine.id, granteeId: grantee.id })
       .onConflictDoNothing()
       .returning({ granteeId: machineGrants.granteeId });
+    return { inserted, ownerUsername: owner.username, granteeId: grantee.id };
   });
-  if (inserted.length) {
+  if (outcome.inserted.length) {
     await notifier.notify([{
-      recipientId: grantee.id,
+      recipientId: outcome.granteeId,
       kind: "mention",
       groupKey: `machine.shared:${machine.id}`,
       actorId: ownerId,
-      payload: { spaceTitle: null, sessionTitle: null, preview: null, machine: sharedMachineRef(owner.username, machine.name) },
+      payload: { spaceTitle: null, sessionTitle: null, preview: null, machine: sharedMachineRef(outcome.ownerUsername, machine.name) },
     }]).catch((error) => logger.warn("[Machines] failed to notify grantee", { error }));
   }
-  return [ownerId, grantee.id];
+  return [ownerId, outcome.granteeId];
 }
 
 /**
