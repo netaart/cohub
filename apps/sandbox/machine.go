@@ -629,40 +629,60 @@ func (m *machine) saveOwnership(owned []folderOwnership) {
 	}
 }
 
-func ownershipMatchesFolder(item folderOwnership, root string, info os.FileInfo) bool {
-	if canonicalRoot(item.Root) == root {
+type resolvedOwnership struct {
+	spaceID string
+	binding string
+	root    string
+	info    os.FileInfo
+}
+
+func sameOwnedFolder(item resolvedOwnership, root string, info os.FileInfo) bool {
+	if item.root == root {
 		return true
 	}
-	other, err := os.Stat(item.Root)
-	return err == nil && os.SameFile(other, info)
+	return item.info != nil && info != nil && os.SameFile(item.info, info)
 }
 
-func (m *machine) ownsFolder(owned []folderOwnership, spaceID, binding, root string, info os.FileInfo) bool {
-	for _, item := range owned {
-		if item.SpaceID == spaceID && item.Binding == binding && ownershipMatchesFolder(item, root, info) {
-			return true
-		}
-	}
-	return false
-}
-
-// claimedByOther reports a folder another Space still claims through an earlier
-// binding, even when that Space's path to it is missing right now (a link or a
-// drive away). The serving Space does not take over the claim.
-func (m *machine) claimedByOther(owned []folderOwnership, assigned map[string]assignment, spaceID, root string, info os.FileInfo) bool {
-	for _, item := range owned {
-		if item.SpaceID == spaceID {
-			continue
-		}
+// resolveOwnership reads each claim's folder once per sync, so matching many
+// Spaces against many claims does no file system work per pair.
+func resolveOwnership(ownership []folderOwnership, assigned map[string]assignment) []resolvedOwnership {
+	resolved := make([]resolvedOwnership, 0, len(ownership))
+	for _, item := range ownership {
 		current, ok := assigned[item.SpaceID]
 		if !ok || current.Binding != item.Binding {
 			continue
 		}
-		if ownershipMatchesFolder(item, root, info) {
+		root := canonicalRoot(item.Root)
+		info, _ := os.Stat(root)
+		resolved = append(resolved, resolvedOwnership{
+			spaceID: item.SpaceID,
+			binding: item.Binding,
+			root:    root,
+			info:    info,
+		})
+	}
+	return resolved
+}
+
+func ownsFolder(resolved []resolvedOwnership, spaceID, binding, root string, info os.FileInfo) bool {
+	for _, item := range resolved {
+		if item.spaceID == spaceID && item.binding == binding && sameOwnedFolder(item, root, info) {
 			return true
 		}
 	}
 	return false
+}
+
+// claimedByOther names the Space that still claims this folder through its
+// current binding, even when its path to it is missing right now (a link or a
+// drive away).
+func claimedByOther(resolved []resolvedOwnership, spaceID, root string, info os.FileInfo) string {
+	for _, item := range resolved {
+		if item.spaceID != spaceID && sameOwnedFolder(item, root, info) {
+			return item.spaceID
+		}
+	}
+	return ""
 }
 
 func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
@@ -682,13 +702,14 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 		info    os.FileInfo
 		active  bool
 		owned   bool
-		claimed bool
+		claimed string
 	}
 	ownership := m.loadOwnership()
 	assigned := make(map[string]assignment, len(assignments))
 	for _, item := range assignments {
 		assigned[item.SpaceID] = item
 	}
+	resolved := resolveOwnership(ownership, assigned)
 	refused := map[string]refusedSpace{}
 	candidates := make([]candidate, 0, len(assignments))
 	seenIDs := map[string]bool{}
@@ -721,10 +742,25 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 			binding: item.Binding,
 			info:    info,
 			active:  served != nil && served.root == root && served.binding == item.Binding,
-			owned:   m.ownsFolder(ownership, item.SpaceID, item.Binding, root, info),
-			claimed: m.claimedByOther(ownership, assigned, item.SpaceID, root, info),
+			owned:   ownsFolder(resolved, item.SpaceID, item.Binding, root, info),
+			claimed: claimedByOther(resolved, item.SpaceID, root, info),
 		})
 	}
+	present := make(map[string]bool, len(candidates))
+	for _, item := range candidates {
+		present[item.spaceID] = true
+	}
+	// Another Space still claims this folder but its own folder is out of reach:
+	// refuse this one too, so writes do not land in a Space that has no claim.
+	allowed := candidates[:0]
+	for _, item := range candidates {
+		if item.claimed != "" && !present[item.claimed] {
+			refused[item.spaceID] = refusedSpace{fmt.Sprintf("Another Space (%s) claims this folder", item.claimed), item.binding}
+			continue
+		}
+		allowed = append(allowed, item)
+	}
+	candidates = allowed
 	var kept []candidate
 	for _, item := range candidates {
 		duplicate := -1
@@ -762,9 +798,6 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 	for _, item := range kept {
 		wanted[item.spaceID] = wantedSpace{item.root, item.binding}
 		keptIDs[item.spaceID] = true
-		if item.claimed {
-			continue
-		}
 		owned = append(owned, folderOwnership{SpaceID: item.spaceID, Root: item.root, Binding: item.binding})
 	}
 	// Keep a Space's claim while its folder is unreachable; only an unbind or a

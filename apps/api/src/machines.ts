@@ -607,11 +607,16 @@ export async function shareMachine(ownerId: string, name: string, rawUsername: s
     .limit(1);
   if (!grantee) throw new MachineRequestError(404, `User @${username} not found`);
   if (grantee.id === ownerId) throw new MachineRequestError(400, "A machine cannot be shared with its owner");
-  const inserted = await db
-    .insert(machineGrants)
-    .values({ machineId: machine.id, granteeId: grantee.id })
-    .onConflictDoNothing()
-    .returning({ granteeId: machineGrants.granteeId });
+  const inserted = await db.transaction(async (tx) => {
+    // Taken before the grant, as removal and bindings do; a removed machine cannot be shared.
+    const [locked] = await tx.select({ id: machines.id }).from(machines).where(eq(machines.id, machine.id)).for("update");
+    if (!locked) throw new MachineRequestError(404, `No machine named "${name}"`);
+    return tx
+      .insert(machineGrants)
+      .values({ machineId: machine.id, granteeId: grantee.id })
+      .onConflictDoNothing()
+      .returning({ granteeId: machineGrants.granteeId });
+  });
   if (inserted.length) {
     await notifier.notify([{
       recipientId: grantee.id,

@@ -325,8 +325,11 @@ func TestMachineKeepsFolderClaimWhenOnlyItsLinkGoesAway(t *testing.T) {
 		{SpaceID: "space-z", Root: alias, Binding: "z"},
 	})
 	for _, item := range serving {
-		if item.SpaceID == "space-a" && item.Error != "" {
-			t.Fatalf("space-a = %+v, want to serve while the link is away", item)
+		if item.SpaceID == "space-a" && (!strings.Contains(item.Error, "space-z") || !strings.Contains(item.Error, "claims this folder")) {
+			t.Fatalf("space-a = %+v, want refused while space-z still claims the folder", item)
+		}
+		if item.SpaceID == "space-z" && item.Error == "" {
+			t.Fatalf("space-z = %+v, want its missing link refused", item)
 		}
 	}
 	if err := os.Symlink(site, alias); err != nil {
