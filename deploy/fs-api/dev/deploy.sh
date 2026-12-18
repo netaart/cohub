@@ -1,6 +1,5 @@
 #!/bin/bash
 # FS API Dev 环境部署脚本
-# 仅服务于 /api/spaces/:id/fs/* 和 /api/spaces/:id/checkpoints/:checkpointId/fs/* 路由
 
 set -e
 
