@@ -57,6 +57,14 @@ export class ConnectionsApi {
     );
   }
 
+  /** Completes a `mobile` authorization with the code the service's app handed over. */
+  grant(id: string, code: string) {
+    return this.transport.request<Connection>(
+      `/api/me/connections/authorizations/${encodeURIComponent(id)}/grant`,
+      json({ code }),
+    );
+  }
+
   update(id: string, input: ConnectionUpdateInput) {
     return this.transport.request<Connection>(`/api/me/connections/${encodeURIComponent(id)}`, { ...json(input), method: "PATCH" });
   }

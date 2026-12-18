@@ -80,7 +80,7 @@ function parseGenerationTaskData(data: unknown): GenerationTaskData & { pricing:
   if (typeof data.model !== "string" || !data.model.trim()) {
     throw new Error("Invalid generation task payload: model is required");
   }
-  if (!Array.isArray(data.content) || data.content.length === 0) {
+  if (!Array.isArray(data.content)) {
     throw new Error("Invalid generation task payload: content is required");
   }
   if (data.parameters !== undefined && !isRecord(data.parameters)) {

@@ -22,9 +22,7 @@ import {
   COHUB_BALANCE_META_KEY,
 } from "./space-commerce-balance.js";
 
-test("never creates a Balance product as draft, because Billing cannot bind to drafts", () => {
-  // Regression: staging a Balance product as `draft` made bindBenefit fail with
-  // 409, so provisioning could never succeed.
+test("stages Balance products in draft with the requested visibility", () => {
   for (const requestedStatus of ["draft", "active"] as const) {
     for (const requestedVisibility of ["public", "private"] as const) {
       const state = resolveBalanceProductCreateState({
@@ -32,9 +30,7 @@ test("never creates a Balance product as draft, because Billing cannot bind to d
         requestedStatus,
         requestedVisibility,
       });
-      assert.equal(state.status, "active");
-      // Must not be publicly reachable before the Benefit is bound.
-      assert.equal(state.visibility, "private");
+      assert.deepEqual(state, { status: "draft", visibility: requestedVisibility });
     }
   }
 });

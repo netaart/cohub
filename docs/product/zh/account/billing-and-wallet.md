@@ -137,15 +137,15 @@ cohub gifts reclaim <id>
 Space 商务由两类对象组成：
 
 1. **权益（Benefits）**——买家购买后获得的能力：
-   - **功能权益（`feature`）：** 用于控制访问权限，可附带扁平 JSON 元数据（值为字符串、数字或布尔值）。创建后仍可修改名称、描述、状态（`active` / `archived`）与元数据。
+   - **功能权益（`feature`）：** 用于控制访问权限，可附带扁平 JSON 元数据（值为字符串、数字或布尔值）。创建后仍可修改名称、描述、状态（`active` / `archived`，归档后不可恢复）与元数据。
    - **积分权益（`credits`）：** 归属当前 Space 的可消耗整数积分（`amount` ≥ 1），可选过期天数（`expiresInDays` ≥ 1）。创建后类型、积分数量与有效期**不可修改**。
 2. **产品（Products）**——买家在结账页购买的商品：
    - 仅支持美元一次性付费，最低 **$0.50**（最多两位小数）。
    - 可选 **包含 Cohub 余额**（`--cohub-balance-usd`）：整数美元，范围 **$1** 至产品售价，购买后会直接充入买家的平台个人余额。对应的 Cohub 余额权益由平台自动托管，不能手动编辑、绑定或解绑。
    - **不可变字段：** 系统 Key（`productKey`）、售价（`amountUsd`）与包含的 Cohub 余额在**创建后均不可修改**。需要调价或变更附带余额时，请归档旧产品并新建带版本的新产品（如 `pro_pack_v2`）。
-   - **可修改字段：** 名称、描述、状态（`draft`、`active`、`archived`）与可见性（`public`、`private`）。草稿（`draft`）产品对买家不可见，且无法绑定权益。
+   - **可修改字段：** 名称、描述、状态（`draft`、`active`、`archived`）与可见性（`public`、`private`）。草稿（`draft`）产品对买家不可见，可在此状态下配置并绑定或解绑权益；归档（`archived`）产品或权益后不可恢复。
 
-将已启用的权益绑定到已启用的产品后，买家完成支付即可立刻生效。
+将已启用的权益绑定到草稿或已启用的产品，待产品启用后买家完成支付即可立刻生效。
 
 ### 与已发布 App 关联
 
@@ -198,7 +198,7 @@ cohub apps commerce orders get --app-id <app-id> --order-id <order-id>
 | 钱包充值不可用（`wallet_business_unavailable` 或 `wallet_unsupported_credits`） | 当前部署未配置独立的 Space 钱包账单业务，或钱包内存在非已购/全局额度；此时用量会照常走个人账单，需由部署方修正配置。 |
 | **Space 设置 → 商务**提示 **管理商务需要 Max 方案**，或 CLI 报 402/403 | 管理 Space 商务同时需要 Space **Host** 角色（`space.commerce.manage`）与有效的 **Max** 方案（`space.commerce` 权益）。 |
 | 无法修改产品售价、附带 Cohub 余额或积分权益数量 | 售价、附带 Cohub 余额以及积分权益的数量与有效期在创建后均不可修改；请归档旧项并创建新版本。 |
-| 绑定权益到草稿产品失败，或编辑 Cohub 余额权益报 403 | 需先将产品状态改为 `active` 再绑定权益；平台托管的 Cohub 余额权益禁止手动绑定、解绑或修改。 |
+| 在已归档产品上绑定或解绑权益失败，或编辑 Cohub 余额权益报 403 | 已归档的产品与权益为只读终态，存在有效履约承诺的产品也不可解绑权益；平台托管的 Cohub 余额权益禁止手动绑定、解绑或修改。 |
 | `cohub apps commerce` 报 `app not found` 或权限不足 | App 商业化接口仅适用于**已发布**的 App；若 App 可见性为 `space`，调用者还需具备该 Space 的 `space.view` 权限。 |
 
 ## 下一步

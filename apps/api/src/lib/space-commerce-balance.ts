@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   COHUB_BILLING_CREDIT_UNITS,
   COHUB_BILLING_TOKEN_TYPES,
+  type Benefit,
   type CreditsBenefit,
   type Product,
   type PurchasedCreditsBenefitConfig,
@@ -48,24 +49,16 @@ export type CohubBalanceProductMeta = {
 export type ProductStatus = "draft" | "active";
 export type ProductVisibility = "public" | "private";
 
-/**
- * Status and visibility a product must be created with.
- *
- * Billing refuses to bind a Benefit to a `draft` product, so a Balance product
- * cannot be staged as a draft. It is created `active` but `private` instead:
- * binding succeeds, while the public resolve and checkout paths both require
- * `visibility === "public"` and therefore cannot see it until provisioning
- * finishes and the caller's requested state is applied.
- */
+/** Keep Balance products in draft until the Benefit is bound and its metadata is saved. */
 export function resolveBalanceProductCreateState(input: {
   hasBalance: boolean;
   requestedStatus: ProductStatus;
   requestedVisibility: ProductVisibility;
 }): { status: ProductStatus; visibility: ProductVisibility } {
-  if (!input.hasBalance) {
-    return { status: input.requestedStatus, visibility: input.requestedVisibility };
-  }
-  return { status: "active", visibility: "private" };
+  return {
+    status: input.hasBalance ? "draft" : input.requestedStatus,
+    visibility: input.requestedVisibility,
+  };
 }
 
 export function resolveCohubBalanceSpec(input: {
@@ -148,6 +141,11 @@ export function readCohubBalanceDescriptor(
   product: Pick<Product, "meta">,
 ): CohubBalanceDescriptor | null {
   return parseCohubBalanceProductMeta(product.meta?.[COHUB_BALANCE_META_KEY]);
+}
+
+export function isGlobalBalanceBenefit(benefit: Benefit): boolean {
+  return benefit.type === "credits" &&
+    (benefit.config.scope === "global" || benefit.config.token_type === COHUB_BILLING_TOKEN_TYPES.usdMicroCent);
 }
 
 export function isCohubBalanceBenefitValid(

@@ -52,7 +52,6 @@ export function regenerationRequestFromTaskRun(
 		typeof model !== "string" ||
 		!model.trim() ||
 		!Array.isArray(content) ||
-		content.length === 0 ||
 		!content.every(isGenerationContentBlock) ||
 		(parameters !== undefined && !record(parameters)) ||
 		(meta !== undefined && !record(meta))

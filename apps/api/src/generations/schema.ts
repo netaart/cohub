@@ -25,7 +25,7 @@ export const createGenerationTaskRequestSchema = z.object({
   sessionId: z.string().uuid().optional().nullable(),
   turnId: z.string().uuid().optional().nullable(),
   model: z.string().min(1),
-  content: z.array(generationContentBlockSchema).min(1),
+  content: z.array(generationContentBlockSchema),
   parameters: z.record(z.string(), z.unknown()).optional(),
   meta: z.record(z.string(), z.unknown()).optional(),
   count: generationCountSchema.optional(),

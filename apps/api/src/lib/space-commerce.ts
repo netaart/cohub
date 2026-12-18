@@ -154,7 +154,6 @@ export async function ensureSpaceCommerceBusiness(spaceId: string) {
     await sdk.admin.businesses.create({
       key: businessKey,
       name: buildBillingBusinessName({ spaceName: space.name, spaceId: space.id }),
-      status: "active",
     });
   } catch (error) {
     if (!isBillingApiError(error) || error.status !== 409) throw error;

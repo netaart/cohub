@@ -52,3 +52,30 @@ test("resolves a Meshy retexture against the meshy declaration only with the mod
   const textOnly = createGenerationTaskRequestSchema.parse(request([{ type: "text", text: "polished bronze" }]));
   assert.throws(() => resolveGenerationRequestParameters(meshy(), textOnly), GenerationValidationError);
 });
+
+test("validates all Kling 4.5 Preview operations using the SDK's published examples", () => {
+  const model = getBuiltinGenerationModel("kling-4.5-preview");
+  assert.ok(model?.examples);
+
+  const operations = model.examples.map(({ request: example }) => {
+    const parsed = createGenerationTaskRequestSchema.parse({ ...request([]), ...example });
+    return resolveGenerationRequestParameters(model, parsed)?.operation;
+  });
+  assert.deepEqual(operations, ["text-to-video", "image-to-video", "draft-to-video"]);
+
+  const spaceId = request([]).spaceId;
+  for (const parameters of [
+    { operation: "text-to-video", duration: 3 },
+    { operation: "image-to-video", duration: 3 },
+    { operation: "draft-to-video" },
+    { operation: "draft-to-video", draft_id: "task_exampleDraftId", resolution: "480p" },
+  ]) {
+    const parsed = createGenerationTaskRequestSchema.parse({ spaceId, model: model.model, content: [], parameters });
+    assert.throws(() => resolveGenerationRequestParameters(model, parsed), GenerationValidationError);
+  }
+
+  const imageModel = getBuiltinGenerationModel("gpt-image-2");
+  assert.ok(imageModel);
+  const emptyImageRequest = createGenerationTaskRequestSchema.parse({ spaceId, model: imageModel.model, content: [] });
+  assert.throws(() => resolveGenerationRequestParameters(imageModel, emptyImageRequest), GenerationValidationError);
+});

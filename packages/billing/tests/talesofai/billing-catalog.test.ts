@@ -30,12 +30,30 @@ const product = (input: {
   updated_at: "2026-07-20T00:00:00.000Z",
 });
 
-test("billing catalog only includes products for Cohub", async () => {
+const storePlan = {
+  ...product({ id: "product_store", key: "cohub_store", appName: "cohub" }),
+  billing_channel: "store",
+};
+const giftCard = {
+  ...product({ id: "product_gift", key: "cohub_gift_10" }),
+  billing_type: "one_time",
+  billing_period: "one_time",
+  meta: {
+    appName: "cohub",
+    giftCard: true,
+    creditBenefits: [{ tokenType: "usd_micro_cent", amountUsd: 10 }],
+  },
+};
+
+test("Web catalogs isolate Cohub products, gift cards and store products", async () => {
   const originalFetch = globalThis.fetch;
   const products = [
     product({ id: "product_cohub", key: "cohub_pro", appName: "cohub" }),
     product({ id: "product_other", key: "other_pro", appName: "other" }),
     product({ id: "product_legacy", key: "legacy_pro" }),
+    storePlan,
+    giftCard,
+    { ...giftCard, id: "store_gift", key: "cohub_gift_store", billing_channel: "store" },
   ];
   globalThis.fetch = async (input) => {
     const url = new URL(String(input));
@@ -45,7 +63,7 @@ test("billing catalog only includes products for Cohub", async () => {
         pagination: { has_more: false },
       });
     }
-    if (url.pathname === "/v1/benefits") {
+    if (url.pathname === "/v1/benefits" || url.pathname === "/v1/discounts") {
       return jsonResponse({
         items: [],
         pagination: { has_more: false },
@@ -87,13 +105,54 @@ test("billing catalog only includes products for Cohub", async () => {
       ["cohub_pro"],
     );
     assert.deepEqual(catalog.addons, []);
+    assert.equal(catalog.plans[0]?.billingChannel, "billing");
+    const gifts = await operations.getGiftCatalog();
+    assert.deepEqual(gifts.products.map((item) => item.productKey), [giftCard.key]);
     assert.equal(catalog.defaultPlanProductKey, null);
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test("billing checkout rejects products outside the Cohub catalog", async () => {
+test("gift issuance resolves live availability and bound credits independently of display metadata", async (t) => {
+  const operations = createTalesofaiBillingOperations({
+    baseUrl: "https://billing.example.test/v1", businessKey: "cohub", adminApiKey: "test-key",
+  });
+  const resolve = operations.resolveGiftProduct;
+  assert.ok(resolve);
+  let current = giftCard;
+  const credit = { type: "credits", status: "active", config: {
+    token_type: "usd_micro_cent", grant_kind: "purchased", amount: 750_000_000,
+  } };
+  let benefits = [
+    credit,
+    { ...credit, status: "archived" },
+    { ...credit, config: { ...credit.config, expires_in_days: 7 } },
+    { ...credit, config: { ...credit.config, grant_kind: "promo" } },
+  ];
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    const url = new URL(input);
+    assert.equal(url.searchParams.get("business_key"), "cohub");
+    if (url.pathname === `/v1/products/${giftCard.key}`) return jsonResponse({ product: current });
+    if (url.pathname === `/v1/products/${giftCard.key}/benefits`) {
+      return jsonResponse({ items: benefits.map((benefit) => ({ benefit })) });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  assert.deepEqual(await resolve(giftCard.key), {
+    productKey: giftCard.key, name: giftCard.name, amountUsd: 7.5, priceUsd: 10,
+  });
+  benefits = [];
+  assert.equal(await resolve(giftCard.key), null);
+  benefits = [credit];
+  for (const change of [{ visibility: "private" }, { status: "archived" }, { billing_channel: "store" },
+    { billing_type: "recurring" }, { meta: { ...giftCard.meta, giftCard: false } }]) {
+    current = { ...giftCard, ...change };
+    assert.equal(await resolve(giftCard.key), null);
+  }
+});
+
+test("checkout and promotion previews reject non-Cohub, store and gift products", async () => {
   const originalFetch = globalThis.fetch;
   const products = [
     product({
@@ -106,6 +165,9 @@ test("billing checkout rejects products outside the Cohub catalog", async () => 
       billing_type: "one_time",
       billing_period: "one_time",
     },
+    storePlan,
+    { ...storePlan, key: "cohub_store_addon", billing_type: "one_time" },
+    giftCard,
   ];
   const requests: string[] = [];
 
@@ -131,23 +193,24 @@ test("billing checkout rejects products outside the Cohub catalog", async () => 
       businessKey: "cohub",
       adminApiKey: "test-key",
     });
-    const planCheckout = await operations.createSubscription({
-      userId: "user_1",
-      productKey: "other_plan",
-    });
-    const addonCheckout = await operations.purchaseAddon({
-      userId: "user_1",
-      productKey: "legacy_addon",
-    });
-
-    assert.equal(planCheckout.checkoutUsable, false);
-    assert.equal(planCheckout.message, "Plan is not available for subscription");
-    assert.equal(addonCheckout.checkoutUsable, false);
-    assert.equal(addonCheckout.message, "Product is not available for purchase");
-    assert.deepEqual(requests, [
-      "GET /v1/products/other_plan",
-      "GET /v1/products/legacy_addon",
-    ]);
+    for (const item of products) {
+      const input = { userId: "user_1", productKey: item.key };
+      const plan = item.billing_type === "recurring";
+      const checkout = plan
+        ? await operations.createSubscription(input)
+        : await operations.purchaseAddon(input);
+      assert.equal(checkout.checkoutUsable, false);
+      assert.equal(checkout.message, plan
+        ? "Plan is not available for subscription"
+        : "Product is not available for purchase");
+      await assert.rejects(
+        operations.previewPromotionCode({ ...input, promotionCode: "HALF" }),
+        { status: 404, code: "product_not_found" },
+      );
+    }
+    assert.deepEqual(requests, products.flatMap(({ key }) => [
+      `GET /v1/products/${key}`, `GET /v1/products/${key}`,
+    ]));
   } finally {
     globalThis.fetch = originalFetch;
   }

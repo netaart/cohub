@@ -310,8 +310,6 @@ export function createGifts(input: {
     recipientLabel?: string | null;
   }): Promise<GiftRecord> {
     if (!configured()) throw new GiftError("gift_unavailable", "Gift cards are unavailable");
-    const product = (await catalog()).products.find((item) => item.productKey === request.productKey);
-    if (!product) throw new GiftError("gift_product_invalid", "This gift card is not available");
     if (request.recipientId === request.userId) throw new GiftError("gift_recipient_invalid", "You cannot send a gift to yourself");
     const message = normalizeGiftMessage(request.message);
     const ops = giftOps(request.requestId);
@@ -330,6 +328,12 @@ export function createGifts(input: {
         return settled;
       }
 
+      const product = billing.resolveGiftProduct
+        ? await billing.resolveGiftProduct(request.productKey)
+        : (await catalog()).products.find((item) => item.productKey === request.productKey);
+      if (!product || product.productKey !== request.productKey || !Number.isFinite(product.amountUsd) || product.amountUsd <= 0) {
+        throw new GiftError("gift_product_invalid", "This gift card is not available");
+      }
       const [allowanceUsd, preview] = await Promise.all([
         balanceTransferAllowance(billing, request.userId),
         billing.preflightUsage({ userId: request.userId, usageType: SEND, estimatedAmountUsd: product.amountUsd }),

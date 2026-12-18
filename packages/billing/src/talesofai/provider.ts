@@ -78,6 +78,7 @@ import {
   type BillingFeatureLimitCheck,
   type BillingFeatureLimitInput,
   type BillingGiftCatalog,
+  type BillingGiftProduct,
   type BillingHistoryListInput,
   type BillingOperations,
   type BillingPaymentStatus,
@@ -161,6 +162,7 @@ const MAX_PROMOTION_CODE_LENGTH = 256;
 
 const ENSURE_CUSTOMER_CACHE_TTL_MS = 5 * 60 * 1000;
 const BILLING_STATIC_CATALOG_CACHE_TTL_SECONDS = 6 * 60 * 60;
+const APPLE_PUBLIC_PRODUCT_IDS_CACHE_TTL_SECONDS = 60;
 const FIRST_PURCHASE_CAMPAIGN_CACHE_TTL_SECONDS = 60;
 const BILLING_OFFER_PREVIEW_CACHE_TTL_SECONDS = 60;
 const BILLING_PURCHASE_FACTS_CACHE_TTL_SECONDS = 15;
@@ -204,6 +206,35 @@ function isCohubCatalogProduct(product: Product): boolean {
 
 function isGiftCardProduct(product: Product): boolean {
   return product.meta?.giftCard === true;
+}
+
+function isPublicWebProduct(product: Product): boolean {
+  return product.status === "active" &&
+    product.visibility === "public" &&
+    product.billing_channel !== "store" &&
+    isCohubCatalogProduct(product);
+}
+
+function isAvailableGiftProduct(product: Product): boolean {
+  return isPublicWebProduct(product) && isGiftCardProduct(product) && product.billing_type === "one_time";
+}
+
+function mapGiftProduct(product: Product, credits: BillingProductCreditBenefit[]): BillingGiftProduct | null {
+  const amountUsd = roundUsd(
+    credits
+      .filter((benefit) => benefit.tokenType === COHUB_BILLING_TOKEN_TYPES.usdMicroCent &&
+        benefit.grantKind === "purchased" && benefit.expiresInDays === null)
+      .reduce((sum, benefit) => sum + benefit.cycleAmountUsd, 0),
+    2,
+  );
+  if (amountUsd <= 0) return null;
+  return { productKey: product.key, name: product.name, amountUsd, priceUsd: minorAmountToUsd(product.amount) };
+}
+
+function isSellableCatalogProduct(product: BillingCatalogProduct): boolean {
+  return product.status === "active" &&
+    product.visibility === "public" &&
+    product.billingChannel !== "store";
 }
 
 function isNotFound(error: unknown): boolean {
@@ -1042,6 +1073,7 @@ function mapCatalogProduct(
     description: product.description,
     status: product.status,
     visibility: product.visibility,
+    billingChannel: product.billing_channel === "store" ? "store" : "billing",
     billingType: product.billing_type,
     billingPeriod: product.billing_period,
     billingIntervalCount: product.billing_interval_count,
@@ -1755,8 +1787,8 @@ export function createTalesofaiBillingOperations(
     return list(page.items, page.nextCursor);
   };
 
-  const listPublicProducts = async (): Promise<Product[]> => {
-    const products = await listAllPages((page, limit) =>
+  const listProducts = (): Promise<Product[]> =>
+    listAllPages((page, limit) =>
       sdk.admin.products.list({
         business_key: businessKey,
         include_count: false,
@@ -1764,13 +1796,18 @@ export function createTalesofaiBillingOperations(
         limit,
       }),
     );
-    return products.filter(
-      (product) =>
-        product.status === "active" &&
-        product.visibility === "public" &&
-        isCohubCatalogProduct(product),
+
+  const listPublicProducts = async (): Promise<Product[]> =>
+    (await listProducts()).filter(isPublicWebProduct);
+
+  const getApplePublicProductIds = () =>
+    getBillingCache(
+      `billing:catalog:apple:public-product-ids:${businessKey}:v1`,
+      APPLE_PUBLIC_PRODUCT_IDS_CACHE_TTL_SECONDS,
+      async () => (await listProducts())
+        .filter((product) => product.status === "active" && product.visibility === "public")
+        .map((product) => product.id),
     );
-  };
 
   const getProductOrNull = async (productKey: string): Promise<Product | null> => {
     try {
@@ -1795,7 +1832,13 @@ export function createTalesofaiBillingOperations(
     if (missingKeys.length === 0) return input.products;
     const referencedProducts = await Promise.all(missingKeys.map(getProductOrNull));
     for (const product of referencedProducts) {
-      if (product?.status === "active" && isCohubCatalogProduct(product)) {
+      if (!product) continue;
+      // Older Cohub store plans lack appName on the shared Billing business.
+      if (isCohubCatalogProduct(product) || (
+        product.billing_channel === "store" &&
+        product.meta?.appName === undefined &&
+        product.key.startsWith("cohub_")
+      )) {
         byKey.set(product.key, product);
       }
     }
@@ -1838,6 +1881,7 @@ export function createTalesofaiBillingOperations(
           (product) =>
             product.id === defaultPlan.product_id &&
             product.status === "active" &&
+            product.billing_channel !== "store" &&
             product.billing_type === "recurring" &&
             isCohubCatalogProduct(product),
         ) ?? null
@@ -1890,7 +1934,7 @@ export function createTalesofaiBillingOperations(
 
   const getStaticCatalog = async (): Promise<BillingStaticCatalogCache> =>
     getBillingCache(
-      `billing:catalog:static:${businessKey}:v2`,
+      `billing:catalog:static:${businessKey}:v3`,
       BILLING_STATIC_CATALOG_CACHE_TTL_SECONDS,
       async () => {
         const [publicProducts, creditBenefits, defaultPlanProduct, payment] = await Promise.all([
@@ -1906,10 +1950,12 @@ export function createTalesofaiBillingOperations(
   const campaignForProduct = (
     campaigns: FirstPurchaseCampaigns,
     product: BillingCatalogProduct,
-  ): FirstPurchaseCampaign | null =>
-    product.kind === "plan"
+  ): FirstPurchaseCampaign | null => {
+    if (!isSellableCatalogProduct(product)) return null;
+    return product.kind === "plan"
       ? campaigns.subscription
       : (campaigns.addons.get(product.key) ?? null);
+  };
 
   /**
    * Attaches viewer-independent campaign facts and, for a signed-in user,
@@ -1930,7 +1976,7 @@ export function createTalesofaiBillingOperations(
       });
       if (!userId) return promoted;
       const hasPlanCampaign = promoted.some(
-        (product) => product.kind === "plan" && campaigns.subscription,
+        (product) => product.kind === "plan" && product.promotion,
       );
       const purchaseFacts = hasPlanCampaign
         ? await getBillingCache(
@@ -1945,14 +1991,14 @@ export function createTalesofaiBillingOperations(
         while (previewQueue.length > 0) {
           const product = previewQueue.shift();
           if (!product) return;
-          const previewed = await (async () => {
-          const campaign =
-            product.kind === "plan"
-              ? purchaseFacts?.facts.subscription_purchase.exists === false
-                ? campaigns.subscription
-                : null
-              : (campaigns.addons.get(product.key) ?? null);
-          if (!campaign) return product;
+          const campaign = campaignForProduct(campaigns, product);
+          if (
+            !campaign ||
+            (product.kind === "plan" && purchaseFacts?.facts.subscription_purchase.exists !== false)
+          ) {
+            previews.push(product);
+            continue;
+          }
           try {
             const preview = await getBillingCache(
               `billing:offer-preview:${businessKey}:${createHash("sha256")
@@ -1974,7 +2020,8 @@ export function createTalesofaiBillingOperations(
               preview.pricing.amount !== product.pricing.amountMinor ||
               preview.pricing.discount_amount <= 0
             ) {
-              return product;
+              previews.push(product);
+              continue;
             }
             const offer: BillingDiscountOffer = {
               ref: { key: campaign.key, revision: campaign.revision },
@@ -1983,16 +2030,14 @@ export function createTalesofaiBillingOperations(
               endsAt: preview.discount.ends_at,
               pricing: discountPricing(preview.pricing),
             };
-            return { ...product, offer };
+            previews.push({ ...product, offer });
           } catch (error) {
             console.warn(
               `[billing] Offer preview failed for ${product.key}`,
               error,
             );
-            return product;
+            previews.push(product);
           }
-          })();
-          previews.push(previewed);
         }
       };
       await Promise.all(
@@ -2045,7 +2090,7 @@ export function createTalesofaiBillingOperations(
         })
       : catalogProducts;
     const baseProducts = products
-      .filter((product) => isCohubCatalogProduct(product) && !isGiftCardProduct(product))
+      .filter((product) => !isGiftCardProduct(product))
       .map((product) =>
         mapCatalogProduct(product, defaultPlanProductKey, creditBenefits),
       )
@@ -2057,7 +2102,9 @@ export function createTalesofaiBillingOperations(
       baseProducts,
     );
     const plans = mappedProducts.filter((product) => product.kind === "plan");
-    const addons = mappedProducts.filter((product) => product.kind === "addon");
+    const addons = mappedProducts.filter(
+      (product) => product.kind === "addon" && isSellableCatalogProduct(product),
+    );
     return {
       userId,
       billing: status,
@@ -2073,60 +2120,41 @@ export function createTalesofaiBillingOperations(
 
   const getGiftCatalog = async (): Promise<BillingGiftCatalog> => {
     const { publicProducts, creditBenefits, payment } = await getStaticCatalog();
-    const tokenType = COHUB_BILLING_TOKEN_TYPES.usdMicroCent;
     const products = publicProducts
-      .filter((product) => isCohubCatalogProduct(product) && isGiftCardProduct(product) && product.billing_type === "one_time")
-      .map((product) => {
-        const mapped = mapCatalogProduct(product, null, creditBenefits);
-        const amountUsd = roundUsd(
-          mapped.display.creditBenefits
-            .filter((benefit) => benefit.tokenType === tokenType && benefit.grantKind === "purchased" && benefit.expiresInDays === null)
-            .reduce((sum, benefit) => sum + benefit.cycleAmountUsd, 0),
-          2,
-        );
-        return { productKey: product.key, name: product.name, amountUsd, priceUsd: mapped.pricing.amountUsd };
-      })
-      .filter((product) => product.amountUsd > 0)
+      .filter(isAvailableGiftProduct)
+      .map((product) => mapGiftProduct(product, mapCatalogProduct(product, null, creditBenefits).display.creditBenefits))
+      .filter((product) => product !== null)
       .sort((left, right) => left.amountUsd - right.amountUsd);
     return { products, payment };
   };
 
+  const resolveGiftProduct = async (productKey: string): Promise<BillingGiftProduct | null> => {
+    const product = await getProductOrNull(productKey);
+    if (!product || !isAvailableGiftProduct(product)) return null;
+    const bindings = await sdk.admin.products.listBenefits({ business_key: businessKey, product_key: productKey });
+    const credits = bindings.flatMap(({ benefit }) =>
+      isCreditsBenefit(benefit) && benefit.status === "active" ? [mapProductCreditBenefit(product, benefit)] : [],
+    );
+    return mapGiftProduct(product, credits);
+  };
+
   const findCheckoutProduct = async (input: {
     productKey: string;
-    kind: "addon" | "plan";
+    kind?: "addon" | "plan";
   }): Promise<Product | null> => {
-    try {
-      const product = await sdk.admin.products.get({
-        business_key: businessKey,
-        product_key: input.productKey,
-      });
-      const expectedBillingType =
-        input.kind === "addon" ? "one_time" : "recurring";
-      if (
-        product.status !== "active" ||
-        product.visibility !== "public" ||
-        product.billing_type !== expectedBillingType ||
-        !isCohubCatalogProduct(product)
-      ) {
-        return null;
-      }
-      return product;
-    } catch (error) {
-      if (!isNotFound(error)) throw error;
-      return null;
-    }
+    const product = await getProductOrNull(input.productKey);
+    if (!product || !isPublicWebProduct(product) || isGiftCardProduct(product)) return null;
+    if (input.kind === "addon" && product.billing_type !== "one_time") return null;
+    if (input.kind === "plan" && product.billing_type !== "recurring") return null;
+    return product;
   };
 
   const previewPromotionCode = async (
     input: BillingPromotionCodePreviewInput,
   ): Promise<BillingPromotionCodePreview> => {
     const promotionCode = normalizePromotionCode(input.promotionCode);
-    const product = await getProductOrNull(input.productKey);
-    if (
-      product?.status !== "active" ||
-      product.visibility !== "public" ||
-      !isCohubCatalogProduct(product)
-    ) {
+    const product = await findCheckoutProduct({ productKey: input.productKey });
+    if (!product) {
       throw billingApiError(404, "Product not found", "product_not_found");
     }
     await ensureCustomer({ userId: input.userId });
@@ -2832,16 +2860,23 @@ export function createTalesofaiBillingOperations(
     status,
     ensureCustomer,
     async getAppleCatalog(input) {
-      const catalog = await sdk.admin.iap.getCatalog(await appleScope(input));
+      const scope = await appleScope(input);
+      const [catalog, publicProductIds] = await Promise.all([
+        sdk.admin.iap.getCatalog(scope),
+        getApplePublicProductIds(),
+      ]);
       if (catalog.provider !== "apple_app_store") throw billingApiError(503, "App Store catalog unavailable");
+      const publicIds = new Set(publicProductIds);
       return {
         accountToken: catalog.account_binding_id,
-        products: catalog.products.map((product) => ({
-          id: product.id,
-          sku: product.iap_product_id,
-          months: product.billing_type === "recurring" ? product.billing_interval_count : null,
-          purchasable: product.purchasable,
-        })),
+        products: catalog.products
+          .filter((product) => publicIds.has(product.id))
+          .map((product) => ({
+            id: product.id,
+            sku: product.iap_product_id,
+            months: product.billing_type === "recurring" ? product.billing_interval_count : null,
+            purchasable: product.purchasable,
+          })),
       };
     },
     async prepareApplePurchase(input) {
@@ -2873,6 +2908,7 @@ export function createTalesofaiBillingOperations(
       return appleReceipt(await sdk.admin.iap.getReceipt({ ...scope, receipt_id: input.receiptId }));
     },
     getGiftCatalog,
+    resolveGiftProduct,
     ...createRedemptionCodeOperations({ sdk, businessKey }),
 
     async getState(input: BillingUserRef): Promise<BillingAccountState> {

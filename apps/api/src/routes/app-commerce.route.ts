@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { Product } from "@cohub/billing";
 import { Hono } from "hono";
 import { isBillingApiError } from "../lib/billing-api-error.js";
 import { mapWithConcurrency } from "../lib/concurrency.js";
@@ -38,6 +39,14 @@ import {
   canTargetCommerceViewer,
   resolveCommerceViewerUserId,
 } from "../lib/app-commerce-viewer.js";
+
+function isAvailableAppProduct(product: Product): boolean {
+  return product.status === "active" &&
+    product.visibility === "public" &&
+    product.billing_channel !== "store" &&
+    product.meta?.giftCard !== true &&
+    product.billing_type === "one_time";
+}
 
 /**
  * Commerce endpoints live under `/{resource}/:id/commerce/*`; the router is a
@@ -120,8 +129,7 @@ router.post(`/${resource}/:id/commerce/products/resolve`, async (c) => {
       mapWithConcurrency(requested, RESOLVE_BILLING_CONCURRENCY, async (productKey) => {
         try {
           const product = await sdk.admin.products.get({ business_key: businessKey, product_key: productKey });
-          if (product.status !== "active" || product.visibility !== "public" || product.billing_type !== "one_time") return null;
-          return product;
+          return isAvailableAppProduct(product) ? product : null;
         } catch (error) {
           if (isBillingApiError(error) && error.status === 404) return null;
           throw error;
@@ -302,7 +310,7 @@ router.post(`/${resource}/:id/commerce/purchase`, async (c) => {
     const businessKey = await requireSpaceCommerceBusinessKey(resolved.app.spaceId);
     const sdk = await createSpaceCommerceSdk();
     const product = await sdk.admin.products.get({ business_key: businessKey, product_key: productKey });
-    if (product.status !== "active" || product.visibility !== "public" || product.billing_type !== "one_time") {
+    if (!isAvailableAppProduct(product)) {
       return c.json({ message: "product is not available" }, 400);
     }
     const amountMinor = Number(product.amount ?? 0);

@@ -417,7 +417,8 @@ async function archiveProduct(product: SpaceCommerceProduct) {
 // ---- Bindings ----
 
 const bindingReady = $derived(
-	Boolean(bindProductKey) && Boolean(bindBenefitKey),
+	bindableProducts.some((product) => product.key === bindProductKey) &&
+		Boolean(bindBenefitKey),
 );
 
 async function bindBenefit() {
@@ -851,10 +852,14 @@ $effect(() => {
 													<span class="truncate">{binding.benefitKey}</span>
 												</div>
 											</div>
-											<button type="button" class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[6px] px-2.5 text-[11px] font-medium text-text-placeholder transition-colors hover:bg-bg-hover hover:text-error-soft disabled:opacity-50" onclick={() => void unbindBenefit(binding)} disabled={bindingBusyKey !== null || !canManage}>
-												{#if bindingBusyKey === bindingKey}<Loader2 class="h-3 w-3 animate-spin" />{/if}
-												{m.commerce_unbind({}, { locale })}
-											</button>
+											{#if product?.status === "archived"}
+												<span class="tag uppercase tracking-wide text-text-placeholder">{m.commerce_archived({}, { locale })}</span>
+											{:else}
+												<button type="button" class="inline-flex h-8 items-center justify-center gap-1.5 rounded-[6px] px-2.5 text-[11px] font-medium text-text-placeholder transition-colors hover:bg-bg-hover hover:text-error-soft disabled:opacity-50" onclick={() => void unbindBenefit(binding)} disabled={bindingBusyKey !== null || !canManage}>
+													{#if bindingBusyKey === bindingKey}<Loader2 class="h-3 w-3 animate-spin" />{/if}
+													{m.commerce_unbind({}, { locale })}
+												</button>
+											{/if}
 										</div>
 									{/each}
 								</div>

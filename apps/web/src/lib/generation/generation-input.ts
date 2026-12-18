@@ -279,6 +279,20 @@ export function resolveGenerationOperation(
 	};
 }
 
+function declaresNoGenerationContent(model: PublicGenerationDeclaration) {
+	return !model.operations && model.content.input.length === 0;
+}
+
+export function allowsParameterOnlyGeneration(
+	model: PublicGenerationDeclaration | null,
+	parameters: Readonly<Record<string, unknown>>,
+): boolean {
+	return (
+		model !== null &&
+		declaresNoGenerationContent(resolveGenerationOperation(model, parameters))
+	);
+}
+
 function validateInputCount(label: string, count: number, spec: CountSpec) {
 	if (spec.required && count === 0) return `Add ${label} input.`;
 	if (spec.min !== undefined && count < spec.min) {
@@ -374,7 +388,9 @@ export function validateGenerationInput(input: {
 			if (error) return error;
 		}
 	}
-	if (!text && references.length === 0) return "Add an input.";
+	if (!text && references.length === 0 && !declaresNoGenerationContent(model)) {
+		return "Add an input.";
+	}
 	return null;
 }
 

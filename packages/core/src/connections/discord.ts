@@ -48,6 +48,7 @@ export const discordConnector: ConnectorDefinition = {
     }),
     tokenRequest: "basic-form",
     pkce: true,
+    appRedirectUri: (clientId) => `discord-${clientId}:/authorize/callback`,
   },
   scopes: {
     required: ["identify"],
