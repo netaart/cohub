@@ -205,10 +205,11 @@ func LoadLocalWorkspace(spaceID, root string) (Config, error) {
 		return Config{}, fmt.Errorf("space id is required")
 	}
 
-	rootDir := strings.TrimSpace(root)
-	if rootDir == "" {
+	// A folder name may end in a space; only an empty value is missing.
+	if strings.TrimSpace(root) == "" {
 		return Config{}, fmt.Errorf("root dir is required")
 	}
+	rootDir := root
 	absRoot, err := filepath.Abs(rootDir)
 	if err != nil {
 		return Config{}, fmt.Errorf("resolve root dir: %w", err)

@@ -5,6 +5,7 @@ import { createLogger } from "@cohub/infra/logging";
 import {
   MACHINE_NAME_PATTERN,
   MACHINE_PAIRING_TTL_SECONDS,
+  MACHINE_SPACES_MAX,
   type Machine,
   type MachineAssignments,
   type MachineEnrollInput,
@@ -322,6 +323,14 @@ export async function issueMachineToken(machine: MachineRow, version: string | u
   return { token, expiresAt: new Date(expiresAt).toISOString(), relayUrl: relayMachineUrl(relay.url) };
 }
 
+/** A machine reports every Space it serves in one list, so its bindings share that list's limit. */
+export async function ensureMachineSpaceCapacity(tx: Tx, machineId: string, name: string, excludeSpaceId?: string): Promise<void> {
+  const rows = await tx.select({ spaceId: spaceSandboxes.spaceId }).from(spaceSandboxes).where(eq(spaceSandboxes.machineId, machineId));
+  if (rows.filter((row) => row.spaceId !== excludeSpaceId).length >= MACHINE_SPACES_MAX) {
+    throw new MachineRequestError(409, `${name} can serve at most ${MACHINE_SPACES_MAX} Spaces`);
+  }
+}
+
 export async function machineAssignments(machineId: string): Promise<MachineAssignments> {
   const rows = await db
     .select({ spaceId: spaceSandboxes.spaceId, root: spaceSandboxes.machineRoot, binding: spaceSandboxes.machineBinding })
@@ -475,6 +484,7 @@ export async function bindMachineSpace(userId: string, name: string, spaceId: st
   const now = new Date();
   const updated = await db.transaction(async (tx) => {
     await holdMachineAccess(tx, machine, owned, userId, name);
+    await ensureMachineSpaceCapacity(tx, machine.id, name, spaceId);
     return tx
       .update(spaceSandboxes)
       .set({ ...offlineSandbox(now), machineId: machine.id, machineRoot: root, machineBinding: randomUUID() })

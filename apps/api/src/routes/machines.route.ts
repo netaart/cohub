@@ -1,5 +1,5 @@
 import { Hono, type Context } from "hono";
-import { machineRunsReportSchema } from "@cohub/protocol";
+import { MACHINE_SPACES_MAX, machineRunsReportSchema } from "@cohub/protocol";
 import { MACHINE_CREDENTIAL_HEADER, RELAY_CALLBACK_HEADER, type RelayEvent, type RelayServing } from "@cohub/protocol/relay";
 import { verifyRelayCallbackToken } from "@cohub/sandbox-client";
 import {
@@ -62,7 +62,7 @@ const connectionId = (body: { connectionId?: unknown } | null) =>
   typeof body?.connectionId === "string" && body.connectionId.length <= 64 ? body.connectionId : null;
 
 function parseServing(value: unknown): RelayServing | null {
-  if (!Array.isArray(value) || value.length > 1000) return null;
+  if (!Array.isArray(value) || value.length > MACHINE_SPACES_MAX) return null;
   const serving: RelayServing = [];
   for (const item of value as Array<{ spaceId?: unknown; error?: unknown; binding?: unknown }>) {
     if (typeof item?.spaceId !== "string") return null;

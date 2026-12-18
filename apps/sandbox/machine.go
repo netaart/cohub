@@ -578,6 +578,72 @@ func canonicalRoot(root string) string {
 	return resolved
 }
 
+// folderOwnership remembers which Space won a folder when two assignments name
+// the same directory, so a restart makes the same choice.
+type folderOwnership struct {
+	SpaceID string `json:"spaceId"`
+	Root    string `json:"root"`
+}
+
+func (m *machine) ownershipPath() string {
+	if m.configPath == "" {
+		return ""
+	}
+	return strings.TrimSuffix(m.configPath, filepath.Ext(m.configPath)) + "-spaces.json"
+}
+
+func (m *machine) loadOwnership() []folderOwnership {
+	path := m.ownershipPath()
+	if path == "" {
+		return nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var owned []folderOwnership
+	if json.Unmarshal(data, &owned) != nil {
+		return nil
+	}
+	return owned
+}
+
+func (m *machine) saveOwnership(owned []folderOwnership) {
+	path := m.ownershipPath()
+	if path == "" {
+		return
+	}
+	data, err := json.Marshal(owned)
+	if err != nil {
+		return
+	}
+	temp := path + ".tmp"
+	if err := os.WriteFile(temp, data, 0o600); err != nil {
+		m.logger.Warn("cannot record which Space serves a folder", slog.String("error", err.Error()))
+		return
+	}
+	if err := os.Rename(temp, path); err != nil {
+		os.Remove(temp)
+		m.logger.Warn("cannot record which Space serves a folder", slog.String("error", err.Error()))
+	}
+}
+
+func (m *machine) ownsFolder(owned []folderOwnership, spaceID, root string, info os.FileInfo) bool {
+	for _, item := range owned {
+		if item.SpaceID != spaceID {
+			continue
+		}
+		if canonicalRoot(item.Root) == root {
+			return true
+		}
+		other, err := os.Stat(item.Root)
+		if err == nil && os.SameFile(other, info) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 	config := m.currentConfig()
 	type wantedSpace struct {
@@ -594,7 +660,9 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 		binding string
 		info    os.FileInfo
 		active  bool
+		owned   bool
 	}
+	ownership := m.loadOwnership()
 	refused := map[string]refusedSpace{}
 	candidates := make([]candidate, 0, len(assignments))
 	seenIDs := map[string]bool{}
@@ -627,6 +695,7 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 			binding: item.Binding,
 			info:    info,
 			active:  served != nil && served.root == root && served.binding == item.Binding,
+			owned:   m.ownsFolder(ownership, item.SpaceID, root, info),
 		})
 	}
 	var kept []candidate
@@ -644,8 +713,16 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 			continue
 		}
 		other := kept[duplicate]
-		// A Space already serving the folder keeps it, so a sync cannot swap which Space owns it.
-		if item.active && !other.active {
+		// The recorded owner keeps the folder, then the Space already serving it,
+		// then the lower Space id: a sync or a restart never swaps the owner on its own.
+		itemWins := item.owned != other.owned && item.owned
+		same := item.owned == other.owned
+		if same && item.active != other.active {
+			itemWins = item.active
+		} else if same && item.active == other.active {
+			itemWins = item.spaceID < other.spaceID
+		}
+		if itemWins {
 			refused[other.spaceID] = refusedSpace{fmt.Sprintf("Another Space (%s) already serves this folder", item.spaceID), other.binding}
 			kept[duplicate] = item
 		} else {
@@ -653,9 +730,12 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 		}
 	}
 	wanted := make(map[string]wantedSpace, len(kept))
+	owned := make([]folderOwnership, 0, len(kept)+len(refused))
 	for _, item := range kept {
 		wanted[item.spaceID] = wantedSpace{item.root, item.binding}
+		owned = append(owned, folderOwnership{SpaceID: item.spaceID, Root: item.root})
 	}
+	m.saveOwnership(owned)
 	m.router.mu.Lock()
 	var stale []*machineSpace
 	for id, served := range m.router.spaces {

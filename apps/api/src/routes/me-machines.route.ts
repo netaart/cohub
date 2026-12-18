@@ -94,7 +94,7 @@ router.get("/machines/:name/folders", async (c) => {
   const user = owner(c);
   if (user instanceof Response) return user;
   try {
-    return c.json(await listMachineFolders(user.uuid, c.req.param("name"), c.req.query("path")?.trim() || undefined));
+    return c.json(await listMachineFolders(user.uuid, c.req.param("name"), c.req.query("path") || undefined));
   } catch (error) {
     if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
     throw error;

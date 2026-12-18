@@ -196,3 +196,64 @@ func TestMachineRefusesTwoSpacesOnOneFolder(t *testing.T) {
 		}
 	}
 }
+
+func TestMachineRemembersWhichSpaceOwnsAFolder(t *testing.T) {
+	base := t.TempDir()
+	allowed := filepath.Join(base, "projects")
+	site := filepath.Join(allowed, "site")
+	if err := os.MkdirAll(site, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(allowed, "alias")
+	if err := os.Symlink(site, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	configPath := filepath.Join(base, "config", "machine.json")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m := &machine{
+		configPath: configPath,
+		hostname:   "test-host",
+		config:     machineConfig{Roots: []string{allowed}},
+		logger:     slog.New(slog.DiscardHandler),
+		router:     &machineRouter{spaces: map[string]*machineSpace{}},
+	}
+	serving := m.reconcile([]assignment{
+		{SpaceID: "space-1", Root: site, Binding: "one"},
+		{SpaceID: "space-2", Root: alias, Binding: "two"},
+	})
+	for _, item := range serving {
+		if item.SpaceID == "space-1" && item.Error != "" {
+			t.Fatalf("space-1 = %+v, want served", item)
+		}
+	}
+	for _, served := range m.router.spaces {
+		served.close()
+	}
+	// A restarted sandboxd handed the alias first must still serve the folder from space-1.
+	restarted := &machine{
+		configPath: configPath,
+		hostname:   "test-host",
+		config:     machineConfig{Roots: []string{allowed}},
+		logger:     slog.New(slog.DiscardHandler),
+		router:     &machineRouter{spaces: map[string]*machineSpace{}},
+	}
+	defer func() {
+		for _, served := range restarted.router.spaces {
+			served.close()
+		}
+	}()
+	serving = restarted.reconcile([]assignment{
+		{SpaceID: "space-2", Root: alias, Binding: "two"},
+		{SpaceID: "space-1", Root: site, Binding: "one"},
+	})
+	for _, item := range serving {
+		if item.SpaceID == "space-1" && item.Error != "" {
+			t.Fatalf("space-1 after restart = %+v, want it to keep the folder", item)
+		}
+		if item.SpaceID == "space-2" && !strings.Contains(item.Error, "already serves this folder") {
+			t.Fatalf("space-2 after restart = %+v, want refused", item)
+		}
+	}
+}

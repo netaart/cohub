@@ -133,6 +133,7 @@ export const MACHINE_RUNS_REPORT_MAX_ENDED = 20;
 
 /** A machine's runs: those it runs now, and those that ended since it last reported. */
 export const MACHINE_RUNS_MAX_RUNNING = 1000;
+export const MACHINE_SPACES_MAX = 1000;
 /** How much of one sync's start orders the machine reads; more waits for its next sync. */
 export const MACHINE_RUNS_START_BUDGET_BYTES = 3 * 1024 * 1024;
 

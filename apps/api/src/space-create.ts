@@ -18,7 +18,7 @@ import { scheduleSandboxAutoDestroy } from "./sandbox-idle-scheduler.js";
 import { insertSpaceChannel, type SpaceChannelRow } from "./space-channels.js";
 import type { PreparedSpaceModInsert } from "./space-mods.js";
 import { ensureSpaceSandbox, reconcileSpaceSandbox } from "./space-sandboxes.js";
-import { holdMachineAccess, type MachineRow } from "./machines.js";
+import { ensureMachineSpaceCapacity, holdMachineAccess, type MachineRow } from "./machines.js";
 import { dispatchSpaceDomainEvent, dispatchSpaceFsChanged } from "./space-events.js";
 import { setSpaceEnv } from "./space-sessions.js";
 import { enqueueTask } from "./tasks.js";
@@ -288,6 +288,7 @@ async function insertOwnedSpaceRecord(
 
     if (input.machine) {
       await holdMachineAccess(tx, input.machine.machine, input.machine.owned, input.user.uuid, input.machine.name);
+      await ensureMachineSpaceCapacity(tx, input.machine.machine.id, input.machine.name);
       await tx.insert(spaceSandboxes).values({
         spaceId: createdSpace.id,
         provider: "local",
