@@ -138,7 +138,7 @@ function withParam(target: string, key: string, value: string): string {
 export async function startConnectionAuthorization(userId: string, input: ConnectionAuthorizationInput): Promise<ConnectionAuthorization> {
   const returnTo = resolveReturnTo(input.returnTo);
   const id = newId();
-  const started = await connections.authorize({
+  const { url, codeVerifier, scopes, fields, scan, appRedirectUri } = await connections.authorize({
     userId,
     connector: input.connector,
     scopes: input.scopes,
@@ -148,7 +148,6 @@ export async function startConnectionAuthorization(userId: string, input: Connec
     redirectUri,
     mobile: input.mobile,
   });
-  const { url, codeVerifier, scopes, fields, scan } = started;
   await create(id, {
     userId,
     connector: input.connector,
@@ -157,7 +156,7 @@ export async function startConnectionAuthorization(userId: string, input: Connec
     codeVerifier: codeVerifier ? box.seal(codeVerifier, sealContext(id)) : null,
     fields: Object.keys(fields).length ? box.seal(JSON.stringify(fields), sealContext(id)) : null,
     ...(input.connection ? { target: input.connection } : {}),
-    ...(started.redirectUri !== redirectUri ? { appRedirectUri: started.redirectUri } : {}),
+    ...(appRedirectUri ? { appRedirectUri } : {}),
     ...(scan ? { scan: box.seal(JSON.stringify({ code: scan } satisfies Scan), sealContext(id)) } : {}),
   });
   return { id, connector: input.connector, url, expiresAt: new Date(Date.now() + AUTHORIZATION_TTL_SEC * 1000).toISOString() };

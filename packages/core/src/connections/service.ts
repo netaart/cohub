@@ -536,7 +536,7 @@ export function createConnections(options: ConnectionsOptions) {
       return presentOne(await findOwned(userId, id));
     },
 
-    /** `mobile` returns the consent to the service's own mobile app (`appRedirectUri`) instead of `redirectUri`. */
+    /** `mobile` returns the consent to the service's own mobile app, at the returned `appRedirectUri`. */
     async authorize(input: { userId: string; connector: string; scopes?: string[]; fields?: Record<string, unknown>; connection?: string; state: string; redirectUri: string; mobile?: boolean }) {
       const connector = connectorOf(input.connector);
       if (input.mobile && (connector.auth.type !== "oauth" || !connector.auth.appRedirectUri)) {
@@ -548,7 +548,7 @@ export function createConnections(options: ConnectionsOptions) {
           .where(and(eq(userConnections.userId, input.userId), eq(userConnections.connector, connector.id)));
         try {
           const started = await connector.auth.start({ known: rows.map((row) => open(row).accessToken), fetch: fetcher });
-          return { url: started.url, codeVerifier: null, scopes: [], fields: {}, scan: started.code, redirectUri: input.redirectUri };
+          return { url: started.url, codeVerifier: null, scopes: [], fields: {}, scan: started.code, appRedirectUri: undefined };
         } catch {
           throw new ConnectionError(502, CODES.providerError, `${connector.name} could not be reached. Try again.`);
         }
@@ -569,8 +569,8 @@ export function createConnections(options: ConnectionsOptions) {
       }
       const scopes = resolveScopes(connector, granted ? [...granted, ...(input.scopes ?? [])] : input.scopes);
       await assertScopesEnabled(connector, fields, scopes, granted ?? []);
-      const redirectUri = input.mobile && client.auth.appRedirectUri ? client.auth.appRedirectUri(client.client.clientId) : input.redirectUri;
-      return { ...buildAuthorizationUrl(client.auth, client.client, { settings: client.settings, state: input.state, redirectUri, scopes }), scopes, fields, scan: null, redirectUri };
+      const appRedirectUri = input.mobile ? client.auth.appRedirectUri?.(client.client.clientId) : undefined;
+      return { ...buildAuthorizationUrl(client.auth, client.client, { settings: client.settings, state: input.state, redirectUri: appRedirectUri ?? input.redirectUri, scopes }), scopes, fields, scan: null, appRedirectUri };
     },
 
     /** Asks the service how a QR sign-in is going, and saves the connection once it confirms the scan. */

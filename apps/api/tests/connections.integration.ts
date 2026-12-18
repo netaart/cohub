@@ -200,8 +200,10 @@ globalThis.fetch = (async (input: string | URL, init?: RequestInit) => {
     }
     return json({ ok: false, error: "unknown_method" });
   }
-  if (url.pathname === "/api/oauth2/token") discordGrants.push(init?.body as URLSearchParams);
-  if (url.pathname === "/api/oauth2/token") return json({ access_token: "access", refresh_token: "refresh", expires_in: 604800, scope: "identify guilds", token_type: "Bearer" });
+  if (url.pathname === "/api/oauth2/token") {
+    discordGrants.push(init?.body as URLSearchParams);
+    return json({ access_token: "access", refresh_token: "refresh", expires_in: 604800, scope: "identify guilds", token_type: "Bearer" });
+  }
   if (url.pathname === "/api/v10/users/@me") return json(DISCORD_USER);
   if (url.pathname === "/api/v10/users/@me/guilds") return json([{ id: "1", name: "Cohub", icon: null, owner: false }]);
   return new Response("{}", { status: 404 });
