@@ -40,6 +40,13 @@ export function notificationCopy(notice: Notice, locale: Locale) {
 					body: "",
 					failed: false,
 				};
+			const machine = notice.payload.machine;
+			if (machine)
+				return {
+					title: m.notif_machine_shared({ actor, machine }, options),
+					body: "",
+					failed: false,
+				};
 			return {
 				title: where
 					? m.notif_mentioned_you_in({ actor, where }, options)
@@ -78,6 +85,8 @@ export function notificationHref(
 	if ("amountUsd" in notice.payload) return notificationPath(notice);
 	if ("byokProvider" in notice.payload && notice.payload.byokProvider)
 		return "/settings/byok";
+	if ("machine" in notice.payload && notice.payload.machine)
+		return "/settings/machines";
 	if (notice.spaceId && notice.sessionId)
 		return buildSpaceSessionRoute(notice.spaceId, notice.sessionId);
 	return notice.spaceId ? buildSpaceRootRoute(notice.spaceId) : "/spaces/inbox";

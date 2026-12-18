@@ -4,7 +4,7 @@ import { notSuspended } from "@cohub/core/permissions";
 import { isSpaceSuspended, spaceSuspended } from "../space-suspension.js";
 import { taskRuns } from "@cohub/db";
 import { eq, and, desc, inArray, lt, or, type SQL } from "drizzle-orm";
-import { getOptionalAuth, useAuth, requireValidId, authzDenied } from "../lib/middleware.js";
+import { getOptionalAuth, getPrincipal, useAuth, requireValidId, authzDenied } from "../lib/middleware.js";
 import {
   canAccessUnscopedTaskRun,
   canViewOwnTaskRunsAccountWide,
@@ -16,6 +16,9 @@ import {
 import { taskQueue } from "../tasks.js";
 import { settleUnreportedNativeTasks } from "../native-tasks.js";
 import { backgroundCommandSession, stopBackgroundCommand, TaskStopError } from "../task-stop.js";
+import { isMachineRun } from "../machine-run-records.js";
+import { machineCaller, stopMachineRun } from "../machine-runs.js";
+import { MachineRequestError } from "../machines.js";
 import { createLogger } from "@cohub/infra/logging";
 import { fallbackPublicUserProfile, getProfilesByUuids } from "../user-profiles.js";
 import {
@@ -225,6 +228,17 @@ router.post("/:taskId/stop", async (c) => {
   const taskId = c.req.param("taskId");
   if (!requireValidId(taskId)) return c.json({ message: "task run not found" }, 404);
   const [run] = await db.select().from(taskRuns).where(eq(taskRuns.id, taskId)).limit(1);
+  if (run && isMachineRun(run)) {
+    const caller = machineCaller(getPrincipal(c));
+    if (!caller) return authzDenied(c);
+    try {
+      await stopMachineRun(caller.userId, run.id);
+    } catch (error) {
+      if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
+      throw error;
+    }
+    return c.json({ stopping: true }, 202);
+  }
   const sessionId = run ? backgroundCommandSession(run) : null;
   if (!run?.spaceId || !sessionId) return c.json({ message: "Only a background command can be stopped" }, run ? 409 : 404);
   if (!(await hasPermission(user, "session.prompt.fullaccess", { spaceId: run.spaceId, sessionId }))) return authzDenied(c);

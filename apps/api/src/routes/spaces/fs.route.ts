@@ -27,6 +27,7 @@ import {
   moveSpaceNode,
   readSpaceFile,
   readSpaceFiles,
+  resolveRelayDownload,
   resolveSpaceFileDownload,
   SpaceFsError,
   statSpaceEntry,
@@ -558,6 +559,8 @@ router.get("/download", async (c) => {
 
   const path = c.req.query("path") ?? "";
   try {
+    const relayed = await resolveRelayDownload(spaceId, path, { visibility });
+    if (relayed) return c.redirect(relayed, 302);
     const download = await resolveSpaceFileDownload(spaceId, path, { visibility });
     if (download.kind === "local") {
       return fileRangeResponse(c, download, {

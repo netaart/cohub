@@ -7,7 +7,7 @@ export type NotificationChannelSettings = Record<NotificationChannel, boolean>;
 export type GiftNoticeEvent = "received" | "claimed" | "delivered" | "refunded";
 
 export type NotificationPayloads = {
-  mention: { spaceTitle: string | null; sessionTitle: string | null; preview: string | null; byokProvider?: string };
+  mention: { spaceTitle: string | null; sessionTitle: string | null; preview: string | null; byokProvider?: string; machine?: string };
   "turn.finished": {
     spaceTitle: string | null;
     sessionTitle: string | null;
@@ -116,6 +116,8 @@ export const notificationPath = (notice: Pick<Notice, "spaceId" | "sessionId" | 
     ? notice.payload.event === "received" ? "/settings/billing" : "/settings/billing?tab=gifts"
     : "byokProvider" in notice.payload && notice.payload.byokProvider
     ? "/settings/byok"
+    : "machine" in notice.payload && notice.payload.machine
+    ? "/settings/machines"
     : notice.spaceId && notice.sessionId
       ? `/spaces/${notice.spaceId}/sessions/${notice.sessionId}`
       : notice.spaceId

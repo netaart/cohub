@@ -23,6 +23,7 @@ import { verifyPreviewSessionToken, type PreviewSessionPrincipal } from "./previ
 import { verifyAppSessionToken, type AppSessionPrincipal } from "./app-sessions.js";
 import { isAppBrowserTokenLive } from "./lib/app-browser-epoch.js";
 import { startMigrationRecovery } from "./channel-listeners.js";
+import { expireMachineRuns } from "./machine-runs.js";
 import { assertRequiredConfig, config } from "./config.js";
 
 import router from "./routes/index.js";
@@ -266,4 +267,8 @@ const server = serve({
 });
 server.setTimeout(0);
 startMigrationRecovery();
+// Runs a machine never picks up end even when it never syncs again.
+setInterval(() => {
+  void expireMachineRuns().catch((error) => logger.warn("[Machines] failed to expire runs", { error }));
+}, 60_000).unref();
 logger.info(`@cohub/api listening on :${port}`);

@@ -14,7 +14,7 @@ import { eq, and, inArray, isNull, sql } from "drizzle-orm";
 import { spaceSuspended } from "../../space-suspension.js";
 import { isSpaceLikeStickerUrl } from "../../public-asset-storage.js";
 import { mayUseConnections } from "../../lib/connection-authority.js";
-import { useAuth, getExecutionPrincipal, getOptionalAuth, requireValidId, authzDenied, normalizePublicAvatarUrl } from "../../lib/middleware.js";
+import { useAuth, getExecutionPrincipal, getOptionalAuth, getPrincipal, requireValidId, authzDenied, normalizePublicAvatarUrl } from "../../lib/middleware.js";
 import { getAllowedSandboxSpecId } from "../../space-sandbox-preferences.js";
 import { config } from "../../config.js";
 import {
@@ -32,6 +32,7 @@ import { LogtoUserRequiredError } from "../../user-profiles.js";
 import { publicSpacePath, recordSpaceSlugChange, redirectTarget, resolvePublicSpace } from "../../slug-history.js";
 import type { AuthUser } from "../../lib/middleware.js";
 import { dispatchSpaceListChanged } from "../../space-list-events.js";
+import { controlMachine, findMachine, machineAudience, machineRoot, MachineRequestError, publishMachinesChanged } from "../../machines.js";
 import { decodeSpaceListCursor, isSpaceListFilter, listLegacySpaces, listMemberSpaces, listRecentSpaces, parseSpaceVisits, type SpaceListRow } from "../../space-list.js";
 import { prepareSpaceModInserts, spaceModErrorResponse, type CreateSpaceModInput } from "../../space-mods.js";
 import { parseChannelConfigPatch } from "../../lib/channel-model-config.js";
@@ -339,6 +340,7 @@ router.post("/", async (c) => {
       | { type: "checkpoint"; checkpointId?: string };
     gitHubToken?: string;
     config?: SpaceConfigInput;
+    machine?: { name?: unknown; root?: unknown };
   };
 
   const name = body.name?.trim();
@@ -428,6 +430,24 @@ router.post("/", async (c) => {
   const sandboxProvider = normalizedConfig.sandbox?.provider ?? "cloud";
   const sandboxAutoDestroy = normalizedConfig.sandbox?.autoDestroy ?? DEFAULT_SPACE_SANDBOX_AUTO_DESTROY;
 
+  let machineBinding: { machine: Awaited<ReturnType<typeof findMachine>>["machine"]; owned: boolean; name: string; root: string } | undefined;
+  if (body.machine !== undefined) {
+    // Managing machines is the user's own act, like sharing; an agent acting for them may not bind folders.
+    if (getPrincipal(c)?.type !== "user") return c.json({ message: "This credential cannot serve Spaces from a machine" }, 403);
+    if (sandboxProvider !== "local") return c.json({ message: "Only a local Space can be served from a machine" }, 400);
+    if (normalizedBootstrapSource.type !== "blank") return c.json({ message: "A Space served from a machine starts from its folder" }, 400);
+    const machineName = typeof body.machine?.name === "string" ? body.machine.name.trim() : "";
+    if (!machineName) return c.json({ message: "machine.name is required" }, 400);
+    try {
+      const { machine, owned } = await findMachine(user.uuid, machineName);
+      const root = machineRoot(body.machine?.root, machine.os);
+      machineBinding = { machine, owned, name: machineName, root };
+    } catch (error) {
+      if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
+      throw error;
+    }
+  }
+
   let space: typeof spaces.$inferSelect | undefined;
   let insertedChannels: SpaceChannelRow[] = [];
   try {
@@ -447,6 +467,7 @@ router.post("/", async (c) => {
       mods: preparedModValues,
       meta: applyRequestSourceToMeta(c, body.meta ?? {}) ?? {},
       channelBindings,
+      ...(machineBinding ? { machine: machineBinding } : {}),
     });
     space = result.space;
     insertedChannels = result.insertedChannels;
@@ -456,6 +477,8 @@ router.post("/", async (c) => {
     }
     const constraint = uniqueViolationConstraint(error);
     if (constraint?.includes("user_slug")) return c.json({ message: "space slug already exists" }, 409);
+    if (constraint?.includes("machine_root") && machineBinding) return c.json({ message: `Another Space is already served from ${machineBinding.root} on ${machineBinding.name}` }, 409);
+    if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
     const modResponse = spaceModErrorResponse(error);
     if (modResponse) return c.json({ message: modResponse.message }, modResponse.status);
     if (error instanceof SpaceChannelError) return c.json(error.body, error.status);
@@ -481,6 +504,7 @@ router.post("/", async (c) => {
       },
       gitToken,
       onBootstrapFailure: "throw",
+      machineBound: Boolean(machineBinding),
     });
   } catch (error) {
     const message =
@@ -492,8 +516,15 @@ router.post("/", async (c) => {
     return c.json({ message, space: { id: space.id, name: space.name } }, 500);
   }
 
-  if (!provisioned.taskRunId) {
+  if (!provisioned.taskRunId && !machineBinding) {
     return c.json({ message: "failed to create bootstrap job", space: { id: space.id, name: space.name } }, 500);
+  }
+
+  if (machineBinding) {
+    await Promise.all([
+      controlMachine(machineBinding.machine.id, "sync"),
+      publishMachinesChanged(await machineAudience(machineBinding.machine.id, machineBinding.machine.userId)),
+    ]);
   }
 
   return c.json({
@@ -649,6 +680,7 @@ router.patch("/:id", async (c) => {
   } catch (error) {
     const constraint = uniqueViolationConstraint(error);
     if (constraint?.includes("user_slug")) return c.json({ message: "space slug already exists" }, 409);
+    if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
     throw error;
   }
 });

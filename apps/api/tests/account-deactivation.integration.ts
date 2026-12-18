@@ -12,6 +12,9 @@ after(() => client.close());
 const suspendLogtoUser = mock.fn(async (_logtoUserId: string) => {});
 const disableCronJob = mock.fn(async (_cronJobId: string) => {});
 const enqueueSandboxIdleCheck = mock.fn(async (_spaceId: string) => {});
+const reconnectUserMachines = mock.fn(async (_userId: string) => {});
+const closeUserMachines = mock.fn(async (_tx: unknown, _userId: string) => ({ owned: [], shared: [], audience: [], ended: [] }));
+const announceClosedMachines = mock.fn(async (_closed: unknown) => {});
 const cancelSubscriptionAutoRenew = mock.fn(async (_ref: { userId: string; subscriptionId: string }) => {});
 const cancelSubscriptionCheckout = mock.fn(async (_ref: { userId: string; subscriptionId: string }) => {});
 const billingOperations = {
@@ -45,6 +48,7 @@ mock.module("../src/tasks.js", { namedExports: { disableCronJob } });
 mock.module("../src/channel-listeners.js", { namedExports: { syncListeners: async () => ({ failed: 0 }) } });
 mock.module("../src/space-sessions.js", { namedExports: { enqueueSessionAbort: async () => {} } });
 mock.module("../src/lib/app-browser-epoch.js", { namedExports: { revokeAppBrowserSessions: async () => {} } });
+mock.module("../src/machines.js", { namedExports: { reconnectUserMachines, closeUserMachines, announceClosedMachines } });
 
 const { deactivateAccount, isAccountDeactivated } = await import("../src/account-deactivation.js");
 
@@ -68,6 +72,7 @@ test("deactivation privatizes owned Spaces, stops cron jobs, archives the profil
   assert.equal(policies.rows.find((row) => row.resource_id === owned)?.anonymous_user_role, null);
   assert.equal(policies.rows.find((row) => row.resource_id === shared)?.anonymous_user_role, "guest");
   assert.deepEqual(disableCronJob.mock.calls.map((call) => call.arguments[0]), [cronJobId, cronJobId]);
+  assert.deepEqual(reconnectUserMachines.mock.calls.map((call) => call.arguments[0]), ["alice", "alice"]);
 
   const [profile] = (await client.query<{ username: string | null; email: string | null; deactivation: schema.AccountDeactivationRecord }>(
     `SELECT username, email, deactivation FROM v2.user_profiles WHERE user_uuid = 'alice'`,

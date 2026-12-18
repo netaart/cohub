@@ -20,6 +20,7 @@ function describe(item: InboxItem) {
   switch (item.kind) {
     case "mention":
       if (item.payload.byokProvider) return `${actor} shared ${item.payload.byokProvider} with you${repeated}`;
+      if (item.payload.machine) return `${actor} shared the machine ${item.payload.machine} with you${repeated}`;
       return `${actor} mentioned you${where ? ` in ${where}` : ""}${repeated}`;
     case "turn.finished":
       return `${where || "Your task"} ${item.payload.status === "failed" ? "failed" : "finished"}${repeated}`;

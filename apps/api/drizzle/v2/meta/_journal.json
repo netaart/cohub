@@ -743,6 +743,13 @@
       "when": 1797499065646,
       "tag": "0105_ask_suspension",
       "breakpoints": true
+    },
+    {
+      "idx": 106,
+      "version": "7",
+      "when": 1797523178237,
+      "tag": "0106_machines",
+      "breakpoints": true
     }
   ]
 }

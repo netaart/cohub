@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "lib": ["ES2022"],
+    "types": ["@cloudflare/workers-types"],
+    "paths": {
+      "@cohub/protocol/relay": ["../../packages/protocol/src/relay/index.ts"]
+    }
+  },
+  "include": ["src"]
+}

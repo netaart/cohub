@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
 import { and, eq, inArray, like, lt, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { sessionTurns, spaceSessions, taskRuns } from "@cohub/db";
-import { buildRunCommandToolContent, RUN_COMMAND_TASK_TYPE, RUN_COMMAND_TIMEOUT_SECONDS, type RunCommandTermination } from "@cohub/core/commands";
+import { RUN_COMMAND_TASK_TYPE, RUN_COMMAND_TIMEOUT_SECONDS } from "@cohub/core/commands";
 import { sanitizePostgresJsonValue } from "@cohub/core/content/sanitize";
-import type { AgentRunCommandJobResult } from "@cohub/infra/agent-queue";
 import { createLogger } from "@cohub/infra/logging";
 import { taskRunStopKey, type NativeTask, type NativeTaskKey, type NativeTaskResult, type NativeTasksResult } from "@cohub/protocol";
+import { commandResult } from "./command-result.js";
 import { db } from "./db/index.js";
 import { assertSessionPromptPermission } from "./native-turns.js";
 import { dispatchTaskCreated, dispatchTaskUpdated } from "./realtime-events.js";
@@ -18,26 +18,10 @@ const CHANGED = ["status", "result", "finishedAt"];
 const inferred = sql`${taskRuns.result}->>'inferred' = 'true'`;
 
 type TaskRun = typeof taskRuns.$inferSelect;
-type End = NonNullable<NativeTask["end"]>;
 
 export function nativeTaskJobId(spaceId: string, key: NativeTaskKey): string {
   const hex = createHash("sha256").update(JSON.stringify(["runtime-task", spaceId, key.harness, key.nativeSessionId, key.taskId])).digest("hex");
   return `${JOB_PREFIX}${hex.slice(0, 40)}`;
-}
-
-function commandResult(input: { toolCallId: string; command: string; cwd: string; startedAt: Date }, end: End) {
-  const termination: RunCommandTermination = {
-    reason: end.reason,
-    exitCode: end.exitCode,
-    ...(end.reason === "timed_out" ? { timeoutSecs: RUN_COMMAND_TIMEOUT_SECONDS } : {}),
-    ...(end.message ? { message: end.message } : {}),
-    ...(end.outputTruncated ? { outputTruncated: true } : {}),
-  };
-  const durationMs = Math.max(0, Date.parse(end.finishedAt) - input.startedAt.getTime());
-  const content = buildRunCommandToolContent({ ...input, output: end.output, status: "done", exitCode: end.exitCode, termination, durationMs });
-  return sanitizePostgresJsonValue({
-    ok: true, exitCode: end.exitCode, termination, durationMs, output: end.output, truncated: end.outputTruncated, outputTruncated: end.outputTruncated, content,
-  } satisfies AgentRunCommandJobResult);
 }
 
 export async function recordNativeTask(spaceId: string, ownerUserId: string, input: NativeTask): Promise<NativeTaskResult> {

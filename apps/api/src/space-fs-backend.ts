@@ -265,6 +265,11 @@ export async function resolveSpaceFileDownload(spaceId: string, path: string, op
   return { kind: "cloud" };
 }
 
+/** Where to send a download a machine serves itself, or null to serve it here. */
+export async function resolveRelayDownload(spaceId: string, path: string, options?: Visibility): Promise<string | null> {
+  return (await isLocalSpace(spaceId)) ? remote.relayDownloadUrl(spaceId, path, options) : null;
+}
+
 // Re-export provider-independent helpers so callers have a single import site.
 export {
   assertSafeRelativePath,
