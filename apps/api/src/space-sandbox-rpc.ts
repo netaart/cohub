@@ -3,8 +3,10 @@ import { createLogger } from "@cohub/infra/logging";
 import {
   SandboxRpcError,
   SandboxConnectionConfigError,
+  getSandboxClientBinding,
   getSandboxClientConnection,
   hasPendingSandboxRequests,
+  machineSandboxBinding,
   disconnectSandboxWsClient,
   resolveSandboxConnectionOptions,
   startSandboxWsClient,
@@ -49,7 +51,7 @@ type PoolEntry = {
   connecting?: Promise<SandboxConnection>;
 };
 const entries = new Map<string, PoolEntry>();
-// A binding read may stand for this long; a rebind also drops the connection here and on the machine.
+// A Space on no machine reaches no machine folder; its binding read may stand for this long.
 const BINDING_CHECK_MS = 5_000;
 
 async function resolveConnectionOptions(
@@ -107,19 +109,26 @@ function touch(spaceId: string): PoolEntry {
   return entry;
 }
 
-/** What the pooled connection was opened for; a Space rebound since must not reuse it. */
+/** What the pooled connection was opened for; a Space rebound since must not reuse it. Empty when it reaches no machine. */
 const bindingKey = (sandbox: Awaited<ReturnType<typeof getSpaceSandboxBySpaceId>>) =>
-  `${sandbox?.machineId ?? ""}\0${sandbox?.machineRoot ?? ""}\0${sandbox?.machineBinding ?? ""}`;
+  sandbox?.machineId ? `${sandbox.machineId}\0${sandbox.machineRoot ?? ""}\0${sandbox.machineBinding ?? ""}` : "";
+
+function connectionMatchesBinding(spaceId: string, expected: string): boolean {
+  const actual = getSandboxClientBinding(spaceId);
+  // An untracked connection (a test double, or one opened before bindings) only stands for a Space on no machine.
+  return actual === undefined ? expected === "" : actual === expected;
+}
 
 async function establishConnection(spaceId: string, entry: PoolEntry): Promise<SandboxConnection> {
   for (let attempt = 0; attempt < 4; attempt += 1) {
     if (entries.get(spaceId) !== entry) return ensureConnection(spaceId);
     const sandbox = await getSpaceSandboxBySpaceId(spaceId);
-    const key = bindingKey(sandbox);
     if (entries.get(spaceId) !== entry) return ensureConnection(spaceId);
+    const key = bindingKey(sandbox);
+    const expected = sandbox?.machineId ? machineSandboxBinding(sandbox) : "";
     const existing = getSandboxClientConnection(spaceId);
     if (existing) {
-      if (entry.bindingKey === undefined || entry.bindingKey === key) {
+      if (connectionMatchesBinding(spaceId, expected) && (entry.bindingKey === undefined || entry.bindingKey === key)) {
         entry.bindingKey = key;
         entry.bindingCheckedAt = Date.now();
         return existing;
@@ -129,8 +138,7 @@ async function establishConnection(spaceId: string, entry: PoolEntry): Promise<S
     const connectionOptions = await resolveConnectionOptions(spaceId, sandbox);
     if (entries.get(spaceId) !== entry) return ensureConnection(spaceId);
     // Read once more: another API instance may have rebound the Space since the first read.
-    const latestKey = bindingKey(await getSpaceSandboxBySpaceId(spaceId));
-    if (latestKey !== key || getSandboxClientConnection(spaceId)) continue;
+    if (bindingKey(await getSpaceSandboxBySpaceId(spaceId)) !== key || getSandboxClientConnection(spaceId)) continue;
     entry.bindingKey = key;
     entry.bindingCheckedAt = Date.now();
     await startSandboxWsClient({
@@ -141,6 +149,13 @@ async function establishConnection(spaceId: string, entry: PoolEntry): Promise<S
     });
     try {
       const connection = await waitForSandboxConnection(spaceId, CONNECT_TIMEOUT_MS);
+      // Verify again once connected: a rebind may have landed while the socket was opening.
+      const settled = await getSpaceSandboxBySpaceId(spaceId);
+      if (bindingKey(settled) !== key || !connectionMatchesBinding(spaceId, expected)) {
+        entry.bindingKey = undefined;
+        entry.bindingCheckedAt = 0;
+        continue;
+      }
       entry.bindingCheckedAt = Date.now();
       return connection;
     } catch (error) {
@@ -155,7 +170,7 @@ async function establishConnection(spaceId: string, entry: PoolEntry): Promise<S
 async function ensureConnection(spaceId: string): Promise<SandboxConnection> {
   const entry = touch(spaceId);
   const existing = getSandboxClientConnection(spaceId);
-  if (existing && entry.bindingKey !== undefined && Date.now() - entry.bindingCheckedAt < BINDING_CHECK_MS) return existing;
+  if (existing && entry.bindingKey === "" && Date.now() - entry.bindingCheckedAt < BINDING_CHECK_MS) return existing;
   if (entry.connecting) return entry.connecting;
   const connect = establishConnection(spaceId, entry).finally(() => {
     if (entry.connecting === connect) entry.connecting = undefined;

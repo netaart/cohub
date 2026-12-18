@@ -538,6 +538,11 @@ export function getSandboxClientConnection(spaceId: string) {
   return registrations.get(spaceId)?.connection ?? null;
 }
 
+/** The binding the current registration was opened for; undefined when no registration exists. */
+export function getSandboxClientBinding(spaceId: string): string | undefined {
+  return registrations.get(spaceId)?.binding;
+}
+
 export function hasPendingSandboxRequests(spaceId: string) {
   return (registrations.get(spaceId)?.pendingByRequestId.size ?? 0) > 0;
 }

@@ -588,21 +588,21 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 		reason  string
 		binding string
 	}
-	type seenFolder struct {
+	type candidate struct {
 		spaceID string
 		root    string
+		binding string
 		info    os.FileInfo
+		active  bool
 	}
 	refused := map[string]refusedSpace{}
-	wanted := map[string]wantedSpace{}
-	var seen []seenFolder
+	candidates := make([]candidate, 0, len(assignments))
+	seenIDs := map[string]bool{}
 	for _, item := range assignments {
-		if _, duplicate := wanted[item.SpaceID]; duplicate {
+		if seenIDs[item.SpaceID] {
 			continue
 		}
-		if _, duplicate := refused[item.SpaceID]; duplicate {
-			continue
-		}
+		seenIDs[item.SpaceID] = true
 		if err := config.checkRoot(item.Root); err != nil {
 			refused[item.SpaceID] = refusedSpace{err.Error(), item.Binding}
 			continue
@@ -620,20 +620,41 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 			refused[item.SpaceID] = refusedSpace{err.Error(), item.Binding}
 			continue
 		}
+		served := m.router.space(item.SpaceID)
+		candidates = append(candidates, candidate{
+			spaceID: item.SpaceID,
+			root:    root,
+			binding: item.Binding,
+			info:    info,
+			active:  served != nil && served.root == root && served.binding == item.Binding,
+		})
+	}
+	var kept []candidate
+	for _, item := range candidates {
+		duplicate := -1
 		// Case-insensitive folders can spell one directory two ways; the file identity tells them apart.
-		duplicate := ""
-		for _, other := range seen {
-			if other.root == root || os.SameFile(other.info, info) {
-				duplicate = other.spaceID
+		for index, other := range kept {
+			if other.root == item.root || os.SameFile(other.info, item.info) {
+				duplicate = index
 				break
 			}
 		}
-		if duplicate != "" {
-			refused[item.SpaceID] = refusedSpace{fmt.Sprintf("Another Space (%s) already serves this folder", duplicate), item.Binding}
+		if duplicate < 0 {
+			kept = append(kept, item)
 			continue
 		}
-		seen = append(seen, seenFolder{spaceID: item.SpaceID, root: root, info: info})
-		wanted[item.SpaceID] = wantedSpace{root, item.Binding}
+		other := kept[duplicate]
+		// A Space already serving the folder keeps it, so a sync cannot swap which Space owns it.
+		if item.active && !other.active {
+			refused[other.spaceID] = refusedSpace{fmt.Sprintf("Another Space (%s) already serves this folder", item.spaceID), other.binding}
+			kept[duplicate] = item
+		} else {
+			refused[item.spaceID] = refusedSpace{fmt.Sprintf("Another Space (%s) already serves this folder", other.spaceID), item.binding}
+		}
+	}
+	wanted := make(map[string]wantedSpace, len(kept))
+	for _, item := range kept {
+		wanted[item.spaceID] = wantedSpace{item.root, item.binding}
 	}
 	m.router.mu.Lock()
 	var stale []*machineSpace

@@ -326,7 +326,8 @@ export async function machineAssignments(machineId: string): Promise<MachineAssi
   const rows = await db
     .select({ spaceId: spaceSandboxes.spaceId, root: spaceSandboxes.machineRoot, binding: spaceSandboxes.machineBinding })
     .from(spaceSandboxes)
-    .where(eq(spaceSandboxes.machineId, machineId));
+    .where(eq(spaceSandboxes.machineId, machineId))
+    .orderBy(asc(spaceSandboxes.spaceId));
   return { spaces: rows.flatMap((row) => row.root ? [{ spaceId: row.spaceId, root: row.root, binding: row.binding ?? "" }] : []) };
 }
 
@@ -442,7 +443,8 @@ export async function holdMachineAccess(tx: Tx, machine: MachineRow, owned: bool
 
 /** A folder a machine may serve: an absolute path on that computer, in the machine's own path rules. */
 export function machineRoot(rawRoot: unknown, os?: string | null): string {
-  const raw = typeof rawRoot === "string" ? rawRoot.trim() : "";
+  // Folder names may end in a space; trimming would silently pick a neighbour.
+  const raw = typeof rawRoot === "string" ? rawRoot : "";
   if (!raw || raw.length > 4096) throw new MachineRequestError(400, "root must be an absolute folder path on the machine");
   if (isWindowsMachine(os)) {
     if (!/^(?:[A-Za-z]:[\\/]|\\\\)/.test(raw)) throw new MachineRequestError(400, "root must be an absolute folder path on the machine");

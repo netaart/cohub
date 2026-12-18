@@ -117,7 +117,7 @@ export async function syncMachineRuns(machine: MachineRow, report: MachineRunsRe
     });
     // An end is what happened to a run, whichever sandboxd saw it; only the current instance claims or loses runs.
     if (current.instanceId && report.instance && report.instance !== current.instanceId) {
-      return { orders: { start: [], stop: [] }, ended: finished, started: [], stopped: new Set<string>() };
+      return { orders: { start: [], stop: [] }, ended: finished, started: [], stopped };
     }
     const lost = await endRuns(
       tx,

@@ -17,7 +17,7 @@ after(() => rmSync(home, { recursive: true, force: true }));
 
 const { registerMachine } = await import("../../src/commands/machine.js");
 const { machineConfigPath, runningMachinePid } = await import("../../src/machine/local.js");
-const { normalizeMachineRoot } = await import("../../src/machine/root.js");
+const { machineBasename, normalizeMachineRoot } = await import("../../src/machine/root.js");
 
 type Request = { method: string; path: string; body: unknown; credential: string | null; authorization: string | null };
 const requests: Request[] = [];
@@ -234,4 +234,7 @@ test("machine folder paths follow the machine's own OS", () => {
   assert.equal(normalizeMachineRoot("/srv/data/", "linux"), "/srv/data");
   assert.equal(normalizeMachineRoot("/srv/data", "windows"), null);
   assert.equal(normalizeMachineRoot("relative", "linux"), null);
+  assert.equal(normalizeMachineRoot("/srv/project ", "linux"), "/srv/project ");
+  assert.equal(machineBasename("c:\\users\\me\\project", "windows"), "project");
+  assert.equal(machineBasename("/srv/data", "linux"), "data");
 });

@@ -181,4 +181,18 @@ func TestMachineRefusesTwoSpacesOnOneFolder(t *testing.T) {
 			t.Fatalf("space-2 = %+v, want refused as a second Space on the folder", item)
 		}
 	}
+
+	// A later sync that lists the alias first must not swap which Space serves the folder.
+	serving = m.reconcile([]assignment{
+		{SpaceID: "space-2", Root: alias, Binding: "two"},
+		{SpaceID: "space-1", Root: site, Binding: "one"},
+	})
+	for _, item := range serving {
+		if item.SpaceID == "space-1" && (item.Error != "" || item.Binding != "one") {
+			t.Fatalf("space-1 = %+v, want to keep serving the folder", item)
+		}
+		if item.SpaceID == "space-2" && !strings.Contains(item.Error, "already serves this folder") {
+			t.Fatalf("space-2 = %+v, want refused while space-1 serves the folder", item)
+		}
+	}
 }

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { realpath, stat } from "node:fs/promises";
 import { arch, platform, userInfo } from "node:os";
-import { basename, resolve } from "node:path";
+import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { CohubHttpClient, type Machine, type MachineRun, type Machines, type MachineSpace, type MachineUser, type SharedMachine } from "@neta-art/cohub";
 import type { Command } from "commander";
@@ -25,7 +25,7 @@ import {
   writeMachineConfig,
   type MachineConfig,
 } from "../machine/local.js";
-import { normalizeMachineRoot } from "../machine/root.js";
+import { machineBasename, normalizeMachineRoot } from "../machine/root.js";
 import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok } from "../output.js";
 import { runtimeWebUrl } from "../runtime/presentation.js";
 import { getRuntimeSpaceBinding } from "../runtime/space-binding.js";
@@ -362,7 +362,7 @@ export function registerMachine(program: Command): void {
       } else {
         // Creating and binding in one request leaves no empty Space behind if the folder can't be served.
         spaceId = (await client.spaces.create({
-          name: options.name?.trim() || basename(root) || "Workspace",
+          name: options.name?.trim() || machineBasename(root, machine.os) || "Workspace",
           config: { sandbox: { provider: "local" } },
           machine: { name: machine.name, root },
         }).catch(handleHttp)).space.id;

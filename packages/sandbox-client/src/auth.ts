@@ -9,6 +9,15 @@ export type SandboxConnectionOptions = {
   binding?: string;
 };
 
+/** The binding a machine-backed connection reaches; a changed binding replaces the connection. */
+export function machineSandboxBinding(sandbox: {
+  machineId?: string | null;
+  machineRoot?: string | null;
+  machineBinding?: string | null;
+}): string {
+  return `machine:${sandbox.machineId ?? ""}:${sandbox.machineBinding ?? sandbox.machineRoot ?? ""}`;
+}
+
 export class SandboxConnectionConfigError extends Error {
   constructor(message: string) {
     super(message);
@@ -64,7 +73,7 @@ export function resolveSandboxConnectionOptions(input: {
     return {
       wsUrl: relaySessionUrl(input.relay.url, input.spaceId),
       headers: { authorization: `Bearer ${token}` },
-      binding: `machine:${machineId}:${input.sandbox.machineBinding ?? input.sandbox.machineRoot ?? ""}`,
+      binding: machineSandboxBinding(input.sandbox),
     };
   }
   const meta = input.sandbox?.meta as Record<string, unknown> | null | undefined;
