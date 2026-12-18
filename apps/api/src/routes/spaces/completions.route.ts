@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
 import * as z from "zod";
 import {
   BillingAccessBlockedError,
@@ -231,25 +231,11 @@ function encodeSse(event: SpaceCompletionStreamEvent) {
   return `data: ${JSON.stringify(event)}\n\n`;
 }
 
-router.post("/", async (c) => {
-  const user = useAuth(c);
-  if (user instanceof Response) return user;
-
-  const spaceId = c.req.param("id");
-  if (!spaceId || !requireValidId(spaceId)) {
-    return requestErrorResponse(c, 404, "space_not_found", "Space not found.");
-  }
-
-  if (!(await hasPermission(user, "session.prompt.readonly", { spaceId }))) {
-    return authzDenied(c);
-  }
-
-  const space = await getSpaceById(spaceId);
-  if (!space) return requestErrorResponse(c, 404, "space_not_found", "Space not found.");
-
+async function readCompletionRequest(c: Context) {
   let rawBody: unknown;
   try {
-    rawBody = await c.req.json();
+    // Hono's json() caches the full text for re-reads throughout the SSE response.
+    rawBody = await c.req.raw.json();
   } catch {
     return requestErrorResponse(
       c,
@@ -278,9 +264,10 @@ router.post("/", async (c) => {
     );
   }
 
-  const body = parsed.data as CreateSpaceCompletionInput;
-  const rawMessageCount = parsed.data.messages.length;
-  const messages = normalizeMessages(parsed.data.messages);
+  const cacheControl = requestCacheControl(parsed.data as CreateSpaceCompletionInput);
+  const { messages: rawMessages, ...body } = parsed.data;
+  const rawMessageCount = rawMessages.length;
+  const messages = normalizeMessages(rawMessages);
   if (messages.length === 0) {
     return requestErrorResponse(
       c,
@@ -295,6 +282,29 @@ router.post("/", async (c) => {
     );
   }
 
+  return { body, messages, cacheControl };
+}
+
+router.post("/", async (c) => {
+  const user = useAuth(c);
+  if (user instanceof Response) return user;
+
+  const spaceId = c.req.param("id");
+  if (!spaceId || !requireValidId(spaceId)) {
+    return requestErrorResponse(c, 404, "space_not_found", "Space not found.");
+  }
+
+  if (!(await hasPermission(user, "session.prompt.readonly", { spaceId }))) {
+    return authzDenied(c);
+  }
+
+  const space = await getSpaceById(spaceId);
+  if (!space) return requestErrorResponse(c, 404, "space_not_found", "Space not found.");
+
+  const request = await readCompletionRequest(c);
+  if (request instanceof Response) return request;
+  const { body, messages, cacheControl } = request;
+  const { signal } = c.req.raw;
   const stream = Boolean(body.stream);
   const completionId = createModelCallId();
   const startedAt = new Date();
@@ -376,11 +386,11 @@ router.post("/", async (c) => {
     maxTokens: body.maxTokens,
     thinkingLevel: body.thinkingLevel,
     promptCacheKey: body.promptCacheKey,
-    cacheControl: requestCacheControl(body),
+    cacheControl,
     userId: user.uuid,
     spaceId,
     imageToTextConfig,
-    signal: c.req.raw.signal,
+    signal,
   };
 
   const attribution = getRequestAttribution(c);
@@ -538,7 +548,7 @@ router.post("/", async (c) => {
           imageToTextCalls: [],
           archivedMessages: messages,
           raw: null,
-          aborted: Boolean(c.req.raw.signal.aborted),
+          aborted: signal.aborted,
           error: { code: "llm_error", message },
         };
       } finally {
