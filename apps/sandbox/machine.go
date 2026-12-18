@@ -215,6 +215,7 @@ func (a machineAPI) token(ctx context.Context) (string, string, error) {
 type assignment struct {
 	SpaceID string `json:"spaceId"`
 	Root    string `json:"root"`
+	Binding string `json:"binding"`
 }
 
 func (a machineAPI) syncRuns(ctx context.Context, report runsReport) (runsOrders, error) {
@@ -233,6 +234,7 @@ func (a machineAPI) spaces(ctx context.Context) ([]assignment, error) {
 
 type machineSpace struct {
 	root       string
+	binding    string
 	dispatcher *rpc.Dispatcher
 	session    *ws.Server
 	resync     func()
@@ -578,9 +580,22 @@ func canonicalRoot(root string) string {
 
 func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 	config := m.currentConfig()
-	refused := map[string]string{}
-	wanted := map[string]string{}
-	seen := map[string]string{}
+	type wantedSpace struct {
+		root    string
+		binding string
+	}
+	type refusedSpace struct {
+		reason  string
+		binding string
+	}
+	type seenFolder struct {
+		spaceID string
+		root    string
+		info    os.FileInfo
+	}
+	refused := map[string]refusedSpace{}
+	wanted := map[string]wantedSpace{}
+	var seen []seenFolder
 	for _, item := range assignments {
 		if _, duplicate := wanted[item.SpaceID]; duplicate {
 			continue
@@ -589,28 +604,42 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 			continue
 		}
 		if err := config.checkRoot(item.Root); err != nil {
-			refused[item.SpaceID] = err.Error()
+			refused[item.SpaceID] = refusedSpace{err.Error(), item.Binding}
 			continue
 		}
 		root := canonicalRoot(item.Root)
 		// A symlink inside an allowed folder may not name a folder outside it.
 		if root != filepath.Clean(item.Root) {
 			if err := config.checkRoot(root); err != nil {
-				refused[item.SpaceID] = err.Error()
+				refused[item.SpaceID] = refusedSpace{err.Error(), item.Binding}
 				continue
 			}
 		}
-		if other, duplicate := seen[root]; duplicate {
-			refused[item.SpaceID] = fmt.Sprintf("Another Space (%s) already serves this folder", other)
+		info, err := os.Stat(root)
+		if err != nil {
+			refused[item.SpaceID] = refusedSpace{err.Error(), item.Binding}
 			continue
 		}
-		seen[root] = item.SpaceID
-		wanted[item.SpaceID] = root
+		// Case-insensitive folders can spell one directory two ways; the file identity tells them apart.
+		duplicate := ""
+		for _, other := range seen {
+			if other.root == root || os.SameFile(other.info, info) {
+				duplicate = other.spaceID
+				break
+			}
+		}
+		if duplicate != "" {
+			refused[item.SpaceID] = refusedSpace{fmt.Sprintf("Another Space (%s) already serves this folder", duplicate), item.Binding}
+			continue
+		}
+		seen = append(seen, seenFolder{spaceID: item.SpaceID, root: root, info: info})
+		wanted[item.SpaceID] = wantedSpace{root, item.Binding}
 	}
 	m.router.mu.Lock()
 	var stale []*machineSpace
 	for id, served := range m.router.spaces {
-		if root, ok := wanted[id]; !ok || root != served.root {
+		next, ok := wanted[id]
+		if !ok || next.root != served.root || next.binding != served.binding {
 			stale = append(stale, served)
 			delete(m.router.spaces, id)
 		}
@@ -621,27 +650,27 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 	}
 
 	serving := make([]tunnel.Serving, 0, len(wanted)+len(refused))
-	for id, reason := range refused {
-		serving = append(serving, tunnel.Serving{SpaceID: id, Error: reason})
+	for id, item := range refused {
+		serving = append(serving, tunnel.Serving{SpaceID: id, Binding: item.binding, Error: item.reason})
 	}
-	for id, root := range wanted {
+	for id, item := range wanted {
 		if m.router.space(id) == nil {
-			served, err := m.serve(id, root)
+			served, err := m.serve(id, item.root, item.binding)
 			if err != nil {
-				m.logger.Error("cannot serve Space", slog.String("spaceId", id), slog.String("root", root), slog.String("error", err.Error()))
-				serving = append(serving, tunnel.Serving{SpaceID: id, Error: err.Error()})
+				m.logger.Error("cannot serve Space", slog.String("spaceId", id), slog.String("root", item.root), slog.String("error", err.Error()))
+				serving = append(serving, tunnel.Serving{SpaceID: id, Binding: item.binding, Error: err.Error()})
 				continue
 			}
 			m.router.mu.Lock()
 			m.router.spaces[id] = served
 			m.router.mu.Unlock()
 		}
-		serving = append(serving, tunnel.Serving{SpaceID: id})
+		serving = append(serving, tunnel.Serving{SpaceID: id, Binding: item.binding})
 	}
 	return serving
 }
 
-func (m *machine) serve(spaceID, root string) (*machineSpace, error) {
+func (m *machine) serve(spaceID, root, binding string) (*machineSpace, error) {
 	logger := m.logger.With(slog.String("spaceId", spaceID))
 	cfg, err := env.LoadLocalWorkspace(spaceID, root)
 	if err != nil {
@@ -659,6 +688,7 @@ func (m *machine) serve(spaceID, root string) (*machineSpace, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &machineSpace{
 		root:       root,
+		binding:    binding,
 		dispatcher: sandbox.dispatcher,
 		session:    sandbox.server,
 		resync:     sandbox.requestFSResync,

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomInt } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import { posix as posixPath, win32 as win32Path } from "node:path";
 import { machineGrants, machineRuns, machines, spaceSandboxes, spaces, userProfiles } from "@cohub/db";
 import { createLogger } from "@cohub/infra/logging";
@@ -20,7 +20,7 @@ import {
 import { getRealtimeUserRoom } from "@cohub/protocol/realtime";
 import { runtimeRegistrationKey, sandboxWatcherEvent } from "@cohub/protocol";
 import type { RelayControlAction, RelayEvent, RelayServing } from "@cohub/protocol/relay";
-import { disconnectSandboxWsClient, relayControlUrl, relayFoldersUrl, relayMachineUrl, relaySessionUrl, signRelayToken, type RelayConfig } from "@cohub/sandbox-client";
+import { relayControlUrl, relayFoldersUrl, relayMachineUrl, relaySessionUrl, signRelayToken, type RelayConfig } from "@cohub/sandbox-client";
 import { and, asc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { dispatchRealtimeEvent } from "./channels.js";
 import { config } from "./config.js";
@@ -30,13 +30,14 @@ import { aborted, activeRuns, describeRun, endRuns, publishRunsUpdated, recentRu
 import { wakeChat } from "./machine-run-notify.js";
 import { notifier } from "./notifications.js";
 import { redisCommandClient as redis } from "./redis.js";
+import { dropSpaceSandboxConnection } from "./space-sandbox-rpc.js";
 import { dispatchSpaceDomainEvent } from "./space-events.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 
 /** Drops the API's sandbox connections to Spaces whose machine's assignment changed, so callers see it at once. */
 function dropSpaceConnections(spaceIds: Iterable<string>, reason: string): void {
-  for (const spaceId of spaceIds) disconnectSandboxWsClient(spaceId, reason);
+  for (const spaceId of spaceIds) dropSpaceSandboxConnection(spaceId, reason);
 }
 
 export type MachineRow = typeof machines.$inferSelect;
@@ -247,6 +248,17 @@ async function consumePairingCode(raw: string): Promise<string> {
 
 const clip = (value: unknown, max: number) => typeof value === "string" ? value.trim().slice(0, max) : "";
 
+/** Node reports Windows as `win32`; machines store `windows`, and path rules take either. */
+export function machineOs(value: string): string {
+  const os = value.toLowerCase();
+  return os === "win32" ? "windows" : os;
+}
+
+export function isWindowsMachine(os?: string | null): boolean {
+  const value = os?.toLowerCase();
+  return value === "windows" || value === "win32";
+}
+
 export function parseEnrollInput(value: unknown): MachineEnrollInput | string {
   const body = value as Partial<MachineEnrollInput> | null;
   if (typeof body?.code !== "string" || !body.code.trim()) return "code is required";
@@ -255,7 +267,7 @@ export function parseEnrollInput(value: unknown): MachineEnrollInput | string {
   const arch = clip(body.arch, 32);
   if (!hostname || !os || !arch) return "hostname, os and arch are required";
   const version = clip(body.version, 64);
-  return { code: body.code, hostname, os, arch, ...(version ? { version } : {}) };
+  return { code: body.code, hostname, os: machineOs(os), arch, ...(version ? { version } : {}) };
 }
 
 /** Pair a machine with the user who made the code; the credential is returned only here. */
@@ -312,10 +324,10 @@ export async function issueMachineToken(machine: MachineRow, version: string | u
 
 export async function machineAssignments(machineId: string): Promise<MachineAssignments> {
   const rows = await db
-    .select({ spaceId: spaceSandboxes.spaceId, root: spaceSandboxes.machineRoot })
+    .select({ spaceId: spaceSandboxes.spaceId, root: spaceSandboxes.machineRoot, binding: spaceSandboxes.machineBinding })
     .from(spaceSandboxes)
     .where(eq(spaceSandboxes.machineId, machineId));
-  return { spaces: rows.flatMap((row) => row.root ? [{ spaceId: row.spaceId, root: row.root }] : []) };
+  return { spaces: rows.flatMap((row) => row.root ? [{ spaceId: row.spaceId, root: row.root, binding: row.binding ?? "" }] : []) };
 }
 
 export async function findOwned(userId: string, name: string): Promise<MachineRow> {
@@ -400,7 +412,7 @@ export async function removeMachine(userId: string, name: string): Promise<strin
     // Deleting first waits out a Space being bound or a command being run, so what follows sees it.
     await tx.delete(machineGrants).where(eq(machineGrants.machineId, row.id));
     await tx.delete(machines).where(eq(machines.id, row.id));
-    unbound = (await tx.update(spaceSandboxes).set({ ...offlineSandbox(now), machineId: null, machineRoot: null })
+    unbound = (await tx.update(spaceSandboxes).set({ ...offlineSandbox(now), machineId: null, machineRoot: null, machineBinding: null })
       .where(eq(spaceSandboxes.machineId, row.id)).returning({ spaceId: spaceSandboxes.spaceId })).map((item) => item.spaceId);
     const active = await activeRuns(tx, row.id);
     stoppedIds = new Set(active.filter(({ stopRequestedAt }) => stopRequestedAt).map(({ run }) => run.id));
@@ -432,7 +444,7 @@ export async function holdMachineAccess(tx: Tx, machine: MachineRow, owned: bool
 export function machineRoot(rawRoot: unknown, os?: string | null): string {
   const raw = typeof rawRoot === "string" ? rawRoot.trim() : "";
   if (!raw || raw.length > 4096) throw new MachineRequestError(400, "root must be an absolute folder path on the machine");
-  if (os === "windows") {
+  if (isWindowsMachine(os)) {
     if (!/^(?:[A-Za-z]:[\\/]|\\\\)/.test(raw)) throw new MachineRequestError(400, "root must be an absolute folder path on the machine");
     const normalized = win32Path.normalize(raw.replaceAll("/", "\\")).toLowerCase();
     return normalized.length > 3 ? normalized.replace(/\\+$/, "") : normalized;
@@ -463,7 +475,7 @@ export async function bindMachineSpace(userId: string, name: string, spaceId: st
     await holdMachineAccess(tx, machine, owned, userId, name);
     return tx
       .update(spaceSandboxes)
-      .set({ ...offlineSandbox(now), machineId: machine.id, machineRoot: root })
+      .set({ ...offlineSandbox(now), machineId: machine.id, machineRoot: root, machineBinding: randomUUID() })
       .where(eq(spaceSandboxes.spaceId, spaceId))
       .returning({ spaceId: spaceSandboxes.spaceId });
   }).catch((error: unknown) => {
@@ -502,7 +514,7 @@ export async function closeUserMachines(tx: Tx, userId: string): Promise<{ owned
     const grantees = await tx.select({ granteeId: machineGrants.granteeId }).from(machineGrants).where(inArray(machineGrants.machineId, ownedIds));
     for (const grant of grantees) audience.add(grant.granteeId);
     await tx.delete(machineGrants).where(inArray(machineGrants.machineId, ownedIds));
-    unbound.push(...(await tx.update(spaceSandboxes).set({ ...offlineSandbox(now), machineId: null, machineRoot: null })
+    unbound.push(...(await tx.update(spaceSandboxes).set({ ...offlineSandbox(now), machineId: null, machineRoot: null, machineBinding: null })
       .where(inArray(spaceSandboxes.machineId, ownedIds)).returning({ spaceId: spaceSandboxes.spaceId })).map((item) => item.spaceId));
     for (const id of ownedIds) {
       const active = await activeRuns(tx, id);
@@ -518,7 +530,7 @@ export async function closeUserMachines(tx: Tx, userId: string): Promise<{ owned
     const owners = await tx.select({ userId: machines.userId }).from(machines).where(inArray(machines.id, sharedIds));
     for (const owner of owners) audience.add(owner.userId);
     await tx.delete(machineGrants).where(and(eq(machineGrants.granteeId, userId), inArray(machineGrants.machineId, sharedIds)));
-    unbound.push(...(await tx.update(spaceSandboxes).set({ ...offlineSandbox(now), machineId: null, machineRoot: null })
+    unbound.push(...(await tx.update(spaceSandboxes).set({ ...offlineSandbox(now), machineId: null, machineRoot: null, machineBinding: null })
       .where(and(inArray(spaceSandboxes.machineId, sharedIds), ownedBy(userId))).returning({ spaceId: spaceSandboxes.spaceId })).map((item) => item.spaceId));
     for (const id of sharedIds) {
       const active = await activeRuns(tx, id, userId);
@@ -547,7 +559,7 @@ export async function unbindMachineSpace(userId: string, name: string, spaceId: 
   const { machine, owned } = await findMachine(userId, name);
   const updated = await db
     .update(spaceSandboxes)
-    .set({ ...offlineSandbox(new Date()), machineId: null, machineRoot: null })
+    .set({ ...offlineSandbox(new Date()), machineId: null, machineRoot: null, machineBinding: null })
     .where(and(eq(spaceSandboxes.spaceId, spaceId), eq(spaceSandboxes.machineId, machine.id), owned ? undefined : ownedBy(userId)))
     .returning({ spaceId: spaceSandboxes.spaceId });
   if (!updated.length) throw new MachineRequestError(404, `${name} does not serve that Space`);
@@ -602,7 +614,7 @@ async function endGrant(machineId: string, granteeId: string): Promise<boolean> 
     if (!removed.length) return null;
     const unbound = await tx
       .update(spaceSandboxes)
-      .set({ ...offlineSandbox(new Date()), machineId: null, machineRoot: null })
+      .set({ ...offlineSandbox(new Date()), machineId: null, machineRoot: null, machineBinding: null })
       .where(and(eq(spaceSandboxes.machineId, machineId), ownedBy(granteeId)))
       .returning({ spaceId: spaceSandboxes.spaceId });
     dropSpaceConnections(unbound.map((item) => item.spaceId), "The machine is no longer shared with you");
@@ -676,7 +688,7 @@ export async function machineDisconnected(machineId: string, connectionId: strin
 export async function machineServing(machineId: string, connectionId: string, serving: RelayServing): Promise<void> {
   const relay = requireRelay();
   const now = new Date();
-  const reported = new Map(serving.map((item) => [item.spaceId, item.error?.slice(0, 500) || null]));
+  const reported = new Map(serving.map((item) => [item.spaceId, { error: item.error?.slice(0, 500) || null, binding: item.binding }]));
   const row = await db.transaction(async (tx) => {
     const [machine] = await tx
       .update(machines)
@@ -685,13 +697,16 @@ export async function machineServing(machineId: string, connectionId: string, se
       .returning();
     if (!machine) return null;
     const bound = await tx
-      .select({ spaceId: spaceSandboxes.spaceId })
+      .select({ spaceId: spaceSandboxes.spaceId, binding: spaceSandboxes.machineBinding })
       .from(spaceSandboxes)
       .where(eq(spaceSandboxes.machineId, machineId))
       .for("update");
     const failed: string[] = [];
-    for (const { spaceId } of bound) {
-      const error = reported.has(spaceId) ? reported.get(spaceId) : "Not served by the machine yet";
+    for (const { spaceId, binding } of bound) {
+      const item = reported.get(spaceId);
+      // A report for an earlier binding names a folder this Space no longer serves.
+      if (item?.binding && binding && item.binding !== binding) continue;
+      const error = item ? item.error : "Not served by the machine yet";
       const updated = await tx.update(spaceSandboxes).set(error
         ? { ...offlineSandbox(now), stopReason: "machine_error", meta: sql`coalesce(${spaceSandboxes.meta}, '{}'::jsonb) - 'wsEndpoint' || ${JSON.stringify({ machineError: error })}::jsonb` }
         : {

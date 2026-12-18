@@ -81,7 +81,7 @@ export type MachineEnrollment = {
 
 /** What a machine's credential buys: a short-lived relay token, and the folders to serve. */
 export type MachineToken = { token: string; expiresAt: string; relayUrl: string };
-export type MachineAssignments = { spaces: { spaceId: string; root: string }[] };
+export type MachineAssignments = { spaces: { spaceId: string; root: string; binding: string }[] };
 
 /**
  * Folders a machine allows, for picking one to serve. Without a path: the allowed folders

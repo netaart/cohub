@@ -64,9 +64,14 @@ const connectionId = (body: { connectionId?: unknown } | null) =>
 function parseServing(value: unknown): RelayServing | null {
   if (!Array.isArray(value) || value.length > 1000) return null;
   const serving: RelayServing = [];
-  for (const item of value as Array<{ spaceId?: unknown; error?: unknown }>) {
+  for (const item of value as Array<{ spaceId?: unknown; error?: unknown; binding?: unknown }>) {
     if (typeof item?.spaceId !== "string") return null;
-    serving.push(typeof item.error === "string" && item.error ? { spaceId: item.spaceId, error: item.error } : { spaceId: item.spaceId });
+    const binding = typeof item.binding === "string" && item.binding && item.binding.length <= 64 ? item.binding : undefined;
+    serving.push({
+      spaceId: item.spaceId,
+      ...(typeof item.error === "string" && item.error ? { error: item.error } : {}),
+      ...(binding ? { binding } : {}),
+    });
   }
   return serving;
 }

@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { realpath, stat } from "node:fs/promises";
 import { arch, platform, userInfo } from "node:os";
-import { basename, isAbsolute, resolve } from "node:path";
+import { basename, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { CohubHttpClient, type Machine, type MachineRun, type Machines, type MachineSpace, type MachineUser, type SharedMachine } from "@neta-art/cohub";
 import type { Command } from "commander";
@@ -25,6 +25,7 @@ import {
   writeMachineConfig,
   type MachineConfig,
 } from "../machine/local.js";
+import { normalizeMachineRoot } from "../machine/root.js";
 import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok } from "../output.js";
 import { runtimeWebUrl } from "../runtime/presentation.js";
 import { getRuntimeSpaceBinding } from "../runtime/space-binding.js";
@@ -333,28 +334,24 @@ export function registerMachine(program: Command): void {
     .option("--json", "JSON output")
     .action(async (dir: string | undefined, options: { space?: string; name?: string; machine?: string; json?: boolean }) => {
       const remote = Boolean(options.machine);
-      let machineName: string;
-      let root: string;
-      if (options.machine) {
-        if (!dir || !isAbsolute(dir)) error("Give the folder's absolute path on that machine");
-        machineName = options.machine;
-        root = dir;
-      } else {
-        const local = requireLocalMachine();
-        machineName = await localMachineName();
-        root = await localFolder(dir);
-        // Serving a folder from this computer is the consent to serve it.
-        allowMachineRoot(local, root);
-      }
       const client = createClient();
-      const machine = await findReachable(machineName);
+      let folder: string | null = null;
+      if (!options.machine) {
+        const local = requireLocalMachine();
+        folder = await localFolder(dir);
+        // Serving a folder from this computer is the consent to serve it.
+        allowMachineRoot(local, folder);
+      }
+      const machine = await findReachable(options.machine ?? await localMachineName());
+      const root = normalizeMachineRoot(options.machine ? dir ?? "" : folder ?? "", machine.os);
+      if (!root) error("Give the folder's absolute path on that machine");
       const existing = machine.spaces.find((space) => space.root === root);
       if (existing && !options.space) {
         if (jsonRequested(options)) return outJson({ spaceId: existing.id, root, machine: machine.name });
         return ok(`${machine.name} already serves ${root}\n    ${runtimeWebUrl(existing.id)}`);
       }
       const identity = currentIdentityKey();
-      const linked = !options.space && !remote && identity ? await getRuntimeSpaceBinding(root, identity).catch(() => null) : null;
+      const linked = !options.space && !remote && identity && folder ? await getRuntimeSpaceBinding(folder, identity).catch(() => null) : null;
       let spaceId: string;
       if (options.space) {
         spaceId = await resolveSpaceRef(options.space).catch(handleHttp);
@@ -386,7 +383,9 @@ export function registerMachine(program: Command): void {
     .action(async (dir: string | undefined, options: { space?: string; machine?: string }) => {
       const machine = await findReachable(options.machine ?? await localMachineName());
       const spaceId = options.space ? await resolveSpaceRef(options.space).catch(handleHttp) : null;
-      const root = spaceId ? null : options.machine ? dir : await realpath(resolve(dir ?? process.cwd())).catch(() => resolve(dir ?? process.cwd()));
+      const folder = spaceId ? null : options.machine ? dir ?? "" : await realpath(resolve(dir ?? process.cwd())).catch(() => resolve(dir ?? process.cwd()));
+      const root = folder === null ? null : normalizeMachineRoot(folder, machine.os) ?? (options.machine ? null : folder);
+      if (!spaceId && !root) error("Give the folder's absolute path on that machine");
       const space = machine.spaces.find((item) => item.id === spaceId || item.root === root);
       if (!space) error(`${machine.name} does not serve ${spaceId ?? root}`);
       await createClient().machines.unserve(machine.name, space.id).catch(handleHttp);

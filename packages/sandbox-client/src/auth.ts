@@ -5,6 +5,8 @@ import { relaySessionUrl, signRelayToken, type RelayConfig } from "./relay.js";
 export type SandboxConnectionOptions = {
   wsUrl: string;
   headers: Record<string, string>;
+  /** What the connection reaches; a different binding means the Space moved and the connection is replaced. */
+  binding?: string;
 };
 
 export class SandboxConnectionConfigError extends Error {
@@ -37,7 +39,14 @@ const RELAY_SESSION_TOKEN_TTL_SECONDS = 5 * 60;
 
 export function resolveSandboxConnectionOptions(input: {
   spaceId: string;
-  sandbox: { provider?: string | null; meta?: unknown; machineId?: string | null; status?: string | null } | null;
+  sandbox: {
+    provider?: string | null;
+    meta?: unknown;
+    machineId?: string | null;
+    machineRoot?: string | null;
+    machineBinding?: string | null;
+    status?: string | null;
+  } | null;
   signingKey: string;
   workerSecret?: string;
   relay?: RelayConfig;
@@ -52,7 +61,11 @@ export function resolveSandboxConnectionOptions(input: {
     const { token } = signRelayToken(input.relay.secret, {
       kind: "peer", sub: "cohub", mid: machineId, space: input.spaceId, scope: ["session"],
     }, RELAY_SESSION_TOKEN_TTL_SECONDS);
-    return { wsUrl: relaySessionUrl(input.relay.url, input.spaceId), headers: { authorization: `Bearer ${token}` } };
+    return {
+      wsUrl: relaySessionUrl(input.relay.url, input.spaceId),
+      headers: { authorization: `Bearer ${token}` },
+      binding: `machine:${machineId}:${input.sandbox.machineBinding ?? input.sandbox.machineRoot ?? ""}`,
+    };
   }
   const meta = input.sandbox?.meta as Record<string, unknown> | null | undefined;
   const podIp = typeof meta?.podIp === "string" ? meta.podIp.trim() : "";

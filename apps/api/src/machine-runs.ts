@@ -106,7 +106,6 @@ export async function syncMachineRuns(machine: MachineRow, report: MachineRunsRe
     // Lock the machine so a handover cannot land between the instance check and the claim.
     const [current] = await tx.select({ instanceId: machines.instanceId }).from(machines).where(eq(machines.id, machine.id)).for("update");
     if (!current) return null;
-    if (current.instanceId && report.instance && report.instance !== current.instanceId) return null;
     const pickupAfter = Date.now() - PICKUP_MS;
     const active = await activeRuns(tx, machine.id);
     const fresh = (run: TaskRun) => (run.createdAt?.getTime() ?? 0) >= pickupAfter;
@@ -116,6 +115,10 @@ export async function syncMachineRuns(machine: MachineRow, report: MachineRunsRe
       const startedAt = run.startedAt ?? new Date();
       return { ...end, finishedAt: new Date(startedAt.getTime() + end.durationMs).toISOString() };
     });
+    // An end is what happened to a run, whichever sandboxd saw it; only the current instance claims or loses runs.
+    if (current.instanceId && report.instance && report.instance !== current.instanceId) {
+      return { orders: { start: [], stop: [] }, ended: finished, started: [], stopped: new Set<string>() };
+    }
     const lost = await endRuns(
       tx,
       active.filter(({ run }) => run.status === "running" && !reported.has(run.id) && !ending.has(run.id) && (stopping || !running.has(run.id))).map(({ run }) => run),
@@ -129,24 +132,27 @@ export async function syncMachineRuns(machine: MachineRow, report: MachineRunsRe
       (run) => aborted(stopping ? "The machine stopped before this command started" : stopped.has(run.id) ? "Stopped before it started" : "The machine did not pick up this command in time")(),
     );
     const slots = Math.max(0, MACHINE_RUNS_MAX_RUNNING - report.running.length);
-    const start: MachineRunsOrders["start"] = [];
+    const candidates: MachineRunsOrders["start"] = [];
     let startBytes = 2;
     if (!stopping) {
       for (const { run } of active) {
-        if (start.length >= slots) break;
+        if (candidates.length >= slots) break;
         if (run.status !== "pending" || !fresh(run) || stopped.has(run.id)) continue;
         const order = { id: run.id, command: runCommand(run) };
         const bytes = Buffer.byteLength(JSON.stringify(order)) + 1;
         if (startBytes + bytes > MACHINE_RUNS_START_BUDGET_BYTES) break;
-        start.push(order);
+        candidates.push(order);
         startBytes += bytes;
       }
     }
-    const started = start.length
+    const started = candidates.length
       ? await tx.update(taskRuns).set({ status: "running", startedAt: new Date(), updatedAt: new Date() })
-        .where(and(inArray(taskRuns.id, start.map((order) => order.id)), eq(taskRuns.status, "pending")))
+        .where(and(inArray(taskRuns.id, candidates.map((order) => order.id)), eq(taskRuns.status, "pending")))
         .returning()
       : [];
+    // A run stopped or expired as this claimed it was not claimed, and must not be sent to run.
+    const startedIds = new Set(started.map((run) => run.id));
+    const start = candidates.filter((order) => startedIds.has(order.id));
     // Anything else it runs was stopped, or ended here without it.
     const live = new Set(active.filter(({ run }) => !stopped.has(run.id)).map(({ run }) => run.id));
     const stop = stopping ? [] : report.running.filter((id) => !live.has(id));

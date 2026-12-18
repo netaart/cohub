@@ -173,6 +173,45 @@ test("a superseded connection attempt cannot replace the current connection", as
   }
 });
 
+test("a Space bound to another folder replaces its connection", async () => {
+  const spaceId = "space-rebound";
+  FakeWebSocket.instances = [];
+
+  try {
+    await startSandboxWsClient({
+      spaceId,
+      wsUrl: "ws://one.test/sandbox",
+      identity: "agent-test",
+      binding: "machine:m:one",
+    });
+    const first = FakeWebSocket.instances[0];
+    assert.ok(first);
+    attach(first, spaceId, "connection-one");
+    const firstConnection = await waitForSandboxConnection(spaceId, 100);
+
+    await startSandboxWsClient({
+      spaceId,
+      wsUrl: "ws://two.test/sandbox",
+      identity: "agent-test",
+      binding: "machine:m:two",
+    });
+    const second = FakeWebSocket.instances[1];
+    assert.ok(second);
+    attach(second, spaceId, "connection-two");
+    const secondConnection = await waitForSandboxConnection(spaceId, 100);
+    await new Promise<void>((resolve) => setImmediate(resolve));
+
+    assert.notEqual(secondConnection, firstConnection);
+    assert.equal(FakeWebSocket.instances.length, 2);
+    assert.equal(first.readyState, FakeWebSocket.CLOSED);
+    assert.equal(getSandboxClientConnection(spaceId), secondConnection);
+  } finally {
+    disconnectSandboxWsClient(spaceId, "test cleanup");
+    for (const socket of FakeWebSocket.instances) socket.terminate();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  }
+});
+
 test("disconnect and restart cannot revive a run loop waiting in reconnect backoff", async () => {
   const spaceId = "space-run-generation";
   FakeWebSocket.instances = [];

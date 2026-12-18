@@ -144,6 +144,7 @@ type SandboxClientRun = {
 type SandboxClientRegistration = {
   spaceId: string;
   wsUrl: string;
+  binding?: string;
   identity: string;
   headers?: Record<string, string>;
   started: boolean;
@@ -464,10 +465,17 @@ function isCurrentRun(registration: SandboxClientRegistration, run: SandboxClien
     && !run.controller.signal.aborted;
 }
 
-export async function startSandboxWsClient(input: { spaceId: string; wsUrl: string; identity: string; headers?: Record<string, string>; hooks?: SandboxStatusHooks }) {
+export async function startSandboxWsClient(input: { spaceId: string; wsUrl: string; identity: string; headers?: Record<string, string>; binding?: string; hooks?: SandboxStatusHooks }) {
   const spaceId = input.spaceId;
   const wsUrl = input.wsUrl;
+  const binding = input.binding ?? "";
+  // A Space bound elsewhere must not keep the connection opened for its old binding, even mid-dial.
+  const previous = registrations.get(spaceId);
+  if (previous?.started && (previous.binding ?? "") !== binding) {
+    disconnectSandboxWsClient(spaceId, "The Space was bound to another folder or machine");
+  }
   const registration = getOrCreateRegistration(spaceId, wsUrl, input.identity, input.headers, input.hooks);
+  registration.binding = binding;
   if (registration.started) return;
 
   const run: SandboxClientRun = {
@@ -571,6 +579,7 @@ async function runLoop(registration: SandboxClientRegistration, run: SandboxClie
         if (nextOptions) {
           registration.wsUrl = nextOptions.wsUrl;
           registration.headers = nextOptions.headers;
+          registration.binding = nextOptions.binding ?? "";
           if (nextOptions.wsUrl !== currentWsUrl) {
             attempt = 0;
             logger.warn(`[SandboxWS] refreshed wsUrl spaceId=${registration.spaceId} oldHash=${hashString(currentWsUrl)} newHash=${hashString(nextOptions.wsUrl)}`);

@@ -87,8 +87,8 @@ export type RelayPin = { path: string; version?: string };
 
 export type RelayClaims = RelayMachineClaims | RelayPeerClaims | RelayControlClaims;
 
-/** What a machine reports about each Space it was asked to serve. */
-export type RelayServing = { spaceId: string; error?: string }[];
+/** What a machine reports about each Space it was asked to serve, under the binding it serves. */
+export type RelayServing = { spaceId: string; error?: string; binding?: string }[];
 
 /** A watcher batch of one Space (`fs.changed`, `ports.changed`), sent on to the API. */
 export type RelayEvent = { space: string; type: string; payload: unknown };

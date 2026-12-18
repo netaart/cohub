@@ -20,7 +20,13 @@ const controls: string[] = [];
 
 mock.module("../src/db/index.js", { namedExports: { db: drizzle(client, { schema }) } });
 mock.module("../src/redis.js", { namedExports: { redisCommandClient: redis } });
-mock.module("../src/config.js", { namedExports: { config: { relay, appEncryptionKey: "test-app-key", apiOrigin: "https://api.test" } } });
+mock.module("../src/config.js", { namedExports: {
+  sessionsNamespace: "sessions",
+  config: {
+    relay, appEncryptionKey: "test-app-key", apiOrigin: "https://api.test",
+    sandboxNodeSelector: {}, sandboxTolerations: [], sandboxImagePullSecret: "", sandboxImage: "sandbox:test", env: "test",
+  },
+} });
 mock.module("../src/channels.js", { namedExports: { dispatchRealtimeEvent: async (event: { rooms?: string[]; payload: unknown }) => { published.push(event); } } });
 const spaceEvents: Array<{ spaceId: string; type: string; payload: Record<string, unknown> }> = [];
 mock.module("../src/space-events.js", { namedExports: { dispatchSpaceDomainEvent: async (event: { spaceId: string; type: string; payload: Record<string, unknown> }) => { spaceEvents.push(event); } } });
@@ -132,7 +138,9 @@ test("a machine serves the owner's local Spaces, one per folder", async () => {
   await machines.bindMachineSpace("owner-c", machine.name, spaceId, "/home/c/project");
   assert.ok(controls.some((url) => url.endsWith(`/internal/machines/${machine.id}/sync`)));
   const assigned = await router.request("/spaces", { headers: { [MACHINE_CREDENTIAL_HEADER]: credential } });
-  assert.deepEqual(await assigned.json(), { spaces: [{ spaceId, root: "/home/c/project" }] });
+  const assignment = await assigned.json() as { spaces: { spaceId: string; root: string; binding: string }[] };
+  assert.deepEqual(assignment.spaces.map(({ spaceId: id, root }) => ({ spaceId: id, root })), [{ spaceId, root: "/home/c/project" }]);
+  assert.match(assignment.spaces[0]?.binding ?? "", /^[0-9a-f-]{36}$/);
 
   await assert.rejects(machines.bindMachineSpace("owner-c", machine.name, await localSpace("owner-c"), "/home/c/project"), { status: 409 });
   await assert.rejects(machines.bindMachineSpace("owner-c", machine.name, await localSpace("owner-c", "Cloud", "cloud"), "/home/c/cloud"), { status: 409 });
@@ -151,10 +159,12 @@ test("the relay's reports decide what is served, and only for the current connec
   await machines.bindMachineSpace("owner-d", machine.name, served, "/srv/served");
   await machines.bindMachineSpace("owner-d", machine.name, broken, "/srv/missing");
 
+  const binding = (await machines.machineAssignments(machine.id)).spaces.find((item) => item.spaceId === served)?.binding;
+  assert.ok(binding);
   const peer = signRelayToken(relay.secret, { kind: "peer", sub: "user", mid: machine.id, space: served, scope: ["session"] }, 60).token;
   assert.equal((await relayCall("connected", machine.id, { connectionId: "c1" }, peer)).status, 401);
   assert.equal((await relayCall("connected", machine.id, { connectionId: "c1" })).status, 200);
-  assert.equal((await relayCall("serving", machine.id, { connectionId: "c1", spaces: [{ spaceId: served }, { spaceId: broken, error: "no such folder" }, { spaceId: "not-bound" }] })).status, 200);
+  assert.equal((await relayCall("serving", machine.id, { connectionId: "c1", spaces: [{ spaceId: served, binding }, { spaceId: broken, error: "no such folder" }, { spaceId: "not-bound" }] })).status, 200);
 
   const ready = await sandboxRow(served);
   assert.equal(ready?.status, "ready");
@@ -169,6 +179,16 @@ test("the relay's reports decide what is served, and only for the current connec
   assert.equal(view?.online, true);
   assert.deepEqual(view?.spaces.map((space) => [space.name, space.status, space.error]), [["Broken", "error", "no such folder"], ["Served", "serving", null]]);
   assert.ok(published.some((event) => event.rooms?.some((room) => room.includes("owner-d"))));
+
+  // A report for the folder a Space was bound to before does not mark its new folder ready.
+  await machines.bindMachineSpace("owner-d", machine.name, served, "/srv/served-elsewhere");
+  assert.equal((await sandboxRow(served))?.status, "stopped");
+  await relayCall("serving", machine.id, { connectionId: "c1", spaces: [{ spaceId: served, binding }, { spaceId: broken, error: "no such folder" }] });
+  assert.equal((await sandboxRow(served))?.status, "stopped");
+  const rebound = (await machines.machineAssignments(machine.id)).spaces.find((item) => item.spaceId === served)?.binding;
+  assert.ok(rebound && rebound !== binding);
+  await relayCall("serving", machine.id, { connectionId: "c1", spaces: [{ spaceId: served, binding: rebound }, { spaceId: broken, error: "no such folder" }] });
+  assert.equal((await sandboxRow(served))?.status, "ready");
 
   // A replaced connection closes after its successor connected; its report changes nothing.
   await relayCall("connected", machine.id, { connectionId: "c2" });
@@ -421,9 +441,11 @@ test("only the sandboxd instance behind the current connection claims or loses r
   await relayCall("connected", machine.id, { connectionId: "c2", instance: second });
   const next = await run("fence-o", "gpu", "make two");
   assert.deepEqual(await syncRuns(credential, { running: [], ending: [], stopping: true, ended: [], instance: first }), { start: [], stop: [] });
-  assert.deepEqual(await syncRuns(credential, { running: [], ended: [end(early.taskRunId, { output: "old" })], instance: first }), { start: [], stop: [] });
   assert.equal((await taskRun(early.taskRunId))?.status, "running");
-  const orders = await syncRuns(credential, { running: [early.taskRunId], ending: [], ended: [], instance: second });
+  // But a run the old instance saw end really ended, and its answer is kept.
+  assert.deepEqual(await syncRuns(credential, { running: [], ended: [end(early.taskRunId, { output: "old" })], instance: first }), { start: [], stop: [] });
+  assert.equal((await taskRun(early.taskRunId))?.status, "completed");
+  const orders = await syncRuns(credential, { running: [], ending: [], ended: [], instance: second });
   assert.deepEqual(orders.start.map((item) => item.id), [next.taskRunId]);
   assert.equal((await taskRun(next.taskRunId))?.status, "running");
 

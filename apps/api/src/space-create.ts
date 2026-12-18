@@ -297,6 +297,7 @@ async function insertOwnedSpaceRecord(
         stopReason: "disconnected",
         machineId: input.machine.machine.id,
         machineRoot: input.machine.root,
+        machineBinding: randomUUID(),
       });
     }
 

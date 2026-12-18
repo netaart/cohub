@@ -61,6 +61,7 @@ type Event struct {
 // Serving is what a machine reports about one Space it was asked to serve.
 type Serving struct {
 	SpaceID string `json:"spaceId"`
+	Binding string `json:"binding,omitempty"`
 	Error   string `json:"error,omitempty"`
 }
 

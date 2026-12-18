@@ -17,6 +17,7 @@ after(() => rmSync(home, { recursive: true, force: true }));
 
 const { registerMachine } = await import("../../src/commands/machine.js");
 const { machineConfigPath, runningMachinePid } = await import("../../src/machine/local.js");
+const { normalizeMachineRoot } = await import("../../src/machine/root.js");
 
 type Request = { method: string; path: string; body: unknown; credential: string | null; authorization: string | null };
 const requests: Request[] = [];
@@ -226,4 +227,11 @@ test("a machine shared with you is served from and left as <owner>/<name>", asyn
   const created = requests.filter((request) => request.method === "POST" && request.path === "/api/spaces").at(-1);
   assert.deepEqual(created?.body, { name: "data", config: { sandbox: { provider: "local" } }, machine: { name: "alice/gpu", root: "/srv/data" } });
   assert.match(await run("leave", "alice/gpu"), /Left alice\/gpu/);
+});
+
+test("machine folder paths follow the machine's own OS", () => {
+  assert.equal(normalizeMachineRoot("C:/Users/Me/Project/", "windows"), "c:\\users\\me\\project");
+  assert.equal(normalizeMachineRoot("/srv/data/", "linux"), "/srv/data");
+  assert.equal(normalizeMachineRoot("/srv/data", "windows"), null);
+  assert.equal(normalizeMachineRoot("relative", "linux"), null);
 });

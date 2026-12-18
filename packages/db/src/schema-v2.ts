@@ -240,6 +240,8 @@ export const spaceSandboxes = v2.table(
     /** The machine serving this Space through the relay, from `machineRoot` on it. */
     machineId: uuid("machine_id"),
     machineRoot: text("machine_root"),
+    /** Changes on every bind, so a serving report from an earlier folder is not taken for this one. */
+    machineBinding: uuid("machine_binding"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
   },
@@ -248,7 +250,7 @@ export const spaceSandboxes = v2.table(
     machineRootUniqueIdx: uniqueIndex("v2_uq_space_sandboxes_machine_root").on(table.machineId, table.machineRoot).where(sql`${table.machineId} is not null`),
     machineCheck: check(
       "v2_chk_space_sandboxes_machine",
-      sql`(${table.machineId} is null and ${table.machineRoot} is null) or (${table.machineId} is not null and ${table.machineRoot} is not null and ${table.provider} = 'local')`,
+      sql`(${table.machineId} is null and ${table.machineRoot} is null and ${table.machineBinding} is null) or (${table.machineId} is not null and ${table.machineRoot} is not null and ${table.machineBinding} is not null and ${table.provider} = 'local')`,
     ),
     statusIdx: index("v2_idx_space_sandboxes_status").on(table.status),
     desiredImageIdx: index("v2_idx_space_sandboxes_desired_image").on(table.desiredImage),

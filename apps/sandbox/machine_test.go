@@ -143,3 +143,42 @@ func TestMachineListsOnlyAllowedFolders(t *testing.T) {
 		t.Fatalf("listing a missing folder = %d, %v; want 404", status, err)
 	}
 }
+
+func TestMachineRefusesTwoSpacesOnOneFolder(t *testing.T) {
+	base := t.TempDir()
+	allowed := filepath.Join(base, "projects")
+	site := filepath.Join(allowed, "site")
+	if err := os.MkdirAll(site, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(allowed, "alias")
+	if err := os.Symlink(site, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	m := &machine{
+		hostname: "test-host",
+		config:   machineConfig{Roots: []string{allowed}},
+		logger:   slog.New(slog.DiscardHandler),
+		router:   &machineRouter{spaces: map[string]*machineSpace{}},
+	}
+	serving := m.reconcile([]assignment{
+		{SpaceID: "space-1", Root: site, Binding: "one"},
+		{SpaceID: "space-2", Root: alias, Binding: "two"},
+	})
+	defer func() {
+		for _, served := range m.router.spaces {
+			served.close()
+		}
+	}()
+	if len(serving) != 2 {
+		t.Fatalf("serving = %+v", serving)
+	}
+	for _, item := range serving {
+		if item.SpaceID == "space-1" && (item.Error != "" || item.Binding != "one") {
+			t.Fatalf("space-1 = %+v, want served under its binding", item)
+		}
+		if item.SpaceID == "space-2" && (!strings.Contains(item.Error, "already serves this folder") || item.Binding != "two") {
+			t.Fatalf("space-2 = %+v, want refused as a second Space on the folder", item)
+		}
+	}
+}
