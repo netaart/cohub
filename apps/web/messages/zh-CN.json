@@ -432,6 +432,8 @@
 	"runtime_approval_request_file_change": "{harness} 请求修改文件",
 	"runtime_approval_accept": "允许",
 	"runtime_approval_accept_for_session": "本对话内都允许",
+	"runtime_approval_remembers": "本对话内都允许的范围",
+	"runtime_approval_remembers_edits": "文件修改",
 	"runtime_approval_decline": "拒绝",
 	"runtime_approval_waiting": "等待有权限的成员审批",
 	"ask_title_default": "有问题需要你回答",

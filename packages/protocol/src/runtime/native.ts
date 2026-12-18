@@ -154,6 +154,12 @@ export const runtimeApprovalSchema = z.object({
   reason: z.string().max(4096).optional(),
   paths: z.array(z.string().max(4096)).max(100).optional(),
   decisions: z.array(approvalDecisionSchema).min(1).max(APPROVAL_DECISIONS.length),
+  /** What `accept_for_session` keeps allowing; absent, only this exact request. */
+  remembers: z.object({
+    rules: z.array(z.string().min(1).max(4096)).min(1).max(20).optional(),
+    directories: z.array(z.string().min(1).max(4096)).min(1).max(20).optional(),
+    edits: z.literal(true).optional(),
+  }).strict().optional(),
   requestedAt: z.iso.datetime(),
   expiresAt: z.iso.datetime(),
 }).strict();

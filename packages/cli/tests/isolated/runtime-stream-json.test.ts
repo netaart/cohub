@@ -170,6 +170,15 @@ async function streamJsonTurns(harness: Extract<LocalHarness, "claude" | "workbu
     assert.equal(await spawned(), tunes ? 2 : 3, "a stopped Turn's process is not kept");
     await next({ model: "opus" });
     assert.equal(await spawned(), tunes ? 3 : 4);
+
+    cold.executor.approvals.connect(async (event) => {
+      if (event.type === "approval") cold.executor.approvals.decide({ sessionId: event.sessionId, turnId: event.turnId, approvalId: event.approval.id, decision: "accept_for_session" });
+    }, true);
+    assert.deepEqual((await next({ model: "opus", prompt: "approve:Bash" })).event.message.content, [{ type: "text", text: "allow stdio null remembered" }]);
+    await next({ model: "opus", prompt: "wait" });
+    assert.equal(await spawned(), 3, "a grant keeps the process");
+    assert.deepEqual((await next({ model: "opus", prompt: "approve:Bash" })).event.message.content, [{ type: "text", text: "allow stdio null allowed:Bash(make *)" }]);
+    assert.equal(await spawned(), 4);
     delete process.env.STREAM_JSON_FIXTURE_SPAWNS;
   } finally {
     for (const { native, diagnostics } of runtimes) { await native.close(AbortSignal.timeout(2_000)); await diagnostics.close(); }

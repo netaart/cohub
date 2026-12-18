@@ -432,6 +432,8 @@
 	"runtime_approval_request_file_change": "{harness} wants to change files",
 	"runtime_approval_accept": "Allow",
 	"runtime_approval_accept_for_session": "Allow for this chat",
+	"runtime_approval_remembers": "Allow for this chat covers",
+	"runtime_approval_remembers_edits": "file edits",
 	"runtime_approval_decline": "Decline",
 	"runtime_approval_waiting": "Waiting for someone who can approve",
 	"ask_title_default": "Question for you",

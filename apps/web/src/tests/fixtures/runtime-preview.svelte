@@ -238,6 +238,7 @@ const fixtureApproval = {
 		"accept_for_session" as const,
 		"decline" as const,
 	],
+	remembers: { rules: ["Bash(pnpm install *)", "Bash(pnpm test *)"] },
 	requestedAt: new Date(approvalAt).toISOString(),
 	expiresAt: new Date(approvalAt + 30 * 60_000).toISOString(),
 };

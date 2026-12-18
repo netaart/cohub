@@ -23,20 +23,22 @@ test("modes follow the permission modes the CLI lists", () => {
 });
 
 test("Bash and file edits become cards; Allow for this chat holds for the Cohub Session only", async () => {
-  assert.deepEqual(claudeApprovalRequest({ tool_name: "NotebookEdit", input: { notebook_path: "/w/a.ipynb" }, decision_reason: "Path is outside allowed working directories" }), {
+  assert.deepEqual(claudeApprovalRequest({ tool_name: "NotebookEdit", input: { notebook_path: "/w/a.ipynb" }, decision_reason: "Path is outside allowed working directories" }, null), {
+    key: "file:/w/a.ipynb",
     grants: ["file:/w/a.ipynb"],
+    updates: [],
     card: { kind: "file_change", decisions: ["accept", "accept_for_session", "decline"], paths: ["/w/a.ipynb"], reason: "Path is outside allowed working directories" },
   });
-  assert.equal(claudeApprovalRequest({ tool_name: "WebFetch", input: { url: "https://example.com" } }), null);
-  assert.equal(claudeApprovalRequest({ tool_name: "Bash", input: { command: "x".repeat(16_385) } }), null, "a card shows the whole command or none");
+  assert.equal(claudeApprovalRequest({ tool_name: "WebFetch", input: { url: "https://example.com" } }, { mode: "inherit" }), null);
+  assert.equal(claudeApprovalRequest({ tool_name: "Bash", input: { command: "x".repeat(16_385) } }, { mode: "inherit" }), null, "a card shows the whole command or none");
 
   const answers: ApprovalDecision[] = ["accept_for_session", "decline"];
   let asked = 0;
-  const broker = { available: true, request: async () => { asked++; return answers.shift() ?? "decline"; } } as unknown as ApprovalBroker;
+  const broker = { available: true, scopes: false, request: async () => { asked++; return answers.shift() ?? "decline"; } } as unknown as ApprovalBroker;
   const grants = new SessionGrants();
   const request = { tool_name: "Bash", input: { command: "make clean" } };
   const turn = (sessionId: string, accessMode: RuntimeTurnInput["accessMode"] = "full_access") => ({ sessionId, turnId: "t", accessMode }) as RuntimeTurnInput;
-  const answer = (input: RuntimeTurnInput, approvals = broker) => answerClaudeApproval(request, input, approvals, grants, new AbortController().signal);
+  const answer = (input: RuntimeTurnInput, approvals = broker) => answerClaudeApproval(request, input, "inherit", approvals, grants, new AbortController().signal);
 
   assert.deepEqual(await answer(turn("a")), { behavior: "allow", updatedInput: request.input });
   assert.equal((await answer(turn("a"))).behavior, "allow");
@@ -49,6 +51,7 @@ test("Bash and file edits become cards; Allow for this chat holds for the Cohub 
   // An answer that arrives after the Turn ended grants nothing.
   const ended = new AbortController();
   const late = { available: true, request: async () => { ended.abort(); return "accept_for_session"; } } as unknown as ApprovalBroker;
-  assert.equal((await answerClaudeApproval(request, turn("d"), late, grants, ended.signal)).behavior, "deny");
-  assert.equal(grants.covers("d", ["command:make clean"]), false);
+  assert.equal((await answerClaudeApproval(request, turn("d"), "inherit", late, grants, ended.signal)).behavior, "deny");
+  assert.equal(grants.covers("d", "command:make clean"), false);
 });
+

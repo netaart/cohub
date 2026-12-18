@@ -257,6 +257,14 @@ const step = (delta: number) => {
 					{#if approval.reason || approval.cwd}
 						<p class="break-words text-[12px] text-text-tertiary">{[approval.reason, approval.cwd].filter(Boolean).join(" · ")}</p>
 					{/if}
+					{#if canDecide && approval.remembers && approval.decisions.includes("accept_for_session")}
+						{@const remembers = approval.remembers}
+						<p class="flex flex-wrap items-baseline gap-x-1.5 gap-y-1 break-all text-[12px] text-text-tertiary">
+							<span class="break-normal">{m.runtime_approval_remembers({}, { locale })}</span>
+							{#each [...(remembers.rules ?? []), ...(remembers.directories ?? [])] as item}<code class="rounded bg-bg-hover px-1 font-mono text-text-secondary">{item}</code>{/each}
+							{#if remembers.edits}<span class="break-normal">{m.runtime_approval_remembers_edits({}, { locale })}</span>{/if}
+						</p>
+					{/if}
 					{#if canDecide}
 						<div class="flex flex-wrap items-center gap-2">
 							{#each approval.decisions as decision}

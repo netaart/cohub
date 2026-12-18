@@ -120,7 +120,7 @@ const profile: StreamJsonProfile = {
     const permission = claudePermissionMode(mode);
     return {
       args: [...(modes.length ? ["--permission-prompt-tool", "stdio"] : []), ...(permission ? ["--permission-mode", permission] : [])],
-      ...(modes.length ? { answer: (request, signal) => answerClaudeApproval(request, input, executor.approvals, grants, signal) } : {}),
+      ...(modes.length ? { spawnArgs: grants.args(input.sessionId, mode), answer: (request, signal) => answerClaudeApproval(request, input, mode, executor.approvals, grants, signal) } : {}),
     };
   },
 };

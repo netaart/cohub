@@ -60,7 +60,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   const prompt = JSON.parse(line);
   // `approve:<tool>` asks for permission like Claude Code and replies with the answer it got.
   if (prompt.type === "control_response" && prompt.response?.request_id === asked?.id) {
-    const answer = `${prompt.response.response.behavior} ${flag("--permission-prompt-tool")} ${flag("--permission-mode")}`;
+    const { behavior, updatedPermissions } = prompt.response.response;
+    const answer = `${behavior} ${flag("--permission-prompt-tool")} ${flag("--permission-mode")}${updatedPermissions ? " remembered" : ""}${flag("--allowedTools") ? ` allowed:${flag("--allowedTools")}` : ""}`;
     write({ type: "assistant", message: { id: "m3", content: [{ type: "text", text: answer }] } });
     write({ type: "result", subtype: "success", is_error: false, result: answer, session_id: id });
     if (asked.uuid) write({ type: "command_lifecycle", command_uuid: asked.uuid, state: "completed", session_id: id });
@@ -140,7 +141,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   if (tool) {
     asked = { id: `request-${tool}`, uuid: codebuddy ? null : prompt.uuid };
     const input = tool === "Bash" ? { command: "make clean", description: "Clean the build" } : { url: "https://example.com" };
-    write({ type: "control_request", request_id: asked.id, request: { subtype: "can_use_tool", tool_name: tool, input, decision_reason: "This command requires approval" } });
+    write({ type: "control_request", request_id: asked.id, request: { subtype: "can_use_tool", tool_name: tool, input, decision_reason: "This command requires approval",
+      permission_suggestions: [{ type: "addRules", rules: [{ toolName: tool, ruleContent: "make *" }], behavior: "allow", destination: "localSettings" }] } });
     continue;
   }
   if (said.includes("crash") || said.includes("wait")) {

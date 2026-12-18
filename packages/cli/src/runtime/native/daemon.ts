@@ -195,10 +195,10 @@ export class NativeRuntime {
   }
 
   /** `approvals`: the Gateway relays approval decisions back. `nativeMessages`: a large Turn is sent in several frames. */
-  connect(send: ((event: NativeRuntimeEvent) => Promise<unknown>) | null, features: { approvals?: boolean; nativeMessages?: boolean; nativeTriggers?: boolean; nativeTasks?: boolean; nativeRequests?: boolean } = {}): void {
+  connect(send: ((event: NativeRuntimeEvent) => Promise<unknown>) | null, features: { approvals?: boolean; approvalScopes?: boolean; nativeMessages?: boolean; nativeTriggers?: boolean; nativeTasks?: boolean; nativeRequests?: boolean } = {}): void {
     this.send = send;
     this.ingest.connect(send ? nativeWebSocketTransport(send, { messages: features.nativeMessages, triggers: features.nativeTriggers, requests: features.nativeRequests }) : null);
-    this.approvals.connect(send && features.approvals ? send : null);
+    this.approvals.connect(send && features.approvals ? send : null, features.approvalScopes);
     this.tasks.connect(send && features.nativeTasks ? send : null);
   }
 
