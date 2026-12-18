@@ -343,7 +343,7 @@ export function registerGenerations(program: Command): void {
   program
     .command("generate")
     .description("Generate multimodal outputs")
-    .argument("[prompt]", "Prompt text; optional when --text or a media input is given")
+    .argument("[prompt]", "Prompt text, if required by the selected model operation")
     .requiredOption("-m, --model <model>", "Multimodal model ID from `cohub models ls --model-type multimodal`")
     .option(
       "--text <role=text>",
@@ -428,10 +428,21 @@ Examples:
           ...opts.audio.map((value) => parseMediaInput("audio", value)),
           ...opts["3d"].map((value) => parseMediaInput("3d", value)),
         ]);
-        if (prompt === undefined && texts.length === 0 && inputs.length === 0) {
-          return error("Missing prompt", "Pass a prompt, a --text <role>=<text>, or a media input.");
-        }
         validateMediaRoleModes(inputs);
+        const parameters = parseParams(opts.param, opts.parameters);
+        if (prompt === undefined && texts.length === 0 && inputs.length === 0) {
+          const operation = parameters?.operation;
+          if (
+            !parameters ||
+            Array.isArray(parameters) ||
+            !Object.hasOwn(parameters, "operation") ||
+            typeof operation !== "string" ||
+            !operation.trim() ||
+            !Object.keys(parameters).some((name) => name !== "operation" && name.trim())
+          ) {
+            return error("Missing prompt", "Pass a prompt, a --text <role>=<text>, or a media input.");
+          }
+        }
         const spaceId = await resolveSpace(program, { home: true });
         const sessionId = envValue("COHUB_SESSION_ID");
         for (const { value } of inputs) {
@@ -440,7 +451,6 @@ Examples:
           }
         }
 
-        const parameters = parseParams(opts.param, opts.parameters);
         const count = parseCount(opts.count);
         if (count > 1 && parameters?.seed !== undefined) {
           return error("Fixed seed", "A fixed seed makes every generation identical; drop --param seed or use --count 1.");

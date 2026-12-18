@@ -78,6 +78,7 @@ import {
 	refreshRuntimeStatus,
 } from "#lib/features/space/runtime-status.svelte.ts";
 import { isStale } from "#lib/features/space/runtime-status-view.ts";
+import { allowsParameterOnlyGeneration } from "#lib/generation/generation-input.ts";
 import {
 	type GenerationRequest,
 	prepareGenerationRequest,
@@ -3525,8 +3526,15 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 
 	async function handleDirectGenerationSend() {
 		const prompt = input.trim();
-		if ((!prompt && attachments.length === 0) || sending) return;
 		const model = activeGenerationModelDeclaration;
+		const parameters = activeGenerationParameters;
+		if (
+			sending ||
+			(!prompt &&
+				attachments.length === 0 &&
+				!allowsParameterOnlyGeneration(model, parameters))
+		)
+			return;
 		if (!model) {
 			composer.setError("No generation model is available.");
 			return;
@@ -3540,7 +3548,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 		const target = generationTarget();
 		if (!target) return;
 		// Everything the send needs is read now; the upload may outlive this view.
-		const parameters = activeGenerationParameters;
 		const count = activeGenerationCount;
 		const imageAttachments = attachments.filter(
 			(attachment): attachment is ComposerImageAttachment =>
@@ -3616,7 +3623,12 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			return;
 		}
 		const target = generationTarget();
-		if (!target || view.request.content.length === 0) return;
+		if (
+			!target ||
+			(view.request.content.length === 0 &&
+				!allowsParameterOnlyGeneration(model, view.request.parameters))
+		)
+			return;
 		retryingTurnIds.add(view.turn.id);
 		try {
 			await dispatchGeneration(

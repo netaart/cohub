@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
 import { readFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { afterEach, beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { Command } from "commander";
 import { registerGenerations } from "../../src/commands/generations.js";
 
@@ -141,5 +146,59 @@ test("generate rejects a missing prompt or invalid --text values before sending"
   }
   const run = await runGenerate(["--model", "song2", "--async"]);
   assert.equal(run.requests.length, 0);
-  assert.match(run.stderr.join(""), /prompt/);
+  assert.match(run.stderr.join(""), /Missing prompt/);
+});
+
+test("generate requires a named operation and an additional parameter when content is empty", async () => {
+  for (const args of [
+    ["--param", "draft_id=task_exampleDraftId"],
+    ["--param", "operation=draft-to-video"],
+    ["--parameters", '{"operation":" ","draft_id":"task_exampleDraftId"}'],
+    ["--parameters", '{"operation":123,"draft_id":"task_exampleDraftId"}'],
+  ]) {
+    const run = await runGenerate(["--model", "kling-4.5-preview", "--async", ...args]);
+    assert.equal(run.requests.length, 0, args.join(" "));
+    assert.match(run.stderr.join(""), /Missing prompt/);
+  }
+});
+
+test("generate sends draft parameters and empty content over HTTP", async (t) => {
+  const requests: CapturedRequest[] = [];
+  const receiver = createServer(async (request, response) => {
+    let body = "";
+    request.setEncoding("utf8");
+    for await (const chunk of request) body += chunk;
+    requests.push({ url: request.url ?? "", body });
+    response.writeHead(405).end("Method Not Allowed");
+  });
+  t.after(() => new Promise<void>((resolve, reject) => receiver.close((error) => error ? reject(error) : resolve())));
+  await once(receiver.listen(0, "127.0.0.1"), "listening");
+  const address = receiver.address();
+  assert.ok(address && typeof address !== "string");
+
+  const run = promisify(execFile);
+  const cliRoot = fileURLToPath(new URL("../../", import.meta.url));
+  const parameters = { operation: "draft-to-video", draft_id: "task_exampleDraftId" };
+  for (const args of [
+    ["--param", `operation=${parameters.operation}`, "--param", `draft_id=${parameters.draft_id}`],
+    ["--parameters", JSON.stringify(parameters)],
+  ]) {
+    await assert.rejects(run(process.execPath, [
+      "--import", "tsx", "src/index.ts", "-s", SPACE_ID,
+      "generate", "--model", "kling-4.5-preview", "--async", ...args,
+    ], {
+      cwd: cliRoot,
+      env: {
+        COHUB_BASE_URL: `http://127.0.0.1:${address.port}`,
+        COHUB_EXECUTION_TOKEN: process.env.COHUB_EXECUTION_TOKEN,
+        SystemRoot: process.env.SystemRoot,
+      },
+      timeout: 10_000,
+    }), { code: 1, stderr: /Method Not Allowed/ });
+  }
+  assert.equal(requests.length, 2);
+  for (const { url, body } of requests) {
+    assert.equal(url, "/api/generations");
+    assert.deepEqual(JSON.parse(body), { spaceId: SPACE_ID, model: "kling-4.5-preview", content: [], parameters });
+  }
 });
