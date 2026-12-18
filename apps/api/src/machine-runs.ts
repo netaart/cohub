@@ -107,7 +107,7 @@ export async function syncMachineRuns(machine: MachineRow, report: MachineRunsRe
   const stopping = Boolean(report.stopping);
   const change = await db.transaction(async (tx) => {
     // Lock the machine so a handover cannot land between the instance check and the claim.
-    const [current] = await tx.select({ instanceId: machines.instanceId }).from(machines).where(eq(machines.id, machine.id)).for("update");
+    const [current] = await tx.select({ instanceId: machines.instanceId, connectionId: machines.connectionId }).from(machines).where(eq(machines.id, machine.id)).for("update");
     if (!current) return null;
     const pickupAfter = Date.now() - PICKUP_MS;
     const active = await activeRuns(tx, machine.id);
@@ -137,7 +137,8 @@ export async function syncMachineRuns(machine: MachineRow, report: MachineRunsRe
     const slots = Math.max(0, MACHINE_RUNS_MAX_RUNNING - report.running.length);
     const candidates: MachineRunsOrders["start"] = [];
     let startBytes = 2;
-    if (!stopping) {
+    // A disconnected machine may report what ended, but is handed nothing new to start.
+    if (!stopping && current.connectionId) {
       for (const { run } of active) {
         if (candidates.length >= slots) break;
         if (run.status !== "pending" || !fresh(run) || stopped.has(run.id)) continue;
@@ -206,16 +207,6 @@ export async function stopMachineRun(userId: string, taskRunId: string): Promise
 }
 
 /** Ends a machine's pending runs, as when it goes offline before picking them up. */
-export async function endPendingRuns(machineId: string, message: string): Promise<void> {
-  const active = await activeRuns(db, machineId);
-  const ended = await endRuns(db, active.filter(({ run }) => run.status === "pending").map(({ run }) => run), ["pending"], aborted(message));
-  if (!ended.length) return;
-  await publishRunsUpdated(ended);
-  await Promise.all(ended.map((run) => wakeChat(run).catch((error) => logger.warn("[Machines] failed to tell the Chat a run ended", { taskRunId: run.id, error }))));
-  const [machine] = await db.select({ userId: machines.userId }).from(machines).where(eq(machines.id, machineId)).limit(1);
-  if (machine) await publishMachinesChanged(await machineAudience(machineId, machine.userId));
-}
-
 /** Ends runs a machine did not pick up within PICKUP_MS, whether or not it ever syncs again. */
 export async function expireMachineRuns(now = Date.now()): Promise<void> {
   const stale = await db

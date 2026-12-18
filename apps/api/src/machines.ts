@@ -737,18 +737,28 @@ export async function machineConnected(machineId: string, connectionId: string, 
  */
 export async function machineDisconnected(machineId: string, connectionId: string): Promise<boolean> {
   const now = new Date();
+  let endedPending: TaskRun[] = [];
   const row = await db.transaction(async (tx) => {
     const [updated] = await tx
       .update(machines)
       .set({ connectionId: null, lastSeenAt: now, updatedAt: now })
       .where(and(eq(machines.id, machineId), eq(machines.connectionId, connectionId)))
       .returning();
-    if (updated) await tx.update(spaceSandboxes).set(offlineSandbox(now)).where(eq(spaceSandboxes.machineId, machineId));
+    if (updated) {
+      await tx.update(spaceSandboxes).set(offlineSandbox(now)).where(eq(spaceSandboxes.machineId, machineId));
+      // Ends pending runs in the same transaction: a sync waiting on the machine
+      // row sees it offline afterwards and starts nothing.
+      const pending = (await activeRuns(tx, machineId)).filter(({ run }) => run.status === "pending").map(({ run }) => run);
+      endedPending = await endRuns(tx, pending, ["pending"], aborted("The machine went offline before it started this command"));
+    }
     return updated;
   });
   if (!row) return false;
   const bound = await db.select({ spaceId: spaceSandboxes.spaceId }).from(spaceSandboxes).where(eq(spaceSandboxes.machineId, machineId));
   dropSpaceConnections(bound.map((item) => item.spaceId), "The machine went offline");
+  await publishRunsUpdated(endedPending);
+  await Promise.all(endedPending.map((run) => wakeChat(run)
+    .catch((error) => logger.warn("[Machines] failed to tell the Chat a run ended", { taskRunId: run.id, error }))));
   await publishMachinesChanged(await machineAudience(row.id, row.userId));
   return true;
 }

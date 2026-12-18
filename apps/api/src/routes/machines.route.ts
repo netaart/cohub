@@ -15,7 +15,7 @@ import {
   parseEnrollInput,
   requireRelay,
 } from "../machines.js";
-import { endPendingRuns, syncMachineRuns } from "../machine-runs.js";
+import { syncMachineRuns } from "../machine-runs.js";
 
 const router = new Hono();
 
@@ -125,7 +125,7 @@ router.post("/relay/disconnected", (c) => guarded(c, async () => {
   if (machineId instanceof Response) return machineId;
   const id = connectionId(await c.req.json().catch(() => null));
   if (!id) return c.json({ message: "connectionId is required" }, 400);
-  if (await machineDisconnected(machineId, id)) await endPendingRuns(machineId, "The machine went offline before it started this command");
+  await machineDisconnected(machineId, id);
   return c.json({ ok: true });
 }));
 
