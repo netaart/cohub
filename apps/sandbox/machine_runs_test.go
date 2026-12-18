@@ -86,7 +86,8 @@ func TestMachineRunsRunInTheHomeFolderAndReportUntilCohubHasTheEnd(t *testing.T)
 		t.Fatalf("end = %+v, want exited with 3", end)
 	}
 	home, _ := os.UserHomeDir()
-	if !strings.Contains(end.Output, home) || !strings.HasSuffix(end.Output, "done") || end.OutputTruncated {
+	// stdout and stderr are copied into the log concurrently, so either may come first.
+	if !strings.Contains(end.Output, home) || !strings.Contains(end.Output, "done") || end.OutputTruncated {
 		t.Fatalf("output = %q, want the home folder and both streams", end.Output)
 	}
 

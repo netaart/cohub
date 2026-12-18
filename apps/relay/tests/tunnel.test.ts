@@ -41,7 +41,7 @@ function hasGo() {
 }
 
 type Report = { event: string; machineId: string; connectionId: string; spaces?: RelayServing; events?: RelayEvent[] };
-type RunReport = { running: string[]; ended: { id: string; reason: string; exitCode: number | null; output: string }[] };
+type RunReport = { running: string[]; ended: { id: string; reason: string; exitCode: number | null; output: string; outputTruncated: boolean }[] };
 
 /** The API's side of a machine: its token, its Spaces, and the relay's reports. */
 class StubApi {
