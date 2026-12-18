@@ -3,7 +3,7 @@ import { realpath, stat } from "node:fs/promises";
 import { arch, platform, userInfo } from "node:os";
 import { basename, isAbsolute, resolve } from "node:path";
 import { createInterface } from "node:readline";
-import { CohubHttpClient, type Machine, type Machines, type MachineSpace, type MachineUser, type SharedMachine } from "@neta-art/cohub";
+import { CohubHttpClient, type Machine, type MachineRun, type Machines, type MachineSpace, type MachineUser, type SharedMachine } from "@neta-art/cohub";
 import type { Command } from "commander";
 import { readAuthSession } from "../auth.js";
 import { createClient } from "../client.js";
@@ -48,6 +48,19 @@ function printSpaces(machine: { spaces: MachineSpace[]; grants?: Machine["grants
   }
 }
 
+const COMMAND_SHOWN = 60;
+
+/** The commands running on a machine, with whose they are when the machine's owner shared it with them. */
+function printRuns(machine: { runs: MachineRun[]; grants?: Machine["grants"] }, indent: string) {
+  const grantees = new Set(machine.grants?.map((grant) => grant.user.id));
+  for (const run of machine.runs) {
+    if (run.status !== "pending" && run.status !== "running") continue;
+    const command = run.command.length > COMMAND_SHOWN ? `${run.command.slice(0, COMMAND_SHOWN - 1)}…` : run.command;
+    const whose = grantees.has(run.user.id) ? `  ${userLabel(run.user)}` : "";
+    process.stdout.write(`${indent}${run.status.padEnd(7)}  ${command}${whose}  ${run.id}\n`);
+  }
+}
+
 function printMachines(result: Machines, local: MachineConfig | null) {
   if (!result.machines.length && !result.shared.length) {
     process.stdout.write("No machines. Pair this one with `cohub machine up`, or another with `cohub machine pair`\n");
@@ -57,12 +70,14 @@ function printMachines(result: Machines, local: MachineConfig | null) {
     const here = machine.id === local?.machineId ? " (this machine)" : "";
     process.stdout.write(`\n  ${machine.name}${here}  ${machineState(machine)}  ${machine.os}/${machine.arch}\n`);
     printSpaces(machine, "    ");
+    printRuns(machine, "    ");
     if (machine.grants.length) process.stdout.write(`    shared with ${machine.grants.map((grant) => userLabel(grant.user)).join(", ")}\n`);
   }
   if (result.shared.length) process.stdout.write("\n  Shared with you\n");
   for (const machine of result.shared) {
     process.stdout.write(`\n  ${machine.name}  ${machineState(machine)}  ${machine.os}/${machine.arch}\n`);
     printSpaces(machine, "    ");
+    printRuns(machine, "    ");
   }
   process.stdout.write("\n");
 }
@@ -115,7 +130,7 @@ const consentToPairing = (yes: boolean | undefined) => confirm(
 );
 
 const consentToSharing = (name: string, username: string, yes: boolean | undefined) => confirm(
-  `@${username} will be able to serve folders ${name} allows as their own Spaces and run commands on ${name}. Commands from their Spaces run as the user ${name} runs as, with that user's access to all of its files, not only the folders it allows.`,
+  `@${username} will be able to serve folders ${name} allows as their own Spaces and run commands on ${name}. Their commands run as the user ${name} runs as, with that user's access to all of its files, not only the folders it allows.`,
   `Share ${name} with @${username}?`,
   yes,
 );
@@ -262,6 +277,7 @@ export function registerMachine(program: Command): void {
       if (!machine) return error(`${config.name} was removed from Cohub`, `Remove ${machineConfigPath()} and run \`cohub machine up\` to pair again`);
       process.stdout.write(`${machine.name}  ${machineState(machine)}  ${pid ? `background pid ${pid}` : "not running in the background"}\n`);
       printSpaces(machine, "  ");
+      printRuns(machine, "  ");
       if (machine.grants.length) process.stdout.write(`Shared with ${machine.grants.map((grant) => userLabel(grant.user)).join(", ")}\n`);
       process.stdout.write(config.roots.length ? `Allowed folders\n${config.roots.map((root) => `  ${root}\n`).join("")}` : "No folders allowed yet. Allow one with `cohub machine allow <dir>`\n");
     });

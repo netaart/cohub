@@ -8,6 +8,7 @@ import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import { machineUserLabel } from "./format.ts";
+import MachineRuns from "./MachineRuns.svelte";
 import MachineSpaces from "./MachineSpaces.svelte";
 import ServeFolder from "./ServeFolder.svelte";
 
@@ -72,5 +73,9 @@ async function leave() {
 		<ServeFolder {machine} {locale} onclose={() => (picking = false)} />
 	{:else if machine.online}
 		<button type="button" class="secondary-key mt-3 h-10 px-3 text-[12px] sm:h-8" onclick={() => (picking = true)}>{m.machines_serve_folder({}, { locale })}</button>
+	{/if}
+
+	{#if machine.runs.length > 0}
+		<MachineRuns runs={machine.runs} {locale} />
 	{/if}
 </li>

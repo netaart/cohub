@@ -26,6 +26,7 @@ cohub machine up --pair <code>   # …which pairs it there
 cohub machine serve [dir]        # serve a folder as a new local Space (-s for an existing one)
 cohub machine unserve [dir]      # stop; the Space stays, offline
 cohub machine                    # your machines, their Spaces, and machines shared with you
+cohub run -m <name> -- <command>    # run a command on it and stream its output; --async returns its Task Run
 cohub machine share <name> <user>  # let a user serve their Spaces from it and run commands on it
 cohub machine unshare <name> <user> | leave <owner>/<name>
 cohub machine status | down | rename <name> <new> | rm <name>
@@ -46,29 +47,25 @@ commands reach: they run as the user, unconfined.
 
 | Route | Who | Does |
 | --- | --- | --- |
-| `GET /api/me/machines` | user | `{ machines, shared }`: theirs with every Space they serve and their grants; shared ones as `<owner>/<name>` with the user's own Spaces on them |
+| `GET /api/me/machines` | user | `{ machines, shared }`: theirs with every Space and recent run on them and their grants; shared ones as `<owner>/<name>` with the user's own Spaces and runs on them |
 | `POST /api/me/machines/pairings` | user | a pairing code |
 | `PATCH /api/me/machines/:name` `{ name }` | owner | rename |
 | `DELETE /api/me/machines/:name` | owner | forget it: its Spaces stay, unbound and offline, and the relay drops it |
 | `POST /api/me/machines/:name/grants` `{ username }` | owner | share it; the grantee gets a `mention` notification with `machine` set |
 | `DELETE /api/me/machines/:name/grants/:userId` | owner | stop sharing; the grantee's Spaces on it stay, unbound and offline |
 | `DELETE /api/me/machines/shared/:owner%2F:name` | grantee | leave it; their Spaces on it stay, unbound and offline |
-| `PUT /api/me/machines/:name/spaces/:spaceId` `{ root }` | owner, grantee | serve a local Space the user owns from an absolute folder, or `@runs` |
+| `PUT /api/me/machines/:name/spaces/:spaceId` `{ root }` | owner, grantee | serve a local Space the user owns from an absolute folder |
 | `GET /api/me/machines/:name/folders?path=` | owner, grantee | the folders the machine allows, or the subfolders of one, read through the relay |
-| `POST /api/me/machines/:name/runs` `{ command }` | owner, grantee | queue a command in a new folder of the user's runs Space on it: `{ spaceId, taskRunId, cwd }` |
+| `POST /api/me/machines/:name/runs` `{ command, wake? }` | owner, grantee | run a command on it: `{ taskRunId }` |
+| `GET /api/me/machines/runs/:taskRunId/output` | owner, the run's user | a 10-minute link to the run's output on the machine |
 | `DELETE /api/me/machines/:name/spaces/:spaceId` | owner, grantee | stop serving it: the owner any Space on the machine, a grantee their own |
 | `POST /api/machines/enroll` | anyone with a code | pair |
 | `POST /api/machines/token` | machine | a 10-minute relay token and the relay URL |
 | `GET /api/machines/spaces` | machine | `{ spaces: [{ spaceId, root }] }` to serve |
+| `POST /api/machines/runs/sync` `{ running, ended }` | machine | report its runs: `{ start, stop }` |
 
 Under `/api/me/machines`, `:name` is one of the user's machines, or `<owner username>/<name>` (with
 the slash encoded) for one shared with them.
-
-`@runs` is the root of a runs Space: a folder sandboxd keeps for that Space in its own cache
-(`~/.cache/cohub/machine/runs/<spaceId>` on Linux), so it needs no allowing. Each user who runs
-commands on a machine has their own. `cohub run -m <machine>` serves a local Space named
-`<machine> runs` from it on first use, then each run creates a folder there through the relay and
-queues the usual run-command task with that folder as its working directory.
 
 A machine authenticates with `x-machine-credential`, never `Authorization`. One folder serves at most one
 Space on a machine, and a Space a local Runtime serves (`cohub runtime up`) cannot be bound until that
@@ -80,6 +77,33 @@ A Space's status follows its machine: `serving` once the machine reports it serv
 could not open the folder, `offline` otherwise. Its sandbox row stays `provider = 'local'`, so the API's
 file routes and the agent's tools work unchanged; only the transport is the relay.
 
+## Runs
+
+A run is a command run on a machine, the way a self-hosted CI runner takes a job. The API records it
+as a `run_command` Task Run (`jobId` `machine:<id>`, with a `machine_runs` row) and asks the relay to
+send the machine a `runs` frame. sandboxd then syncs: it reports the runs it has and those that ended,
+and the API answers what to start and stop. sandboxd also syncs every 2 minutes and on each connect,
+so nothing waits on the frame.
+
+sandboxd runs each command with `bash -lc` in the home folder of the user it runs as, as that user,
+unconfined, with no time limit. It writes the whole output to a log in its cache
+(`~/.cache/cohub/machine/runs/<id>.log` on Linux, the last 100 runs, up to 1 GiB each) and reports the
+end with its exit code and the last 64 KiB of output, which the Task Run keeps. The output never passes
+through the API: `GET /machines/:machineId/runs/:runId/output?offset=` on the relay streams the log from
+the machine, with a peer token pinned to the run, and follows it while the run lasts. Its
+`x-cohub-run-state` header says whether the run had already ended. A quiet stream ends after 50 seconds
+and readers ask again from their offset.
+
+A run outlives whoever started it: the CLI, the Chat, the relay connection, and API or agent deploys.
+sandboxd keeps an ended run's record until the API has it, so an end survives a sandboxd restart. A
+restart does lose the running commands, and the next sync records them as `aborted`, as it does runs
+the machine did not pick up within 10 minutes. Stopping a run (`POST /api/tasks/:id/stop`, `cohub tasks
+stop`) ends a pending one at once and has sandboxd stop a running one on its next sync.
+
+A run started from a Chat belongs to that Chat's Space and shows among its Task Runs. With `wake`
+(`cohub run -m --async` from an agent), the Chat hears when it ends, unless the user stopped it. Only
+users, and agents acting for their own user, start runs; Apps, viewers and scoped tokens cannot.
+
 ## Sharing
 
 An owner shares a machine by username, as with BYOK providers; it needs the owner's username, since
@@ -87,7 +111,9 @@ grantees address the machine as `<owner username>/<name>`. A grantee may list th
 serve their own local Spaces from them, and run commands on it. They cannot rename, remove or share
 it. The owner sees every Space on the machine with whose it is, and may stop serving any of them.
 
-Commands from a grantee's Spaces run as the user the machine runs as, like a local Runtime's
+Commands from a grantee, run directly or from their Spaces, run as the user the machine runs as, like a local Runtime's
 collaborators: with that user's access to all of its files, not only the allowed folders. Sharing asks
 the owner to confirm this (`--yes` skips it in the CLI). Ending a grant, by the owner or the grantee,
-unbinds the grantee's Spaces from the machine; they stay, offline. Removing a machine ends its grants.
+unbinds the grantee's Spaces from the machine, where they stay offline, and stops their runs on it.
+Removing a machine ends its grants and stops its runs. The owner sees everyone's runs on the machine and
+may stop any of them; a grantee sees and stops their own.

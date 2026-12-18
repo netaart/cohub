@@ -237,12 +237,15 @@ cohub machine folders -m <machine> [path]  # the folders a machine allows, or th
 cohub machine share <name> @user   # let a user serve their Spaces from it and run commands on it, as <you>/<name>
 cohub machine unshare <name> @user | leave <owner>/<name>
 cohub machine unserve ./project | status | down | rename <name> <new> | rm <name>
-cohub run -m <machine> -- make render     # a command in a fresh folder of your runs Space on the machine
+cohub run -m <machine> -- make render     # run it on the machine and stream its output; --async returns its taskRunId
 ```
 
 The computer serves only folders allowed on it; `serve` allows the folder it serves. Commands the agent
 runs are not confined to those folders: they run as your user, with your user's access. Pairing asks
 first for that reason; `--yes` skips the question.
+
+`run -m` runs in your home folder on the machine and keeps running after Ctrl-C or a dropped
+connection; `cohub tasks get` / `stop` take its taskRunId.
 
 See [Machines](../../docs/machines.md).
 

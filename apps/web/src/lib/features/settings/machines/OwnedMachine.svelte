@@ -15,6 +15,7 @@ import { sdk } from "#lib/sdk.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import CopyCommand from "./CopyCommand.svelte";
 import { machineUserLabel } from "./format.ts";
+import MachineRuns from "./MachineRuns.svelte";
 import MachineSpaces from "./MachineSpaces.svelte";
 import ServeFolder from "./ServeFolder.svelte";
 
@@ -244,5 +245,9 @@ async function remove() {
 		<ServeFolder {machine} {locale} onclose={() => (picking = false)} />
 	{:else if machine.online}
 		<button type="button" class="secondary-key mt-3 h-10 px-3 text-[12px] sm:h-8" onclick={() => (picking = true)}>{m.machines_serve_folder({}, { locale })}</button>
+	{/if}
+
+	{#if machine.runs.length > 0}
+		<MachineRuns runs={machine.runs} {locale} />
 	{/if}
 </li>

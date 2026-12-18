@@ -70,7 +70,7 @@ export type {
   ByokUser,
 } from "@cohub/protocol";
 export type { ByokProvidersChangedEvent } from "@cohub/protocol/realtime";
-export { MACHINE_NAME_PATTERN, MACHINE_PAIRING_TTL_SECONDS, MACHINE_RUNS_ROOT } from "@cohub/protocol";
+export { MACHINE_NAME_PATTERN, MACHINE_PAIRING_TTL_SECONDS, MACHINE_RUN_STATE_HEADER } from "@cohub/protocol";
 export type {
   Machine,
   MachineEnrollInput,
@@ -79,6 +79,8 @@ export type {
   MachineGrant,
   MachinePairing,
   MachineRun,
+  MachineRunOutputLink,
+  MachineRunStarted,
   Machines,
   MachineSpace,
   MachineUser,

@@ -1,4 +1,4 @@
-import type { MachineEnrollInput, MachineEnrollment, MachineFolders, MachinePairing, MachineRun, Machines } from "@cohub/protocol";
+import type { MachineEnrollInput, MachineEnrollment, MachineFolders, MachinePairing, MachineRunOutputLink, MachineRunStarted, Machines } from "@cohub/protocol";
 import type { HttpTransport } from "../transport.js";
 
 const json = (body: unknown) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
@@ -66,8 +66,17 @@ export class MachinesApi {
     return this.transport.request<Machines>(`${path(name)}/spaces/${encodeURIComponent(spaceId)}`, { method: "DELETE" });
   }
 
-  /** Queue a shell command on a machine, in a fresh folder of your runs Space on it; follow it with `tasks.get`. */
-  run(name: string, command: string) {
-    return this.transport.request<MachineRun>(`${path(name)}/runs`, json({ command }));
+  /**
+   * Run a shell command on a machine, in the home folder of the user it runs as, for as long as it
+   * takes. Follow it with `tasks.get`, stop it with `tasks.stop`. Run by an agent with `wake`, its
+   * Chat hears when it ends.
+   */
+  run(name: string, command: string, options: { wake?: boolean } = {}) {
+    return this.transport.request<MachineRunStarted>(`${path(name)}/runs`, json({ command, ...(options.wake ? { wake: true } : {}) }));
+  }
+
+  /** A short-lived link to a run's whole output, read from its machine. */
+  output(taskRunId: string) {
+    return this.transport.request<MachineRunOutputLink>(`/api/me/machines/runs/${encodeURIComponent(taskRunId)}/output`);
   }
 }

@@ -24,6 +24,22 @@ mock.module("../src/config.js", { namedExports: { config: { relay, appEncryption
 mock.module("../src/channels.js", { namedExports: { dispatchRealtimeEvent: async (event: { rooms?: string[]; payload: unknown }) => { published.push(event); } } });
 const spaceEvents: Array<{ spaceId: string; type: string; payload: Record<string, unknown> }> = [];
 mock.module("../src/space-events.js", { namedExports: { dispatchSpaceDomainEvent: async (event: { spaceId: string; type: string; payload: Record<string, unknown> }) => { spaceEvents.push(event); } } });
+const taskEvents: Array<{ type: string; id: string; status: string }> = [];
+mock.module("../src/realtime-events.js", {
+  namedExports: {
+    dispatchTaskCreated: async (task: { id: string; status: string }) => { taskEvents.push({ type: "created", id: task.id, status: task.status }); },
+    dispatchTaskUpdated: async ({ task }: { task: { id: string; status: string } }) => { taskEvents.push({ type: "updated", id: task.id, status: task.status }); },
+  },
+});
+const prompts: Array<{ sessionId: string; text: string }> = [];
+mock.module("../src/session-prompts.js", {
+  namedExports: {
+    submitSessionPrompt: async (input: { sessionId: string; content: Array<{ text: string }> }) => {
+      prompts.push({ sessionId: input.sessionId, text: input.content[0]?.text ?? "" });
+      return {};
+    },
+  },
+});
 
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (input: string | URL | Request) => {
@@ -33,6 +49,7 @@ globalThis.fetch = (async (input: string | URL | Request) => {
 after(() => { globalThis.fetch = realFetch; });
 
 const machines = await import("../src/machines.js");
+const runs = await import("../src/machine-runs.js");
 const router = (await import("../src/routes/machines.route.js")).default;
 const { localFileUrls } = await import("../src/local-file-urls.js");
 
@@ -61,6 +78,8 @@ beforeEach(() => {
   published.length = 0;
   controls.length = 0;
   spaceEvents.length = 0;
+  taskEvents.length = 0;
+  prompts.length = 0;
 });
 
 test("a pairing code enrolls one machine, named after its hostname", async () => {
@@ -236,24 +255,20 @@ test("a shared machine serves its grantees' own Spaces until the grant ends", as
   await assert.rejects(machines.renameMachine("guest-s", "alice/gpu", "mine"), { status: 404 });
   await assert.rejects(machines.removeMachine("guest-s", "alice/gpu"), { status: 404 });
 
-  const ownerRuns = await localSpace("owner-s", "gpu runs");
-  const guestRuns = await localSpace("guest-s", "alice/gpu runs");
-  await machines.bindMachineSpace("owner-s", "gpu", ownerRuns, "@runs");
-  await machines.bindMachineSpace("guest-s", "alice/gpu", guestRuns, "@runs");
   const assigned = await (await router.request("/spaces", { headers: { [MACHINE_CREDENTIAL_HEADER]: credential } })).json() as { spaces: { spaceId: string }[] };
-  assert.deepEqual(new Set(assigned.spaces.map((space) => space.spaceId)), new Set([ownerSpace, guestSpace, ownerRuns, guestRuns]));
+  assert.deepEqual(new Set(assigned.spaces.map((space) => space.spaceId)), new Set([ownerSpace, guestSpace]));
 
   const owned = (await machines.listMachines("owner-s")).machines[0];
-  assert.deepEqual(owned?.spaces.map((space) => [space.name, space.owner.username]), [["Alice work", "alice"], ["Bob work", "bob"], ["alice/gpu runs", "bob"], ["gpu runs", "alice"]]);
+  assert.deepEqual(owned?.spaces.map((space) => [space.name, space.owner.username]), [["Alice work", "alice"], ["Bob work", "bob"]]);
   assert.deepEqual(owned?.grants.map((grant) => grant.user.username), ["bob"]);
   const shared = (await machines.listMachines("guest-s")).shared;
-  assert.deepEqual(shared.map((item) => [item.name, item.owner.username, item.spaces.map((space) => space.name)]), [["alice/gpu", "alice", ["Bob work", "alice/gpu runs"]]]);
+  assert.deepEqual(shared.map((item) => [item.name, item.owner.username, item.spaces.map((space) => space.name)]), [["alice/gpu", "alice", ["Bob work"]]]);
   assert.ok(published.some((event) => event.rooms?.some((room) => room.includes("guest-s"))));
 
   controls.length = 0;
   await machines.unshareMachine("owner-s", "gpu", "guest-s");
   assert.ok(controls.some((url) => url.endsWith(`/internal/machines/${machine.id}/sync`)));
-  assert.deepEqual([(await sandboxRow(guestSpace))?.machine_id, (await sandboxRow(guestRuns))?.machine_id, (await sandboxRow(ownerSpace))?.machine_id], [null, null, machine.id]);
+  assert.deepEqual([(await sandboxRow(guestSpace))?.machine_id, (await sandboxRow(ownerSpace))?.machine_id], [null, machine.id]);
   assert.deepEqual((await machines.listMachines("guest-s")).shared, []);
   await assert.rejects(machines.unshareMachine("owner-s", "gpu", "guest-s"), { status: 404 });
 });
@@ -276,4 +291,165 @@ test("a grantee leaves a shared machine, and the owner may stop serving their Sp
   assert.equal((await sandboxRow(second))?.machine_id, null);
   assert.deepEqual((await machines.listMachines("owner-l")).machines.find((item) => item.id === machine.id)?.grants, []);
   await assert.rejects(machines.leaveMachine("guest-l", "dana/box"), { status: 404 });
+});
+
+type RunResult = { exitCode: number | null; output: string; durationMs: number; termination: { reason: string; message?: string } };
+
+async function taskRun(id: string) {
+  const { rows } = await client.query<{ status: string; space_id: string | null; session_id: string | null; job_id: string; result: RunResult | null; payload: { data: Record<string, unknown> } }>(
+    "SELECT status, space_id, session_id, job_id, result, payload FROM v2.task_runs WHERE id = $1", [id]);
+  return rows[0];
+}
+
+const syncRuns = async (credential: string, report: { running: string[]; ended: unknown[] }) => {
+  const response = await router.request("/runs/sync", { method: "POST", headers: { [MACHINE_CREDENTIAL_HEADER]: credential, "content-type": "application/json" }, body: JSON.stringify(report) });
+  assert.equal(response.status, 200);
+  return response.json() as Promise<{ start: { id: string; command: string }[]; stop: string[] }>;
+};
+
+const end = (id: string, fields: Record<string, unknown> = {}) => ({ id, reason: "exited", exitCode: 0, output: "", outputTruncated: false, durationMs: 1500, ...fields });
+
+async function onlineMachine(userId: string, username: string) {
+  await profile(userId, username);
+  const paired = await pair(userId, "gpu");
+  await relayCall("connected", paired.machine.id, { connectionId: "c1" });
+  return paired;
+}
+
+const run = (userId: string, name: string, command: string, chat: { spaceId: string; sessionId: string | null; turnId: string | null } | null = null, wake = false) =>
+  runs.runOnMachine({ userId, name, command, source: "cli", chat, wake });
+
+test("a command runs on a machine as a Task Run, until the machine reports how it ended", async () => {
+  await profile("runner-o", "rita");
+  const { machine, credential } = await pair("runner-o", "gpu");
+  await assert.rejects(run("runner-o", "gpu", "nvidia-smi"), { status: 409 });
+  await relayCall("connected", machine.id, { connectionId: "c1" });
+
+  controls.length = 0;
+  const { taskRunId } = await run("runner-o", "gpu", "python train.py");
+  assert.ok(controls.some((url) => url.endsWith(`/internal/machines/${machine.id}/runs`)));
+  assert.deepEqual(taskEvents, [{ type: "created", id: taskRunId, status: "pending" }]);
+  const queued = await taskRun(taskRunId);
+  assert.deepEqual([queued?.status, queued?.space_id, queued?.job_id, queued?.payload.data.cwd], ["pending", null, `machine:${taskRunId}`, "~"]);
+
+  assert.deepEqual(await syncRuns(credential, { running: [], ended: [] }), { start: [{ id: taskRunId, command: "python train.py" }], stop: [] });
+  assert.equal((await taskRun(taskRunId))?.status, "running");
+  assert.deepEqual(await syncRuns(credential, { running: [taskRunId], ended: [] }), { start: [], stop: [] });
+  assert.deepEqual((await machines.listMachines("runner-o")).machines[0]?.runs.map((item) => [item.command, item.status, item.user.username]), [["python train.py", "running", "rita"]]);
+
+  await syncRuns(credential, { running: [], ended: [end(taskRunId, { exitCode: 2, output: "loss: nan" })] });
+  const done = await taskRun(taskRunId);
+  assert.deepEqual([done?.status, done?.result?.exitCode, done?.result?.output, done?.result?.durationMs, done?.result?.termination.reason], ["completed", 2, "loss: nan", 1500, "exited"]);
+  assert.deepEqual((await machines.listMachines("runner-o")).machines[0]?.runs.map((item) => [item.status, item.exitCode]), [["exited", 2]]);
+  await syncRuns(credential, { running: [], ended: [end(taskRunId, { exitCode: 0 })] });
+  assert.equal((await taskRun(taskRunId))?.result?.exitCode, 2);
+
+  const lost = await run("runner-o", "gpu", "make");
+  await syncRuns(credential, { running: [], ended: [] });
+  await syncRuns(credential, { running: [], ended: [] });
+  assert.match((await taskRun(lost.taskRunId))?.result?.termination.message ?? "", /lost this command/);
+
+  const late = await run("runner-o", "gpu", "make");
+  await client.query("UPDATE v2.task_runs SET created_at = now() - interval '11 minutes' WHERE id = $1", [late.taskRunId]);
+  assert.deepEqual((await syncRuns(credential, { running: [], ended: [] })).start, []);
+  assert.match((await taskRun(late.taskRunId))?.result?.termination.message ?? "", /did not pick up/);
+
+  const stranger = crypto.randomUUID();
+  assert.deepEqual(await syncRuns(credential, { running: [stranger], ended: [end(stranger)] }), { start: [], stop: [stranger] });
+  const malformed = await router.request("/runs/sync", { method: "POST", headers: { [MACHINE_CREDENTIAL_HEADER]: credential, "content-type": "application/json" }, body: JSON.stringify({ running: ["x"], ended: [] }) });
+  assert.equal(malformed.status, 400);
+});
+
+test("a run stops at once before it starts, and on its machine once it runs", async () => {
+  const { credential } = await onlineMachine("stopper-o", "sam");
+  const early = await run("stopper-o", "gpu", "sleep 100");
+  await runs.stopMachineRun("stopper-o", early.taskRunId);
+  assert.equal((await taskRun(early.taskRunId))?.result?.termination.message, "Stopped before it started");
+  await assert.rejects(runs.stopMachineRun("stopper-o", early.taskRunId), { status: 409 });
+
+  const later = await run("stopper-o", "gpu", "sleep 100");
+  assert.deepEqual((await syncRuns(credential, { running: [], ended: [] })).start.map((item) => item.id), [later.taskRunId]);
+  controls.length = 0;
+  await runs.stopMachineRun("stopper-o", later.taskRunId);
+  assert.equal((await taskRun(later.taskRunId))?.status, "running");
+  assert.ok(controls.some((url) => url.endsWith("/runs")));
+  assert.deepEqual(await syncRuns(credential, { running: [later.taskRunId], ended: [] }), { start: [], stop: [later.taskRunId] });
+  await syncRuns(credential, { running: [], ended: [end(later.taskRunId, { reason: "aborted", exitCode: null, message: "Stopped" })] });
+  assert.deepEqual([(await taskRun(later.taskRunId))?.status, (await taskRun(later.taskRunId))?.result?.termination.reason], ["completed", "aborted"]);
+  await assert.rejects(runs.stopMachineRun("someone-else", later.taskRunId), { status: 404 });
+});
+
+test("a run an agent left running tells its Chat how it ended, unless someone stopped it", async () => {
+  const { credential } = await onlineMachine("chat-o", "cleo");
+  const spaceId = await localSpace("chat-o");
+  const chat = { spaceId, sessionId: crypto.randomUUID(), turnId: crypto.randomUUID() };
+  const left = await run("chat-o", "gpu", "make render", chat, true);
+  const waited = await run("chat-o", "gpu", "make test", chat, false);
+  const stopped = await run("chat-o", "gpu", "make clean", chat, true);
+  assert.deepEqual([(await taskRun(left.taskRunId))?.space_id, (await taskRun(left.taskRunId))?.session_id], [spaceId, chat.sessionId]);
+  await syncRuns(credential, { running: [], ended: [] });
+  await runs.stopMachineRun("chat-o", stopped.taskRunId);
+  await syncRuns(credential, { running: [], ended: [end(left.taskRunId, { output: "rendered" }), end(waited.taskRunId), end(stopped.taskRunId, { reason: "aborted", exitCode: null })] });
+  assert.equal(prompts.length, 1);
+  assert.equal(prompts[0]?.sessionId, chat.sessionId);
+  assert.match(prompts[0]?.text ?? "", /^Command on gpu finished\.[\s\S]*make render[\s\S]*rendered/);
+});
+
+test("grantees run commands on a shared machine; ending the grant stops them, removing the machine ends every run", async () => {
+  const { machine, credential } = await onlineMachine("share-o", "olga");
+  await profile("share-g", "gus");
+  await profile("share-x", "xena");
+  await machines.shareMachine("share-o", "gpu", "gus");
+  const mine = await run("share-o", "gpu", "htop");
+  const theirs = await run("share-g", "olga/gpu", "nvidia-smi");
+  const queuedTheirs = await run("share-g", "olga/gpu", "make");
+  await assert.rejects(run("share-x", "olga/gpu", "rm -rf ~"), { status: 404 });
+  const queuedElsewhere = await taskRun(theirs.taskRunId);
+  assert.equal((queuedElsewhere?.payload.data.machine as { name?: string } | undefined)?.name, "olga/gpu");
+
+  assert.deepEqual((await machines.listMachines("share-o")).machines[0]?.runs.map((item) => [item.command, item.user.username]), [["make", "gus"], ["nvidia-smi", "gus"], ["htop", "olga"]]);
+  assert.deepEqual((await machines.listMachines("share-g")).shared[0]?.runs.map((item) => item.command), ["make", "nvidia-smi"]);
+
+  const link = await runs.machineRunOutputLink("share-o", theirs.taskRunId);
+  assert.equal(link.url, `${relay.url}/machines/${machine.id}/runs/${theirs.taskRunId}/output`);
+  const claims = JSON.parse(Buffer.from(link.token.split(".")[1] ?? "", "base64url").toString()) as Record<string, unknown>;
+  assert.deepEqual([claims.kind, claims.mid, claims.space, claims.scope, claims.run, claims.sub], ["peer", machine.id, "", ["runs:read"], theirs.taskRunId, "share-o"]);
+  await runs.machineRunOutputLink("share-g", theirs.taskRunId);
+  await assert.rejects(runs.machineRunOutputLink("share-g", mine.taskRunId), { status: 404 });
+  await assert.rejects(runs.machineRunOutputLink("share-x", theirs.taskRunId), { status: 404 });
+
+  await syncRuns(credential, { running: [], ended: [] });
+  await client.query("UPDATE v2.task_runs SET status = 'pending', started_at = null WHERE id = $1", [queuedTheirs.taskRunId]);
+  controls.length = 0;
+  await machines.unshareMachine("share-o", "gpu", "share-g");
+  assert.ok(controls.some((url) => url.endsWith("/runs")));
+  assert.equal((await taskRun(queuedTheirs.taskRunId))?.result?.termination.message, "The machine is no longer shared with you");
+  assert.deepEqual((await syncRuns(credential, { running: [mine.taskRunId, theirs.taskRunId], ended: [] })).stop, [theirs.taskRunId]);
+  await assert.rejects(runs.machineRunOutputLink("share-g", theirs.taskRunId), { status: 404 });
+
+  await machines.removeMachine("share-o", "gpu");
+  assert.deepEqual([(await taskRun(mine.taskRunId))?.status, (await taskRun(mine.taskRunId))?.result?.termination.message], ["completed", "The machine was removed from Cohub"]);
+  assert.equal((await client.query("SELECT 1 FROM v2.machine_runs WHERE machine_id = $1", [machine.id])).rows.length, 0);
+});
+
+test("agents acting for their user alone may run commands on machines, apps may not", async () => {
+  await onlineMachine("agent-o", "ada");
+  const spaceId = await localSpace("agent-o");
+  const execution = { actorUserId: "agent-o", appId: null, viewerUserId: null, scopes: [], source: "agent_turn", spaceId, sessionId: crypto.randomUUID(), turnId: crypto.randomUUID() };
+  const caller = runs.machineCaller({ type: "execution", execution } as never);
+  assert.deepEqual(caller, { userId: "agent-o", chat: { spaceId, sessionId: execution.sessionId, turnId: execution.turnId }, source: "agent_turn" });
+  const { taskRunId } = await runs.runOnMachine({ ...(caller as NonNullable<typeof caller>), name: "gpu", command: "make", wake: true });
+  assert.deepEqual((await taskRun(taskRunId))?.payload.data.notify, { kind: "session_prompt", sessionId: execution.sessionId });
+
+  assert.deepEqual(runs.machineCaller({ type: "user", user: { uuid: "agent-o" } } as never), { userId: "agent-o", chat: null, source: "cli" });
+  for (const principal of [
+    { type: "execution", execution: { ...execution, appId: "app-1" } },
+    { type: "execution", execution: { ...execution, viewerUserId: "viewer" } },
+    { type: "execution", execution: { ...execution, scopes: ["file.read"] } },
+    { type: "execution", execution: { ...execution, source: "discord" } },
+    { type: "app_session", appSession: { userUuid: "agent-o" } },
+    null,
+  ]) {
+    assert.equal(runs.machineCaller(principal as never), null);
+  }
 });

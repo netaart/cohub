@@ -2,7 +2,7 @@ import type { TaskRunDetailResponse } from "@neta-art/cohub";
 import { consumeBaseUrlOption } from "../endpoint-options.js";
 import { createClient } from "../client.js";
 import { error, handleHttp, json as outJson, spinner } from "../output.js";
-import { ensureRunsSpace } from "../machine/runs.js";
+import { followRunOutput } from "../machine/runs.js";
 import { resolveSpaceTarget } from "../space.js";
 
 type RunCliOptions = {
@@ -195,7 +195,7 @@ Usage:
 
 Options:
   -s, --space <space>      Target Space: ID, slug, or username/slug
-  -m, --machine <machine>  Run on a machine, yours or <owner>/<name> shared with you, in a fresh folder of your runs Space on it
+  -m, --machine <machine>  Run on a machine, yours or <owner>/<name> shared with you
       --base-url <url>     API base URL (overrides COHUB_BASE_URL)
   -c, --command <command>  Shell command to execute in the space workspace
       --async              Queue the command and return immediately
@@ -210,7 +210,9 @@ Examples:
 Notes:
   - Without -s or COHUB_SPACE_ID, the command uses the current directory Runtime binding; it never falls back to Home.
   - Use --command for commands that contain leading flags, or use -- before the shell command.
-  - The command runs in /workspace; with -m, in a new folder of your runs Space on the machine.
+  - The command runs in /workspace; with -m, in the home folder of the user the machine runs as, until it ends.
+    Ctrl-C stops following it, not the command; stop it with \`cohub tasks stop <taskRunId>\`.
+  - With -m --async from a Chat, the Chat hears when the command ends.
 `);
 }
 
@@ -259,7 +261,7 @@ function writeOutput(output: string): void {
   process.stdout.write(output.endsWith("\n") ? output : `${output}\n`);
 }
 
-async function waitForRunCompletion(taskRunId: string, showSpinner: boolean): Promise<TaskRunDetailResponse> {
+async function waitForRunCompletion(taskRunId: string, showSpinner: boolean, timeoutMs = DEFAULT_WAIT_TIMEOUT_MS): Promise<TaskRunDetailResponse> {
   const client = createClient();
   const startedAt = Date.now();
   const spin = showSpinner ? spinner() : null;
@@ -273,8 +275,8 @@ async function waitForRunCompletion(taskRunId: string, showSpinner: boolean): Pr
     }
 
     const elapsedMs = Date.now() - startedAt;
-    if (elapsedMs > DEFAULT_WAIT_TIMEOUT_MS) {
-      if (spin) spin.stop(`Timed out after ${formatElapsed(DEFAULT_WAIT_TIMEOUT_MS)}`);
+    if (elapsedMs > timeoutMs) {
+      if (spin) spin.stop(`Timed out after ${formatElapsed(timeoutMs)}`);
       return error("Timed out waiting for run command", `taskRunId: ${taskRunId}`);
     }
 
@@ -283,28 +285,44 @@ async function waitForRunCompletion(taskRunId: string, showSpinner: boolean): Pr
   }
 }
 
+/** Follows a command on a machine: its output as the machine writes it, then how it ended. */
+async function followMachineRun(machine: string, taskRunId: string): Promise<void> {
+  const client = createClient();
+  const detach = () => {
+    process.stderr.write(`\n  Still running on ${machine}; stop it with \`cohub tasks stop ${taskRunId}\`\n`);
+    process.exit(130);
+  };
+  process.once("SIGINT", detach);
+  try {
+    const written = await followRunOutput(client, taskRunId, (chunk) => process.stdout.write(chunk), (message) => process.stderr.write(`  ${message}\n`));
+    const result = parseRunResult(await waitForRunCompletion(taskRunId, false));
+    if (!written) writeOutput(result.output);
+    const stopped = result.termination?.reason === "aborted";
+    process.exitCode = result.exitCode ?? (stopped ? 130 : 0);
+    const ended = stopped ? `stopped${result.termination?.message ? ` (${result.termination.message})` : ""}` : `exitCode: ${result.exitCode ?? "unknown"}`;
+    process.stderr.write(`  Command finished — taskRunId: ${taskRunId}, ${ended}, duration: ${formatElapsed(result.durationMs)}\n`);
+  } finally {
+    process.off("SIGINT", detach);
+  }
+}
+
 async function handleRunCli(argv: string[]): Promise<void> {
   const opts = await parseRunCliOptions(argv);
   const client = createClient();
 
   try {
-    let taskRunId: string;
-    if ("machine" in opts) {
-      await ensureRunsSpace(client, opts.machine);
-      const run = await client.machines.run(opts.machine, opts.command);
-      taskRunId = run.taskRunId;
-      if (!opts.json) process.stderr.write(`  Running on ${opts.machine} in ${run.cwd}\n`);
-    } else {
-      taskRunId = (await client.space(opts.spaceId).runCommand({ command: opts.command })).taskRunId;
-    }
+    const taskRunId = "machine" in opts
+      ? (await client.machines.run(opts.machine, opts.command, { wake: opts.async })).taskRunId
+      : (await client.space(opts.spaceId).runCommand({ command: opts.command })).taskRunId;
 
     if (opts.async) {
       if (opts.json) return outJson({ taskRunId });
       process.stderr.write(`  Command queued — taskRunId: ${taskRunId}\n`);
       return;
     }
+    if ("machine" in opts && !opts.json) return await followMachineRun(opts.machine, taskRunId);
 
-    const detail = await waitForRunCompletion(taskRunId, !opts.json);
+    const detail = await waitForRunCompletion(taskRunId, !opts.json, "machine" in opts ? Number.POSITIVE_INFINITY : undefined);
     if (detail.run.status === "failed") {
       const message = detail.run.errorMessage?.trim() || `Command task failed: ${taskRunId}`;
       return error(message);

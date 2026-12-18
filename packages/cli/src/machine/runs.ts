@@ -1,30 +1,54 @@
-import { type CohubHttpClient, HttpError, MACHINE_RUNS_ROOT } from "@neta-art/cohub";
-import { error } from "../output.js";
+import { type CohubHttpClient, MACHINE_RUN_STATE_HEADER, type MachineRunOutputLink } from "@neta-art/cohub";
+
+const RETRY_MAX_MS = 5_000;
+const LINK_MARGIN_MS = 60_000;
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
- * Makes sure the machine serves the user's runs Space, where `cohub run -m` gives each command its own
- * folder: a local Space named after the machine, reused when one by that name is free, created otherwise.
- * `name` is one of the user's machines, or `<owner>/<name>` for one shared with them.
+ * Streams a run's whole output from its machine into `write` until the run ends, resuming where a
+ * dropped stream stopped. Answers how many bytes it wrote; none when the machine no longer has them.
  */
-export async function ensureRunsSpace(client: CohubHttpClient, name: string): Promise<void> {
-  const [{ machines, shared }, me] = await Promise.all([client.machines.list(), client.user.getMe()]);
-  const reachable = [...machines, ...shared];
-  const machine = reachable.find((item) => item.name === name);
-  if (!machine) error(`Machine "${name}" not found`, `Yours: ${reachable.map((item) => item.name).join(", ") || "none"}`);
-  if (machine.spaces.some((space) => space.root === MACHINE_RUNS_ROOT && space.owner.id === me.uuid)) return;
-  const bound = new Set(reachable.flatMap((item) => item.spaces.map((space) => space.id)));
-  for (const spaceName of [`${name} runs`, `${name} runs ${machine.id.slice(0, 6)}`]) {
-    const existing = (await client.spaces.list({ filter: "mine", name: spaceName })).items.find((item) => item.name === spaceName);
-    if (existing && bound.has(existing.id)) continue;
-    const spaceId = existing?.id ?? (await client.spaces.create({ name: spaceName, config: { sandbox: { provider: "local" } } })).space.id;
-    try {
-      await client.machines.serve(name, spaceId, MACHINE_RUNS_ROOT);
-      return;
-    } catch (caught) {
-      // A Space of that name that cannot be served from a machine (a cloud Space) leaves the name taken.
-      if (existing && caught instanceof HttpError && caught.status === 409) continue;
-      throw caught;
+export async function followRunOutput(
+  client: CohubHttpClient,
+  taskRunId: string,
+  write: (chunk: Uint8Array) => void,
+  notice: (message: string) => void,
+): Promise<number> {
+  let offset = 0;
+  let link: MachineRunOutputLink | null = null;
+  let failures = 0;
+  let offline = false;
+  for (;;) {
+    if (!link || Date.parse(link.expiresAt) - Date.now() < LINK_MARGIN_MS) link = await client.machines.output(taskRunId);
+    const url = new URL(link.url);
+    url.searchParams.set("offset", String(offset));
+    const response = await fetch(url, { headers: { authorization: `Bearer ${link.token}` } }).catch(() => null);
+    if (response?.ok && response.body) {
+      const ended = response.headers.get(MACHINE_RUN_STATE_HEADER) === "ended";
+      try {
+        for await (const chunk of response.body as AsyncIterable<Uint8Array>) {
+          write(chunk);
+          offset += chunk.byteLength;
+          failures = 0;
+        }
+      } catch {
+        // The stream dropped; ask again from where it stopped.
+      }
+      if (ended) return offset;
+      offline = false;
+      continue;
     }
+    await response?.body?.cancel();
+    if (response?.status === 401 || response?.status === 403) link = null;
+    if (response?.status === 503 && !offline) {
+      offline = true;
+      notice("The machine is offline; waiting for it to come back");
+    }
+    // Not started yet, or its output is gone: the Task Run says which.
+    const { run } = await client.tasks.get(taskRunId);
+    if (run.status === "completed" || run.status === "failed") return offset;
+    failures += 1;
+    await sleep(Math.min(RETRY_MAX_MS, 250 * 2 ** Math.min(failures, 5)));
   }
-  error(`Could not set up a runs Space for ${name}`, `Rename or remove the Spaces named "${name} runs" and try again`);
 }

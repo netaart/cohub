@@ -12,6 +12,9 @@ const actsForItsUser = (execution: ExecutionAuthPrincipal) =>
 export const mayUseConnections = (execution: ExecutionAuthPrincipal) =>
   actsForItsUser(execution) && !isOutsideSource(execution.source);
 
+/** Its user's machines, on the terms of their connections: running commands there is no less trust. */
+export const mayUseMachines = mayUseConnections;
+
 export const inheritedSource = (execution: Pick<ExecutionAuthPrincipal, "source"> | null) =>
   execution && isOutsideSource(execution.source) ? execution.source : null;
 

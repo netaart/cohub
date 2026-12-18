@@ -6,7 +6,7 @@ export type RelayConfig = { url: string; secret: string };
 export type RelayTokenClaims =
   | { kind: "machine"; sub: string }
   | { kind: "control"; sub: string }
-  | { kind: "peer"; sub: string; mid: string; space: string; scope: RelayScope[]; path?: string; version?: string };
+  | { kind: "peer"; sub: string; mid: string; space: string; scope: RelayScope[]; path?: string; version?: string; run?: string };
 
 const HEADER = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -59,5 +59,6 @@ export const relayMachineUrl = (base: string) => relayUrl(base, "/machine", "ws"
 export const relaySessionUrl = (base: string, spaceId: string) => relayUrl(base, `/spaces/${spaceId}/session`, "ws").toString();
 export const relayFilesUrl = (base: string, spaceId: string) => relayUrl(base, `/spaces/${spaceId}/files`, "http");
 export const relayFoldersUrl = (base: string, machineId: string) => relayUrl(base, `/machines/${machineId}/folders`, "http");
+export const relayRunOutputUrl = (base: string, machineId: string, runId: string) => relayUrl(base, `/machines/${machineId}/runs/${runId}/output`, "http").toString();
 export const relayControlUrl = (base: string, machineId: string, action: RelayControlAction) =>
   relayUrl(base, `/internal/machines/${machineId}/${action}`, "http").toString();

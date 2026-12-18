@@ -1,15 +1,10 @@
+import * as z from "zod";
+
 /** A machine's name under its owner, derived from its hostname: lowercase letters, digits and dashes. */
 export const MACHINE_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 /** A pairing code works once, within this many seconds. */
 export const MACHINE_PAIRING_TTL_SECONDS = 10 * 60;
-
-/**
- * The root of a runs Space: a folder sandboxd keeps for that Space in its own cache, where
- * `cohub run -m` gives each command a fresh folder. Not a path on the machine; each user
- * who runs commands on a machine has their own runs Space there.
- */
-export const MACHINE_RUNS_ROOT = "@runs";
 
 export type MachineUser = {
   id: string;
@@ -44,16 +39,33 @@ type MachineFields = {
   createdAt: string;
 };
 
+/**
+ * A command run on a machine, kept as a Task Run. It runs in its user's home folder, as the user the
+ * machine runs as, until it exits or is stopped; `aborted` when stopped, or lost with the machine.
+ */
+export type MachineRun = {
+  /** The Task Run's id. */
+  id: string;
+  command: string;
+  user: MachineUser;
+  status: "pending" | "running" | "exited" | "aborted";
+  exitCode: number | null;
+  createdAt: string;
+  finishedAt: string | null;
+};
+
 export type Machine = MachineFields & {
   spaces: MachineSpace[];
   grants: MachineGrant[];
+  /** The latest runs on it, everyone's. */
+  runs: MachineRun[];
 };
 
 /**
  * A machine another user shared. Its `name` is `<owner username>/<name>`, which addresses it;
- * `spaces` are the caller's own Spaces on it.
+ * `spaces` and `runs` are the caller's own.
  */
-export type SharedMachine = MachineFields & { owner: MachineUser; spaces: MachineSpace[]; sharedAt: string };
+export type SharedMachine = MachineFields & { owner: MachineUser; spaces: MachineSpace[]; runs: MachineRun[]; sharedAt: string };
 
 export type Machines = { machines: Machine[]; shared: SharedMachine[] };
 
@@ -82,5 +94,42 @@ export type MachineFolders = {
   folders: { name: string; path: string }[];
 };
 
-/** A command queued on a machine's runs Space, in the run folder `cwd`. */
-export type MachineRun = { spaceId: string; taskRunId: string; cwd: string };
+/** A command started on a machine; follow it with `tasks.get`, and its output with an output link. */
+export type MachineRunStarted = { taskRunId: string };
+
+/**
+ * Where a run's whole output streams from the machine: GET it with the token as a Bearer, from byte
+ * `offset`. The stream follows the run until it ends or stays quiet for a while; the state header
+ * says whether the run had ended when the stream began.
+ */
+export type MachineRunOutputLink = { url: string; token: string; expiresAt: string };
+export { MACHINE_RUN_STATE_HEADER } from "./relay/index.js";
+
+/** The last bytes of a run's output its Task Run keeps; the machine keeps all of it. */
+export const MACHINE_RUN_OUTPUT_TAIL_BYTES = 64 * 1024;
+
+/** How a run ended on the machine; it reports this until the API has it. */
+const machineRunEndSchema = z.object({
+  id: z.uuid(),
+  reason: z.enum(["exited", "aborted"]),
+  exitCode: z.number().int().nullable(),
+  message: z.string().max(1024).optional(),
+  /** The last MACHINE_RUN_OUTPUT_TAIL_BYTES of its output. */
+  output: z.string().max(MACHINE_RUN_OUTPUT_TAIL_BYTES),
+  outputTruncated: z.boolean(),
+  durationMs: z.number().int().nonnegative(),
+}).strict();
+export type MachineRunEnd = z.infer<typeof machineRunEndSchema>;
+
+/** How many ended runs one report carries; the machine sends the rest in the next. */
+export const MACHINE_RUNS_REPORT_MAX_ENDED = 20;
+
+/** A machine's runs: those it runs now, and those that ended since it last reported. */
+export const machineRunsReportSchema = z.object({
+  running: z.array(z.uuid()).max(1000),
+  ended: z.array(machineRunEndSchema).max(MACHINE_RUNS_REPORT_MAX_ENDED),
+}).strict();
+export type MachineRunsReport = z.infer<typeof machineRunsReportSchema>;
+
+/** What the machine is to do: start new runs, and stop some it runs. */
+export type MachineRunsOrders = { start: { id: string; command: string }[]; stop: string[] };

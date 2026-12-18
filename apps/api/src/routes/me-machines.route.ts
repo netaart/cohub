@@ -13,12 +13,9 @@ import {
   unbindMachineSpace,
   unshareMachine,
 } from "../machines.js";
-import { inheritedSource } from "../lib/connection-authority.js";
-import { getExecutionPrincipal, type AuthUser, type RequestPrincipal } from "../lib/middleware.js";
-import { getRequestAttribution } from "../lib/request-attribution.js";
-import { getRequestSource } from "../lib/request-source.js";
-import { runOnMachine } from "../machine-runs.js";
-import { SandboxOfflineError } from "../space-sandbox-rpc.js";
+import { isUuid } from "@cohub/protocol";
+import { getPrincipal, type AuthUser, type RequestPrincipal } from "../lib/middleware.js";
+import { machineCaller, machineRunOutputLink, runOnMachine } from "../machine-runs.js";
 
 const router = new Hono();
 
@@ -119,26 +116,35 @@ router.delete("/machines/:name/spaces/:spaceId", async (c) => {
 
 const MAX_COMMAND_LENGTH = 16 * 1024;
 
+function runner(c: Context) {
+  const principal = getPrincipal(c);
+  return machineCaller(principal) ?? (principal ? c.json({ message: "forbidden" }, 403) : c.json({ message: "unauthorized" }, 401));
+}
+
 router.post("/machines/:name/runs", async (c) => {
-  const user = owner(c);
-  if (user instanceof Response) return user;
-  const body = await c.req.json().catch(() => null) as { command?: unknown } | null;
+  const caller = runner(c);
+  if (caller instanceof Response) return caller;
+  const body = await c.req.json().catch(() => null) as { command?: unknown; wake?: unknown } | null;
   const command = typeof body?.command === "string" ? body.command.trim() : "";
   if (!command) return c.json({ message: "command is required" }, 400);
   if (command.length > MAX_COMMAND_LENGTH) return c.json({ message: `command is too long; max ${MAX_COMMAND_LENGTH} characters` }, 400);
   try {
-    const run = await runOnMachine({
-      userId: user.uuid,
-      name: c.req.param("name"),
-      command,
-      source: inheritedSource(getExecutionPrincipal(c)) ?? "command_palette",
-      sourceClientId: getRequestSource(c)?.clientId,
-      attribution: getRequestAttribution(c),
-    });
-    return c.json(run, 201);
+    return c.json(await runOnMachine({ ...caller, name: c.req.param("name"), command, wake: body?.wake === true }), 201);
   } catch (error) {
     if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
-    if (error instanceof SandboxOfflineError) return c.json({ message: `${c.req.param("name")} went offline; check it with \`cohub machine status\`` }, 409);
+    throw error;
+  }
+});
+
+router.get("/machines/runs/:taskRunId/output", async (c) => {
+  const caller = runner(c);
+  if (caller instanceof Response) return caller;
+  const taskRunId = c.req.param("taskRunId");
+  if (!isUuid(taskRunId)) return c.json({ message: "No run like that on your machines" }, 404);
+  try {
+    return c.json(await machineRunOutputLink(caller.userId, taskRunId));
+  } catch (error) {
+    if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
     throw error;
   }
 });

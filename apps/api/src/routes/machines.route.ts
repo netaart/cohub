@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { machineRunsReportSchema } from "@cohub/protocol";
 import { MACHINE_CREDENTIAL_HEADER, RELAY_CALLBACK_HEADER, type RelayEvent, type RelayServing } from "@cohub/protocol/relay";
 import { verifyRelayCallbackToken } from "@cohub/sandbox-client";
 import {
@@ -14,6 +15,7 @@ import {
   parseEnrollInput,
   requireRelay,
 } from "../machines.js";
+import { syncMachineRuns } from "../machine-runs.js";
 
 const router = new Hono();
 
@@ -41,6 +43,13 @@ router.post("/token", (c) => guarded(c, async () => {
 router.get("/spaces", (c) => guarded(c, async () => {
   const machine = await authenticateMachine(c.req.header(MACHINE_CREDENTIAL_HEADER));
   return c.json(await machineAssignments(machine.id));
+}));
+
+router.post("/runs/sync", (c) => guarded(c, async () => {
+  const machine = await authenticateMachine(c.req.header(MACHINE_CREDENTIAL_HEADER));
+  const report = machineRunsReportSchema.safeParse(await c.req.json().catch(() => null));
+  if (!report.success) return c.json({ message: "running and ended are required" }, 400);
+  return c.json(await syncMachineRuns(machine, report.data));
 }));
 
 function relayMachine(c: Context): string | Response {

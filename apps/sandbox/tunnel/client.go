@@ -44,6 +44,8 @@ type Options struct {
 	OnDisconnected func()
 	// OnSync runs when Cohub asks the machine to fetch its Spaces again.
 	OnSync func()
+	// OnRuns runs when Cohub has commands for the machine to start or stop.
+	OnRuns func()
 }
 
 // FatalError is a refusal redialing cannot fix: the machine was revoked, or
@@ -128,6 +130,7 @@ func runOnce(parent context.Context, opts Options) error {
 		logger:  opts.Logger,
 		router:  opts.Router,
 		onSync:  opts.OnSync,
+		onRuns:  opts.OnRuns,
 		window:  DefaultWindow,
 		http:    map[string]*httpStream{},
 		sockets: map[string]*socketStream{},
@@ -194,6 +197,7 @@ type connection struct {
 	logger  *slog.Logger
 	router  Router
 	onSync  func()
+	onRuns  func()
 	window  int64
 	mu      sync.Mutex
 	http    map[string]*httpStream
@@ -263,6 +267,10 @@ func (c *connection) handleFrame(frame Frame) {
 	case "sync":
 		if c.onSync != nil {
 			go c.onSync()
+		}
+	case "runs":
+		if c.onRuns != nil {
+			go c.onRuns()
 		}
 	default:
 		c.logger.Warn("relay sent an unknown frame", slog.String("type", frame.T))

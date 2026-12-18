@@ -54,7 +54,11 @@ cohub run -m <machine> -- nvidia-smi
 cohub run -m <machine> --async -- make render
 ```
 
-The first run sets up a Space named `<machine> runs`, served from Cohub's cache folder on that computer. Each command runs in a new folder of it, as your user, and its files stay there. To run in a project folder instead, serve the folder and use `cohub run -s <space>`.
+The command runs on that computer, in the home folder of the user it runs Cohub as, and `cohub run` streams its output from there and exits with its exit code. It keeps running if you press Ctrl-C, close the terminal, or the connection drops. Only restarting Cohub on the computer stops it, and the run is then marked as stopped.
+
+With `--async`, `cohub run` prints the Task Run ID and returns. `cohub tasks get <id>` shows how it ended and `cohub tasks stop <id>` stops it. A command an agent runs from a Chat shows among that Space's tasks, and the Chat hears when it ends.
+
+Settings → Machines lists each machine's recent commands. Choose one to read its output, or stop it while it runs. The full output stays on the computer; Cohub keeps the last 64 KB, which shows when the computer is offline.
 
 ## Share a machine
 
@@ -65,9 +69,9 @@ cohub machine unshare <machine> @alex
 
 You can also choose **Share** on the machine in Settings → Machines. Sharing needs a username, set in General settings: the people you share with see the machine as `<your username>/<machine>`.
 
-They find it under **Shared with you** in Settings → Machines and in `cohub machine`. They can serve folders it allows as their own Spaces, with **Serve a folder** or `cohub machine serve -m <owner>/<machine> <path>`, and run commands on it with `cohub run -m <owner>/<machine>`, in a runs Space of their own. Commands from their Spaces run as your user on that computer, with your user's access to all of its files, not only the allowed folders. Share a machine only with people you would give that access.
+They find it under **Shared with you** in Settings → Machines and in `cohub machine`. They can serve folders it allows as their own Spaces, with **Serve a folder** or `cohub machine serve -m <owner>/<machine> <path>`, and run commands on it with `cohub run -m <owner>/<machine>`. Their commands run as your user on that computer, with your user's access to all of its files, not only the allowed folders. Share a machine only with people you would give that access.
 
-You see their Spaces on your machine and can stop serving any of them. Stopping sharing, or `cohub machine leave <owner>/<machine>` on their side, takes their Spaces offline; the Spaces and their Chats stay.
+You see their Spaces and commands on your machine and can stop any of them. Stopping sharing, or `cohub machine leave <owner>/<machine>` on their side, stops their commands and takes their Spaces offline; the Spaces and their Chats stay.
 
 ## What runs where
 

@@ -3565,6 +3565,66 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "v2.machine_runs": {
+      "name": "machine_runs",
+      "schema": "v2",
+      "columns": {
+        "task_run_id": {
+          "name": "task_run_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "machine_id": {
+          "name": "machine_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stop_requested_at": {
+          "name": "stop_requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "v2_idx_machine_runs_machine_created": {
+          "name": "v2_idx_machine_runs_machine_created",
+          "columns": [
+            {
+              "expression": "machine_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "v2.machines": {
       "name": "machines",
       "schema": "v2",
@@ -7700,7 +7760,7 @@
             }
           ],
           "isUnique": true,
-          "where": "\"v2\".\"space_sandboxes\".\"machine_id\" is not null and \"v2\".\"space_sandboxes\".\"machine_root\" <> '@runs'",
+          "where": "\"v2\".\"space_sandboxes\".\"machine_id\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}

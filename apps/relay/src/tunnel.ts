@@ -198,9 +198,9 @@ export class MachineTunnel extends DurableObject<Env> {
       this.closeMachine(1012, "Cohub asked this machine to reconnect");
       return json(200, { ok: true });
     }
-    if (action === "sync") {
+    if (action === "sync" || action === "runs") {
       const machine = this.machineSocket();
-      return json(200, { ok: true, online: machine ? this.send(machine, { t: "sync" }) : false });
+      return json(200, { ok: true, online: machine ? this.send(machine, { t: action }) : false });
     }
     return json(400, { error: "Unknown action" });
   }

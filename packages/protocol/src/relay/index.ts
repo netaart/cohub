@@ -11,6 +11,8 @@ export const RELAY_CALLBACK_AUDIENCE = "cohub-relay-callback";
 /** Machines and the relay authenticate to the API in their own headers, never as a user's Bearer. */
 export const MACHINE_CREDENTIAL_HEADER = "x-machine-credential";
 export const RELAY_CALLBACK_HEADER = "x-relay-token";
+/** On a run's output stream: `running`, or `ended` when the run had ended as the stream began. */
+export const MACHINE_RUN_STATE_HEADER = "x-cohub-run-state";
 
 export const RELAY_BINARY = {
   responseChunk: 1,
@@ -34,8 +36,11 @@ export const RELAY_CLOSE = {
   revoked: 4403,
 } as const;
 
-/** `folders:read` lists the folders a machine allows; it belongs to a token for the machine, not a Space. */
-export const RELAY_SCOPES = ["files:read", "files:write", "session", "folders:read"] as const;
+/**
+ * `folders:read` lists the folders a machine allows, and `runs:read` reads a run's output; they belong
+ * to a token for the machine, not a Space.
+ */
+export const RELAY_SCOPES = ["files:read", "files:write", "session", "folders:read", "runs:read"] as const;
 export type RelayScope = (typeof RELAY_SCOPES)[number];
 
 export type RelayMachineClaims = {
@@ -57,14 +62,16 @@ export type RelayPeerClaims = {
   /** Binds a file link to one path and, for reads, to the file version it was issued for. */
   path?: string;
   version?: string;
+  /** Binds a `runs:read` token to one run. */
+  run?: string;
   exp: number;
 };
 
 /**
- * What the API can ask of a machine's connection: `evict` ends it for good,
- * `reconnect` makes the machine dial again, `sync` makes it refetch its Spaces.
+ * What the API can ask of a machine's connection: `evict` ends it for good, `reconnect` makes the
+ * machine dial again, `sync` makes it refetch its Spaces, `runs` makes it fetch what to run or stop.
  */
-export type RelayControlAction = "evict" | "reconnect" | "sync";
+export type RelayControlAction = "evict" | "reconnect" | "sync" | "runs";
 
 /** The API asking the relay to act on a machine's connection. */
 export type RelayControlClaims = {
@@ -89,6 +96,7 @@ export type RelayHeaders = Record<string, string | string[]>;
 export type RelayFrame =
   | { t: "registered"; proto: number; window: number }
   | { t: "sync" }
+  | { t: "runs" }
   | { t: "serving"; spaces: RelayServing }
   | { t: "events"; events: RelayEvent[] }
   | { t: "hreq"; id: string; space: string; scope: RelayScope[]; method: string; path: string; headers: Record<string, string>; stream?: true; pin?: RelayPin }

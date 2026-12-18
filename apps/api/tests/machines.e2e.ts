@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { after, before, mock, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as schema from "@cohub/db";
+import { MACHINE_RUN_STATE_HEADER } from "@cohub/protocol";
 import { disconnectSandboxWsClient, resolveSandboxConnectionOptions, startSandboxWsClient, waitForSandboxConnection } from "@cohub/sandbox-client";
 import { serve } from "@hono/node-server";
 import { eq } from "drizzle-orm";
@@ -41,20 +42,13 @@ mock.module("../src/redis.js", { exports: { redisCommandClient: new FakeRedis() 
 mock.module("../src/config.js", { exports: { config: { relay, appEncryptionKey: "test-app-key", apiOrigin: "https://api.test" } } });
 mock.module("../src/channels.js", { exports: { dispatchRealtimeEvent: async () => {} } });
 mock.module("../src/space-events.js", { exports: { dispatchSpaceDomainEvent: async () => {} } });
-const queued: Array<{ spaceId: string; data: { cwd: string; command: string } }> = [];
-mock.module("../src/tasks.js", {
-  exports: {
-    enqueueTask: async (task: { spaceId: string; data: { cwd: string; command: string } }) => {
-      queued.push(task);
-      return { taskRunId: "task-e2e" };
-    },
-  },
-});
+mock.module("../src/session-prompts.js", { exports: { submitSessionPrompt: async () => ({}) } });
+mock.module("../src/realtime-events.js", { exports: { dispatchTaskCreated: async () => {}, dispatchTaskUpdated: async () => {} } });
 
 const machines = await import("../src/machines.js");
 const router = (await import("../src/routes/machines.route.js")).default;
 const { localFileUrls } = await import("../src/local-file-urls.js");
-const { runOnMachine } = await import("../src/machine-runs.js");
+const { machineRunOutputLink, runOnMachine, stopMachineRun } = await import("../src/machine-runs.js");
 const { unstable_startWorker } = (await import(createRequire(new URL("../../relay/package.json", import.meta.url)).resolve("wrangler"))) as typeof import("wrangler");
 
 const OWNER = "owner-e2e";
@@ -80,6 +74,17 @@ async function localSpace(userId: string, name: string) {
   const id = (await client.query<{ id: string }>("INSERT INTO v2.spaces (user_uuid, name) VALUES ($1, $2) RETURNING id", [userId, name])).rows[0]?.id as string;
   await client.query("INSERT INTO v2.space_sandboxes (space_id, provider, status) VALUES ($1, 'local', 'stopped')", [id]);
   return id;
+}
+
+const taskRun = async (id: string) =>
+  (await db.select().from(schema.taskRuns).where(eq(schema.taskRuns.id, id)).limit(1))[0];
+
+async function ended(id: string) {
+  const run = await until(async () => {
+    const row = await taskRun(id);
+    return row?.status === "completed" ? row : null;
+  }, "the run to end");
+  return run.result as { exitCode: number | null; output: string; termination: { reason: string; message?: string } };
 }
 
 const sandboxRow = async (spaceId: string) =>
@@ -112,7 +117,7 @@ after(async () => {
   rmSync(work, { recursive: true, force: true });
 });
 
-test("a paired machine serves Spaces that the agent, the web and cohub run -m reach through the relay", { skip: hasGo() ? false : "go is not installed" }, async () => {
+test("a paired machine serves Spaces and runs commands that the agent, the web and the CLI reach through the relay", { skip: hasGo() ? false : "go is not installed" }, async () => {
   for (const [id, username] of [[OWNER, "owner"], [GUEST, "guest"]]) {
     await client.query("INSERT INTO v2.user_profiles (user_uuid, logto_user_id, display_name, username, source) VALUES ($1, $1, $2, $2, '{}')", [id, username]);
   }
@@ -165,27 +170,34 @@ test("a paired machine serves Spaces that the agent, the web and cohub run -m re
     disconnectSandboxWsClient(spaceId);
   }
 
-  // The owner and a user the machine is shared with each run in their own runs Space.
+  // Commands run in the home folder of the user sandboxd runs as; the whole output stays on the machine.
+  const run = await runOnMachine({ userId: OWNER, name: machine.name, command: "pwd; printf ran", source: "cli", chat: null, wake: false });
+  const result = await ended(run.taskRunId);
+  assert.deepEqual([result.termination.reason, result.exitCode, result.output], ["exited", 0, `${work}\nran`]);
+  const link = await machineRunOutputLink(OWNER, run.taskRunId);
+  const output = await fetch(link.url, { headers: { authorization: `Bearer ${link.token}` } });
+  assert.equal(output.headers.get(MACHINE_RUN_STATE_HEADER), "ended");
+  assert.equal(await output.text(), `${work}\nran`);
+
+  // A user the machine is shared with follows their command as it runs, and stops it.
   await machines.shareMachine(OWNER, machine.name, "guest");
-  const runsSpaceId = await localSpace(OWNER, "e2e-box runs");
-  const guestRunsSpaceId = await localSpace(GUEST, "owner/e2e-box runs");
-  await machines.bindMachineSpace(OWNER, machine.name, runsSpaceId, "@runs");
-  await machines.bindMachineSpace(GUEST, `owner/${machine.name}`, guestRunsSpaceId, "@runs");
-  const run = await runOnMachine({ userId: OWNER, name: machine.name, command: "make render", source: "cli" });
-  const guestRun = await runOnMachine({ userId: GUEST, name: `owner/${machine.name}`, command: "nvidia-smi", source: "cli" });
-  disconnectSandboxWsClient(runsSpaceId);
-  disconnectSandboxWsClient(guestRunsSpaceId);
-  assert.deepEqual([run.spaceId, guestRun.spaceId], [runsSpaceId, guestRunsSpaceId]);
-  const runs = join(process.platform === "darwin" ? join(work, "Library", "Caches") : join(work, ".cache"), "cohub", "machine", "runs");
-  assert.ok(statSync(join(runs, runsSpaceId, run.cwd)).isDirectory());
-  assert.ok(statSync(join(runs, guestRunsSpaceId, guestRun.cwd)).isDirectory());
-  assert.deepEqual(queued.map((task) => [task.spaceId, task.data.command, task.data.cwd]), [
-    [runsSpaceId, "make render", `/workspace/${run.cwd}`],
-    [guestRunsSpaceId, "nvidia-smi", `/workspace/${guestRun.cwd}`],
-  ]);
+  const guestRun = await runOnMachine({ userId: GUEST, name: `owner/${machine.name}`, command: "printf waiting; sleep 60", source: "cli", chat: null, wake: false });
+  await until(async () => (await taskRun(guestRun.taskRunId))?.status === "running", "the guest's run to start");
+  const guestLink = await machineRunOutputLink(GUEST, guestRun.taskRunId);
+  const following = await until(async () => {
+    const response = await fetch(guestLink.url, { headers: { authorization: `Bearer ${guestLink.token}` } });
+    return response.ok ? response : null;
+  }, "the guest's output");
+  assert.equal(following.headers.get(MACHINE_RUN_STATE_HEADER), "running");
+  const reader = (following.body as ReadableStream<Uint8Array>).getReader();
+  assert.equal(new TextDecoder().decode((await reader.read()).value), "waiting");
+  await stopMachineRun(OWNER, guestRun.taskRunId);
+  while (!(await reader.read()).done);
+  const stopped = await ended(guestRun.taskRunId);
+  assert.deepEqual([stopped.termination.reason, stopped.termination.message, stopped.output], ["aborted", "Stopped", "waiting"]);
+  await assert.rejects(machineRunOutputLink(GUEST, run.taskRunId), { status: 404 });
 
   await machines.removeMachine(OWNER, machine.name);
   assert.equal(await exited, 3);
   assert.equal((await sandboxRow(spaceId))?.machine_id, null);
-  assert.equal((await sandboxRow(guestRunsSpaceId))?.machine_id, null);
 });

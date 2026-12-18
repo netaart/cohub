@@ -1,5 +1,5 @@
 <script lang="ts">
-import { MACHINE_RUNS_ROOT, type MachineSpace } from "@neta-art/cohub";
+import type { MachineSpace } from "@neta-art/cohub";
 import { X } from "lucide-svelte";
 import Spinner from "#lib/components/Spinner.svelte";
 import * as account from "#lib/features/settings/account-data.ts";
@@ -59,7 +59,7 @@ async function unserve(space: MachineSpace) {
 					<a href={`/spaces/${space.id}`} class="block truncate text-[13px] text-text-primary underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand/50">{space.name}</a>
 				{/if}
 				<p class="truncate text-[11px] text-text-tertiary" title={space.root}>
-					{#if space.root === MACHINE_RUNS_ROOT}{m.machines_space_runs({}, { locale })}{:else}<span class="font-mono">{space.root}</span>{/if}{#if theirs}{` · ${m.machines_space_of({ user: machineUserLabel(space.owner) }, { locale })}`}{/if}
+					<span class="font-mono">{space.root}</span>{#if theirs}{` · ${m.machines_space_of({ user: machineUserLabel(space.owner) }, { locale })}`}{/if}
 				</p>
 				{#if space.error}<p class="mt-0.5 line-clamp-2 break-words text-[11px] leading-4 text-error-soft" title={space.error}>{space.error}</p>{/if}
 			</div>

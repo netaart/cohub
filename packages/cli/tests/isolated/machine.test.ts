@@ -24,8 +24,12 @@ const me = { id: "me", username: "me", displayName: "Me", avatarUrl: null };
 const bob = { id: "u-bob", username: "bob", displayName: "Bob", avatarUrl: null };
 const served: Array<{ id: string; name: string; root: string; owner: typeof me; status: string; error: null }> = [];
 const grants: Array<{ user: typeof bob; createdAt: string }> = [];
-const machine = { id: "m-1", name: "studio", hostname: "studio", os: "linux", arch: "x64", version: null, online: true, lastSeenAt: null, createdAt: "2026-12-17T00:00:00.000Z", grants };
-const gpu = { ...machine, id: "m-2", name: "alice/gpu", hostname: "gpu", owner: { id: "u-alice", username: "alice", displayName: "Alice", avatarUrl: null }, spaces: [], sharedAt: "2026-12-17T00:00:00.000Z" };
+const runs = [
+  { id: "run-1", command: "nvidia-smi", user: bob, status: "running", exitCode: null, createdAt: "2026-12-17T00:00:00.000Z", finishedAt: null },
+  { id: "run-0", command: "make", user: me, status: "exited", exitCode: 0, createdAt: "2026-12-16T00:00:00.000Z", finishedAt: "2026-12-16T00:01:00.000Z" },
+];
+const machine = { id: "m-1", name: "studio", hostname: "studio", os: "linux", arch: "x64", version: null, online: true, lastSeenAt: null, createdAt: "2026-12-17T00:00:00.000Z", grants, runs };
+const gpu = { ...machine, id: "m-2", name: "alice/gpu", hostname: "gpu", owner: { id: "u-alice", username: "alice", displayName: "Alice", avatarUrl: null }, spaces: [], runs: [], sharedAt: "2026-12-17T00:00:00.000Z" };
 const machines = () => ({ machines: [{ ...machine, spaces: served }], shared: [gpu] });
 
 globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -55,7 +59,21 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     const path = url.searchParams.get("path");
     return json(path ? { path, parent: null, folders: [{ name: "site", path: `${path}/site` }] } : { path: null, parent: null, folders: [{ name: "/srv/projects", path: "/srv/projects" }] });
   }
-  if (method === "POST" && url.pathname === "/api/me/machines/studio/runs") return json({ spaceId: "space-1", taskRunId: "task-1", cwd: "run-1" }, 201);
+  if (method === "POST" && url.pathname === "/api/me/machines/studio/runs") return json({ taskRunId: "6f1c2a9e-1b2c-4d3e-8f40-5a6b7c8d9e0f" }, 201);
+  if (method === "GET" && url.pathname === "/api/me/machines/runs/6f1c2a9e-1b2c-4d3e-8f40-5a6b7c8d9e0f/output") {
+    return json({ url: "https://relay.test/machines/m-1/runs/6f1c2a9e-1b2c-4d3e-8f40-5a6b7c8d9e0f/output", token: "run-token", expiresAt: new Date(Date.now() + 600_000).toISOString() });
+  }
+  if (method === "GET" && url.pathname === "/machines/m-1/runs/6f1c2a9e-1b2c-4d3e-8f40-5a6b7c8d9e0f/output") {
+    // The first stream drops after one chunk; the second resumes from where it stopped.
+    if (url.searchParams.get("offset") === "0") {
+      const body = new ReadableStream<Uint8Array>({ start(controller) { controller.enqueue(new TextEncoder().encode("training\n")); controller.close(); } });
+      return new Response(body, { headers: { "x-cohub-run-state": "running" } });
+    }
+    return new Response("loss: 0.1\n", { headers: { "x-cohub-run-state": "ended" } });
+  }
+  if (method === "GET" && url.pathname === "/api/tasks/6f1c2a9e-1b2c-4d3e-8f40-5a6b7c8d9e0f") {
+    return json({ run: { id: "6f1c2a9e-1b2c-4d3e-8f40-5a6b7c8d9e0f", status: "completed", result: { exitCode: 3, output: "loss: 0.1\n", durationMs: 1200, termination: { reason: "exited", exitCode: 3 } } }, progress: null });
+  }
   if (method === "PUT" && url.pathname === "/api/me/machines/studio/spaces/space-1") {
     served.push({ id: "space-1", name: "project", root: body.root, owner: me, status: "offline", error: null });
     return json(machines());
@@ -123,21 +141,33 @@ test("serve allows a folder on this computer and makes it a new local Space", as
   assert.equal(requests.slice(before).filter((request) => request.method !== "GET").length, 0);
 });
 
-test("run -m serves a runs Space on the machine once, then queues commands in it", async () => {
+test("run -m runs a command on the machine and streams its output from there until it ends", async () => {
   const { maybeHandleRunCommand } = await import("../../src/commands/run.js");
   const before = requests.length;
-  const output = await capture(() => maybeHandleRunCommand(["run", "-m", "studio", "--async", "--json", "--", "echo", "hi"]));
-  assert.equal(JSON.parse(output).taskRunId, "task-1");
-  const sent = requests.slice(before).filter((request) => request.method !== "GET");
-  assert.deepEqual(sent.map((request) => [request.method, request.path, request.body]), [
-    ["POST", "/api/spaces", { name: "studio runs", config: { sandbox: { provider: "local" } } }],
-    ["PUT", "/api/me/machines/studio/spaces/space-1", { root: "@runs" }],
-    ["POST", "/api/me/machines/studio/runs", { command: "echo hi" }],
+  const queued = await capture(() => maybeHandleRunCommand(["run", "-m", "studio", "--async", "--json", "--", "python", "train.py"]));
+  assert.equal(JSON.parse(queued).taskRunId, "6f1c2a9e-1b2c-4d3e-8f40-5a6b7c8d9e0f");
+  assert.deepEqual(requests.slice(before).map((request) => [request.method, request.path, request.body]), [
+    ["POST", "/api/me/machines/studio/runs", { command: "python train.py", wake: true }],
   ]);
 
-  const again = requests.length;
-  await capture(() => maybeHandleRunCommand(["run", "-m", "studio", "--async", "--json", "--", "echo", "again"]));
-  assert.deepEqual(requests.slice(again).filter((request) => request.method !== "GET").map((request) => request.path), ["/api/me/machines/studio/runs"]);
+  const streamed: string[] = [];
+  const write = process.stdout.write.bind(process.stdout);
+  process.stdout.write = ((chunk: string | Uint8Array, ...rest: never[]) => {
+    if (typeof chunk === "string") return write(chunk, ...rest);
+    streamed.push(new TextDecoder().decode(chunk));
+    return true;
+  }) as typeof process.stdout.write;
+  const following = requests.length;
+  try {
+    await maybeHandleRunCommand(["run", "-m", "studio", "--", "python", "train.py"]);
+  } finally {
+    process.stdout.write = write;
+  }
+  assert.equal(streamed.join(""), "training\nloss: 0.1\n");
+  assert.equal(process.exitCode, 3);
+  process.exitCode = 0;
+  const relayed = requests.slice(following).filter((request) => request.path.startsWith("/machines/"));
+  assert.deepEqual(relayed.map((request) => request.authorization), ["Bearer run-token", "Bearer run-token"]);
 });
 
 test("folders lists what a machine allows, then inside one of them", async () => {
@@ -181,7 +211,9 @@ test("share asks first, since the user's commands run as this computer's user", 
   assert.equal(requests.filter((request) => request.path.endsWith("/grants")).length, 0);
   assert.match(await run("share", "studio", "@bob", "--yes"), /Shared studio with @bob · now shared with 1/);
   assert.deepEqual(requests.at(-1)?.body, { username: "bob" });
-  assert.match(await run("list"), /shared with @bob[\s\S]*Shared with you[\s\S]*alice\/gpu/);
+  const listed = await run("list");
+  assert.match(listed, /running\s+nvidia-smi\s+@bob\s+run-1\n {4}shared with @bob[\s\S]*Shared with you[\s\S]*alice\/gpu/);
+  assert.doesNotMatch(listed, /run-0/);
   assert.match(await run("unshare", "studio", "bob"), /Stopped sharing studio with @bob/);
 });
 

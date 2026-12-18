@@ -22,10 +22,11 @@ export async function verifyRelayToken(token: string | null, secret: string | un
     if (typeof payload.sub !== "string" || !payload.sub || typeof payload.exp !== "number") return null;
     if (payload.kind === "machine" || payload.kind === "control") return { aud: RELAY_AUDIENCE, kind: payload.kind, sub: payload.sub, exp: payload.exp };
     if (payload.kind !== "peer") return null;
-    const { mid, space, scope, path, version } = payload as Record<string, unknown>;
+    const { mid, space, scope, path, version, run } = payload as Record<string, unknown>;
     if (typeof mid !== "string" || !mid || typeof space !== "string") return null;
     if (!Array.isArray(scope) || scope.length === 0 || !scope.every(isScope)) return null;
     if ((path !== undefined && (typeof path !== "string" || !path)) || (version !== undefined && (typeof version !== "string" || path === undefined))) return null;
+    if (run !== undefined && (typeof run !== "string" || !run)) return null;
     return {
       aud: RELAY_AUDIENCE,
       kind: "peer",
@@ -35,6 +36,7 @@ export async function verifyRelayToken(token: string | null, secret: string | un
       scope,
       ...(path === undefined ? {} : { path }),
       ...(version === undefined ? {} : { version }),
+      ...(run === undefined ? {} : { run }),
       exp: payload.exp,
     };
   } catch {

@@ -1,4 +1,4 @@
-import { RELAY_PROTOCOL, relayScopesAllow, type RelayScope } from "@cohub/protocol/relay";
+import { MACHINE_RUN_STATE_HEADER, RELAY_PROTOCOL, relayScopesAllow, type RelayScope } from "@cohub/protocol/relay";
 import { bearer, verifyRelayToken } from "./auth.js";
 import { MachineTunnel, TUNNEL_HEADERS } from "./tunnel.js";
 
@@ -12,14 +12,19 @@ export type Env = {
 };
 
 const SPACE_PATH = /^\/spaces\/([0-9a-f-]{36})\/(files|session)$/;
-const CONTROL_PATH = /^\/internal\/machines\/([0-9a-f-]{36})\/(evict|reconnect|sync)$/;
+const CONTROL_PATH = /^\/internal\/machines\/([0-9a-f-]{36})\/(evict|reconnect|sync|runs)$/;
 const FOLDERS_PATH = /^\/machines\/([0-9a-f-]{36})\/folders$/;
+const RUN_OUTPUT_PATH = /^\/machines\/([0-9a-f-]{36})\/runs\/([0-9a-f-]{36})\/output$/;
 
 /** Response headers a machine may set on a file; the relay sets the rest itself. */
 const FILE_RESPONSE_HEADERS = ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"];
 const CORS_HEADERS = {
   "access-control-allow-origin": "*",
   "access-control-expose-headers": "content-range, accept-ranges, content-length, content-disposition",
+};
+const RUN_OUTPUT_CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-expose-headers": MACHINE_RUN_STATE_HEADER,
 };
 
 /** Request headers a machine may see; everything else (cookies, credentials, edge metadata) stays here. */
@@ -126,6 +131,36 @@ async function folders(request: Request, env: Env, url: URL, machineId: string):
   }));
 }
 
+/** A run's output, streamed from the machine to any page or CLI holding a token for that run. */
+async function runOutput(request: Request, env: Env, url: URL, machineId: string, runId: string): Promise<Response> {
+  if (request.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: { ...RUN_OUTPUT_CORS, "access-control-allow-methods": "GET", "access-control-allow-headers": "authorization", "access-control-max-age": "86400" },
+    });
+  }
+  if (request.method !== "GET") return json(405, { error: "Method not allowed" });
+  const claims = await verifyRelayToken(bearer(request), env.RELAY_TOKEN_SECRET);
+  if (claims?.kind !== "peer") return json(401, { error: "A valid relay token is required" });
+  if (claims.mid !== machineId || claims.space !== "" || claims.run !== runId) return json(403, { error: "The relay token is not for this run" });
+  if (!relayScopesAllow(claims.scope, "runs:read")) return json(403, { error: "The relay token does not allow runs:read" });
+  const offset = url.searchParams.get("offset");
+  const query = offset && /^\d{1,15}$/.test(offset) ? `?offset=${offset}` : "";
+  const response = await tunnel(env, machineId).fetch(new Request(`https://tunnel/runs/${runId}/output${query}`, {
+    headers: { [TUNNEL_HEADERS.role]: "http", [TUNNEL_HEADERS.space]: "", [TUNNEL_HEADERS.scope]: JSON.stringify(claims.scope) },
+    signal: request.signal,
+  }));
+  const headers = new Headers(RUN_OUTPUT_CORS);
+  for (const name of ["content-type", MACHINE_RUN_STATE_HEADER]) {
+    const value = response.headers.get(name);
+    if (value !== null) headers.set(name, value);
+  }
+  // Untransformed, so the edge streams the output rather than compressing it whole.
+  headers.set("cache-control", "no-store, no-transform");
+  headers.set("x-content-type-options", "nosniff");
+  return new Response(response.body, { status: response.status, headers });
+}
+
 async function peerRequest(request: Request, env: Env, url: URL, spaceId: string, kind: string): Promise<Response> {
   const token = bearer(request) ?? url.searchParams.get("token");
   const claims = await verifyRelayToken(token, env.RELAY_TOKEN_SECRET);
@@ -172,6 +207,8 @@ export default {
     if (match) return peer(request, env, url, match[1] as string, match[2] as string);
     const foldersMatch = FOLDERS_PATH.exec(url.pathname);
     if (foldersMatch) return folders(request, env, url, foldersMatch[1] as string);
+    const outputMatch = RUN_OUTPUT_PATH.exec(url.pathname);
+    if (outputMatch) return runOutput(request, env, url, outputMatch[1] as string, outputMatch[2] as string);
     const controlMatch = CONTROL_PATH.exec(url.pathname);
     if (controlMatch) return control(request, env, controlMatch[1] as string, controlMatch[2] as string);
     return json(404, { error: "Not found" });

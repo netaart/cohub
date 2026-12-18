@@ -104,6 +104,9 @@ export const authzDenied = (c: Context) => {
   return principal ? c.json({ message: "forbidden" }, 403) : c.json({ message: "unauthorized" }, 401);
 };
 
+export const getPrincipal = (c: Context): RequestPrincipal | null =>
+  (c.get("principal") as RequestPrincipal | null | undefined) ?? null;
+
 export const getExecutionPrincipal = (c: Context): ExecutionAuthPrincipal | null => {
   const principal = c.get("principal") as RequestPrincipal | null | undefined;
   return principal?.type === "execution" ? principal.execution : null;

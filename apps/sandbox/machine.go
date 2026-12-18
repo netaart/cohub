@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -73,28 +72,6 @@ func (c machineConfig) checkRoot(root string) error {
 		return refused
 	}
 	return nil
-}
-
-// machineRunsRoot names a runs Space's folder, which this machine keeps in
-// its own cache rather than among the user's folders, so it needs no allowing.
-// Each runs Space has its own, since each user of the machine has one.
-const machineRunsRoot = "@runs"
-
-var spaceIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
-
-func runsFolder(spaceID string) (string, error) {
-	if !spaceIDPattern.MatchString(spaceID) {
-		return "", fmt.Errorf("invalid Space ID %q for a runs folder", spaceID)
-	}
-	cache, err := os.UserCacheDir()
-	if err != nil {
-		return "", fmt.Errorf("no cache folder for runs: %w", err)
-	}
-	folder := filepath.Join(cache, "cohub", "machine", "runs", spaceID)
-	if err := os.MkdirAll(folder, 0o700); err != nil {
-		return "", fmt.Errorf("cannot create %s: %w", folder, err)
-	}
-	return folder, nil
 }
 
 type folderEntry struct {
@@ -226,6 +203,12 @@ type assignment struct {
 	Root    string `json:"root"`
 }
 
+func (a machineAPI) syncRuns(ctx context.Context, report runsReport) (runsOrders, error) {
+	var orders runsOrders
+	err := a.call(ctx, http.MethodPost, "/api/machines/runs/sync", report, &orders)
+	return orders, err
+}
+
 func (a machineAPI) spaces(ctx context.Context) ([]assignment, error) {
 	var result struct {
 		Spaces []assignment `json:"spaces"`
@@ -248,6 +231,7 @@ type machineRouter struct {
 	spaces map[string]*machineSpace
 	// config gives the allowed folders, for listing them to the machine's owner.
 	config func() machineConfig
+	runs   *machineRuns
 }
 
 func (r *machineRouter) space(id string) *machineSpace {
@@ -258,6 +242,9 @@ func (r *machineRouter) space(id string) *machineSpace {
 
 func (r *machineRouter) HTTP(space string, scope []string, pin *tunnel.Pin, method, path string) (http.Handler, int, string) {
 	if space == "" {
+		if strings.HasPrefix(path, "/runs/") {
+			return r.runOutput(scope, method, path)
+		}
 		return r.folders(scope, method, path)
 	}
 	served := r.space(space)
@@ -307,6 +294,28 @@ func (r *machineRouter) folders(scope []string, method, path string) (http.Handl
 			return
 		}
 		_ = json.NewEncoder(w).Encode(listing)
+	}), 0, ""
+}
+
+// runOutput answers a request for a run's output, which the relay checked
+// the token is for.
+func (r *machineRouter) runOutput(scope []string, method, path string) (http.Handler, int, string) {
+	target, err := url.Parse(path)
+	if err != nil || r.runs == nil {
+		return nil, http.StatusNotFound, "Not found"
+	}
+	id, found := strings.CutSuffix(strings.TrimPrefix(target.Path, "/runs/"), "/output")
+	if !found {
+		return nil, http.StatusNotFound, "Not found"
+	}
+	if method != http.MethodGet {
+		return nil, http.StatusMethodNotAllowed, "Method not allowed"
+	}
+	if !slices.Contains(scope, "runs:read") {
+		return nil, http.StatusForbidden, "The relay token does not allow runs:read"
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		r.runs.serveOutput(w, request, id)
 	}), 0, ""
 }
 
@@ -525,15 +534,6 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 		if _, duplicate := refused[item.SpaceID]; duplicate {
 			continue
 		}
-		if item.Root == machineRunsRoot {
-			runs, err := runsFolder(item.SpaceID)
-			if err != nil {
-				refused[item.SpaceID] = err.Error()
-				continue
-			}
-			wanted[item.SpaceID] = runs
-			continue
-		}
 		if err := config.checkRoot(item.Root); err != nil {
 			refused[item.SpaceID] = err.Error()
 			continue
@@ -641,17 +641,36 @@ func runMachine(logger *slog.Logger, configPath string) int {
 		syncs:      make(chan struct{}, 1),
 	}
 	m.router.config = m.currentConfig
+	dir, err := runsDir()
+	if err == nil {
+		m.router.runs, err = newMachineRuns(dir, m.api.syncRuns, logger)
+	}
+	if err != nil {
+		logger.Error("cannot run commands", slog.String("error", err.Error()))
+		return 1
+	}
+	runsCtx, stopRuns := context.WithCancel(context.Background())
+	defer func() {
+		stopRuns()
+		m.router.runs.shutdown()
+	}()
 	defer m.closeAll()
 	go m.syncLoop(ctx)
 	go m.watchConfig(ctx)
+	go m.router.runs.loop(runsCtx)
+	m.router.runs.requestSync()
 
 	err = tunnel.Run(ctx, tunnel.Options{
-		Dial:           m.api.token,
-		Router:         m.router,
-		Logger:         logger,
-		OnConnected:    m.connected,
+		Dial:   m.api.token,
+		Router: m.router,
+		Logger: logger,
+		OnConnected: func(send func(tunnel.Frame) error) {
+			m.connected(send)
+			m.router.runs.requestSync()
+		},
 		OnDisconnected: m.disconnected,
 		OnSync:         m.requestSync,
+		OnRuns:         m.router.runs.requestSync,
 	})
 	var fatal *tunnel.FatalError
 	if errors.As(err, &fatal) {

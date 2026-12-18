@@ -8,11 +8,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { MACHINE_CREDENTIAL_HEADER, RELAY_CALLBACK_HEADER, type RelayEvent, type RelayScope, type RelayServing } from "@cohub/protocol/relay";
+import { MACHINE_CREDENTIAL_HEADER, MACHINE_RUN_STATE_HEADER, RELAY_CALLBACK_HEADER, type RelayEvent, type RelayScope, type RelayServing } from "@cohub/protocol/relay";
 import {
   disconnectSandboxWsClient,
   relayControlUrl,
   relayMachineUrl,
+  relayRunOutputUrl,
   signRelayToken,
   startSandboxWsClient,
   verifyRelayCallbackToken,
@@ -40,6 +41,7 @@ function hasGo() {
 }
 
 type Report = { event: string; machineId: string; connectionId: string; spaces?: RelayServing; events?: RelayEvent[] };
+type RunReport = { running: string[]; ended: { id: string; reason: string; exitCode: number | null; output: string }[] };
 
 /** The API's side of a machine: its token, its Spaces, and the relay's reports. */
 class StubApi {
@@ -48,7 +50,10 @@ class StubApi {
   assignments: { spaceId: string; root: string }[] = [];
   removed = false;
   reports: Report[] = [];
+  runStarts: { id: string; command: string }[] = [];
+  runReports: RunReport[] = [];
   private waiters: Array<{ match: (report: Report) => boolean; resolve: (report: Report) => void }> = [];
+  private runWaiters: Array<{ after: number; resolve: (report: RunReport) => void }> = [];
 
   constructor(relayBase: () => string) {
     this.server = createServer(async (request, response) => {
@@ -74,6 +79,14 @@ class StubApi {
         return send(200, { token, expiresAt: new Date(expiresAt).toISOString(), relayUrl: relayMachineUrl(relayBase()) });
       }
       if (url === "/api/machines/spaces") return send(200, { spaces: this.assignments });
+      if (url === "/api/machines/runs/sync" && request.method === "POST") {
+        this.runReports.push((await readJson(request)) as unknown as RunReport);
+        for (const waiter of this.runWaiters.filter((item) => item.after <= this.runReports.length - 1)) {
+          this.runWaiters.splice(this.runWaiters.indexOf(waiter), 1);
+          waiter.resolve(this.runReports[waiter.after] as RunReport);
+        }
+        return send(200, { start: this.runStarts.splice(0), stop: [] });
+      }
       send(404, { message: "not found" });
     });
   }
@@ -81,6 +94,15 @@ class StubApi {
   async listen() {
     await new Promise<void>((resolve) => this.server.listen(0, "127.0.0.1", resolve));
     this.url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+  }
+
+  nextRun(after: number, timeoutMs = 20_000): Promise<RunReport> {
+    const seen = this.runReports[after];
+    if (seen) return Promise.resolve(seen);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("the machine never synced its runs")), timeoutMs);
+      this.runWaiters.push({ after, resolve: (report) => { clearTimeout(timer); resolve(report); } });
+    });
   }
 
   next(match: (report: Report) => boolean, timeoutMs = 20_000): Promise<Report> {
@@ -377,6 +399,70 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
     const again = await api.next((report) => report.event === "connected" && after(report));
     assert.notEqual(again.connectionId, connectionId);
     await api.next((report) => report.event === "serving" && report.connectionId === again.connectionId);
+  });
+
+  it("runs a command on the machine and streams its output to the run's token", async () => {
+    const control = (action: "runs") => fetch(relayControlUrl(base.toString(), machineId, action), {
+      method: "POST",
+      headers: { authorization: `Bearer ${sign({ kind: "control", sub: machineId })}` },
+    });
+    const runId = randomUUID();
+    api.runStarts.push({ id: runId, command: "sleep 1; printf 'first\\n'; sleep 1; printf 'second\\n'" });
+    const beforeStart = api.runReports.length;
+    assert.deepEqual(await (await control("runs")).json(), { ok: true, online: true });
+    await api.nextRun(beforeStart);
+
+    let running = api.runReports.at(-1);
+    for (let attempt = 0; attempt < 50 && !running?.running.includes(runId); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      const at = api.runReports.length;
+      await control("runs");
+      running = await api.nextRun(at);
+    }
+    assert.ok(running?.running.includes(runId));
+
+    const output = (offset: number) => `${relayRunOutputUrl(base.toString(), machineId, runId)}?offset=${offset}`;
+    const token = sign({ kind: "peer", sub: "user-1", mid: machineId, space: "", scope: ["runs:read"], run: runId });
+    const live = await fetch(output(0), { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(live.status, 200);
+    assert.equal(live.headers.get(MACHINE_RUN_STATE_HEADER), "running");
+    assert.equal(live.headers.get("content-type"), "application/octet-stream");
+    assert.equal(live.headers.get("cache-control"), "no-store, no-transform");
+    assert.equal(live.headers.get("x-content-type-options"), "nosniff");
+    assert.equal(live.headers.get("access-control-allow-origin"), "*");
+    assert.equal(live.headers.get("access-control-expose-headers"), MACHINE_RUN_STATE_HEADER);
+    assert.equal(await live.text(), "first\nsecond\n");
+
+    const ended = await api.nextRun(api.runReports.length - 1);
+    const run = ended.ended.find((end) => end.id === runId);
+    assert.deepEqual([run?.reason, run?.exitCode, run?.output, run?.outputTruncated], ["exited", 0, "first\nsecond\n", false]);
+
+    const replay = await fetch(output(0), { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(replay.headers.get(MACHINE_RUN_STATE_HEADER), "ended");
+    assert.equal(await replay.text(), "first\nsecond\n");
+    const rest = await fetch(output(6), { headers: { authorization: `Bearer ${token}` } });
+    assert.equal(rest.headers.get(MACHINE_RUN_STATE_HEADER), "ended");
+    assert.equal(await rest.text(), "second\n");
+  });
+
+  it("serves a run's output only to a token for that run", async () => {
+    const runId = randomUUID();
+    const url = relayRunOutputUrl(base.toString(), machineId, runId);
+    const token = (claims: Parameters<typeof sign>[0]) => sign(claims);
+    assert.equal((await fetch(url)).status, 401);
+    assert.equal((await fetch(url, { headers: { authorization: `Bearer ${token({ kind: "machine", sub: machineId })}` } })).status, 401);
+    assert.equal((await fetch(url, { headers: { authorization: `Bearer ${token({ kind: "peer", sub: "user-1", mid: machineId, space: "", scope: ["runs:read"] })}` } })).status, 403);
+    assert.equal((await fetch(url, { headers: { authorization: `Bearer ${token({ kind: "peer", sub: "user-1", mid: machineId, space: "", scope: ["runs:read"], run: randomUUID() })}` } })).status, 403);
+    assert.equal((await fetch(url, { headers: { authorization: `Bearer ${token({ kind: "peer", sub: "user-1", mid: randomUUID(), space: "", scope: ["runs:read"], run: runId })}` } })).status, 403);
+    assert.equal((await fetch(url, { headers: { authorization: `Bearer ${token({ kind: "peer", sub: "user-1", mid: machineId, space: spaceId, scope: ["runs:read"], run: runId })}` } })).status, 403);
+    assert.equal((await fetch(url, { headers: { authorization: `Bearer ${token({ kind: "peer", sub: "user-1", mid: machineId, space: "", scope: ["files:read"], run: runId })}` } })).status, 403);
+    assert.equal((await fetch(url, { method: "POST", headers: { authorization: `Bearer ${token({ kind: "peer", sub: "user-1", mid: machineId, space: "", scope: ["runs:read"], run: runId })}` } })).status, 405);
+
+    const preflight = await fetch(url, { method: "OPTIONS", headers: { origin: "https://cohub.live", "access-control-request-headers": "authorization" } });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("access-control-allow-methods"), "GET");
+    assert.match(preflight.headers.get("access-control-allow-headers") ?? "", /authorization/);
+    assert.equal(preflight.headers.get("access-control-expose-headers"), MACHINE_RUN_STATE_HEADER);
   });
 
   it("reports a disconnect", async () => {

@@ -245,8 +245,7 @@ export const spaceSandboxes = v2.table(
   },
   (table) => ({
     spaceIdx: uniqueIndex("v2_uq_space_sandboxes_space_id").on(table.spaceId),
-    // `@runs` is not a folder on the machine: each runs Space gets its own in the machine's cache.
-    machineRootUniqueIdx: uniqueIndex("v2_uq_space_sandboxes_machine_root").on(table.machineId, table.machineRoot).where(sql`${table.machineId} is not null and ${table.machineRoot} <> '@runs'`),
+    machineRootUniqueIdx: uniqueIndex("v2_uq_space_sandboxes_machine_root").on(table.machineId, table.machineRoot).where(sql`${table.machineId} is not null`),
     machineCheck: check(
       "v2_chk_space_sandboxes_machine",
       sql`(${table.machineId} is null and ${table.machineRoot} is null) or (${table.machineId} is not null and ${table.machineRoot} is not null and ${table.provider} = 'local')`,
@@ -1823,6 +1822,21 @@ export const machineGrants = v2.table(
   (table) => ({
     pk: primaryKey({ name: "v2_pk_machine_grants", columns: [table.machineId, table.granteeId] }),
     granteeIdx: index("v2_idx_machine_grants_grantee").on(table.granteeId),
+  }),
+);
+
+/** Commands run on a machine; each is a Task Run, which holds its state. */
+export const machineRuns = v2.table(
+  "machine_runs",
+  {
+    taskRunId: uuid("task_run_id").primaryKey(),
+    machineId: uuid("machine_id").notNull(),
+    /** Set when someone asks to stop it while it runs; the machine stops it when it next syncs. */
+    stopRequestedAt: timestamp("stop_requested_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    machineCreatedIdx: index("v2_idx_machine_runs_machine_created").on(table.machineId, table.createdAt),
   }),
 );
 

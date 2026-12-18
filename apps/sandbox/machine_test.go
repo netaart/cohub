@@ -12,7 +12,7 @@ import (
 )
 
 func TestMachineRouterChecksScopes(t *testing.T) {
-	router := &machineRouter{spaces: map[string]*machineSpace{"space-1": {}}}
+	router := &machineRouter{spaces: map[string]*machineSpace{"space-1": {}}, runs: &machineRuns{}}
 	cases := []struct {
 		name   string
 		space  string
@@ -32,6 +32,9 @@ func TestMachineRouterChecksScopes(t *testing.T) {
 		{"unknown space", "space-2", []string{"files:read"}, nil, http.MethodGet, "/files?path=a", http.StatusNotFound},
 		{"pinned file", "space-1", []string{"files:read"}, &tunnel.Pin{Path: "a b.mp4", Version: "1:2:3"}, http.MethodGet, "/files?path=a+b.mp4", 0},
 		{"another file than pinned", "space-1", []string{"files:read"}, &tunnel.Pin{Path: "a.mp4"}, http.MethodGet, "/files?path=b.mp4", http.StatusForbidden},
+		{"run output", "", []string{"runs:read"}, nil, http.MethodGet, "/runs/" + testRunID + "/output?offset=5", 0},
+		{"run output with folders scope", "", []string{"folders:read"}, nil, http.MethodGet, "/runs/" + testRunID + "/output", http.StatusForbidden},
+		{"run output written to", "", []string{"runs:read"}, nil, http.MethodPut, "/runs/" + testRunID + "/output", http.StatusMethodNotAllowed},
 	}
 	for _, item := range cases {
 		t.Run(item.name, func(t *testing.T) {
@@ -106,29 +109,6 @@ func TestMachineKeepsAllowedFoldersWhenConfigBreaks(t *testing.T) {
 	serving := m.reconcile([]assignment{{SpaceID: "space-1", Root: filepath.Join(dir, "gone")}})
 	if len(serving) != 1 || !strings.Contains(serving[0].Error, "does not exist") {
 		t.Fatalf("serving = %+v, want the folder still allowed", serving)
-	}
-}
-
-func TestMachineGivesEachRunsSpaceItsOwnFolder(t *testing.T) {
-	cache := t.TempDir()
-	t.Setenv("XDG_CACHE_HOME", cache)
-	t.Setenv("HOME", cache)
-	t.Setenv("LocalAppData", cache)
-	first, err := runsFolder("space-a")
-	if err != nil {
-		t.Fatal(err)
-	}
-	second, err := runsFolder("space-b")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if first == second || filepath.Dir(first) != filepath.Dir(second) {
-		t.Fatalf("runs folders %s and %s, want siblings", first, second)
-	}
-	for _, id := range []string{"", "..", "a/b", `a\b`, "../x"} {
-		if folder, err := runsFolder(id); err == nil {
-			t.Errorf("runsFolder(%q) = %s, want refused", id, folder)
-		}
 	}
 }
 
