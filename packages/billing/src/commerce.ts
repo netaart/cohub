@@ -153,7 +153,7 @@ export interface CommerceSdk {
         created_at: string;
       }>;
       unbindBenefit(input: ProductRef & { benefit_key: string }): Promise<unknown>;
-      listBenefits(input: ProductRef): Promise<Array<{ benefit_key: string }>>;
+      listBenefits(input: ProductRef): Promise<Array<{ benefit_key: string; benefit: Benefit }>>;
       listProductsByBenefit(input: BenefitRef): Promise<Array<{ product: Pick<Product, "meta"> }>>;
       http: {
         request(input: {

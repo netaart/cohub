@@ -44,6 +44,7 @@ function isAvailableAppProduct(product: Product): boolean {
   return product.status === "active" &&
     product.visibility === "public" &&
     product.billing_channel !== "store" &&
+    product.meta?.giftCard !== true &&
     product.billing_type === "one_time";
 }
 

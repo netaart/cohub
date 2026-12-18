@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import {
   COHUB_BILLING_CREDIT_UNITS,
   COHUB_BILLING_TOKEN_TYPES,
+  type Benefit,
   type CreditsBenefit,
   type Product,
   type PurchasedCreditsBenefitConfig,
@@ -140,6 +141,11 @@ export function readCohubBalanceDescriptor(
   product: Pick<Product, "meta">,
 ): CohubBalanceDescriptor | null {
   return parseCohubBalanceProductMeta(product.meta?.[COHUB_BALANCE_META_KEY]);
+}
+
+export function isGlobalBalanceBenefit(benefit: Benefit): boolean {
+  return benefit.type === "credits" &&
+    (benefit.config.scope === "global" || benefit.config.token_type === COHUB_BILLING_TOKEN_TYPES.usdMicroCent);
 }
 
 export function isCohubBalanceBenefitValid(

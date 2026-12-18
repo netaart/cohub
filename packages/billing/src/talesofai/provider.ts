@@ -78,6 +78,7 @@ import {
   type BillingFeatureLimitCheck,
   type BillingFeatureLimitInput,
   type BillingGiftCatalog,
+  type BillingGiftProduct,
   type BillingHistoryListInput,
   type BillingOperations,
   type BillingPaymentStatus,
@@ -211,6 +212,22 @@ function isPublicWebProduct(product: Product): boolean {
     product.visibility === "public" &&
     product.billing_channel !== "store" &&
     isCohubCatalogProduct(product);
+}
+
+function isAvailableGiftProduct(product: Product): boolean {
+  return isPublicWebProduct(product) && isGiftCardProduct(product) && product.billing_type === "one_time";
+}
+
+function mapGiftProduct(product: Product, credits: BillingProductCreditBenefit[]): BillingGiftProduct | null {
+  const amountUsd = roundUsd(
+    credits
+      .filter((benefit) => benefit.tokenType === COHUB_BILLING_TOKEN_TYPES.usdMicroCent &&
+        benefit.grantKind === "purchased" && benefit.expiresInDays === null)
+      .reduce((sum, benefit) => sum + benefit.cycleAmountUsd, 0),
+    2,
+  );
+  if (amountUsd <= 0) return null;
+  return { productKey: product.key, name: product.name, amountUsd, priceUsd: minorAmountToUsd(product.amount) };
 }
 
 function isSellableCatalogProduct(product: BillingCatalogProduct): boolean {
@@ -2092,22 +2109,22 @@ export function createTalesofaiBillingOperations(
 
   const getGiftCatalog = async (): Promise<BillingGiftCatalog> => {
     const { publicProducts, creditBenefits, payment } = await getStaticCatalog();
-    const tokenType = COHUB_BILLING_TOKEN_TYPES.usdMicroCent;
     const products = publicProducts
-      .filter((product) => isPublicWebProduct(product) && isGiftCardProduct(product) && product.billing_type === "one_time")
-      .map((product) => {
-        const mapped = mapCatalogProduct(product, null, creditBenefits);
-        const amountUsd = roundUsd(
-          mapped.display.creditBenefits
-            .filter((benefit) => benefit.tokenType === tokenType && benefit.grantKind === "purchased" && benefit.expiresInDays === null)
-            .reduce((sum, benefit) => sum + benefit.cycleAmountUsd, 0),
-          2,
-        );
-        return { productKey: product.key, name: product.name, amountUsd, priceUsd: mapped.pricing.amountUsd };
-      })
-      .filter((product) => product.amountUsd > 0)
+      .filter(isAvailableGiftProduct)
+      .map((product) => mapGiftProduct(product, mapCatalogProduct(product, null, creditBenefits).display.creditBenefits))
+      .filter((product) => product !== null)
       .sort((left, right) => left.amountUsd - right.amountUsd);
     return { products, payment };
+  };
+
+  const resolveGiftProduct = async (productKey: string): Promise<BillingGiftProduct | null> => {
+    const product = await getProductOrNull(productKey);
+    if (!product || !isAvailableGiftProduct(product)) return null;
+    const bindings = await sdk.admin.products.listBenefits({ business_key: businessKey, product_key: productKey });
+    const credits = bindings.flatMap(({ benefit }) =>
+      isCreditsBenefit(benefit) && benefit.status === "active" ? [mapProductCreditBenefit(product, benefit)] : [],
+    );
+    return mapGiftProduct(product, credits);
   };
 
   const findCheckoutProduct = async (input: {
@@ -2873,6 +2890,7 @@ export function createTalesofaiBillingOperations(
       return appleReceipt(await sdk.admin.iap.getReceipt({ ...scope, receipt_id: input.receiptId }));
     },
     getGiftCatalog,
+    resolveGiftProduct,
     ...createRedemptionCodeOperations({ sdk, businessKey }),
 
     async getState(input: BillingUserRef): Promise<BillingAccountState> {

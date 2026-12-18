@@ -114,6 +114,44 @@ test("Web catalogs isolate Cohub products, gift cards and store products", async
   }
 });
 
+test("gift issuance resolves live availability and bound credits independently of display metadata", async (t) => {
+  const operations = createTalesofaiBillingOperations({
+    baseUrl: "https://billing.example.test/v1", businessKey: "cohub", adminApiKey: "test-key",
+  });
+  const resolve = operations.resolveGiftProduct;
+  assert.ok(resolve);
+  let current = giftCard;
+  const credit = { type: "credits", status: "active", config: {
+    token_type: "usd_micro_cent", grant_kind: "purchased", amount: 750_000_000,
+  } };
+  let benefits = [
+    credit,
+    { ...credit, status: "archived" },
+    { ...credit, config: { ...credit.config, expires_in_days: 7 } },
+    { ...credit, config: { ...credit.config, grant_kind: "promo" } },
+  ];
+  t.mock.method(globalThis, "fetch", async (input: string) => {
+    const url = new URL(input);
+    assert.equal(url.searchParams.get("business_key"), "cohub");
+    if (url.pathname === `/v1/products/${giftCard.key}`) return jsonResponse({ product: current });
+    if (url.pathname === `/v1/products/${giftCard.key}/benefits`) {
+      return jsonResponse({ items: benefits.map((benefit) => ({ benefit })) });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  assert.deepEqual(await resolve(giftCard.key), {
+    productKey: giftCard.key, name: giftCard.name, amountUsd: 7.5, priceUsd: 10,
+  });
+  benefits = [];
+  assert.equal(await resolve(giftCard.key), null);
+  benefits = [credit];
+  for (const change of [{ visibility: "private" }, { status: "archived" }, { billing_channel: "store" },
+    { billing_type: "recurring" }, { meta: { ...giftCard.meta, giftCard: false } }]) {
+    current = { ...giftCard, ...change };
+    assert.equal(await resolve(giftCard.key), null);
+  }
+});
+
 test("checkout and promotion previews reject non-Cohub, store and gift products", async () => {
   const originalFetch = globalThis.fetch;
   const products = [
