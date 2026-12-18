@@ -226,6 +226,8 @@ export type ConnectionAuthorizationInput = {
   returnTo?: string;
   fields?: Record<string, string>;
   connection?: string;
+  /** Consent in the service's own mobile app (Discord's Social SDK) with the authorization `url`'s parameters; the app's code is then granted. */
+  mobile?: boolean;
 };
 
 export type ConnectionCreateInput = {

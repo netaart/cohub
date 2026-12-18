@@ -95,6 +95,8 @@ export type OAuthConnectorAuth = {
   grantScopes?(granted: string[], allowed: string[]): string[];
   requestScopes?(scopes: string[]): string[];
   pkce: boolean;
+  /** Where the service's own mobile app returns a consent, such as Discord's Social SDK; the app hands the code over. */
+  appRedirectUri?(clientId: string): string;
   authorizeParams?: Record<string, string>;
   scopeSeparator?: string;
 };
