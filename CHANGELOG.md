@@ -6,6 +6,8 @@ All notable changes to Cohub are documented in this file.
 
 ## v2.139 — 2026-12-18
 
+- **Space Commerce staging and catalog isolation**: Space Balance products now stage benefit bindings as drafts before going active (compensating back to `draft` if setup fails), store-channel IAP SKUs and gift-card products are isolated from web subscription/pack shelves and first-purchase discount rules, archived commerce products become permanently retired across API and Settings UI, and gift redemption verifies live upstream product status.
+- **Kling 4.5 Preview and parameter-only generations**: Generation validation upgrades to `@neta-art/generation` 0.2.26 with Kling 4.5 Preview declarations, letting model schemas decide when an operation requires content while `cohub generate` (`@neta-art/cohub-cli` 10.54.1) and the web composer accept empty content for named parameter-only operations.
 - **Turn suspension on asks**: an agent's `cohub ask` now pauses its Turn at that tool call — checkpointed and resumed in place once the ask is answered, dismissed, expired, or replaced by a steer, with paused time excluded from Turn duration; `cohub generate` suspends the same way, and `cohub spaces sessions turns wait` reports a Turn waiting for an answer.
 - **Generation submit hooks with permits**: a Space `generation.submit` hook can block a generation or ask first, and a confirmation covers one run of the same person's exact request at the quoted price across all hooks that asked, spent all or none.
 - **Discord mobile authorization**: `connections.authorize({ mobile: true })` starts a consent that returns to Discord's mobile app, and `connections.grant(id, code)` completes it with the code the Discord Social SDK received.
