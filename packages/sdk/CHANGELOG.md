@@ -1,5 +1,16 @@
 # @neta-art/cohub
 
+## 13.51.0
+
+### Minor Changes
+
+- bb68564: An agent's `cohub ask` now pauses its Turn at that command: the CLI prints `Waiting for an answer (ask <id>).` and exits 75, and the Turn resumes there with the answer as the command's output, or says the question was dismissed, expired, or replaced by a new message. Commands after it in the same batch run only if the person answered; in a background command it waits for the answer instead. Asks have no deadline unless one is set (up to 30 days), carry `cancelReason` and `subject`, and `getAsk` no longer takes `claim`; `formatAskAnswerText`, `readAskAnswerRecord`, `ASK_DEFAULT_TTL_MS` and `ASK_WAIT_MAX_MS` are removed. A Space `generation.submit` hook can block a generation or ask first; `cohub generate` pauses the agent's Turn the same way, or outside a Turn waits for the answer and submits again, and reuses its upload of an unchanged local input. `cohub spaces sessions turns wait` and session status report a Turn waiting for an answer. 智能体的 `cohub ask` 现在会让本轮在该命令处暂停：CLI 输出 `Waiting for an answer (ask <id>).` 并以 75 退出，回答后本轮从此处继续，命令输出末尾是对方的回答，或说明问题被关闭、超时或对方改发了新消息；同一批中其后的命令只在得到回答时执行；在后台命令中则原地等待回答。Ask 默认不过期（可设，最长 30 天），新增 `cancelReason` 和 `subject`，`getAsk` 不再接受 `claim`；移除 `formatAskAnswerText`、`readAskAnswerRecord`、`ASK_DEFAULT_TTL_MS` 和 `ASK_WAIT_MAX_MS`。空间的 `generation.submit` hook 可以拦截生成或先询问；`cohub generate` 同样会暂停智能体的本轮，在本轮之外则等待回答后自动重新提交，并对未改动的本地输入复用已上传的文件。`cohub spaces sessions turns wait` 和会话状态会显示正在等待回答的轮次。
+- 7b8824f: `connections.authorize({ mobile: true })` starts a Discord authorization whose consent returns to Discord's mobile app (`discord-<client id>:/authorize/callback`, for the Discord Social SDK); `connections.grant(id, code)` completes it with the code the app received. `connections.authorize({ mobile: true })` 发起一次由 Discord 移动端 App 回跳的授权（`discord-<client id>:/authorize/callback`，供 Discord Social SDK 使用）；`connections.grant(id, code)` 用 App 收到的 code 完成授权。
+
+### Patch Changes
+
+- b66a186: The debugger's `captureRequestBody` and `captureResponseBody` options now also cover WebSocket and EventSource message payloads, so a metadata-only debugger no longer records every streamed message. 调试器的 `captureRequestBody` 与 `captureResponseBody` 现在也控制 WebSocket 和 EventSource 消息内容，只记录元信息时不再逐条记录流式消息。
+
 ## 13.50.0
 
 ### Minor Changes
