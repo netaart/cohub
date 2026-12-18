@@ -2,8 +2,9 @@
 	{
 		"version": "2.139",
 		"date": "2026-12-18",
-		"tags": ["v2.139.0", "v2.139.1"],
+		"tags": ["v2.139.0", "v2.139.1", "v2.139.2"],
 		"highlights": [
+			"**App Store IAP shelf visibility filtering**: Cohub's Apple App Store catalog now filters public shelves to active products with `public` visibility (cached in Redis with a 60s TTL), while purchase preparation and receipt restoration keep honoring grandfathered private or archived IAP SKUs.",
 			"**Space Commerce staging and catalog isolation**: Space Balance products now stage benefit bindings as drafts before going active (compensating back to `draft` if setup fails), store-channel IAP SKUs and gift-card products are isolated from web subscription/pack shelves and first-purchase discount rules, archived commerce products become permanently retired across API and Settings UI, and gift redemption verifies live upstream product status.",
 			"**Kling 4.5 Preview and parameter-only generations**: Generation validation upgrades to `@neta-art/generation` 0.2.26 with Kling 4.5 Preview declarations, letting model schemas decide when an operation requires content while `cohub generate` (`@neta-art/cohub-cli` 10.54.1) and the web composer accept empty content for named parameter-only operations.",
 			"**Turn suspension on asks**: an agent's `cohub ask` now pauses its Turn at that tool call — checkpointed and resumed in place once the ask is answered, dismissed, expired, or replaced by a steer, with paused time excluded from Turn duration; `cohub generate` suspends the same way, and `cohub spaces sessions turns wait` reports a Turn waiting for an answer.",
