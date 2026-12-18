@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { test } from "node:test";
+// biome-ignore lint/style/noRestrictedImports: This SDK-only contract test checks the installed webhook schema.
+import { OutboundWebhookOrderFulfillmentSources } from "@talesofai-billing/sdk/webhooks";
 import { BillingWebhookVerificationError, configureBillingRuntime, parseBillingWebhook } from "../../src/index.js";
 
 const key = randomBytes(32);
@@ -17,7 +19,7 @@ configureBillingRuntime({
 });
 
 const product = { id: randomUUID(), key: "addon_10", name: "Credits" };
-const envelope = (type: string, resource: "order" | "subscription", data: object, businessKey = "cohub") => ({
+const envelope = <T extends { object: { id: string } }>(type: string, resource: "order" | "subscription", data: T, businessKey = "cohub") => ({
   id: randomUUID(),
   type,
   api_version: "2026-08-21",
@@ -25,7 +27,7 @@ const envelope = (type: string, resource: "order" | "subscription", data: object
   environment: "test",
   business: { id: randomUUID(), key: businessKey },
   customer: { id: randomUUID(), external_user_id: "user-1" },
-  resource: { type: resource, id: (data as { object: { id: string } }).object.id, version: null },
+  resource: { type: resource, id: data.object.id, version: null },
   data,
 });
 
@@ -49,6 +51,25 @@ const orderPaid = (overrides: { paid?: number; source?: string; reason?: string;
     },
     overrides.businessKey,
   );
+
+const currentOrder = (source: string, reason = "purchase") => {
+  const event = orderPaid({ source, reason });
+  const linked = reason !== "purchase";
+  const upgrade = reason === "subscription_update";
+  const object = {
+    ...event.data.object,
+    subscription_id: linked ? randomUUID() : null,
+    paid_period_id: linked ? randomUUID() : null,
+    iap: null,
+    provider_financial_snapshot: null,
+    ...(source === "provider_invoice" && { upgrade_id: null, transition_credit_amount_snapshot: 0 }),
+    ...(upgrade && {
+      amount_snapshot: 5000, discount_amount_snapshot: 1000, transition_credit_amount_snapshot: 800,
+      paid_amount_snapshot: 3200, upgrade_id: randomUUID(),
+    }),
+  };
+  return { ...event, api_version: "2026-10-20", data: { object } };
+};
 
 const iapOrderPaid = (sandbox = false) => {
   const id = randomUUID();
@@ -139,6 +160,8 @@ test("paid charges carry the payer, payment time and product", async () => {
     [orderPaid({ source: "provider_payment" }), 10],
     [orderPaid({ reason: "subscription_create" }), 10],
     [orderPaid({ reason: "subscription_cycle" }), 10],
+    [currentOrder("checkout"), 10],
+    [currentOrder("provider_payment"), 10],
     [subscriptionActivated(), 20],
     [iapOrderPaid(), null],
     [iapOrderPaid(true), null],
@@ -146,6 +169,45 @@ test("paid charges carry the payer, payment time and product", async () => {
     const parsed = await deliver(event);
     assert.equal(parsed.id, event.id);
     assert.deepEqual(parsed.payment, { userId: "user-1", paidAt: new Date(paidAt), productKey: product.key, paidAmountUsd });
+  }
+});
+
+test("manual subscriptions qualify only on activation, while linked IAP payments retain store semantics", async () => {
+  for (const order of [currentOrder("checkout", "subscription_create"), iapOrderPaid()]) {
+    const { iap, id, paid_amount_snapshot: amount } = order.data.object;
+    const activation = subscriptionActivated({ source: iap ? "iap" : "provider" });
+    const { object, paid_period } = activation.data;
+    const price = { amount_snapshot: amount, paid_amount_snapshot: amount };
+    const payment = {
+      ...order,
+      data: { object: { ...order.data.object, billing_reason: "subscription_create", subscription_id: object.id, paid_period_id: paid_period.id } },
+    };
+    const linked = {
+      ...activation,
+      api_version: order.api_version,
+      environment: order.environment,
+      business: order.business,
+      customer: order.customer,
+      resource: { ...activation.resource, version: order.resource.version },
+      data: {
+        object: { ...object, ...price, iap, renewal_mode: iap ? "automatic" : "manual", cancel_at_period_end: !iap },
+        paid_period: { ...paid_period, ...price, order_id: id },
+      },
+    };
+    const expected = { userId: "user-1", paidAt: new Date(paidAt), productKey: product.key, paidAmountUsd: iap ? null : 10 };
+    assert.deepEqual((await deliver(payment)).payment, iap ? expected : null);
+    assert.deepEqual((await deliver(linked)).payment, expected);
+  }
+});
+
+test("subscription invoices never qualify as payments", async () => {
+  for (const reason of ["subscription_create", "subscription_cycle", "subscription_update"]) {
+    const order = currentOrder("provider_invoice", reason);
+    if (OutboundWebhookOrderFulfillmentSources.includes("provider_invoice" as never)) {
+      assert.equal((await deliver(order)).payment, null);
+    } else {
+      await assert.rejects(deliver(order), { code: "invalid_event_payload" });
+    }
   }
 });
 
