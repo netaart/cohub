@@ -495,16 +495,13 @@ export async function bindMachineSpace(userId: string, name: string, spaceId: st
   const now = new Date();
   const outcome = await db.transaction(async (tx) => {
     await holdMachineAccess(tx, machine, owned, userId, name, true);
+    // The Space's row is the one binding both rebinds change, so lock it too and
+    // tell whoever held it before the commit this one sees.
     const [existing] = await tx
-      .select({
-        machineId: spaceSandboxes.machineId,
-        machineRoot: spaceSandboxes.machineRoot,
-        machineBinding: spaceSandboxes.machineBinding,
-        machineOwnerId: machines.userId,
-      })
+      .select({ machineId: spaceSandboxes.machineId, machineRoot: spaceSandboxes.machineRoot, machineBinding: spaceSandboxes.machineBinding })
       .from(spaceSandboxes)
-      .leftJoin(machines, eq(machines.id, spaceSandboxes.machineId))
       .where(eq(spaceSandboxes.spaceId, spaceId))
+      .for("update")
       .limit(1);
     if (!existing) throw new MachineRequestError(404, "Space not found");
     // Serving the same folder again keeps the binding and whatever serves it now.
@@ -517,12 +514,10 @@ export async function bindMachineSpace(userId: string, name: string, spaceId: st
       .set({ ...offlineSandbox(now), machineId: machine.id, machineRoot: root, machineBinding: randomUUID() })
       .where(eq(spaceSandboxes.spaceId, spaceId))
       .returning({ spaceId: spaceSandboxes.spaceId });
-    return {
-      changed: true,
-      previous: existing.machineId && existing.machineId !== machine.id && existing.machineOwnerId
-        ? { id: existing.machineId, ownerId: existing.machineOwnerId }
-        : null,
-    };
+    const previous = existing.machineId && existing.machineId !== machine.id
+      ? await tx.select({ userId: machines.userId }).from(machines).where(eq(machines.id, existing.machineId)).limit(1).then(([row]) => row ? { id: existing.machineId as string, ownerId: row.userId } : null)
+      : null;
+    return { changed: true, previous };
   }).catch((error: unknown) => {
     if (isPostgresUniqueViolation(error, "v2_uq_space_sandboxes_machine_root")) throw new MachineRequestError(409, `Another Space is already served from ${root} on ${name}`);
     throw error;
