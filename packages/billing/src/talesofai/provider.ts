@@ -162,6 +162,7 @@ const MAX_PROMOTION_CODE_LENGTH = 256;
 
 const ENSURE_CUSTOMER_CACHE_TTL_MS = 5 * 60 * 1000;
 const BILLING_STATIC_CATALOG_CACHE_TTL_SECONDS = 6 * 60 * 60;
+const APPLE_PUBLIC_PRODUCT_IDS_CACHE_TTL_SECONDS = 60;
 const FIRST_PURCHASE_CAMPAIGN_CACHE_TTL_SECONDS = 60;
 const BILLING_OFFER_PREVIEW_CACHE_TTL_SECONDS = 60;
 const BILLING_PURCHASE_FACTS_CACHE_TTL_SECONDS = 15;
@@ -1786,8 +1787,8 @@ export function createTalesofaiBillingOperations(
     return list(page.items, page.nextCursor);
   };
 
-  const listPublicProducts = async (): Promise<Product[]> => {
-    const products = await listAllPages((page, limit) =>
+  const listProducts = (): Promise<Product[]> =>
+    listAllPages((page, limit) =>
       sdk.admin.products.list({
         business_key: businessKey,
         include_count: false,
@@ -1795,8 +1796,18 @@ export function createTalesofaiBillingOperations(
         limit,
       }),
     );
-    return products.filter(isPublicWebProduct);
-  };
+
+  const listPublicProducts = async (): Promise<Product[]> =>
+    (await listProducts()).filter(isPublicWebProduct);
+
+  const getApplePublicProductIds = () =>
+    getBillingCache(
+      `billing:catalog:apple:public-product-ids:${businessKey}:v1`,
+      APPLE_PUBLIC_PRODUCT_IDS_CACHE_TTL_SECONDS,
+      async () => (await listProducts())
+        .filter((product) => product.status === "active" && product.visibility === "public")
+        .map((product) => product.id),
+    );
 
   const getProductOrNull = async (productKey: string): Promise<Product | null> => {
     try {
@@ -2849,16 +2860,23 @@ export function createTalesofaiBillingOperations(
     status,
     ensureCustomer,
     async getAppleCatalog(input) {
-      const catalog = await sdk.admin.iap.getCatalog(await appleScope(input));
+      const scope = await appleScope(input);
+      const [catalog, publicProductIds] = await Promise.all([
+        sdk.admin.iap.getCatalog(scope),
+        getApplePublicProductIds(),
+      ]);
       if (catalog.provider !== "apple_app_store") throw billingApiError(503, "App Store catalog unavailable");
+      const publicIds = new Set(publicProductIds);
       return {
         accountToken: catalog.account_binding_id,
-        products: catalog.products.map((product) => ({
-          id: product.id,
-          sku: product.iap_product_id,
-          months: product.billing_type === "recurring" ? product.billing_interval_count : null,
-          purchasable: product.purchasable,
-        })),
+        products: catalog.products
+          .filter((product) => publicIds.has(product.id))
+          .map((product) => ({
+            id: product.id,
+            sku: product.iap_product_id,
+            months: product.billing_type === "recurring" ? product.billing_interval_count : null,
+            purchasable: product.purchasable,
+          })),
       };
     },
     async prepareApplePurchase(input) {
