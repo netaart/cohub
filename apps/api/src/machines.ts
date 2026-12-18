@@ -444,21 +444,30 @@ export async function removeMachine(userId: string, name: string): Promise<strin
  * Holds the user's access to a machine, its owner's or a grant, for the rest of the transaction, so removing
  * the machine or ending the grant waits and then sees what the transaction added.
  */
-export async function holdMachineAccess(tx: Tx, machine: MachineRow, owned: boolean, userId: string, name: string, exclusive = false): Promise<void> {
-  if (exclusive) {
-    // Binding changes the machine's Space list as a whole, so they take turns on its row.
-    const [locked] = await tx.select({ id: machines.id }).from(machines).where(eq(machines.id, machine.id)).for("update");
-    if (!locked) throw new MachineRequestError(404, `No machine named "${name}"`);
-    if (owned) return;
-  }
-  if (owned) {
-    const [access] = await tx.select({ id: machines.id }).from(machines).where(eq(machines.id, machine.id)).for("share");
-    if (!access) throw new MachineRequestError(404, `No machine named "${name}"`);
-    return;
-  }
+export async function holdMachineAccess(tx: Tx, machine: MachineRow, owned: boolean, userId: string, name: string, exclusive = false): Promise<string | null> {
+  // Accounts are locked first everywhere they meet machines, so deactivation and
+  // a request acting for the same account settle in one order.
+  const [profile] = await tx
+    .select({ deactivatedAt: userProfiles.deactivatedAt })
+    .from(userProfiles)
+    .where(eq(userProfiles.userUuid, userId))
+    .for("update")
+    .limit(1);
+  if (profile?.deactivatedAt) throw new MachineRequestError(403, "This account has been deactivated");
+  // Binding changes the machine's Space list as a whole, so bindings take its row
+  // exclusively; others hold it shared so going offline waits for them.
+  const [locked] = await tx
+    .select({ id: machines.id, connectionId: machines.connectionId })
+    .from(machines)
+    .where(eq(machines.id, machine.id))
+    .for(exclusive ? "update" : "share")
+    .limit(1);
+  if (!locked) throw new MachineRequestError(404, `No machine named "${name}"`);
+  if (owned) return locked.connectionId;
   const [access] = await tx.select({ id: machineGrants.machineId }).from(machineGrants)
     .where(and(eq(machineGrants.machineId, machine.id), eq(machineGrants.granteeId, userId))).for("share");
   if (!access) throw new MachineRequestError(404, `No machine named "${name}"`);
+  return locked.connectionId;
 }
 
 /** A folder a machine may serve: an absolute path on that computer, in the machine's own path rules. */
@@ -481,10 +490,9 @@ export async function bindMachineSpace(userId: string, name: string, spaceId: st
   const { machine, owned } = await findMachine(userId, name);
   const root = machineRoot(rawRoot, machine.os);
   const [space] = await db
-    .select({ ownerId: spaces.userUuid, provider: spaceSandboxes.provider, machineId: spaceSandboxes.machineId, machineOwnerId: machines.userId })
+    .select({ ownerId: spaces.userUuid, provider: spaceSandboxes.provider, machineId: spaceSandboxes.machineId })
     .from(spaces)
     .leftJoin(spaceSandboxes, eq(spaceSandboxes.spaceId, spaces.id))
-    .leftJoin(machines, eq(machines.id, spaceSandboxes.machineId))
     .where(eq(spaces.id, spaceId))
     .limit(1);
   if (!space || space.ownerId !== userId) throw new MachineRequestError(404, "Space not found");

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { machineGrants, machineRuns, machines, taskRuns, userProfiles } from "@cohub/db";
+import { machineGrants, machineRuns, machines, taskRuns } from "@cohub/db";
 import { RUN_COMMAND_TASK_TYPE } from "@cohub/core/commands";
 import { sanitizePostgresJsonValue } from "@cohub/core/content/sanitize";
 import { createLogger } from "@cohub/infra/logging";
@@ -65,16 +65,10 @@ export async function runOnMachine(input: { userId: string; name: string; comman
   const { chat } = input;
   const notify = input.wake && chat?.sessionId ? { notify: { kind: "session_prompt", sessionId: chat.sessionId } } : {};
   const task = await db.transaction(async (tx) => {
-    // Lock the caller's account first, as deactivation does, so a run cannot be
-    // added after deactivation has already swept the machine's runs.
-    const [profile] = await tx
-      .select({ deactivatedAt: userProfiles.deactivatedAt })
-      .from(userProfiles)
-      .where(eq(userProfiles.userUuid, input.userId))
-      .for("update")
-      .limit(1);
-    if (profile?.deactivatedAt) throw new MachineRequestError(403, "This account has been deactivated");
-    await holdMachineAccess(tx, machine, owned, input.userId, input.name);
+    // Checked under the locks: a machine that went offline meanwhile refuses the
+    // run, and a deactivating account cannot add one after its runs were swept.
+    const connectionId = await holdMachineAccess(tx, machine, owned, input.userId, input.name);
+    if (!connectionId) throw new MachineRequestError(409, `${input.name} is offline`);
     const [row] = await tx.insert(taskRuns).values({
       id,
       jobId: `${MACHINE_RUN_JOB_PREFIX}${id}`,
