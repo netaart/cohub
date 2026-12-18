@@ -206,7 +206,6 @@ export async function stopMachineRun(userId: string, taskRunId: string): Promise
   if (ended.length) await publishMachinesChanged(await machineAudience(machineId, ownerId));
 }
 
-/** Ends a machine's pending runs, as when it goes offline before picking them up. */
 /** Ends runs a machine did not pick up within PICKUP_MS, whether or not it ever syncs again. */
 export async function expireMachineRuns(now = Date.now()): Promise<void> {
   const stale = await db

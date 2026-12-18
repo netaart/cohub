@@ -727,7 +727,11 @@ export async function machineConnected(machineId: string, connectionId: string, 
     if (exists) throw new MachineRequestError(403, "The account this machine belongs to is deactivated");
     return false;
   }
-  await publishMachinesChanged(await machineAudience(row.id, row.userId));
+  await Promise.all([
+    publishMachinesChanged(await machineAudience(row.id, row.userId)),
+    // The machine synced when it connected, before this connection was recorded.
+    controlMachine(row.id, "runs"),
+  ]);
   return true;
 }
 
