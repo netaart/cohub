@@ -10,7 +10,7 @@ process.env.HOME = home;
 process.env.COHUB_BASE_URL = "https://cohub-machine-test.invalid";
 process.env.COHUB_EXECUTION_TOKEN = "test-token";
 const fakeSandboxd = join(home, "sandboxd");
-writeFileSync(fakeSandboxd, "#!/bin/sh\necho '{\"level\":\"INFO\",\"msg\":\"relay tunnel connected\"}'\nexec sleep 60\n");
+writeFileSync(fakeSandboxd, "#!/usr/bin/env node\nprocess.stdout.write('{\"level\":\"INFO\",\"msg\":\"relay tunnel connected\"}\\n');\nsetInterval(() => {}, 60_000);\n");
 chmodSync(fakeSandboxd, 0o755);
 process.env.COHUB_SANDBOXD_BIN = fakeSandboxd;
 after(() => rmSync(home, { recursive: true, force: true }));
@@ -53,7 +53,12 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   if (method === "DELETE" && url.pathname === "/api/me/machines/shared/alice%2Fgpu") return json({ machines: [{ ...machine, spaces: served }], shared: [] });
   if (method === "PUT" && url.pathname === "/api/me/machines/alice%2Fgpu/spaces/space-1") return json(machines());
-  if (method === "POST" && url.pathname === "/api/spaces") return json({ space: { id: "space-1", name: body.name }, taskRunId: null }, 201);
+  if (method === "POST" && url.pathname === "/api/spaces") {
+    if (body.machine && !served.some((item) => item.root === body.machine.root)) {
+      served.push({ id: "space-1", name: body.name, root: body.machine.root, owner: me, status: "offline", error: null });
+    }
+    return json({ space: { id: "space-1", name: body.name }, taskRunId: null }, 201);
+  }
   if (method === "GET" && url.pathname === "/api/spaces") return json({ items: [], pageInfo: { nextCursor: null, hasMore: false } });
   if (method === "GET" && url.pathname === "/api/me/machines/studio/folders") {
     const path = url.searchParams.get("path");
@@ -61,7 +66,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   }
   if (method === "POST" && url.pathname === "/api/me/machines/studio/runs") return json({ taskRunId: "6f1c2a9e-1b2c-4d3e-8f40-5a6b7c8d9e0f" }, 201);
   if (method === "GET" && url.pathname === "/api/me/machines/runs/6f1c2a9e-1b2c-4d3e-8f40-5a6b7c8d9e0f/output") {
-    return json({ url: "https://relay.test/machines/m-1/runs/6f1c2a9e-1b2c-4d3e-8f40-5a6b7c8d9e0f/output", token: "run-token", expiresAt: new Date(Date.now() + 600_000).toISOString() });
+    return json({ url: "https://relay.test/machines/m-1/runs/6f1c2a9e-1b2c-4d3e-8f40-5a6b7c8d9e0f/output", token: "run-token", expiresAt: new Date(Date.now() + 600_000).toISOString(), state: "running", output: "" });
   }
   if (method === "GET" && url.pathname === "/machines/m-1/runs/6f1c2a9e-1b2c-4d3e-8f40-5a6b7c8d9e0f/output") {
     // The first stream drops after one chunk; the second resumes from where it stopped.
@@ -129,9 +134,8 @@ test("serve allows a folder on this computer and makes it a new local Space", as
   mkdirSync(folder);
   await run("serve", folder);
   const created = requests.find((request) => request.method === "POST" && request.path === "/api/spaces");
-  assert.deepEqual(created?.body, { name: "project", config: { sandbox: { provider: "local" } } });
-  const bound = requests.find((request) => request.method === "PUT");
-  assert.deepEqual(bound?.body, { root: realpathSync(folder) });
+  assert.deepEqual(created?.body, { name: "project", config: { sandbox: { provider: "local" } }, machine: { name: "studio", root: realpathSync(folder) } });
+  assert.equal(requests.filter((request) => request.method === "PUT").length, 0);
   assert.deepEqual(JSON.parse(readFileSync(machineConfigPath(), "utf8")).roots, [realpathSync(join(home, "allowed")), realpathSync(folder)]);
   await run("disallow", folder);
   assert.deepEqual(JSON.parse(readFileSync(machineConfigPath(), "utf8")).roots, [realpathSync(join(home, "allowed"))]);
@@ -219,6 +223,7 @@ test("share asks first, since the user's commands run as this computer's user", 
 
 test("a machine shared with you is served from and left as <owner>/<name>", async () => {
   await run("serve", "-m", "alice/gpu", "/srv/data");
-  assert.deepEqual(requests.at(-1)?.body, { root: "/srv/data" });
+  const created = requests.filter((request) => request.method === "POST" && request.path === "/api/spaces").at(-1);
+  assert.deepEqual(created?.body, { name: "data", config: { sandbox: { provider: "local" } }, machine: { name: "alice/gpu", root: "/srv/data" } });
   assert.match(await run("leave", "alice/gpu"), /Left alice\/gpu/);
 });

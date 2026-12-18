@@ -4,7 +4,7 @@ import { RELAY_AUDIENCE, RELAY_CALLBACK_AUDIENCE, type RelayControlAction, type 
 export type RelayConfig = { url: string; secret: string };
 
 export type RelayTokenClaims =
-  | { kind: "machine"; sub: string }
+  | { kind: "machine"; sub: string; instance?: string }
   | { kind: "control"; sub: string }
   | { kind: "peer"; sub: string; mid: string; space: string; scope: RelayScope[]; path?: string; version?: string; run?: string };
 

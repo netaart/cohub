@@ -69,7 +69,7 @@ cohub machine unshare <machine> @alex
 
 You can also choose **Share** on the machine in Settings → Machines. Sharing needs a username, set in General settings: the people you share with see the machine as `<your username>/<machine>`.
 
-They find it under **Shared with you** in Settings → Machines and in `cohub machine`. They can serve folders it allows as their own Spaces, with **Serve a folder** or `cohub machine serve -m <owner>/<machine> <path>`, and run commands on it with `cohub run -m <owner>/<machine>`. Their commands run as your user on that computer, with your user's access to all of its files, not only the allowed folders. Share a machine only with people you would give that access.
+They find it under **Shared with you** in Settings → Machines and in `cohub machine`. They can serve folders it allows as their own Spaces, with **Serve a folder** or `cohub machine serve -m <owner>/<machine> <path>`, and run commands on it with `cohub run -m <owner>/<machine>`. Their commands run as your user on that computer, with your user's access to all of its files, not only the allowed folders, including your Cohub sign-in and the machine's config; anyone they let prompt in their Spaces can also run commands on it. Share a machine only with people you would give that access.
 
 You see their Spaces and commands on your machine and can stop any of them. Stopping sharing, or `cohub machine leave <owner>/<machine>` on their side, stops their commands and takes their Spaces offline; the Spaces and their Chats stay.
 

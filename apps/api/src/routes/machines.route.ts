@@ -15,7 +15,7 @@ import {
   parseEnrollInput,
   requireRelay,
 } from "../machines.js";
-import { syncMachineRuns } from "../machine-runs.js";
+import { endPendingRuns, syncMachineRuns } from "../machine-runs.js";
 
 const router = new Hono();
 
@@ -36,8 +36,9 @@ router.post("/enroll", (c) => guarded(c, async () => {
 
 router.post("/token", (c) => guarded(c, async () => {
   const machine = await authenticateMachine(c.req.header(MACHINE_CREDENTIAL_HEADER));
-  const body = await c.req.json().catch(() => null) as { version?: unknown } | null;
-  return c.json(await issueMachineToken(machine, typeof body?.version === "string" ? body.version : undefined));
+  const body = await c.req.json().catch(() => null) as { version?: unknown; instance?: unknown } | null;
+  const instance = typeof body?.instance === "string" && /^[0-9a-f-]{16,64}$/.test(body.instance) ? body.instance : undefined;
+  return c.json(await issueMachineToken(machine, typeof body?.version === "string" ? body.version : undefined, instance));
 }));
 
 router.get("/spaces", (c) => guarded(c, async () => {
@@ -73,9 +74,11 @@ function parseServing(value: unknown): RelayServing | null {
 router.post("/relay/connected", (c) => guarded(c, async () => {
   const machineId = relayMachine(c);
   if (machineId instanceof Response) return machineId;
-  const id = connectionId(await c.req.json().catch(() => null));
+  const body = await c.req.json().catch(() => null) as { connectionId?: unknown; instance?: unknown } | null;
+  const id = connectionId(body);
   if (!id) return c.json({ message: "connectionId is required" }, 400);
-  return await machineConnected(machineId, id) ? c.json({ ok: true }) : c.json({ message: "machine was removed" }, 404);
+  const instance = typeof body?.instance === "string" && body.instance.length <= 64 ? body.instance : undefined;
+  return await machineConnected(machineId, id, instance) ? c.json({ ok: true }) : c.json({ message: "machine was removed" }, 404);
 }));
 
 router.post("/relay/serving", (c) => guarded(c, async () => {
@@ -117,7 +120,7 @@ router.post("/relay/disconnected", (c) => guarded(c, async () => {
   if (machineId instanceof Response) return machineId;
   const id = connectionId(await c.req.json().catch(() => null));
   if (!id) return c.json({ message: "connectionId is required" }, 400);
-  await machineDisconnected(machineId, id);
+  if (await machineDisconnected(machineId, id)) await endPendingRuns(machineId, "The machine went offline before it started this command");
   return c.json({ ok: true });
 }));
 

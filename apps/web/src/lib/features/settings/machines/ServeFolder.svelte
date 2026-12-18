@@ -28,6 +28,8 @@ let listing = $state<MachineFolders | null>(null);
 let loading = $state(true);
 let serving = $state(false);
 let error = $state<string | null>(null);
+/** The Space's name; a folder already served as a Space can be served again under another name. */
+let spaceName = $state("");
 
 const current = $derived(trail.at(-1) ?? null);
 const served = $derived(
@@ -47,6 +49,7 @@ async function open(next: string[]) {
 	try {
 		listing = await sdk.machines.folders(machine.name, next.at(-1));
 		trail = next;
+		spaceName = next.at(-1) ? folderName(next.at(-1) as string) : "";
 	} catch (caught) {
 		error = failure(caught, m.machines_folders_failed({}, { locale }));
 	} finally {
@@ -59,12 +62,14 @@ async function serve() {
 	serving = true;
 	error = null;
 	try {
+		// Creating and binding in one request leaves no empty Space behind if the folder can't be served.
 		const { space } = await sdk.spaces.create({
-			name: folderName(current),
+			name: spaceName.trim() || folderName(current),
 			source: "web",
 			config: { sandbox: { provider: "local" } },
+			machine: { name: machine.name, root: current },
 		});
-		const result = await sdk.machines.serve(machine.name, space.id, current);
+		const result = await sdk.machines.list();
 		account.machines.update(() => result);
 		cacheSpaceRecordSoon(space);
 		window.dispatchEvent(new CustomEvent("cohub:space-created"));
@@ -120,6 +125,13 @@ $effect(() => {
 	{/if}
 
 	{#if error}<p class="mt-2 text-[12px] leading-5 text-error-soft break-words">{error}</p>{/if}
+
+	{#if current && !served}
+		<label class="mt-3 flex items-center gap-2 text-[12px] text-text-secondary">
+			<span class="shrink-0">{m.machines_folders_space_name({}, { locale })}</span>
+			<input type="text" class="h-8 min-w-0 flex-1 rounded-[5px] border border-border-subtle bg-bg-surface px-2 text-[13px] text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand/50" bind:value={spaceName} placeholder={folderName(current)} maxlength="120" disabled={serving} />
+		</label>
+	{/if}
 
 	<div class="mt-3 flex flex-wrap items-center gap-2">
 		{#if current}

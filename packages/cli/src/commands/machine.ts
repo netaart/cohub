@@ -89,6 +89,16 @@ function requireLocalMachine(): MachineConfig {
   return config;
 }
 
+/** The local machine's name as Cohub knows it now, since it may have been renamed elsewhere. */
+async function localMachineName(result?: Machines): Promise<string> {
+  const local = requireLocalMachine();
+  const listed = result ?? await createClient().machines.list().catch(handleHttp);
+  const machine = listed.machines.find((item) => item.id === local.machineId);
+  if (!machine) error(`${local.name} was removed from Cohub`, `Remove ${machineConfigPath()} and run \`cohub machine up\` to pair again`);
+  if (machine.name !== local.name) writeMachineConfig({ ...local, name: machine.name });
+  return machine.name;
+}
+
 async function findOwned(name: string): Promise<Machine> {
   const result = await createClient().machines.list();
   const machine = result.machines.find((item) => item.name === name);
@@ -130,7 +140,7 @@ const consentToPairing = (yes: boolean | undefined) => confirm(
 );
 
 const consentToSharing = (name: string, username: string, yes: boolean | undefined) => confirm(
-  `@${username} will be able to serve folders ${name} allows as their own Spaces and run commands on ${name}. Their commands run as the user ${name} runs as, with that user's access to all of its files, not only the folders it allows.`,
+  `@${username} will be able to serve folders ${name} allows as their own Spaces and run commands on ${name}. Their commands run as the user ${name} runs as, with that user's access to all of its files, not only the folders it allows, and can read that user's Cohub sign-in and machine config. Anyone ${username} lets prompt in their Spaces can also run commands on it.`,
   `Share ${name} with @${username}?`,
   yes,
 );
@@ -159,7 +169,7 @@ function outdatedSandboxd(): never {
 
 function machineExited(code: number | null, log: string[]): never {
   if (log.some((line) => OUTDATED_SANDBOXD_LOG.test(line))) outdatedSandboxd();
-  if (code === 3) error("Cohub stopped this machine", "It was removed, or another `cohub machine up` took over. Run `cohub machine status`");
+  if (code === 3) error("Cohub stopped this machine", "It was removed, its owner's account is deactivated, or another `cohub machine up` took over. Run `cohub machine status`");
   const last = log.map(formatMachineLog).filter(Boolean).slice(-3).join("\n  ");
   error(`sandboxd exited with code ${code ?? "unknown"}`, `${last ? `${last}\n  ` : ""}Logs  ${machineLogPath()}`);
 }
@@ -288,7 +298,7 @@ export function registerMachine(program: Command): void {
     .option("-m, --machine <name>", "Another machine: yours, or <owner>/<name> shared with you")
     .option("--json", "JSON output")
     .action(async (path: string | undefined, options: { machine?: string; json?: boolean }) => {
-      const name = options.machine ?? requireLocalMachine().name;
+      const name = options.machine ?? await localMachineName();
       const listing = await createClient().machines.folders(name, path).catch(handleHttp);
       if (jsonRequested(options)) return outJson(listing);
       if (!listing.path && !listing.folders.length) return void process.stdout.write(`${name} allows no folders yet. Run \`cohub machine allow <dir>\` on it\n`);
@@ -331,7 +341,7 @@ export function registerMachine(program: Command): void {
         root = dir;
       } else {
         const local = requireLocalMachine();
-        machineName = local.name;
+        machineName = await localMachineName();
         root = await localFolder(dir);
         // Serving a folder from this computer is the consent to serve it.
         allowMachineRoot(local, root);
@@ -345,10 +355,21 @@ export function registerMachine(program: Command): void {
       }
       const identity = currentIdentityKey();
       const linked = !options.space && !remote && identity ? await getRuntimeSpaceBinding(root, identity).catch(() => null) : null;
-      const spaceId = options.space
-        ? await resolveSpaceRef(options.space).catch(handleHttp)
-        : linked?.spaceId ?? (await client.spaces.create({ name: options.name?.trim() || basename(root) || "Workspace", config: { sandbox: { provider: "local" } } }).catch(handleHttp)).space.id;
-      await client.machines.serve(machine.name, spaceId, root).catch(handleHttp);
+      let spaceId: string;
+      if (options.space) {
+        spaceId = await resolveSpaceRef(options.space).catch(handleHttp);
+        await client.machines.serve(machine.name, spaceId, root).catch(handleHttp);
+      } else if (linked) {
+        spaceId = linked.spaceId;
+        await client.machines.serve(machine.name, spaceId, root).catch(handleHttp);
+      } else {
+        // Creating and binding in one request leaves no empty Space behind if the folder can't be served.
+        spaceId = (await client.spaces.create({
+          name: options.name?.trim() || basename(root) || "Workspace",
+          config: { sandbox: { provider: "local" } },
+          machine: { name: machine.name, root },
+        }).catch(handleHttp)).space.id;
+      }
       if (jsonRequested(options)) return outJson({ spaceId, root, machine: machine.name });
       ok(`${machine.name} serves ${root}\n    ${runtimeWebUrl(spaceId)}`);
       if (remote) {
@@ -363,7 +384,7 @@ export function registerMachine(program: Command): void {
     .option("-s, --space <space>", "The Space instead of its folder")
     .option("-m, --machine <name>", "Another machine: yours, or <owner>/<name> shared with you")
     .action(async (dir: string | undefined, options: { space?: string; machine?: string }) => {
-      const machine = await findReachable(options.machine ?? requireLocalMachine().name);
+      const machine = await findReachable(options.machine ?? await localMachineName());
       const spaceId = options.space ? await resolveSpaceRef(options.space).catch(handleHttp) : null;
       const root = spaceId ? null : options.machine ? dir : await realpath(resolve(dir ?? process.cwd())).catch(() => resolve(dir ?? process.cwd()));
       const space = machine.spaces.find((item) => item.id === spaceId || item.root === root);

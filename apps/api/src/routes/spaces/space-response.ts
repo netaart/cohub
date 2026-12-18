@@ -74,6 +74,16 @@ async function resolveSpaceRelation(space: SpaceRow, user: AuthUser | null): Pro
   return (await getSpaceMemberRole(space.id, user.uuid)) ? "member" : "public";
 }
 
+/** A machine's folder path and errors belong to its owner, not to everyone who can view the Space. */
+function hideMachineDetails<T extends { machineId?: string | null; machineRoot?: string | null; meta?: unknown } | null>(sandbox: T): T {
+  if (!sandbox) return sandbox;
+  const { machineId: _machineId, machineRoot: _machineRoot, ...rest } = sandbox;
+  const meta = rest.meta && typeof rest.meta === "object" && !Array.isArray(rest.meta)
+    ? Object.fromEntries(Object.entries(rest.meta as Record<string, unknown>).filter(([key]) => key !== "machineError"))
+    : rest.meta;
+  return { ...rest, meta } as T;
+}
+
 export async function serializeSpaceForResponse(space: typeof spaces.$inferSelect, user: AuthUser | null) {
   const [sandbox, access, relation] = await Promise.all([
     getSpaceSandboxBySpaceId(space.id),
@@ -91,7 +101,7 @@ export async function serializeSpaceForResponse(space: typeof spaces.$inferSelec
     meta: sanitizeSpaceMeta(space.meta),
     publicProfile: getSpacePublicProfile(space),
     sandboxStatus: sandbox?.status ?? null,
-    sandbox: attachSandboxPublicEndpoints(sandbox),
+    sandbox: hideMachineDetails(attachSandboxPublicEndpoints(sandbox)),
     workspaceUsage,
     access,
     relation,

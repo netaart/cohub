@@ -100,9 +100,16 @@ export type MachineRunStarted = { taskRunId: string };
 /**
  * Where a run's whole output streams from the machine: GET it with the token as a Bearer, from byte
  * `offset`. The stream follows the run until it ends or stays quiet for a while; the state header
- * says whether the run had ended when the stream began.
+ * says whether the run had ended when the stream began. `state` says how the run stands now, and
+ * `output` is the last bytes its Task Run keeps once it ended, for when the machine can't be reached.
  */
-export type MachineRunOutputLink = { url: string; token: string; expiresAt: string };
+export type MachineRunOutputLink = {
+  url: string;
+  token: string;
+  expiresAt: string;
+  state: "pending" | "running" | "ended";
+  output: string;
+};
 export { MACHINE_RUN_STATE_HEADER } from "./relay/index.js";
 
 /** The last bytes of a run's output its Task Run keeps; the machine keeps all of it. */
@@ -125,9 +132,19 @@ export type MachineRunEnd = z.infer<typeof machineRunEndSchema>;
 export const MACHINE_RUNS_REPORT_MAX_ENDED = 20;
 
 /** A machine's runs: those it runs now, and those that ended since it last reported. */
+export const MACHINE_RUNS_MAX_RUNNING = 1000;
+/** How much of one sync's start orders the machine reads; more waits for its next sync. */
+export const MACHINE_RUNS_START_BUDGET_BYTES = 3 * 1024 * 1024;
+
 export const machineRunsReportSchema = z.object({
-  running: z.array(z.uuid()).max(1000),
+  running: z.array(z.uuid()).max(MACHINE_RUNS_MAX_RUNNING),
+  /** The sandboxd instance reporting; another instance's claims and losses are ignored while it is current. */
+  instance: z.string().max(64).optional(),
+  /** Ended runs whose ends are still queued past `ended`, so Cohub does not take them for lost. */
+  ending: z.array(z.uuid()).max(10000).optional(),
   ended: z.array(machineRunEndSchema).max(MACHINE_RUNS_REPORT_MAX_ENDED),
+  /** The machine's sandboxd is stopping: end what it has not started and start nothing new. */
+  stopping: z.boolean().optional(),
 }).strict();
 export type MachineRunsReport = z.infer<typeof machineRunsReportSchema>;
 

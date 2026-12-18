@@ -1,12 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { machineGrants, machineRuns, machines, taskRuns } from "@cohub/db";
-import { formatCommandEndedMessage, RUN_COMMAND_TASK_TYPE } from "@cohub/core/commands";
+import { RUN_COMMAND_TASK_TYPE } from "@cohub/core/commands";
 import { sanitizePostgresJsonValue } from "@cohub/core/content/sanitize";
-import type { AgentRunCommandJobResult } from "@cohub/infra/agent-queue";
 import { createLogger } from "@cohub/infra/logging";
-import type { MachineRunOutputLink, MachineRunsOrders, MachineRunsReport, MachineRunStarted } from "@cohub/protocol";
+import { MACHINE_RUNS_MAX_RUNNING, MACHINE_RUNS_START_BUDGET_BYTES, type MachineRunOutputLink, type MachineRunsOrders, type MachineRunsReport, type MachineRunStarted } from "@cohub/protocol";
 import { relayRunOutputUrl, signRelayToken } from "@cohub/sandbox-client";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, lt } from "drizzle-orm";
 import { db } from "./db/index.js";
 import { inheritedSource, mayUseMachines } from "./lib/connection-authority.js";
 import type { RequestPrincipal } from "./lib/middleware.js";
@@ -21,6 +20,7 @@ import {
   stopRuns,
   type TaskRun,
 } from "./machine-run-records.js";
+import { wakeChat } from "./machine-run-notify.js";
 import {
   controlMachine,
   findMachine,
@@ -32,14 +32,12 @@ import {
   type MachineRow,
 } from "./machines.js";
 import { dispatchTaskCreated } from "./realtime-events.js";
-import { submitSessionPrompt } from "./session-prompts.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 
 /** A run the machine has not picked up by then is not started at all, rather than long after it was asked for. */
 const PICKUP_MS = 10 * 60_000;
 const OUTPUT_LINK_TTL_SECONDS = 10 * 60;
-const WAKE_SOURCE = "background_bash_task";
 
 /** The Chat a command was run from, when an agent acting for its user ran it there. */
 export type RunChat = { spaceId: string; sessionId: string | null; turnId: string | null };
@@ -102,45 +100,67 @@ export async function runOnMachine(input: { userId: string; name: string; comman
 export async function syncMachineRuns(machine: MachineRow, report: MachineRunsReport): Promise<MachineRunsOrders> {
   const reported = new Map(report.ended.map((end) => [end.id, end]));
   const running = new Set(report.running);
-  const active = await activeRuns(db, machine.id);
-  const pickupAfter = Date.now() - PICKUP_MS;
-  const fresh = (run: TaskRun) => (run.createdAt?.getTime() ?? 0) >= pickupAfter;
-  const stopped = new Set(active.filter(({ stopRequestedAt }) => stopRequestedAt).map(({ run }) => run.id));
-  const wanted = active.filter(({ run }) => run.status === "pending" && fresh(run) && !stopped.has(run.id)).map(({ run }) => run);
-  const finished = await endRuns(db, active.filter(({ run }) => reported.has(run.id)).map(({ run }) => run), ["running"], (run) => {
-    const end = reported.get(run.id) as MachineRunsReport["ended"][number];
-    const startedAt = run.startedAt ?? new Date();
-    return { ...end, finishedAt: new Date(startedAt.getTime() + end.durationMs).toISOString() };
+  const ending = new Set(report.ending ?? []);
+  const stopping = Boolean(report.stopping);
+  const change = await db.transaction(async (tx) => {
+    // Lock the machine so a handover cannot land between the instance check and the claim.
+    const [current] = await tx.select({ instanceId: machines.instanceId }).from(machines).where(eq(machines.id, machine.id)).for("update");
+    if (!current) return null;
+    if (current.instanceId && report.instance && report.instance !== current.instanceId) return null;
+    const pickupAfter = Date.now() - PICKUP_MS;
+    const active = await activeRuns(tx, machine.id);
+    const fresh = (run: TaskRun) => (run.createdAt?.getTime() ?? 0) >= pickupAfter;
+    const stopped = new Set(active.filter(({ stopRequestedAt }) => stopRequestedAt).map(({ run }) => run.id));
+    const finished = await endRuns(tx, active.filter(({ run }) => reported.has(run.id)).map(({ run }) => run), ["running"], (run) => {
+      const end = reported.get(run.id) as MachineRunsReport["ended"][number];
+      const startedAt = run.startedAt ?? new Date();
+      return { ...end, finishedAt: new Date(startedAt.getTime() + end.durationMs).toISOString() };
+    });
+    const lost = await endRuns(
+      tx,
+      active.filter(({ run }) => run.status === "running" && !reported.has(run.id) && !ending.has(run.id) && (stopping || !running.has(run.id))).map(({ run }) => run),
+      ["running"],
+      aborted(stopping ? "The machine's sandboxd stopped while this ran" : "The machine lost this command, as when its sandboxd restarts"),
+    );
+    const missed = await endRuns(
+      tx,
+      active.filter(({ run }) => run.status === "pending" && (stopping || !fresh(run) || stopped.has(run.id))).map(({ run }) => run),
+      ["pending"],
+      (run) => aborted(stopping ? "The machine stopped before this command started" : stopped.has(run.id) ? "Stopped before it started" : "The machine did not pick up this command in time")(),
+    );
+    const slots = Math.max(0, MACHINE_RUNS_MAX_RUNNING - report.running.length);
+    const start: MachineRunsOrders["start"] = [];
+    let startBytes = 2;
+    if (!stopping) {
+      for (const { run } of active) {
+        if (start.length >= slots) break;
+        if (run.status !== "pending" || !fresh(run) || stopped.has(run.id)) continue;
+        const order = { id: run.id, command: runCommand(run) };
+        const bytes = Buffer.byteLength(JSON.stringify(order)) + 1;
+        if (startBytes + bytes > MACHINE_RUNS_START_BUDGET_BYTES) break;
+        start.push(order);
+        startBytes += bytes;
+      }
+    }
+    const started = start.length
+      ? await tx.update(taskRuns).set({ status: "running", startedAt: new Date(), updatedAt: new Date() })
+        .where(and(inArray(taskRuns.id, start.map((order) => order.id)), eq(taskRuns.status, "pending")))
+        .returning()
+      : [];
+    // Anything else it runs was stopped, or ended here without it.
+    const live = new Set(active.filter(({ run }) => !stopped.has(run.id)).map(({ run }) => run.id));
+    const stop = stopping ? [] : report.running.filter((id) => !live.has(id));
+    return { orders: { start, stop }, ended: [...finished, ...lost, ...missed], started, stopped };
   });
-  const lost = await endRuns(
-    db,
-    active.filter(({ run }) => run.status === "running" && !running.has(run.id) && !reported.has(run.id)).map(({ run }) => run),
-    ["running"],
-    aborted("The machine lost this command, as when its sandboxd restarts"),
-  );
-  const missed = await endRuns(
-    db,
-    active.filter(({ run }) => run.status === "pending" && (!fresh(run) || stopped.has(run.id))).map(({ run }) => run),
-    ["pending"],
-    (run) => aborted(stopped.has(run.id) ? "Stopped before it started" : "The machine did not pick up this command in time")(),
-  );
-  const started = wanted.length
-    ? await db.update(taskRuns).set({ status: "running", startedAt: new Date(), updatedAt: new Date() })
-      .where(and(inArray(taskRuns.id, wanted.map((run) => run.id)), eq(taskRuns.status, "pending")))
-      .returning()
-    : [];
-  // Anything else it runs was stopped, or ended here without it.
-  const live = new Set(active.filter(({ run }) => !stopped.has(run.id)).map(({ run }) => run.id));
-  const stop = report.running.filter((id) => !live.has(id));
-
-  const ended = [...finished, ...lost, ...missed];
+  if (!change) return { start: [], stop: [] };
+  const { orders, ended, started, stopped } = change;
   if (ended.length || started.length) {
     await publishRunsUpdated([...ended, ...started]);
     await publishMachinesChanged(await machineAudience(machine.id, machine.userId));
   }
   await Promise.all(ended.filter((run) => !stopped.has(run.id)).map((run) => wakeChat(run)
     .catch((error) => logger.warn("[Machines] failed to tell the Chat a run ended", { taskRunId: run.id, error }))));
-  return { start: started.map((run) => ({ id: run.id, command: runCommand(run) })), stop };
+  return orders;
 }
 
 /** A machine run, when the user may see it: theirs while they may use its machine, or any on a machine they own. */
@@ -158,49 +178,65 @@ async function visibleRun(userId: string, taskRunId: string) {
   return row;
 }
 
-/** Stop a run; a run not started yet ends at once, a running one when its machine next syncs. */
+/**
+ * Stop a run. A run not started yet ends at once. A running one keeps its stop request until its
+ * machine confirms it ended, even when the machine is offline: sandboxd's command does not depend on
+ * the relay connection, so ending it here would report a state it may not be in.
+ */
 export async function stopMachineRun(userId: string, taskRunId: string): Promise<void> {
   const { run, machineId, ownerId } = await visibleRun(userId, taskRunId);
   if (run.status !== "pending" && run.status !== "running") throw new MachineRequestError(409, "The command has already ended");
-  const ended = await stopRuns(db, [run], "Stopped before it started");
+  let ended: TaskRun[] = [];
+  if (run.status === "running") {
+    await db.update(machineRuns).set({ stopRequestedAt: new Date() }).where(eq(machineRuns.taskRunId, run.id));
+  } else {
+    ended = await stopRuns(db, [run], "Stopped before it started");
+  }
   await Promise.all([controlMachine(machineId, "runs"), publishRunsUpdated(ended)]);
   if (ended.length) await publishMachinesChanged(await machineAudience(machineId, ownerId));
+}
+
+/** Ends a machine's pending runs, as when it goes offline before picking them up. */
+export async function endPendingRuns(machineId: string, message: string): Promise<void> {
+  const active = await activeRuns(db, machineId);
+  const ended = await endRuns(db, active.filter(({ run }) => run.status === "pending").map(({ run }) => run), ["pending"], aborted(message));
+  if (!ended.length) return;
+  await publishRunsUpdated(ended);
+  await Promise.all(ended.map((run) => wakeChat(run).catch((error) => logger.warn("[Machines] failed to tell the Chat a run ended", { taskRunId: run.id, error }))));
+  const [machine] = await db.select({ userId: machines.userId }).from(machines).where(eq(machines.id, machineId)).limit(1);
+  if (machine) await publishMachinesChanged(await machineAudience(machineId, machine.userId));
+}
+
+/** Ends runs a machine did not pick up within PICKUP_MS, whether or not it ever syncs again. */
+export async function expireMachineRuns(now = Date.now()): Promise<void> {
+  const stale = await db
+    .select({ run: taskRuns, machineId: machineRuns.machineId })
+    .from(machineRuns)
+    .innerJoin(taskRuns, eq(taskRuns.id, machineRuns.taskRunId))
+    .where(and(eq(taskRuns.status, "pending"), lt(taskRuns.createdAt, new Date(now - PICKUP_MS))));
+  if (!stale.length) return;
+  const ended = await endRuns(db, stale.map(({ run }) => run), ["pending"], aborted("The machine did not pick up this command in time"));
+  if (!ended.length) return;
+  await publishRunsUpdated(ended);
+  await Promise.all(ended.map((run) => wakeChat(run).catch((error) => logger.warn("[Machines] failed to tell the Chat a run ended", { taskRunId: run.id, error }))));
+  const endedIds = new Set(ended.map((run) => run.id));
+  const machineIds = [...new Set(stale.filter(({ run }) => endedIds.has(run.id)).map(({ machineId }) => machineId))];
+  const rows = await db.select({ id: machines.id, userId: machines.userId }).from(machines).where(inArray(machines.id, machineIds));
+  await Promise.all(rows.map(async (row) => publishMachinesChanged(await machineAudience(row.id, row.userId))));
 }
 
 /** A short-lived link to a run's whole output, which only its machine keeps. */
 export async function machineRunOutputLink(userId: string, taskRunId: string): Promise<MachineRunOutputLink> {
   const relay = requireRelay();
-  const { machineId } = await visibleRun(userId, taskRunId);
+  const { machineId, run } = await visibleRun(userId, taskRunId);
   const { token, expiresAt } = signRelayToken(relay.secret, { kind: "peer", sub: userId, mid: machineId, space: "", scope: ["runs:read"], run: taskRunId }, OUTPUT_LINK_TTL_SECONDS);
-  return { url: relayRunOutputUrl(relay.url, machineId, taskRunId), token, expiresAt: new Date(expiresAt).toISOString() };
-}
-
-/** Tell the Chat a run was left running in that it ended, as it is told of its own background commands. */
-async function wakeChat(run: TaskRun): Promise<void> {
-  const data = run.payload.data ?? {};
-  const notify = data.notify as { kind?: unknown; sessionId?: unknown } | undefined;
-  if (notify?.kind !== "session_prompt" || typeof notify.sessionId !== "string" || !run.spaceId || !run.userUuid) return;
-  const result = run.result as AgentRunCommandJobResult;
-  const machine = (data.machine as { name?: unknown } | undefined)?.name;
-  await submitSessionPrompt({
-    spaceId: run.spaceId,
-    sessionId: notify.sessionId,
-    userId: run.userUuid,
-    clientMessageId: `machine-run:${run.id}:completion`,
-    content: [{
-      type: "text",
-      text: formatCommandEndedMessage({
-        subject: typeof machine === "string" ? `Command on ${machine}` : "Command on a machine",
-        command: runCommand(run),
-        exitCode: result.exitCode,
-        output: result.output,
-        truncated: result.truncated,
-        termination: result.termination,
-      }),
-    }],
-    source: WAKE_SOURCE,
-    intent: "steer",
-    context: { kind: "background_bash_task", taskRunId: run.id },
-    accessMode: "full_access",
-  });
+  const ended = run.status === "completed" || run.status === "failed";
+  const output = ended ? ((run.result as { output?: unknown } | null)?.output as string | undefined) ?? "" : "";
+  return {
+    url: relayRunOutputUrl(relay.url, machineId, taskRunId),
+    token,
+    expiresAt: new Date(expiresAt).toISOString(),
+    state: run.status === "pending" ? "pending" : ended ? "ended" : "running",
+    output,
+  };
 }

@@ -3684,6 +3684,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "instance_id": {
+          "name": "instance_id",
+          "type": "varchar(64)",
+          "primaryKey": false,
+          "notNull": false
+        },
         "connected_at": {
           "name": "connected_at",
           "type": "timestamp with time zone",

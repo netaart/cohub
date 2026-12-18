@@ -45,7 +45,12 @@ async function machine(request: Request, env: Env): Promise<Response> {
   const claims = await verifyRelayToken(bearer(request), env.RELAY_TOKEN_SECRET);
   if (claims?.kind !== "machine") return json(401, { error: "A valid machine relay token is required" });
   const forwarded = new Request("https://tunnel/machine", {
-    headers: { upgrade: "websocket", [TUNNEL_HEADERS.role]: "machine", [TUNNEL_HEADERS.machine]: claims.sub },
+    headers: {
+      upgrade: "websocket",
+      [TUNNEL_HEADERS.role]: "machine",
+      [TUNNEL_HEADERS.machine]: claims.sub,
+      ...(claims.instance ? { [TUNNEL_HEADERS.instance]: claims.instance } : {}),
+    },
   });
   return tunnel(env, claims.sub).fetch(forwarded);
 }

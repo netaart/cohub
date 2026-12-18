@@ -136,6 +136,7 @@ test("a machine serves the owner's local Spaces, one per folder", async () => {
 
   await assert.rejects(machines.bindMachineSpace("owner-c", machine.name, await localSpace("owner-c"), "/home/c/project"), { status: 409 });
   await assert.rejects(machines.bindMachineSpace("owner-c", machine.name, await localSpace("owner-c", "Cloud", "cloud"), "/home/c/cloud"), { status: 409 });
+  await assert.rejects(machines.bindMachineSpace("owner-c", machine.name, await localSpace("owner-c", "Slash", "local"), "/home/c/project/"), { status: 409 });
   await assert.rejects(machines.bindMachineSpace("owner-c", machine.name, await localSpace("someone-else"), "/home/c/theirs"), { status: 404 });
   await assert.rejects(machines.bindMachineSpace("owner-c", machine.name, spaceId, "relative/path"), { status: 400 });
   const running = await localSpace("owner-c");
@@ -301,7 +302,7 @@ async function taskRun(id: string) {
   return rows[0];
 }
 
-const syncRuns = async (credential: string, report: { running: string[]; ended: unknown[] }) => {
+const syncRuns = async (credential: string, report: { running: string[]; ending?: string[]; stopping?: boolean; instance?: string; ended: unknown[] }) => {
   const response = await router.request("/runs/sync", { method: "POST", headers: { [MACHINE_CREDENTIAL_HEADER]: credential, "content-type": "application/json" }, body: JSON.stringify(report) });
   assert.equal(response.status, 200);
   return response.json() as Promise<{ start: { id: string; command: string }[]; stop: string[] }>;
@@ -360,6 +361,85 @@ test("a command runs on a machine as a Task Run, until the machine reports how i
   assert.equal(malformed.status, 400);
 });
 
+test("runs reported as ending are not lost, and a stopping machine ends what it held", async () => {
+  const { machine, credential } = await onlineMachine("ending-o", "eve");
+  const ending = await run("ending-o", "gpu", "make big");
+  const held = await run("ending-o", "gpu", "make hold");
+  const queued = await run("ending-o", "gpu", "make later");
+  assert.deepEqual((await syncRuns(credential, { running: [ending.taskRunId, held.taskRunId, queued.taskRunId], ended: [] })).start.map((item) => item.id).sort(), [ending.taskRunId, held.taskRunId, queued.taskRunId].sort());
+  // The machine ended the first run but has sent no room for its end yet.
+  assert.deepEqual(await syncRuns(credential, { running: [held.taskRunId, queued.taskRunId], ending: [ending.taskRunId], ended: [] }), { start: [], stop: [] });
+  assert.equal((await taskRun(ending.taskRunId))?.status, "running");
+  // Sandboxd is stopping: what it still held ends here, and a command sent before it returns is never started.
+  const later = await run("ending-o", "gpu", "make never");
+  assert.deepEqual(await syncRuns(credential, { running: [held.taskRunId, queued.taskRunId], ending: [ending.taskRunId], stopping: true, ended: [] }), { start: [], stop: [] });
+  assert.match((await taskRun(held.taskRunId))?.result?.termination?.message ?? "", /sandboxd stopped/);
+  assert.match((await taskRun(queued.taskRunId))?.result?.termination?.message ?? "", /sandboxd stopped/);
+  assert.match((await taskRun(later.taskRunId))?.result?.termination?.message ?? "", /machine stopped/);
+  assert.equal((await taskRun(ending.taskRunId))?.status, "running");
+  await syncRuns(credential, { running: [], ended: [end(ending.taskRunId, { output: "done" })] });
+  assert.equal((await taskRun(ending.taskRunId))?.status, "completed");
+  assert.equal((await machines.machineDisconnected(machine.id, "c1")), true);
+});
+
+test("stopping a running command while its machine is offline waits for it, and removing a machine wakes the Chats", async () => {
+  const { machine, credential } = await onlineMachine("wake-o", "wanda");
+  const offline = await run("wake-o", "gpu", "sleep 100");
+  await syncRuns(credential, { running: [offline.taskRunId], ended: [] });
+  await machines.machineDisconnected(machine.id, "c1");
+  await runs.stopMachineRun("wake-o", offline.taskRunId);
+  // The command may still run on the offline machine: its stop waits for the machine's word.
+  assert.equal((await taskRun(offline.taskRunId))?.status, "running");
+  await relayCall("connected", machine.id, { connectionId: "c1b" });
+  assert.deepEqual(await syncRuns(credential, { running: [offline.taskRunId], ended: [] }), { start: [], stop: [offline.taskRunId] });
+  await syncRuns(credential, { running: [], ended: [end(offline.taskRunId, { reason: "aborted", exitCode: null, message: "Stopped" })] });
+  assert.match((await taskRun(offline.taskRunId))?.result?.termination?.message ?? "", /Stopped/);
+
+  const spaceId = await localSpace("wake-o");
+  const sessionId = crypto.randomUUID();
+  await client.query("INSERT INTO v2.space_members (space_id, user_id, role, created_by, updated_by) VALUES ($1, $2, 'host', $2, $2) ON CONFLICT DO NOTHING", [spaceId, "wake-o"]);
+  await client.query("INSERT INTO v2.space_sessions (id, space_id, user_uuid, title) VALUES ($1, $2, $3, 'Chat')", [sessionId, spaceId, "wake-o"]);
+  await relayCall("connected", machine.id, { connectionId: "c2" });
+  const left = await run("wake-o", "gpu", "make docs", { spaceId, sessionId, turnId: null }, true);
+  const stopped = await run("wake-o", "gpu", "make clean", { spaceId, sessionId, turnId: null }, true);
+  await runs.stopMachineRun("wake-o", stopped.taskRunId);
+  await machines.removeMachine("wake-o", "gpu");
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0]?.text ?? "", /make docs/);
+  assert.equal((await taskRun(left.taskRunId))?.status, "completed");
+});
+
+test("only the sandboxd instance behind the current connection claims or loses runs", async () => {
+  const { machine, credential } = await onlineMachine("fence-o", "fay");
+  const first = "a".repeat(32);
+  const second = "b".repeat(32);
+  await relayCall("connected", machine.id, { connectionId: "c1", instance: first });
+  const early = await run("fence-o", "gpu", "make one");
+  assert.deepEqual((await syncRuns(credential, { running: [], ended: [], instance: first })).start.map((item) => item.id), [early.taskRunId]);
+
+  // The replacement connects: the old instance's closing report must not end what the new one runs.
+  await relayCall("connected", machine.id, { connectionId: "c2", instance: second });
+  const next = await run("fence-o", "gpu", "make two");
+  assert.deepEqual(await syncRuns(credential, { running: [], ending: [], stopping: true, ended: [], instance: first }), { start: [], stop: [] });
+  assert.deepEqual(await syncRuns(credential, { running: [], ended: [end(early.taskRunId, { output: "old" })], instance: first }), { start: [], stop: [] });
+  assert.equal((await taskRun(early.taskRunId))?.status, "running");
+  const orders = await syncRuns(credential, { running: [early.taskRunId], ending: [], ended: [], instance: second });
+  assert.deepEqual(orders.start.map((item) => item.id), [next.taskRunId]);
+  assert.equal((await taskRun(next.taskRunId))?.status, "running");
+
+  const later = await run("fence-o", "gpu", "make three");
+  assert.deepEqual(await syncRuns(credential, { running: [], ended: [], instance: first }), { start: [], stop: [] });
+  assert.equal((await taskRun(later.taskRunId))?.status, "pending");
+  assert.deepEqual((await syncRuns(credential, { running: [next.taskRunId], ended: [], instance: second })).start.map((item) => item.id), [later.taskRunId]);
+});
+
+test("the name \"shared\" is reserved for routes", async () => {
+  await profile("reserved-o", "rae");
+  const paired = await pair("reserved-o", "shared");
+  assert.equal(paired.machine.name, "shared-2");
+  await assert.rejects(machines.renameMachine("reserved-o", "shared-2", "shared"), { status: 400 });
+});
+
 test("a run stops at once before it starts, and on its machine once it runs", async () => {
   const { credential } = await onlineMachine("stopper-o", "sam");
   const early = await run("stopper-o", "gpu", "sleep 100");
@@ -382,7 +462,10 @@ test("a run stops at once before it starts, and on its machine once it runs", as
 test("a run an agent left running tells its Chat how it ended, unless someone stopped it", async () => {
   const { credential } = await onlineMachine("chat-o", "cleo");
   const spaceId = await localSpace("chat-o");
-  const chat = { spaceId, sessionId: crypto.randomUUID(), turnId: crypto.randomUUID() };
+  const sessionId = crypto.randomUUID();
+  await client.query("INSERT INTO v2.space_members (space_id, user_id, role, created_by, updated_by) VALUES ($1, $2, 'host', $2, $2) ON CONFLICT DO NOTHING", [spaceId, "chat-o"]);
+  await client.query("INSERT INTO v2.space_sessions (id, space_id, user_uuid, title) VALUES ($1, $2, $3, 'Chat')", [sessionId, spaceId, "chat-o"]);
+  const chat = { spaceId, sessionId, turnId: crypto.randomUUID() };
   const left = await run("chat-o", "gpu", "make render", chat, true);
   const waited = await run("chat-o", "gpu", "make test", chat, false);
   const stopped = await run("chat-o", "gpu", "make clean", chat, true);

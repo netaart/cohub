@@ -13,6 +13,8 @@ const suspendLogtoUser = mock.fn(async (_logtoUserId: string) => {});
 const disableCronJob = mock.fn(async (_cronJobId: string) => {});
 const enqueueSandboxIdleCheck = mock.fn(async (_spaceId: string) => {});
 const reconnectUserMachines = mock.fn(async (_userId: string) => {});
+const closeUserMachines = mock.fn(async (_tx: unknown, _userId: string) => ({ owned: [], shared: [], audience: [], ended: [] }));
+const announceClosedMachines = mock.fn(async (_closed: unknown) => {});
 const cancelSubscriptionAutoRenew = mock.fn(async (_ref: { userId: string; subscriptionId: string }) => {});
 const cancelSubscriptionCheckout = mock.fn(async (_ref: { userId: string; subscriptionId: string }) => {});
 const billingOperations = {
@@ -46,7 +48,7 @@ mock.module("../src/tasks.js", { namedExports: { disableCronJob } });
 mock.module("../src/channel-listeners.js", { namedExports: { syncListeners: async () => ({ failed: 0 }) } });
 mock.module("../src/space-sessions.js", { namedExports: { enqueueSessionAbort: async () => {} } });
 mock.module("../src/lib/app-browser-epoch.js", { namedExports: { revokeAppBrowserSessions: async () => {} } });
-mock.module("../src/machines.js", { namedExports: { reconnectUserMachines } });
+mock.module("../src/machines.js", { namedExports: { reconnectUserMachines, closeUserMachines, announceClosedMachines } });
 
 const { deactivateAccount, isAccountDeactivated } = await import("../src/account-deactivation.js");
 

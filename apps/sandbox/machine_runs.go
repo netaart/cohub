@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -50,8 +52,14 @@ type runEnd struct {
 }
 
 type runsReport struct {
-	Running []string `json:"running"`
-	Ended   []runEnd `json:"ended"`
+	// Instance is this sandboxd process; Cohub lets only the current one claim or lose runs.
+	Instance string   `json:"instance,omitempty"`
+	Running  []string `json:"running"`
+	// Ending are runs that have ended here but whose ends are still queued for
+	// reporting, so Cohub does not take them for lost.
+	Ending   []string `json:"ending,omitempty"`
+	Ended    []runEnd `json:"ended"`
+	Stopping bool     `json:"stopping,omitempty"`
 }
 
 type runOrder struct {
@@ -91,15 +99,27 @@ type machineRuns struct {
 	processes *process.Manager
 	logger    *slog.Logger
 	syncs     chan struct{}
+	lock      *os.File
 
 	mu     sync.Mutex
 	active map[string]*activeRun
 	closed bool
+	// starting counts start() calls past the closed check, so shutdown can
+	// wait for them to register their runs before it stops everything.
+	starting sync.WaitGroup
+	// loopDone closes when the sync loop returns; shutdown waits for it so its
+	// own report is the last word.
+	loopStarted bool
+	loopDone    chan struct{}
 }
 
 func newMachineRuns(dir string, report func(context.Context, runsReport) (runsOrders, error), logger *slog.Logger) (*machineRuns, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("cannot create %s: %w", dir, err)
+	}
+	lock, err := lockRunsDir(dir)
+	if err != nil {
+		return nil, err
 	}
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -112,18 +132,23 @@ func newMachineRuns(dir string, report func(context.Context, runsReport) (runsOr
 		processes: process.NewManager(logger),
 		logger:    logger,
 		syncs:     make(chan struct{}, 1),
+		lock:      lock,
 		active:    map[string]*activeRun{},
+		loopDone:  make(chan struct{}),
 	}
 	r.recover()
 	return r, nil
 }
 
-func runsDir() (string, error) {
+// runsDir keeps each endpoint and machine pairing's runs apart, so another
+// machine or a pairing made after removal never reports the old runs.
+func runsDir(apiURL, machineID string) (string, error) {
 	cache, err := os.UserCacheDir()
 	if err != nil {
 		return "", fmt.Errorf("no cache folder for runs: %w", err)
 	}
-	return filepath.Join(cache, "cohub", "machine", "runs"), nil
+	key := sha256.Sum256([]byte(strings.TrimRight(apiURL, "/") + "\x00" + machineID))
+	return filepath.Join(cache, "cohub", "machine", "runs", hex.EncodeToString(key[:16])), nil
 }
 
 func (r *machineRuns) logPath(id string) string    { return filepath.Join(r.dir, id+".log") }
@@ -193,6 +218,10 @@ func (r *machineRuns) endedRecords() []runEnd {
 }
 
 func (r *machineRuns) loop(ctx context.Context) {
+	r.mu.Lock()
+	r.loopStarted = true
+	r.mu.Unlock()
+	defer close(r.loopDone)
 	ticker := time.NewTicker(runsSyncInterval)
 	defer ticker.Stop()
 	retry := time.NewTimer(time.Hour)
@@ -222,23 +251,37 @@ func (r *machineRuns) loop(ctx context.Context) {
 // sync reports what runs and what ended, then starts and stops what Cohub
 // says. It answers whether ends are left to report.
 func (r *machineRuns) sync(ctx context.Context) (bool, error) {
-	ended := r.endedRecords()
-	more := len(ended) > maxEndedPerReport
-	if more {
-		ended = ended[:maxEndedPerReport]
-	}
+	return r.syncWith(ctx, false)
+}
+
+// syncWith reports under one snapshot: the running runs are read before the
+// ended ones, so a run that finishes in between appears in both rather than
+// neither. A stopping report ends pending runs on Cohub instead of claiming
+// new ones, since this sandboxd will not start them.
+func (r *machineRuns) syncWith(ctx context.Context, stopping bool) (bool, error) {
 	r.mu.Lock()
 	running := make([]string, 0, len(r.active))
 	for id := range r.active {
 		running = append(running, id)
 	}
 	r.mu.Unlock()
+	allEnded := r.endedRecords()
+	more := len(allEnded) > maxEndedPerReport
+	ended := allEnded
+	var ending []string
+	if more {
+		ended = allEnded[:maxEndedPerReport]
+		ending = make([]string, 0, len(allEnded)-maxEndedPerReport)
+		for _, end := range allEnded[maxEndedPerReport:] {
+			ending = append(ending, end.ID)
+		}
+	}
 	if ended == nil {
 		ended = []runEnd{}
 	}
 
 	callCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	orders, err := r.report(callCtx, runsReport{Running: running, Ended: ended})
+	orders, err := r.report(callCtx, runsReport{Running: running, Ending: ending, Ended: ended, Stopping: stopping})
 	cancel()
 	if err != nil {
 		return false, err
@@ -247,6 +290,9 @@ func (r *machineRuns) sync(ctx context.Context) (bool, error) {
 		if err := os.Remove(r.recordPath(end.ID)); err != nil && !errors.Is(err, os.ErrNotExist) {
 			r.logger.Warn("failed to forget a reported run", slog.String("runId", end.ID), slog.String("error", err.Error()))
 		}
+	}
+	if stopping {
+		return more, nil
 	}
 	for _, id := range orders.Stop {
 		r.stop(id, "Stopped")
@@ -265,10 +311,14 @@ func (r *machineRuns) start(id, command string) {
 	r.mu.Lock()
 	_, running := r.active[id]
 	closed := r.closed
+	if !running && !closed {
+		r.starting.Add(1)
+	}
 	r.mu.Unlock()
 	if running || closed {
 		return
 	}
+	defer r.starting.Done()
 	if _, err := os.Stat(r.recordPath(id)); err == nil {
 		return
 	}
@@ -281,25 +331,37 @@ func (r *machineRuns) start(id, command string) {
 		}
 		r.requestSync()
 	}
+	// The log, its record and the active entry appear together under the lock:
+	// a reader never sees a log for a run that is not tracked yet, and so
+	// never mistakes a starting run for an ended one.
+	r.mu.Lock()
 	file, err := os.OpenFile(r.logPath(id), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
+		r.mu.Unlock()
 		fail("Could not keep the output: " + err.Error())
 		return
 	}
 	if err := r.writeRecord(id, runRecord{Started: started}); err != nil {
+		r.mu.Unlock()
 		_ = file.Close()
 		fail("Could not record the run: " + err.Error())
 		return
 	}
+	run := &activeRun{id: id, started: started, done: make(chan struct{})}
+	r.active[id] = run
+	r.mu.Unlock()
 	processID, stdout, stderr, exits, err := r.processes.StartWithOptions("machine-run:"+id, process.StartOptions{Command: command, CWD: r.home})
 	if err != nil {
+		r.mu.Lock()
+		delete(r.active, id)
+		r.mu.Unlock()
+		close(run.done)
 		_ = file.Close()
 		fail(err.Error())
 		return
 	}
-	run := &activeRun{id: id, processID: processID, started: started, done: make(chan struct{})}
 	r.mu.Lock()
-	r.active[id] = run
+	run.processID = processID
 	r.mu.Unlock()
 	r.logger.Info("run started", slog.String("runId", id))
 
@@ -405,6 +467,18 @@ func (r *machineRuns) stop(id, why string) {
 func (r *machineRuns) shutdown() {
 	r.mu.Lock()
 	r.closed = true
+	started := r.loopStarted
+	r.mu.Unlock()
+	if started {
+		select {
+		case <-r.loopDone:
+		case <-time.After(runShutdownGrace):
+		}
+	}
+	// A start() that passed its closed check registers its run here; wait for
+	// it so shutdown stops that command too.
+	r.starting.Wait()
+	r.mu.Lock()
 	runs := make([]*activeRun, 0, len(r.active))
 	for _, run := range r.active {
 		runs = append(runs, run)
@@ -413,17 +487,32 @@ func (r *machineRuns) shutdown() {
 	for _, run := range runs {
 		r.stop(run.id, "The machine's sandboxd stopped")
 	}
-	deadline := time.After(runShutdownGrace)
+	deadline := time.Now().Add(runShutdownGrace)
+wait:
 	for _, run := range runs {
+		wait := time.Until(deadline)
+		if wait <= 0 {
+			break
+		}
+		timer := time.NewTimer(wait)
 		select {
 		case <-run.done:
-		case <-deadline:
+			timer.Stop()
+		case <-timer.C:
+			break wait
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), runShutdownGrace)
 	defer cancel()
-	if _, err := r.sync(ctx); err != nil {
-		r.logger.Warn("failed to report runs before stopping; they are reported on the next start", slog.String("error", err.Error()))
+	for {
+		more, err := r.syncWith(ctx, true)
+		if err != nil {
+			r.logger.Warn("failed to report runs before stopping; they are reported on the next start", slog.String("error", err.Error()))
+			return
+		}
+		if !more || ctx.Err() != nil {
+			return
+		}
 	}
 }
 
@@ -467,10 +556,24 @@ func (r *machineRuns) serveOutput(w http.ResponseWriter, request *http.Request, 
 	if runIDPattern.MatchString(id) {
 		file, err = os.Open(r.logPath(id))
 	}
+	if file != nil && err == nil {
+		// The run may have registered while the file was opening.
+		r.mu.Lock()
+		if current := r.active[id]; current != nil {
+			run = current
+		}
+		r.mu.Unlock()
+	}
 	if file == nil || err != nil {
+		// A run that ended here and whose log is gone is lost; one with no record was never started here.
+		state, message := "unknown", "This machine has not started that run"
+		if _, statErr := os.Stat(r.recordPath(id)); statErr == nil {
+			state, message = "lost", "This machine no longer has that run's output"
+		}
 		w.Header().Set("content-type", "application/json")
+		w.Header().Set(runStateHeader, state)
 		w.WriteHeader(http.StatusNotFound)
-		_ = json.NewEncoder(w).Encode(map[string]string{"message": "This machine has no output for that run"})
+		_ = json.NewEncoder(w).Encode(map[string]string{"message": message})
 		return
 	}
 	defer file.Close()

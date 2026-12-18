@@ -30,6 +30,7 @@ export const TUNNEL_HEADERS = {
   space: "x-cohub-space",
   scope: "x-cohub-scope",
   pin: "x-cohub-pin",
+  instance: "x-cohub-instance",
 } as const;
 
 const HEAD_TIMEOUT_MS = 120_000;
@@ -39,7 +40,7 @@ const PRE_OPEN_MAX = 4 * 1024 * 1024;
 const QUEUE_MARK = 256 * 1024;
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "transfer-encoding", "content-length"]);
 
-type MachineAttachment = { role: "machine"; machineId: string; connectionId: string; replaced?: boolean };
+type MachineAttachment = { role: "machine"; machineId: string; connectionId: string; instance?: string; replaced?: boolean };
 type Attachment = MachineAttachment | { role: "peer"; id: string; opened: boolean };
 
 type HeadResult = { status: number; headers: RelayHeaders; error?: undefined } | { status: number; error: string };
@@ -88,7 +89,7 @@ export class MachineTunnel extends DurableObject<Env> {
   override async fetch(request: Request): Promise<Response> {
     const role = request.headers.get(TUNNEL_HEADERS.role);
     const machineId = request.headers.get(TUNNEL_HEADERS.machine) ?? "";
-    if (role === "machine") return this.acceptMachine(machineId);
+    if (role === "machine") return this.acceptMachine(machineId, request.headers.get(TUNNEL_HEADERS.instance) ?? undefined);
     if (role === "control") return this.control(request.headers.get(TUNNEL_HEADERS.action));
     const space = request.headers.get(TUNNEL_HEADERS.space) ?? "";
     const scope = JSON.parse(request.headers.get(TUNNEL_HEADERS.scope) ?? "[]") as RelayScope[];
@@ -156,7 +157,7 @@ export class MachineTunnel extends DurableObject<Env> {
     return `${prefix}${this.counter}-${crypto.randomUUID().slice(0, 8)}`;
   }
 
-  private acceptMachine(machineId: string): Response {
+  private acceptMachine(machineId: string, instance?: string): Response {
     const previous = this.machineSocket();
     if (previous) {
       previous.serializeAttachment({ ...(previous.deserializeAttachment() as MachineAttachment), replaced: true } satisfies Attachment);
@@ -169,13 +170,15 @@ export class MachineTunnel extends DurableObject<Env> {
     }
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
     this.ctx.acceptWebSocket(server, ["machine"]);
-    const attachment: MachineAttachment = { role: "machine", machineId, connectionId: crypto.randomUUID() };
+    const attachment: MachineAttachment = { role: "machine", machineId, connectionId: crypto.randomUUID(), ...(instance ? { instance } : {}) };
     server.serializeAttachment(attachment);
     this.send(server, { t: "registered", proto: RELAY_PROTOCOL, window: RELAY_STREAM_WINDOW });
-    this.report(attachment, "connected", {}, (status) => {
-      // 404: the machine was removed, so its connection ends here. 403: refused for now; it dials again.
+    this.report(attachment, "connected", { instance: attachment.instance }, (status) => {
+      // 404: the machine was removed, so its connection ends here. 403: Cohub refused it (as for a deactivated owner); sandboxd decides what that means.
       if (status === 404) this.evict();
       else if (status === 403) this.closeMachine(1012, "Cohub refused this machine for now");
+      // Unreachable after retries: an unregistered connection would be ignored by later reports, so drop it and let the machine dial again.
+      else if (status === 0 || status >= 500) this.closeConnection(attachment.connectionId, 1012, "Cohub could not register this machine");
     });
     return new Response(null, { status: 101, webSocket: client });
   }
@@ -220,6 +223,22 @@ export class MachineTunnel extends DurableObject<Env> {
       machine.close(code, reason);
     } catch {
       // Already closed.
+    }
+  }
+
+  /** Closes one machine connection without reporting it, for a connection the API never registered. */
+  private closeConnection(connectionId: string, code: number, reason: string) {
+    for (const ws of this.ctx.getWebSockets("machine")) {
+      const attachment = ws.deserializeAttachment() as Attachment | null;
+      if (attachment?.role !== "machine" || attachment.connectionId !== connectionId || attachment.replaced) continue;
+      ws.serializeAttachment({ ...attachment, replaced: true } satisfies Attachment);
+      this.dropStreams(reason);
+      try {
+        ws.close(code, reason);
+      } catch {
+        // Already closed.
+      }
+      return;
     }
   }
 

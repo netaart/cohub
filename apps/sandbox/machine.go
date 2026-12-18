@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -149,11 +152,15 @@ func loadMachineConfig(path string) (machineConfig, error) {
 type machineAPI struct {
 	base       string
 	credential string
+	instance   string
 	client     *http.Client
 }
 
 // errMachineRemoved means Cohub no longer knows this credential.
 var errMachineRemoved = &tunnel.FatalError{Code: tunnel.CloseRevoked, Reason: "this machine was removed from Cohub; pair it again with cohub machine up"}
+
+// errMachineRefused means Cohub will not serve this machine now, as when its owner's account is deactivated.
+var errMachineRefused = &tunnel.FatalError{Code: 403, Reason: "Cohub refused this machine"}
 
 func (a machineAPI) call(ctx context.Context, method, path string, body, out interface{}) error {
 	var payload io.Reader
@@ -180,11 +187,14 @@ func (a machineAPI) call(ctx context.Context, method, path string, body, out int
 	if response.StatusCode == http.StatusUnauthorized {
 		return errMachineRemoved
 	}
+	if response.StatusCode == http.StatusForbidden {
+		return errMachineRefused
+	}
 	if response.StatusCode != http.StatusOK {
 		message, _ := io.ReadAll(io.LimitReader(response.Body, 1024))
 		return fmt.Errorf("%s %s: HTTP %d: %s", method, path, response.StatusCode, strings.TrimSpace(string(message)))
 	}
-	return json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(out)
+	return json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(out)
 }
 
 func (a machineAPI) token(ctx context.Context) (string, string, error) {
@@ -192,7 +202,11 @@ func (a machineAPI) token(ctx context.Context) (string, string, error) {
 		Token    string `json:"token"`
 		RelayURL string `json:"relayUrl"`
 	}
-	if err := a.call(ctx, http.MethodPost, "/api/machines/token", map[string]string{"version": buildVersion}, &result); err != nil {
+	body := map[string]string{"version": buildVersion}
+	if a.instance != "" {
+		body["instance"] = a.instance
+	}
+	if err := a.call(ctx, http.MethodPost, "/api/machines/token", body, &result); err != nil {
 		return "", "", err
 	}
 	return result.RelayURL, result.Token, nil
@@ -222,7 +236,10 @@ type machineSpace struct {
 	dispatcher *rpc.Dispatcher
 	session    *ws.Server
 	resync     func()
-	close      func()
+	// ctx ends every session served for this Space and every process it started.
+	ctx    context.Context
+	cancel context.CancelFunc
+	close  func()
 }
 
 // machineRouter routes peer streams to the Spaces this machine serves now.
@@ -328,6 +345,13 @@ func (r *machineRouter) Session(space string, scope []string, path string) (tunn
 		return nil, "The relay token does not allow a session"
 	}
 	return func(ctx context.Context, conn tunnel.Conn, remote string) {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(served.ctx, cancel)
+		defer stop()
+		if served.ctx.Err() != nil {
+			return
+		}
 		served.session.ServeConn(ctx, conn, remote)
 	}, ""
 }
@@ -350,6 +374,8 @@ type machine struct {
 	// resync makes every Space report its whole tree after a reconnect, since
 	// changes made while offline never reached Cohub.
 	resync bool
+	// fail stops the machine for good, with why.
+	fail func(error)
 
 	eventsMu   sync.Mutex
 	events     []tunnel.Event
@@ -358,9 +384,14 @@ type machine struct {
 }
 
 const (
-	eventFlushDelay = 500 * time.Millisecond
-	maxQueuedEvents = 500
+	eventFlushDelay    = 500 * time.Millisecond
+	maxQueuedEvents    = 500
+	assignmentsRefresh = 5 * time.Minute
 )
+
+func isMachineFatal(err error) bool {
+	return errors.Is(err, errMachineRemoved) || errors.Is(err, errMachineRefused)
+}
 
 func (m *machine) requestSync() {
 	select {
@@ -440,17 +471,25 @@ func (m *machine) disconnected() {
 func (m *machine) syncLoop(ctx context.Context) {
 	retry := time.NewTimer(time.Hour)
 	retry.Stop()
+	// Refreshing now and then catches a machine removed or refused while its tunnel stayed up.
+	ticker := time.NewTicker(assignmentsRefresh)
+	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-m.syncs:
 		case <-retry.C:
+		case <-ticker.C:
 		}
 		fetchCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 		assignments, err := m.api.spaces(fetchCtx)
 		cancel()
 		if err != nil {
+			if isMachineFatal(err) {
+				m.fail(err)
+				return
+			}
 			if ctx.Err() == nil {
 				m.logger.Warn("failed to fetch this machine's Spaces", slog.String("error", err.Error()))
 				retry.Reset(10 * time.Second)
@@ -523,10 +562,25 @@ func (m *machine) currentConfig() machineConfig {
 	return config
 }
 
+// canonicalRoot is the folder a path really names, so two assignments that
+// point at the same directory never serve it as two Spaces.
+func canonicalRoot(root string) string {
+	clean := filepath.Clean(root)
+	resolved, err := filepath.EvalSymlinks(clean)
+	if err != nil {
+		resolved = clean
+	}
+	if runtime.GOOS == "windows" {
+		return strings.ToLower(resolved)
+	}
+	return resolved
+}
+
 func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 	config := m.currentConfig()
 	refused := map[string]string{}
 	wanted := map[string]string{}
+	seen := map[string]string{}
 	for _, item := range assignments {
 		if _, duplicate := wanted[item.SpaceID]; duplicate {
 			continue
@@ -538,7 +592,20 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 			refused[item.SpaceID] = err.Error()
 			continue
 		}
-		wanted[item.SpaceID] = item.Root
+		root := canonicalRoot(item.Root)
+		// A symlink inside an allowed folder may not name a folder outside it.
+		if root != filepath.Clean(item.Root) {
+			if err := config.checkRoot(root); err != nil {
+				refused[item.SpaceID] = err.Error()
+				continue
+			}
+		}
+		if other, duplicate := seen[root]; duplicate {
+			refused[item.SpaceID] = fmt.Sprintf("Another Space (%s) already serves this folder", other)
+			continue
+		}
+		seen[root] = item.SpaceID
+		wanted[item.SpaceID] = root
 	}
 	m.router.mu.Lock()
 	var stale []*machineSpace
@@ -589,12 +656,17 @@ func (m *machine) serve(spaceID, root string) (*machineSpace, error) {
 	fsSink := func(payload protocol.FSChangedPayload) { m.publish(spaceID, "fs.changed", payload) }
 	sandbox := buildRuntime(logger, cfg, &prepareState{status: "ready"}, nil, m.hostname, fsSink, nil)
 	logger.Info("serving Space", slog.String("workspaceDir", cfg.WorkspaceDir))
+	ctx, cancel := context.WithCancel(context.Background())
 	return &machineSpace{
 		root:       root,
 		dispatcher: sandbox.dispatcher,
 		session:    sandbox.server,
 		resync:     sandbox.requestFSResync,
+		ctx:        ctx,
+		cancel:     cancel,
 		close: func() {
+			cancel()
+			sandbox.processes.AbortAll()
 			sandbox.close()
 			if err := rpc.ClearMounts(cfg); err != nil {
 				logger.Warn("failed to clear mounts", slog.String("error", err.Error()))
@@ -617,7 +689,10 @@ func (m *machine) closeAll() {
 // runMachine serves this machine's Spaces over one relay tunnel and returns
 // the process exit code: 3 when Cohub refused the machine for good.
 func runMachine(logger *slog.Logger, configPath string) int {
-	_ = os.Unsetenv("COHUB_LOCAL_TOKEN")
+	// Commands run as this user; no Cohub token of the CLI that started sandboxd may reach them.
+	for _, key := range []string{"COHUB_EXECUTION_TOKEN", "COHUB_RELAY_TOKEN", "COHUB_LOCAL_TOKEN", "COHUB_SANDBOX_RPC_TOKEN"} {
+		_ = os.Unsetenv(key)
+	}
 	_ = os.Setenv("COHUB_SANDBOX_VERSION", buildVersion)
 	// A physical screen belongs to the machine, not to whichever Space starts first.
 	_ = os.Unsetenv("COHUB_DISPLAY")
@@ -628,28 +703,57 @@ func runMachine(logger *slog.Logger, configPath string) int {
 	}
 	logger = logger.With(slog.String("machine", config.Name))
 
-	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	signalCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+	ctx, cancel := context.WithCancel(signalCtx)
+	defer cancel()
+	var fatalMu sync.Mutex
+	var fatalErr error
+	fail := func(err error) {
+		fatalMu.Lock()
+		if fatalErr == nil {
+			fatalErr = err
+		}
+		fatalMu.Unlock()
+		cancel()
+	}
 	hostname, _ := os.Hostname()
+	// The credential header must never follow a redirect to another host.
+	client := &http.Client{
+		Timeout:       30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	instanceBytes := make([]byte, 16)
+	_, _ = rand.Read(instanceBytes)
+	instance := hex.EncodeToString(instanceBytes)
 	m := &machine{
 		configPath: configPath,
 		config:     config,
 		logger:     logger,
-		api:        machineAPI{base: config.APIURL, credential: config.Credential, client: &http.Client{Timeout: 30 * time.Second}},
+		api:        machineAPI{base: config.APIURL, credential: config.Credential, instance: instance, client: client},
 		hostname:   hostname,
 		router:     &machineRouter{spaces: map[string]*machineSpace{}},
 		syncs:      make(chan struct{}, 1),
+		fail:       fail,
 	}
 	m.router.config = m.currentConfig
-	dir, err := runsDir()
+	dir, err := runsDir(config.APIURL, config.MachineID)
+	reportRuns := func(reportCtx context.Context, report runsReport) (runsOrders, error) {
+		report.Instance = instance
+		orders, err := m.api.syncRuns(reportCtx, report)
+		if isMachineFatal(err) {
+			m.fail(err)
+		}
+		return orders, err
+	}
 	if err == nil {
-		m.router.runs, err = newMachineRuns(dir, m.api.syncRuns, logger)
+		m.router.runs, err = newMachineRuns(dir, reportRuns, logger)
 	}
 	if err != nil {
 		logger.Error("cannot run commands", slog.String("error", err.Error()))
 		return 1
 	}
-	runsCtx, stopRuns := context.WithCancel(context.Background())
+	runsCtx, stopRuns := context.WithCancel(ctx)
 	defer func() {
 		stopRuns()
 		m.router.runs.shutdown()
@@ -672,9 +776,17 @@ func runMachine(logger *slog.Logger, configPath string) int {
 		OnSync:         m.requestSync,
 		OnRuns:         m.router.runs.requestSync,
 	})
-	var fatal *tunnel.FatalError
-	if errors.As(err, &fatal) {
-		logger.Error("machine stopped", slog.String("error", err.Error()))
+	fatalMu.Lock()
+	refused := fatalErr
+	fatalMu.Unlock()
+	if refused == nil {
+		var fatal *tunnel.FatalError
+		if errors.As(err, &fatal) {
+			refused = err
+		}
+	}
+	if refused != nil {
+		logger.Error("machine stopped", slog.String("error", refused.Error()))
 		return 3
 	}
 	logger.Info("machine stopped")

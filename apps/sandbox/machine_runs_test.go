@@ -173,9 +173,20 @@ func TestMachineRunsFollowOutputUntilTheRunEnds(t *testing.T) {
 	for _, id := range []string{"6f1c2a9e-0000-4d3e-8f40-5a6b7c8d9e0f", "../../etc/passwd"} {
 		missing := httptest.NewRecorder()
 		runs.serveOutput(missing, httptest.NewRequest(http.MethodGet, "/runs/x/output", nil), id)
-		if missing.Code != http.StatusNotFound {
-			t.Fatalf("%s: status %d, want 404", id, missing.Code)
+		if missing.Code != http.StatusNotFound || missing.Header().Get(runStateHeader) != "unknown" {
+			t.Fatalf("%s: status %d (%s), want 404 unknown", id, missing.Code, missing.Header().Get(runStateHeader))
 		}
+	}
+
+	// A run this machine ended and no longer keeps the log of is lost, not one it never started.
+	goneID := "6f1c2a9e-1111-4d3e-8f40-5a6b7c8d9e0f"
+	if err := runs.writeRecord(goneID, runRecord{Started: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	gone := httptest.NewRecorder()
+	runs.serveOutput(gone, httptest.NewRequest(http.MethodGet, "/runs/"+goneID+"/output", nil), goneID)
+	if gone.Code != http.StatusNotFound || gone.Header().Get(runStateHeader) != "lost" {
+		t.Fatalf("gone: status %d (%s), want 404 lost", gone.Code, gone.Header().Get(runStateHeader))
 	}
 }
 

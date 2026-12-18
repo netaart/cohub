@@ -1,7 +1,7 @@
 import { machineRuns, taskRuns } from "@cohub/db";
 import type { MachineRun, MachineUser } from "@cohub/protocol";
 import { createLogger } from "@cohub/infra/logging";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { commandResult, type CommandEnd } from "./command-result.js";
 import { db } from "./db/index.js";
 import { dispatchTaskUpdated } from "./realtime-events.js";
@@ -79,24 +79,28 @@ export async function publishRunsUpdated(runs: TaskRun[]): Promise<void> {
 
 export type RecentRun = Awaited<ReturnType<typeof recentRuns>>[number];
 
-/** The latest runs on a machine, or only one user's; without their output. */
-export function recentRuns(machineId: string, userId: string | null) {
-  return db
-    .select({
-      id: taskRuns.id,
-      userId: taskRuns.userUuid,
-      status: taskRuns.status,
-      command: sql<string | null>`${taskRuns.payload}->'data'->>'command'`,
-      exitCode: sql<number | null>`(${taskRuns.result}->>'exitCode')::int`,
-      reason: sql<string | null>`${taskRuns.result}->'termination'->>'reason'`,
-      createdAt: machineRuns.createdAt,
-      finishedAt: taskRuns.finishedAt,
-    })
-    .from(machineRuns)
-    .innerJoin(taskRuns, eq(taskRuns.id, machineRuns.taskRunId))
-    .where(and(eq(machineRuns.machineId, machineId), userId ? eq(taskRuns.userUuid, userId) : undefined))
-    .orderBy(desc(machineRuns.createdAt))
-    .limit(RECENT_RUNS);
+/** The latest runs on a machine, or only one user's, with every active one; without their output. */
+export async function recentRuns(machineId: string, userId: string | null) {
+  const scope = and(eq(machineRuns.machineId, machineId), userId ? eq(taskRuns.userUuid, userId) : undefined);
+  const columns = {
+    id: taskRuns.id,
+    userId: taskRuns.userUuid,
+    status: taskRuns.status,
+    command: sql<string | null>`${taskRuns.payload}->'data'->>'command'`,
+    exitCode: sql<number | null>`(${taskRuns.result}->>'exitCode')::int`,
+    reason: sql<string | null>`${taskRuns.result}->'termination'->>'reason'`,
+    createdAt: machineRuns.createdAt,
+    finishedAt: taskRuns.finishedAt,
+  };
+  const [active, finished] = await Promise.all([
+    db.select(columns).from(machineRuns).innerJoin(taskRuns, eq(taskRuns.id, machineRuns.taskRunId))
+      .where(and(scope, inArray(taskRuns.status, ["pending", "running"]))),
+    db.select(columns).from(machineRuns).innerJoin(taskRuns, eq(taskRuns.id, machineRuns.taskRunId))
+      .where(and(scope, notInArray(taskRuns.status, ["pending", "running"])))
+      .orderBy(desc(machineRuns.createdAt))
+      .limit(RECENT_RUNS),
+  ]);
+  return [...active, ...finished].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
 }
 
 export function describeRun(run: RecentRun, user: MachineUser): MachineRun {

@@ -26,8 +26,9 @@ var blockedInheritedEnvKeys = map[string]struct{}{
 	"POD_IP":                {},
 	// Local mode: the user's access token must never leak into agent-started
 	// processes (main.go also unsets it from the environment after reading).
-	"COHUB_RELAY_TOKEN": {},
-	"COHUB_LOCAL_TOKEN": {},
+	"COHUB_EXECUTION_TOKEN": {},
+	"COHUB_RELAY_TOKEN":    {},
+	"COHUB_LOCAL_TOKEN":    {},
 }
 
 func sanitizeInheritedEnv(env []string) []string {
@@ -303,6 +304,24 @@ func (m *Manager) Abort(processID string) error {
 	}
 	managed.Cancel()
 	return nil
+}
+
+// AbortAll stops every process the manager runs, as when the workspace they
+// belong to stops being served.
+func (m *Manager) AbortAll() {
+	m.mu.Lock()
+	processes := make([]*ManagedProcess, 0, len(m.processes))
+	for _, managed := range m.processes {
+		processes = append(processes, managed)
+	}
+	m.mu.Unlock()
+
+	for _, managed := range processes {
+		if !managed.requestStop("abort") {
+			continue
+		}
+		managed.Cancel()
+	}
 }
 
 func (m *Manager) AbortByIdentity(identity string) {

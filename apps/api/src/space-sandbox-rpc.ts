@@ -40,11 +40,14 @@ export class SandboxOfflineError extends Error {
   }
 }
 
-type PoolEntry = { spaceId: string; lastUsedAt: number; idleTimer: ReturnType<typeof setTimeout> | null };
+type PoolEntry = { spaceId: string; lastUsedAt: number; idleTimer: ReturnType<typeof setTimeout> | null; bindingKey?: string };
 const entries = new Map<string, PoolEntry>();
 
-async function resolveConnectionOptions(spaceId: string): Promise<SandboxConnectionOptions> {
-  const sandbox = await getSpaceSandboxBySpaceId(spaceId);
+async function resolveConnectionOptions(
+  spaceId: string,
+  loaded?: Awaited<ReturnType<typeof getSpaceSandboxBySpaceId>>,
+): Promise<SandboxConnectionOptions> {
+  const sandbox = loaded === undefined ? await getSpaceSandboxBySpaceId(spaceId) : loaded;
   try {
     return resolveSandboxConnectionOptions({
       spaceId,
@@ -87,14 +90,28 @@ function touch(spaceId: string) {
   entry.lastUsedAt = Date.now();
   if (!existing) entries.set(spaceId, entry);
   scheduleIdleEviction(entry);
+  return entry;
 }
 
-async function ensureConnection(spaceId: string): Promise<SandboxConnection> {
-  touch(spaceId);
-  const existing = getSandboxClientConnection(spaceId);
-  if (existing) return existing;
+/** What the pooled connection was opened for; a Space rebound since must not reuse it. */
+const bindingKey = (sandbox: Awaited<ReturnType<typeof getSpaceSandboxBySpaceId>>) =>
+  `${sandbox?.machineId ?? ""}\0${sandbox?.machineRoot ?? ""}`;
 
-  const connectionOptions = await resolveConnectionOptions(spaceId);
+async function ensureConnection(spaceId: string): Promise<SandboxConnection> {
+  // Read the binding on every reuse: another API instance may have rebound the Space.
+  const sandbox = await getSpaceSandboxBySpaceId(spaceId);
+  const key = bindingKey(sandbox);
+  const existing = getSandboxClientConnection(spaceId);
+  const pooled = entries.get(spaceId)?.bindingKey;
+  if (existing && (pooled === key || pooled === undefined)) {
+    const entry = touch(spaceId);
+    entry.bindingKey = key;
+    return existing;
+  }
+  if (existing) disconnectEntry(spaceId, "The Space was bound to another folder or machine");
+  const entry = touch(spaceId);
+  entry.bindingKey = key;
+  const connectionOptions = await resolveConnectionOptions(spaceId, sandbox);
   await startSandboxWsClient({
     spaceId,
     ...connectionOptions,

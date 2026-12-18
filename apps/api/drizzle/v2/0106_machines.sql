@@ -22,6 +22,7 @@ CREATE TABLE "v2"."machines" (
 	"version" varchar(64),
 	"credential_hash" varchar(64) NOT NULL,
 	"connection_id" varchar(64),
+	"instance_id" varchar(64),
 	"connected_at" timestamp with time zone,
 	"last_seen_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,

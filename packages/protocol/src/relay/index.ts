@@ -47,6 +47,8 @@ export type RelayMachineClaims = {
   aud: typeof RELAY_AUDIENCE;
   kind: "machine";
   sub: string;
+  /** The sandboxd process holding this token; only the current instance's runs orders count. */
+  instance?: string;
   exp: number;
 };
 

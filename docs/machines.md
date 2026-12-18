@@ -69,8 +69,8 @@ the slash encoded) for one shared with them.
 
 A machine authenticates with `x-machine-credential`, never `Authorization`. One folder serves at most one
 Space on a machine, and a Space a local Runtime serves (`cohub runtime up`) cannot be bound until that
-Runtime stops. While its owner's account is deactivated, a machine gets no relay token and the relay
-asks it to reconnect, so it waits and resumes on its own if the account returns. Changes publish `machines.changed` with the user's lists to the owner and the users
+Runtime stops. While its owner's account is deactivated, a machine is refused: sandboxd stops with exit code 3,
+and after the account is restored the owner runs `cohub machine up` again. Changes publish `machines.changed` with the user's lists to the owner and the users
 the machine is shared with.
 
 A Space's status follows its machine: `serving` once the machine reports it serves it, `error` when it
@@ -112,8 +112,10 @@ serve their own local Spaces from them, and run commands on it. They cannot rena
 it. The owner sees every Space on the machine with whose it is, and may stop serving any of them.
 
 Commands from a grantee, run directly or from their Spaces, run as the user the machine runs as, like a local Runtime's
-collaborators: with that user's access to all of its files, not only the allowed folders. Sharing asks
-the owner to confirm this (`--yes` skips it in the CLI). Ending a grant, by the owner or the grantee,
+collaborators: with that user's access to all of its files, not only the allowed folders, including that
+user's Cohub sign-in and the machine's config. Anyone a grantee lets prompt in their Spaces can reach the
+machine through the agent. Sharing asks the owner to confirm this (`--yes` skips it in the CLI), and
+sandboxd strips Cohub token variables from the environment of the commands it runs. Ending a grant, by the owner or the grantee,
 unbinds the grantee's Spaces from the machine, where they stay offline, and stops their runs on it.
 Removing a machine ends its grants and stops its runs. The owner sees everyone's runs on the machine and
 may stop any of them; a grantee sees and stops their own.

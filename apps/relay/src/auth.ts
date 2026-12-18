@@ -20,7 +20,11 @@ export async function verifyRelayToken(token: string | null, secret: string | un
   try {
     const { payload } = await jwtVerify(token, signingKey(secret), { audience: RELAY_AUDIENCE, algorithms: ["HS256"], requiredClaims: ["exp", "sub"] });
     if (typeof payload.sub !== "string" || !payload.sub || typeof payload.exp !== "number") return null;
-    if (payload.kind === "machine" || payload.kind === "control") return { aud: RELAY_AUDIENCE, kind: payload.kind, sub: payload.sub, exp: payload.exp };
+    if (payload.kind === "machine") {
+      const instance = typeof payload.instance === "string" && payload.instance && payload.instance.length <= 64 ? payload.instance : undefined;
+      return { aud: RELAY_AUDIENCE, kind: "machine", sub: payload.sub, ...(instance ? { instance } : {}), exp: payload.exp };
+    }
+    if (payload.kind === "control") return { aud: RELAY_AUDIENCE, kind: "control", sub: payload.sub, exp: payload.exp };
     if (payload.kind !== "peer") return null;
     const { mid, space, scope, path, version, run } = payload as Record<string, unknown>;
     if (typeof mid !== "string" || !mid || typeof space !== "string") return null;

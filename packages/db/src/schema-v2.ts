@@ -1800,6 +1800,8 @@ export const machines = v2.table(
     credentialHash: varchar("credential_hash", { length: 64 }).notNull(),
     /** The relay connection serving it now; null while offline. */
     connectionId: varchar("connection_id", { length: 64 }),
+    /** The sandboxd process behind that connection: only it may claim or lose runs. */
+    instanceId: varchar("instance_id", { length: 64 }),
     connectedAt: timestamp("connected_at", { withTimezone: true }),
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

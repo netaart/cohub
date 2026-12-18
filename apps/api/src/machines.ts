@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomInt } from "node:crypto";
+import { posix as posixPath, win32 as win32Path } from "node:path";
 import { machineGrants, machineRuns, machines, spaceSandboxes, spaces, userProfiles } from "@cohub/db";
 import { createLogger } from "@cohub/infra/logging";
 import {
@@ -19,18 +20,24 @@ import {
 import { getRealtimeUserRoom } from "@cohub/protocol/realtime";
 import { runtimeRegistrationKey, sandboxWatcherEvent } from "@cohub/protocol";
 import type { RelayControlAction, RelayEvent, RelayServing } from "@cohub/protocol/relay";
-import { relayControlUrl, relayFoldersUrl, relayMachineUrl, relaySessionUrl, signRelayToken, type RelayConfig } from "@cohub/sandbox-client";
+import { disconnectSandboxWsClient, relayControlUrl, relayFoldersUrl, relayMachineUrl, relaySessionUrl, signRelayToken, type RelayConfig } from "@cohub/sandbox-client";
 import { and, asc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { dispatchRealtimeEvent } from "./channels.js";
 import { config } from "./config.js";
 import { db } from "./db/index.js";
 import { isPostgresUniqueViolation } from "./db/postgres-error.js";
-import { aborted, activeRuns, describeRun, endRuns, publishRunsUpdated, recentRuns, stopRuns } from "./machine-run-records.js";
+import { aborted, activeRuns, describeRun, endRuns, publishRunsUpdated, recentRuns, stopRuns, type TaskRun } from "./machine-run-records.js";
+import { wakeChat } from "./machine-run-notify.js";
 import { notifier } from "./notifications.js";
 import { redisCommandClient as redis } from "./redis.js";
 import { dispatchSpaceDomainEvent } from "./space-events.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
+
+/** Drops the API's sandbox connections to Spaces whose machine's assignment changed, so callers see it at once. */
+function dropSpaceConnections(spaceIds: Iterable<string>, reason: string): void {
+  for (const spaceId of spaceIds) disconnectSandboxWsClient(spaceId, reason);
+}
 
 export type MachineRow = typeof machines.$inferSelect;
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
@@ -58,6 +65,9 @@ const pairingKey = (code: string) => `machine:pairing:v1:${code}`;
 const normalizePairingCode = (code: string) => code.toUpperCase().replace(/[^0-9A-Z]/g, "");
 const formatPairingCode = (code: string) => code.match(/.{1,4}/g)?.join("-") ?? code;
 const hashCredential = (credential: string) => createHash("sha256").update(credential).digest("hex");
+
+/** Names a machine may not have, since they would be taken for a route. */
+const RESERVED_MACHINE_NAMES = new Set(["shared"]);
 
 /** The name a machine gets from its hostname; `-2`, `-3`… are added when the owner already has it. */
 export function machineNameFromHostname(hostname: string): string {
@@ -256,6 +266,7 @@ export async function enrollMachine(input: MachineEnrollInput): Promise<MachineE
   const base = machineNameFromHostname(input.hostname);
   for (let suffix = 1; suffix <= 1000; suffix += 1) {
     const name = suffix === 1 ? base : `${base}-${suffix}`;
+    if (RESERVED_MACHINE_NAMES.has(name)) continue;
     const [row] = await db
       .insert(machines)
       .values({ userId, name, hostname: input.hostname, os: input.os, arch: input.arch, version: input.version ?? null, credentialHash: hashCredential(credential) })
@@ -290,12 +301,12 @@ export async function reconnectUserMachines(userId: string): Promise<void> {
   await Promise.all(rows.map((row) => controlMachine(row.id, "reconnect")));
 }
 
-export async function issueMachineToken(machine: MachineRow, version: string | undefined): Promise<MachineToken> {
+export async function issueMachineToken(machine: MachineRow, version: string | undefined, instance?: string): Promise<MachineToken> {
   const relay = requireRelay();
   if (version && version !== machine.version) {
     await db.update(machines).set({ version: version.slice(0, 64), updatedAt: new Date() }).where(eq(machines.id, machine.id));
   }
-  const { token, expiresAt } = signRelayToken(relay.secret, { kind: "machine", sub: machine.id }, MACHINE_TOKEN_TTL_SECONDS);
+  const { token, expiresAt } = signRelayToken(relay.secret, { kind: "machine", sub: machine.id, ...(instance ? { instance } : {}) }, MACHINE_TOKEN_TTL_SECONDS);
   return { token, expiresAt: new Date(expiresAt).toISOString(), relayUrl: relayMachineUrl(relay.url) };
 }
 
@@ -354,6 +365,7 @@ export async function listMachineFolders(userId: string, name: string, path: str
 
 export async function renameMachine(userId: string, name: string, next: string): Promise<string[]> {
   if (!MACHINE_NAME_PATTERN.test(next)) throw new MachineRequestError(400, "name must be 1-63 lowercase letters, digits or dashes, starting and ending with a letter or digit");
+  if (RESERVED_MACHINE_NAMES.has(next)) throw new MachineRequestError(400, `"${next}" is reserved`);
   const row = await findOwned(userId, name);
   const [renamed] = await db
     .update(machines)
@@ -382,18 +394,25 @@ export async function removeMachine(userId: string, name: string): Promise<strin
   const row = await findOwned(userId, name);
   const audience = await machineAudience(row.id, userId);
   const now = new Date();
+  let stoppedIds = new Set<string>();
+  let unbound: string[] = [];
   const ended = await db.transaction(async (tx) => {
     // Deleting first waits out a Space being bound or a command being run, so what follows sees it.
     await tx.delete(machineGrants).where(eq(machineGrants.machineId, row.id));
     await tx.delete(machines).where(eq(machines.id, row.id));
-    await tx.update(spaceSandboxes).set({ ...offlineSandbox(now), machineId: null, machineRoot: null }).where(eq(spaceSandboxes.machineId, row.id));
+    unbound = (await tx.update(spaceSandboxes).set({ ...offlineSandbox(now), machineId: null, machineRoot: null })
+      .where(eq(spaceSandboxes.machineId, row.id)).returning({ spaceId: spaceSandboxes.spaceId })).map((item) => item.spaceId);
     const active = await activeRuns(tx, row.id);
+    stoppedIds = new Set(active.filter(({ stopRequestedAt }) => stopRequestedAt).map(({ run }) => run.id));
     const runs = await endRuns(tx, active.map(({ run }) => run), ["pending", "running"], aborted("The machine was removed from Cohub"));
     await tx.delete(machineRuns).where(eq(machineRuns.machineId, row.id));
     return runs;
   });
+  dropSpaceConnections(unbound, "The machine was removed from Cohub");
   await controlMachine(row.id, "evict");
   await publishRunsUpdated(ended);
+  await Promise.all(ended.filter((run) => !stoppedIds.has(run.id)).map((run) => wakeChat(run)
+    .catch((error) => logger.warn("[Machines] failed to tell the Chat a run ended", { taskRunId: run.id, error }))));
   return audience;
 }
 
@@ -409,13 +428,24 @@ export async function holdMachineAccess(tx: Tx, machine: MachineRow, owned: bool
   if (!access) throw new MachineRequestError(404, `No machine named "${name}"`);
 }
 
+/** A folder a machine may serve: an absolute path on that computer, in the machine's own path rules. */
+export function machineRoot(rawRoot: unknown, os?: string | null): string {
+  const raw = typeof rawRoot === "string" ? rawRoot.trim() : "";
+  if (!raw || raw.length > 4096) throw new MachineRequestError(400, "root must be an absolute folder path on the machine");
+  if (os === "windows") {
+    if (!/^(?:[A-Za-z]:[\\/]|\\\\)/.test(raw)) throw new MachineRequestError(400, "root must be an absolute folder path on the machine");
+    const normalized = win32Path.normalize(raw.replaceAll("/", "\\")).toLowerCase();
+    return normalized.length > 3 ? normalized.replace(/\\+$/, "") : normalized;
+  }
+  if (!raw.startsWith("/")) throw new MachineRequestError(400, "root must be an absolute folder path on the machine");
+  const normalized = posixPath.normalize(raw);
+  return normalized.length > 1 ? normalized.replace(/\/+$/, "") : normalized;
+}
+
 /** Serve a Space the user owns from a folder on their machine, or on one shared with them. */
 export async function bindMachineSpace(userId: string, name: string, spaceId: string, rawRoot: unknown): Promise<string[]> {
-  const root = typeof rawRoot === "string" ? rawRoot.trim() : "";
-  if (!root || root.length > 4096 || !/^(\/|[A-Za-z]:[\\/])/.test(root)) {
-    throw new MachineRequestError(400, "root must be an absolute folder path on the machine");
-  }
   const { machine, owned } = await findMachine(userId, name);
+  const root = machineRoot(rawRoot, machine.os);
   const [space] = await db
     .select({ ownerId: spaces.userUuid, provider: spaceSandboxes.provider, machineId: spaceSandboxes.machineId, machineOwnerId: machines.userId })
     .from(spaces)
@@ -441,6 +471,8 @@ export async function bindMachineSpace(userId: string, name: string, spaceId: st
     throw error;
   });
   if (!updated.length) throw new MachineRequestError(404, "Space not found");
+  // A connection opened for the old binding must not keep reaching the old folder or machine.
+  dropSpaceConnections([spaceId], "The Space is served from another folder");
   const previous = space.machineId && space.machineId !== machine.id && space.machineOwnerId ? { id: space.machineId, ownerId: space.machineOwnerId } : null;
   const [audience, left] = await Promise.all([
     machineAudience(machine.id, machine.userId),
@@ -452,6 +484,64 @@ export async function bindMachineSpace(userId: string, name: string, spaceId: st
 
 const ownedBy = (userId: string) => inArray(spaceSandboxes.spaceId, db.select({ id: spaces.id }).from(spaces).where(eq(spaces.userUuid, userId)));
 
+/**
+ * Ends a deactivated user's machine access inside their deactivation: their machines' grants, Spaces and
+ * runs end, and so do their grants, Spaces and runs on other people's machines. Answers what to tell after.
+ */
+export async function closeUserMachines(tx: Tx, userId: string): Promise<{ owned: string[]; shared: string[]; unbound: string[]; audience: string[]; ended: TaskRun[]; quiet: string[] }> {
+  const owned = await tx.select({ id: machines.id }).from(machines).where(eq(machines.userId, userId));
+  const ownedIds = owned.map((row) => row.id);
+  const granted = await tx.select({ machineId: machineGrants.machineId }).from(machineGrants).where(eq(machineGrants.granteeId, userId));
+  const sharedIds = [...new Set(granted.map((row) => row.machineId))].filter((id) => !ownedIds.includes(id));
+  const now = new Date();
+  const audience = new Set<string>([userId]);
+  const ended: TaskRun[] = [];
+  const unbound: string[] = [];
+  const quiet: string[] = [];
+  if (ownedIds.length) {
+    const grantees = await tx.select({ granteeId: machineGrants.granteeId }).from(machineGrants).where(inArray(machineGrants.machineId, ownedIds));
+    for (const grant of grantees) audience.add(grant.granteeId);
+    await tx.delete(machineGrants).where(inArray(machineGrants.machineId, ownedIds));
+    unbound.push(...(await tx.update(spaceSandboxes).set({ ...offlineSandbox(now), machineId: null, machineRoot: null })
+      .where(inArray(spaceSandboxes.machineId, ownedIds)).returning({ spaceId: spaceSandboxes.spaceId })).map((item) => item.spaceId));
+    for (const id of ownedIds) {
+      const active = await activeRuns(tx, id);
+      for (const { run, stopRequestedAt } of active) {
+        if (run.userUuid) audience.add(run.userUuid);
+        if (stopRequestedAt) quiet.push(run.id);
+      }
+      ended.push(...await endRuns(tx, active.map(({ run }) => run), ["pending", "running"], aborted("The machine's owner deactivated their account")));
+    }
+    await tx.delete(machineRuns).where(inArray(machineRuns.machineId, ownedIds));
+  }
+  if (sharedIds.length) {
+    const owners = await tx.select({ userId: machines.userId }).from(machines).where(inArray(machines.id, sharedIds));
+    for (const owner of owners) audience.add(owner.userId);
+    await tx.delete(machineGrants).where(and(eq(machineGrants.granteeId, userId), inArray(machineGrants.machineId, sharedIds)));
+    unbound.push(...(await tx.update(spaceSandboxes).set({ ...offlineSandbox(now), machineId: null, machineRoot: null })
+      .where(and(inArray(spaceSandboxes.machineId, sharedIds), ownedBy(userId))).returning({ spaceId: spaceSandboxes.spaceId })).map((item) => item.spaceId));
+    for (const id of sharedIds) {
+      const active = await activeRuns(tx, id, userId);
+      for (const { run, stopRequestedAt } of active) if (stopRequestedAt) quiet.push(run.id);
+      ended.push(...await endRuns(tx, active.map(({ run }) => run), ["pending", "running"], aborted("Your account was deactivated")));
+    }
+  }
+  return { owned: ownedIds, shared: sharedIds, unbound, audience: [...audience], ended, quiet };
+}
+
+/** Tells machines, relays and watchers what a deactivated user's machine access ending changed. */
+export async function announceClosedMachines(closed: Awaited<ReturnType<typeof closeUserMachines>>): Promise<void> {
+  dropSpaceConnections(closed.unbound, "The account was deactivated");
+  const quiet = new Set(closed.quiet ?? []);
+  await Promise.all(closed.shared.flatMap((id) => [controlMachine(id, "sync"), controlMachine(id, "runs")]));
+  await Promise.all([
+    publishRunsUpdated(closed.ended),
+    publishMachinesChanged(closed.audience),
+    ...closed.ended.filter((run) => !quiet.has(run.id)).map((run) => wakeChat(run)
+      .catch((error) => logger.warn("[Machines] failed to tell the Chat a run ended", { taskRunId: run.id, error }))),
+  ]);
+}
+
 /** Stop serving a Space: the owner may stop any on their machine, a user it is shared with only their own. */
 export async function unbindMachineSpace(userId: string, name: string, spaceId: string): Promise<string[]> {
   const { machine, owned } = await findMachine(userId, name);
@@ -461,6 +551,7 @@ export async function unbindMachineSpace(userId: string, name: string, spaceId: 
     .where(and(eq(spaceSandboxes.spaceId, spaceId), eq(spaceSandboxes.machineId, machine.id), owned ? undefined : ownedBy(userId)))
     .returning({ spaceId: spaceSandboxes.spaceId });
   if (!updated.length) throw new MachineRequestError(404, `${name} does not serve that Space`);
+  dropSpaceConnections(updated.map((item) => item.spaceId), `${name} no longer serves this Space`);
   await controlMachine(machine.id, "sync");
   return machineAudience(machine.id, machine.userId);
 }
@@ -509,10 +600,12 @@ async function endGrant(machineId: string, granteeId: string): Promise<boolean> 
       .where(and(eq(machineGrants.machineId, machineId), eq(machineGrants.granteeId, granteeId)))
       .returning({ granteeId: machineGrants.granteeId });
     if (!removed.length) return null;
-    await tx
+    const unbound = await tx
       .update(spaceSandboxes)
       .set({ ...offlineSandbox(new Date()), machineId: null, machineRoot: null })
-      .where(and(eq(spaceSandboxes.machineId, machineId), ownedBy(granteeId)));
+      .where(and(eq(spaceSandboxes.machineId, machineId), ownedBy(granteeId)))
+      .returning({ spaceId: spaceSandboxes.spaceId });
+    dropSpaceConnections(unbound.map((item) => item.spaceId), "The machine is no longer shared with you");
     const active = await activeRuns(tx, machineId, granteeId);
     return stopRuns(tx, active.map(({ run }) => run), "The machine is no longer shared with you");
   });
@@ -539,13 +632,13 @@ const ownerActive = sql`not exists (select 1 from ${userProfiles} where ${userPr
 
 /**
  * The relay accepted the machine's connection. False when the machine was removed, so the relay drops it
- * for good; refused while its owner's account is deactivated, so the relay makes it dial again later.
+ * for good; 403 while its owner's account is deactivated, which stops sandboxd.
  */
-export async function machineConnected(machineId: string, connectionId: string): Promise<boolean> {
+export async function machineConnected(machineId: string, connectionId: string, instance?: string): Promise<boolean> {
   const now = new Date();
   const [row] = await db
     .update(machines)
-    .set({ connectionId, connectedAt: now, lastSeenAt: now, updatedAt: now })
+    .set({ connectionId, instanceId: instance ?? null, connectedAt: now, lastSeenAt: now, updatedAt: now })
     .where(and(eq(machines.id, machineId), ownerActive))
     .returning();
   if (!row) {
@@ -557,8 +650,11 @@ export async function machineConnected(machineId: string, connectionId: string):
   return true;
 }
 
-/** Ignored unless it reports the connection the API knows, since a replaced connection closes after its successor opened. */
-export async function machineDisconnected(machineId: string, connectionId: string): Promise<void> {
+/**
+ * Ignored unless it reports the connection the API knows, since a replaced connection closes after its
+ * successor opened. Answers whether it was the current connection.
+ */
+export async function machineDisconnected(machineId: string, connectionId: string): Promise<boolean> {
   const now = new Date();
   const row = await db.transaction(async (tx) => {
     const [updated] = await tx
@@ -569,7 +665,11 @@ export async function machineDisconnected(machineId: string, connectionId: strin
     if (updated) await tx.update(spaceSandboxes).set(offlineSandbox(now)).where(eq(spaceSandboxes.machineId, machineId));
     return updated;
   });
-  if (row) await publishMachinesChanged(await machineAudience(row.id, row.userId));
+  if (!row) return false;
+  const bound = await db.select({ spaceId: spaceSandboxes.spaceId }).from(spaceSandboxes).where(eq(spaceSandboxes.machineId, machineId));
+  dropSpaceConnections(bound.map((item) => item.spaceId), "The machine went offline");
+  await publishMachinesChanged(await machineAudience(row.id, row.userId));
+  return true;
 }
 
 /** The machine says which of its Spaces it serves; only Spaces bound to it change. */
@@ -589,9 +689,10 @@ export async function machineServing(machineId: string, connectionId: string, se
       .from(spaceSandboxes)
       .where(eq(spaceSandboxes.machineId, machineId))
       .for("update");
+    const failed: string[] = [];
     for (const { spaceId } of bound) {
       const error = reported.has(spaceId) ? reported.get(spaceId) : "Not served by the machine yet";
-      await tx.update(spaceSandboxes).set(error
+      const updated = await tx.update(spaceSandboxes).set(error
         ? { ...offlineSandbox(now), stopReason: "machine_error", meta: sql`coalesce(${spaceSandboxes.meta}, '{}'::jsonb) - 'wsEndpoint' || ${JSON.stringify({ machineError: error })}::jsonb` }
         : {
           status: "ready",
@@ -602,11 +703,15 @@ export async function machineServing(machineId: string, connectionId: string, se
           lastHeartbeatAt: now,
           updatedAt: now,
           meta: sql`coalesce(${spaceSandboxes.meta}, '{}'::jsonb) - 'machineError' || ${JSON.stringify({ kind: "machine", wsEndpoint: relaySessionUrl(relay.url, spaceId) })}::jsonb`,
-        }).where(and(eq(spaceSandboxes.spaceId, spaceId), eq(spaceSandboxes.machineId, machineId)));
+        }).where(and(eq(spaceSandboxes.spaceId, spaceId), eq(spaceSandboxes.machineId, machineId))).returning({ spaceId: spaceSandboxes.spaceId });
+      if (error && updated.length) failed.push(spaceId);
     }
-    return machine;
+    return { machine, failed };
   });
-  if (row) await publishMachinesChanged(await machineAudience(row.id, row.userId));
+  if (row) {
+    dropSpaceConnections(row.failed, "The machine stopped serving this Space");
+    await publishMachinesChanged(await machineAudience(row.machine.id, row.machine.userId));
+  }
 }
 
 /** Watcher batches from a machine's current connection, published for the Spaces bound to it only. */

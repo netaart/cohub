@@ -5,7 +5,7 @@ import { resolveSessionInitiatorLabelId } from "@cohub/core/labels/session-attri
 import { createLogger } from "@cohub/infra/logging";
 import { DEFAULT_SESSION_INITIATOR } from "@cohub/protocol/model";
 import type { SandboxSpecId } from "@cohub/sandbox-controller";
-import { spaceMembers, spaceMods, spaces } from "@cohub/db";
+import { spaceMembers, spaceMods, spaceSandboxes, spaces } from "@cohub/db";
 import { eq, sql } from "drizzle-orm";
 import { db } from "./db/index.js";
 import { config } from "./config.js";
@@ -18,6 +18,7 @@ import { scheduleSandboxAutoDestroy } from "./sandbox-idle-scheduler.js";
 import { insertSpaceChannel, type SpaceChannelRow } from "./space-channels.js";
 import type { PreparedSpaceModInsert } from "./space-mods.js";
 import { ensureSpaceSandbox, reconcileSpaceSandbox } from "./space-sandboxes.js";
+import { holdMachineAccess, type MachineRow } from "./machines.js";
 import { dispatchSpaceDomainEvent, dispatchSpaceFsChanged } from "./space-events.js";
 import { setSpaceEnv } from "./space-sessions.js";
 import { enqueueTask } from "./tasks.js";
@@ -60,6 +61,8 @@ export type CreateOwnedSpaceInput = {
   mods?: PreparedSpaceModInsert[];
   /** Optional extra meta merged under space.meta (config/bootstrap/extraEnv still owned here). */
   meta?: Record<string, unknown>;
+  /** Serve the new Space from a folder on a machine, bound in the same transaction as the Space. */
+  machine?: { machine: MachineRow; owned: boolean; name: string; root: string };
   channelBindings?: SpaceChannelBindingInsert[];
 };
 
@@ -83,6 +86,8 @@ export type ProvisionCreatedSpaceInput = {
    * - soft: ensure home — space remains usable as an entry target
    */
   onBootstrapFailure?: "throw" | "soft";
+  /** The Space is already served from a machine folder; its workspace is not prepared here. */
+  machineBound?: boolean;
 };
 
 export type ProvisionCreatedSpaceResult = {
@@ -152,19 +157,13 @@ async function prepareBlankWorkspace(spaceId: string): Promise<boolean> {
   }
 }
 
-async function finalizeBlankBootstrap(
+async function markBootstrapReady(
   space: typeof spaces.$inferSelect,
   bootstrapSource: SpaceBootstrapSource,
+  startedAt: string,
+  initialCheckpointTaskRunId: string | null,
+  syncFiles: boolean,
 ): Promise<ProvisionCreatedSpaceResult> {
-  const startedAt = new Date().toISOString();
-  const { taskRunId: initialCheckpointTaskRunId } = await enqueueTask({
-    type: "save_checkpoint",
-    spaceId: space.id,
-    userId: space.userUuid,
-    data: { description: "Initialize space", reason: "create_space_init" },
-  });
-  if (!initialCheckpointTaskRunId) throw new Error("failed to allocate initial checkpoint task id");
-
   const bootstrap = {
     taskRunId: null,
     source: bootstrapSource,
@@ -175,7 +174,7 @@ async function finalizeBlankBootstrap(
     startedAt,
     finishedAt: new Date().toISOString(),
     stageTimings: {},
-    initialCheckpointTaskRunId,
+    ...(initialCheckpointTaskRunId ? { initialCheckpointTaskRunId } : {}),
   };
   const [updated] = await db
     .update(spaces)
@@ -188,7 +187,7 @@ async function finalizeBlankBootstrap(
     .returning();
 
   await Promise.all([
-    dispatchSpaceFsChanged(space.id, { source: "bootstrap", resync: true, changes: [] }),
+    syncFiles ? dispatchSpaceFsChanged(space.id, { source: "bootstrap", resync: true, changes: [] }) : null,
     dispatchSpaceDomainEvent({
       id: randomUUID(),
       timestamp: Date.now(),
@@ -201,6 +200,29 @@ async function finalizeBlankBootstrap(
   ]).catch((error) => logger.warn("[SpaceCreate] failed to publish workspace ready", { spaceId: space.id, error }));
 
   return { space: updated ?? space, taskRunId: initialCheckpointTaskRunId };
+}
+
+/** A blank Space served from a machine folder starts ready: its files are there, not in a cloud workspace. */
+async function finalizeMachineBootstrap(
+  space: typeof spaces.$inferSelect,
+  bootstrapSource: SpaceBootstrapSource,
+): Promise<ProvisionCreatedSpaceResult> {
+  return markBootstrapReady(space, bootstrapSource, new Date().toISOString(), null, false);
+}
+
+async function finalizeBlankBootstrap(
+  space: typeof spaces.$inferSelect,
+  bootstrapSource: SpaceBootstrapSource,
+): Promise<ProvisionCreatedSpaceResult> {
+  const startedAt = new Date().toISOString();
+  const { taskRunId: initialCheckpointTaskRunId } = await enqueueTask({
+    type: "save_checkpoint",
+    spaceId: space.id,
+    userId: space.userUuid,
+    data: { description: "Initialize space", reason: "create_space_init" },
+  });
+  if (!initialCheckpointTaskRunId) throw new Error("failed to allocate initial checkpoint task id");
+  return markBootstrapReady(space, bootstrapSource, startedAt, initialCheckpointTaskRunId, true);
 }
 
 async function insertOwnedSpaceRecord(
@@ -264,6 +286,20 @@ async function insertOwnedSpaceRecord(
 
     await resolveSessionInitiatorLabelId(tx as unknown as typeof db, createdSpace.id, DEFAULT_SESSION_INITIATOR);
 
+    if (input.machine) {
+      await holdMachineAccess(tx, input.machine.machine, input.machine.owned, input.user.uuid, input.machine.name);
+      await tx.insert(spaceSandboxes).values({
+        spaceId: createdSpace.id,
+        provider: "local",
+        status: "stopped",
+        runtimeStatus: "unknown",
+        stoppedAt: new Date(),
+        stopReason: "disconnected",
+        machineId: input.machine.machine.id,
+        machineRoot: input.machine.root,
+      });
+    }
+
     if (mods.length > 0) {
       await tx.insert(spaceMods).values(mods);
     }
@@ -310,6 +346,8 @@ export async function provisionCreatedSpace(
     gitToken = null,
     onBootstrapFailure = "throw",
   } = input;
+  // The Space was already registered as served from a machine folder where it was created.
+  const machineBound = Boolean(input.machineBound);
   let space = input.space;
   const extraEnv = input.extraEnv ?? [];
 
@@ -320,18 +358,21 @@ export async function provisionCreatedSpace(
 
   try {
     await setSpaceEnv(space.id, extraEnv);
-    const blankWorkspaceReady = bootstrapSource.type === "blank" && await prepareBlankWorkspace(space.id);
+    // A Space served from a machine keeps its files there, not in the cloud workspace.
+    const blankWorkspaceReady = bootstrapSource.type === "blank" && !machineBound && await prepareBlankWorkspace(space.id);
 
     if (sandbox.provider === "local") {
       try {
-        await ensureSpaceSandbox({
-          spaceId: space.id,
-          provider: "local",
-          status: "stopped",
-          runtimeStatus: "unknown",
-          stopReason: "disconnected",
-          stoppedAt: new Date(),
-        });
+        if (!machineBound) {
+          await ensureSpaceSandbox({
+            spaceId: space.id,
+            provider: "local",
+            status: "stopped",
+            runtimeStatus: "unknown",
+            stopReason: "disconnected",
+            stoppedAt: new Date(),
+          });
+        }
       } catch (error) {
         logger.error("[LocalSandbox] failed to register local sandbox after space creation", {
           spaceId: space.id,
@@ -362,6 +403,7 @@ export async function provisionCreatedSpace(
       );
     }
 
+    if (machineBound && bootstrapSource.type === "blank") return await finalizeMachineBootstrap(space, bootstrapSource);
     if (blankWorkspaceReady) return await finalizeBlankBootstrap(space, bootstrapSource);
 
     const job = await enqueueTask({

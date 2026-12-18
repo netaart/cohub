@@ -79,12 +79,40 @@ const alive = (pid: number) => {
   }
 };
 
+/** The full command line of a process, or null when it can't be read. */
+function processCommandLine(pid: number): string | null {
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ").trim() || null;
+  } catch {
+    // Not Linux; ask the OS.
+  }
+  try {
+    const command = platform() === "win32"
+      ? execFileSync("powershell", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter "ProcessId=${pid}").CommandLine`], { encoding: "utf8", windowsHide: true })
+      : execFileSync("ps", ["-p", String(pid), "-o", "command="], { encoding: "utf8" });
+    return command.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the process at `pid` is still the sandboxd `--machine` serving this endpoint, the one
+ * that wrote the PID file: a reused pid, or another endpoint's sandboxd, is never signalled.
+ */
+function isMachineSandboxd(pid: number): boolean {
+  const command = processCommandLine(pid);
+  if (!command) return false;
+  const [haystack, config] = platform() === "win32" ? [command.toLowerCase(), machineConfigPath().toLowerCase()] : [command, machineConfigPath()];
+  return /sandboxd/i.test(haystack) && /(^|\s)--machine(\s|$)/.test(haystack) && haystack.includes(config);
+}
+
 /** The background sandboxd serving this machine, if one runs. */
 export function runningMachinePid(): number | null {
   const path = pidPath();
   if (!existsSync(path)) return null;
   const pid = Number(readFileSync(path, "utf8").trim());
-  if (Number.isSafeInteger(pid) && pid > 0 && alive(pid)) return pid;
+  if (Number.isSafeInteger(pid) && pid > 0 && alive(pid) && isMachineSandboxd(pid)) return pid;
   rmSync(path, { force: true });
   return null;
 }
@@ -126,6 +154,10 @@ export async function waitForBackgroundMachine(machine: BackgroundMachine, timeo
 }
 
 export async function stopMachine(pid: number): Promise<boolean> {
+  if (!isMachineSandboxd(pid)) {
+    rmSync(pidPath(), { force: true });
+    return false;
+  }
   try {
     process.kill(pid, "SIGTERM");
   } catch {
