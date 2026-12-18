@@ -301,6 +301,7 @@ export type BillingCatalogProduct = {
   description: string | null;
   status: string;
   visibility: string;
+  billingChannel?: "billing" | "store";
   billingType: string;
   billingPeriod: string;
   billingIntervalCount: number;
@@ -761,6 +762,7 @@ export interface BillingOperations {
   cancelSubscriptionAutoRenew(input: BillingUserRef & { subscriptionId: string }): Promise<BillingSubscriptionHistoryStatus>;
   redeemCode(input: BillingRedemptionInput): Promise<BillingRedemptionResult>;
   getGiftCatalog(): Promise<BillingGiftCatalog>;
+  resolveGiftProduct?(productKey: string): Promise<BillingGiftProduct | null>;
   createRedemptionCode(input: { name: string; meta: BillingRedemptionCodeMeta; allowedUserIds?: string[] }): Promise<{ codeId: string; code: string }>;
   getRedemptionCode(codeId: string): Promise<BillingRedemptionCode | null>;
   findRedemptionCodes(meta: BillingRedemptionCodeMeta): Promise<BillingRedemptionCode[]>;

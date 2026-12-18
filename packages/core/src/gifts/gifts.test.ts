@@ -120,11 +120,29 @@ function setup(options: { failSealOnce?: boolean } = {}) {
     scheduleRecovery: async (job) => { scheduled.push(job.codeId); },
     onEvent: (event) => { events.push(event); },
   });
-  return { gifts, codes, debits, reversed, scheduled, notices: () => events.flatMap(giftNotices).map((item) => `${item.recipientId}:${item.payload.event}`) };
+  return { gifts, billing, codes, debits, reversed, scheduled, notices: () => events.flatMap(giftNotices).map((item) => `${item.recipientId}:${item.payload.event}`) };
 }
 
 const issue = (gifts: ReturnType<typeof setup>["gifts"], extra: { requestId?: string; recipientId?: string } = {}) =>
   gifts.issue({ requestId: extra.requestId ?? "req-1", userId: "alice", productKey: "gift_20", message: "  Happy   birthday ", recipientId: extra.recipientId });
+
+test("new gifts require a live product, but retries recover the original debit after withdrawal", async () => {
+  const { gifts, billing, codes, debits } = setup();
+  billing.resolveGiftProduct = async () => null;
+  await assert.rejects(issue(gifts), { code: "gift_product_invalid" });
+  assert.equal(codes.size, 0);
+  assert.equal(debits.size, 0);
+
+  billing.resolveGiftProduct = async () => ({ ...PRODUCT, amountUsd: 15 });
+  const gift = await issue(gifts);
+  assert.equal(gift.amountUsd, 15);
+  assert.equal(debits.get("gift:req-1:debit")?.amountUsd, 15);
+  const unavailable = async () => { throw new Error("Catalog unavailable"); };
+  billing.resolveGiftProduct = unavailable;
+  billing.getGiftCatalog = unavailable;
+  assert.equal((await issue(gifts)).id, gift.id);
+  assert.equal(codes.size, 1);
+});
 
 test("only the first claimant receives a link gift", async () => {
   const { gifts, notices } = setup();

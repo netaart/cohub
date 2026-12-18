@@ -137,15 +137,15 @@ If `send` ends with an uncertain error, retry with the printed `--request-id <uu
 Space Commerce models purchases with two building blocks:
 
 1. **Benefits** — what a buyer receives:
-   - **Feature (`feature`):** Access gate carrying a flat JSON metadata object (`string`, `number`, or `boolean` values). Name, description, status (`active` / `archived`), and metadata can be edited after creation.
+   - **Feature (`feature`):** Access gate carrying a flat JSON metadata object (`string`, `number`, or `boolean` values). Name, description, status (`active` / `archived`, archiving is permanent), and metadata can be edited after creation.
    - **Credits (`credits`):** Consumable Space-scoped integer credits (`amount` ≥ 1) with optional expiration (`expiresInDays` ≥ 1). Benefit type, credit amount, and expiry are **immutable** after creation.
 2. **Products** — what a buyer pays for:
    - One-time USD pricing only; minimum **$0.50** (up to 2 decimal places).
    - Optional **Include Cohub Balance** (`--cohub-balance-usd`): whole USD from **$1** up to the product price, credited directly to the buyer's platform balance upon purchase. The underlying Cohub Balance benefit is platform-managed and cannot be manually edited, bound, or unbound.
    - **Immutable fields:** System key (`productKey`), price (`amountUsd`), and included Cohub Balance **cannot be changed after creation**. To change price or included balance, archive the existing product and create a new versioned product (for example `pro_pack_v2`).
-   - **Mutable fields:** Name, description, `status` (`draft`, `active`, `archived`), and `visibility` (`public`, `private`). Draft products are hidden from buyers and cannot have benefits bound until active.
+   - **Mutable fields:** Name, description, `status` (`draft`, `active`, `archived`), and `visibility` (`public`, `private`). Draft products are hidden from buyers while you configure and bind benefits; archiving a product or benefit is permanent.
 
-Bind one or more active benefits to an active product so buyers receive them immediately when checkout completes.
+Bind one or more active benefits to a draft or active product so buyers receive them immediately when checkout completes.
 
 ### Link products to published Apps
 
@@ -198,7 +198,7 @@ cohub apps commerce orders get --app-id <app-id> --order-id <order-id>
 | Wallet recharge unavailable (`wallet_business_unavailable` or `wallet_unsupported_credits`) | The deployment does not have a separate Space Wallet billing business configured, or the wallet holds non-purchased/global grants. Usage continues on personal billing until the deployment configuration is fixed. |
 | **Space Settings → Commerce** shows **Managing commerce requires a Max plan**, or CLI returns 402/403 | Space Commerce requires both the Space **Host** role (`space.commerce.manage`) and an active **Max** plan (`space.commerce` entitlement). |
 | Cannot change a product's price, included Cohub Balance, or a credit benefit's amount | Prices, included Cohub Balance, and credit benefit amounts/expiry are immutable after creation. Archive the old item and create a new product or benefit with a new key. |
-| Binding a benefit fails on a draft product, or editing a Cohub Balance benefit returns 403 | Set the product to `active` before binding benefits. Platform-managed Cohub Balance benefits cannot be manually bound, unbound, or modified. |
+| Binding or unbinding a benefit fails on an archived product, or editing a Cohub Balance benefit returns 403 | Archived products and benefits are read-only, and products with active commitments cannot unbind benefits. Platform-managed Cohub Balance benefits cannot be manually bound, unbound, or modified. |
 | `cohub apps commerce` returns `app not found` or authorization denied | App Commerce endpoints only work on **published** Apps. If the App has `space` visibility, the caller must have `space.view` on that Space. |
 
 ## Next steps
