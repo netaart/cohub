@@ -287,7 +287,7 @@ async function insertOwnedSpaceRecord(
     await resolveSessionInitiatorLabelId(tx as unknown as typeof db, createdSpace.id, DEFAULT_SESSION_INITIATOR);
 
     if (input.machine) {
-      await holdMachineAccess(tx, input.machine.machine, input.machine.owned, input.user.uuid, input.machine.name);
+      await holdMachineAccess(tx, input.machine.machine, input.machine.owned, input.user.uuid, input.machine.name, true);
       await ensureMachineSpaceCapacity(tx, input.machine.machine.id, input.machine.name);
       await tx.insert(spaceSandboxes).values({
         spaceId: createdSpace.id,

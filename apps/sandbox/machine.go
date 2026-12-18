@@ -583,6 +583,7 @@ func canonicalRoot(root string) string {
 type folderOwnership struct {
 	SpaceID string `json:"spaceId"`
 	Root    string `json:"root"`
+	Binding string `json:"binding,omitempty"`
 }
 
 func (m *machine) ownershipPath() string {
@@ -628,9 +629,9 @@ func (m *machine) saveOwnership(owned []folderOwnership) {
 	}
 }
 
-func (m *machine) ownsFolder(owned []folderOwnership, spaceID, root string, info os.FileInfo) bool {
+func (m *machine) ownsFolder(owned []folderOwnership, spaceID, binding, root string, info os.FileInfo) bool {
 	for _, item := range owned {
-		if item.SpaceID != spaceID {
+		if item.SpaceID != spaceID || item.Binding != binding {
 			continue
 		}
 		if canonicalRoot(item.Root) == root {
@@ -695,7 +696,7 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 			binding: item.Binding,
 			info:    info,
 			active:  served != nil && served.root == root && served.binding == item.Binding,
-			owned:   m.ownsFolder(ownership, item.SpaceID, root, info),
+			owned:   m.ownsFolder(ownership, item.SpaceID, item.Binding, root, info),
 		})
 	}
 	var kept []candidate
@@ -730,12 +731,30 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 		}
 	}
 	wanted := make(map[string]wantedSpace, len(kept))
-	owned := make([]folderOwnership, 0, len(kept)+len(refused))
+	assigned := make(map[string]assignment, len(assignments))
+	for _, item := range assignments {
+		assigned[item.SpaceID] = item
+	}
+	owned := make([]folderOwnership, 0, len(kept)+len(ownership))
+	keptIDs := map[string]bool{}
 	for _, item := range kept {
 		wanted[item.spaceID] = wantedSpace{item.root, item.binding}
-		owned = append(owned, folderOwnership{SpaceID: item.spaceID, Root: item.root})
+		owned = append(owned, folderOwnership{SpaceID: item.spaceID, Root: item.root, Binding: item.binding})
+		keptIDs[item.spaceID] = true
 	}
-	m.saveOwnership(owned)
+	// Keep a Space's claim while its folder is unreachable; only an unbind or a
+	// rebind ends it.
+	for _, item := range ownership {
+		if keptIDs[item.SpaceID] {
+			continue
+		}
+		if current, ok := assigned[item.SpaceID]; ok && current.Binding == item.Binding {
+			owned = append(owned, item)
+		}
+	}
+	if !slices.Equal(ownership, owned) {
+		m.saveOwnership(owned)
+	}
 	m.router.mu.Lock()
 	var stale []*machineSpace
 	for id, served := range m.router.spaces {

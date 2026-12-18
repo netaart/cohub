@@ -442,11 +442,19 @@ export async function removeMachine(userId: string, name: string): Promise<strin
  * Holds the user's access to a machine, its owner's or a grant, for the rest of the transaction, so removing
  * the machine or ending the grant waits and then sees what the transaction added.
  */
-export async function holdMachineAccess(tx: Tx, machine: MachineRow, owned: boolean, userId: string, name: string): Promise<void> {
-  const [access] = owned
-    ? await tx.select({ id: machines.id }).from(machines).where(eq(machines.id, machine.id)).for("share")
-    : await tx.select({ id: machineGrants.machineId }).from(machineGrants)
-      .where(and(eq(machineGrants.machineId, machine.id), eq(machineGrants.granteeId, userId))).for("share");
+export async function holdMachineAccess(tx: Tx, machine: MachineRow, owned: boolean, userId: string, name: string, exclusive = false): Promise<void> {
+  if (exclusive) {
+    // Binding changes the machine's Space list as a whole, so they take turns on its row.
+    const [locked] = await tx.select({ id: machines.id }).from(machines).where(eq(machines.id, machine.id)).for("update");
+    if (!locked) throw new MachineRequestError(404, `No machine named "${name}"`);
+  }
+  if (owned) {
+    const [access] = await tx.select({ id: machines.id }).from(machines).where(eq(machines.id, machine.id)).for("share");
+    if (!access) throw new MachineRequestError(404, `No machine named "${name}"`);
+    return;
+  }
+  const [access] = await tx.select({ id: machineGrants.machineId }).from(machineGrants)
+    .where(and(eq(machineGrants.machineId, machine.id), eq(machineGrants.granteeId, userId))).for("share");
   if (!access) throw new MachineRequestError(404, `No machine named "${name}"`);
 }
 
@@ -483,7 +491,7 @@ export async function bindMachineSpace(userId: string, name: string, spaceId: st
   }
   const now = new Date();
   const updated = await db.transaction(async (tx) => {
-    await holdMachineAccess(tx, machine, owned, userId, name);
+    await holdMachineAccess(tx, machine, owned, userId, name, true);
     await ensureMachineSpaceCapacity(tx, machine.id, name, spaceId);
     return tx
       .update(spaceSandboxes)

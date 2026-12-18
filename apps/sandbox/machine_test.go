@@ -231,6 +231,23 @@ func TestMachineRemembersWhichSpaceOwnsAFolder(t *testing.T) {
 	for _, served := range m.router.spaces {
 		served.close()
 	}
+	// The folder goes away (an unplugged drive): the claim must survive a sync that cannot reach it.
+	if err := os.RemoveAll(alias); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(site); err != nil {
+		t.Fatal(err)
+	}
+	m.reconcile([]assignment{
+		{SpaceID: "space-1", Root: site, Binding: "one"},
+		{SpaceID: "space-2", Root: alias, Binding: "two"},
+	})
+	if err := os.MkdirAll(site, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(site, alias); err != nil {
+		t.Fatal(err)
+	}
 	// A restarted sandboxd handed the alias first must still serve the folder from space-1.
 	restarted := &machine{
 		configPath: configPath,
