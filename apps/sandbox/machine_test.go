@@ -274,3 +274,74 @@ func TestMachineRemembersWhichSpaceOwnsAFolder(t *testing.T) {
 		}
 	}
 }
+
+func TestMachineKeepsFolderClaimWhenOnlyItsLinkGoesAway(t *testing.T) {
+	base := t.TempDir()
+	allowed := filepath.Join(base, "projects")
+	site := filepath.Join(allowed, "site")
+	if err := os.MkdirAll(site, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(allowed, "alias")
+	if err := os.Symlink(site, alias); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	configPath := filepath.Join(base, "config", "machine.json")
+	if err := os.MkdirAll(filepath.Dir(configPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	m := &machine{
+		configPath: configPath,
+		hostname:   "test-host",
+		config:     machineConfig{Roots: []string{allowed}},
+		logger:     slog.New(slog.DiscardHandler),
+		router:     &machineRouter{spaces: map[string]*machineSpace{}},
+	}
+	defer func() {
+		for _, served := range m.router.spaces {
+			served.close()
+		}
+	}()
+	// space-z serves the folder through a link before space-a, with the lower id, names the real path.
+	serving := m.reconcile([]assignment{{SpaceID: "space-z", Root: alias, Binding: "z"}})
+	if len(serving) != 1 || serving[0].Error != "" {
+		t.Fatalf("serving = %+v", serving)
+	}
+	serving = m.reconcile([]assignment{
+		{SpaceID: "space-a", Root: site, Binding: "a"},
+		{SpaceID: "space-z", Root: alias, Binding: "z"},
+	})
+	for _, item := range serving {
+		if item.SpaceID == "space-a" && !strings.Contains(item.Error, "already serves this folder") {
+			t.Fatalf("space-a = %+v, want refused while space-z claims the folder", item)
+		}
+	}
+
+	if err := os.RemoveAll(alias); err != nil {
+		t.Fatal(err)
+	}
+	serving = m.reconcile([]assignment{
+		{SpaceID: "space-a", Root: site, Binding: "a"},
+		{SpaceID: "space-z", Root: alias, Binding: "z"},
+	})
+	for _, item := range serving {
+		if item.SpaceID == "space-a" && item.Error != "" {
+			t.Fatalf("space-a = %+v, want to serve while the link is away", item)
+		}
+	}
+	if err := os.Symlink(site, alias); err != nil {
+		t.Fatal(err)
+	}
+	serving = m.reconcile([]assignment{
+		{SpaceID: "space-a", Root: site, Binding: "a"},
+		{SpaceID: "space-z", Root: alias, Binding: "z"},
+	})
+	for _, item := range serving {
+		if item.SpaceID == "space-z" && item.Error != "" {
+			t.Fatalf("space-z = %+v, want its folder back once the link returns", item)
+		}
+		if item.SpaceID == "space-a" && !strings.Contains(item.Error, "already serves this folder") {
+			t.Fatalf("space-a = %+v, want refused again", item)
+		}
+	}
+}

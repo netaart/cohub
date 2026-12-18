@@ -419,7 +419,9 @@ export async function removeMachine(userId: string, name: string): Promise<strin
   let stoppedIds = new Set<string>();
   let unbound: string[] = [];
   const ended = await db.transaction(async (tx) => {
-    // Deleting first waits out a Space being bound or a command being run, so what follows sees it.
+    // Take the machine row first, as bindings do, then its grants and everything tied to it.
+    const [locked] = await tx.select({ id: machines.id }).from(machines).where(eq(machines.id, row.id)).for("update");
+    if (!locked) throw new MachineRequestError(404, `No machine named "${name}"`);
     await tx.delete(machineGrants).where(eq(machineGrants.machineId, row.id));
     await tx.delete(machines).where(eq(machines.id, row.id));
     unbound = (await tx.update(spaceSandboxes).set({ ...offlineSandbox(now), machineId: null, machineRoot: null, machineBinding: null })
@@ -447,6 +449,7 @@ export async function holdMachineAccess(tx: Tx, machine: MachineRow, owned: bool
     // Binding changes the machine's Space list as a whole, so they take turns on its row.
     const [locked] = await tx.select({ id: machines.id }).from(machines).where(eq(machines.id, machine.id)).for("update");
     if (!locked) throw new MachineRequestError(404, `No machine named "${name}"`);
+    if (owned) return;
   }
   if (owned) {
     const [access] = await tx.select({ id: machines.id }).from(machines).where(eq(machines.id, machine.id)).for("share");
@@ -627,6 +630,8 @@ export async function shareMachine(ownerId: string, name: string, rawUsername: s
  */
 async function endGrant(machineId: string, granteeId: string): Promise<boolean> {
   const ended = await db.transaction(async (tx) => {
+    const [locked] = await tx.select({ id: machines.id }).from(machines).where(eq(machines.id, machineId)).for("update");
+    if (!locked) return null;
     const removed = await tx
       .delete(machineGrants)
       .where(and(eq(machineGrants.machineId, machineId), eq(machineGrants.granteeId, granteeId)))

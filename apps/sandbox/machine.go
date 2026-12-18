@@ -629,16 +629,36 @@ func (m *machine) saveOwnership(owned []folderOwnership) {
 	}
 }
 
+func ownershipMatchesFolder(item folderOwnership, root string, info os.FileInfo) bool {
+	if canonicalRoot(item.Root) == root {
+		return true
+	}
+	other, err := os.Stat(item.Root)
+	return err == nil && os.SameFile(other, info)
+}
+
 func (m *machine) ownsFolder(owned []folderOwnership, spaceID, binding, root string, info os.FileInfo) bool {
 	for _, item := range owned {
-		if item.SpaceID != spaceID || item.Binding != binding {
-			continue
-		}
-		if canonicalRoot(item.Root) == root {
+		if item.SpaceID == spaceID && item.Binding == binding && ownershipMatchesFolder(item, root, info) {
 			return true
 		}
-		other, err := os.Stat(item.Root)
-		if err == nil && os.SameFile(other, info) {
+	}
+	return false
+}
+
+// claimedByOther reports a folder another Space still claims through an earlier
+// binding, even when that Space's path to it is missing right now (a link or a
+// drive away). The serving Space does not take over the claim.
+func (m *machine) claimedByOther(owned []folderOwnership, assigned map[string]assignment, spaceID, root string, info os.FileInfo) bool {
+	for _, item := range owned {
+		if item.SpaceID == spaceID {
+			continue
+		}
+		current, ok := assigned[item.SpaceID]
+		if !ok || current.Binding != item.Binding {
+			continue
+		}
+		if ownershipMatchesFolder(item, root, info) {
 			return true
 		}
 	}
@@ -662,8 +682,13 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 		info    os.FileInfo
 		active  bool
 		owned   bool
+		claimed bool
 	}
 	ownership := m.loadOwnership()
+	assigned := make(map[string]assignment, len(assignments))
+	for _, item := range assignments {
+		assigned[item.SpaceID] = item
+	}
 	refused := map[string]refusedSpace{}
 	candidates := make([]candidate, 0, len(assignments))
 	seenIDs := map[string]bool{}
@@ -697,6 +722,7 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 			info:    info,
 			active:  served != nil && served.root == root && served.binding == item.Binding,
 			owned:   m.ownsFolder(ownership, item.SpaceID, item.Binding, root, info),
+			claimed: m.claimedByOther(ownership, assigned, item.SpaceID, root, info),
 		})
 	}
 	var kept []candidate
@@ -731,16 +757,15 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 		}
 	}
 	wanted := make(map[string]wantedSpace, len(kept))
-	assigned := make(map[string]assignment, len(assignments))
-	for _, item := range assignments {
-		assigned[item.SpaceID] = item
-	}
 	owned := make([]folderOwnership, 0, len(kept)+len(ownership))
 	keptIDs := map[string]bool{}
 	for _, item := range kept {
 		wanted[item.spaceID] = wantedSpace{item.root, item.binding}
-		owned = append(owned, folderOwnership{SpaceID: item.spaceID, Root: item.root, Binding: item.binding})
 		keptIDs[item.spaceID] = true
+		if item.claimed {
+			continue
+		}
+		owned = append(owned, folderOwnership{SpaceID: item.spaceID, Root: item.root, Binding: item.binding})
 	}
 	// Keep a Space's claim while its folder is unreachable; only an unbind or a
 	// rebind ends it.
@@ -751,9 +776,6 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 		if current, ok := assigned[item.SpaceID]; ok && current.Binding == item.Binding {
 			owned = append(owned, item)
 		}
-	}
-	if !slices.Equal(ownership, owned) {
-		m.saveOwnership(owned)
 	}
 	m.router.mu.Lock()
 	var stale []*machineSpace
@@ -773,10 +795,12 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 	for id, item := range refused {
 		serving = append(serving, tunnel.Serving{SpaceID: id, Binding: item.binding, Error: item.reason})
 	}
+	failed := map[string]bool{}
 	for id, item := range wanted {
 		if m.router.space(id) == nil {
 			served, err := m.serve(id, item.root, item.binding)
 			if err != nil {
+				failed[id] = true
 				m.logger.Error("cannot serve Space", slog.String("spaceId", id), slog.String("root", item.root), slog.String("error", err.Error()))
 				serving = append(serving, tunnel.Serving{SpaceID: id, Binding: item.binding, Error: err.Error()})
 				continue
@@ -786,6 +810,12 @@ func (m *machine) reconcile(assignments []assignment) []tunnel.Serving {
 			m.router.mu.Unlock()
 		}
 		serving = append(serving, tunnel.Serving{SpaceID: id, Binding: item.binding})
+	}
+	if len(failed) > 0 {
+		owned = slices.DeleteFunc(owned, func(item folderOwnership) bool { return failed[item.SpaceID] })
+	}
+	if !slices.Equal(ownership, owned) {
+		m.saveOwnership(owned)
 	}
 	return serving
 }
