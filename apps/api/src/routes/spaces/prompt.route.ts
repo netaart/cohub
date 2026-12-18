@@ -463,7 +463,7 @@ router.post("/:id/prompt", async (c) => {
   }
   if (body?.mode === "create") {
     const generation = body.generation;
-    if (!generation?.model || !Array.isArray(generation.content) || generation.content.length === 0) {
+    if (!generation?.model || !Array.isArray(generation.content)) {
       return c.json({ message: "generation.model and generation.content are required" }, 400);
     }
     const count = generation.count == null ? undefined : generationCountSchema.safeParse(generation.count);

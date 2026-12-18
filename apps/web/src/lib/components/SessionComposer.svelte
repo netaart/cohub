@@ -68,6 +68,7 @@ import {
 	type VoiceCallError,
 	VoiceCallSession,
 } from "#lib/features/voice-call/voice-call.svelte.ts";
+import { allowsParameterOnlyGeneration } from "#lib/generation/generation-input.ts";
 import { haptic } from "#lib/haptics.ts";
 import {
 	canOpenHostPermissionSettings,
@@ -359,7 +360,12 @@ let resizeFrame: number | null = null;
 let textareaHeight = 0;
 
 const hasDraft = $derived(
-	hasVisibleDraftText(value) || attachments.length > 0 || headerHasDraft,
+	hasVisibleDraftText(value) ||
+		attachments.length > 0 ||
+		headerHasDraft ||
+		(mode === "generate" &&
+			generation &&
+			allowsParameterOnlyGeneration(generation.model, generation.parameters)),
 );
 const showAbort = $derived(Boolean(isRunning && !hasDraft));
 const submitDisabled = $derived(

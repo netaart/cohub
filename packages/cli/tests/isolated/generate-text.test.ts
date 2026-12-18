@@ -124,7 +124,7 @@ test("generate turns the prompt and --text values into ordered text blocks befor
   }
 });
 
-test("generate rejects a missing prompt or invalid --text values before sending", async () => {
+test("generate rejects invalid --text values before sending", async () => {
   const cases = [
     ["missing equals sign", "lyrics"],
     ["empty role", "=abc"],
@@ -139,7 +139,4 @@ test("generate rejects a missing prompt or invalid --text values before sending"
     assert.match(stderr, /Invalid --text/, `${label}: missing error`);
     assert.match(stderr, /--text <role>=<text>/, `${label}: error does not say what to pass`);
   }
-  const run = await runGenerate(["--model", "song2", "--async"]);
-  assert.equal(run.requests.length, 0);
-  assert.match(run.stderr.join(""), /prompt/);
 });
