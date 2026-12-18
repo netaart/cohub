@@ -1,5 +1,11 @@
 # @neta-art/cohub-cli
 
+## 10.54.1
+
+### Patch Changes
+
+- 78ebdb2: Allow `cohub generate` to submit empty content when an operation and an additional parameter are supplied. The server checks whether the selected model operation requires content.
+
 ## 10.54.0
 
 ### Minor Changes
