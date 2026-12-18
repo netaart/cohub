@@ -4,6 +4,7 @@ import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type { ContentBlock } from "@cohub/protocol/core";
 import { readSessionTurnOrigin, readTurnInitiator, type SessionTurnIntent, type SessionTurnRecord, type SessionTurnOrigin } from "@cohub/protocol/model";
+import type { UsageAttribution } from "@cohub/protocol/model-usage";
 import { isModelThinkingLevel, sameSystemPrompt, SYSTEM_PROMPT_MESSAGE_KIND, systemPromptClientMessageId, systemPromptContent, systemPromptMeta, USER_MENTION_URI_PREFIX, type SystemPrompt } from "@cohub/protocol";
 import { sessionMessages, sessionTurnSegments, sessionTurns, spaceSessions, spaces } from "@cohub/db";
 import { sanitizePostgresJsonValue } from "../content/sanitize.js";
@@ -469,13 +470,21 @@ export function createSessionServices(input: {
     startedAt: Date;
     provider: string;
     model: string;
+    attribution?: UsageAttribution | null;
   }) {
     return writeTurn({
       sessionId: voiceInput.sessionId,
       userUuid: voiceInput.userUuid,
       userContent: [{ type: "text", text: voiceInput.userText }],
       intent: "followup",
-      meta: { initiator: "human", clientMessageId: voiceInput.clientMessageId, userMessageId: randomUUID(), provider: voiceInput.provider, model: voiceInput.model },
+      meta: {
+        initiator: "human",
+        clientMessageId: voiceInput.clientMessageId,
+        userMessageId: randomUUID(),
+        provider: voiceInput.provider,
+        model: voiceInput.model,
+        ...(voiceInput.attribution ? { attribution: voiceInput.attribution } : {}),
+      },
       recorded: {
         kind: "voice",
         clientMessageId: voiceInput.clientMessageId,

@@ -754,6 +754,7 @@
 	"model_usage_op_decision": "决策",
 	"model_usage_op_generation": "生成",
 	"model_usage_op_speech": "朗读",
+	"model_usage_op_voice_call": "语音通话",
 	"model_usage_category_llm": "语言模型",
 	"model_usage_other": "其他",
 	"referral_share_subtitle": "与您一起共建的人分享 Cohub。",

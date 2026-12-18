@@ -121,8 +121,19 @@ export { CohubClient, createCohubClient } from "./client.js";
 export { WebsocketClient, createWebsocketClient } from "./websocket.js";
 export type { WebsocketClientState } from "./websocket.js";
 export { VoiceApi, VoiceInputClient, createVoiceInputClient } from "./voice-input.js";
-export { VoiceCall } from "./voice-call.js";
-export type { VoiceCallAgentStatus, VoiceCallCallbacks, VoiceCallErrorCode, VoiceCallOptions, VoiceCallState } from "./voice-call.js";
+export { VOICE_CALL_VOICES, VoiceCall } from "./voice-call.js";
+export type {
+  VoiceCallAgentStatus,
+  VoiceCallCallbacks,
+  VoiceCallContextItem,
+  VoiceCallErrorCode,
+  VoiceCallOptions,
+  VoiceCallSetup,
+  VoiceCallState,
+  VoiceCallToolHandler,
+  VoiceCallTools,
+  VoiceCallVoice,
+} from "./voice-call.js";
 export { UsersApi } from "./apis/users.js";
 export { AppsApi } from "./apis/apps.js";
 export { DesktopCommandsApi } from "./apis/desktop-commands.js";

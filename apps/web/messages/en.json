@@ -754,6 +754,7 @@
 	"model_usage_op_decision": "Decision",
 	"model_usage_op_generation": "Generation",
 	"model_usage_op_speech": "Read aloud",
+	"model_usage_op_voice_call": "Voice call",
 	"model_usage_category_llm": "Language model",
 	"model_usage_other": "Other",
 	"referral_share_subtitle": "Share Cohub with people you build with.",
