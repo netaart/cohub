@@ -115,7 +115,8 @@ export function parseAnswers(questions: Record<string, DecisionQuestion>, pairs:
       if (!Object.hasOwn(question.criteria, value)) return error("Invalid answer", `${key} takes one of: ${Object.keys(question.criteria).join(", ")}`);
       answers[key] = { type: "choice", choice: value };
     } else {
-      const index = /^\d+$/.test(value) ? Number(value) : question.criteria.indexOf(value);
+      const numeric = /^\d+$/.test(value) ? Number(value) : -1;
+      const index = numeric >= 0 && numeric < question.criteria.length ? numeric : question.criteria.indexOf(value);
       if (index < 0 || index >= question.criteria.length) return error("Invalid answer", `${key} takes 0-${question.criteria.length - 1} or a label`);
       answers[key] = { type: "score", score: index };
     }
