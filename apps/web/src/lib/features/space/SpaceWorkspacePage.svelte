@@ -222,6 +222,7 @@ import { createSpaceRealtimeController } from "./modules/space-realtime-controll
 import { createSpaceStatusController } from "./modules/space-status-controller.svelte.ts";
 import { createWindowManager } from "./modules/window-manager.svelte.ts";
 import {
+	buildSpaceFileWindowRoute,
 	encodeWindowParam,
 	readAppHash,
 	readWindowFromSearch,
@@ -2489,6 +2490,11 @@ async function openInlineFile(
 	if (filesColumnHidden) previewLayout.setFilesColumnHidden(false);
 	await windowManager.openFile(path, options);
 }
+async function openSpaceFile(path: string, fileSpaceId: string) {
+	if (fileSpaceId === spaceId)
+		return openWorkspaceFile(path, { preserveHistory: false });
+	await goto(buildSpaceFileWindowRoute(fileSpaceId, path));
+}
 async function openLinkedInlineFile(target: string | WorkspaceFileLinkTarget) {
 	if (typeof target === "string") await openWorkspaceFile(target);
 	else await openWorkspaceFile(target.path, { position: target.position });
@@ -3348,7 +3354,7 @@ const spaceFileDomainProps = $derived.by<
 	onDownloadNode: handleDownloadNode,
 	onUploadFiles: handleUploadFiles,
 	onInsertPathReference: insertPathReference,
-	onOpenInlineFile: openInlineFile,
+	onOpenSpaceFile: openSpaceFile,
 	onOpenWorkspaceFile: (path) =>
 		openWorkspaceFile(path, { preserveHistory: false }),
 	onOpenFileWith: (path) => void openFileWith(path),

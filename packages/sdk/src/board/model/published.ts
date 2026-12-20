@@ -6,6 +6,7 @@ export type PublishedBoard = {
 	title: string;
 	document: BoardDocument;
 	assetSource: BoardAssetSource;
+	boardApps: ReadonlyMap<string, string>;
 	externalUrls: string[];
 };
 
@@ -17,14 +18,17 @@ export function parsePublishedBoard(manifest: unknown, manifestUrl: string): Pub
 	if (!parsed.ok) throw new Error("Published Board document is invalid.");
 	const base = new URL(".", manifestUrl);
 	const urls = new Map<string, string>();
+	const boardApps = new Map<string, string>();
 	for (const asset of value.assets)
 		if (asset.status === "captured" && asset.artifactPath)
 			urls.set(asset.sourcePath, new URL(asset.artifactPath, base).href);
+		else if (asset.status === "board" && asset.appRef) boardApps.set(asset.sourcePath, asset.appRef);
 	return {
 		boardId: value.snapshot.id,
 		title: value.snapshot.title,
 		document: parsed.document,
 		assetSource: { resolveFile: async (path) => (urls.has(path) ? { url: urls.get(path) as string } : null) },
+		boardApps,
 		externalUrls: value.externalUrls ?? [],
 	};
 }

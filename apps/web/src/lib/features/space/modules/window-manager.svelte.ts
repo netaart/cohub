@@ -13,6 +13,7 @@ import {
 	isValidAppKey,
 	isValidDisplayKey,
 	isValidPortKey,
+	workspaceFileWindow,
 } from "./window-route.ts";
 import type { WorkspaceAppOpenContext } from "./workspace-app-context.ts";
 
@@ -359,6 +360,8 @@ export function createWindowManager(options: WindowManagerOptions) {
 			source?: WindowNavigationSource;
 		} = {},
 	) {
+		if (workspaceFileWindow(path).kind === "board")
+			return openBoard(path, { syncUrl: opts.syncUrl, source: opts.source });
 		const syncUrl = opts.syncUrl ?? true;
 		const hadPreview = Boolean(currentRef());
 		const ref = { kind: "file" as const, key: path };

@@ -21,10 +21,12 @@ import {
 } from "@cohub/protocol";
 import { BOARD_SCRIPT_MAX_BYTES } from "@cohub/protocol/board-script-modules";
 import { mimeTypeForPath } from "@cohub/protocol/fs";
-import { collectBoardPublishReferences } from "./board-dependencies.js";
+import { collectBoardPublishReferences, linkBoardApps } from "./board-dependencies.js";
 import type { Job } from "bullmq";
 import { captureBoardSnapshots } from "@cohub/core/board";
 import { isSpaceSuspended } from "@cohub/core/permissions";
+import { apps, appVersions, spaces, userProfiles } from "@cohub/db";
+import { and, desc, eq, ilike, isNotNull } from "drizzle-orm";
 import { db } from "../../../db.js";
 import { config } from "../../../config.js";
 import { registerSystemJob } from "../../registry.js";
@@ -877,6 +879,38 @@ function createByteBudget(limit: number) {
   };
 }
 
+async function publishBoardLinks(spaceId: string, paths: readonly string[]): Promise<AppBoardAsset[]> {
+  if (!paths.length) return [];
+  const published = await db
+    .select({
+      slug: apps.slug,
+      targetRef: appVersions.targetRef,
+      spaceSlug: spaces.slug,
+      username: userProfiles.username,
+    })
+    .from(apps)
+    // An App's target can change without a new version; match what it serves.
+    .innerJoin(appVersions, eq(appVersions.id, apps.currentVersionId))
+    .innerJoin(spaces, eq(spaces.id, apps.spaceId))
+    .innerJoin(userProfiles, eq(userProfiles.userUuid, spaces.userUuid))
+    .where(
+      and(
+        eq(apps.spaceId, spaceId),
+        eq(apps.status, "published"),
+        eq(apps.visibility, "public"),
+        eq(appVersions.contentKind, "board"),
+        ilike(appVersions.targetRef, "%.board"),
+        isNotNull(spaces.slug),
+        isNotNull(userProfiles.username),
+      ),
+    )
+    .orderBy(desc(appVersions.createdAt));
+  return linkBoardApps(
+    paths,
+    published.map((app) => ({ ref: `${app.username}/${app.spaceSlug}/${app.slug}`, targetRef: app.targetRef })),
+  );
+}
+
 async function writeAppBoardAsset(input: {
   spaceId: string;
   appSlug: string;
@@ -918,7 +952,7 @@ async function writeAppBoardAsset(input: {
     }
     return pending;
   };
-  const { files: dependencyPaths, urls: externalUrls } = await collectBoardPublishReferences(
+  const { files: dependencyPaths, boards: boardPaths, urls: externalUrls } = await collectBoardPublishReferences(
     snapshot,
     {
       async module(path) {
@@ -975,7 +1009,7 @@ async function writeAppBoardAsset(input: {
     version: 1,
     sourcePath: input.sourcePath,
     snapshot,
-    assets,
+    assets: [...assets, ...(await publishBoardLinks(input.spaceId, boardPaths))],
     ...(externalUrls.length ? { externalUrls } : {}),
   };
   const body = `${JSON.stringify(manifest)}\n`;

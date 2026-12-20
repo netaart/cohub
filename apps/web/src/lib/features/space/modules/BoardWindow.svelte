@@ -50,8 +50,7 @@ type Props = {
 	onActivateWindow: (kind: Window["kind"], key: string) => void;
 	onCloseWindow: (kind: Window["kind"], key: string) => void;
 	onViewStateChange?: (state: BoardRuntimeViewState) => void;
-	/** Open a workspace file in the window panel (file cards route here). */
-	onOpenFile?: (path: string) => void | Promise<void>;
+	onOpenFile?: (path: string, spaceId: string) => void | Promise<void>;
 	/** Open a task detail view (task cards route here). */
 	onOpenTask?: (taskRunId: string, spaceId?: string) => void | Promise<void>;
 	onOpenApp?: (app: { appId: string; name: string }) => void;
@@ -192,7 +191,7 @@ const boardRuntimeModulePromise = $derived.by(() => {
 						onPlayback={playDocument || !live ? undefined : (command) => onPlayback(board.boardId as string, command)}
 						onRetrySync={() => onRetrySave(board.boardId as string)}
 						{onViewStateChange}
-						{onOpenFile}
+						onOpenFile={onOpenFile && ((path) => onOpenFile(path, checkpointId ? spaceId : home))}
 						{onOpenTask}
 						{onOpenApp}
 						{onOpenSession}

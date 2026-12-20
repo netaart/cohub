@@ -58,7 +58,7 @@ $effect(() => {
 			boardId="dev-depth"
 			{document}
 			playback={null}
-			scope={{ kind: "app", appId: "dev-depth", assetSource }}
+			scope={{ kind: "app", appId: "dev-depth", assetSource, boardApps: new Map() }}
 			{mode}
 			launch={parseBoardLaunch(page.url.hash)}
 			{isMobile}

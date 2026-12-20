@@ -14,11 +14,13 @@ import {
 	readBoardManifestCache,
 	writeBoardManifestCache,
 } from "#lib/cache/repositories/board-repo.ts";
+import { buildSpaceFileWindowRoute } from "#lib/features/space/modules/window-route.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { useCompactShell } from "#lib/layout/compact-shell.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import { subscribeSpaceBoardFileChanged } from "#lib/space-config.ts";
+import { goto } from "$app/navigation";
 
 type Props = {
 	spaceId: string;
@@ -114,6 +116,11 @@ $effect(() => {
 	};
 });
 
+function openFile(home: string, file: string) {
+	if (home === spaceId) navigate({ kind: "file", spaceId: home, path: file });
+	else void goto(buildSpaceFileWindowRoute(home, file));
+}
+
 function navigate(target: AppNavigationTarget) {
 	void onNavigationOpen?.(
 		buildAppNavigationOpenMessage({ requestId: crypto.randomUUID(), target }),
@@ -143,7 +150,7 @@ function navigate(target: AppNavigationTarget) {
 				onCommit={(patch) => replica.apply(patch)}
 				onPlayback={(command) => sdk.boards.byId(id).control(command)}
 				onRetrySync={() => replica.retry()}
-				onOpenFile={(file) => navigate({ kind: "file", spaceId: home, path: file })}
+				onOpenFile={(file) => openFile(home, file)}
 				onOpenTask={(taskRunId, taskSpaceId) => navigate({ kind: "task", spaceId: taskSpaceId ?? home, taskRunId })}
 				onOpenSession={(sessionId, sessionSpaceId) => navigate({ kind: "session", spaceId: sessionSpaceId, sessionId })}
 				onOpenApp={(app) => navigate({ kind: "app", ref: app.appId })}

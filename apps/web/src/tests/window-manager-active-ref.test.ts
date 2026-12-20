@@ -349,6 +349,15 @@ test("route hydration adopts each preview kind without writing the URL back", as
 	}
 });
 
+test("opening a .board path as a file opens it as a Board", async () => {
+	const { controller, urls } = createHarness();
+	await controller.openFile("plans/main.board");
+
+	const board = { kind: "board", key: "plans/main.board" };
+	assert.deepEqual(controller.currentRef(), board);
+	assert.deepEqual(urls.at(-1), board);
+});
+
 test("the route that follows a context teardown survives", async () => {
 	const { controller, urls } = createHarness();
 	await controller.openFile("docs/a.md");

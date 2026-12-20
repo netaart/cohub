@@ -293,12 +293,14 @@ Publishing captures Space file dependencies and lists remote references in
 itself: glTF buffers and images. Remote media remains live and can change
 or disappear; it is not an immutable captured asset. A published Board never
 needs access to the original Space to resolve a URL. Automatic remote capture
-and proxying are not part of this behavior.
+and proxying are not part of this behavior. A `.board` file card is a link, not
+a dependency: publishing records the public App that publishes the same path in
+the Board's Space at that moment, if any, and never uploads the link file.
 
 A published Board browses like the editor without writing: pan, zoom, scripts,
 animations and their playback bar, media and models in place, App cards, export, and a
-menu to open, copy, focus or link. Files open as captured, and task cards open
-their featured result. Each viewer's view is remembered on their device. A URL
+menu to open, copy, focus or link. Files open as captured, `.board` cards open
+the App publishing that Board, and task cards open their featured result. Each viewer's view is remembered on their device. A URL
 fragment opens it at an item, a view or a moment of an animation:
 `#focus=<itemId>`, `#view=<x>,<y>,<zoom>` (the world point at the center) or
 `#play=<animationId>&t=<ms>`; **Copy link to this view** writes one.
@@ -599,7 +601,9 @@ created it is its home: its relative file paths and script modules resolve there
 new generations land there by default, and its members can view and edit it. A
 `.board` file is a link holding the id, so any Space can link the same Board;
 copying the file links it again, and deleting it leaves the Board in place. A link
-grants no access. Reads report the home as `spaceId`.
+grants no access. Reads report the home as `spaceId`. A file card on a Board opens
+its file in the Board's home, so a `.board` card opens its Board there, never its
+JSON.
 
 ## Reading
 

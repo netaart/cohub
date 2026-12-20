@@ -1,9 +1,11 @@
 <script lang="ts">
-import type {
-	BoardPatch,
-	BoardPlaybackCommand,
-	BoardPlaybackSnapshot,
+import {
+	type BoardPatch,
+	type BoardPlaybackCommand,
+	type BoardPlaybackSnapshot,
+	isBoardPath,
 } from "@cohub/protocol";
+import { buildAppNavigationOpenMessage } from "@cohub/protocol/app-navigation";
 import type { BoardReaction } from "@cohub/protocol/realtime";
 import {
 	type BoardCameraState,
@@ -160,6 +162,7 @@ import BoardStage from "#lib/components/board/BoardStage.svelte";
 import BoardTextEditor from "#lib/components/board/BoardTextEditor.svelte";
 import BoardZoomMenu from "#lib/components/board/BoardZoomMenu.svelte";
 import Spinner from "#lib/components/Spinner.svelte";
+import { publicAppHref } from "#lib/features/app/cohub-host.ts";
 import { generationPromptFromContent } from "#lib/generation/generation-input.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -749,10 +752,26 @@ function openMediaSource(src: string) {
 }
 
 async function openFile(path: string) {
-	if (onOpenFile && !linked) return onOpenFile(path);
+	if (onOpenFile) return onOpenFile(path);
+	if (isBoardPath(path)) return openPublishedBoard(path);
 	const url = (await resolvedAssetSource.resolveFile(path))?.url;
 	if (url) window.open(url, "_blank", "noopener,noreferrer");
 	else showNotice(m.board_file_not_published({}, { locale }));
+}
+
+async function openPublishedBoard(path: string) {
+	const ref = scope.kind === "app" ? scope.boardApps.get(path) : undefined;
+	if (!ref) return showNotice(m.board_link_not_published({}, { locale }));
+	const opened = await onNavigationOpen?.(
+		buildAppNavigationOpenMessage({
+			requestId: crypto.randomUUID(),
+			target: { kind: "app", ref },
+		}),
+	);
+	if (opened?.handled) return;
+	const href = publicAppHref({ kind: "app", ref });
+	if (href) window.open(href, "_blank", "noopener,noreferrer");
+	else showNotice(m.board_link_not_published({}, { locale }));
 }
 
 function openTaskRun(taskRunId: string) {

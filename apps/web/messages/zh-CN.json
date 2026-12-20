@@ -2257,6 +2257,7 @@
 	"board_reaction_spark": "闪光",
 	"board_reaction_confetti": "撒花",
 	"board_file_not_published": "该文件未随画布发布。",
+	"board_link_not_published": "该画布未发布。",
 	"board_select": "选择",
 	"board_redo": "重做",
 	"board_reference": "引用",

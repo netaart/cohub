@@ -37,7 +37,12 @@ export type BoardScope =
 			checkpointId: string;
 			assetSource: BoardAssetSource;
 	  }
-	| { kind: "app"; appId: string; assetSource: BoardAssetSource };
+	| {
+			kind: "app";
+			appId: string;
+			assetSource: BoardAssetSource;
+			boardApps: ReadonlyMap<string, string>;
+	  };
 
 export type BoardCommitHandler = (
 	patch: BoardPatch,
