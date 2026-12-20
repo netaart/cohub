@@ -63,7 +63,13 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
     },
   });
   if (!outcome) return null;
-  if (outcome.blocked) throw new GenerationGateError(403, "generation_blocked", outcome.blocked.reason);
+  if (outcome.blocked) {
+    if (outcome.blockedAskIds.length) {
+      await consumeGenerationPermits(db, { askIds: outcome.blockedAskIds, by: outcome.taskRunId })
+        .catch((error: unknown) => logger.error("[generations] failed to consume a blocked confirmation", { askIds: outcome.blockedAskIds, error }));
+    }
+    throw new GenerationGateError(403, "generation_blocked", outcome.blocked.reason);
+  }
   if (outcome.asked) {
     const { path, ask, data } = outcome.asked;
     await input.openSession?.();

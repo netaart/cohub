@@ -21,6 +21,8 @@ export type GenerationHooksOutcome = {
   blocked: { path: string; reason: string } | null;
   asked: GenerationHookAsked | null;
   permitAskIds: string[];
+  /** Answered asks handed to the hook that blocked; they must be consumed so the stale answer is not reused forever. */
+  blockedAskIds: string[];
 };
 
 export type GenerationHooksRunInput = {
@@ -56,6 +58,7 @@ export function createGenerationHooksService(deps: Pick<PromptHooksServiceDepend
       let blocked: GenerationHooksOutcome["blocked"] = null;
       let asked: GenerationHookAsked | null = null;
       const permitAskIds: string[] = [];
+      const blockedAskIds: string[] = [];
 
       for (const definition of hooks) {
         const { path } = definition;
@@ -95,6 +98,7 @@ export function createGenerationHooksService(deps: Pick<PromptHooksServiceDepend
         runs.push(run);
         audit.push({ ...run, exitCode: execution.exitCode, stdout: execution.stdout, stderr: execution.stderr });
         if (run.status === "blocked" || (run.status === "failed" && (definition.onError === "block" || ask))) {
+          if (ask && run.status === "blocked") blockedAskIds.push(ask.id);
           blocked = { path, reason: run.error ?? "Blocked by generation hook" };
           break;
         }
@@ -103,7 +107,7 @@ export function createGenerationHooksService(deps: Pick<PromptHooksServiceDepend
 
       void deps.recordTaskRun({ taskRunId, event, userId: ownerUserId, runs: audit, durationMs: Math.max(0, Date.now() - startedAt), blocked })
         .catch((error: unknown) => logger.warn(`[GenerationHooks] failed to record task run ${taskRunId}: ${error instanceof Error ? error.message : String(error)}`));
-      return { taskRunId, runs, blocked, asked, permitAskIds: blocked || asked ? [] : permitAskIds };
+      return { taskRunId, runs, blocked, asked, permitAskIds: blocked || asked ? [] : permitAskIds, blockedAskIds };
     },
   };
 }
