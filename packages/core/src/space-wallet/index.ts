@@ -1,5 +1,6 @@
-import { COHUB_BILLING_POLICY, createBillingUsageGate, COHUB_BILLING_TOKEN_TYPES, type BillingOperations, type BillingUsageGate, type BillingUsageGateInput, type BillingUsageRecordInput, type BillingUsageRecordResult, type SpaceWalletBillingOperations } from "@cohub/billing";
+import { COHUB_BILLING_POLICY, createBillingUsageGate, COHUB_BILLING_TOKEN_TYPES, type BillingCreditStatus, type BillingOperations, type BillingUsageGate, type BillingUsageGateInput, type BillingUsageRecordInput, type BillingUsageRecordResult, type SpaceWalletBillingOperations } from "@cohub/billing";
 import type { UsageAttribution } from "@cohub/protocol/model-usage";
+import type { GenerationReservePayer } from "../generation-billing/index.js";
 import { tagUsageReason } from "../model-usage/reason.js";
 import { spaceWalletCustomerId } from "./customer.js";
 import { walletCreditsUsable } from "./policy.js";
@@ -33,6 +34,7 @@ const WALLET_MINIMUM_USD = COHUB_BILLING_POLICY.spaceWalletMinimumBalanceUsd;
 export function createSpaceWalletBilling(input: {
   billing: BillingOperations;
   walletBilling: SpaceWalletBillingOperations;
+  readHeldUsd: (payer: GenerationReservePayer) => Promise<number>;
   trialCredit: Pick<TrialCreditGuard, "allows">;
   warn?: (message: string, context: Record<string, unknown>) => void;
   /** Usage the caller would not be charged for skips the balance gate. */
@@ -41,20 +43,36 @@ export function createSpaceWalletBilling(input: {
   const { billing, walletBilling } = input;
   const emptyWallets = new Map<string, number>();
   const pending = new Map<string, Promise<unknown>>();
+
+  async function available(credit: BillingCreditStatus, payer: GenerationReservePayer) {
+    if (!(credit.netUsd > 0)) return credit;
+    const held = await input.readHeldUsd(payer).catch((error) => {
+      input.warn?.("Generation holds unavailable, using ledger balance", { payer, error });
+      return 0;
+    });
+    return held > 0 ? { ...credit, netUsd: Math.max(0, Number((credit.netUsd - held).toFixed(8))) } : credit;
+  }
+
+  const personalCredit: BillingOperations["getCreditStatus"] = async (args) =>
+    available(await billing.getCreditStatus(args), { type: "personal", id: args.userId });
   const personalGate = createBillingUsageGate({
-    operations: billing,
+    operations: {
+      get status() { return billing.status; },
+      getCreditStatus: personalCredit,
+    },
     onEvaluationError: (error, request) => input.warn?.("Personal billing preflight failed", { spaceId: request.spaceId, error }),
   });
 
   async function creditFor(spaceId: string) {
     if ((emptyWallets.get(spaceId) ?? 0) > Date.now()) return null;
-    const credit = await walletBilling.getCreditStatus({ userId: spaceWalletCustomerId(spaceId), createCustomer: false });
+    const id = spaceWalletCustomerId(spaceId);
+    const credit = await walletBilling.getCreditStatus({ userId: id, createCustomer: false });
     if (credit.netUsd <= 0) {
       const oldest = emptyWallets.keys().next().value;
       if (emptyWallets.size >= 512 && oldest) emptyWallets.delete(oldest);
       emptyWallets.set(spaceId, Date.now() + 5_000);
     }
-    return credit;
+    return available(credit, { type: "space_wallet", id });
   }
 
   async function walletAllows(request: BillingUsageGateInput & { spaceId: string }) {
@@ -92,7 +110,7 @@ export function createSpaceWalletBilling(input: {
       const preview = await walletBilling.preflightUsage({ userId: spaceWalletCustomerId(spaceId), tokenType, usageType: usage.usageType, estimatedAmountUsd: walletAmountUsd });
       if (preview.allowed && preview.shortfall === 0) return { payer: "space_wallet", depleted: credit.netUsd - walletAmountUsd < WALLET_MINIMUM_USD };
     }
-    const { netUsd } = await billing.getCreditStatus({ userId: usage.userId, tokenType, grants: "none" });
+    const { netUsd } = await personalCredit({ userId: usage.userId, tokenType, grants: "none" });
     if (!Number.isFinite(netUsd)) throw new Error("Billing returned a non-finite personal balance");
     if (netUsd > 0) return { payer: "personal", depleted: netUsd <= usage.amountUsd };
     return { payer: "space_wallet", depleted: true };

@@ -41,6 +41,7 @@ registerTask(GENERATION_BILLING_RETRY_TASK_TYPE, async (job: Job) => {
       console.info("[GenerationReserve] skipped the billing retry of a failed task", { taskRunId: data.taskRunId, payerType: data.payer });
       return { status: "skipped", reason: "task_failed", taskRunId: data.taskRunId };
     }
+    if (task?.status !== "completed") throw new Error("Generation result is not persisted yet");
   }
 
   const result = await spaceWalletBilling.recordUsage({

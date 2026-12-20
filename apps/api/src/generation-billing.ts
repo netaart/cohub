@@ -25,10 +25,11 @@ import {
 import { taskRuns } from "@cohub/db";
 import { loadGenerationBillingConfig, resolveGenerationBillingReserve } from "@cohub/infra/config-runtime/generation-billing";
 import { createLogger } from "@cohub/infra/logging";
-import type { GenerationPricingSnapshot } from "@cohub/protocol/generation";
+import type { GenerationContentBlock, GenerationPricingSnapshot } from "@cohub/protocol/generation";
 import { eq } from "drizzle-orm";
 import { config } from "./config.js";
 import { db } from "./db/index.js";
+import { referenceVideoSeconds } from "./generations/output-references.js";
 import { redisBestEffortCommandClient } from "./redis.js";
 import { spaceWalletBilling, trialCredit } from "./space-wallet-billing.js";
 import { usagePricing } from "./usage-pricing.js";
@@ -60,7 +61,25 @@ export type GenerationAdmission = {
   pricing: GenerationPricingSnapshot;
 };
 
+export type GenerationReserve = { usd: number; renewable: boolean } | null;
+
+export async function resolveGenerationReserve(
+  input: { model: string; userId: string; content: GenerationContentBlock[] },
+  parameters?: Record<string, unknown>,
+): Promise<GenerationReserve> {
+  const rules = await loadGenerationBillingConfig(config.platformConfigRoot, (error) => {
+    logger.error("[Billing] invalid generation billing config", { error });
+  });
+  const renewable = !!rules.reserves.get(input.model.trim())?.usdPerSecond;
+  const referenceSeconds = renewable && parameters?.duration === -1
+    ? await referenceVideoSeconds(input.userId, input.content)
+    : undefined;
+  const usd = resolveGenerationBillingReserve(rules, input.model, parameters, referenceSeconds);
+  return usd === null ? null : { usd, renewable };
+}
+
 type AdmissionInput = {
+  reserve: GenerationReserve;
   taskRunId: string;
   userId: string;
   spaceId: string;
@@ -110,16 +129,12 @@ export async function admitGenerations(input: Omit<AdmissionInput, "taskRunId"> 
   return admissions;
 }
 
-export async function quoteGenerationUsd(input: { userId: string; model: string; provider: string | null; usageType: string; count: number }): Promise<number | null> {
-  const reserveConfig = await loadGenerationBillingConfig(config.platformConfigRoot, (error) => {
-    logger.error("[Billing] invalid generation billing config", { error });
-  });
-  const reserveCap = resolveGenerationBillingReserve(reserveConfig, input.model);
-  if (reserveCap === null) return null;
+export async function quoteGenerationUsd(input: { userId: string; model: string; provider: string | null; usageType: string; count: number; reserve: GenerationReserve }): Promise<number | null> {
+  if (!input.reserve) return null;
   const quote = await usagePricing.quote({ userId: input.userId, usageType: input.usageType, model: input.model, provider: input.provider, modelDiscounts: true });
   const pricing: GenerationPricingSnapshot = { resolvedAt: quote.resolvedAt, personal: quote.personal, spaceWallet: quote.spaceWallet, quota: null };
   if (isPricingSnapshotFree(pricing)) return 0;
-  return Number((applyPricingMultiplier(reserveCap, snapshotMultiplier(pricing, "personal")) * input.count).toFixed(6));
+  return Number((applyPricingMultiplier(input.reserve.usd, snapshotMultiplier(pricing, "personal")) * input.count).toFixed(6));
 }
 
 async function admitPriced(input: AdmissionInput, quote: PricingQuote, evaluateGate: (input: AdmissionInput) => Promise<BillingAccessDecision>): Promise<GenerationAdmission> {
@@ -158,12 +173,8 @@ async function admitPriced(input: AdmissionInput, quote: PricingQuote, evaluateG
 async function admitBalance(input: AdmissionInput, pricing: GenerationPricingSnapshot, evaluateGate: (input: AdmissionInput) => Promise<BillingAccessDecision>): Promise<Omit<GenerationAdmission, "pricing">> {
   if (isPricingSnapshotFree(pricing)) return { decision: ALLOWED, hold: null };
 
-  const reserveConfig = await loadGenerationBillingConfig(config.platformConfigRoot, (error) => {
-    logger.error("[Billing] invalid generation billing config", { error });
-  });
-  const reserveCap = resolveGenerationBillingReserve(reserveConfig, input.model);
-  const amountUsd = reserveCap === null ? 0 : applyPricingMultiplier(reserveCap, snapshotMultiplier(pricing, "personal"));
-  if (amountUsd > 0 && billingOperations.status.configured) {
+  const amountUsd = applyPricingMultiplier(input.reserve?.usd ?? 0, snapshotMultiplier(pricing, "personal"));
+  if (input.reserve && amountUsd > 0 && billingOperations.status.configured) {
     try {
       const result = await generationReserveHolds.hold({
         taskRunId: input.taskRunId,
@@ -174,7 +185,8 @@ async function admitBalance(input: AdmissionInput, pricing: GenerationPricingSna
         model: input.model,
         usageType: input.usageType,
         amountUsd,
-        walletAmountUsd: applyPricingMultiplier(reserveCap, snapshotMultiplier(pricing, "space_wallet")),
+        renewable: input.reserve.renewable,
+        walletAmountUsd: applyPricingMultiplier(input.reserve.usd, snapshotMultiplier(pricing, "space_wallet")),
       });
       if (result.status === "blocked") throw result.error;
       return { decision: ALLOWED, hold: result.hold };

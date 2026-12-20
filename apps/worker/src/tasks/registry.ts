@@ -11,7 +11,7 @@ import { createLogger } from "@cohub/infra/logging";
 import { failGenerationSession } from "./generation-session.js";
 import { settleTurnSpeechTask } from "./turn-speech.js";
 import { parseGenerationReserveHold } from "@cohub/core/generation-billing";
-import { GENERATION_BILLING_RETRY_TASK_TYPE, isGenerationTaskType } from "@cohub/protocol/generation";
+import { GENERATION_BILLING_RETRY_TASK_TYPE, isGenerationTaskType, type GenerationTaskResult } from "@cohub/protocol/generation";
 import { generationReserveHolds, releaseSuspendedGeneration } from "../generation-billing.js";
 
 
@@ -136,6 +136,7 @@ export const registerTask = (type: string, handler: TaskHandler) => {
       }
     }
 
+    const hold = isGenerationTaskType(job.name) ? parseGenerationReserveHold(payload.data?.reserveHold) : null;
     try {
       if (suspended) throw new UnrecoverableError("Space suspended");
       const result = await handler(job, { taskRunId });
@@ -151,6 +152,10 @@ export const registerTask = (type: string, handler: TaskHandler) => {
         .where(eq(taskRuns.jobId, jobId))
         .returning();
       if (taskRun) {
+        const billing = (result as GenerationTaskResult | undefined)?.billing;
+        if (hold && billing?.reason !== "record_failed") {
+          await generationReserveHolds.release(taskRunId, hold.payer, "charged");
+        }
         await dispatchTaskUpdated({
           task: taskRun,
           changed: ["status", "result", "finishedAt"],
@@ -160,7 +165,6 @@ export const registerTask = (type: string, handler: TaskHandler) => {
       return result;
     } catch (error) {
       if (isGenerationTaskType(job.name)) {
-        const hold = parseGenerationReserveHold(payload.data?.reserveHold);
         if (suspended) await releaseSuspendedGeneration(taskRunId, payload);
         else if (hold) await generationReserveHolds.release(taskRunId, hold.payer, "task_failed");
         await failGenerationSession({ taskRunId, payload, error }).catch((sessionError) => {

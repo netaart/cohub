@@ -4,9 +4,10 @@ import { createPlatformConfigFile } from "./platform-config-file.js";
 
 const CONFIG_PATH = join("platform", ".cohub", "billing", "generation-reserves.yaml");
 
+type ReserveRule = { reserveUsd: number; usdPerSecond?: ReadonlyMap<string, number> };
+
 export type GenerationBillingConfig = {
-  /** Model id to reserve cap in USD. Only listed models are prepaid. */
-  reserves: ReadonlyMap<string, number>;
+  reserves: ReadonlyMap<string, ReserveRule>;
 };
 
 const EMPTY_CONFIG: GenerationBillingConfig = { reserves: new Map() };
@@ -26,7 +27,7 @@ export function parseGenerationBillingConfig(rawText: string): GenerationBilling
   if (models === undefined) return EMPTY_CONFIG;
   if (!isRecord(models)) throw new Error("Generation billing config models must be an object");
 
-  const reserves = new Map<string, number>();
+  const reserves = new Map<string, ReserveRule>();
   for (const [model, value] of Object.entries(models)) {
     const id = model.trim();
     if (!id) throw new Error("Generation billing config contains an empty model id");
@@ -37,7 +38,20 @@ export function parseGenerationBillingConfig(rawText: string): GenerationBilling
     if (typeof reserveUsd !== "number" || !Number.isFinite(reserveUsd) || reserveUsd <= 0) {
       throw new Error(`Generation billing config reserveUsd for ${id} must be a positive number`);
     }
-    reserves.set(id, Number(reserveUsd.toFixed(8)));
+    let usdPerSecond: Map<string, number> | undefined;
+    if (value.usdPerSecond !== undefined) {
+      if (!isRecord(value.usdPerSecond) || !Object.keys(value.usdPerSecond).length) {
+        throw new Error(`Expected a resolution to USD per second map for ${id}`);
+      }
+      usdPerSecond = new Map();
+      for (const [resolution, rate] of Object.entries(value.usdPerSecond)) {
+        if (!resolution.trim() || typeof rate !== "number" || !Number.isFinite(rate) || rate <= 0) {
+          throw new Error(`Invalid resolution or USD per second for ${id}`);
+        }
+        usdPerSecond.set(resolution.trim().toLowerCase(), rate);
+      }
+    }
+    reserves.set(id, { reserveUsd: Number(reserveUsd.toFixed(8)), usdPerSecond });
   }
   return { reserves };
 }
@@ -45,8 +59,17 @@ export function parseGenerationBillingConfig(rawText: string): GenerationBilling
 export function resolveGenerationBillingReserve(
   config: GenerationBillingConfig,
   model: string,
+  parameters?: Record<string, unknown>,
+  referenceSeconds?: number,
 ): number | null {
-  return config.reserves.get(model.trim()) ?? null;
+  const rule = config.reserves.get(model.trim());
+  if (!rule) return null;
+  const { resolution, duration } = parameters ?? {};
+  const rate = typeof resolution === "string" && rule.usdPerSecond?.get(resolution.trim().toLowerCase());
+  const seconds = duration === -1 ? referenceSeconds : duration;
+  return rate && typeof seconds === "number" && Number.isFinite(seconds) && seconds > 0
+    ? Number((rate * seconds).toFixed(8))
+    : rule.reserveUsd;
 }
 
 const file = createPlatformConfigFile({ path: CONFIG_PATH, parse: parseGenerationBillingConfig, empty: EMPTY_CONFIG });

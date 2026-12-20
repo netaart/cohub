@@ -2,6 +2,7 @@ import { createLogger } from "@cohub/infra/logging";
 import { Hono, type Context } from "hono";
 import * as z from "zod";
 import { BillingAccessBlockedError, serializeBillingBlocked } from "@cohub/billing";
+import { spaceWalletBilling } from "../../space-wallet-billing.js";
 import { attachSandboxPublicEndpoints } from "../../sandbox-public-network.js";
 import type {
   PersistMessageInput,
@@ -276,6 +277,23 @@ router.get("/:id/sandbox", async (c) => {
 
   const sandbox = await getSpaceSandboxBySpaceId(spaceId);
   return c.json({ sandbox: attachSandboxPublicEndpoints(sandbox) });
+});
+
+const roundBillingSchema = z.object({
+  userId: z.string().min(1), sessionId: z.uuid(), turnId: z.uuid(),
+  provider: z.string().min(1), model: z.string().min(1),
+});
+
+router.post("/:spaceId/round-billing", async (c) => {
+  const forbidden = ensureInternalRequest(c);
+  if (forbidden) return forbidden;
+  const body = roundBillingSchema.safeParse(await c.req.json().catch(() => null));
+  if (!body.success) return c.json({ message: "Invalid billing request" }, 400);
+  const decision = await spaceWalletBilling.gate.evaluate({
+    ...body.data, spaceId: c.req.param("spaceId"), usageKind: "llm.turn", source: "agent_llm_call",
+  });
+  if (decision.status === "blocked") return c.json(serializeBillingBlocked(new BillingAccessBlockedError(decision)), 402);
+  return c.body(null, 204);
 });
 
 // POST /internal/spaces/:spaceId/sessions/:sessionId/info

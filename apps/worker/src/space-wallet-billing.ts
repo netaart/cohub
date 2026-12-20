@@ -1,9 +1,10 @@
 import { billingOperations, spaceWalletBillingOperations } from "@cohub/billing";
+import { readGenerationHeldUsd } from "@cohub/core/generation-billing";
 import { createSpaceWalletBilling, createTrialCreditGuard } from "@cohub/core/space-wallet";
 import { isFreeLlmUsage } from "@cohub/core/usage-pricing";
 import { createLogger } from "@cohub/infra/logging";
 import { db } from "./db.js";
-import { redisCommandClient } from "./redis.js";
+import { redisBestEffortCommandClient, redisCommandClient } from "./redis.js";
 import { usagePricing } from "./usage-pricing.js";
 
 const logger = createLogger({ serviceName: "cohub-worker" });
@@ -20,6 +21,7 @@ export const trialCredit = createTrialCreditGuard({
 export const spaceWalletBilling = createSpaceWalletBilling({
   billing: billingOperations,
   walletBilling: spaceWalletBillingOperations,
+  readHeldUsd: (payer) => readGenerationHeldUsd(redisBestEffortCommandClient, payer),
   trialCredit,
   warn,
   isFreeUsage: isFreeLlmUsage(usagePricing),

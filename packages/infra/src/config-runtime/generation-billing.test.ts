@@ -26,6 +26,18 @@ models:
   assert.equal(parseGenerationBillingConfig("models: {}").reserves.size, 0);
 });
 
+test("per-second reserves use output resolution and a known duration, otherwise the fixed reserve", () => {
+  const config = parseGenerationBillingConfig("models: { video: { reserveUsd: 2, usdPerSecond: { 720p: 0.2, 1080p: 0.4 } } }");
+  const reserve = (resolution: string, duration: number, reference?: number) =>
+    resolveGenerationBillingReserve(config, "video", { resolution, duration }, reference);
+  assert.equal(reserve("1080P", 15), 6);
+  assert.equal(reserve("720p", 4), 0.8);
+  assert.equal(reserve("720p", -1, 6), 1.2);
+  assert.equal(reserve("720p", -1), 2);
+  assert.equal(reserve("unknown", 15), 2);
+  assert.throws(() => parseGenerationBillingConfig("models: { video: { reserveUsd: 2, usdPerSecond: { 720p: -1 } } }"));
+});
+
 test("an invalid generation billing config keeps the last valid whitelist", async () => {
   const root = await mkdtemp(join(tmpdir(), "generation-billing-"));
   try {

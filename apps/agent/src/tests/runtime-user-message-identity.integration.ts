@@ -31,6 +31,7 @@ type Call = { kind: string; turnId?: string; userMessageId?: string; continuedBy
 const calls: Call[] = [];
 const claims: ClaimedTurnBatch[] = [];
 const abortEvents = new Map<string, AgentTurnAbortEvent>();
+let hasHold = false;
 let beforePrompt: ((turnId: string) => void) | null = null;
 const contextMessages = new Map<string, RuntimeContextMessage[]>();
 const systemPromptLoads: string[] = [];
@@ -43,8 +44,9 @@ function textOf(content: unknown) {
 const unavailable = () => { throw new Error("db unavailable in test"); };
 const query = { from: () => query, innerJoin: () => query, where: () => query, orderBy: async () => [] };
 mock.module("../db.js", { exports: { db: { select: () => query } } });
-mock.module("../redis.js", { exports: { redis: {}, sendOutput: async () => {}, publishRealtimeEnvelope: async () => {} } });
+mock.module("../redis.js", { exports: { redis: { exists: async () => Number(hasHold) }, sendOutput: async () => {}, publishRealtimeEnvelope: async () => {} } });
 mock.module("../api.js", { exports: {
+  checkRoundBilling: async () => ({ status: "blocked", netUsd: 0 }),
   getSpace: async () => ({ space: { userUuid: null } }),
   getSpaceSandbox: unavailable, recoverSpaceSandbox: unavailable, createSessionImageUpload: unavailable,
 } });
@@ -133,7 +135,7 @@ const readTool: AgentTool = {
 };
 
 const { processAgentTurnJob, getActiveSessionHandles } = await import("../processor.js");
-const { clearActiveAbortEvent, requestActiveTurnStop } = await import("../active-turns.js");
+const { clearActiveAbortEvent, getActiveAbortEvent, requestActiveTurnStop } = await import("../active-turns.js");
 
 function sse(events: Array<Record<string, unknown>>) {
   return events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join("");
@@ -377,6 +379,18 @@ function blockingReply(onRequest: () => void) {
 }
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+test("a tool reserving the remaining balance stops the next paid model request", async (t) => {
+  const sessionId = crypto.randomUUID();
+  const owner = makeTurn(sessionId, "video");
+  t.after(() => { duringTool = null; hasHold = false; clearActiveAbortEvent(owner.id); });
+  replies = [() => toolReply("tool-hold")];
+  duringTool = async () => { hasHold = true; };
+  await run(sessionId, [owner]);
+  assert.equal(upstream.length, 1);
+  assert.equal(getActiveAbortEvent(owner.id)?.reason, "billing");
+  assert.deepEqual(kinds("abort", "fail"), [{ kind: "abort", turnId: owner.id }]);
+});
 
 test("a steer lets the running tool finish and continues with the steer Turn", async () => {
   const sessionId = crypto.randomUUID();

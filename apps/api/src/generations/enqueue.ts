@@ -15,6 +15,7 @@ import {
   GenerationBillingUnavailableError,
   GenerationPricingUnavailableError,
   releaseGenerationAdmission,
+  resolveGenerationReserve,
   type GenerationAdmission,
 } from "../generation-billing.js";
 import { enqueueTask } from "../tasks.js";
@@ -78,15 +79,17 @@ export async function enqueueGenerations(input: EnqueueGenerationInput & { count
   const usageType = resolveGenerationUsageType(declaration.category);
   const context = { userId: input.userId, spaceId: input.spaceId, model: input.model };
 
+  const reserve = await resolveGenerationReserve(input, parameters);
   const requestedIds = input.taskRunIds ?? Array.from({ length: input.count ?? 1 }, () => crypto.randomUUID());
   const permit = input.gate ? await gateGeneration({
     userId: input.userId, spaceId: input.spaceId, sessionId: input.sessionId ?? null, model: input.model, provider: declaration.adapter?.type ?? null,
-    usageType, parameters: parameters ?? {}, content: input.content, count: requestedIds.length, requestSource: input.requestSource ?? null, caller: input.gate.caller,
+    usageType, reserve, parameters: parameters ?? {}, content: input.content, count: requestedIds.length, requestSource: input.requestSource ?? null, caller: input.gate.caller,
   }) : null;
   let admissions: GenerationAdmission[];
   try {
     admissions = await admitGenerations({
       taskRunIds: requestedIds,
+      reserve,
       userId: input.userId,
       spaceId: input.spaceId,
       sessionId: input.sessionId ?? null,

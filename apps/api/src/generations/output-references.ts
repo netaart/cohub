@@ -26,14 +26,8 @@ function outputMetaByUrl(outputs: unknown[], urls: ReadonlySet<string>): Map<str
   return metaByUrl;
 }
 
-export async function resolveOutputReferences(
-  userId: string,
-  content: GenerationContentBlock[],
-): Promise<GenerationContentBlock[]> {
-  const urls = new Set(content.flatMap((block) => unresolvedModelUrl(block) ?? []));
-  if (urls.size === 0) return content;
-
-  const rows = await db
+async function recentOutputs(userId: string, type: "3d" | "video", urls: ReadonlySet<string>) {
+  return db
     .select({ output: sql<unknown>`${taskRuns.result}->'output'` })
     .from(taskRuns)
     .where(and(
@@ -42,14 +36,37 @@ export async function resolveOutputReferences(
       gt(taskRuns.createdAt, new Date(Date.now() - OUTPUT_REFERENCE_WINDOW_MS)),
       eq(taskRuns.status, "completed"),
       or(...[...urls].map((url) =>
-        sql`${taskRuns.result} @> ${JSON.stringify({ output: [{ type: "3d", source: { url } }] })}::jsonb`)),
+        sql`${taskRuns.result} @> ${JSON.stringify({ output: [{ type, source: { url } }] })}::jsonb`)),
     ))
     .orderBy(desc(taskRuns.createdAt))
     .limit(MAX_REFERENCED_TASKS)
     .catch((error: unknown) => {
-      logger.warn("[generations] failed to resolve 3d output references", { userId, error });
+      logger.warn("[generations] failed to resolve output references", { userId, type, error });
       return [];
     });
+}
+
+// Only a matching provider output can supply a duration for billing. Input metadata is caller-controlled.
+export async function referenceVideoSeconds(userId: string, content: GenerationContentBlock[]) {
+  const videos = content.filter((block) => block.type === "video");
+  const source = videos[0]?.source;
+  if (videos.length !== 1 || source?.type !== "url") return;
+  const [row] = await recentOutputs(userId, "video", new Set([source.url]));
+  if (!Array.isArray(row?.output)) return;
+  const video = (row.output as GenerationContentBlock[]).find((block) =>
+    block.type === "video" && block.source.type === "url" && block.source.url === source.url);
+  const seconds = video?.meta?.duration;
+  return typeof seconds === "number" ? seconds : undefined;
+}
+
+export async function resolveOutputReferences(
+  userId: string,
+  content: GenerationContentBlock[],
+): Promise<GenerationContentBlock[]> {
+  const urls = new Set(content.flatMap((block) => unresolvedModelUrl(block) ?? []));
+  if (urls.size === 0) return content;
+
+  const rows = await recentOutputs(userId, "3d", urls);
   const metaByUrl = outputMetaByUrl(rows.map((row) => row.output), urls);
   if (metaByUrl.size === 0) return content;
 

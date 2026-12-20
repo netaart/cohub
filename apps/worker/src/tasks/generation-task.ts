@@ -16,7 +16,6 @@ import type { Job } from "bullmq";
 import { chargedBy } from "@cohub/core/model-usage";
 import { parseGenerationReserveHold, refundGenerationQuota } from "@cohub/core/generation-billing";
 import { pricedReason } from "@cohub/core/usage-pricing";
-import { generationReserveHolds } from "../generation-billing.js";
 import { createGenerationClient, GenerationConfigError } from "@neta-art/generation";
 import { createGenerationDeclarationLoader } from "@cohub/infra/config-runtime/generation-declarations";
 import {
@@ -377,19 +376,6 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
       payer: data.reserveHold?.payer.type ?? null,
       usage: providerUsage,
     });
-    if (data.reserveHold) {
-      // An uncommitted charge keeps its hold; the billing retry releases it once the debit lands, else the TTL does.
-      if (billing.status === "skipped" && billing.reason === "record_failed") {
-        console.info("[GenerationReserve] kept until the billing retry charges", {
-          taskRunId,
-          payerType: data.reserveHold.payer.type,
-          payerId: data.reserveHold.payer.id,
-          amountUsd: billing.amountUsd,
-        });
-      } else {
-        await generationReserveHolds.release(taskRunId, data.reserveHold.payer, "charged");
-      }
-    }
     if (billing.status === "skipped" && billing.reason === "missing_cost") {
       console.warn("[Billing] generation completed without provider cost", {
         userId,

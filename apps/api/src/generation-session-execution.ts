@@ -17,7 +17,7 @@ import { enqueueTask } from "./tasks.js";
 import { onTurnSettled } from "./turn-settled.js";
 import { defaultJobRetention } from "@cohub/infra/bullmq";
 import { gateGeneration, releaseGenerationGate } from "./generations/gate.js";
-import { admitGenerations, GenerationBillingUnavailableError, GenerationPricingUnavailableError, releaseGenerationAdmission, type GenerationAdmission } from "./generation-billing.js";
+import { admitGenerations, GenerationBillingUnavailableError, GenerationPricingUnavailableError, releaseGenerationAdmission, resolveGenerationReserve, type GenerationAdmission } from "./generation-billing.js";
 import type { UsageAttribution } from "@cohub/protocol/model-usage";
 
 async function retryDatabaseOperation<T>(operation: () => Promise<T>, attempts = 3): Promise<T> {
@@ -108,13 +108,15 @@ export async function createGenerationSessionExecution(input: {
   const provider = declaration.adapter?.type ?? null;
   const taskRunIds = Array.from({ length: input.count ?? 1 }, () => crypto.randomUUID());
   const [firstTaskId] = taskRunIds as [string, ...string[]];
+  const reserve = await resolveGenerationReserve(input, parameters);
   const permit = await gateGeneration({
+    reserve,
     userId: input.userId, spaceId: input.spaceId, sessionId, model: input.model, provider, usageType,
     parameters: parameters ?? {}, content: input.content, count: taskRunIds.length, requestSource: input.requestSource ?? null, caller: null, openSession,
   });
   let admissions: GenerationAdmission[];
   try {
-    admissions = await admitGenerations({ taskRunIds, userId: input.userId, spaceId: input.spaceId, sessionId: requestedSessionId, appId: input.appId ?? null, model: input.model, provider, usageType, parameters });
+    admissions = await admitGenerations({ reserve, taskRunIds, userId: input.userId, spaceId: input.spaceId, sessionId: requestedSessionId, appId: input.appId ?? null, model: input.model, provider, usageType, parameters });
   } catch (error) {
     await releaseGenerationGate(permit);
     if (error instanceof GenerationPricingUnavailableError) throw new GenerationSessionExecutionError(503, "generation_pricing_unavailable", "Generation pricing is temporarily unavailable.");

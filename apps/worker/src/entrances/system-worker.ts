@@ -21,6 +21,7 @@ import { getTracer, extractTrace } from "@cohub/infra/tracing/propagator";
 import { assertRequiredConfig, config } from "../config.js";
 import { getRegisteredSystemJobs, getSystemJobHandler } from "../system/registry.js";
 import { SANDBOX_IDLE_REAPER_JOB } from "../system/jobs/sandbox-idle-reaper/types.js";
+import { GENERATION_RESERVE_RENEW_JOB } from "../system/jobs/generation-reserve-renew.js";
 import { SPACE_SUSPENSION_JOB } from "../system/space-suspensions.js";
 import { ASK_SYSTEM_JOBS } from "@cohub/protocol";
 import { startSystemReferralRewardRetryLoop } from "../system/referral-reward-retry.js";
@@ -113,6 +114,9 @@ const systemWorker = new Worker(COHUB_SYSTEM_QUEUE, processor, {
 const systemQueue = new Queue(COHUB_SYSTEM_QUEUE, { connection });
 await systemQueue.upsertJobScheduler(SPACE_SUSPENSION_JOB, { every: 5_000 }, {
   name: SPACE_SUSPENSION_JOB, data: {}, opts: { ...defaultJobRetention, removeOnComplete: true },
+});
+await systemQueue.upsertJobScheduler(GENERATION_RESERVE_RENEW_JOB, { every: 2 * 60_000 }, {
+  name: GENERATION_RESERVE_RENEW_JOB, data: {}, opts: { ...defaultJobRetention, removeOnComplete: true },
 });
 await systemQueue.upsertJobScheduler(ASK_SYSTEM_JOBS.sweep, { every: 30_000 }, {
   name: ASK_SYSTEM_JOBS.sweep, data: {}, opts: { ...defaultJobRetention, removeOnComplete: true },

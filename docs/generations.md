@@ -168,10 +168,9 @@ See the full examples:
 
 ## Generation reserve holds
 
-Expensive models can require their reserve to fit the payer's balance before the
-task is enqueued. A hold is a submission-time defense, not a charge: the task is
-still charged once after success through the regular path, so the actual cost
-is what the user pays. Only models listed in the platform config are affected.
+The API reserves an estimated amount for each configured model before enqueue.
+The provider's actual cost determines the final charge. Holds affect available
+balance without changing the billing ledger.
 
 Config path: `<platformConfigRoot>/platform/.cohub/billing/generation-reserves.yaml`
 
@@ -186,32 +185,32 @@ models:
     reserveUsd: 17.10  # $0.57/s × 30s
 ```
 
-See [`docs/examples/generation-billing-reserves.yaml`](./examples/generation-billing-reserves.yaml).
-`reserveUsd` is the list price before the user's model discount.
+See [the example config](./examples/generation-billing-reserves.yaml).
+For a video model, add `usdPerSecond` alongside `reserveUsd` to opt into
+duration pricing and renewal. The keys are case-insensitive resolutions.
+The API multiplies the rate by the validated output duration, then applies
+the payer's existing discount and uncovered quota fraction. For `duration: -1`,
+a single reference video URL can supply the duration from the same user's
+completed output in the last three days. An unknown duration or resolution
+uses `reserveUsd`. Caller-supplied video metadata never sets the price.
 
-Behavior:
+- Redis admits each hold atomically against the payer's net balance less live
+  holds. The Space wallet is tried first when usable. A shortfall returns 402.
+- Shared usage checks and payer selection subtract each payer's own holds.
+  The Agent rechecks before subsequent platform model calls when holds exist.
+  Free requests keep their exemption. Pinned charges keep their payer.
+- The system worker renews per-second holds every two minutes while the job is
+  queued, running, or awaiting a billing retry. The five-minute expiry cleans up
+  abandoned holds. Fixed-only models keep the original five-minute lifetime.
+- The worker releases a successful hold after saving the result and settling
+  billing. A pending debit retains the hold through retries. Failure, queued
+  cancellation and enqueue rollback also release it.
+- Redis outages fall back to the regular gate. Delayed charges and calls whose
+  cost is unknown at admission can still cause overage. Invalid configuration
+  keeps the last valid rules.
 
-- Holds live in Redis, one hash per payer. A Lua script admits a hold only if the
-  payer's balance covers it on top of their live holds, so concurrent submissions
-  cannot oversubscribe the balance. The Space wallet is tried first when usable.
-- Insufficient balance rejects with 402 (reserve, available, shortfall) before the
-  task is enqueued.
-- Success charges the actual cost and releases the hold; failure, cancellation of
-  a queued turn, or an enqueue failure release it too.
-- A hold expires after five minutes, so a hold a crashed worker never released
-  cannot block the payer for long. Tasks running longer stop being counted, which
-  may let a later submission overdraw the balance. Expiry or Redis data loss never
-  moves money; it only stops counting that amount for new submissions. If Redis is
-  unavailable, submissions fall back to the regular usage gate.
-- Models absent from the config keep the existing path. An invalid config is
-  logged and the last valid one stays in effect; it never blocks other models.
-
-Troubleshooting: every step logs under `[GenerationReserve]` with `taskRunId`,
-payer, and USD amounts — `held` (balance and other live holds), `blocked`
-(available and shortfall), `released` (`reason`, `found`), `kept until the billing
-retry charges`, plus warnings when Redis is unavailable or a release fails. Live
-holds of a payer are in the Redis hash `generation:reserve-holds:<personal|space_wallet>:<payerId>`
-(`HGETALL`; each value is `<amount in 1e-8 USD>|<expiresAtMs>`).
+Logs use `[GenerationReserve]`. Each `generation:reserve-holds:<personal|space_wallet>:<payerId>`
+hash maps task IDs to `<amount in 1e-8 USD>|<expiresAtMs>`.
 
 ## CLI
 

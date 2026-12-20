@@ -4,7 +4,7 @@ import { createDisabledBillingOperations, type BillingUsageRecordInput } from "@
 import { createSpaceWalletBilling, spaceWalletCustomerId } from "./index.js";
 
 const request = { spaceId: "space", userId: "user", amountUsd: 0.5, usageType: "generation.llm", sourceId: "message", operationId: "llm:message" };
-function setup(balance: number, options: { enabled?: boolean; previewFails?: boolean; debitFails?: boolean; personal?: number; trialAllows?: boolean } = {}) {
+function setup(balance: number, options: { enabled?: boolean; previewFails?: boolean; debitFails?: boolean; personal?: number; trialAllows?: boolean; held?: Record<string, number> } = {}) {
   const debits: BillingUsageRecordInput[] = [];
   const queries: string[] = [];
   const warnings: string[] = [];
@@ -37,8 +37,22 @@ function setup(balance: number, options: { enabled?: boolean; previewFails?: boo
     },
   };
   const trialCredit = { allows: async () => options.trialAllows ?? true };
-  return { service: createSpaceWalletBilling({ billing, walletBilling, trialCredit, warn: (message) => warnings.push(message) }), debits, queries, warnings };
+  const readHeldUsd = async ({ id }: { id: string }) => options.held?.[id] ?? 0;
+  return { service: createSpaceWalletBilling({ billing, walletBilling, trialCredit, readHeldUsd, warn: (message) => warnings.push(message) }), debits, queries, warnings };
 }
+
+test("gates and payer selection see live holds without caching a reserved wallet as empty", async () => {
+  const wallet = spaceWalletCustomerId("space");
+  const held = { user: 10, [wallet]: 5 };
+  const { service } = setup(5, { personal: 10, held });
+  const prompt = { ...request, usageKind: "llm.turn", source: "session_prompt" };
+  assert.equal((await service.gate.evaluate(prompt)).status, "blocked");
+  held.user = 8.8;
+  assert.equal((await service.gate.evaluate(prompt)).netUsd, 1.2);
+  assert.equal((await service.recordUsage(request)).payer, "personal");
+  held[wallet] = 0;
+  assert.equal((await service.recordUsage(request)).payer, "space_wallet");
+});
 
 test("disabled wallets preserve personal billing without provider wallet calls", async () => {
   const fixture = setup(10, { enabled: false });

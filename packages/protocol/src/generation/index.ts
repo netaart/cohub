@@ -75,6 +75,7 @@ export type GenerationTaskData = {
 export type GenerationReserveHold = {
   payer: { type: "personal" | "space_wallet"; id: string };
   amountUsd: number;
+  renewable?: boolean;
 };
 
 export type GenerationModelDiscountSnapshot = {
