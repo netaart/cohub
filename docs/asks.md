@@ -115,7 +115,8 @@ local input, so running the same command again sends the same request. Outside a
 - **Answering** is for that person only (403 `ask_not_answerer`). Execution tokens, App sessions and
   preview sessions cannot answer anyone's Ask (403 `ask_answer_requires_person`), so an agent, hook
   or App never answers in a person's name.
-- **Cancelling** is for the asker or the person asked.
+- **Cancelling** is for the asker or the person asked. Execution tokens, App sessions and preview
+  sessions cannot cancel an Ask (403 `ask_cancel_requires_person`).
 - **Continuing** runs as the original actor under current permissions: a follow-up as the person
   asked, a held message as its sender, each re-checked when it runs. `answeredBy` records who
   confirmed.

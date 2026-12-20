@@ -100,6 +100,10 @@ router.post("/:id/sessions/:sessionId/asks/:askId/answer", limit, async (c) => {
 router.post("/:id/sessions/:sessionId/asks/:askId/cancel", async (c) => {
   const scope = await sessionScope(c, "session.view");
   if (scope instanceof Response) return scope;
+  // An agent, hook or App acting for someone must not dismiss a person's question.
+  if (getExecutionPrincipal(c) || getAppSessionPrincipal(c) || getPreviewSessionPrincipal(c)) {
+    return c.json({ code: "ask_cancel_requires_person", message: "Asks are cancelled by a person, not an agent" }, 403);
+  }
   const askId = c.req.param("askId");
   if (!requireValidId(askId)) return c.json({ code: "ask_not_found", message: "Ask not found" }, 404);
   try {
