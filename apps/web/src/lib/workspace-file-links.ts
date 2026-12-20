@@ -16,6 +16,13 @@ export type NormalizeWorkspaceFileLinkOptions = {
 };
 
 const SCHEME_PATTERN = /^[a-zA-Z][a-zA-Z\d+.-]*:/;
+const WORKSPACE_FILE_URL_PREFIX =
+	/^file:\/\/(?:localhost)?(?=\/workspace(?:[/?#]|$))/i;
+
+export function canonicalWorkspaceHref(href: string) {
+	return href.replace(WORKSPACE_FILE_URL_PREFIX, "");
+}
+
 function stripQueryAndHash(value: string) {
 	const queryIndex = value.indexOf("?");
 	const hashIndex = value.indexOf("#");
@@ -91,7 +98,7 @@ export function normalizeWorkspaceFileLinkTarget(
 	href: string,
 	options: NormalizeWorkspaceFileLinkOptions = {},
 ): WorkspaceFileLinkTarget | null {
-	const raw = href.trim();
+	const raw = canonicalWorkspaceHref(href.trim());
 	if (!raw || raw.startsWith("#")) return null;
 	if (raw.startsWith("//")) return null;
 
