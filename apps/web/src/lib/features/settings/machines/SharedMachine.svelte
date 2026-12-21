@@ -10,6 +10,7 @@ import { sdk } from "#lib/sdk.ts";
 import { machineUserLabel } from "./format.ts";
 import MachineRuns from "./MachineRuns.svelte";
 import MachineSpaces from "./MachineSpaces.svelte";
+import MachineTransfer from "./MachineTransfer.svelte";
 import ServeFolder from "./ServeFolder.svelte";
 
 const { machine, locale }: { machine: SharedMachine; locale: Locale } =
@@ -69,13 +70,15 @@ async function leave() {
 		<MachineSpaces {machine} {locale} />
 	{/if}
 
-	{#if picking && machine.online}
-		<ServeFolder {machine} {locale} onclose={() => (picking = false)} />
-	{:else if machine.online}
-		<button type="button" class="secondary-key mt-3 h-10 px-3 text-[12px] sm:h-8" onclick={() => (picking = true)}>{m.machines_serve_folder({}, { locale })}</button>
+	{#if machine.online}
+		<div class="mt-3 flex flex-wrap items-center gap-1.5">
+			<button type="button" class="secondary-key h-10 px-3 text-[12px] sm:h-8" aria-expanded={picking} onclick={() => (picking = !picking)}>{m.machines_serve_folder({}, { locale })}</button>
+			<MachineTransfer {machine} {locale} />
+		</div>
+		{#if picking}
+			<ServeFolder {machine} {locale} onclose={() => (picking = false)} />
+		{/if}
 	{/if}
 
-	{#if machine.runs.length > 0}
-		<MachineRuns runs={machine.runs} {locale} />
-	{/if}
+	<MachineRuns {machine} {locale} />
 </li>

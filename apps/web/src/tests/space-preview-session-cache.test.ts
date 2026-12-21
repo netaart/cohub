@@ -5,13 +5,18 @@ import { createSpacePreviewSessionCache } from "../lib/space-preview-session-cac
 test("reuses a valid preview session without loading", async () => {
 	let now = 1_000;
 	const cache = createSpacePreviewSessionCache(() => now);
-	cache.remember("space-a", { token: "token-a", expiresIn: 600 });
+	cache.remember("space-a", {
+		token: "token-a",
+		expiresIn: 600,
+		origin: "https://preview.example.org",
+	});
 	let loads = 0;
 	const session = await cache.get("space-a", async () => {
 		loads += 1;
 		return { token: "unexpected", expiresIn: 600 };
 	});
 	assert.equal(session.token, "token-a");
+	assert.equal(session.origin, "https://preview.example.org");
 	assert.equal(loads, 0);
 	now += 541_000;
 	assert.equal(cache.read("space-a"), null);

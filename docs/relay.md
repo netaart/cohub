@@ -27,6 +27,7 @@ only verifies them.
 | Kind | Claims | Used for |
 | --- | --- | --- |
 | `machine` | `sub` machine id | `GET /machine` (WebSocket); the API issues it for the machine's credential |
+| `preview` | `sub` user, `mid`, `host`, `target` | bootstrap one isolated origin for a Space binding or one HTTP port |
 | `peer` | `sub` actor, `mid` machine id, `space`, `scope`, `run?` | `/spaces/:space/files`, `/spaces/:space/session`; with an empty `space`, `/machines/:mid/folders`, and with `run`, `/machines/:mid/runs/:run/output` |
 | `control` | `sub` machine id | `POST /internal/machines/:id/evict`, `/reconnect`, `/sync` and `/runs`, from the API |
 
@@ -49,6 +50,26 @@ A file response keeps only the machine's content, range and validator headers. T
 `content-security-policy: sandbox`, `nosniff`, `no-store`, `referrer-policy: no-referrer` and
 `content-disposition` (inline only for audio and video without `download=1`), and allows any origin,
 since the link itself is the credential.
+
+## Previews and machine tools
+
+Route **both** `RELAY_URL` and its wildcard subdomains to this Worker, with HTTPS and a certificate
+covering both. For example, `relay.example.org` and `*.relay.example.org`. Use a dedicated domain that
+does not receive parent-domain application cookies. A workers.dev URL alone is not sufficient. Locally
+`127.0.0.1` uses `p-<uuid>.localhost` on the same port. Include the preview wildcard in any embedding CSP.
+
+`POST /api/spaces/:id/preview-session` returns an `origin` for machine Spaces. The browser opens
+`/s/:spaceId/<path>?token=...` on that origin. The Worker checks the signed host, exchanges the token
+for an HttpOnly, partitioned cookie and redirects to the clean URL. HTML, scripts and Range requests
+go directly through the tunnel. The machine checks the binding on every request. The old preview host
+redirects authorized machine requests, but continues serving non-machine previews itself.
+
+Owners can list allowed ports (`ports:read`) and open a 10-minute preview at the root of a fresh origin.
+Keep the bootstrap URL private. The machine checks its allowlist on every request and dials 127.0.0.1
+directly. GET and HEAD only; no WebSocket upgrades, credentials, upstream cookies or external redirects.
+File transfers use a 60-second ticket for one path and method (`transfer:read` or `transfer:write`).
+Screen capture and input have separate 30-second tickets (`display:read`, `display:input`) and require
+local consent. These endpoints do not use the preview cookie or relay file links.
 
 ## Frames
 

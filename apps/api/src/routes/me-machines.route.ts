@@ -13,8 +13,12 @@ import {
   unbindMachineSpace,
   unshareMachine,
 } from "../machines.js";
-import { isUuid } from "@cohub/protocol";
+import { machinePorts } from "../machine-ports.js";
+import { machineTransferTicket } from "../machine-transfer.js";
+import { machineDisplayTicket } from "../machine-display.js";
+import { isUuid, MACHINE_COMMAND_MAX_LENGTH } from "@cohub/protocol";
 import { getPrincipal, type AuthUser, type RequestPrincipal } from "../lib/middleware.js";
+import { discoverMachines } from "../machine-discovery.js";
 import { machineCaller, machineRunOutputLink, runOnMachine } from "../machine-runs.js";
 
 const router = new Hono();
@@ -69,6 +73,19 @@ router.delete("/machines/:name", async (c) => {
   return respond(c, user.uuid, () => removeMachine(user.uuid, c.req.param("name")));
 });
 
+router.post("/machines/:name/display/:action", async (c) => {
+  const user = owner(c);
+  if (user instanceof Response) return user;
+  try {
+    const ticket = await machineDisplayTicket(user.uuid, c.req.param("name"), c.req.param("action"));
+    c.header("cache-control", "private, no-store");
+    return c.json(ticket);
+  } catch (error) {
+    if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
+    throw error;
+  }
+});
+
 router.post("/machines/:name/grants", async (c) => {
   const user = owner(c);
   if (user instanceof Response) return user;
@@ -88,6 +105,18 @@ router.delete("/machines/shared/:name{.+}", async (c) => {
   const user = owner(c);
   if (user instanceof Response) return user;
   return respond(c, user.uuid, () => leaveMachine(user.uuid, c.req.param("name")));
+});
+
+router.get("/machines/:name/ports", async (c) => {
+  const user = owner(c);
+  if (user instanceof Response) return user;
+  c.header("Cache-Control", "private, no-store");
+  try {
+    return c.json(await machinePorts(user.uuid, c.req.param("name")));
+  } catch (error) {
+    if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
+    throw error;
+  }
 });
 
 router.get("/machines/:name/folders", async (c) => {
@@ -114,22 +143,43 @@ router.delete("/machines/:name/spaces/:spaceId", async (c) => {
   return respond(c, user.uuid, () => unbindMachineSpace(user.uuid, c.req.param("name"), c.req.param("spaceId")));
 });
 
-const MAX_COMMAND_LENGTH = 16 * 1024;
-
 function runner(c: Context) {
   const principal = getPrincipal(c);
   return machineCaller(principal) ?? (principal ? c.json({ message: "forbidden" }, 403) : c.json({ message: "unauthorized" }, 401));
 }
 
+router.post("/machines/:name/transfer", async (c) => {
+  const caller = runner(c);
+  if (caller instanceof Response) return caller;
+  try {
+    const ticket = await machineTransferTicket(caller.userId, c.req.param("name"), await c.req.json().catch(() => null));
+    c.header("Cache-Control", "no-store");
+    return c.json(ticket);
+  } catch (error) {
+    if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
+    throw error;
+  }
+});
+
+router.get("/machines/discover", async (c) => {
+  const caller = runner(c);
+  if (caller instanceof Response) return caller;
+  if (caller.chat && (!caller.chat.sessionId || !caller.chat.turnId)) return c.json({ message: "forbidden" }, 403);
+  c.header("Cache-Control", "no-store");
+  return c.json(await discoverMachines(caller.userId));
+});
+
 router.post("/machines/:name/runs", async (c) => {
   const caller = runner(c);
   if (caller instanceof Response) return caller;
-  const body = await c.req.json().catch(() => null) as { command?: unknown; wake?: unknown } | null;
+  const body = await c.req.json().catch(() => null) as { command?: unknown; wake?: unknown; machineId?: unknown } | null;
+  const machineId = body?.machineId;
+  if (machineId !== undefined && (typeof machineId !== "string" || !isUuid(machineId))) return c.json({ message: "invalid machineId" }, 400);
   const command = typeof body?.command === "string" ? body.command.trim() : "";
   if (!command) return c.json({ message: "command is required" }, 400);
-  if (command.length > MAX_COMMAND_LENGTH) return c.json({ message: `command is too long; max ${MAX_COMMAND_LENGTH} characters` }, 400);
+  if (command.length > MACHINE_COMMAND_MAX_LENGTH) return c.json({ message: `command is too long; max ${MACHINE_COMMAND_MAX_LENGTH} characters` }, 400);
   try {
-    return c.json(await runOnMachine({ ...caller, name: c.req.param("name"), command, wake: body?.wake === true }), 201);
+    return c.json(await runOnMachine({ ...caller, name: c.req.param("name"), machineId, command, wake: body?.wake === true }), 201);
   } catch (error) {
     if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
     throw error;

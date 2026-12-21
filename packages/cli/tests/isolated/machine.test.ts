@@ -42,6 +42,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   const json = (payload: unknown, status = 200) => new Response(JSON.stringify(payload), { status, headers: { "content-type": "application/json" } });
   if (method === "POST" && url.pathname === "/api/me/machines/pairings") return json({ code: "ABCD-EFGH-JKMN", expiresAt: "2026-12-17T00:10:00.000Z" }, 201);
   if (method === "POST" && url.pathname === "/api/machines/enroll") return json({ machine: { id: "m-1", name: "studio" }, credential: "chm_secret" }, 201);
+  if (method === "GET" && url.pathname === "/api/me/machines/discover") return json({ machines: [{ name: "studio", online: true }, { name: "alice/gpu", online: false }] });
   if (method === "GET" && url.pathname === "/api/me/machines") return json(machines());
   if (method === "GET" && url.pathname === "/api/me") return json({ uuid: me.id, profile: {}, email: null });
   if (method === "POST" && url.pathname === "/api/me/machines/studio/grants") {
@@ -130,6 +131,14 @@ test("up pairs a signed-in computer, keeps its credential private, and serves in
   assert.equal(runningMachinePid(), null);
 });
 
+test("port previews need a local opt-in and can be revoked", async () => {
+  await run("allow-port", "5173");
+  await run("allow-port", "5173");
+  assert.deepEqual(JSON.parse(readFileSync(machineConfigPath(), "utf8")).ports, [5173]);
+  await run("disallow-port", "5173");
+  assert.deepEqual(JSON.parse(readFileSync(machineConfigPath(), "utf8")).ports, []);
+});
+
 test("serve allows a folder on this computer and makes it a new local Space", async () => {
   const folder = join(home, "project");
   mkdirSync(folder);
@@ -209,6 +218,16 @@ test("up explains that an older sandboxd cannot serve machines", async () => {
   } finally {
     process.env.COHUB_SANDBOXD_BIN = fakeSandboxd;
   }
+});
+
+test("ls uses the execution token and only the discovery endpoint", async () => {
+  const before = requests.length;
+  assert.equal(await run("ls"), "studio  online\nalice/gpu  offline\n");
+  assert.deepEqual(JSON.parse(await run("ls", "--json")), { machines: [{ name: "studio", online: true }, { name: "alice/gpu", online: false }] });
+  assert.deepEqual(requests.slice(before).map(({ path, authorization }) => [path, authorization]), [
+    ["/api/me/machines/discover", "Bearer test-token"],
+    ["/api/me/machines/discover", "Bearer test-token"],
+  ]);
 });
 
 test("share asks first, since the user's commands run as this computer's user", async () => {

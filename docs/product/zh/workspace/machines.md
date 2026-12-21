@@ -25,6 +25,17 @@ cohub machine up --pair ABCD-EFGH-JKMN
 
 `cohub machine up` 在前台运行，按 Ctrl-C 停止；`-d` 让它在后台运行，`cohub machine down` 停止它。
 
+## 自动上线
+
+在配对的电脑上停止手动启动的进程（前台按 Ctrl-C，后台用 `cohub machine down`），再运行：
+
+```bash
+cohub machine service install
+cohub machine service status
+```
+
+服务以当前用户身份运行，在登录时启动，并在 sandboxd 意外退出后重试。Linux 使用 systemd 用户服务，若要在无人登录时随系统启动，需由管理员为此用户启用 linger。macOS 和 Windows 在用户登录后启动。`cohub machine down` 停止本次运行；`cohub machine service uninstall` 取消自动启动，保留配对。重启不会恢复已中断的命令。
+
 ## 提供文件夹
 
 在已配对的电脑上：
@@ -58,7 +69,30 @@ cohub run -m <机器> --async -- make render
 
 加上 `--async` 时，`cohub run` 打印任务 ID 后立即返回。用 `cohub tasks get <id>` 查看结果，用 `cohub tasks stop <id>` 停止它。Agent 在对话中运行的命令会出现在该 Space 的任务里，命令结束时会通知该对话。
 
-设置 → 机器会列出每台机器最近的命令。选择一条可以查看输出，运行中的命令也可以在这里停止。完整输出保存在那台电脑上；Cohub 保留最后 64 KB，电脑离线时显示这部分。
+在 **设置 → 机器** 的命令框里输入 `ls`，选择 **运行** 即可查看实时输出或停止命令。`cohub machine ls` 列出自己和他人共享的机器及在线状态，获得授权的 Chat Agent 也可使用。机器保留最近 100 次命令的日志，每次最多 1 GiB；Cohub 保留最后 64 KiB，电脑离线时显示这部分。
+
+## 传输文件
+
+无需创建 Space。在目标机器上运行 `cohub machine allow ~/projects` 允许一个已有文件夹，然后可在其他设备上选择 **传输文件**，或使用 CLI：
+
+```bash
+cohub machine cp ./scene.blend gpu:~/projects/
+cohub machine cp gpu:~/projects/result.mp4 ./
+```
+
+每次复制一个普通文件，不覆盖现有文件。机器路径用绝对路径或 `~/` 开头，上传到目录时末尾加 `/`。文件经 Relay 传输，单次上传受 Cloudflare 套餐的请求大小限制。
+
+## 预览端口和操控屏幕
+
+以下功能只对机主开放，默认关闭。在配对的电脑上按需开启：
+
+```bash
+cohub machine allow-port 5173
+cohub machine display enable
+```
+
+- 在 **设置 → 机器** 选择 **预览端口**，或在其他设备上运行 `cohub machine ports <机器>`。链接有效 10 分钟，请勿转发。只支持 `127.0.0.1` 上的 HTTP GET 和 HEAD，不支持 WebSocket、表单提交或热更新。只允许可信开发服务。用 `cohub machine disallow-port 5173` 撤销。
+- 在本机终端确认屏幕授权后，选择 **查看屏幕**。可以刷新主屏快照、点击位置或向当前焦点输入文字，需要系统允许截屏和输入。授权一小时后过期，用 `cohub machine display disable` 可提前关闭。
 
 ## 共享机器
 
@@ -76,8 +110,8 @@ cohub machine unshare <机器> @alex
 ## 各部分在哪里运行
 
 - Space 中的对话在云端运行 Cohub 的 Agent，其文件与命令工具经 Relay 以你在那台电脑上的用户身份作用于该文件夹。
-- 网页中的下载和音视频经 Relay 直接从电脑传输，不经过 Cohub 的 API。
-- 每个 Space 有独立的文件监听与进程。电脑的屏幕和端口不会共享。
+- 网页中的下载、音视频和 HTML 预览资源经 Relay 直接从电脑传输，不经过 Cohub 的 API。
+- 每个 Space 有独立的文件监听与进程。提供文件夹不会自动开放屏幕或端口。
 
 ## 移除机器
 

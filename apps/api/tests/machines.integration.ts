@@ -109,6 +109,29 @@ test("a pairing code enrolls one machine, named after its hostname", async () =>
   assert.equal((await token.json() as { relayUrl: string }).relayUrl, "wss://relay.test/machine");
 });
 
+test("a transfer ticket pins one method and path on an online machine accessible to the caller", async () => {
+  const { machineTransferTicket } = await import("../src/machine-transfer.js");
+  const { machine } = await pair("transfer-owner", "studio");
+  const path = "~/work/a file";
+  const ticket = (method: string, file = path, user = "transfer-owner") => machineTransferTicket(user, machine.name, { method, path: file });
+  await assert.rejects(ticket("PUT"), { status: 409 });
+  await relayCall("connected", machine.id, { connectionId: "transfer-conn" });
+  await assert.rejects(ticket("GET", path, "stranger"), { status: 404 });
+  await assert.rejects(machineTransferTicket("transfer-owner", machine.name, { path, method: "PUT", machineId: "stale" }), { status: 409 });
+  await assert.rejects(ticket("DELETE"), { status: 400 });
+  for (const invalid of ["relative", "~/../file", "/dir/", "/bad\0name"]) await assert.rejects(ticket("GET", invalid), { status: 400 });
+  for (const method of ["GET", "PUT"]) {
+    const result = await ticket(method);
+    assert.equal(result.url, `https://relay.test/machines/${machine.id}/transfer`);
+    const claims = JSON.parse(Buffer.from(result.token.split(".")[1]!, "base64url").toString());
+    assert.equal(claims.path, path);
+    assert.equal(claims.mid, machine.id);
+    assert.equal(claims.space, "");
+    assert.equal(claims.exp - claims.iat, 60);
+    assert.deepEqual(claims.scope, [method === "GET" ? "transfer:read" : "transfer:write"]);
+  }
+});
+
 test("wrong pairing codes are limited, but a right one always pairs", async () => {
   const { code } = await machines.createMachinePairing("owner-limit");
   const minute = Math.floor(Date.now() / 60_000);
@@ -256,6 +279,65 @@ test("a machine's file changes reach its own Spaces only, from its current conne
 async function profile(userId: string, username: string) {
   await client.query("INSERT INTO v2.user_profiles (user_uuid, logto_user_id, display_name, username, source) VALUES ($1, $1, $2, $2, '{}')", [userId, username]);
 }
+
+test("display tickets require the owner, not a grant, app or execution token", async () => {
+  const { Hono } = await import("hono");
+  const me = (await import("../src/routes/me-machines.route.js")).default;
+  const { machine } = await onlineMachine("display-owner", "screenhost");
+  await profile("display-guest", "screenuser");
+  await machines.shareMachine("display-owner", "gpu", "screenuser");
+  const request = (principal: unknown, action = "snapshot", name = "gpu") => {
+    const app = new Hono();
+    app.use(async (c, next) => {
+      c.set("principal", principal);
+      await next();
+    });
+    return app.route("/", me).request(`/machines/${encodeURIComponent(name)}/display/${action}`, { method: "POST" });
+  };
+  const owner = { type: "user", user: { uuid: "display-owner" } };
+  assert.equal((await request(null)).status, 401);
+  assert.equal((await request({ type: "execution", execution: { actorUserId: "display-owner" } })).status, 403);
+  assert.equal((await request({ type: "app_session", appSession: { userUuid: "display-owner" } })).status, 403);
+  assert.equal((await request({ type: "user", user: { uuid: "display-guest" } }, "input", "screenhost/gpu")).status, 404);
+  assert.equal((await request(owner, "enable")).status, 400);
+  for (const action of ["snapshot", "input"]) {
+    const response = await request(owner, action);
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("cache-control") ?? "", /no-store/);
+    const ticket = await response.json() as { token: string; url: string };
+    assert.equal(ticket.url, `${relay.url}/machines/${machine.id}/display/${action}`);
+    const claims = JSON.parse(Buffer.from(ticket.token.split(".")[1] ?? "", "base64url").toString());
+    assert.deepEqual([claims.sub, claims.mid, claims.space, claims.scope, claims.exp - claims.iat], ["display-owner", machine.id, "", [action === "snapshot" ? "display:read" : "display:input"], 30]);
+  }
+  await machines.removeMachine("display-owner", "gpu");
+  assert.equal((await request(owner)).status, 404);
+});
+
+test("transfer tickets require a current grant and a trusted caller", async () => {
+  const { Hono } = await import("hono");
+  const me = (await import("../src/routes/me-machines.route.js")).default;
+  await onlineMachine("copy-owner", "copyhost");
+  await profile("copy-guest", "copyguest");
+  await machines.shareMachine("copy-owner", "gpu", "copyguest");
+  const execution = { actorUserId: "copy-guest", scopes: [], source: "agent_turn", spaceId: await localSpace("copy-guest"), sessionId: crypto.randomUUID(), turnId: crypto.randomUUID() };
+  const request = (principal: unknown) => {
+    const app = new Hono();
+    app.use(async (c, next) => {
+      c.set("principal", principal);
+      await next();
+    });
+    return app.route("/", me).request("/machines/copyhost%2Fgpu/transfer", {
+      method: "POST", body: JSON.stringify({ path: "/work/input", method: "PUT" }),
+    });
+  };
+  const agent = { type: "execution", execution };
+  assert.equal((await request(null)).status, 401);
+  assert.equal((await request({ type: "user", user: { uuid: "copy-guest" } })).status, 200);
+  assert.equal((await request(agent)).status, 200);
+  assert.equal((await request({ ...agent, execution: { ...execution, scopes: ["file.read"] } })).status, 403);
+  await machines.unshareMachine("copy-owner", "gpu", "copy-guest");
+  assert.equal((await request(agent)).status, 404);
+});
 
 test("a shared machine serves its grantees' own Spaces until the grant ends", async () => {
   await profile("owner-s", "alice");
@@ -542,6 +624,60 @@ test("grantees run commands on a shared machine; ending the grant stops them, re
   await machines.removeMachine("share-o", "gpu");
   assert.deepEqual([(await taskRun(mine.taskRunId))?.status, (await taskRun(mine.taskRunId))?.result?.termination.message], ["completed", "The machine was removed from Cohub"]);
   assert.equal((await client.query("SELECT 1 FROM v2.machine_runs WHERE machine_id = $1", [machine.id])).rows.length, 0);
+});
+
+async function machineRequest(principal: unknown, path: string, init?: RequestInit) {
+  const { Hono } = await import("hono");
+  const me = (await import("../src/routes/me-machines.route.js")).default;
+  const app = new Hono();
+  app.use(async (c, next) => {
+    c.set("principal", principal);
+    await next();
+  });
+  return app.route("/", me).request(path, init);
+}
+
+test("a command from a cached shared machine cannot run on a replacement with the same name", async () => {
+  const { machine } = await onlineMachine("pin-owner", "station");
+  await profile("pin-guest", "visitor");
+  await machines.shareMachine("pin-owner", "gpu", "visitor");
+  const submit = (machineId: string) => machineRequest({ type: "user", user: { uuid: "pin-guest" } }, "/machines/station%2Fgpu/runs", {
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ machineId, command: "pwd" }),
+  });
+  assert.equal((await submit("invalid")).status, 400);
+  assert.equal((await submit(crypto.randomUUID())).status, 409);
+  assert.equal(taskEvents.length, 0);
+  assert.equal((await submit(machine.id)).status, 201);
+  assert.equal(taskEvents.length, 1);
+});
+
+test("machine discovery returns only the caller's command targets, never the management list", async () => {
+  const request = (principal: unknown, path = "/machines/discover?userId=discover-owner") => machineRequest(principal, path);
+  await onlineMachine("discover-owner", "host");
+  await pair("discover-owner", "private");
+  await profile("discover-actor", "operator");
+  await pair("discover-actor", "home");
+  await machines.shareMachine("discover-owner", "gpu", "operator");
+  await run("discover-owner", "gpu", "private command");
+  const execution = {
+    actorUserId: "discover-actor", scopes: [], source: "agent_turn",
+    spaceId: await localSpace("discover-actor"), sessionId: crypto.randomUUID(), turnId: crypto.randomUUID(),
+  };
+  const agent = { type: "execution", execution };
+  const expected = { machines: [{ name: "home", online: false }, { name: "host/gpu", online: true }] };
+  assert.deepEqual(await (await request(agent)).json(), expected);
+  assert.deepEqual(await (await request({ type: "user", user: { uuid: execution.actorUserId } })).json(), expected);
+  assert.equal((await request(agent, "/machines")).status, 403);
+  assert.equal((await request(null)).status, 401);
+  assert.equal((await request({ type: "app_session", appSession: { userUuid: execution.actorUserId } })).status, 403);
+  for (const denied of [
+    { actorUserId: null }, { appId: "app" }, { viewerUserId: "viewer" }, { scopes: ["file.read"] },
+    { source: "discord" }, { sessionId: null }, { turnId: null },
+  ]) {
+    assert.equal((await request({ ...agent, execution: { ...execution, ...denied } })).status, 403);
+  }
+  await machines.unshareMachine("discover-owner", "gpu", execution.actorUserId);
+  assert.deepEqual(await (await request(agent)).json(), { machines: [{ name: "home", online: false }] });
 });
 
 test("agents acting for their user alone may run commands on machines, apps may not", async () => {

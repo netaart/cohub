@@ -53,14 +53,12 @@ const previewSession = createSpacePreviewSessionController({
 
 // Auto-enable the app bridge when this HTML file is a published app.
 const host = $derived.by(() => {
-	if (!app || !canUsePreviewOrigin) return null;
+	const origin = previewSession.origin;
+	if (!app || !canUsePreviewOrigin || !origin) return null;
 	return createAppBridgeHost({
 		app,
 		reply: (requestId, payload) => {
-			frame?.contentWindow?.postMessage(
-				{ requestId, ...payload },
-				previewOrigin,
-			);
+			frame?.contentWindow?.postMessage({ requestId, ...payload }, origin);
 		},
 		getCheckoutState: () => readAppCheckoutState(new URL(window.location.href)),
 	});
@@ -70,7 +68,7 @@ function handleFrameMessage(event: MessageEvent) {
 	if (
 		!host ||
 		event.source !== frame?.contentWindow ||
-		event.origin !== previewOrigin
+		event.origin !== previewSession.origin
 	)
 		return;
 	void host.handleMessage(event);

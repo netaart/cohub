@@ -58,8 +58,9 @@ export function machineCaller(principal: RequestPrincipal | null | undefined): {
  * Run a command on a machine the user owns or was shared. It runs until it ends, whoever waits for it.
  * From a Chat, it is that Chat's Task Run, and with `wake` the Chat hears when it ends.
  */
-export async function runOnMachine(input: { userId: string; name: string; command: string; source: string; chat: RunChat | null; wake: boolean }): Promise<MachineRunStarted> {
+export async function runOnMachine(input: { userId: string; name: string; machineId?: string; command: string; source: string; chat: RunChat | null; wake: boolean }): Promise<MachineRunStarted> {
   const { machine, owned } = await findMachine(input.userId, input.name);
+  if (input.machineId !== undefined && input.machineId !== machine.id) throw new MachineRequestError(409, "Machine changed; select it again");
   if (!machine.connectionId) throw new MachineRequestError(409, `${input.name} is offline`);
   const id = randomUUID();
   const { chat } = input;

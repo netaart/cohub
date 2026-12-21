@@ -25,7 +25,10 @@ import {
   writeMachineConfig,
   type MachineConfig,
 } from "../machine/local.js";
+import { registerMachineDisplay } from "../machine/display.js";
+import { registerMachineCopy } from "../machine/copy.js";
 import { machineBasename, normalizeMachineRoot } from "../machine/root.js";
+import { registerMachineService } from "../machine/service.js";
 import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok } from "../output.js";
 import { runtimeWebUrl } from "../runtime/presentation.js";
 import { getRuntimeSpaceBinding } from "../runtime/space-binding.js";
@@ -197,8 +200,22 @@ async function runInForeground(sandboxd: string, config: MachineConfig): Promise
   return code;
 }
 
+function updatePort(value: string, allow: boolean) {
+  const port = Number(value);
+  if (!/^\d{1,5}$/.test(value) || port < 1 || port > 65535) return error("Expected a port between 1 and 65535");
+  const config = requireLocalMachine();
+  const ports = new Set(config.ports);
+  if (allow) ports.add(port);
+  else ports.delete(port);
+  writeMachineConfig({ ...config, ports: [...ports].sort((a, b) => a - b) });
+  ok(`${allow ? "Allowed" : "No longer allowed"}: http://127.0.0.1:${port}`);
+}
+
 export function registerMachine(program: Command): void {
   const cmd = program.command("machine").description("Computers that serve Spaces from their folders");
+  registerMachineDisplay(cmd, requireLocalMachine, confirm);
+  registerMachineService(cmd, confirm);
+  registerMachineCopy(cmd);
 
   cmd
     .command("list", { isDefault: true })
@@ -208,6 +225,17 @@ export function registerMachine(program: Command): void {
       const result = await createClient().machines.list().catch(handleHttp);
       if (jsonRequested(options)) outJson(result);
       else printMachines(result, readMachineConfig());
+    });
+
+  cmd
+    .command("ls")
+    .description("Show machine names and availability for `cohub run -m`, including shared machines")
+    .option("--json", "JSON output")
+    .action(async (options: { json?: boolean }) => {
+      const result = await createClient().machines.discover().catch(handleHttp);
+      if (jsonRequested(options)) return outJson(result);
+      if (!result.machines.length) return void process.stdout.write("No machines available\n");
+      for (const { name, online } of result.machines) process.stdout.write(`${name}  ${online ? "online" : "offline"}\n`);
     });
 
   cmd
@@ -291,6 +319,27 @@ export function registerMachine(program: Command): void {
       printRuns(machine, "  ");
       if (machine.grants.length) process.stdout.write(`Shared with ${machine.grants.map((grant) => userLabel(grant.user)).join(", ")}\n`);
       process.stdout.write(config.roots.length ? `Allowed folders\n${config.roots.map((root) => `  ${root}\n`).join("")}` : "No folders allowed yet. Allow one with `cohub machine allow <dir>`\n");
+    });
+
+  cmd
+    .command("allow-port <port>")
+    .description("Allow the owner to preview a local HTTP server on this computer through the relay")
+    .action((value: string) => updatePort(value, true));
+
+  cmd
+    .command("disallow-port <port>")
+    .description("Stop allowing previews of this local port")
+    .action((value: string) => updatePort(value, false));
+
+  cmd
+    .command("ports <name>")
+    .description("List a machine's allowed HTTP ports and private 10-minute preview links")
+    .option("--json", "JSON output")
+    .action(async (name: string, options: { json?: boolean }) => {
+      const result = await createClient().machines.ports(name).catch(handleHttp);
+      if (jsonRequested(options)) return outJson(result);
+      if (!result.ports.length) return void process.stdout.write(`No ports allowed. Run \`cohub machine allow-port <port>\` on ${name}\n`);
+      for (const item of result.ports) process.stdout.write(`${item.port}  ${item.url}\n`);
     });
 
   cmd

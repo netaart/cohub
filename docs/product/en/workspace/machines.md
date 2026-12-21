@@ -25,6 +25,17 @@ Pairing asks you to confirm first, because Cohub's agent will run commands on th
 
 `cohub machine up` runs in the foreground until you press Ctrl-C; `-d` keeps it running in the background, and `cohub machine down` stops it.
 
+## Start automatically
+
+On the paired computer, stop any manual instance (Ctrl-C in the foreground or `cohub machine down` in the background), then run:
+
+```bash
+cohub machine service install
+cohub machine service status
+```
+
+The service runs as your user, starts at login and retries if sandboxd crashes. Linux uses a systemd user service; ask an administrator to enable lingering for this user to start at boot without signing in. macOS and Windows start at login. `cohub machine down` stops the current run. `cohub machine service uninstall` turns off automatic startup without unpairing. Restarting does not resume interrupted commands.
+
 ## Serve a folder
 
 On the paired computer:
@@ -58,7 +69,30 @@ The command runs on that computer, in the home folder of the user it runs Cohub 
 
 With `--async`, `cohub run` prints the Task Run ID and returns. `cohub tasks get <id>` shows how it ended and `cohub tasks stop <id>` stops it. A command an agent runs from a Chat shows among that Space's tasks, and the Chat hears when it ends.
 
-Settings → Machines lists each machine's recent commands. Choose one to read its output, or stop it while it runs. The full output stays on the computer; Cohub keeps the last 64 KB, which shows when the computer is offline.
+In **Settings → Machines**, enter `ls` and choose **Run**. You can follow the output or stop the command there. `cohub machine ls` lists names and availability for your machines and those shared with you. An authorized Chat agent can use it too. The computer keeps logs for the last 100 runs, up to 1 GiB each. Cohub keeps the last 64 KiB for when the computer is offline.
+
+## Transfer a file
+
+No Space is needed. Run `cohub machine allow ~/projects` on the machine to allow an existing folder. On another device, choose **Transfer a file** or use the CLI:
+
+```bash
+cohub machine cp ./scene.blend gpu:~/projects/
+cohub machine cp gpu:~/projects/result.mp4 ./
+```
+
+Copy one regular file at a time. Existing files are never replaced. Use absolute paths or `~/` on the machine, with a trailing `/` to upload into a directory. Bytes go through the relay. Single uploads are subject to the Cloudflare plan's request size limit.
+
+## Preview ports and control the screen
+
+Both features are owner-only and off by default. Enable only what you need on the paired computer:
+
+```bash
+cohub machine allow-port 5173
+cohub machine display enable
+```
+
+- In **Settings → Machines**, choose **Preview ports**, or run `cohub machine ports <machine>` elsewhere. Keep the 10-minute links private. Only HTTP GET and HEAD to `127.0.0.1` are supported, not WebSockets, POST or hot reload. Allow only trusted development servers. Revoke with `cohub machine disallow-port 5173`.
+- After confirming in the local terminal, choose **View screen**. Refresh the primary screen snapshot, click a point or type into the focused field. The OS must allow capture and input. Consent expires after an hour. Stop earlier with `cohub machine display disable`.
 
 ## Share a machine
 
@@ -76,8 +110,8 @@ You see their Spaces and commands on your machine and can stop any of them. Stop
 ## What runs where
 
 - Chats in the Space run Cohub's agent in the cloud. Its file and command tools act in the folder, as your user on that computer, through the relay.
-- Downloads and media in the web stream straight from the computer through the relay, not through Cohub's API.
-- Each Space has its own file watcher and processes. The computer's screen and ports are not shared.
+- Downloads, media and HTML preview assets stream straight from the computer through the relay, not through Cohub's API.
+- Each Space has its own file watcher and processes. Serving a folder does not enable screen or port access.
 
 ## Remove a machine
 

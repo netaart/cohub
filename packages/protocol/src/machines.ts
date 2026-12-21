@@ -69,6 +69,11 @@ export type SharedMachine = MachineFields & { owner: MachineUser; spaces: Machin
 
 export type Machines = { machines: Machine[]; shared: SharedMachine[] };
 
+/** Addresses accepted by `run`, without account details, Spaces or command history. */
+export type MachineDiscovery = { machines: Pick<MachineFields, "name" | "online">[] };
+
+export type MachineTransferTicket = { url: string; token: string; expiresAt: string };
+
 export type MachinePairing = { code: string; expiresAt: string };
 
 export type MachineEnrollInput = { code: string; hostname: string; os: string; arch: string; version?: string };
@@ -93,6 +98,8 @@ export type MachineFolders = {
   parent: string | null;
   folders: { name: string; path: string }[];
 };
+
+export const MACHINE_COMMAND_MAX_LENGTH = 16 * 1024;
 
 /** A command started on a machine; follow it with `tasks.get`, and its output with an output link. */
 export type MachineRunStarted = { taskRunId: string };

@@ -1,5 +1,7 @@
-import type { MachineEnrollInput, MachineEnrollment, MachineFolders, MachinePairing, MachineRunOutputLink, MachineRunStarted, Machines } from "@cohub/protocol";
+import type { Machine, MachineDiscovery, MachineEnrollInput, MachineEnrollment, MachineFolders, MachinePairing, MachineRunOutputLink, MachineRunStarted, Machines, MachineTransferTicket } from "@cohub/protocol";
+import { transferFile, type TransferTarget } from "./machine-transfer.js";
 import type { HttpTransport } from "../transport.js";
+import { requestDisplay, type DisplayTarget, type MachineDisplayInput } from "./machine-display.js";
 
 const json = (body: unknown) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 const path = (name: string) => `/api/me/machines/${encodeURIComponent(name)}`;
@@ -10,6 +12,21 @@ export class MachinesApi {
   /** The user's machines with the Spaces they serve, and the machines shared with them. */
   list() {
     return this.transport.request<Machines>("/api/me/machines");
+  }
+
+  /** Names usable with `run` and their availability, also accessible to authorized Chat agents. */
+  discover() {
+    return this.transport.request<MachineDiscovery>("/api/me/machines/discover");
+  }
+
+  /** Owner only. Pass the machine object to pin the request to its ID across renames. */
+  async displaySnapshot(machine: DisplayTarget, signal?: AbortSignal): Promise<Blob> {
+    return (await requestDisplay(this.transport, machine, undefined, signal)).blob();
+  }
+
+  /** Click at normalized coordinates (0..1) or type into the focused field. */
+  async displayInput(machine: DisplayTarget, input: MachineDisplayInput, signal?: AbortSignal): Promise<void> {
+    await requestDisplay(this.transport, machine, input, signal);
   }
 
   /** A one-time code that pairs a machine with this user for 10 minutes. */
@@ -57,6 +74,30 @@ export class MachinesApi {
     return this.transport.request<MachineFolders>(`${path(name)}/folders${folder ? `?path=${encodeURIComponent(folder)}` : ""}`);
   }
 
+  /** Private, short-lived HTTP previews of ports explicitly allowed on this computer. */
+  ports(name: string) {
+    return this.transport.request<{ ports: { port: number; url: string; expiresIn: number }[] }>(`${path(name)}/ports`);
+  }
+
+  /** A short-lived Bearer ticket for one file and one HTTP method. */
+  transfer(machine: TransferTarget, file: string, method: "GET" | "PUT", signal?: AbortSignal) {
+    const name = typeof machine === "string" ? machine : machine.name;
+    const machineId = typeof machine === "string" ? undefined : machine.id;
+    return this.transport.request<MachineTransferTicket>(`${path(name)}/transfer`, { ...json({ path: file, method, machineId }), signal });
+  }
+
+  /** Create one file without replacing an existing destination. */
+  async upload(machine: TransferTarget, file: string, body: Blob, signal?: AbortSignal): Promise<void> {
+    const ticket = await this.transfer(machine, file, "PUT", signal);
+    await transferFile(this.transport, ticket, body, signal);
+  }
+
+  /** Stream a single file. The body rejects if the machine sends an incomplete file. */
+  async download(machine: TransferTarget, file: string, signal?: AbortSignal): Promise<Response> {
+    const ticket = await this.transfer(machine, file, "GET", signal);
+    return transferFile(this.transport, ticket, undefined, signal);
+  }
+
   /** Serve a local Space from an absolute folder on the machine. */
   serve(name: string, spaceId: string, root: string) {
     return this.transport.request<Machines>(`${path(name)}/spaces/${encodeURIComponent(spaceId)}`, { ...json({ root }), method: "PUT" });
@@ -69,10 +110,11 @@ export class MachinesApi {
   /**
    * Run a shell command on a machine, in the home folder of the user it runs as, for as long as it
    * takes. Follow it with `tasks.get`, stop it with `tasks.stop`. Run by an agent with `wake`, its
-   * Chat hears when it ends.
+   * Chat hears when it ends. Pass a machine object to guard against a reused name.
    */
-  run(name: string, command: string, options: { wake?: boolean } = {}) {
-    return this.transport.request<MachineRunStarted>(`${path(name)}/runs`, json({ command, ...(options.wake ? { wake: true } : {}) }));
+  run(machine: string | Pick<Machine, "id" | "name">, command: string, options: { wake?: boolean } = {}) {
+    const { name, id: machineId } = typeof machine === "string" ? { name: machine, id: undefined } : machine;
+    return this.transport.request<MachineRunStarted>(`${path(name)}/runs`, json({ command, machineId, ...(options.wake ? { wake: true } : {}) }));
   }
 
   /** A short-lived link to a run's whole output, read from its machine. */

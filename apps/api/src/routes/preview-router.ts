@@ -22,6 +22,7 @@ export type PreviewRouterDependencies = {
     spaceId: string,
   ) => boolean;
   requireValidId: (value: string | null | undefined) => boolean;
+  machineSpacePreview?: typeof import("../machine-preview.js").machineSpacePreview;
   resolveSpaceFileDownload: typeof resolveSpaceFileDownload;
   spaceFsJsonError: typeof spaceFsJsonError;
   streamSpaceFile: typeof streamSpaceFile;
@@ -122,6 +123,16 @@ export function createPreviewRouter(dependencies: PreviewRouterDependencies) {
     if (querySession) setPreviewSessionCookie(context, queryToken, querySession);
 
     try {
+      const ttl = Math.min(dependencies.previewSessionTtlSeconds, session.exp - Math.floor(Date.now() / 1000));
+      if (ttl <= 0) return context.json({ message: "unauthorized" }, 401);
+      const preview = await dependencies.machineSpacePreview?.(session.userUuid, spaceId, ttl);
+      if (preview) {
+        const url = new URL(context.req.url);
+        url.searchParams.set("token", preview.token);
+        context.header("Cache-Control", "private, no-store");
+        context.header("Referrer-Policy", "no-referrer");
+        return context.redirect(`${preview.origin}${url.pathname}${url.search}`, 302);
+      }
       const download = await dependencies.resolveSpaceFileDownload(spaceId, path, {
         visibility: "full",
       });

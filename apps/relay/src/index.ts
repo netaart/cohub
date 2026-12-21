@@ -1,5 +1,8 @@
 import { MACHINE_RUN_STATE_HEADER, RELAY_PROTOCOL, relayScopesAllow, type RelayScope } from "@cohub/protocol/relay";
 import { bearer, verifyRelayToken } from "./auth.js";
+import { ports, preview } from "./preview.js";
+import { transfer, TRANSFER_PATH } from "./transfer.js";
+import { display, DISPLAY_PATH } from "./display.js";
 import { MachineTunnel, TUNNEL_HEADERS } from "./tunnel.js";
 
 export { MachineTunnel };
@@ -206,12 +209,19 @@ async function peerRequest(request: Request, env: Env, url: URL, spaceId: string
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+    if (/^p-[0-9a-f-]{36}\./.test(url.hostname)) return preview(request, env, url);
+    const portsMatch = /^\/machines\/([0-9a-f-]{36})\/ports$/.exec(url.pathname);
+    if (portsMatch) return ports(request, env, portsMatch[1] as string);
     if (url.pathname === "/healthz") return json(200, { ok: true, protocol: RELAY_PROTOCOL });
     if (url.pathname === "/machine") return machine(request, env);
     const match = SPACE_PATH.exec(url.pathname);
     if (match) return peer(request, env, url, match[1] as string, match[2] as string);
+    const transferMatch = TRANSFER_PATH.exec(url.pathname);
+    if (transferMatch) return transfer(request, env, url, transferMatch[1] as string);
     const foldersMatch = FOLDERS_PATH.exec(url.pathname);
     if (foldersMatch) return folders(request, env, url, foldersMatch[1] as string);
+    const displayMatch = DISPLAY_PATH.exec(url.pathname);
+    if (displayMatch) return display(request, env, displayMatch[1] as string, displayMatch[2] as string);
     const outputMatch = RUN_OUTPUT_PATH.exec(url.pathname);
     if (outputMatch) return runOutput(request, env, url, outputMatch[1] as string, outputMatch[2] as string);
     const controlMatch = CONTROL_PATH.exec(url.pathname);

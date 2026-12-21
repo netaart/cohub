@@ -230,6 +230,16 @@ and the web opens their files, through the relay. The computer accepts no inboun
 cohub machine up -d              # pair this computer (signed in) and serve in the background
 cohub machine serve ./project    # serve a folder as a new local Space; -s <space> for an existing one
 cohub machine                    # machines, their Spaces, and machines shared with you
+cohub machine ls                # names and availability, including for authorized Chat agents
+cohub machine service install   # opt in to automatic startup; status / uninstall
+cohub machine cp ./scene.blend gpu:~/projects/   # one file into an allowed folder, no overwrite
+cohub machine cp gpu:~/projects/result.mp4 ./
+cohub machine allow-port 5173   # on the paired computer; disallow-port to revoke
+cohub machine ports gpu         # private, read-only HTTP preview links (owner only)
+cohub machine display enable    # local confirmation, one hour; disable to revoke
+cohub machine display snapshot gpu ./screen.jpg
+cohub machine display click gpu 0.5 0.5
+cohub machine display text gpu 'hello'
 cohub machine pair               # a one-time code for a computer that is not signed in
 cohub machine up --pair <code>   # run there to pair it
 cohub machine allow ~/projects   # allow a folder for `serve -m <machine>` from elsewhere; disallow to revoke

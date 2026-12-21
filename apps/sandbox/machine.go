@@ -41,6 +41,7 @@ type machineConfig struct {
 	// Roots are the folders, with everything inside them, that this computer's
 	// user allowed Cohub to serve. Cohub assigns Spaces; the machine decides.
 	Roots []string `json:"roots"`
+	Ports []int    `json:"ports,omitempty"`
 }
 
 var errFolderMissing = errors.New("does not exist on this computer")
@@ -265,8 +266,9 @@ type machineRouter struct {
 	mu     sync.RWMutex
 	spaces map[string]*machineSpace
 	// config gives the allowed folders, for listing them to the machine's owner.
-	config func() machineConfig
-	runs   *machineRuns
+	config  func() machineConfig
+	display *machineDisplay
+	runs    *machineRuns
 }
 
 func (r *machineRouter) space(id string) *machineSpace {
@@ -277,6 +279,15 @@ func (r *machineRouter) space(id string) *machineSpace {
 
 func (r *machineRouter) HTTP(space string, scope []string, pin *tunnel.Pin, method, path string) (http.Handler, int, string) {
 	if space == "" {
+		if strings.HasPrefix(path, "/display/") && r.display != nil && pin == nil {
+			return r.display.route(scope, method, path)
+		}
+		if path == "/ports" || strings.HasPrefix(path, "/ports/") {
+			return r.previewPort(scope, method, path)
+		}
+		if path == "/transfer" {
+			return r.transfer(scope, pin, method)
+		}
 		if strings.HasPrefix(path, "/runs/") {
 			return r.runOutput(scope, method, path)
 		}
@@ -287,6 +298,15 @@ func (r *machineRouter) HTTP(space string, scope []string, pin *tunnel.Pin, meth
 		return nil, http.StatusNotFound, "This machine does not serve the Space"
 	}
 	target, err := url.Parse(path)
+	if err == nil && target.Path == "/preview" {
+		if !slices.Contains(scope, "preview:space") || served.binding == "" || target.Query().Get("binding") != served.binding {
+			return nil, http.StatusForbidden, "This preview no longer matches the Space"
+		}
+		if method != http.MethodGet && method != http.MethodHead {
+			return nil, http.StatusMethodNotAllowed, "Method not allowed"
+		}
+		return local.Files(served.dispatcher, ""), 0, ""
+	}
 	if err != nil || target.Path != "/files" {
 		return nil, http.StatusNotFound, "Not found"
 	}
@@ -966,6 +986,7 @@ func runMachine(logger *slog.Logger, configPath string) int {
 		fail:       fail,
 	}
 	m.router.config = m.currentConfig
+	m.router.display = &machineDisplay{configPath: configPath, machineID: config.MachineID, logger: logger, spec: "auto"}
 	dir, err := runsDir(config.APIURL, config.MachineID)
 	reportRuns := func(reportCtx context.Context, report runsReport) (runsOrders, error) {
 		report.Instance = instance

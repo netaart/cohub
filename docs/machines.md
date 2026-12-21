@@ -48,6 +48,10 @@ commands reach: they run as the user, unconfined.
 | Route | Who | Does |
 | --- | --- | --- |
 | `GET /api/me/machines` | user | `{ machines, shared }`: theirs with every Space and recent run on them and their grants; shared ones as `<owner>/<name>` with the user's own Spaces and runs on them |
+| `GET /api/me/machines/discover` | user, authorized Chat agent | machine names and availability only |
+| `POST /api/me/machines/:name/transfer` `{ path, method, machineId? }` | owner, grantee, authorized agent | a single-path `GET` or create-only `PUT` ticket for the relay |
+| `GET /api/me/machines/:name/ports` | owner | read-only HTTP previews of locally allowed ports |
+| `POST /api/me/machines/:name/display/:action` | owner | ticket for a snapshot or input, subject to a local one-hour grant |
 | `POST /api/me/machines/pairings` | user | a pairing code |
 | `PATCH /api/me/machines/:name` `{ name }` | owner | rename |
 | `DELETE /api/me/machines/:name` | owner | forget it: its Spaces stay, unbound and offline, and the relay drops it |
@@ -77,6 +81,18 @@ A Space's status follows its machine: `serving` once the machine reports it serv
 could not open the folder, `offline` otherwise. Its sandbox row stays `provider = 'local'`, so the API's
 file routes and the agent's tools work unchanged; only the transport is the relay.
 
+## Machine tools
+
+`cohub machine ls` (`client.machines.discover`) lets an eligible Chat agent choose an online machine without
+reading grants, folders or command history. Settings → Machines starts commands on owned and shared machines.
+`cohub machine cp` (`upload`, `download`) transfers one regular file through the relay, without needing a Space.
+Allowed roots apply in both directions. Uploads publish only after checking the size, without replacing a file.
+
+Owners can explicitly allow HTTP previews with `allow-port` (`ports`) and enable primary-screen snapshots,
+clicks and text for one hour with `display enable` (`displaySnapshot`, `displayInput`). `disallow-port` and
+`display disable` revoke at the computer. These controls gate the tools, not unconfined shell commands.
+`service install` opts into login startup with crash recovery. See the [user guide](product/en/workspace/machines.md).
+
 ## Runs
 
 A run is a command run on a machine, the way a self-hosted CI runner takes a job. The API records it
@@ -85,7 +101,7 @@ send the machine a `runs` frame. sandboxd then syncs: it reports the runs it has
 and the API answers what to start and stop. sandboxd also syncs every 2 minutes and on each connect,
 so nothing waits on the frame.
 
-sandboxd runs each command with `bash -lc` in the home folder of the user it runs as, as that user,
+sandboxd runs each command with `bash -c` (Git Bash on Windows; `sh` fallback on Unix) in the home folder of the user it runs as, as that user,
 unconfined, with no time limit. It writes the whole output to a log in its cache
 (`~/.cache/cohub/machine/runs/<id>.log` on Linux, the last 100 runs, up to 1 GiB each) and reports the
 end with its exit code and the last 64 KiB of output, which the Task Run keeps. The output never passes

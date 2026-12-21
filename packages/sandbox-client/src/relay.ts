@@ -1,9 +1,10 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { RELAY_AUDIENCE, RELAY_CALLBACK_AUDIENCE, type RelayControlAction, type RelayScope } from "@cohub/protocol/relay";
+import { RELAY_AUDIENCE, RELAY_CALLBACK_AUDIENCE, type RelayControlAction, type RelayPreviewClaims, type RelayScope } from "@cohub/protocol/relay";
 
 export type RelayConfig = { url: string; secret: string };
 
 export type RelayTokenClaims =
+  | Omit<RelayPreviewClaims, "aud" | "exp">
   | { kind: "machine"; sub: string; instance?: string }
   | { kind: "control"; sub: string }
   | { kind: "peer"; sub: string; mid: string; space: string; scope: RelayScope[]; path?: string; version?: string; run?: string };

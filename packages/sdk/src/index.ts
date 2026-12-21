@@ -70,9 +70,10 @@ export type {
   ByokUser,
 } from "@cohub/protocol";
 export type { ByokProvidersChangedEvent } from "@cohub/protocol/realtime";
-export { MACHINE_NAME_PATTERN, MACHINE_PAIRING_TTL_SECONDS, MACHINE_RUN_STATE_HEADER } from "@cohub/protocol";
+export { MACHINE_COMMAND_MAX_LENGTH, MACHINE_NAME_PATTERN, MACHINE_PAIRING_TTL_SECONDS, MACHINE_RUN_STATE_HEADER } from "@cohub/protocol";
 export type {
   Machine,
+  MachineDiscovery,
   MachineEnrollInput,
   MachineEnrollment,
   MachineFolders,
@@ -83,6 +84,7 @@ export type {
   MachineRunStarted,
   Machines,
   MachineSpace,
+  MachineTransferTicket,
   MachineUser,
   SharedMachine,
 } from "@cohub/protocol";

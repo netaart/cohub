@@ -11,6 +11,7 @@ import type {
   PublicFileCreateUploadResponse,
   PublicFileListResponse,
   PublicFileUrlResponse,
+  SpacePreviewSessionCredential,
   SpaceWebhookListItem,
   SpaceWebhookTriggerResponse,
   SpeakTurnResponse,
@@ -582,7 +583,7 @@ export class SpaceFilesApi {
   }
 
   createPreviewSession(customFetch?: Fetch) {
-    return this.transport.request<{ token: string; expiresIn: number }>(
+    return this.transport.request<SpacePreviewSessionCredential>(
       `/api/spaces/${this.spaceId}/preview-session`,
       { method: "POST", fetch: customFetch },
     );

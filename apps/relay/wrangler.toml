@@ -18,3 +18,4 @@ new_sqlite_classes = ["MachineTunnel"]
 
 # Secrets (wrangler secret put): RELAY_TOKEN_SECRET, the HS256 key the API signs relay tokens with.
 # Vars: API_URL, the API the relay reports machine connections to (e.g. https://api.cohub.live).
+# Route the relay host and its wildcard subdomains to this Worker with TLS for isolated previews.

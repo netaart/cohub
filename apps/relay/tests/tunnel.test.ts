@@ -28,7 +28,7 @@ const spaceId = randomUUID();
 const otherSpaceId = randomUUID();
 
 const sign = (claims: Parameters<typeof signRelayToken>[1], ttl = 600) => signRelayToken(SECRET, claims, ttl).token;
-const peerToken = (scope: RelayScope[], space = spaceId, pin: { path?: string; version?: string } = {}) =>
+const peerToken = (scope: RelayScope[], space: string = spaceId, pin: { path?: string; version?: string } = {}) =>
   sign({ kind: "peer", sub: "user-1", mid: machineId, space, scope, ...pin });
 
 function hasGo() {
@@ -261,6 +261,26 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
     assert.equal((await fetch(files("private.txt"), { headers: { authorization: `Bearer ${peerToken(["files:read"])}` } })).status, 404);
   });
 
+  it("isolates display scopes and enforces local opt-in even with a valid ticket", async () => {
+    const endpoint = (action: string, id = machineId) => new URL(`/machines/${id}/display/${action}`, base);
+    const read = peerToken(["display:read"], "");
+    const write = peerToken(["display:input"], "");
+    const headers = (token: string) => ({ authorization: `Bearer ${token}` });
+    const input = (token: string) => fetch(endpoint("input"), { method: "POST", headers: headers(token), body: JSON.stringify({ type: "click", x: 0, y: 0 }) });
+    assert.equal((await fetch(`${endpoint("snapshot")}?token=${read}`)).status, 401);
+    for (const token of [write, peerToken(["display:read"]), peerToken(["folders:read"], "")]) {
+      assert.equal((await fetch(endpoint("snapshot"), { headers: headers(token) })).status, 403);
+    }
+    assert.equal((await fetch(endpoint("snapshot", randomUUID()), { headers: headers(read) })).status, 403);
+    assert.equal((await input(read)).status, 403);
+    assert.equal((await fetch(endpoint("input"), { method: "OPTIONS" })).status, 204);
+    for (const response of [await fetch(endpoint("snapshot"), { headers: headers(read) }), await input(write)]) {
+      assert.equal(response.status, 403);
+      assert.match(response.headers.get("cache-control") ?? "", /no-store/);
+      assert.match(await response.text(), /Screen control is off/);
+    }
+  });
+
   it("never serves the owner's mounts to a file link", async () => {
     const mount = join(work, ".cache", "cohub", "spaces", spaceId, "user-agents");
     mkdirSync(mount, { recursive: true });
@@ -364,6 +384,30 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
     const allowed = await api.next((report) => report.event === "serving" && api.reports.indexOf(report) >= before);
     assert.equal(allowed.spaces?.find((item) => item.spaceId === otherSpaceId)?.error, undefined);
     assert.equal(await (await read()).text(), "allowed later");
+  });
+
+  it("streams a pinned machine transfer without Space access or overwrite", async () => {
+    const url = new URL(`/machines/${machineId}/transfer`, base);
+    const path = "~/workspace/文 档 #1.bin";
+    const read = peerToken(["transfer:read"], "", { path });
+    const write = peerToken(["transfer:write"], "", { path });
+    const send = (token: string, body?: Uint8Array<ArrayBuffer>, target = url) => fetch(target, {
+      method: body ? "PUT" : "GET", headers: { authorization: `Bearer ${token}`, ...(body ? { "x-transfer-size": String(body.length) } : {}) }, body,
+    });
+    assert.equal((await send(write)).status, 403);
+    assert.equal((await send(read, new Uint8Array())).status, 403);
+    assert.equal((await send(peerToken(["transfer:read"], ""))).status, 403);
+    assert.equal((await send(peerToken(["files:read"], "", { path }))).status, 403);
+    assert.equal((await send(peerToken(["transfer:read"], spaceId, { path }))).status, 403);
+    assert.equal((await send(read, undefined, new URL(`${url}?path=/another`))).status, 403);
+    assert.equal((await send(read, undefined, files("hello.txt"))).status, 403);
+    assert.equal((await send(write, large)).status, 204);
+    assert.equal((await send(write, new Uint8Array())).status, 409);
+    const file = await send(read);
+    assert.equal(file.status, 200);
+    assert.equal(file.headers.get("x-transfer-size"), String(large.byteLength));
+    assert.equal(file.headers.get("content-disposition"), "attachment");
+    assert.deepEqual(Buffer.from(await file.arrayBuffer()), large);
   });
 
   it("lists the folders the machine allows, only for a token for the machine", async () => {

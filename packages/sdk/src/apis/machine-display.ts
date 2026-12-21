@@ -1,0 +1,26 @@
+import type { Machine } from "@cohub/protocol";
+import { HttpError, type HttpTransport } from "../transport.js";
+
+export type DisplayTarget = string | Pick<Machine, "id" | "name">;
+export type MachineDisplayInput = { type: "click"; x: number; y: number } | { type: "text"; text: string };
+type Ticket = { machineId: string; url: string; token: string };
+
+export async function requestDisplay(transport: HttpTransport, machine: DisplayTarget, input?: MachineDisplayInput, signal?: AbortSignal) {
+  const name = typeof machine === "string" ? machine : machine.name;
+  const action = input ? "input" : "snapshot";
+  const ticket = await transport.request<Ticket>(`/api/me/machines/${encodeURIComponent(name)}/display/${action}`, { method: "POST", signal });
+  if (typeof machine !== "string" && ticket.machineId !== machine.id) throw new Error("Machine changed; select it again");
+  const headers = new Headers({ authorization: `Bearer ${ticket.token}` });
+  if (input) headers.set("content-type", "application/json");
+  const response = await transport.fetchExternal(ticket.url, {
+    method: input ? "POST" : "GET", headers, body: input ? JSON.stringify(input) : undefined, redirect: "error", signal,
+  });
+  if (!response.ok) {
+    const message = response.status === 403 ? "Screen control is off. Run `cohub machine display enable` on that computer"
+      : response.status === 400 ? "Check coordinates (0..1) or text (1..4096 characters)"
+      : response.status === 409 ? "Screen is busy; try again"
+      : "Screen unavailable. Check the machine, desktop session and permissions";
+    throw new HttpError(message, response.status, null);
+  }
+  return response;
+}

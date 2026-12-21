@@ -1,5 +1,6 @@
 <script lang="ts">
 import { MACHINE_RUN_STATE_HEADER } from "@neta-art/cohub";
+import { onMount } from "svelte";
 import Spinner from "#lib/components/Spinner.svelte";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -20,7 +21,14 @@ let pinned = true;
 const wait = (ms: number, signal: AbortSignal) =>
 	new Promise<void>((resolve) => {
 		const timer = setTimeout(resolve, ms);
-		signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true });
+		signal.addEventListener(
+			"abort",
+			() => {
+				clearTimeout(timer);
+				resolve();
+			},
+			{ once: true },
+		);
 	});
 
 function keepOutput(output: string) {
@@ -63,7 +71,9 @@ async function follow(signal: AbortSignal) {
 				if (chunk.done) break;
 				offset += chunk.value.byteLength;
 				failures = 0;
-				text = (text + decoder.decode(chunk.value, { stream: true })).slice(-KEPT);
+				text = (text + decoder.decode(chunk.value, { stream: true })).slice(
+					-KEPT,
+				);
 			}
 			if (ended && complete) return;
 			continue;
@@ -79,7 +89,8 @@ async function follow(signal: AbortSignal) {
 		if (link.state === "ended") {
 			keepOutput(link.output);
 			if (!text) failure = m.machines_run_output_failed({}, { locale });
-			else if (offset > 0) failure = m.machines_run_output_partial({}, { locale });
+			else if (offset > 0)
+				failure = m.machines_run_output_partial({}, { locale });
 			loading = false;
 			return;
 		}
@@ -91,7 +102,10 @@ async function follow(signal: AbortSignal) {
 			}
 			if (signal.aborted) return;
 			failures += 1;
-			await wait(Math.min(RETRY_MAX_MS, 500 * 2 ** Math.min(failures, 4)), signal);
+			await wait(
+				Math.min(RETRY_MAX_MS, 500 * 2 ** Math.min(failures, 4)),
+				signal,
+			);
 			continue;
 		}
 		failure =
@@ -103,7 +117,8 @@ async function follow(signal: AbortSignal) {
 	}
 }
 
-$effect(() => {
+// The parent keys each row by run ID. Status updates must not restart its stream at byte zero.
+onMount(() => {
 	const controller = new AbortController();
 	follow(controller.signal)
 		.catch(() => {

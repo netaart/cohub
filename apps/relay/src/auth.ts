@@ -25,6 +25,18 @@ export async function verifyRelayToken(token: string | null, secret: string | un
       return { aud: RELAY_AUDIENCE, kind: "machine", sub: payload.sub, ...(instance ? { instance } : {}), exp: payload.exp };
     }
     if (payload.kind === "control") return { aud: RELAY_AUDIENCE, kind: "control", sub: payload.sub, exp: payload.exp };
+    if (payload.kind === "preview") {
+      const { mid, host, target } = payload;
+      if (typeof mid !== "string" || !mid || typeof host !== "string" || !target || typeof target !== "object") return null;
+      const base = { aud: RELAY_AUDIENCE, kind: "preview", sub: payload.sub, mid, host, exp: payload.exp } as const;
+      if ("port" in target && typeof target.port === "number" && Number.isInteger(target.port) && target.port > 0 && target.port <= 65535) {
+        return { ...base, target: { port: target.port } };
+      }
+      if ("space" in target && typeof target.space === "string" && target.space && "binding" in target && typeof target.binding === "string" && target.binding) {
+        return { ...base, target: { space: target.space, binding: target.binding } };
+      }
+      return null;
+    }
     if (payload.kind !== "peer") return null;
     const { mid, space, scope, path, version, run } = payload as Record<string, unknown>;
     if (typeof mid !== "string" || !mid || typeof space !== "string") return null;

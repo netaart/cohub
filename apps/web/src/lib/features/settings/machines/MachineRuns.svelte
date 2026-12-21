@@ -2,27 +2,46 @@
 import type { MachineRun } from "@neta-art/cohub";
 import { X } from "lucide-svelte";
 import Spinner from "#lib/components/Spinner.svelte";
+import * as account from "#lib/features/settings/account-data.ts";
 import { formatTimeAgo } from "#lib/i18n/format.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import { machineUserLabel } from "./format.ts";
+import MachineCommand from "./MachineCommand.svelte";
 import RunOutput from "./RunOutput.svelte";
 
-const { runs, locale }: { runs: MachineRun[]; locale: Locale } = $props();
+const {
+	machine,
+	locale,
+}: {
+	machine: { id: string; name: string; online: boolean; runs: MachineRun[] };
+	locale: Locale;
+} = $props();
+
+type RunRow = MachineRun | Pick<MachineRun, "id" | "command">;
+let runs = $derived<RunRow[]>(machine.runs);
 
 let open = $state<string | null>(null);
 let stopping = $state<string | null>(null);
 
-const active = (run: MachineRun) =>
-	run.status === "pending" || run.status === "running";
+function started(id: string, command: string) {
+	open = id;
+	if (machine.runs.some((run) => run.id === id)) return;
+	// Follow the accepted run immediately, even if machines.changed is late or missed.
+	runs = [{ id, command }, ...machine.runs];
+	void account.machines.load({ force: true });
+}
 
-function runStatus(run: MachineRun) {
+const active = (run: RunRow) =>
+	!("status" in run) || run.status === "pending" || run.status === "running";
+
+function runStatus(run: RunRow) {
+	if (!("status" in run) || run.status === "pending")
+		return { tone: undefined, label: m.machines_run_pending({}, { locale }) };
 	if (run.status === "running")
 		return { tone: "success", label: m.machines_run_running({}, { locale }) };
-	if (run.status === "pending")
-		return { tone: undefined, label: m.machines_run_pending({}, { locale }) };
 	if (run.status === "aborted")
 		return { tone: undefined, label: m.machines_run_stopped({}, { locale }) };
 	if (run.exitCode === 0)
@@ -36,7 +55,7 @@ function runStatus(run: MachineRun) {
 	};
 }
 
-async function stop(run: MachineRun) {
+async function stop(run: RunRow) {
 	if (
 		!confirm(m.machines_run_stop_confirm({ command: run.command }, { locale }))
 	)
@@ -58,10 +77,10 @@ async function stop(run: MachineRun) {
 
 <section class="mt-4">
 	<h3 class="text-[12px] font-medium text-text-secondary">{m.machines_runs({}, { locale })}</h3>
-	<ul class="mt-1.5 space-y-1">
+	<MachineCommand {machine} {locale} onstarted={started} />
+	<ul class="mt-1.5 space-y-1 empty:hidden">
 		{#each runs as run (run.id)}
 			{@const status = runStatus(run)}
-			{@const theirs = run.user.id !== authStore.userUuid}
 			<li>
 				<div class="flex min-w-0 items-start gap-2">
 					<button
@@ -71,7 +90,10 @@ async function stop(run: MachineRun) {
 						onclick={() => (open = open === run.id ? null : run.id)}
 					>
 						<span class="block truncate font-mono text-[12px] text-text-primary" title={run.command}>{run.command}</span>
-						<span class="block truncate text-[11px] text-text-tertiary">{theirs ? `${machineUserLabel(run.user)} · ` : ""}{formatTimeAgo(run.createdAt, locale)}</span>
+						{#if "user" in run}
+							{@const theirs = run.user.id !== authStore.userUuid}
+							<span class="block truncate text-[11px] text-text-tertiary">{theirs ? `${machineUserLabel(run.user)} · ` : ""}{formatTimeAgo(run.createdAt, locale)}</span>
+						{/if}
 					</button>
 					<span class="tag mt-1.5" data-tone={status.tone}>{status.label}</span>
 					{#if active(run)}

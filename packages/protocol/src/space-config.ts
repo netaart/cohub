@@ -92,6 +92,7 @@ export type SpaceConfig = {
 };
 
 export type SpacePreviewSessionCredential = {
+  origin?: string;
   token: string;
   expiresIn: number;
 };

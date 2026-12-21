@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -47,6 +48,8 @@ mock.module("../src/realtime-events.js", { exports: { dispatchTaskCreated: async
 
 const machines = await import("../src/machines.js");
 const router = (await import("../src/routes/machines.route.js")).default;
+const { machinePorts } = await import("../src/machine-ports.js");
+const { machineSpacePreview, relayPreview } = await import("../src/machine-preview.js");
 const { localFileUrls } = await import("../src/local-file-urls.js");
 const { machineRunOutputLink, runOnMachine, stopMachineRun } = await import("../src/machine-runs.js");
 const { unstable_startWorker } = (await import(createRequire(new URL("../../relay/package.json", import.meta.url)).resolve("wrangler"))) as typeof import("wrangler");
@@ -130,8 +133,15 @@ test("a paired machine serves Spaces and runs commands that the agent, the web a
   assert.equal(enrolled.status, 201);
   const { machine, credential } = (await enrolled.json()) as { machine: { id: string; name: string }; credential: string };
 
+  const site = createServer((request, response) => {
+    response.setHeader("Set-Cookie", "from-site=yes");
+    response.end(`${request.url} ${request.headers.cookie ?? "no-cookie"}`);
+  });
+  await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+  const port = (site.address() as AddressInfo).port;
   const configPath = join(work, "machine.json");
-  writeFileSync(configPath, JSON.stringify({ apiUrl, machineId: machine.id, name: machine.name, credential, roots: [root] }));
+  const configure = (ports: number[]) => writeFileSync(configPath, JSON.stringify({ apiUrl, machineId: machine.id, name: machine.name, credential, roots: [root], ports }));
+  configure([port]);
   const env = { ...process.env, HOME: work, XDG_CACHE_HOME: join(work, ".cache") };
   const child = spawn(join(work, "sandboxd"), ["--machine", "--config", configPath], { env, stdio: ["ignore", "ignore", "inherit"] });
   sandboxd = child;
@@ -147,6 +157,42 @@ test("a paired machine serves Spaces and runs commands that the agent, the web a
     const row = await sandboxRow(spaceId);
     return row?.status === "ready" ? row : null;
   }, "the Space to be served");
+
+  const openPreview = async (url: string) => {
+    const start = await worker.fetch(url, { redirect: "manual" });
+    assert.equal(start.status, 302);
+    assert.equal(new URL(start.headers.get("location") as string).search, "");
+    const cookie = start.headers.get("set-cookie")?.split(";")[0];
+    assert.ok(cookie);
+    return cookie;
+  };
+  try {
+    const { ports } = await machinePorts(OWNER, machine.name);
+    assert.deepEqual(ports.map((entry) => entry.port), [port]);
+    const url = ports[0]?.url as string;
+    const cookie = await openPreview(url);
+    const asset = new URL("/assets/main.js?q=1", url).href;
+    const reply = await worker.fetch(asset, { headers: { cookie } });
+    assert.equal(reply.headers.get("set-cookie"), null);
+    assert.equal(await reply.text(), "/assets/main.js?q=1 no-cookie");
+    configure([]);
+    assert.equal((await worker.fetch(asset, { headers: { cookie } })).status, 403);
+  } finally {
+    site.close();
+  }
+
+  const preview = await machineSpacePreview(OWNER, spaceId);
+  assert.ok(preview);
+  const file = `${preview.origin}/s/${spaceId}/hello.txt`;
+  const cookie = await openPreview(`${file}?token=${preview.token}`);
+  const partial = await worker.fetch(file, { headers: { cookie, range: "bytes=0-4" } });
+  assert.equal(partial.status, 206);
+  assert.equal(await partial.text(), "hello");
+  assert.equal((await worker.fetch(`${preview.origin}/s/other/hello.txt`, { headers: { cookie } })).status, 403);
+  const stale = relayPreview(relay, OWNER, machine.id, { space: spaceId, binding: "old-binding" });
+  const other = `${stale.origin}/s/${spaceId}/hello.txt`;
+  assert.equal((await worker.fetch(other, { headers: { cookie } })).status, 401);
+  assert.equal((await worker.fetch(other, { headers: { cookie: await openPreview(`${other}?token=${stale.token}`) } })).status, 403);
 
   const options = resolveSandboxConnectionOptions({ spaceId, sandbox: { ...sandbox, machineId: sandbox.machine_id }, signingKey: "unused", relay });
   await startSandboxWsClient({ spaceId, wsUrl: options.wsUrl, identity: "machines-e2e", headers: options.headers });
@@ -181,6 +227,7 @@ test("a paired machine serves Spaces and runs commands that the agent, the web a
 
   // A user the machine is shared with follows their command as it runs, and stops it.
   await machines.shareMachine(OWNER, machine.name, "guest");
+  await assert.rejects(machinePorts(GUEST, `owner/${machine.name}`), { status: 404 });
   const guestRun = await runOnMachine({ userId: GUEST, name: `owner/${machine.name}`, command: "printf waiting; sleep 60", source: "cli", chat: null, wake: false });
   await until(async () => (await taskRun(guestRun.taskRunId))?.status === "running", "the guest's run to start");
   const guestLink = await machineRunOutputLink(GUEST, guestRun.taskRunId);
