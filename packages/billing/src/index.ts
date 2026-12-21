@@ -78,6 +78,7 @@ export type {
   BillingUserRef,
   BillingWebhookEvent,
   BillingBalanceActivityFilter,
+  BillingCreditGrantKind,
   BillingCreditGrantScope,
   BusinessBillingOperations,
   BusinessCreditConsumeInput,

@@ -339,7 +339,7 @@ export function createGifts(input: {
         billing.preflightUsage({ userId: request.userId, usageType: SEND, estimatedAmountUsd: product.amountUsd }),
       ]);
       if (product.amountUsd > allowanceUsd || !preview.allowed) {
-        throw new GiftError("gift_insufficient", "Not enough purchased balance for this gift");
+        throw new GiftError("gift_insufficient", "Not enough paid balance for this gift");
       }
 
       const meta: BillingRedemptionCodeMeta = {

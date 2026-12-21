@@ -58,7 +58,7 @@ export function registerSpaceWallet(spaces: Command): void {
     } catch (cause) { handleHttp(cause); }
   });
 
-  wallet.command("transfer <amount>").description("Move purchased personal balance into the wallet (whole USD)").option("--request-id <uuid>", "Continue an earlier uncertain transfer").option("--json", "Output as JSON").action(async (amount: string, opts: { requestId?: string; json?: boolean }) => {
+  wallet.command("transfer <amount>").description("Move paid personal balance into the wallet (whole USD)").option("--request-id <uuid>", "Continue an earlier uncertain transfer").option("--json", "Output as JSON").action(async (amount: string, opts: { requestId?: string; json?: boolean }) => {
     const id = opts.requestId ?? randomUUID();
     let sent = false;
     try {

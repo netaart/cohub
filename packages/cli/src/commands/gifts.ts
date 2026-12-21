@@ -40,20 +40,20 @@ function describe(gift: Gift) {
 export function registerGifts(program: Command): void {
   const gifts = program.command("gifts").description("Send balance to someone, or make a gift card link");
 
-  gifts.command("tiers").description("Gift amounts and your purchased balance available to give").option("--json", "Output as JSON").action(async (opts: { json?: boolean }) => {
+  gifts.command("tiers").description("Gift amounts and your paid balance available to give").option("--json", "Output as JSON").action(async (opts: { json?: boolean }) => {
     try {
       const value = await createClient().gifts.catalog();
       if (jsonRequested(opts)) return outJson(value);
       if (!value.available) return warn("Gift cards are not available yet");
       table(value.tiers.map((tier) => ({ amount: usd(tier.amountUsd), price: usd(tier.priceUsd) })), [{ key: "amount", label: "Gift" }, { key: "price", label: "Price" }]);
-      if (value.allowanceUsd !== null) console.log(`Purchased balance you can give: ${usd(value.allowanceUsd)}`);
+      if (value.allowanceUsd !== null) console.log(`Paid balance you can give: ${usd(value.allowanceUsd)}`);
       else if (authSource() === "execution-token") console.log("Giving balance requires a signed-in user session (unset COHUB_EXECUTION_TOKEN, then run `cohub auth login`)");
     } catch (cause) { handleHttp(cause); }
   });
 
   gifts
     .command("send <amount>")
-    .description("Give purchased balance: to a user with --to, otherwise as a shareable link")
+    .description("Give paid balance: to a user with --to, otherwise as a shareable link")
     .option("--to <username>", "Recipient username; the balance lands in their account right away")
     .option("--message <text>", "A short note shown with the gift")
     .option("--request-id <uuid>", "Continue an earlier uncertain request")

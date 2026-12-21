@@ -2982,8 +2982,18 @@ export function createTalesofaiBillingOperations(
       return { amount: receipt.amount, overageCancelled: receipt.open_overage_cancelled_amount };
     },
 
+    async listCreditGrants(input) {
+      const tokenType = input.tokenType ?? COHUB_BILLING_TOKEN_TYPES.usdMicroCent;
+      try {
+        return (await listAllCreditGrants({ userId: input.userId, tokenType, grantKind: input.grantKind })).map((grant) => mapCreditGrant(grant));
+      } catch (error) {
+        if (!isNotFound(error)) throw error;
+        return [];
+      }
+    },
+
     async getCreditStatus(
-      input: BillingUserRef & { tokenType?: string; createCustomer?: boolean; grants?: BillingCreditGrantScope; grantKind?: "purchased" },
+      input: BillingUserRef & { tokenType?: string; createCustomer?: boolean; grants?: BillingCreditGrantScope },
     ): Promise<BillingCreditStatus> {
       const tokenType =
         input.tokenType ?? COHUB_BILLING_TOKEN_TYPES.usdMicroCent;
@@ -2994,7 +3004,7 @@ export function createTalesofaiBillingOperations(
       if (!state) return { netUsd: 0, globalAvailableUsd: 0, groups: [] };
       const balance = findBalance(state.credits, tokenType);
       const grants = scope === "none" ? [] : (
-        await listAllCreditGrants({ userId: input.userId, tokenType, status: scope === "available" ? "active" : undefined, grantKind: input.grantKind })
+        await listAllCreditGrants({ userId: input.userId, tokenType, status: scope === "available" ? "active" : undefined })
       ).filter(
         (grant) =>
           CREDIT_GRANT_DISPLAY_STATUSES.includes(

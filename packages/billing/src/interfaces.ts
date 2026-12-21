@@ -567,6 +567,8 @@ export type BillingBalanceActivityListInput = BillingUserRef & {
 
 export type BillingCreditGrantScope = "available" | "all" | "none";
 
+export type BillingCreditGrantKind = "purchased" | "plan_period" | "manual" | "promo";
+
 export type BillingUsageRecordInput = BillingUserRef & {
   amountUsd: number;
   usageType: CohubBillingUsageType;
@@ -748,7 +750,8 @@ export interface BillingOperations {
   /** Raw-unit consume; `overage` is the part the balance did not cover. */
   consumeQuota(input: BillingQuotaConsumeInput): Promise<{ amount: number; overage: number }>;
   reverseQuota(input: BillingQuotaReversalInput): Promise<{ amount: number; overageCancelled: number }>;
-  getCreditStatus(input: BillingUserRef & { tokenType?: CohubBillingTokenType; createCustomer?: boolean; grants?: BillingCreditGrantScope; grantKind?: "purchased" }): Promise<BillingCreditStatus>;
+  getCreditStatus(input: BillingUserRef & { tokenType?: CohubBillingTokenType; createCustomer?: boolean; grants?: BillingCreditGrantScope }): Promise<BillingCreditStatus>;
+  listCreditGrants(input: BillingUserRef & { grantKind: BillingCreditGrantKind; tokenType?: CohubBillingTokenType }): Promise<BillingCreditGrantStatus[]>;
   getCatalog(input?: BillingUserRef): Promise<BillingCatalog>;
   previewPromotionCode(input: BillingPromotionCodePreviewInput): Promise<BillingPromotionCodePreview>;
   listSubscriptions(input: BillingHistoryListInput): Promise<BillingSubscriptionHistoryList>;
