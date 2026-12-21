@@ -74,6 +74,7 @@ export type AccountDeactivationChanges = {
   pushTargets: string[];
   spaceInvitations: string[];
   neverSandboxSpaceIds?: string[];
+  spaceEnv?: Array<{ spaceId: string; name: string }>;
 };
 
 export type AccountDeactivationRecord = {
@@ -189,6 +190,22 @@ export const spaces = v2.table(
       "v2_chk_spaces_slug_format",
       sql`${table.slug} is null or (length(${table.slug}) between 1 and 80 and ${table.slug} !~ '[^a-z0-9_-]' and left(${table.slug}, 1) ~ '[a-z0-9]' and right(${table.slug}, 1) ~ '[a-z0-9]')`,
     ),
+  }),
+);
+
+export const spaceEnv = v2.table(
+  "space_env",
+  {
+    spaceId: uuid("space_id").notNull(),
+    name: varchar("name", { length: 128 }).notNull(),
+    sealed: text("sealed").notNull(),
+    size: integer("size").notNull(),
+    updatedBy: varchar("updated_by", { length: 255 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    pk: primaryKey({ name: "v2_pk_space_env", columns: [table.spaceId, table.name] }),
   }),
 );
 

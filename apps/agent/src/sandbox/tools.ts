@@ -82,6 +82,7 @@ import { db } from "../db.js";
 import { dispatchTaskCreated } from "../realtime-events.js";
 import { env as agentEnv } from "../env.js";
 import { withAskSuspension } from "../ask-suspension.js";
+import { createSecretRedactor, type RedactionStream } from "../runtime/secret-redactor.js";
 
 const taskQueue = createBullmqQueue(COHUB_TASKS_QUEUE, {
   redisUrl: agentEnv.BULLMQ_REDIS_URL,
@@ -484,6 +485,12 @@ function createRemoteBashOperations(): BashOperations {
   return {
     exec({ command, cwd, onData, signal, timeout, env }) {
       let outputPreview = "";
+      let outputStreams: Record<"stdout" | "stderr", RedactionStream> | null = null;
+      const emit = (chunk: string) => {
+        if (!chunk) return;
+        outputPreview = `${outputPreview}${chunk}`.slice(-2000);
+        onData(Buffer.from(chunk, "utf8"));
+      };
       return new Promise((resolve, reject) => {
         let processId: string | null = null;
         let settled = false;
@@ -493,6 +500,10 @@ function createRemoteBashOperations(): BashOperations {
         const finish = (fn: () => void) => {
           if (settled) return;
           settled = true;
+          if (outputStreams) {
+            emit(outputStreams.stdout.flush());
+            emit(outputStreams.stderr.flush());
+          }
           fn();
         };
 
@@ -542,6 +553,8 @@ function createRemoteBashOperations(): BashOperations {
                 ...(actorUserId ? { COHUB_USER_UUID: actorUserId } : {}),
                 ...(executionToken ? { COHUB_EXECUTION_TOKEN: executionToken } : {}),
               };
+              const redactor = createSecretRedactor({ env: ctx?.spaceEnv, token: executionToken });
+              outputStreams = { stdout: redactor.stream(), stderr: redactor.stream() };
               logger.debug(`[Tool:bash] exec summary="${cmdSummary}" cwd=${sandboxCwd}`);
 
               const rpcContext = captureToolRpcContext({ toolCallId });
@@ -603,13 +616,7 @@ function createRemoteBashOperations(): BashOperations {
                       }
 
                       if (event.type === "stdout" || event.type === "stderr") {
-                        const rawChunk = typeof event.chunk === "string" ? event.chunk : "";
-                        if (!rawChunk) return;
-                        const chunk = executionToken
-                          ? rawChunk.split(executionToken).join("[REDACTED_TOKEN]")
-                          : rawChunk;
-                        outputPreview = `${outputPreview}${chunk}`.slice(-2000);
-                        onData(Buffer.from(chunk, "utf8"));
+                        if (typeof event.chunk === "string" && event.chunk) emit(outputStreams?.[event.type].push(event.chunk) ?? "");
                         return;
                       }
 

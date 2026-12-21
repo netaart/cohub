@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { resolveSessionInitiatorLabelId } from "@cohub/core/labels/session-attribution";
+import { syncSpaceEnvRows } from "@cohub/core/space-env";
 import { createLogger } from "@cohub/infra/logging";
 import { DEFAULT_SESSION_INITIATOR } from "@cohub/protocol/model";
 import type { SandboxSpecId } from "@cohub/sandbox-controller";
@@ -19,6 +20,7 @@ import { insertSpaceChannel, type SpaceChannelRow } from "./space-channels.js";
 import type { PreparedSpaceModInsert } from "./space-mods.js";
 import { ensureSpaceSandbox, reconcileSpaceSandbox } from "./space-sandboxes.js";
 import { dispatchSpaceDomainEvent, dispatchSpaceFsChanged } from "./space-events.js";
+import { spaceEnvBox } from "./space-env.js";
 import { setSpaceEnv } from "./space-sessions.js";
 import { enqueueTask } from "./tasks.js";
 import { ensurePersistedCurrentUserProfile } from "./user-profiles.js";
@@ -266,6 +268,10 @@ async function insertOwnedSpaceRecord(
 
     if (mods.length > 0) {
       await tx.insert(spaceMods).values(mods);
+    }
+
+    if (extraEnv.length > 0) {
+      await syncSpaceEnvRows(tx, spaceEnvBox, createdSpace.id, extraEnv, input.user.uuid);
     }
 
     for (const binding of channelBindings) {

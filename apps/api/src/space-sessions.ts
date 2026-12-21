@@ -77,13 +77,6 @@ export class SandboxNotReadyError extends Error {
   }
 }
 
-export class SpaceEnvValidationError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "SpaceEnvValidationError";
-  }
-}
-
 const normalizeRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : null;
 
@@ -148,28 +141,6 @@ const durationBetweenMs = (startedAt: Date | null, completedAt: Date | null) => 
 const normalizeDurationMs = (value: unknown, fallback: number | null) =>
   typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : fallback;
 
-export const normalizeSpaceEnv = (input: unknown): Array<{ name: string; value: string }> => {
-  if (!Array.isArray(input)) return [];
-  return input
-    .filter((item): item is { name?: unknown; value?: unknown } => Boolean(item) && typeof item === "object")
-    .map((item) => ({ name: String(item.name ?? "").trim(), value: String(item.value ?? "") }))
-    .filter((item) => item.name.length > 0);
-};
-
-export const validateSpaceEnv = (envs: Array<{ name: string; value: string }>) => {
-  if (envs.length > 50) throw new SpaceEnvValidationError("extraEnv cannot exceed 50 entries");
-  const seen = new Set<string>();
-  for (const env of envs) {
-    if (env.name.length > 128) throw new SpaceEnvValidationError("env name too long");
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(env.name)) {
-      throw new SpaceEnvValidationError("env name must start with a letter or underscore and contain only letters, numbers, and underscores");
-    }
-    if (env.value.length > 4000) throw new SpaceEnvValidationError("env value too long");
-    if (seen.has(env.name)) throw new SpaceEnvValidationError(`duplicate env name: ${env.name}`);
-    seen.add(env.name);
-  }
-};
-
 export const setSpaceEnv = async (spaceId: string, envs: Array<{ name: string; value: string }>) => {
   const key = SPACE_ENV_REDIS_KEY(spaceId);
   const { redisCommandClient } = await import("./redis.js");
@@ -180,6 +151,12 @@ export const setSpaceEnv = async (spaceId: string, envs: Array<{ name: string; v
     // until the next successful env update or refresh after Redis recovers
     logger.warn(`[SpaceEnv] Failed to write env cache for ${spaceId}: ${err instanceof Error ? err.message : String(err)}`);
   }
+};
+
+export const deleteSpaceEnvCache = async (spaceIds: string[]) => {
+  if (spaceIds.length === 0) return;
+  const { redisCommandClient } = await import("./redis.js");
+  await redisCommandClient.del(...spaceIds.map(SPACE_ENV_REDIS_KEY));
 };
 
 export const getSpaceById = async (spaceId: string) => {

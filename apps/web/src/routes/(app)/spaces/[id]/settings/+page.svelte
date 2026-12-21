@@ -1176,9 +1176,13 @@ $effect(() => {
 							<div class="mt-3 overflow-hidden rounded-md border border-border-subtle">
 								<div class="divide-y divide-border-subtle">
 									{#each env as item (item.name)}
-										<div class="flex items-center gap-3 px-3 py-2">
-											<code class="w-32 shrink-0 truncate font-mono text-[11px] text-text-primary sm:w-40" title={item.name}>{item.name}</code>
-											<code class="min-w-0 flex-1 truncate font-mono text-[11px] text-text-tertiary">{revealedEnvNames.has(item.name) ? item.value : '••••••••'}</code>
+										<div class="flex items-start gap-3 px-3 py-2">
+											<code class="w-32 shrink-0 truncate py-1.5 font-mono text-[11px] leading-4 text-text-primary sm:w-40" title={item.name}>{item.name}</code>
+											{#if revealedEnvNames.has(item.name)}
+												<code class="max-h-40 min-w-0 flex-1 overflow-auto whitespace-pre-wrap break-all py-1.5 font-mono text-[11px] leading-4 text-text-tertiary">{item.value}</code>
+											{:else}
+												<code class="min-w-0 flex-1 truncate py-1.5 font-mono text-[11px] leading-4 text-text-tertiary">••••••••</code>
+											{/if}
 											<button type="button" onclick={() => toggleEnvReveal(item.name)} class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary" title={revealedEnvNames.has(item.name) ? m.space_hide({}, { locale }) : m.space_reveal({}, { locale })}>{#if revealedEnvNames.has(item.name)}<EyeOff class="h-3.5 w-3.5" />{:else}<Eye class="h-3.5 w-3.5" />{/if}</button>
 											{#if canEditSpaceProfile}
 												<button type="button" onclick={() => removeEnv(item.name)} class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[5px] text-text-tertiary transition-colors hover:bg-error-bg hover:text-error-soft" title={m.space_remove_variable({}, { locale })}><Trash2 class="h-3.5 w-3.5" /></button>
@@ -1189,9 +1193,9 @@ $effect(() => {
 									{/each}
 								</div>
 								{#if canEditSpaceProfile}
-									<div class="flex flex-col gap-2 border-t border-border-subtle bg-bg-header-alt px-3 py-2.5 sm:flex-row sm:items-center">
+									<div class="flex flex-col gap-2 border-t border-border-subtle bg-bg-header-alt px-3 py-2.5 sm:flex-row sm:items-start">
 										<input bind:value={envName} placeholder={m.space_name_label({}, { locale })} onkeydown={(event) => { if (event.key === 'Enter' && !isComposingKeyboardEvent(event)) { event.preventDefault(); addEnv(); } }} class="h-8 w-full min-w-0 rounded-[5px] border border-border-subtle bg-bg-input px-2.5 font-mono text-[12px] text-text-primary placeholder:text-text-placeholder focus:border-brand/40 focus:outline-none sm:w-40" />
-										<input bind:value={envValue} placeholder="value" onkeydown={(event) => { if (event.key === 'Enter' && !isComposingKeyboardEvent(event)) { event.preventDefault(); addEnv(); } }} class="h-8 min-w-0 flex-1 rounded-[5px] border border-border-subtle bg-bg-input px-2.5 font-mono text-[12px] text-text-primary placeholder:text-text-placeholder focus:border-brand/40 focus:outline-none" />
+										<textarea bind:value={envValue} placeholder="value" rows="1" spellcheck="false" autocomplete="off" onkeydown={(event) => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey) && !isComposingKeyboardEvent(event)) { event.preventDefault(); addEnv(); } }} class="max-h-40 min-h-8 min-w-0 flex-1 resize-none rounded-[5px] border border-border-subtle bg-bg-input px-2.5 py-[7px] font-mono text-[12px] leading-4 text-text-primary [field-sizing:content] placeholder:text-text-placeholder focus:border-brand/40 focus:outline-none"></textarea>
 										<button type="button" onclick={addEnv} disabled={!envName.trim()} class="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 rounded-[5px] border border-border-subtle bg-bg-input px-3 text-[12px] font-medium text-text-primary transition-colors hover:bg-bg-hover disabled:opacity-50"><Plus class="h-3.5 w-3.5" /> {m.space_add({}, { locale })}</button>
 									</div>
 								{/if}

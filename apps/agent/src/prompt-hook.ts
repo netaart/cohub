@@ -6,7 +6,8 @@ import { getAgentTracer, wrapToolCall } from "@cohub/infra/tracing/agent";
 import { createAgentExecutionToken } from "./execution-grants.js";
 import { logger } from "./logger.js";
 import type { AgentPromptHookJobData, AgentPromptHookJobResult } from "./queue.js";
-import { loadSpaceEnvSnapshot } from "./runtime/env-cache.js";
+import { createSecretRedactor } from "./runtime/secret-redactor.js";
+import { loadSpaceEnvSnapshot } from "./runtime/space-env.js";
 import { SANDBOX_WORKSPACE_PATH } from "./runtime/paths.js";
 import { ensureSandboxConnection } from "./sandbox-pool.js";
 import { tracedRpc } from "./sandbox/tools.js";
@@ -54,7 +55,7 @@ export async function processPromptHookJob(job: Job<AgentPromptHookJobData>): Pr
     let stdoutBytes = 0;
     let stderrBytes = 0;
     let error: string | undefined;
-    const redact = (chunk: string) => chunk.split(executionToken).join("[REDACTED_TOKEN]");
+    const { redact } = createSecretRedactor({ env: spaceEnv, token: executionToken });
     const result = await tracedRpc(connection, "process.start", {
       command: buildPromptHookCommand(data.run, Object.keys(chunks).length),
       cwd: SANDBOX_WORKSPACE_PATH,

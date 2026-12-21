@@ -5,7 +5,7 @@ import { getSandboxImageCatalog } from "../../space-sandbox-preferences.js";
 import { parseSandboxPreferences, type SandboxImageId } from "../../sandbox-preferences.js";
 import { config } from "../../config.js";
 import type { SpaceSandboxAutoDestroyPolicy, SpaceSandboxProvider } from "../../space-create.js";
-import { validateSpaceEnv, SpaceEnvValidationError } from "../../space-sessions.js";
+import { validateSpaceEnv, SpaceEnvError, type SpaceEnvEntry } from "@cohub/core/space-env";
 import { featureGateResponse } from "../../lib/feature-gate.js";
 
 export type SpaceConfigInput = {
@@ -130,18 +130,12 @@ export const mergeSpaceConfig = (space: typeof spaces.$inferSelect, patch: Space
   };
 };
 
-const toSpaceEnvValidationResponse = (error: unknown) => {
-  if (!(error instanceof SpaceEnvValidationError)) return null;
-  return { message: error.message };
-};
-
-export const validateSpaceEnvForResponse = (envs: Array<{ name: string; value: string }>) => {
+export const validateSpaceEnvForResponse = (envs: SpaceEnvEntry[]) => {
   try {
     validateSpaceEnv(envs);
     return null;
   } catch (error) {
-    const response = toSpaceEnvValidationResponse(error);
-    if (response) return response;
+    if (error instanceof SpaceEnvError) return { message: error.message };
     throw error;
   }
 };

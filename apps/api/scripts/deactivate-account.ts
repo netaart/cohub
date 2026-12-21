@@ -61,6 +61,7 @@ async function main() {
     pushTargetsDisabled: changes.pushTargets.length,
     invitationsRevoked: changes.spaceInvitations.length,
     sandboxesReturnedToIdle: changes.neverSandboxSpaceIds?.length ?? 0,
+    spaceEnvErased: changes.spaceEnv?.length ?? 0,
     subscriptions: result.subscriptions,
     cancelledTurns: result.cancelledTurns,
     abortedTurns: result.abortedTurns,

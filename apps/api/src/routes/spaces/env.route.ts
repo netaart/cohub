@@ -1,123 +1,96 @@
-import { Hono } from "hono";
-import { db } from "../../db/index.js";
-import { spaces } from "@cohub/db";
-import { eq } from "drizzle-orm";
-import { useAuth, requireValidId, authzDenied } from "../../lib/middleware.js";
-import { normalizeSpaceEnv, setSpaceEnv } from "../../space-sessions.js";
-import { hasPermission } from "../../permissions.js";
+import { Hono, type Context } from "hono";
 import { SYSTEM_ENV_KEY_SET } from "@cohub/protocol/sandbox";
-import { validateSpaceEnvForResponse } from "./space-config.js";
+import { listSpaceEnv, SpaceEnvError, updateSpaceEnv, type SpaceEnvEntry } from "@cohub/core/space-env";
+import { createLogger } from "@cohub/infra/logging";
+import { db } from "../../db/index.js";
+import { useAuth, requireValidId, authzDenied } from "../../lib/middleware.js";
+import { hasPermission } from "../../permissions.js";
+import { setSpaceEnv } from "../../space-sessions.js";
+import { spaceEnvBox } from "../../space-env.js";
 
+const logger = createLogger({ serviceName: "cohub-api" });
 const router = new Hono();
 
-function getExtraEnvFromSpace(space: typeof spaces.$inferSelect) {
-  const meta = space.meta as Record<string, unknown> | null;
-  return normalizeSpaceEnv(meta?.extraEnv);
-}
-
-async function persistSpaceEnv(space: typeof spaces.$inferSelect, envs: Array<{ name: string; value: string }>) {
-  const existingMeta = space.meta as Record<string, unknown> | null;
-  await db
-    .update(spaces)
-    .set({
-      meta: { ...existingMeta, extraEnv: envs },
-      updatedAt: new Date(),
-      lastActivityAt: new Date(),
-    })
-    .where(eq(spaces.id, space.id));
-  await setSpaceEnv(space.id, envs);
-}
-
-router.get("/:id/env", async (c) => {
+async function authorize(c: Context) {
   const user = useAuth(c);
   if (user instanceof Response) return user;
   const spaceId = c.req.param("id");
-  if (!requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
+  if (!spaceId || !requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
   if (!(await hasPermission(user, "space.edit", { spaceId }))) return authzDenied(c);
+  return { user, spaceId };
+}
 
-  const [space] = await db.select().from(spaces).where(eq(spaces.id, spaceId)).limit(1);
-  if (!space) return c.json({ message: "space not found" }, 404);
+const reservedName = (c: Context, name: string) =>
+  SYSTEM_ENV_KEY_SET.has(name) ? c.json({ message: `env name "${name}" is reserved by the system` }, 400) : null;
 
-  const envs = getExtraEnvFromSpace(space);
-  return c.json({ env: envs });
+async function change(
+  c: Context,
+  input: { spaceId: string; name: string; actor: string; status?: 200 | 201 },
+  apply: (current: SpaceEnvEntry[]) => SpaceEnvEntry[] | null,
+) {
+  const outcome = { missing: false };
+  try {
+    const result = await updateSpaceEnv(db, spaceEnvBox, { spaceId: input.spaceId, actor: input.actor }, (current) => {
+      const next = apply(current);
+      outcome.missing = next === null;
+      return next;
+    });
+    if (outcome.missing) return c.json({ message: `env "${input.name}" not found` }, 404);
+    if (!result) return c.json({ message: "space not found" }, 404);
+    await setSpaceEnv(input.spaceId, result.entries);
+    return c.json({ env: result.entries }, input.status ?? 200);
+  } catch (error) {
+    if (error instanceof SpaceEnvError) return c.json({ message: error.message }, 400);
+    throw error;
+  }
+}
+
+const upsert = (current: SpaceEnvEntry[], entry: SpaceEnvEntry) =>
+  current.some((item) => item.name === entry.name)
+    ? current.map((item) => (item.name === entry.name ? entry : item))
+    : [...current, entry];
+
+router.get("/:id/env", async (c) => {
+  const auth = await authorize(c);
+  if (auth instanceof Response) return auth;
+  const env = await listSpaceEnv(db, spaceEnvBox, auth.spaceId, {
+    onUnreadable: (name, error) => logger.error("[SpaceEnv] cannot decrypt env", { spaceId: auth.spaceId, name, error }),
+  });
+  return c.json({ env });
 });
 
 router.post("/:id/env", async (c) => {
-  const user = useAuth(c);
-  if (user instanceof Response) return user;
-  const spaceId = c.req.param("id");
-  if (!requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
-  if (!(await hasPermission(user, "space.edit", { spaceId }))) return authzDenied(c);
-
-  const [space] = await db.select().from(spaces).where(eq(spaces.id, spaceId)).limit(1);
-  if (!space) return c.json({ message: "space not found" }, 404);
-
-  const body = await c.req.json<{ name: string; value: string }>().catch(() => null);
-  if (!body?.name || body.value === undefined) return c.json({ message: "name and value are required" }, 400);
-
-  const entry = { name: body.name.trim(), value: String(body.value) };
-  if (SYSTEM_ENV_KEY_SET.has(entry.name)) {
-    return c.json({ message: `env name "${entry.name}" is reserved by the system` }, 400);
+  const auth = await authorize(c);
+  if (auth instanceof Response) return auth;
+  const body = await c.req.json<{ name?: unknown; value?: unknown }>().catch(() => null);
+  if (typeof body?.name !== "string" || !body.name.trim() || body.value === undefined || body.value === null) {
+    return c.json({ message: "name and value are required" }, 400);
   }
-
-  const existing = getExtraEnvFromSpace(space);
-  const filtered = existing.filter((e) => e.name !== entry.name);
-  const updated = [...filtered, entry];
-  const validationError = validateSpaceEnvForResponse(updated);
-  if (validationError) return c.json(validationError, 400);
-  await persistSpaceEnv(space, updated);
-
-  return c.json({ env: updated }, 201);
+  const entry = { name: body.name.trim(), value: String(body.value) };
+  const reserved = reservedName(c, entry.name);
+  if (reserved) return reserved;
+  return change(c, { spaceId: auth.spaceId, name: entry.name, actor: auth.user.uuid, status: 201 }, (current) => upsert(current, entry));
 });
 
 router.put("/:id/env/:name", async (c) => {
-  const user = useAuth(c);
-  if (user instanceof Response) return user;
-  const spaceId = c.req.param("id");
-  const envName = c.req.param("name");
-  if (!requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
-  if (!(await hasPermission(user, "space.edit", { spaceId }))) return authzDenied(c);
-
-  if (!envName?.trim()) return c.json({ message: "env name is required" }, 400);
-  if (SYSTEM_ENV_KEY_SET.has(envName)) {
-    return c.json({ message: `env name "${envName}" is reserved by the system` }, 400);
-  }
-
-  const [space] = await db.select().from(spaces).where(eq(spaces.id, spaceId)).limit(1);
-  if (!space) return c.json({ message: "space not found" }, 404);
-
-  const body = await c.req.json<{ value?: string }>().catch(() => null);
-  if (!body || body.value === undefined || body.value === null) return c.json({ message: "value is required" }, 400);
-
-  const existing = getExtraEnvFromSpace(space);
-  const target = existing.find((e) => e.name === envName);
-  if (!target) return c.json({ message: `env "${envName}" not found` }, 404);
-
-  target.value = String(body.value);
-  const validationError = validateSpaceEnvForResponse(existing);
-  if (validationError) return c.json(validationError, 400);
-  await persistSpaceEnv(space, existing);
-
-  return c.json({ env: existing });
+  const auth = await authorize(c);
+  if (auth instanceof Response) return auth;
+  const name = c.req.param("name").trim();
+  if (!name) return c.json({ message: "env name is required" }, 400);
+  const reserved = reservedName(c, name);
+  if (reserved) return reserved;
+  const body = await c.req.json<{ value?: unknown }>().catch(() => null);
+  if (body?.value === undefined || body.value === null) return c.json({ message: "value is required" }, 400);
+  const entry = { name, value: String(body.value) };
+  return change(c, { spaceId: auth.spaceId, name, actor: auth.user.uuid }, (current) => upsert(current, entry));
 });
 
 router.delete("/:id/env/:name", async (c) => {
-  const user = useAuth(c);
-  if (user instanceof Response) return user;
-  const spaceId = c.req.param("id");
-  const envName = c.req.param("name");
-  if (!requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
-  if (!(await hasPermission(user, "space.edit", { spaceId }))) return authzDenied(c);
-
-  const [space] = await db.select().from(spaces).where(eq(spaces.id, spaceId)).limit(1);
-  if (!space) return c.json({ message: "space not found" }, 404);
-
-  const existing = getExtraEnvFromSpace(space);
-  const filtered = existing.filter((e) => e.name !== envName);
-  if (filtered.length === existing.length) return c.json({ message: `env "${envName}" not found` }, 404);
-
-  await persistSpaceEnv(space, filtered);
-  return c.json({ env: filtered });
+  const auth = await authorize(c);
+  if (auth instanceof Response) return auth;
+  const name = c.req.param("name");
+  return change(c, { spaceId: auth.spaceId, name, actor: auth.user.uuid }, (current) =>
+    current.some((item) => item.name === name) ? current.filter((item) => item.name !== name) : null);
 });
 
 export default router;

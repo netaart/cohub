@@ -14,7 +14,7 @@ import { resolveBatchContextWindow } from "./runtime/batch-limit.js";
 import { loadRuntimeModelsConfigs } from "./runtime/models-loader.js";
 import { byokVault } from "./byok.js";
 import { loadImageToTextConfig } from "./runtime/model-tasks-config.js";
-import { loadSpaceEnvSnapshot } from "./runtime/env-cache.js";
+import { loadSpaceEnvSnapshot } from "./runtime/space-env.js";
 import { CompactionStateRecoveryError, maybeAutoCompact, OverflowRecoveryError, type CompactionOutcome } from "./runtime/compaction.js";
 import { clearCurrentSessionExecutionAuth } from "./runtime/session-execution-auth.js";
 import { resolveSpaceFileVisibility } from "./runtime/cross-space-query-access.js";

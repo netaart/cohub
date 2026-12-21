@@ -25,7 +25,7 @@ import {
   type SpaceChannelBindingInsert,
 } from "../../space-create.js";
 import { normalizeSpaceBootstrapSource } from "../../space-bootstrap-source.js";
-import { normalizeSpaceEnv } from "../../space-sessions.js";
+import { normalizeSpaceEnv } from "@cohub/core/space-env";
 import { parseChannelActions, parseChannelScope, SpaceChannelError, channelsChanged, type SpaceChannelRow } from "../../space-channels.js";
 import { asAccountIdentity, hasPermission } from "../../permissions.js";
 import { LogtoUserRequiredError } from "../../user-profiles.js";
