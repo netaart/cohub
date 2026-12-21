@@ -1,4 +1,6 @@
-name = "cohub-relay-dev"
+name = "cohub-relay-local"
+workers_dev = false
+preview_urls = false
 main = "src/index.ts"
 compatibility_date = "2026-11-01"
 # A peer that hangs up cancels its request on the machine.
@@ -16,6 +18,21 @@ class_name = "MachineTunnel"
 tag = "v1"
 new_sqlite_classes = ["MachineTunnel"]
 
-# Secrets (wrangler secret put): RELAY_TOKEN_SECRET, the HS256 key the API signs relay tokens with.
-# Vars: API_URL, the API the relay reports machine connections to (e.g. https://api.cohub.live).
-# Route the relay host and its wildcard subdomains to this Worker with TLS for isolated previews.
+# The default config is local-only. Deploy a named environment via relay-deploy-cloudflare.yml.
+[env.dev]
+name = "cohub-relay-dev"
+routes = [
+  { pattern = "relay-dev.cohub.live/*", zone_name = "cohub.live" },
+  { pattern = "*.relay-dev.cohub.live/*", zone_name = "cohub.live" },
+]
+vars = { API_URL = "https://api-dev.cohub.live" }
+durable_objects.bindings = [{ name = "MACHINE", class_name = "MachineTunnel" }]
+
+[env.prod]
+name = "cohub-relay"
+routes = [
+  { pattern = "relay.cohub.live/*", zone_name = "cohub.live" },
+  { pattern = "*.relay.cohub.live/*", zone_name = "cohub.live" },
+]
+vars = { API_URL = "https://api.cohub.live" }
+durable_objects.bindings = [{ name = "MACHINE", class_name = "MachineTunnel" }]

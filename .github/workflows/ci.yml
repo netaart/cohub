@@ -72,6 +72,12 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Validate relay deployments
+        working-directory: apps/relay
+        run: |
+          pnpm exec wrangler deploy --dry-run --env dev
+          pnpm exec wrangler deploy --dry-run --env prod
+
   # Shards are filled from scripts/test/timings.json; refresh it with
   # `pnpm test:timings` when the shards drift apart.
   test:

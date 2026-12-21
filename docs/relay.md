@@ -53,6 +53,7 @@ since the link itself is the credential.
 
 ## Previews and machine tools
 
+See [Relay deployment](../deploy/relay/README.md) for the Actions workflow and DNS setup.
 Route **both** `RELAY_URL` and its wildcard subdomains to this Worker, with HTTPS and a certificate
 covering both. For example, `relay.example.org` and `*.relay.example.org`. Use a dedicated domain that
 does not receive parent-domain application cookies. A workers.dev URL alone is not sufficient. Locally
