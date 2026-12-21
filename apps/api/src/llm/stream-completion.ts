@@ -20,6 +20,7 @@ import type { CompletionModelRegistry, RuntimeLlmModel } from "./completion-regi
 import { prepareCompletionImagesForModel, type ImageToTextCall } from "./image-to-text.js";
 import { cacheRetentionFor, promptCachePayloadHook } from "@cohub/model-runtime/prompt-cache";
 import { createModelsFromRegistry, streamSimpleWithModels } from "./pi-models-adapter.js";
+import { completionFetch } from "./completion-fetch.js";
 import { planCompletionCache } from "./completion-cache.js";
 
 const THINKING_LEVELS = new Set<PiThinkingLevel>(["off", "minimal", "low", "medium", "high", "xhigh", "max"]);
@@ -245,6 +246,8 @@ export async function* streamCompletionEvents(input: RunCompletionInput): AsyncG
       messages: piMessages,
     }, {
       apiKey,
+      ...(["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"].includes(input.model.api)
+        ? { fetch: completionFetch } : {}),
       sessionId: cache.sessionId,
       disableContinuation: true,
       ...(input.model.api === "openai-codex-responses" ? { transport: "sse" as const } : {}),

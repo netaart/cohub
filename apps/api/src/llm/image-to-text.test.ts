@@ -58,11 +58,30 @@ test("text-only completion reuses stored descriptions without changing canonical
   assert.match((projectedBlock as { text: string }).text, /A settings dialog/);
 });
 
-test("vision completion stays on the original provider path", async () => {
+test("vision completion shares the original messages without duplicating image data", async () => {
   const messages = messagesWithStoredDescription();
   const prepared = await prepareCompletionImagesForModel({ messages, targetModel: visionModel, config });
-  assert.deepEqual(prepared.messages, messages);
-  assert.deepEqual(prepared.projectedMessages, messages);
-  assert.notStrictEqual(prepared.messages, messages);
+  assert.strictEqual(prepared.messages, messages);
+  assert.strictEqual(prepared.projectedMessages, messages);
   assert.equal(prepared.calls.length, 0);
+});
+
+test("parallel descriptions update the archive and projection without modifying input images", async (t) => {
+  const image = { type: "image" as const, source: { type: "base64" as const, media_type: "image/png", data: "aGVsbG8=" } };
+  const messages = [{ role: "user" as const, content: [image, image] }];
+  const original = structuredClone(messages);
+  t.mock.method(globalThis, "fetch", async () => {
+    const chunk = { choices: [{ index: 0, delta: { role: "assistant", content: "A dialog." }, finish_reason: "stop" }] };
+    return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
+  });
+  const prepared = await prepareCompletionImagesForModel({
+    messages,
+    targetModel: textModel,
+    config: { ...config, model: { ...config.model, api: "openai-completions" } },
+  });
+
+  assert.deepEqual(messages, original);
+  assert.deepEqual(prepared.calls.map((call) => [call.imageIndex, call.status]), [[0, "succeeded"], [1, "succeeded"]]);
+  assert.deepEqual(prepared.messages[0]?.content.map((block) => block.type), ["image", "image"]);
+  assert.deepEqual(prepared.projectedMessages[0]?.content.map((block) => block.type), ["text", "text"]);
 });
