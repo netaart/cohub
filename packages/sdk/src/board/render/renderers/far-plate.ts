@@ -1,8 +1,10 @@
 
 import type { Graphics } from "pixi.js";
 import { degToRad } from "../../model/geometry.js";
+import { isBoardScriptTemporary } from "../../model/script-scene.js";
 import type { BoardSceneItem } from "../../model/scene.js";
 import type { BoardFrame } from "@cohub/protocol";
+import { BARE_PLACEHOLDER_ALPHA } from "../surface.js";
 import type { BoardRenderContext } from "./board-renderer-registry.js";
 
 const FAR_STROKE_MAX_POINTS = 24;
@@ -58,8 +60,10 @@ export function farPictureTone(item: BoardSceneItem, context: BoardRenderContext
 
 export function drawFarBarePicture(graphics: Graphics, item: BoardSceneItem, context: BoardRenderContext) {
 	const key = context.assetKey(item);
+	if (key && context.assetCutout?.(key)) return;
 	const tone = key ? context.assetTone?.(key) : null;
-	if (key && tone != null && !context.assetCutout?.(key)) drawFarPlate(graphics, item.frame, { fill: tone });
+	if (tone != null) drawFarPlate(graphics, item.frame, { fill: tone });
+	else if (!isBoardScriptTemporary(item.id)) drawFarPlate(graphics, item.frame, { fill: context.palette.hover, fillAlpha: BARE_PLACEHOLDER_ALPHA });
 }
 
 export function drawFarPlate(

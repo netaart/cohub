@@ -182,7 +182,7 @@ Key export behavior:
 
 - **Renderer selection (`--renderer`):** `auto` (default) renders plain Boards in Node and switches automatically to headless Chrome whenever the Board uses scripts, `depth`-lifted items, 3D models, or tilted/rotated cameras. `--renderer canvas` forces Node (refuses Boards with scripts); `--renderer gpu` forces Chrome.
 - **Web editor video export:** Exporting video from the web editor's **Export…** dialog runs `cohub boards export` in the Space at 25 fps, pads odd dimensions by 1 pixel for H.264 compatibility, and saves the MP4 next to the `.board` file (requires command permission in the Space).
-- **Scripted exports:** Scripts receive `viewchange` for the exported area and have no network or device access during export. Add `--screen` to include script HUD/button screen layers, and `--force` to overwrite existing files.
+- **Scripted exports:** Scripts receive `viewchange` for the exported area and have no network or device access during export. Add `--screen` to include script HUD/button screen layers, and `--force` to overwrite existing files. Captions a script draws as a shot scene (`scene(items, { space: "screen", shot: true })`) are part of every camera export.
 
 ## Publishing as a Board App
 

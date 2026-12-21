@@ -81,6 +81,7 @@ export const BOARD_SCRIPT_API = {
   sceneOptions: {
     space: "world (default) follows the owner's transform; screen keeps screen-pixel size and is left out of exports.",
     anchor: "{ item, point }: pin a screen scene to an item, point in 0–1 box coordinates.",
+    shot: "true: lay a screen scene out in the animation camera's shot, in its viewport's pixels; it shows while the camera directs the view and camera exports draw it, for captions, credits and letterboxes.",
   } satisfies Record<keyof BoardScriptSceneOptions, string>,
   events: {
     input: "pointerenter, pointerleave, pointerdown, pointermove, pointerup, pointercancel, click, focus, blur, keydown, keyup. Pointer events carry point in owner coordinates; key events carry key.",

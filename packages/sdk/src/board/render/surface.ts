@@ -167,6 +167,22 @@ export function containRect(width: number, height: number, imageWidth: number, i
 	};
 }
 
+export const BARE_PLACEHOLDER_ALPHA = 0.6;
+
+export function drawBarePlaceholder(graphics: Graphics, width: number, height: number, palette: { hover: number; muted: number }, failed: boolean) {
+	graphics.rect(0, 0, width, height).fill({ color: palette.hover, alpha: BARE_PLACEHOLDER_ALPHA });
+	if (failed) drawFailedMark(graphics, width / 2, height / 2, palette.muted);
+}
+
+export function drawFailedMark(graphics: Graphics, cx: number, cy: number, color: number) {
+	graphics
+		.moveTo(cx - 10, cy - 10)
+		.lineTo(cx + 10, cy + 10)
+		.moveTo(cx + 10, cy - 10)
+		.lineTo(cx - 10, cy + 10)
+		.stroke({ color, width: 1.5, alpha: 0.8 });
+}
+
 const FREE_FORM_TYPES = new Set(["text", "shape", "draw", "arrow", "frame", "effect", "custom"]);
 
 export function cardElevation(context: { liftedIds: ReadonlySet<string> }, id: string): CardElevation {
