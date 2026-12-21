@@ -55,6 +55,8 @@ export type AppConfig = {
   checkpointCacheSubpath: string;
   configsSubpath: string;
   platformConfigRoot: string;
+  generationApiKey?: string;
+  generationBaseUrl?: string;
   rtcTurnKeyId?: string;
   rtcTurnKeyApiToken?: string;
   rtcSfuAppId?: string;
@@ -259,6 +261,8 @@ export const config: AppConfig = {
   checkpointCacheSubpath: process.env.CHECKPOINT_CACHE_SUBPATH ?? `${process.env.SPACE_STORAGE_SUBPATH ?? (env === "prod" ? "cohub-prod" : "cohub-dev")}/checkpoints`,
   configsSubpath: process.env.CONFIGS_SUBPATH ?? (env === "prod" ? "configs/prod" : "configs/dev"),
   platformConfigRoot: process.env.PLATFORM_CONFIG_ROOT ?? "/configs",
+  generationApiKey: process.env.GENERATION_API_KEY?.trim() || undefined,
+  generationBaseUrl: process.env.GENERATION_BASE_URL?.trim() || undefined,
   rtcTurnKeyId: process.env.RTC_TURN_KEY_ID?.trim() || undefined,
   rtcTurnKeyApiToken: process.env.RTC_TURN_KEY_API_TOKEN?.trim() || undefined,
   rtcSfuAppId: process.env.RTC_SFU_APP_ID?.trim() || undefined,

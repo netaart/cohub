@@ -516,6 +516,8 @@ cohub generate "a calm lake" \
   --model <model> \
   --async
 
+cohub generate "a calm lake" --model seedance-2-0 --param duration=10 --estimate
+
 cohub tasks get <taskRunId> --json
 ```
 

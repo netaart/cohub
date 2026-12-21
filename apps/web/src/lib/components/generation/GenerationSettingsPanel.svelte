@@ -3,6 +3,7 @@ import type { PublicGenerationDeclaration } from "@cohub/protocol/generation";
 import { ChevronRight } from "lucide-svelte";
 import { minuteClock } from "#lib/clock.svelte.ts";
 import OfferBadge from "#lib/components/pricing/OfferBadge.svelte";
+import type { GenerationEstimate } from "#lib/generation/generation-estimate.svelte.ts";
 import {
 	advancedGenerationParameters,
 	featuredGenerationParameters,
@@ -10,7 +11,11 @@ import {
 } from "#lib/generation/generation-parameters.ts";
 import { generationCategoryKey } from "#lib/generation-model-catalog.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
-import { formatQuotaAmount, liveOffer } from "#lib/model-pricing.ts";
+import {
+	formatGenerationEstimate,
+	formatQuotaAmount,
+	liveOffer,
+} from "#lib/model-pricing.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { billingQuotasStore } from "#lib/stores/billing-quotas.svelte.ts";
 import AspectRatioIcon from "./AspectRatioIcon.svelte";
@@ -27,6 +32,7 @@ const {
 	parameters,
 	count,
 	customized,
+	estimate,
 	onchange,
 	oncount,
 	onreset,
@@ -36,6 +42,7 @@ const {
 	parameters: Readonly<Record<string, unknown>>;
 	count: number;
 	customized?: boolean;
+	estimate?: GenerationEstimate;
 	onchange: (name: string, value: unknown) => void;
 	oncount: (count: number) => void;
 	onreset: () => void;
@@ -58,6 +65,7 @@ const quota = $derived.by(() => {
 				{ locale },
 			);
 });
+const price = $derived(formatGenerationEstimate(estimate, locale));
 const resettable = $derived(
 	count > 1 ||
 		(customized ??
@@ -78,6 +86,13 @@ const countLabel = $derived(m.generation_settings_count({}, { locale }));
 			</span>
 			<span class="block truncate text-[11px] tabular-nums text-text-tertiary">
 				{[generationInputSummary(model, locale), quota].filter(Boolean).join(" · ")}
+				{#if price}
+					<span class="transition-opacity" class:opacity-50={estimate?.refreshing}>
+						<span class="opacity-40">·</span>
+						<span class="text-text-secondary" aria-label={m.generation_estimate_label({ amount: price.amount }, { locale })}>{price.amount}</span>
+						{#if price.list}<s class="text-text-placeholder">{price.list}</s>{/if}
+					</span>
+				{/if}
 			</span>
 		</span>
 		<span class="flex shrink-0 items-center gap-0.5 text-[12px] text-text-tertiary transition-colors group-hover:text-text-primary">

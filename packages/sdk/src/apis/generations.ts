@@ -1,6 +1,8 @@
 import type {
   CreateGenerationTaskRequest,
   CreateGenerationTaskResponse,
+  EstimateGenerationRequest,
+  EstimateGenerationResponse,
   GenerationTaskResult,
 } from "@cohub/protocol/generation";
 import type { HttpTransport } from "../transport.js";
@@ -84,6 +86,15 @@ export class GenerationsApi {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(request),
+    });
+  }
+
+  async estimate(request: EstimateGenerationRequest, options: { signal?: AbortSignal } = {}): Promise<EstimateGenerationResponse> {
+    return this.transport.request<EstimateGenerationResponse>("/api/generations/estimate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(request),
+      signal: options.signal,
     });
   }
 

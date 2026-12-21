@@ -1,4 +1,4 @@
-import { resolveGenerationModelDiscount } from "./generation-usage.js";
+import { applyPricingMultiplier, resolveGenerationModelDiscount } from "./generation-usage.js";
 import { COHUB_BILLING_TOKEN_TYPES, type BillingActiveBenefit } from "./interfaces.js";
 
 export const BILLING_PRICING_SCHEMA = "cohub.billing.pricing.v1";
@@ -322,6 +322,30 @@ export function snapshotMultiplier(snapshot: PricingSnapshot, payer: PricingPaye
   const quota = snapshot.quota;
   const uncovered = quota && quota.requested > 0 ? Math.max(0, quota.requested - quota.covered) / quota.requested : 1;
   return Number((multiplier * uncovered).toFixed(12));
+}
+
+export function priceGenerationRuns(input: {
+  quote: PricingQuote;
+  officialUsd: number;
+  count: number;
+  requested: number;
+  quotaBalance: number;
+}): number {
+  const { quote, requested } = input;
+  let balance = quote.quota && requested > 0 ? Math.max(0, Math.floor(input.quotaBalance)) : 0;
+  let amountUsd = 0;
+  for (let run = 0; run < input.count; run += 1) {
+    const covered = Math.min(requested, balance);
+    balance -= covered;
+    const snapshot: PricingSnapshot = {
+      resolvedAt: quote.resolvedAt,
+      personal: quote.personal,
+      spaceWallet: quote.spaceWallet,
+      quota: quote.quota && requested > 0 ? { ruleKey: quote.quota.ruleKey, tokenType: quote.quota.tokenType, requested, covered } : null,
+    };
+    amountUsd += applyPricingMultiplier(input.officialUsd, snapshotMultiplier(snapshot, "personal"));
+  }
+  return Number(amountUsd.toFixed(6));
 }
 
 /** Personal benefits that make a usage free win over routing it to a Space wallet. */

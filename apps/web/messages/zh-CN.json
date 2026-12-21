@@ -2816,6 +2816,8 @@
 	"generation_settings": "生成设置",
 	"generation_settings_count": "数量",
 	"generation_count_short": "×{count}",
+	"generation_estimate": "≈{amount}",
+	"generation_estimate_label": "预估费用 {amount}",
 	"generation_settings_reset": "恢复默认",
 	"generation_settings_change_model": "更换",
 	"generation_param_operation": "模式",

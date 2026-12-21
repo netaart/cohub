@@ -2936,6 +2936,8 @@
 	"generation_settings": "Generation settings",
 	"generation_settings_count": "Count",
 	"generation_count_short": "×{count}",
+	"generation_estimate": "≈{amount}",
+	"generation_estimate_label": "Estimated cost {amount}",
 	"generation_settings_reset": "Reset",
 	"generation_settings_change_model": "Change",
 	"generation_param_operation": "Mode",

@@ -63,6 +63,8 @@ import type {
 import type {
   CreateGenerationTaskRequest,
   CreateGenerationTaskResponse,
+  EstimateGenerationRequest,
+  EstimateGenerationResponse,
   GenerationContentBlock,
   GenerationPolicy,
   GenerationResult,
@@ -674,6 +676,8 @@ export type {
   SessionTurnSegmentRecord,
   CreateGenerationTaskRequest,
   CreateGenerationTaskResponse,
+  EstimateGenerationRequest,
+  EstimateGenerationResponse,
   GenerationContentBlock,
   GenerationPolicy,
   GenerationResult,

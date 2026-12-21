@@ -1,8 +1,12 @@
 schema: cohub.generation.billing.v1
+# Listed models hold their estimated cost before enqueue. reserveUsd is the fallback when no estimate is
+# available, so keep it at the worst case: it then still covers the longest, highest-resolution run.
 models:
   seedance-2-0:
-    reserveUsd: 5.70
+    reserveUsd: 5.70   # $0.38/s × 15s
   seedance-2-0-fast:
-    reserveUsd: 1.95
+    reserveUsd: 1.95   # $0.13/s × 15s
   seedance-2-5:
-    reserveUsd: 17.10
+    reserveUsd: 12.00  # $0.40/s × 30s
+  inworld-voice-clone:
+    reserveUsd: 0.10   # no estimate method, so this is always the reserve

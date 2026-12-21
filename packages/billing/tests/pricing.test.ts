@@ -4,6 +4,7 @@ import {
 	describePricingOffer,
 	isPricingSnapshotFree,
 	parsePricingConfig,
+	priceGenerationRuns,
 	quotaUnitsRequested,
 	quotePricing,
 	snapshotMultiplier,
@@ -104,4 +105,20 @@ test("a partially covered request charges only its uncovered share", () => {
 	assert.equal(isPricingSnapshotFree(snapshot), false);
 	assert.equal(isPricingSnapshotFree({ ...snapshot, quota: { ...quota, covered: 10 } }), true);
 	assert.equal(quotaUnitsRequested({ duration: 9.2 }, "duration"), 10);
+});
+
+test("generation runs are priced at the personal discount with quota covering runs in order", () => {
+	const quote = {
+		resolvedAt: "2026-12-21T00:00:00.000Z",
+		personal: { multiplier: 0.5, source: "rule" as const, key: "video-launch" },
+		spaceWallet: { multiplier: 0.5, source: "rule" as const, key: "video-launch" },
+		quota: { ruleKey: "daily-seconds", tokenType: "video_seconds", parameter: "duration" },
+	};
+	assert.equal(priceGenerationRuns({ quote, officialUsd: 4, count: 3, requested: 10, quotaBalance: 15 }), 3);
+	assert.equal(priceGenerationRuns({ quote, officialUsd: 4, count: 2, requested: 10, quotaBalance: 0 }), 4);
+	assert.equal(priceGenerationRuns({ quote: { ...quote, quota: null }, officialUsd: 4, count: 2, requested: 0, quotaBalance: 99 }), 4);
+	assert.equal(
+		priceGenerationRuns({ quote: { ...quote, personal: { multiplier: 0, source: "benefit", key: "free" } }, officialUsd: 4, count: 2, requested: 10, quotaBalance: 0 }),
+		0,
+	);
 });

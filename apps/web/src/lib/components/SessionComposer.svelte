@@ -68,6 +68,7 @@ import {
 	type VoiceCallError,
 	VoiceCallSession,
 } from "#lib/features/voice-call/voice-call.svelte.ts";
+import { createGenerationEstimate } from "#lib/generation/generation-estimate.svelte.ts";
 import { allowsParameterOnlyGeneration } from "#lib/generation/generation-input.ts";
 import { haptic } from "#lib/haptics.ts";
 import {
@@ -368,6 +369,32 @@ const hasDraft = $derived(
 			allowsParameterOnlyGeneration(generation.model, generation.parameters)),
 );
 const showAbort = $derived(Boolean(isRunning && !hasDraft));
+
+const generationEstimate = createGenerationEstimate(() => {
+	const model = generation?.model;
+	if (mode !== "generate" || !generation || !model || !currentSpaceId)
+		return null;
+	// Only audio models price by text; skipping it elsewhere keeps typing from re-pricing.
+	const text = model.category === "audio" ? value.trim() : "";
+	const parameters = Object.fromEntries(
+		Object.entries(generation.parameters).filter(
+			([, parameter]) => parameter !== undefined,
+		),
+	);
+	return {
+		spaceId: currentSpaceId,
+		model: model.model,
+		content: [
+			...(text ? [{ type: "text" as const, text }] : []),
+			...attachments
+				.filter(isComposerImageAttachment)
+				.map(() => ({ type: "image" as const })),
+			...(generation.media ?? []),
+		],
+		...(Object.keys(parameters).length > 0 ? { parameters } : {}),
+		...(generation.count > 1 ? { count: generation.count } : {}),
+	};
+});
 const submitDisabled = $derived(
 	disabled || sending || (!hasDraft && !showAbort),
 );
@@ -1983,6 +2010,7 @@ const hideQuickActionsForShortViewport = $derived(
 									],
 								}}
 								{generation}
+								estimate={generationEstimate}
 								disabled={disabled || sending}
 							/>
 							{#if mode === "chat" && onpicksystemprompt}

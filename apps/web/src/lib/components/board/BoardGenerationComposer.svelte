@@ -22,6 +22,7 @@ import { canUseUserScopedCache, getCacheUserKey } from "#lib/cache/keys.ts";
 import type { ComposerGeneration } from "#lib/components/composer/composer-generation.ts";
 import SessionComposer from "#lib/components/SessionComposer.svelte";
 import {
+	buildGenerationContent,
 	type GenerationMediaType,
 	type GenerationReference,
 	generationAspectRatio,
@@ -264,6 +265,14 @@ const generation: ComposerGeneration = {
 	},
 	get count() {
 		return generationSettings.count(model?.model);
+	},
+	get media() {
+		return referenceModel
+			? buildGenerationContent(
+					"",
+					normalizeGenerationReferenceRoles(referenceModel, references),
+				)
+			: [];
 	},
 	get customized() {
 		return Object.keys(parameters).length > 0;

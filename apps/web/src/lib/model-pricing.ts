@@ -51,6 +51,25 @@ export function formatGenerationPrice(
 	return "";
 }
 
+export function formatGenerationEstimate(
+	estimate:
+		| { amountUsd: number | null; listAmountUsd: number | null }
+		| null
+		| undefined,
+	locale: Locale,
+): { amount: string; list: string | null } | null {
+	const amount = formatPriceValue(estimate?.amountUsd, locale);
+	if (!estimate || !amount) return null;
+	const discounted =
+		estimate.listAmountUsd !== null &&
+		estimate.amountUsd !== null &&
+		estimate.listAmountUsd > estimate.amountUsd;
+	return {
+		amount: m.generation_estimate({ amount }, { locale }),
+		list: discounted ? formatPriceValue(estimate.listAmountUsd, locale) : null,
+	};
+}
+
 /** An offer the client should still show; expired offers drop out without refetching. */
 export function liveOffer(
 	offer: ModelOffer | null | undefined,

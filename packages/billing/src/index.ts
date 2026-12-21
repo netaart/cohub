@@ -162,6 +162,7 @@ export {
   PricingConfigError,
   pricingDiscountFor,
   pricingNeedsBenefits,
+  priceGenerationRuns,
   quotaUnitsRequested,
   quotePricing,
   snapshotMultiplier,

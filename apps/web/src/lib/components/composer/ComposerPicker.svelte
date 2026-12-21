@@ -8,6 +8,7 @@ import {
 } from "lucide-svelte";
 import Dialog from "#lib/components/Dialog.svelte";
 import { COMPOSER_MODES, type ComposerMode } from "#lib/composer-mode.ts";
+import type { GenerationEstimate } from "#lib/generation/generation-estimate.svelte.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { isComposingKeyboardEvent } from "#lib/keyboard.ts";
 import { useNarrowShell } from "#lib/layout/compact-shell.svelte.ts";
@@ -27,6 +28,7 @@ let {
 	runtime,
 	cloud,
 	generation,
+	estimate,
 	disabled = false,
 	open = $bindable(false),
 }: {
@@ -36,6 +38,7 @@ let {
 	runtime?: ComposerRuntime;
 	cloud?: CloudModels;
 	generation?: ComposerGeneration;
+	estimate?: GenerationEstimate;
 	disabled?: boolean;
 	open?: boolean;
 } = $props();
@@ -100,7 +103,7 @@ function onPanelKeydown(event: KeyboardEvent) {
 {#if llm && runtime && cloud}
 	<ComposerRuntimeTrigger bind:element={trigger} {runtime} {cloud} {icon} {disabled} expanded={open} onclick={toggle} />
 {:else if mode === "generate" && generation}
-	<ComposerGenerationTrigger bind:element={trigger} {generation} {icon} {disabled} expanded={open} onclick={toggle} />
+	<ComposerGenerationTrigger bind:element={trigger} {generation} {estimate} {icon} {disabled} expanded={open} onclick={toggle} />
 {:else if onmodechange}
 	<ComposerModelTrigger bind:element={trigger} {icon} label={modeLabel(mode)} ariaLabel={m.composer_mode_current({ mode: modeLabel(mode) }, { locale })} {disabled} expanded={open} onclick={toggle} />
 {/if}
@@ -123,7 +126,7 @@ function onPanelKeydown(event: KeyboardEvent) {
 		{#if llm && runtime && cloud}
 			{#key mode}<ComposerRuntimePanel {runtime} {cloud} agent={mode === "agent"} onclose={close} />{/key}
 		{:else if mode === "generate" && generation}
-			<ComposerGenerationPanel {generation} />
+			<ComposerGenerationPanel {generation} {estimate} />
 		{:else if mode === "note"}
 			<div class="note">
 				<PenLine class="h-5 w-5" />
