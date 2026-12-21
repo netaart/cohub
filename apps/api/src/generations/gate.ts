@@ -24,6 +24,7 @@ export type GenerationGateInput = {
   provider: string | null;
   usageType: string;
   parameters: Record<string, unknown>;
+  reserveUsd: number | null;
   content: GenerationContentBlock[];
   count: number;
   requestSource: RequestSource | null;
@@ -53,7 +54,7 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
       const request = { model: input.model, parameters: input.parameters, count: input.count, content: hookContent(input.content) };
       digest = sha256(canonicalJson({ userId: input.userId, ...request }));
       const [quote, permits] = await Promise.all([
-        quoteGenerationUsd({ userId: input.userId, model: input.model, provider: input.provider, usageType: input.usageType, count: input.count }),
+        quoteGenerationUsd(input),
         findGenerationPermits(db, { sessionId, digest }),
       ]);
       quoteUsd = quote;

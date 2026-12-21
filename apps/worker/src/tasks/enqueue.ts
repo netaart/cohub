@@ -8,7 +8,7 @@ import { dispatchTaskCreated } from "../realtime-events.js";
 
 const logger = createLogger({ serviceName: "cohub-worker" });
 
-const taskQueue = createBullmqQueue(COHUB_TASKS_QUEUE, {
+export const taskQueue = createBullmqQueue(COHUB_TASKS_QUEUE, {
   redisUrl: config.bullmqRedisUrl,
   telemetryServiceName: "cohub-worker",
 });

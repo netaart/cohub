@@ -60,7 +60,7 @@ type GenerationTaskResult = {
 
 Generation requests share the platform credit balance with LLM turns.
 
-1. **Preflight gate** — `POST /api/generations` and the worker re-check the caller's balance before enqueue/execute. Video generation requires at least `$1.01`; a lower balance returns the standard 402 `billing` conversion payload before the provider is called. Other paid generations require a positive balance. Video balance lookup failures fail closed with a temporary-unavailable error.
+1. **Preflight gate** — Paid videos and models with a fixed reserve rule must fit their [reserve](#generation-reserve-holds) before enqueue. Other paid generations require a positive available balance. A shortfall returns HTTP 402. Video balance lookup failures return a temporary-unavailable error.
 2. **Admission pricing** — before enqueue the API prices the request with the [pricing rules](billing-pricing.md) and per-model benefit discounts, draws any quota the rules grant (for example daily video seconds, counted from the request's `duration`), and admits only the uncovered remainder against the balance or reserve hold. The resulting `pricing` snapshot (a multiplier for each payer plus quota units covered of requested) travels in the task payload; a task whose admission fails, whose enqueue fails, or whose queued turn is cancelled returns its quota.
 3. **Post-success charge** — after a successful provider call, the worker charges the official provider `cost` (USD) scaled by the snapshot:
 
@@ -168,50 +168,52 @@ See the full examples:
 
 ## Generation reserve holds
 
-Expensive models can require their reserve to fit the payer's balance before the
-task is enqueued. A hold is a submission-time defense, not a charge: the task is
-still charged once after success through the regular path, so the actual cost
-is what the user pays. Only models listed in the platform config are affected.
+Every paid request with a server-declared `category: video` reserves credit
+before enqueue. The provider's actual cost determines the final charge.
+Holds affect available balance without changing the billing ledger.
 
-Config path: `<platformConfigRoot>/platform/.cohub/billing/generation-reserves.yaml`
+Set model rates in `<platformConfigRoot>/platform/.cohub/billing/generation-reserves.yaml`.
+The following values are illustrative.
 
 ```yaml
 schema: cohub.generation.billing.v1
 models:
-  seedance-2-0:
-    reserveUsd: 5.70   # $0.38/s × 15s
-  seedance-2-0-fast:
-    reserveUsd: 1.95   # $0.13/s × 15s
-  seedance-2-5:
-    reserveUsd: 17.10  # $0.57/s × 30s
+  example-video:
+    reserveUsd: 2.50
+    usdPerSecond: { 480p: 0.10, 1080p: 0.40 }
+  example-motion:
+    reserveUsd: 1.50
+    usdPerSecond: { pro: 0.25, default: 0.15 }
 ```
 
-See [`docs/examples/generation-billing-reserves.yaml`](./examples/generation-billing-reserves.yaml).
-`reserveUsd` is the list price before the user's model discount.
+- For a positive output `duration`, look up `usdPerSecond` by `resolution`,
+  then `mode`, then `default` (case-insensitive). Multiply by the validated
+  seconds, including any model default. The fixed amount is a fallback, so a
+  short clip may reserve less. Input images, videos and audio do not affect
+  the estimate. Extra provider charges can still cause overage.
+- Automatic (`-1`) or missing duration, an unmatched rate or a fixed-only
+  rule uses the model's `reserveUsd`. Apply the payer's existing discount
+  and uncovered quota fraction to configured holds. A video without a rule
+  holds the existing USD 1.01 minimum per job, with an unknown price quote.
+  Other media keep their existing fixed reserve or regular gate.
+- See [the example config](./examples/generation-billing-reserves.yaml).
+- Redis admits each hold atomically against the payer's net balance less live
+  holds. The Space wallet is tried first when usable. A shortfall returns 402.
+- Shared usage checks and payer selection subtract each payer's own holds.
+  The Agent rechecks before subsequent platform model calls when holds exist.
+  Free requests keep their exemption. Pinned charges keep their payer.
+- The system worker renews all video holds every two minutes while the job is
+  queued, running, or awaiting a billing retry. The five-minute expiry cleans up
+  abandoned holds. Non-video holds keep the original five-minute lifetime.
+- The worker releases a successful hold after saving the result and settling
+  billing. A pending debit retains the hold through retries. Failure, queued
+  cancellation and enqueue rollback also release it.
+- Redis outages fall back to the regular gate. Delayed charges and calls whose
+  cost is unknown at admission can still cause overage. Invalid configuration
+  keeps the last valid rules.
 
-Behavior:
-
-- Holds live in Redis, one hash per payer. A Lua script admits a hold only if the
-  payer's balance covers it on top of their live holds, so concurrent submissions
-  cannot oversubscribe the balance. The Space wallet is tried first when usable.
-- Insufficient balance rejects with 402 (reserve, available, shortfall) before the
-  task is enqueued.
-- Success charges the actual cost and releases the hold; failure, cancellation of
-  a queued turn, or an enqueue failure release it too.
-- A hold expires after five minutes, so a hold a crashed worker never released
-  cannot block the payer for long. Tasks running longer stop being counted, which
-  may let a later submission overdraw the balance. Expiry or Redis data loss never
-  moves money; it only stops counting that amount for new submissions. If Redis is
-  unavailable, submissions fall back to the regular usage gate.
-- Models absent from the config keep the existing path. An invalid config is
-  logged and the last valid one stays in effect; it never blocks other models.
-
-Troubleshooting: every step logs under `[GenerationReserve]` with `taskRunId`,
-payer, and USD amounts — `held` (balance and other live holds), `blocked`
-(available and shortfall), `released` (`reason`, `found`), `kept until the billing
-retry charges`, plus warnings when Redis is unavailable or a release fails. Live
-holds of a payer are in the Redis hash `generation:reserve-holds:<personal|space_wallet>:<payerId>`
-(`HGETALL`; each value is `<amount in 1e-8 USD>|<expiresAtMs>`).
+Logs use `[GenerationReserve]`. Each `generation:reserve-holds:<personal|space_wallet>:<payerId>`
+hash maps task IDs to `<amount in 1e-8 USD>|<expiresAtMs>`.
 
 ## CLI
 

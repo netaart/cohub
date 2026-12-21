@@ -103,7 +103,7 @@ cohub -s <space-id> generate -m meshy \
 cohub tasks get <taskRunId> --json
 ```
 
-- **计费与预占（reserve hold）：** 多模态生成与 LLM 对话共用平台余额（满足条件时优先使用 Space 钱包，个人权益免费场景不走 Space 钱包）。视频生成入队前要求可用余额不少于 **$1.01**，其余付费生成要求余额大于 0。对平台配置了预占规则的高成本模型，提交时会在 Redis 中冻结一笔临时预占额度（5 分钟自动过期），防止并发提交超额；任务完成后按上游实际费用（叠加折扣与配额抵扣）结算一次并释放预占，失败或取消时同步释放预占并退还配额。
+- **计费与预占（reserve hold）** 多模态生成与对话共用余额。付费视频优先按输出时长和分辨率或模式预占额度。自动时长或缺少对应单价时，按固定金额预占。输入素材可能增加最终费用。排队、生成和扣款重试期间保留预占，结果写入且扣款完成后释放。失败或排队取消时释放预占并退还配额。
 
 ## 结构化决策（`cohub decision`）
 
@@ -219,7 +219,7 @@ Cohub 支持将对话中已完成的回复朗读为音频（TTS），以及在�
 - **混用首尾帧与参考角色会直接报错：** 同一次 `cohub generate` 中同时使用 `first_frame=`/`last_frame=` 与 `reference_image=`/`reference_video=`/`reference_audio=` 会在上传前被 CLI 拒绝。
 - **本地输入隐私与上游 URL 限制：** `cohub generate` 默认将本地媒体和 3D 文件上传到未公开列出的 URL，传 `--inline` 可改为 base64 内联；但部分模型（如 `meshy` 与部分视频模型）只接受公网 URL，不支持 base64。
 - **3D 串联操作有 3 天有效期：** `animation`、`text-to-3d-refine` 等后续操作必须传入你本人在过去 **3 天**内完成的生成结果 URL，传入本地文件会因缺少上游任务 ID 而报错。
-- **余额不足或预占不足（HTTP 402）：** 视频生成要求可用余额不低于 `$1.01`；配置了预占的模型要求未冻结余额足以覆盖预占额度（单次预占 5 分钟后过期）。
+- **余额不足或预占不足（HTTP 402）** 付款方的可用余额须足以覆盖预占金额。未配置预占规则的视频按现有最低门槛预占 1.01 美元。
 - **结构化决策限制与报错：** 问题数超过 200、`choice`/`score` 少于 2 项标准、或在 `--input` 为 JSON 对象 `state` 时混用命令行文本/`--image` 均会校验失败。`.cohub/decisions.json` 无可用模型时返回 `503 decisions_unavailable`。支持图片的决策模型会按 `maxImages`（默认 200）校验张数；其中 Jev 仅接受 PNG/JPEG，最长边不超过 1568 px，缩放后单边不得小于 256 px 且总像素不少于 78,400。
 - **原始补全 `--system-prompt` 报错：** 扩展名不合法返回 `400 system_prompt_invalid`；二进制或过大无法内联返回 `400 system_prompt_unsupported`；文件不存在返回 `404 system_prompt_not_found`；超过 500,000 字符返回 `413 system_prompt_too_large`；Space 仍在初始化返回 `503 system_prompt_preparing`。
 - **朗读报错与退出码：** 非已完成的 Agent 回复或剔除 Markdown/代码/URL 后无可读内容时返回 `409 turn_not_speakable`；未配置音色返回 `404 speech_unavailable`（网页端隐藏 **朗读** 按钮）；Space 准备中返回 `503 speech_config_preparing`。只要有任意片段处于 `pending` 或 `failed`，`cohub spaces sessions turns speak` 都会返回退出码 `1`。

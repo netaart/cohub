@@ -7,7 +7,10 @@ import { cacheRetentionFor, promptCachePayloadHook } from "@cohub/model-runtime/
 import type { Usage } from "@cohub/protocol/core";
 import { createRequestMetric, persistRequestMetric } from "../metrics.js";
 import { logger } from "../logger.js";
-import { sendOutput } from "../redis.js";
+import { hasGenerationHolds } from "@cohub/core/generation-billing";
+import { abortActiveTurnExecutions } from "../active-turns.js";
+import { checkRoundBilling } from "../api.js";
+import { redis, sendOutput } from "../redis.js";
 import type { SessionManager } from "./local-session-manager.js";
 import type { CohubModelRegistry } from "./model-registry.js";
 import { createModelsFromRegistry, streamSimpleWithModels } from "./pi-models-adapter.js";
@@ -168,6 +171,22 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
     const runtime = getRuntime();
     const ctx = toRequestContext(transcript, runtime);
     const round = (toolCtx?.llmRound ?? 0) + 1;
+    const userId = toolCtx?.actorUserId ?? runtime.userId;
+    if (round > 1 && toolCtx?.turnId && userId && runtime.modelRegistry.find(model.provider, model.id)?.credential !== "user") {
+      const { spaceId, sessionId, turnId } = toolCtx;
+      try {
+        if (await hasGenerationHolds(redis, userId, spaceId)) {
+          const billing = await checkRoundBilling({ spaceId, sessionId, turnId, userId, provider: model.provider, model: model.id });
+          if (billing) {
+            abortActiveTurnExecutions({ id: crypto.randomUUID(), spaceId, sessionId, turnId, actorUserId: userId, reason: "billing", billing, timestamp: Date.now() });
+            return abortedAssistantStream(model);
+          }
+        }
+      } catch (error) {
+        logger.warn("[Billing] round preflight unavailable", { turnId, error });
+      }
+      if (options?.signal?.aborted || toolCtx.abortSignal?.aborted) return abortedAssistantStream(model);
+    }
     if (toolCtx) {
       toolCtx.llmRound = round;
       toolCtx.model = { provider: model.provider, id: model.id };

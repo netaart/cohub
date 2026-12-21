@@ -6,3 +6,13 @@ models:
     reserveUsd: 1.95
   seedance-2-5:
     reserveUsd: 17.10
+  # Illustrative rates for resolution, mode and flat per-second pricing.
+  example-video:
+    reserveUsd: 2.50
+    usdPerSecond: { 480p: 0.10, 1080p: 0.40 }
+  example-motion:
+    reserveUsd: 1.50
+    usdPerSecond: { pro: 0.25, default: 0.15 }
+  example-flat:
+    reserveUsd: 1.00
+    usdPerSecond: { default: 0.10 }

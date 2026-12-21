@@ -1,4 +1,5 @@
 import { billingOperations, spaceWalletBillingOperations } from "@cohub/billing";
+import { readGenerationHeldUsd } from "@cohub/core/generation-billing";
 import { createSpaceWalletBilling, createSpaceWalletTransfers, createTrialCreditGuard, spaceWalletCustomerId, walletCreditsUsable } from "@cohub/core/space-wallet";
 import { isFreeLlmUsage } from "@cohub/core/usage-pricing";
 import { COHUB_SYSTEM_QUEUE, createBullmqQueue, defaultJobRetention } from "@cohub/infra/bullmq";
@@ -8,7 +9,7 @@ import { SPACE_WALLET_TRANSFER_RECOVER_ATTEMPTS, SPACE_WALLET_TRANSFER_RECOVER_J
 import { randomUUID } from "node:crypto";
 import { config } from "./config.js";
 import { db } from "./db/index.js";
-import { redisCommandClient } from "./redis.js";
+import { redisBestEffortCommandClient, redisCommandClient } from "./redis.js";
 import { dispatchSpaceDomainEvent } from "./space-events.js";
 import { usagePricing } from "./usage-pricing.js";
 
@@ -26,6 +27,7 @@ export const trialCredit = createTrialCreditGuard({
 export const spaceWalletBilling = createSpaceWalletBilling({
   billing: billingOperations,
   walletBilling: spaceWalletBillingOperations,
+  readHeldUsd: (payer) => readGenerationHeldUsd(redisBestEffortCommandClient, payer),
   trialCredit,
   warn,
   isFreeUsage: isFreeLlmUsage(usagePricing),

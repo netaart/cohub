@@ -2,6 +2,8 @@ import {
   applyPricingMultiplier,
   BillingAccessBlockedError,
   billingOperations,
+  COHUB_BILLING_POLICY,
+  COHUB_BILLING_USAGE_TYPES,
   generationUsageKind,
   isBillingUsageGateUnavailableError,
   isPricingSnapshotFree,
@@ -10,6 +12,7 @@ import {
   snapshotMultiplier,
   spaceWalletBillingOperations,
   type BillingAccessDecision,
+  type PricingPayer,
   type PricingQuote,
 } from "@cohub/billing";
 import {
@@ -60,7 +63,15 @@ export type GenerationAdmission = {
   pricing: GenerationPricingSnapshot;
 };
 
+export async function resolveGenerationReserve(model: string, usageType: string, parameters?: Record<string, unknown>) {
+  const rules = await loadGenerationBillingConfig(config.platformConfigRoot, (error) => {
+    logger.error("[Billing] invalid generation billing config", { error });
+  });
+  return resolveGenerationBillingReserve(rules, model, usageType === COHUB_BILLING_USAGE_TYPES.generationVideo ? parameters : undefined);
+}
+
 type AdmissionInput = {
+  reserveUsd: number | null;
   taskRunId: string;
   userId: string;
   spaceId: string;
@@ -75,8 +86,8 @@ type AdmissionInput = {
 };
 
 /**
- * Prices the request, draws any quota, then admits the uncovered remainder: whitelisted models must fit
- * their reserve on top of the payer's live holds, others take the usage gate. Throws
+ * Prices the request, draws any quota, then reserves the uncovered amount for video and
+ * other configured models. Remaining requests use the shared balance gate. Throws
  * GenerationPricingUnavailableError or GenerationBillingUnavailableError (503) or
  * BillingAccessBlockedError (402); a failed admission returns any quota it drew.
  */
@@ -110,16 +121,12 @@ export async function admitGenerations(input: Omit<AdmissionInput, "taskRunId"> 
   return admissions;
 }
 
-export async function quoteGenerationUsd(input: { userId: string; model: string; provider: string | null; usageType: string; count: number }): Promise<number | null> {
-  const reserveConfig = await loadGenerationBillingConfig(config.platformConfigRoot, (error) => {
-    logger.error("[Billing] invalid generation billing config", { error });
-  });
-  const reserveCap = resolveGenerationBillingReserve(reserveConfig, input.model);
-  if (reserveCap === null) return null;
+export async function quoteGenerationUsd(input: { userId: string; model: string; provider: string | null; usageType: string; count: number; reserveUsd: number | null }): Promise<number | null> {
+  if (input.reserveUsd === null) return null;
   const quote = await usagePricing.quote({ userId: input.userId, usageType: input.usageType, model: input.model, provider: input.provider, modelDiscounts: true });
   const pricing: GenerationPricingSnapshot = { resolvedAt: quote.resolvedAt, personal: quote.personal, spaceWallet: quote.spaceWallet, quota: null };
   if (isPricingSnapshotFree(pricing)) return 0;
-  return Number((applyPricingMultiplier(reserveCap, snapshotMultiplier(pricing, "personal")) * input.count).toFixed(6));
+  return Number((applyPricingMultiplier(input.reserveUsd, snapshotMultiplier(pricing, "personal")) * input.count).toFixed(6));
 }
 
 async function admitPriced(input: AdmissionInput, quote: PricingQuote, evaluateGate: (input: AdmissionInput) => Promise<BillingAccessDecision>): Promise<GenerationAdmission> {
@@ -158,11 +165,13 @@ async function admitPriced(input: AdmissionInput, quote: PricingQuote, evaluateG
 async function admitBalance(input: AdmissionInput, pricing: GenerationPricingSnapshot, evaluateGate: (input: AdmissionInput) => Promise<BillingAccessDecision>): Promise<Omit<GenerationAdmission, "pricing">> {
   if (isPricingSnapshotFree(pricing)) return { decision: ALLOWED, hold: null };
 
-  const reserveConfig = await loadGenerationBillingConfig(config.platformConfigRoot, (error) => {
-    logger.error("[Billing] invalid generation billing config", { error });
-  });
-  const reserveCap = resolveGenerationBillingReserve(reserveConfig, input.model);
-  const amountUsd = reserveCap === null ? 0 : applyPricingMultiplier(reserveCap, snapshotMultiplier(pricing, "personal"));
+  const video = input.usageType === COHUB_BILLING_USAGE_TYPES.generationVideo;
+  // With no price rule, hold the existing video admission minimum without discounting it.
+  const minimum = video ? COHUB_BILLING_POLICY.minimumBalanceUsdByUsageKind["generation.video"] : 0;
+  const amountFor = (payer: PricingPayer) => input.reserveUsd === null
+    ? minimum
+    : applyPricingMultiplier(input.reserveUsd, snapshotMultiplier(pricing, payer));
+  const amountUsd = amountFor("personal");
   if (amountUsd > 0 && billingOperations.status.configured) {
     try {
       const result = await generationReserveHolds.hold({
@@ -174,7 +183,8 @@ async function admitBalance(input: AdmissionInput, pricing: GenerationPricingSna
         model: input.model,
         usageType: input.usageType,
         amountUsd,
-        walletAmountUsd: applyPricingMultiplier(reserveCap, snapshotMultiplier(pricing, "space_wallet")),
+        renewable: video,
+        walletAmountUsd: amountFor("space_wallet"),
       });
       if (result.status === "blocked") throw result.error;
       return { decision: ALLOWED, hold: result.hold };

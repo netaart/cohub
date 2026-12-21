@@ -9,11 +9,7 @@ import {
 import type { GenerationReserveHold } from "@cohub/protocol/generation";
 import { spaceWalletCustomerId, trialCreditBlocked, walletCreditsUsable, type TrialCreditGuard } from "../space-wallet/index.js";
 
-/**
- * Holds are a submission-time defense, not money: the generation is still charged once after success.
- * An expired or lost hold only frees the amount for new submissions. The TTL only needs to cover a
- * burst of concurrent submissions; a short one keeps a leaked hold from blocking the payer for long.
- */
+// Renewable holds are refreshed by the worker while their job is live.
 const HOLD_TTL_MS = 5 * 60 * 1000;
 /** Billing's usd_micro_cent precision: eight USD decimal places. */
 const UNITS_PER_USD = 100_000_000;
@@ -32,12 +28,25 @@ for i = 1, #values, 2 do
     total = total + tonumber(amount)
   end
 end
+if ARGV[1] == '' then return {0, total} end
 if total + tonumber(ARGV[2]) > tonumber(ARGV[3]) then return {0, total} end
 redis.call('HSET', KEYS[1], ARGV[1], ARGV[2] .. '|' .. ARGV[5])
 -- Relative TTL so the key's lifetime does not depend on the Redis clock matching the caller's.
 local ttl = tonumber(ARGV[5]) - now
 if redis.call('PTTL', KEYS[1]) < ttl then redis.call('PEXPIRE', KEYS[1], ttl) end
 return {1, total}
+`;
+
+// Only extend an existing lease. A delayed refresh must never recreate a released hold.
+const RENEW_SCRIPT = `
+local value = redis.call('HGET', KEYS[1], ARGV[1])
+if not value then return 0 end
+local amount, expiresAt = string.match(value, '^(%d+)|(%d+)$')
+if not expiresAt or tonumber(expiresAt) <= tonumber(ARGV[2]) then return 0 end
+redis.call('HSET', KEYS[1], ARGV[1], amount .. '|' .. ARGV[3])
+local ttl = tonumber(ARGV[3]) - tonumber(ARGV[2])
+if redis.call('PTTL', KEYS[1]) < ttl then redis.call('PEXPIRE', KEYS[1], ttl) end
+return 1
 `;
 
 const RELEASE_SCRIPT = "return redis.call('HDEL', KEYS[1], ARGV[1])";
@@ -78,6 +87,15 @@ const toUnits = (usd: number) => Math.round(usd * UNITS_PER_USD);
 const toUsd = (units: number) => units / UNITS_PER_USD;
 const roundUsd = (usd: number) => Math.round(usd * UNITS_PER_USD) / UNITS_PER_USD;
 
+export async function readGenerationHeldUsd(redis: GenerationReserveRedis, payer: GenerationReservePayer) {
+  const [, units] = await redis.eval(HOLD_SCRIPT, 1, holdKey(payer), "", 0, 0, Date.now()) as [number, number];
+  return toUsd(units);
+}
+
+export function hasGenerationHolds(redis: { exists(...keys: string[]): Promise<number> }, userId: string, spaceId: string) {
+  return redis.exists(holdKey({ type: "personal", id: userId }), holdKey({ type: "space_wallet", id: spaceWalletCustomerId(spaceId) }));
+}
+
 function blockedError(reserveUsd: number, availableUsd: number): BillingAccessBlockedError {
   const available = Math.max(0, availableUsd);
   const shortfall = Math.max(0, reserveUsd - available);
@@ -100,11 +118,11 @@ function blockedError(reserveUsd: number, availableUsd: number): BillingAccessBl
 
 export function parseGenerationReserveHold(value: unknown): GenerationReserveHold | null {
   if (!value || typeof value !== "object") return null;
-  const { payer, amountUsd } = value as Record<string, unknown>;
+  const { payer, amountUsd, renewable } = value as Record<string, unknown>;
   if (!payer || typeof payer !== "object" || typeof amountUsd !== "number" || !(amountUsd > 0)) return null;
   const { type, id } = payer as Record<string, unknown>;
   if ((type !== "personal" && type !== "space_wallet") || typeof id !== "string" || !id) return null;
-  return { payer: { type, id }, amountUsd };
+  return { payer: { type, id }, amountUsd, ...(renewable === true && { renewable }) };
 }
 
 export function createGenerationReserveHolds(input: {
@@ -169,6 +187,7 @@ export function createGenerationReserveHolds(input: {
     amountUsd: number;
     /** What the Space wallet would hold, since personal benefits never discount wallet charges. */
     walletAmountUsd: number;
+    renewable?: boolean;
   }): Promise<GenerationReserveHoldResult> {
     const context = {
       taskRunId: request.taskRunId,
@@ -182,7 +201,7 @@ export function createGenerationReserveHolds(input: {
     const { walletAmountUsd } = request;
     const held = (payer: GenerationReservePayer, amountUsd: number, balanceUsd: number, otherHeldUsd: number): GenerationReserveHoldResult => {
       info?.("[GenerationReserve] held", { ...context, amountUsd, payerType: payer.type, payerId: payer.id, balanceUsd, otherHeldUsd, walletAvailableUsd });
-      return { status: "held", hold: { payer, amountUsd } };
+      return { status: "held", hold: { payer, amountUsd, ...(request.renewable && { renewable: true }) } };
     };
     if (request.spaceId && walletAmountUsd > 0 && walletBilling.status.configured && billing.status.configured) {
       const payer: GenerationReservePayer = { type: "space_wallet", id: spaceWalletCustomerId(request.spaceId) };
@@ -237,7 +256,12 @@ export function createGenerationReserveHolds(input: {
     }
   }
 
-  return { hold, release };
+  async function renew(taskRunId: string, payer: GenerationReservePayer) {
+    const now = Date.now();
+    await redis.eval(RENEW_SCRIPT, 1, holdKey(payer), taskRunId, now, now + HOLD_TTL_MS);
+  }
+
+  return { hold, renew, release };
 }
 
 export type GenerationReserveHolds = ReturnType<typeof createGenerationReserveHolds>;

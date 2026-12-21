@@ -1,3 +1,4 @@
+import type { BillingPayload } from "@cohub/protocol";
 import { buildTraceHeaders, getCurrentRequestId } from "@cohub/infra/tracing";
 import { env } from "./env.js";
 
@@ -48,6 +49,21 @@ async function postJsonWithRetry(input: {
   }
 
   throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
+export async function checkRoundBilling(input: {
+  spaceId: string; userId: string; sessionId: string; turnId: string; provider: string; model: string;
+}) {
+  const { spaceId, ...body } = input;
+  const response = await fetch(`${INTERNAL_API_BASE_URL}/internal/spaces/${spaceId}/round-billing`, {
+    method: "POST",
+    headers: internalHeaders(),
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(2_000),
+  });
+  if (response.status === 402) return (await response.json() as { billing: BillingPayload }).billing;
+  if (!response.ok) throw new Error(`Round billing check failed: ${response.status}`);
+  return null;
 }
 
 export async function getSpaceSandbox(input: { spaceId: string }) {
