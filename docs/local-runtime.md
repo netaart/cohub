@@ -794,7 +794,7 @@ Never infer that a disconnected execution has stopped.
 - A Turn sent to a live terminal client runs in that process. Otherwise Cohub starts a Pi (or a
   private Codex app-server) for the Turn; in-process PTY handles and background terminals do not
   survive between such Turns. A shared Codex app-server keeps its threads loaded across Turns.
-- Verified with Pi 1.0.0 and 1.5.2 and Codex 0.156.1; approval modes and Fast with Codex 0.162.1 and 0.166.0 (0.156.1 hides them). Codex rollout-path recovery is an upstream
+- Verified with Pi 1.0.0 and 1.10.0 and Codex 0.156.1; approval modes and Fast with Codex 0.162.1 and 0.166.0 (0.156.1 hides them). Codex rollout-path recovery is an upstream
   experimental API; incompatible versions fail explicitly.
 - Cohub never grants an escalation by itself: Codex and Claude Code approvals are answered on a web
   card or with `cohub spaces sessions approvals decide` by a person (or by the Harness's own
