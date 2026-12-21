@@ -687,11 +687,14 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
           }
           await closeTurnAsks(data.sessionId, batch.ownerTurn.id, "stopped");
           await abortSessionTurn({ ...target, actorUserId, abortEvent: await getAbortEvent(batch.ownerTurn.id) });
-        } else if (resume && resumeMode === "end") {
-          const { cancelReason } = resume.ask;
-          if (cancelReason === "steered" && resume.steeredByTurnId) await interruptSessionTurn({ ...target, continuedByTurnId: resume.steeredByTurnId });
-          else if (cancelReason === "dismissed") await endDismissedTurn(target);
-          else await abortSessionTurn({ ...target, actorUserId, abortEvent: null });
+        } else {
+          await closeTurnAsks(data.sessionId, batch.ownerTurn.id, "stopped");
+          if (resume && resumeMode === "end") {
+            const { cancelReason } = resume.ask;
+            if (cancelReason === "steered" && resume.steeredByTurnId) await interruptSessionTurn({ ...target, continuedByTurnId: resume.steeredByTurnId });
+            else if (cancelReason === "dismissed") await endDismissedTurn(target);
+            else await abortSessionTurn({ ...target, actorUserId, abortEvent: null });
+          }
         }
       }
       drainReason = "turn_complete";

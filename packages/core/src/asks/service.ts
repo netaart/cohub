@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gt, inArray, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, gt, inArray, isNull, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { BillingAccessBlockedError } from "@cohub/billing";
 import { sessionAsks, sessionTurns, spaceSessions, spaces } from "@cohub/db";
@@ -216,37 +216,44 @@ export function createAskService(deps: AskServiceDependencies) {
       const waiting = await findWaitingGate(input.gate.digest);
       if (waiting) return toAsk(waiting, input.userId);
     }
-    const [pending] = await deps.db.select({ count: sql<number>`count(*)::int` }).from(sessionAsks)
-      .where(and(eq(sessionAsks.sessionId, input.sessionId), open()));
-    if ((pending?.count ?? 0) >= ASK_MAX_PENDING_PER_SESSION) {
-      throw new AskError(`This chat already has ${ASK_MAX_PENDING_PER_SESSION} open questions; cancel one first`, 429, "too_many_asks");
-    }
+    const full = async (db: Pick<Database, "select">) => {
+      const [pending] = await db.select({ count: sql<number>`count(*)::int` }).from(sessionAsks)
+        .where(and(eq(sessionAsks.sessionId, input.sessionId), open()));
+      return (pending?.count ?? 0) >= ASK_MAX_PENDING_PER_SESSION;
+    };
+    const tooMany = () => new AskError(`This chat already has ${ASK_MAX_PENDING_PER_SESSION} open questions; cancel one first`, 429, "too_many_asks");
+    if (await full(deps.db)) throw tooMany();
     const suspends = fromCall && await claimToolCall(input.toolCallId as string);
     if (fromCall && !suspends && input.gate) {
       const waiting = await findWaitingGate(input.gate.digest);
       if (waiting) return toAsk(waiting, input.userId);
     }
-    const [row] = await deps.db.insert(sessionAsks).values({
-      spaceId: input.spaceId,
-      sessionId: input.sessionId,
-      turnId: input.turnId,
-      toolCallId: input.toolCallId,
-      requestSource: input.requestSource,
-      initiator: input.initiator,
-      requestedBy: input.userId,
-      answererId: input.userId,
-      title: input.title ?? null,
-      state: input.state ?? null,
-      questions: input.questions,
-      ...(input.gate ? {
-        trigger: { event: GENERATION_HOOK_EVENT, path: input.gate.path, scope: "space" } satisfies StoredTrigger,
-        subject: { kind: "generation" as const, quoteUsd: input.gate.quoteUsd },
-        subjectDigest: input.gate.digest,
-        heldResume: { data: input.gate.data },
-      } : {}),
-      continuation: suspends ? "suspend" : "none",
-      expiresAt: input.expiresInMs ? new Date(Date.now() + input.expiresInMs) : null,
-    }).onConflictDoNothing().returning();
+    const [row] = await deps.db.transaction(async (tx) => {
+      // Without the lock, concurrent creators each see room under the cap.
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`session-asks:${input.sessionId}`}, 0))`);
+      if (await full(tx)) throw tooMany();
+      return tx.insert(sessionAsks).values({
+        spaceId: input.spaceId,
+        sessionId: input.sessionId,
+        turnId: input.turnId,
+        toolCallId: input.toolCallId,
+        requestSource: input.requestSource,
+        initiator: input.initiator,
+        requestedBy: input.userId,
+        answererId: input.userId,
+        title: input.title ?? null,
+        state: input.state ?? null,
+        questions: input.questions,
+        ...(input.gate ? {
+          trigger: { event: GENERATION_HOOK_EVENT, path: input.gate.path, scope: "space" } satisfies StoredTrigger,
+          subject: { kind: "generation" as const, quoteUsd: input.gate.quoteUsd },
+          subjectDigest: input.gate.digest,
+          heldResume: { data: input.gate.data },
+        } : {}),
+        continuation: suspends ? "suspend" : "none",
+        expiresAt: input.expiresInMs ? new Date(Date.now() + input.expiresInMs) : null,
+      }).onConflictDoNothing().returning();
+    });
     if (!row && suspends) {
       const [raced] = await findSuspending();
       if (raced) return toAsk(raced, input.userId);
@@ -359,9 +366,13 @@ export function createAskService(deps: AskServiceDependencies) {
     return reset;
   }
 
-  async function dismiss(sessionId: string, askId: string, viewerId: string): Promise<Ask> {
+  async function dismiss(sessionId: string, askId: string, viewerId: string, options: { delegate?: { turnId: string | null } } = {}): Promise<Ask> {
     const row = await read(sessionId, askId);
     if (viewerId !== row.answererId && viewerId !== row.requestedBy) throw new AskError("Only the asker or the person asked can cancel", 403, "ask_not_cancellable");
+    const { delegate } = options;
+    if (delegate && (!delegate.turnId || delegate.turnId !== row.turnId)) {
+      throw new AskError("An agent can only withdraw a question its own Turn asked", 403, "ask_cancel_requires_person");
+    }
     if (row.status === "cancelled") return toAsk(row, viewerId);
     if (isStalled(row)) {
       const [dropped] = await deps.db.update(sessionAsks).set({ continuationStatus: "dropped", updatedAt: new Date() })
@@ -445,10 +456,12 @@ export function createAskService(deps: AskServiceDependencies) {
       .limit(SWEEP_BATCH);
     for (const row of stranded) wake(row);
 
-    const [orphaned] = await deps.db.select({ count: count() }).from(sessionAsks)
-      .innerJoin(sessionTurns, eq(sessionTurns.id, sessionAsks.turnId))
-      .where(and(eq(sessionAsks.status, "pending"), eq(sessionAsks.continuation, "suspend"), inArray(sessionTurns.status, [...SETTLED_TURN_STATUSES])));
-    if (orphaned?.count) logger.warn("[Asks] questions wait on Turns that already ended", { count: orphaned.count });
+    const orphan = and(eq(sessionAsks.status, "pending"), eq(sessionAsks.continuation, "suspend"), exists(deps.db.select({ id: sessionTurns.id }).from(sessionTurns)
+      .where(and(eq(sessionTurns.id, sessionAsks.turnId), inArray(sessionTurns.status, [...SETTLED_TURN_STATUSES])))));
+    const orphaned = await deps.db.update(sessionAsks).set({ status: "cancelled", cancelReason: "stopped", cancelledBy: null, updatedAt: now })
+      .where(and(orphan, batch(orphan)))
+      .returning({ spaceId: sessionAsks.spaceId, sessionId: sessionAsks.sessionId });
+    for (const session of new Map(orphaned.map((row) => [row.sessionId, row])).values()) changed(session);
 
     const stalled = await deps.db.select({ id: sessionAsks.id }).from(sessionAsks)
       .where(and(eq(sessionAsks.continuationStatus, "pending"), lt(sessionAsks.updatedAt, new Date(now.getTime() - CONTINUE_RETRY_AFTER_MS))))
@@ -465,7 +478,7 @@ export function createAskService(deps: AskServiceDependencies) {
     const purged = await deps.db.update(sessionAsks).set({ heldPayload: null, heldResume: null, heldPurgedAt: now })
       .where(and(finished, batch(finished)))
       .returning({ id: sessionAsks.id });
-    return { expired: expired.length, woken: stranded.length, orphaned: orphaned?.count ?? 0, retried: stalled.length, dropped: abandoned.length, purged: purged.length };
+    return { expired: expired.length, woken: stranded.length, orphaned: orphaned.length, retried: stalled.length, dropped: abandoned.length, purged: purged.length };
   }
 
   return { create, hold, list, get, answer, dismiss, proceed, sweep };

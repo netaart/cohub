@@ -20,6 +20,12 @@ const askErrorResponse = (c: Context, error: unknown) => {
   throw error;
 };
 
+const delegateOf = (c: Context) => {
+  const execution = getExecutionPrincipal(c);
+  if (execution) return { turnId: execution.turnId };
+  return getAppSessionPrincipal(c) || getPreviewSessionPrincipal(c) ? { turnId: null } : undefined;
+};
+
 async function sessionScope(c: Context, permission: "session.view" | "session.prompt.readonly") {
   const user = useAuth(c);
   if (user instanceof Response) return user;
@@ -103,7 +109,7 @@ router.post("/:id/sessions/:sessionId/asks/:askId/cancel", async (c) => {
   const askId = c.req.param("askId");
   if (!requireValidId(askId)) return c.json({ code: "ask_not_found", message: "Ask not found" }, 404);
   try {
-    return c.json({ ask: await askService.dismiss(scope.sessionId, askId, scope.user.uuid) });
+    return c.json({ ask: await askService.dismiss(scope.sessionId, askId, scope.user.uuid, { delegate: delegateOf(c) }) });
   } catch (error) {
     return askErrorResponse(c, error);
   }

@@ -5,6 +5,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { createTestDatabase } from "../../../../scripts/test/database.mjs";
 import type { PermissionStore } from "../permissions/index.js";
 import type { SubmitSessionPromptInput } from "../sessions/prompt.js";
+import { findGenerationPermits, spendRefusedPermits } from "./permits.js";
 import { AskError, createAskService } from "./service.js";
 
 const client = await createTestDatabase();
@@ -127,3 +128,32 @@ test("a held prompt is sent once, as a follow-up, after its answer", async () =>
   assert.deepEqual(sent?.resumeAsk?.data, { estimate: 20 });
 });
 
+test("an agent withdraws only what its own Turn asked", async () => {
+  const sessionId = await newSession();
+  const turnId = await newTurn(sessionId, "running");
+  callRunning = false;
+  const own = await agentAsk(sessionId, turnId).finally(() => { callRunning = true; });
+  const message = await held(sessionId, "m-cancel");
+  const denied = (error: unknown) => error instanceof AskError && error.code === "ask_cancel_requires_person";
+
+  await assert.rejects(asks.dismiss(sessionId, message.id, owner, { delegate: { turnId: null } }), denied, "a token without a Turn cancels nothing");
+  await assert.rejects(asks.dismiss(sessionId, message.id, owner, { delegate: { turnId } }), denied, "nor a held message");
+  await assert.rejects(asks.dismiss(sessionId, own.id, owner, { delegate: { turnId: await newTurn(sessionId, "running") } }), denied, "nor another Turn's question");
+  assert.equal((await asks.dismiss(sessionId, own.id, owner, { delegate: { turnId } })).status, "cancelled");
+  assert.equal((await asks.dismiss(sessionId, message.id, owner)).status, "cancelled", "the person still can");
+});
+
+test("a refusal spends the older answers too, so a retry asks again", async () => {
+  const sessionId = await newSession();
+  const answer = (consumed: boolean, minutesAgo: number) => client.query<{ id: string }>(
+    `INSERT INTO v2.session_asks (space_id, session_id, initiator, requested_by, answerer_id, questions, status, answers, answered_by, answered_at, consumed_at, subject_digest, trigger, continuation)
+     VALUES ($1, $2, 'automation', $3, $3, $4, 'answered', $5, $3, now() - make_interval(mins => $6), $7, 'digest', '{"event":"generation.submit","path":"cost.ts","scope":"space"}', 'none') RETURNING id`,
+    [spaceId, sessionId, owner, JSON.stringify(question), JSON.stringify(go), minutesAgo, consumed ? new Date() : null]);
+  await answer(false, 10);
+  const refused = (await answer(false, 5)).rows[0]?.id as string;
+  await spendRefusedPermits(db, { sessionId, digest: "digest", path: "cost.ts", askId: refused, by: "task-2" });
+  assert.equal((await findGenerationPermits(db, { sessionId, digest: "digest" })).size, 0);
+  const later = (await answer(false, 1)).rows[0]?.id;
+  await spendRefusedPermits(db, { sessionId, digest: "digest", path: "cost.ts", askId: refused, by: "task-3" });
+  assert.equal((await findGenerationPermits(db, { sessionId, digest: "digest" })).get("cost.ts")?.ask.id, later, "an answer given after the refusal stands");
+});

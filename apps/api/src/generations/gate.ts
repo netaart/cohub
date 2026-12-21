@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { AskError, canonicalJson, consumeGenerationPermits, findGenerationPermits, releaseGenerationPermits } from "@cohub/core/asks";
+import { AskError, canonicalJson, consumeGenerationPermits, findGenerationPermits, releaseGenerationPermits, spendRefusedPermits } from "@cohub/core/asks";
 import type { Ask } from "@cohub/protocol";
 import type { GenerationContentBlock } from "@cohub/protocol/generation";
 import type { RequestSource } from "@cohub/protocol/provenance";
@@ -63,7 +63,11 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
     },
   });
   if (!outcome) return null;
-  if (outcome.blocked) throw new GenerationGateError(403, "generation_blocked", outcome.blocked.reason);
+  if (outcome.blocked) {
+    const { askId, path, reason } = outcome.blocked;
+    if (askId) await spendRefusedPermits(db, { sessionId, digest, path, askId, by: outcome.taskRunId });
+    throw new GenerationGateError(403, "generation_blocked", reason);
+  }
   if (outcome.asked) {
     const { path, ask, data } = outcome.asked;
     await input.openSession?.();

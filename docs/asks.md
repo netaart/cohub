@@ -75,7 +75,8 @@ waiting call with the call's own output followed by the outcome:
 The resumed round updates the row persisted at suspension in place, keeping its usage and billing.
 While a Turn is suspended, follow-ups queue behind it; a steer takes the Ask's place, and Stop
 settles the Ask as `stopped`. A Turn's `durationMs` counts only the time it ran (`meta.pausedMs`
-holds the time it was suspended).
+holds the time it was suspended). A Turn that ends any other way (failed, stopped, recovered after
+a crash, or completed because the asking call failed) cancels its open Asks as `stopped`.
 
 A background command (`run_in_background`) or a person's direct shell command has no tool call to
 suspend: its Ask is `none`, and the CLI waits in place. So does a command that outlived its call (one
@@ -103,9 +104,11 @@ match exactly, so a re-signed URL is a new request; inline media is hashed) find
 and the hook that asked runs again with the answer and decides. When several hooks ask, each asks in
 turn and each gets its own answer. An answer covers one run and the price the person saw: all
 answers a run used are spent together when the request is admitted (`consumedAt`), given back if
-the run never starts, and ignored if the quote has risen. The CLI reuses its upload of an unchanged
-local input, so running the same command again sends the same request. Outside a Turn's tool call,
-`cohub generate` waits for each answer and submits again itself.
+the run never starts, and ignored if the quote has risen. A hook that turns an answer down
+(403 `generation_blocked`) spends it and any older answer it held for the request, so submitting
+again asks afresh; an answer the hook failed on is kept for the next try. The CLI reuses its upload
+of an unchanged local input, so running the same command again sends the same request. Outside a
+Turn's tool call, `cohub generate` waits for each answer and submits again itself.
 
 ## Who asks and answers
 
@@ -115,7 +118,10 @@ local input, so running the same command again sends the same request. Outside a
 - **Answering** is for that person only (403 `ask_not_answerer`). Execution tokens, App sessions and
   preview sessions cannot answer anyone's Ask (403 `ask_answer_requires_person`), so an agent, hook
   or App never answers in a person's name.
-- **Cancelling** is for the asker or the person asked.
+- **Cancelling** is for the asker or the person asked. An execution token may withdraw only an Ask
+  its own Turn created; App sessions, preview sessions and execution tokens without a Turn cannot
+  cancel (403 `ask_cancel_requires_person`), so a held message or another Turn's question is never
+  dropped behind the person's back.
 - **Continuing** runs as the original actor under current permissions: a follow-up as the person
   asked, a held message as its sender, each re-checked when it runs. `answeredBy` records who
   confirmed.
@@ -196,7 +202,8 @@ Both run on the system queue (`apps/worker/src/system/jobs/session-asks`):
 - `session.ask.sweep` runs every 30 seconds in batches of 200. It marks overdue Asks `expired` and
   wakes their suspended Turns, wakes suspended Turns whose Ask settled over a minute ago (a lost
   wake), re-queues continuations pending for 2 minutes (a lost job), drops continuations stalled for
-  7 days, and clears held payloads 7 days after their Ask settled for good (`heldPurgedAt`).
+  7 days, cancels suspending Asks whose Turn already ended, and clears held payloads 7 days after
+  their Ask settled for good (`heldPurgedAt`).
 
 ## Sessions and notifications
 
