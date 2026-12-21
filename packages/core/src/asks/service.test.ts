@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import * as schema from "@cohub/db";
+import { ASK_MAX_PENDING_PER_SESSION } from "@cohub/protocol";
 import { drizzle } from "drizzle-orm/pglite";
 import { createTestDatabase } from "../../../../scripts/test/database.mjs";
 import type { PermissionStore } from "../permissions/index.js";
@@ -125,5 +126,18 @@ test("a held prompt is sent once, as a follow-up, after its answer", async () =>
   assert.equal(sent?.intent, "followup", "a steer meant for the Turn running then");
   assert.deepEqual(sent?.resumeAsk?.answers, go);
   assert.deepEqual(sent?.resumeAsk?.data, { estimate: 20 });
+});
+
+test("the open question limit holds when questions are created at once", async () => {
+  const sessionId = await newSession();
+  const input = { spaceId, sessionId, userId: owner, turnId: null, toolCallId: null, requestSource: null, initiator: "agent" as const, questions: question };
+  for (let i = 0; i < ASK_MAX_PENDING_PER_SESSION - 2; i += 1) await asks.create(input);
+
+  const results = await Promise.allSettled(Array.from({ length: 8 }, () => asks.create(input)));
+  const created = results.filter((item) => item.status === "fulfilled").length;
+  const rejected = results.filter((item): item is PromiseRejectedResult => item.status === "rejected");
+  assert.equal(created, 2, "only the two open slots are left");
+  assert.ok(rejected.every((item) => item.reason instanceof AskError && item.reason.status === 429 && item.reason.code === "too_many_asks"));
+  assert.equal((await asks.list(sessionId, owner)).length, ASK_MAX_PENDING_PER_SESSION);
 });
 

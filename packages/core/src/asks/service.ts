@@ -203,55 +203,61 @@ export function createAskService(deps: AskServiceDependencies) {
     : Promise.resolve(true);
 
   async function create(input: CreateAskInput): Promise<Ask> {
-    const findSuspending = () => deps.db.select().from(sessionAsks)
-      .where(and(eq(sessionAsks.turnId, input.turnId ?? ""), eq(sessionAsks.toolCallId, input.toolCallId ?? ""), eq(sessionAsks.continuation, "suspend")))
-      .limit(1);
-    const findWaitingGate = async (digest: string) => (await deps.db.select().from(sessionAsks)
-      .where(and(eq(sessionAsks.sessionId, input.sessionId), eq(sessionAsks.subjectDigest, digest), open())).limit(1))[0];
     const fromCall = Boolean(input.turnId && input.toolCallId);
-    if (fromCall) {
-      const [existing] = await findSuspending();
-      if (existing) return toAsk(existing, input.userId);
-    } else if (input.gate) {
-      const waiting = await findWaitingGate(input.gate.digest);
-      if (waiting) return toAsk(waiting, input.userId);
-    }
-    const [pending] = await deps.db.select({ count: sql<number>`count(*)::int` }).from(sessionAsks)
-      .where(and(eq(sessionAsks.sessionId, input.sessionId), open()));
-    if ((pending?.count ?? 0) >= ASK_MAX_PENDING_PER_SESSION) {
-      throw new AskError(`This chat already has ${ASK_MAX_PENDING_PER_SESSION} open questions; cancel one first`, 429, "too_many_asks");
-    }
-    const suspends = fromCall && await claimToolCall(input.toolCallId as string);
-    if (fromCall && !suspends && input.gate) {
-      const waiting = await findWaitingGate(input.gate.digest);
-      if (waiting) return toAsk(waiting, input.userId);
-    }
-    const [row] = await deps.db.insert(sessionAsks).values({
-      spaceId: input.spaceId,
-      sessionId: input.sessionId,
-      turnId: input.turnId,
-      toolCallId: input.toolCallId,
-      requestSource: input.requestSource,
-      initiator: input.initiator,
-      requestedBy: input.userId,
-      answererId: input.userId,
-      title: input.title ?? null,
-      state: input.state ?? null,
-      questions: input.questions,
-      ...(input.gate ? {
-        trigger: { event: GENERATION_HOOK_EVENT, path: input.gate.path, scope: "space" } satisfies StoredTrigger,
-        subject: { kind: "generation" as const, quoteUsd: input.gate.quoteUsd },
-        subjectDigest: input.gate.digest,
-        heldResume: { data: input.gate.data },
-      } : {}),
-      continuation: suspends ? "suspend" : "none",
-      expiresAt: input.expiresInMs ? new Date(Date.now() + input.expiresInMs) : null,
-    }).onConflictDoNothing().returning();
-    if (!row && suspends) {
-      const [raced] = await findSuspending();
-      if (raced) return toAsk(raced, input.userId);
-    }
-    return toAsk(await inserted(row), input.userId);
+    const outcome = await deps.db.transaction(async (tx): Promise<{ existing: AskRow } | { row: AskRow | undefined }> => {
+      // Serialize questions for one Session so concurrent requests cannot both pass the open limit.
+      await tx.execute(sql`select id from v2.space_sessions where id = ${input.sessionId} for update`);
+      const findSuspending = () => tx.select().from(sessionAsks)
+        .where(and(eq(sessionAsks.turnId, input.turnId ?? ""), eq(sessionAsks.toolCallId, input.toolCallId ?? ""), eq(sessionAsks.continuation, "suspend")))
+        .limit(1);
+      const findWaitingGate = async (digest: string) => (await tx.select().from(sessionAsks)
+        .where(and(eq(sessionAsks.sessionId, input.sessionId), eq(sessionAsks.subjectDigest, digest), open())).limit(1))[0];
+      if (fromCall) {
+        const [existing] = await findSuspending();
+        if (existing) return { existing };
+      } else if (input.gate) {
+        const waiting = await findWaitingGate(input.gate.digest);
+        if (waiting) return { existing: waiting };
+      }
+      const [pending] = await tx.select({ count: sql<number>`count(*)::int` }).from(sessionAsks)
+        .where(and(eq(sessionAsks.sessionId, input.sessionId), open()));
+      if ((pending?.count ?? 0) >= ASK_MAX_PENDING_PER_SESSION) {
+        throw new AskError(`This chat already has ${ASK_MAX_PENDING_PER_SESSION} open questions; cancel one first`, 429, "too_many_asks");
+      }
+      const suspends = fromCall && await claimToolCall(input.toolCallId as string);
+      if (fromCall && !suspends && input.gate) {
+        const waiting = await findWaitingGate(input.gate.digest);
+        if (waiting) return { existing: waiting };
+      }
+      const [row] = await tx.insert(sessionAsks).values({
+        spaceId: input.spaceId,
+        sessionId: input.sessionId,
+        turnId: input.turnId,
+        toolCallId: input.toolCallId,
+        requestSource: input.requestSource,
+        initiator: input.initiator,
+        requestedBy: input.userId,
+        answererId: input.userId,
+        title: input.title ?? null,
+        state: input.state ?? null,
+        questions: input.questions,
+        ...(input.gate ? {
+          trigger: { event: GENERATION_HOOK_EVENT, path: input.gate.path, scope: "space" } satisfies StoredTrigger,
+          subject: { kind: "generation" as const, quoteUsd: input.gate.quoteUsd },
+          subjectDigest: input.gate.digest,
+          heldResume: { data: input.gate.data },
+        } : {}),
+        continuation: suspends ? "suspend" : "none",
+        expiresAt: input.expiresInMs ? new Date(Date.now() + input.expiresInMs) : null,
+      }).onConflictDoNothing().returning();
+      if (!row && suspends) {
+        const [raced] = await findSuspending();
+        if (raced) return { existing: raced };
+      }
+      return { row };
+    });
+    if ("existing" in outcome) return toAsk(outcome.existing, input.userId);
+    return toAsk(await inserted(outcome.row), input.userId);
   }
 
   async function hold({ input, asked, resume }: HoldPromptInput): Promise<Ask> {
