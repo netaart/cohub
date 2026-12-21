@@ -10,9 +10,11 @@ spec:
   hostnames:
 __HOSTNAMES_BLOCK__
   rules:
-    # Space filesystem requests, including checkpoint snapshot browsing, are routed
-    # from the main API to this fs-api deployment.
     - matches:
+        - method: POST
+          path:
+            type: RegularExpression
+            value: ^/api/spaces/[^/]+/completions/?$
         - path:
             type: RegularExpression
             value: /api/spaces/[^/]+/fs/.*

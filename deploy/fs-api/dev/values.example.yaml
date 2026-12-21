@@ -2,7 +2,6 @@
 # Real environment values are not committed (see .gitignore).
 
 # FS API Dev 环境配置
-# 仅服务于 /api/spaces/:id/fs/* 和 /api/spaces/:id/checkpoints/:checkpointId/fs/* 路由
 
 # ========== 基础 ==========
 NAMESPACE: "cohub-dev"
