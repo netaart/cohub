@@ -86,8 +86,10 @@ import {
 } from "#lib/mentions/connection.ts";
 import {
 	buildMentionView,
+	type MentionKind,
 	type MentionSuggestion,
 	type MentionTab,
+	mentionOrder,
 	nextMentionTab,
 } from "#lib/mentions/mention-view.ts";
 import {
@@ -298,6 +300,7 @@ const mentionResults = new StableResults<MentionSuggestion>(
 );
 let officialSpaceMention = $state<SpaceMentionSuggestion | null>(null);
 let mentionMembers = $state<SpaceMember[]>([]);
+let mentionMembersReady = $state(false);
 let mentionConnections = $state.raw<readonly Connection[]>([]);
 let spaceMentionHoldExpired = $state(false);
 let spaceMentionHoldTimer: number | null = null;
@@ -555,26 +558,39 @@ const connectionMentionItems = $derived(
 			)
 		: [],
 );
+const mentionKindOrder = $derived(mentionOrder(mode));
+const mentionFrameKey = $derived(
+	spaceMentionKey ? `${mentionKindOrder.join()}|${spaceMentionKey}` : null,
+);
 $effect.pre(() => {
-	if (!spaceMentionKey) {
+	if (!mentionFrameKey) {
 		mentionResults.reset();
 		return;
 	}
+	const leadReady = mentionKindOrder[0] !== "user" || mentionMembersReady;
+	const byKind: Record<MentionKind, readonly MentionSuggestion[]> | null =
+		spaceMentionItems && leadReady
+			? {
+					space: spaceMentionItems,
+					connection: connectionMentionItems,
+					user: peopleMentionItems,
+				}
+			: null;
 	mentionResults.present(
-		spaceMentionKey,
-		spaceMentionItems && [
-			...spaceMentionItems,
-			...connectionMentionItems,
-			...peopleMentionItems,
-		],
+		mentionFrameKey,
+		byKind && mentionKindOrder.flatMap((kind) => byKind[kind]),
 	);
 });
 const mentionView = $derived(
-	buildMentionView(mentionResults.items as MentionSuggestion[], mentionTab),
+	buildMentionView(
+		mentionResults.items as MentionSuggestion[],
+		mentionTab,
+		mentionKindOrder,
+	),
 );
 const mentionItems = $derived(mentionView.items);
 const spaceMentionHolding = $derived(
-	!spaceMentionKey || !mentionResults.settledFor(spaceMentionKey),
+	!mentionFrameKey || !mentionResults.settledFor(mentionFrameKey),
 );
 $effect(() => {
 	if (!queuedMentionAccept || spaceMentionHolding) return;
@@ -1245,14 +1261,22 @@ function refreshMentionMembers() {
 	const spaceId = currentSpaceId;
 	if (!spaceId) {
 		mentionMembers = [];
+		mentionMembersReady = true;
 		return;
 	}
-	mentionMembers = getCachedSpaceMembers(spaceId) ?? [];
+	const cached = getCachedSpaceMembers(spaceId);
+	const settle = () => {
+		if (currentSpaceId === spaceId) mentionMembersReady = true;
+	};
+	mentionMembers = cached ?? [];
+	mentionMembersReady = cached != null;
+	if (!cached) window.setTimeout(settle, REMOTE_MENTION_GRACE_MS);
 	void fetchSpaceMembersWithCache(spaceId)
 		.then((members) => {
 			if (currentSpaceId === spaceId) mentionMembers = members;
 		})
-		.catch(() => undefined);
+		.catch(() => undefined)
+		.finally(settle);
 }
 
 function refreshOfficialSpaceMention() {
@@ -1848,7 +1872,7 @@ const hideQuickActionsForShortViewport = $derived(
 							if (showSpaceMentions) {
 								if (event.key === 'Tab' && event.shiftKey) {
 									event.preventDefault();
-									selectMentionTab(nextMentionTab(mentionTab, mentionView.filled));
+									selectMentionTab(nextMentionTab(mentionTab, mentionView.filled, mentionKindOrder));
 									return;
 								}
 								const action = getMenuNavAction(event);
@@ -1965,6 +1989,7 @@ const hideQuickActionsForShortViewport = $derived(
 						open={showSpaceMentions}
 						placement={mentionMenuPlacement}
 						frame={mentionResults.items}
+						order={mentionKindOrder}
 						tab={mentionTab}
 						query={spaceMentionTrigger?.query ?? ""}
 						selectedIndex={selectedSpaceMentionIndex}
