@@ -98,7 +98,12 @@ func TestLoadLocalWorkspaceKeepsTrailingSpaceInRoot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.WorkspaceDir != root {
-		t.Fatalf("WorkspaceDir = %q, want %q", cfg.WorkspaceDir, root)
+	// macOS temp folders sit behind a symlink, which the workspace resolves.
+	want, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.WorkspaceDir != want {
+		t.Fatalf("WorkspaceDir = %q, want %q", cfg.WorkspaceDir, want)
 	}
 }
