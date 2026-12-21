@@ -195,8 +195,9 @@ Both run on the system queue (`apps/worker/src/system/jobs/session-asks`):
   safe to repeat; failed and finished jobs are removed so a later retry is never deduplicated away.
 - `session.ask.sweep` runs every 30 seconds in batches of 200. It marks overdue Asks `expired` and
   wakes their suspended Turns, wakes suspended Turns whose Ask settled over a minute ago (a lost
-  wake), re-queues continuations pending for 2 minutes (a lost job), drops continuations stalled for
-  7 days, and clears held payloads 7 days after their Ask settled for good (`heldPurgedAt`).
+  wake), cancels questions whose Turn already ended (`cancelReason: stopped`), re-queues
+  continuations pending for 2 minutes (a lost job), drops continuations stalled for 7 days, and
+  clears held payloads 7 days after their Ask settled for good (`heldPurgedAt`).
 
 ## Sessions and notifications
 

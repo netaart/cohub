@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { sessionAsks, sessionTurns, spaces } from "@cohub/db";
 import { cancelTurnAsks, toAsk } from "@cohub/core/asks";
 import type { ContentBlock } from "@cohub/protocol/core";
+import { publishSessionAwaitingInput } from "./awaiting-input.js";
 import { db } from "./db.js";
 import { env } from "./env.js";
 import type { AgentTurnJobData } from "./queue.js";
@@ -105,7 +106,10 @@ async function markStaleTurnInterrupted(tx: Transaction, turn: TurnRow) {
     where id = ${turn.id} and status in ('running', 'abort_requested')
     returning id, status, meta
   `);
-  return rows[0] as SettledTurn | undefined;
+  const settled = rows[0] as SettledTurn | undefined;
+  if (!settled) return undefined;
+  const cancelled = await cancelTurnAsks(tx, { turnId: turn.id, reason: "stopped", by: null });
+  return { settled, cancelledAsks: cancelled.length };
 }
 
 function createExecutionBatch(queued: TurnRow[]): ExecutionBatchMeta {
@@ -222,6 +226,7 @@ async function resolveQueueConfig(tx: Transaction, userUuid: string | null) {
 
 export async function claimNextTurnBatch(input: Pick<AgentTurnJobData, "sessionId">): Promise<ClaimResult> {
   let recovered: SettledTurn | undefined;
+  let recoveredAsks = 0;
   const claim = await db.transaction(async (tx) => {
     await tx.execute(sql`select id from v2.space_sessions where id = ${input.sessionId} for update`);
 
@@ -235,7 +240,9 @@ export async function claimNextTurnBatch(input: Pick<AgentTurnJobData, "sessionI
     const active = activeRows[0] ? normalizeTurn(activeRows[0] as Record<string, unknown>) : null;
     if (active) {
       if (resolveHarness(active.meta) === "cohub" && isStaleActiveTurn(active)) {
-        recovered = await markStaleTurnInterrupted(tx, active);
+        const stale = await markStaleTurnInterrupted(tx, active);
+        recovered = stale?.settled;
+        recoveredAsks = stale?.cancelledAsks ?? 0;
       } else {
         return { kind: "busy" as const, activeTurnId: active.id, activeUpdatedAt: active.updatedAt, activeStatus: active.status };
       }
@@ -290,7 +297,10 @@ export async function claimNextTurnBatch(input: Pick<AgentTurnJobData, "sessionI
     const batch = await claimQueuedTurns(tx, limitQueuedBatch(eligible));
     return batch ? { kind: "claimed" as const, batch } : { kind: "noop" as const };
   });
-  if (recovered) void onTurnSettled(recovered);
+  if (recovered) {
+    void onTurnSettled(recovered);
+    if (recoveredAsks) void publishSessionAwaitingInput(input.sessionId);
+  }
   return claim;
 }
 

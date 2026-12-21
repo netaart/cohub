@@ -445,10 +445,17 @@ export function createAskService(deps: AskServiceDependencies) {
       .limit(SWEEP_BATCH);
     for (const row of stranded) wake(row);
 
-    const [orphaned] = await deps.db.select({ count: count() }).from(sessionAsks)
+    const orphaned = await deps.db.select({ id: sessionAsks.id }).from(sessionAsks)
       .innerJoin(sessionTurns, eq(sessionTurns.id, sessionAsks.turnId))
-      .where(and(eq(sessionAsks.status, "pending"), eq(sessionAsks.continuation, "suspend"), inArray(sessionTurns.status, [...SETTLED_TURN_STATUSES])));
-    if (orphaned?.count) logger.warn("[Asks] questions wait on Turns that already ended", { count: orphaned.count });
+      .where(and(eq(sessionAsks.status, "pending"), eq(sessionAsks.continuation, "suspend"), inArray(sessionTurns.status, [...SETTLED_TURN_STATUSES])))
+      .orderBy(asc(sessionAsks.createdAt))
+      .limit(SWEEP_BATCH);
+    const cancelled = orphaned.length === 0 ? [] : await deps.db.update(sessionAsks)
+      .set({ status: "cancelled", cancelReason: "stopped", cancelledBy: null, updatedAt: now })
+      .where(and(eq(sessionAsks.status, "pending"), inArray(sessionAsks.id, orphaned.map((row) => row.id))))
+      .returning({ spaceId: sessionAsks.spaceId, sessionId: sessionAsks.sessionId });
+    for (const row of new Map(cancelled.map((row) => [row.sessionId, row])).values()) changed(row);
+    if (cancelled.length) logger.warn("[Asks] cancelled questions whose Turns had already ended", { count: cancelled.length });
 
     const stalled = await deps.db.select({ id: sessionAsks.id }).from(sessionAsks)
       .where(and(eq(sessionAsks.continuationStatus, "pending"), lt(sessionAsks.updatedAt, new Date(now.getTime() - CONTINUE_RETRY_AFTER_MS))))
@@ -465,7 +472,7 @@ export function createAskService(deps: AskServiceDependencies) {
     const purged = await deps.db.update(sessionAsks).set({ heldPayload: null, heldResume: null, heldPurgedAt: now })
       .where(and(finished, batch(finished)))
       .returning({ id: sessionAsks.id });
-    return { expired: expired.length, woken: stranded.length, orphaned: orphaned?.count ?? 0, retried: stalled.length, dropped: abandoned.length, purged: purged.length };
+    return { expired: expired.length, woken: stranded.length, orphaned: cancelled.length, retried: stalled.length, dropped: abandoned.length, purged: purged.length };
   }
 
   return { create, hold, list, get, answer, dismiss, proceed, sweep };

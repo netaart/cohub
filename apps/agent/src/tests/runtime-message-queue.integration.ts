@@ -36,6 +36,7 @@ const workspaceRoot = resolve(process.cwd(), "node_modules/.message-queue-test")
 process.env.WORKSPACE_ROOT = workspaceRoot;
 mock.module("../db.js", { exports: { db } });
 mock.module("../env.js", { exports: { env: { ENV: "test", AGENT_STALE_ACTIVE_TURN_MS: 60_000 } } });
+mock.module("../redis.js", { exports: { redis: {}, publishRealtimeEnvelope: async () => {} } });
 const { claimNextTurnBatch } = await import("../batch.js");
 
 after(async () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, mock, test } from "node:test";
-import { eq, is } from "drizzle-orm";
+import { and, eq, is } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import type { AgentTool } from "@earendil-works/pi-agent-core";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
@@ -35,6 +35,8 @@ const redis = { async eval(_script: string, _keys: number, key: string, by: stri
   return claims.get(key);
 } };
 mock.module("../redis.js", { exports: { redis } });
+mock.module("../turn-settled.js", { exports: { onTurnSettled: async () => {} } });
+mock.module("../awaiting-input.js", { exports: { publishSessionAwaitingInput: async () => {} } });
 const { claimNextTurnBatch } = await import("../batch.js");
 const { withAskSuspension } = await import("../ask-suspension.js");
 const { getCurrentToolExecutionContext, runWithToolExecutionContext } = await import("../tool-context.js");
@@ -145,4 +147,53 @@ test("a call pauses on the question its own run asked, even when the provider re
   assert.equal((await run() as { suspend?: boolean }).suspend, undefined, "an earlier question under the same call id is not this run's");
   asks = true;
   assert.equal((await run(true) as { suspend?: boolean }).suspend, undefined, "a background or direct command does not pause the Turn");
+});
+
+test("recovering a stale running Turn cancels a question left waiting on it", async () => {
+  const sessionId = crypto.randomUUID();
+  const spaceId = crypto.randomUUID();
+  const turnId = crypto.randomUUID();
+  const askId = crypto.randomUUID();
+  await database.insert(schema.spaceSessions).values({ id: sessionId, spaceId, meta: {} });
+  await database.insert(schema.sessionAsks).values({
+    id: askId, spaceId, sessionId, turnId, toolCallId: "c-stale", initiator: "agent", requestedBy: "agent", answererId: "user",
+    questions: question as never, status: "pending", continuation: "suspend", continuationAttempts: 0,
+  });
+  await database.insert(schema.sessionTurns).values({
+    id: turnId, sessionId, userUuid: "user", sequence: 1, status: "running", intent: "steer", executionKind: "agent",
+    userContent: [{ type: "text", text: "go" }], meta: {}, updatedAt: new Date(Date.now() - 120_000),
+  });
+
+  assert.equal((await claimNextTurnBatch({ sessionId })).kind, "noop");
+  assert.equal((await turnOf(turnId)).status, "interrupted");
+  const ask = await askOf(askId);
+  assert.deepEqual([ask.status, ask.cancelReason], ["cancelled", "stopped"]);
+});
+
+test("a tool call that throws after asking cancels the Ask it left behind", async () => {
+  const spaceId = crypto.randomUUID();
+  const sessionId = crypto.randomUUID();
+  const turnId = crypto.randomUUID();
+  const tool = withAskSuspension<AgentTool>({
+    name: "bash", label: "bash", description: "", parameters: {} as never,
+    async execute() {
+      const { askKey } = getCurrentToolExecutionContext() ?? {};
+      if (!askKey) throw new Error("missing ask key");
+      await claimAskCall(redis, askKey, "ask");
+      await database.insert(schema.sessionAsks).values({
+        spaceId, sessionId, turnId, toolCallId: askKey, initiator: "agent", requestedBy: "agent", answererId: "user",
+        questions: question as never, status: "pending", continuation: "suspend", continuationAttempts: 0,
+      });
+      throw new Error("boom");
+    },
+  });
+
+  await assert.rejects(
+    runWithToolExecutionContext({ spaceId, sessionId, turnId, detached: false }, () => tool.execute("call_0", {})),
+    /boom/,
+  );
+  const [ask] = await database.select().from(schema.sessionAsks)
+    .where(and(eq(schema.sessionAsks.turnId, turnId), eq(schema.sessionAsks.continuation, "suspend")));
+  assert.ok(ask);
+  assert.deepEqual([ask.status, ask.cancelReason], ["cancelled", "stopped"]);
 });

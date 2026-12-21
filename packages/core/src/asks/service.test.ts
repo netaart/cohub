@@ -42,6 +42,7 @@ async function newTurn(sessionId: string, status: string, meta: Record<string, u
 
 const submitted: SubmitSessionPromptInput[] = [];
 const woken: string[] = [];
+const changed: string[] = [];
 let callRunning = true;
 const asks = createAskService({
   db,
@@ -54,6 +55,7 @@ const asks = createAskService({
   }),
   enqueueContinue: async () => undefined,
   wakeSession: async ({ sessionId }) => woken.push(sessionId),
+  onChanged: async ({ sessionId }) => { changed.push(sessionId); },
   claimToolCall: async () => callRunning,
   logger: { warn: () => undefined },
 });
@@ -125,5 +127,25 @@ test("a held prompt is sent once, as a follow-up, after its answer", async () =>
   assert.equal(sent?.intent, "followup", "a steer meant for the Turn running then");
   assert.deepEqual(sent?.resumeAsk?.answers, go);
   assert.deepEqual(sent?.resumeAsk?.data, { estimate: 20 });
+});
+
+test("sweep cancels questions left waiting on a Turn that already ended", async () => {
+  const orphanSession = await newSession();
+  const orphanTurn = await newTurn(orphanSession, "completed");
+  const orphan = await agentAsk(orphanSession, orphanTurn);
+  assert.equal(orphan.continuation.kind, "suspend");
+  const liveSession = await newSession();
+  const liveTurn = await newTurn(liveSession, "suspended");
+  const live = await agentAsk(liveSession, liveTurn);
+
+  changed.length = 0;
+  const result = await asks.sweep();
+  assert.ok(result.orphaned >= 1);
+  assert.ok(changed.includes(orphanSession), "the Session is told its awaiting input changed");
+  assert.ok(!changed.includes(liveSession), "a question on a suspended Turn is left alone");
+
+  const closed = await asks.get(orphanSession, orphan.id, owner);
+  assert.deepEqual([closed.status, closed.cancelReason], ["cancelled", "stopped"]);
+  assert.equal((await asks.get(liveSession, live.id, owner)).status, "pending");
 });
 
