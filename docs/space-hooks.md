@@ -381,7 +381,7 @@ The script reads JSON on stdin:
 ```json
 {
   "event": "session.prompt.submit",
-  "context": { "spaceId": "…", "sessionId": "…", "userId": "…", "source": "web_app", "harness": "cohub", "credential": "platform" },
+  "context": { "spaceId": "…", "sessionId": "…", "userId": "…", "source": "web_app", "harness": "cohub", "credential": "platform", "locale": "zh-CN", "env": {} },
   "request": { "content": [{ "type": "text", "text": "…" }], "model": "…", "provider": "cohub", "thinkingLevel": null },
   "submissionId": "…"
 }
@@ -389,6 +389,11 @@ The script reads JSON on stdin:
 
 `submissionId` identifies one sent message and stays the same when the chain resumes after an
 answer.
+
+`context.locale` is the language the user reads Cohub in, or null when unknown, and `context.env` is
+the environment the client sent with the prompt. A hook words its `ask` or block reason by
+them: `const text = messages[context.locale] ?? messages.en`. A client with its own language or units
+says so in `env`. Both come from the client, so never authorize by them.
 
 | The script | Effect |
 | --- | --- |
@@ -575,7 +580,7 @@ The script reads JSON on stdin:
 ```json
 {
   "event": "generation.submit",
-  "context": { "spaceId": "…", "sessionId": "…", "turnId": "…", "userId": "…", "source": "bash", "canAsk": true },
+  "context": { "spaceId": "…", "sessionId": "…", "turnId": "…", "userId": "…", "source": "bash", "canAsk": true, "locale": "zh-CN", "env": {} },
   "request": { "model": "seedance-2-0", "parameters": { "duration": 10 }, "count": 1, "content": [{ "type": "text", "text": "…" }] },
   "quoteUsd": 2.4,
   "turn": { "modelUsd": 0.31, "generationUsd": 1.2, "pendingUsd": 2.4 }
@@ -585,7 +590,8 @@ The script reads JSON on stdin:
 `quoteUsd` is the most the request can cost the person when the model has a configured ceiling, and
 null otherwise; a hook can also estimate from `model` and `parameters`. `turnId` is the agent Turn
 that submitted it, or null. Inline media arrives as its `sha256`. `canAsk` is false when nobody can
-answer, so an `ask` would block.
+answer, so an `ask` would block. `locale` and `env` are those of a [prompt hook](#prompt-hooks), `env`
+being what came with the prompt that started the Turn.
 
 `turn` is what that Turn has cost so far, or null without a Turn: `modelUsd` for its model calls at
 list price, `generationUsd` for its finished generations as charged, and `pendingUsd` for its

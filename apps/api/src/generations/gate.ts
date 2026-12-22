@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { AskError, canonicalJson, consumeGenerationPermits, findGenerationPermits, releaseGenerationPermits, spendRefusedPermits } from "@cohub/core/asks";
+import type { PromptEnv } from "@cohub/core/sessions";
 import type { Ask } from "@cohub/protocol";
 import type { GenerationContentBlock } from "@cohub/protocol/generation";
 import type { RequestSource } from "@cohub/protocol/provenance";
@@ -30,7 +31,7 @@ export type GenerationGateInput = {
   count: number;
   estimate: GenerationEstimate;
   requestSource: RequestSource | null;
-  caller: { turnId: string; toolCallId: string | null; reachable: boolean } | null;
+  caller: { turnId: string; toolCallId: string | null; reachable: boolean; env: PromptEnv } | null;
   openSession?: () => Promise<void>;
 };
 
@@ -63,7 +64,7 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
   let digest = "";
   let quoteUsd: number | null = null;
   const outcome = await generationHooks.run({
-    context: { spaceId: input.spaceId, sessionId, turnId: input.caller?.turnId ?? null, userId: input.userId, source: input.requestSource?.via ?? "api", canAsk: input.caller?.reachable ?? true },
+    context: { spaceId: input.spaceId, sessionId, turnId: input.caller?.turnId ?? null, userId: input.userId, source: input.requestSource?.via ?? "api", canAsk: input.caller?.reachable ?? true, env: input.caller?.env ?? {} },
     prepare: async () => {
       const request = { model: input.model, parameters: input.parameters, count: input.count, content: hookContent(input.content) };
       digest = sha256(canonicalJson({ userId: input.userId, ...request }));

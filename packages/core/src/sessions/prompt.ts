@@ -660,6 +660,7 @@ export const submitSessionPrompt = async (
       harness: input.harness ?? "cohub",
       credential: modelCredential,
       channel,
+      env: input.env ?? {},
     },
     request: resumeAsk?.request ?? originalRequest,
     submissionId: clientMessageId,
