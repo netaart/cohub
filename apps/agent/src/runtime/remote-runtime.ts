@@ -50,6 +50,7 @@ export async function executeRemoteHarnessTurn(input: {
   approvalMode?: ApprovalMode; requestedServiceTier?: string | null;
   harness: LocalHarness; provider?: string | null; model?: string | null; requestId?: string | null; abortSignal: AbortSignal;
   recovery?: boolean;
+  onRunning?: () => Promise<void>;
   leaseSignal?: AbortSignal;
 }): Promise<void> {
   input.abortSignal.throwIfAborted();
@@ -128,7 +129,7 @@ export async function executeRemoteHarnessTurn(input: {
     }
     if (!input.recovery) await sendOutput({ type: "turn_lifecycle", spaceId: input.spaceId, sessionId: input.sessionId, turnId: user.turnId, anchorUserMessageId: userMessageId, phase: "llm_call_started", llmRound: 1, provider: input.provider, model: input.model, at: new Date().toISOString(), timestamp: Date.now() }).catch((error) => logger.warn("[Runtime] lifecycle delivery failed", error));
     await exchangeRuntimeTurn({
-      input: command, recovery: input.recovery, requestId: input.recovery ? undefined : user.turnId,
+      input: command, recovery: input.recovery, onRunning: input.onRunning, requestId: input.recovery ? undefined : user.turnId,
       ...(input.recovery ? { reconnectMs: 1000, ackMs: 8000, handshakeMs: 5000 } : {}),
       signal: input.abortSignal, headers: env.WORKER_SECRET ? { "x-worker-secret": env.WORKER_SECRET } : undefined,
       onAcknowledgementError: (error) => logger.warn("[Runtime] local acknowledgement failed; durable turn retained", { turnId: user.turnId, error }),

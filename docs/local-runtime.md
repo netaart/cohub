@@ -771,7 +771,9 @@ transport uncertainty also enqueue reconciliation for that Session. Recovery tak
 Session lock, validates the active owner and reconstructs its persisted batch before
 reading a saved result. There is no periodic database scan. `turn.recover` is internal
 and reads saved results only, without starting Harnesses or replaying tools. Recovery
-does not depend on the original WebSocket request ID.
+does not depend on the original WebSocket request ID. A Runtime still running the Turn answers
+`turn.running`: the Session leaves attention, recovery waits for the result, and stopping the Turn
+works as usual.
 
 ```bash
 cohub runtime status --space <space-id>
@@ -801,7 +803,8 @@ manager confirms the stop, the next Turn of that Session stops the group first, 
 provably the recorded process: still running and started no later than the record, in the same boot. A group
 whose leader has exited, or whose id may have been reused, is left alone.
 
-Transport uncertainty is surfaced immediately on the active Session. Reconnect and
+A dropped connection has 60 seconds to come back, counted anew once a reconnected link has held for
+a heartbeat. After that, transport uncertainty is surfaced on the active Session. Reconnect and
 bounded queue retries can still recover a saved result; an explicit missing-result response
 keeps the Session in attention until Runtime reconnects or a manager confirms it stopped.
 Never infer that a disconnected execution has stopped.
