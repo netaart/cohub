@@ -9,6 +9,9 @@ export class FakeRedis {
     this.values.set(key, value);
     return "OK";
   }
+  async del(...keys: string[]) {
+    return keys.filter((key) => this.values.delete(key)).length;
+  }
   async getdel(key: string) {
     const value = this.values.get(key) ?? null;
     this.values.delete(key);

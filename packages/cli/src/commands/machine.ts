@@ -29,10 +29,15 @@ import {
 } from "../machine/local.js";
 import { registerMachineDisplay } from "../machine/display.js";
 import { registerMachineCopy } from "../machine/copy.js";
+import { registerMachineHarnesses, startMachineHarnesses } from "../machine/harnesses.js";
+import { machineIdentity } from "../machine/runtime-access.js";
 import { registerMachineLogs } from "../machine/logs.js";
 import { machineBasename, normalizeMachineRoot } from "../machine/root.js";
 import { registerMachineService, removeService, serviceAllowed, serviceInstalled, startService } from "../machine/service.js";
 import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok } from "../output.js";
+import { installedHarnesses } from "../runtime/harnesses/index.js";
+import { controlRuntimeInstance, runtimeInstanceDirectory } from "../runtime/instance.js";
+import { ensureNativeSync } from "../runtime/native/attach.js";
 import { runtimeWebUrl } from "../runtime/presentation.js";
 import { getRuntimeSpaceBinding } from "../runtime/space-binding.js";
 import { currentIdentityKey, resolveSpaceRef } from "../space.js";
@@ -152,6 +157,14 @@ const consentToPairing = ({ yes, display, service }: PairingChoices) => confirm(
   yes,
 );
 
+/** Offers to sync the folder's own Harness chats, as `cohub runtime up` does; only a person at the terminal can agree. */
+async function offerNativeSync(machineId: string, spaceId: string, root: string) {
+  if (!process.stdin.isTTY || process.env.COHUB_EXECUTION_TOKEN) return;
+  const identity = machineIdentity(machineId);
+  await ensureNativeSync({ root, spaceId, identity, harnesses: await installedHarnesses(root, {}) });
+  await controlRuntimeInstance(runtimeInstanceDirectory(identity, spaceId), "reload").catch(() => undefined);
+}
+
 const consentToSharing = (name: string, username: string, yes: boolean | undefined) => confirm(
   `@${username} will be able to serve folders ${name} allows as their own Spaces and run commands on ${name}. Their commands run as the user ${name} runs as, with that user's access to all of its files, not only the folders it allows, and can read that user's Cohub sign-in and machine config. Anyone ${username} lets prompt in their Spaces can also run commands on it.`,
   `Share ${name} with @${username}?`,
@@ -189,6 +202,7 @@ function machineExited(code: number | null, log: string[]): never {
 
 async function runInForeground(sandboxd: string, config: MachineConfig): Promise<number> {
   const child = spawn(sandboxd, ["--machine", "--config", machineConfigPath()], { stdio: ["ignore", "pipe", "pipe"] });
+  if (child.pid) startMachineHarnesses(child.pid);
   let outdated = false;
   createInterface({ input: child.stdout }).on("line", (line) => {
     const text = formatMachineLog(line);
@@ -243,6 +257,7 @@ export function registerMachine(program: Command): void {
   registerMachineService(cmd, confirm);
   registerMachineCopy(cmd);
   registerMachineLogs(cmd);
+  registerMachineHarnesses(cmd);
 
   cmd
     .command("list", { isDefault: true })
@@ -448,7 +463,9 @@ export function registerMachine(program: Command): void {
       const existing = machine.spaces.find((space) => space.root === root);
       if (existing && !options.space) {
         if (jsonRequested(options)) return outJson({ spaceId: existing.id, root, machine: machine.name });
-        return ok(`${machine.name} already serves ${root}\n    ${runtimeWebUrl(existing.id)}`);
+        ok(`${machine.name} already serves ${root}\n    ${runtimeWebUrl(existing.id)}`);
+        if (folder && !("owner" in machine)) await offerNativeSync(machine.id, existing.id, folder);
+        return;
       }
       const identity = currentIdentityKey();
       const linked = !options.space && !remote && identity && folder ? await getRuntimeSpaceBinding(folder, identity).catch(() => null) : null;
@@ -469,6 +486,7 @@ export function registerMachine(program: Command): void {
       }
       if (jsonRequested(options)) return outJson({ spaceId, root, machine: machine.name });
       ok(`${machine.name} serves ${root}\n    ${runtimeWebUrl(spaceId)}`);
+      if (folder && !("owner" in machine)) await offerNativeSync(machine.id, spaceId, folder);
       if ("owner" in machine) {
         process.stdout.write(`  ${machine.name} serves only folders it allows; if it refuses, ask ${userLabel(machine.owner)} to run \`cohub machine allow ${root}\` on it\n`);
       }

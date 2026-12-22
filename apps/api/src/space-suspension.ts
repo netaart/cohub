@@ -27,7 +27,8 @@ const withSpaceChecks: MiddlewareHandler = (c, next) => checks.run(new Map(), as
   const principal = c.get("principal") as RequestPrincipal | null;
   const source = principal?.type === "execution" ? principal.execution
     : principal?.type === "app_session" ? principal.appSession
-    : principal?.type === "preview_session" ? principal.previewSession : null;
+    : principal?.type === "preview_session" ? principal.previewSession
+    : principal?.type === "machine_runtime" ? principal.machineRuntime.session : null;
   if (source?.spaceId && await isSpaceSuspended(source.spaceId)) return spaceSuspended(c);
   await next();
 });

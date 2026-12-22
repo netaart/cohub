@@ -223,8 +223,9 @@ foreground startup prints these automatically. Runtime commands never fall back 
 
 ## Machines
 
-Pair a computer once, then serve its folders as Spaces: Cohub's agent works in them from the cloud,
-and the web opens their files, through the relay. The computer accepts no inbound connection.
+Pair a computer once, then serve its folders as local Spaces: Cohub and the Harnesses installed there
+(Claude Code, Codex, Pi…) work in them, and the web opens their files. The computer accepts no inbound
+connection. Spaces of people you share it with use Cohub only.
 
 ```bash
 cohub machine up                 # pair this computer (signed in); serves in the background, also after a restart

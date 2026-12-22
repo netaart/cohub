@@ -222,6 +222,7 @@
 	"runtime_machine_folder": "Folder",
 	"runtime_machine_id": "Machine ID",
 	"runtime_machine_version": "Version",
+	"runtime_machine_harnesses_away": "Local Harnesses on {name} aren't connected. If this lasts more than a minute, update Cohub on it:",
 	"runtime_machine_folder_failed": "The computer is online but can't open this Space's folder.",
 	"runtime_machine_start": "{name} is offline. Turn it on, or run this on it:",
 	"runtime_machine_offline": "The computer that holds this Space is offline. Files and terminals return when it reconnects.",

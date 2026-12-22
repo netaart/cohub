@@ -222,6 +222,7 @@
 	"runtime_machine_folder": "文件夹",
 	"runtime_machine_id": "机器 ID",
 	"runtime_machine_version": "版本",
+	"runtime_machine_harnesses_away": "{name} 上的本地 Harness 还没有连接。如果超过一分钟仍是这样，请在它上面更新 Cohub：",
 	"runtime_machine_folder_failed": "电脑在线，但打不开这个 Space 的文件夹。",
 	"runtime_machine_start": "{name} 已离线。请开机，或在它上面运行：",
 	"runtime_machine_offline": "存放这个 Space 的电脑已离线。它重新连接后，文件和终端就会恢复。",

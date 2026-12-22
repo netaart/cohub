@@ -1,5 +1,7 @@
 import { enableEnvProxy } from "../env-proxy.js";
 import { runRuntime, type RuntimeLaunch } from "./supervisor.js";
+import type { LocalHarness } from "@neta-art/cohub";
+import { discoverHarnesses, installedHarnesses } from "./harnesses/index.js";
 import { serializeDiagnosticError } from "./diagnostics.js";
 import { successorServes } from "./detached.js";
 import { runtimeInstanceDirectory } from "./instance.js";
@@ -15,6 +17,15 @@ const notify = (message: Record<string, unknown>) => {
 process.once("message", (config: RuntimeLaunch) => {
   void (async () => {
     let launch = config;
+    if (config.machine) {
+      // Its machine ends it by closing the channel, also when that process dies.
+      process.once("disconnect", () => process.emit("SIGTERM"));
+      const executables = {};
+      const skipped = (harness: LocalHarness, error: unknown) => notify({ type: "skipped", harness, error: serializeDiagnosticError(error).message });
+      const capabilities = await discoverHarnesses(await installedHarnesses(config.root, executables), executables, config.root, skipped);
+      if (!process.connected) return;
+      launch = { ...config, capabilities, harnesses: capabilities.harnesses };
+    }
     for (;;) {
       let runtimeId = "";
       const handedTo = await runRuntime(launch, (status: RuntimeSummary) => {

@@ -13,6 +13,15 @@ export const describeLocalSandboxTokenFailure = (error: unknown): Extract<LocalS
   return { ok: false, status: 401, message: LOCAL_SANDBOX_INVALID_TOKEN_MESSAGE };
 };
 
+/** A machine's token, which only the API can check; the claim is read here just to skip the user check. */
+export function isMachineRuntimeToken(token: string): boolean {
+  try {
+    return (JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as { typ?: unknown } | null)?.typ === "machine_runtime";
+  } catch {
+    return false;
+  }
+}
+
 // Reject expired or invalid user tokens on the gateway so leftover local
 // runners do not hammer API /internal/gateway/local-sandbox/authorize.
 export const verifyLocalSandboxAccessToken = async (token: string): Promise<LocalSandboxTokenCheck> => {

@@ -95,6 +95,9 @@ export type MachineEnrollment = {
 
 /** What a machine's credential buys: a short-lived relay token, and the folders to serve. */
 export type MachineToken = { token: string; expiresAt: string; relayUrl: string };
+/** Lets a machine run the local Harnesses of one Space it serves, for a few minutes. */
+export type MachineRuntimeToken = { token: string; expiresAt: string };
+
 export type MachineAssignments = { spaces: { spaceId: string; root: string; binding: string }[] };
 
 /**

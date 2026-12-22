@@ -9,6 +9,7 @@ export type AuthPrincipalType =
   | "user"
   | "execution"
   | "preview_session"
+  | "machine_runtime"
   | "app_session";
 
 export type AuthTraceOutcome = "anonymous" | "authenticated" | "rejected";

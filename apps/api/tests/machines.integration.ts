@@ -24,11 +24,12 @@ mock.module("../src/redis.js", { namedExports: { redisCommandClient: redis } });
 mock.module("../src/config.js", { namedExports: {
   sessionsNamespace: "sessions",
   config: {
-    relay, appEncryptionKey: "test-app-key", apiOrigin: "https://api.test",
+    relay, appEncryptionKey: "test-app-key", workerSecret: "worker-secret", apiOrigin: "https://api.test",
     sandboxNodeSelector: {}, sandboxTolerations: [], sandboxImagePullSecret: "", sandboxImage: "sandbox:test", env: "test",
   },
 } });
 mock.module("../src/channels.js", { namedExports: { dispatchRealtimeEvent: async (event: { rooms?: string[]; payload: unknown }) => { published.push(event); } } });
+mock.module("../src/space-sessions.js", { namedExports: { getSpaceById: async (id: string) => ({ id }) } });
 const spaceEvents: Array<{ spaceId: string; type: string; payload: Record<string, unknown> }> = [];
 mock.module("../src/space-events.js", { namedExports: { dispatchSpaceDomainEvent: async (event: { spaceId: string; type: string; payload: Record<string, unknown> }) => { spaceEvents.push(event); } } });
 const taskEvents: Array<{ type: string; id: string; status: string }> = [];
@@ -319,6 +320,11 @@ test("a Space's Runtime status follows its machine and names neither it nor its 
   assert.doesNotMatch(JSON.stringify(status), /secret-name|private/);
   await serving([{ spaceId }]);
   assert.equal(runtimeEvents(), 0);
+  const capabilities = { harnesses: ["claude" as const], models: [] };
+  const registration = { version: 1, spaceId, connectionId: crypto.randomUUID(), runtimeId: crypto.randomUUID(), endpoint: "ws://gateway", ownerUserId: "owner-runtime", capabilities };
+  const row = { machineId: machine.id, status: "ready" };
+  const running = await machines.machineRuntimeStatus(row, registration as unknown as Parameters<typeof machines.machineRuntimeStatus>[1]);
+  assert.deepEqual([running.capabilities, running.runtimeId], [capabilities, registration.runtimeId]);
 
   await serving([{ spaceId, error: "cannot open /home/private" }]);
   assert.equal(runtimeEvents(), 1);
@@ -329,6 +335,66 @@ test("a Space's Runtime status follows its machine and names neither it nor its 
   await relayCall("disconnected", machine.id, { connectionId: "c1" });
   assert.equal(runtimeEvents(), 1);
   assert.equal((await read()).machine?.online, false);
+});
+
+test("a machine's Harness token opens only its owner's Space, only for what a Runtime needs, while it serves it", async () => {
+  const { Hono } = await import("hono");
+  const { authenticateMachineRuntime, machineRuntimeMayCall } = await import("../src/machine-runtime.js");
+  const { hasPermission } = await import("../src/permissions.js");
+  const { getOptionalAuth } = await import("../src/lib/middleware.js");
+  const { machine, credential } = await pair("owner-harness", "coder");
+  const spaceId = await localSpace("owner-harness");
+  const other = await localSpace("owner-harness", "Other");
+  await machines.bindMachineSpace("owner-harness", machine.name, spaceId, "/work");
+  const request = (id: string, key = credential) => router.request(`/spaces/${id}/runtime-token`, { method: "POST", headers: { [MACHINE_CREDENTIAL_HEADER]: key } });
+  assert.equal((await request(spaceId, "chm_wrong")).status, 401);
+  assert.equal((await request(other)).status, 403);
+  const { token } = await (await request(spaceId)).json() as { token: string };
+
+  const principal = await authenticateMachineRuntime(token);
+  assert.ok(principal && principal !== "refused");
+  const app = new Hono<{ Variables: { principal: unknown } }>().get("/", async (c) => {
+    c.set("principal", { type: "machine_runtime", machineRuntime: principal });
+    const user = getOptionalAuth(c);
+    const can = (permission: Parameters<typeof hasPermission>[1], id: string) => hasPermission(user, permission, { spaceId: id });
+    return c.json([await can("sandbox.manage", spaceId), await can("space.edit", spaceId), await can("sandbox.manage", other), await can("space.create", spaceId)]);
+  });
+  assert.deepEqual(await (await app.request("/")).json(), [true, false, false, false]);
+  const id = crypto.randomUUID();
+  for (const [method, path] of [["POST", `/api/spaces/${id}/runtime/archives/prepare`], ["POST", `/api/spaces/${id}/runtime/archives/commit`], ["GET", `/api/spaces/${id}/runtime/archives/${id}/${id}`], ["GET", `/api/sessions/${id}/turns`], ["GET", `/api/sessions/${id}/turns/${id}`], ["POST", `/api/sessions/${id}/turns/${id}/signed-urls`]] as const) {
+    assert.ok(machineRuntimeMayCall(method, path), path);
+  }
+  for (const [method, path] of [["GET", "/api/me/machines"], ["POST", `/api/spaces/${id}/prompt`], ["DELETE", `/api/spaces/${id}`], ["GET", `/api/spaces/${id}/runtime/archives/../../../me`]] as const) {
+    assert.equal(machineRuntimeMayCall(method, path), false, path);
+  }
+  assert.equal(await authenticateMachineRuntime(`${token.slice(0, -4)}AAAA`), null);
+
+  // It registers the Harnesses; the files stay with the relay, and a signed-in CLI cannot take the Space over.
+  const { authorizeLocalSandbox } = await import("../src/lib/sandbox/authorize-local-sandbox.js");
+  const authorize = async (as: unknown, purpose?: string, target = spaceId) => (await new Hono<{ Variables: { principal: unknown } }>()
+    .use(async (c, next) => { c.set("principal", as); await next(); })
+    .post("/", authorizeLocalSandbox)
+    .request("/", { method: "POST", headers: { "content-type": "application/json", "x-worker-secret": "worker-secret" }, body: JSON.stringify({ spaceId: target, purpose }) })).status;
+  const asMachine = { type: "machine_runtime", machineRuntime: principal };
+  assert.equal(await authorize(asMachine, "harness"), 200);
+  assert.equal(await authorize(asMachine, "files"), 409);
+  assert.equal(await authorize(asMachine), 409);
+  assert.equal(await authorize(asMachine, "harness", other), 403);
+  await client.query("INSERT INTO v2.space_members (space_id, user_id, role, created_by, updated_by) VALUES ($1, 'owner-harness', 'host', 'owner-harness', 'owner-harness')", [spaceId]);
+  assert.equal(await authorize({ type: "user", user: { uuid: "owner-harness" } }, "harness"), 409);
+
+  // Its own lease does not keep the Space from moving; the old token and lease end with the binding.
+  redis.values.set(runtimeRegistrationKey(spaceId), "{}");
+  await machines.bindMachineSpace("owner-harness", machine.name, spaceId, "/moved");
+  assert.equal(redis.values.has(runtimeRegistrationKey(spaceId)), false);
+  assert.equal(await authenticateMachineRuntime(token), "refused");
+
+  await profile("owner-harness", "harnessowner");
+  await profile("guest-harness", "harnessguest");
+  await machines.shareMachine("owner-harness", machine.name, "harnessguest");
+  const theirs = await localSpace("guest-harness");
+  await machines.bindMachineSpace("guest-harness", `harnessowner/${machine.name}`, theirs, "/theirs");
+  assert.equal((await request(theirs)).status, 403);
 });
 
 async function profile(userId: string, username: string) {

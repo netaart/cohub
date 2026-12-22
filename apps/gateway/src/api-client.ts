@@ -6,7 +6,7 @@ import type { RealtimeRoom, RealtimeRoomDescriptor, RealtimeRoomRejection } from
 import type { ApprovalMode, BillingPayload, HarnessKind, VoiceCallContextItem, VoiceCallUsage } from "@cohub/protocol";
 import type { GatewayAuthUser } from "./config.js";
 import { gatewayConfig } from "./config.js";
-import { verifyLocalSandboxAccessToken } from "./local-sandbox-auth.js";
+import { isMachineRuntimeToken, verifyLocalSandboxAccessToken } from "./local-sandbox-auth.js";
 
 const parseJson = async <T>(response: Response): Promise<T | null> => {
   return response.json().catch(() => null) as Promise<T | null>;
@@ -465,9 +465,12 @@ export type LocalSandboxAuthorizeResult =
 export const authorizeLocalSandbox = async (input: {
   authToken: string;
   spaceId: string;
+  purpose: "harness" | "files";
 }): Promise<LocalSandboxAuthorizeResult> => {
-  const local = await verifyLocalSandboxAccessToken(input.authToken);
-  if (!local.ok) return local;
+  if (!isMachineRuntimeToken(input.authToken)) {
+    const local = await verifyLocalSandboxAccessToken(input.authToken);
+    if (!local.ok) return local;
+  }
 
   const response = await fetch(`${gatewayConfig.apiBaseUrl}/internal/gateway/local-sandbox/authorize`, {
     method: "POST",
@@ -477,7 +480,7 @@ export const authorizeLocalSandbox = async (input: {
       authorization: `Bearer ${input.authToken}`,
       ...buildTraceHeaders(),
     },
-    body: JSON.stringify({ spaceId: input.spaceId }),
+    body: JSON.stringify({ spaceId: input.spaceId, purpose: input.purpose }),
     signal: AbortSignal.timeout(10_000),
   });
   const data = await parseJson<{ ok?: boolean; spaceId?: string; userId?: string; message?: string }>(response);

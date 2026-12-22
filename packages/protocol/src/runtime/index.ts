@@ -265,7 +265,7 @@ export type RuntimeStatus = {
   limits?: RuntimeLimits | null;
   /** Authoritative file-bridge lease; absent on older servers. */
   workspace?: { online: boolean; observedAt: string | null };
-  /** Set when a paired machine serves the Space; only the Cohub Harness runs there. Its name and folder are in `machines.list()`. */
+  /** Set when a paired machine serves the Space. Its name and folder are in `machines.list()`. */
   machine?: { os: string; online: boolean };
   observedAt?: string;
 };

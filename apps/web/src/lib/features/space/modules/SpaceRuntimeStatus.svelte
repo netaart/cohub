@@ -114,6 +114,9 @@ const machine = $derived(status?.machine ?? null);
 const served = $derived(
 	machine ? servingMachine(account.machines.data, spaceId) : null,
 );
+const ownMachine = $derived(
+	served && !("owner" in served.machine) ? served.machine : null,
+);
 const title = $derived(
 	machine ? m.runtime_machine({}, { locale }) : m.runtime_title({}, { locale }),
 );
@@ -539,32 +542,18 @@ $effect(() => {
 				<button type="button" class="runtime-action" aria-label={m.common_close({}, { locale })} onclick={close}><X class="h-4 w-4" /></button>
 			</div>
 			<div class="runtime-body">
-				{#if machine}
-				<dl>
-					<div class="runtime-row"><dt>{m.runtime_harnesses({}, { locale })}</dt><dd><span class="harness-line"><HarnessIcon harness="cohub" size={14} />{harnessLabel("cohub")}</span></dd></div>
-					<div class="runtime-row"><dt>{m.runtime_workspace_bridge({}, { locale })}</dt><dd>{tone === "unknown" ? m.runtime_watcher_unknown({}, { locale }) : bridgeLabel}{#if served && tone === "offline" && machinePresence(served.machine, locale)}<span class="runtime-meta block">{machinePresence(served.machine, locale)}</span>{/if}</dd></div>
-					{#if served}<div class="runtime-row"><dt>{m.runtime_machine_folder({}, { locale })}</dt><dd>{served.space.root}</dd></div>{/if}
-				</dl>
-				{#if tone === "unknown"}
-					<p class="runtime-hint">{m.runtime_unknown_hint({}, { locale })}</p>
-				{:else if tone === "attention"}
-					<p class="runtime-hint">{served?.space.error ?? m.runtime_machine_folder_failed({}, { locale })}</p>
-				{:else if tone === "offline"}
-					<p class="runtime-hint">{served ? m.runtime_machine_start({ name: served.machine.name }, { locale }) : m.runtime_machine_offline({}, { locale })}</p>
-					{#if served}<CopyCommand command="cohub machine up" {locale} />{/if}
-				{/if}
-				{#if served}<details class="runtime-details"><summary>{m.runtime_diagnostics({}, { locale })}</summary><dl><dt>{m.runtime_machine_id({}, { locale })}</dt><dd><code>{served.machine.id}</code></dd><dt class="mt-2">{m.runtime_machine_version({}, { locale })}</dt><dd><code>{[served.machine.version && `sandboxd ${served.machine.version}`, machinePlatform(served.machine)].filter(Boolean).join(" · ")}</code></dd></dl>{#if !("owner" in served.machine)}<code>cohub machine logs --follow</code>{/if}</details>{/if}
-				{:else}
 				<dl>
 					<div class="runtime-row"><dt>{m.runtime_harnesses({}, { locale })}</dt><dd>
 						{#if status.capabilities?.harnesses.length}
 							{#each status.capabilities.harnesses as harness}<span class="harness-line"><HarnessIcon {harness} size={14} />{harnessLabel(harness)}<span class="runtime-meta">{m.runtime_model_count({ count: counts[harness] }, { locale })}</span></span>{/each}
+						{:else if machine}<span class="harness-line"><HarnessIcon harness="cohub" size={14} />{harnessLabel("cohub")}</span>
 						{:else}—{/if}
 					</dd></div>
-					<div class="runtime-row"><dt>{m.runtime_connection({}, { locale })}</dt><dd>{tone === "unknown" ? m.runtime_watcher_unknown({}, { locale }) : status.online ? m.runtime_online({}, { locale }) : m.runtime_offline({}, { locale })}{#if status.online && status.kind === "local"}<span class="runtime-meta block">{clientLabel}</span>{/if}</dd></div>
-					<div class="runtime-row"><dt>{m.runtime_workspace_bridge({}, { locale })}</dt><dd>{bridgeLabel}</dd></div>
-					<div class="runtime-row"><dt>{m.runtime_file_watcher({}, { locale })}</dt><dd>{watcherLabel}{#if watcher}<span class="runtime-meta block">{watcher.backend} · {ageLabel(Date.parse(watcher.observedAt))}</span>{/if}</dd></div>
-					{#if deviceInstances}<div class="runtime-row"><dt>{m.runtime_this_device({}, { locale })}</dt><dd class:is-failed={device?.state === "error"}>{deviceLabel}{#if device}<span class="runtime-meta block">{device.label}</span>{/if}</dd></div>{/if}
+					{#if !machine || status.client}<div class="runtime-row"><dt>{m.runtime_connection({}, { locale })}</dt><dd>{tone === "unknown" ? m.runtime_watcher_unknown({}, { locale }) : status.online ? m.runtime_online({}, { locale }) : m.runtime_offline({}, { locale })}{#if status.online && status.kind === "local"}<span class="runtime-meta block">{clientLabel}</span>{/if}</dd></div>{/if}
+					<div class="runtime-row"><dt>{m.runtime_workspace_bridge({}, { locale })}</dt><dd>{bridgeLabel}{#if served && tone === "offline" && machinePresence(served.machine, locale)}<span class="runtime-meta block">{machinePresence(served.machine, locale)}</span>{/if}</dd></div>
+					{#if served}<div class="runtime-row"><dt>{m.runtime_machine_folder({}, { locale })}</dt><dd>{served.space.root}</dd></div>{/if}
+					{#if !machine}<div class="runtime-row"><dt>{m.runtime_file_watcher({}, { locale })}</dt><dd>{watcherLabel}{#if watcher}<span class="runtime-meta block">{watcher.backend} · {ageLabel(Date.parse(watcher.observedAt))}</span>{/if}</dd></div>{/if}
+					{#if deviceInstances && !machine}<div class="runtime-row"><dt>{m.runtime_this_device({}, { locale })}</dt><dd class:is-failed={device?.state === "error"}>{deviceLabel}{#if device}<span class="runtime-meta block">{device.label}</span>{/if}</dd></div>{/if}
 					{#if phoneControl}<div class="runtime-row"><dt>{m.runtime_phone_control({}, { locale })}</dt><dd>{phoneControlLabel}</dd></div>{/if}
 					{#if screen}<div class="runtime-row"><dt>{m.runtime_this_screen({}, { locale })}</dt><dd>{screenLabel}{#if screen.sharedWith && !sharingHere}<span class="runtime-meta block">{m.runtime_display_shared_elsewhere({}, { locale })}</span>{/if}</dd></div>{/if}
 				</dl>
@@ -581,11 +570,19 @@ $effect(() => {
 						{/each}
 					</div>
 				{/if}
-				{#if tone !== "online"}
+				{#if machine && tone === "attention"}
+					<p class="runtime-hint">{served?.space.error ?? m.runtime_machine_folder_failed({}, { locale })}</p>
+				{:else if machine && tone === "offline"}
+					<p class="runtime-hint">{served ? m.runtime_machine_start({ name: served.machine.name }, { locale }) : m.runtime_machine_offline({}, { locale })}</p>
+					{#if served}<CopyCommand command="cohub machine up" {locale} />{/if}
+				{:else if ownMachine && tone === "online" && !status.capabilities}
+					<p class="runtime-hint">{m.runtime_machine_harnesses_away({ name: ownMachine.name }, { locale })}</p>
+					<CopyCommand command="npm install -g @neta-art/cohub-cli@latest && cohub machine down && cohub machine up" wrap {locale} />
+				{:else if tone !== "online"}
 					<p class="runtime-hint">{tone === "attention" ? m.runtime_degraded_hint({}, { locale }) : tone === "unknown" ? m.runtime_unknown_hint({}, { locale }) : m.runtime_disconnected_hint({}, { locale })}</p>
 				{/if}
-				{#if status.runtimeId}<details class="runtime-details"><summary>{m.runtime_diagnostics({}, { locale })}</summary><dl><dt>{m.runtime_id({}, { locale })}</dt><dd><code>{status.runtimeId}</code></dd>{#if phoneControl?.detail}<dt>{m.runtime_phone_control({}, { locale })}</dt><dd><code>{phoneControl.detail}</code></dd>{/if}</dl><code>cohub runtime logs --follow</code></details>{/if}
-				{#if deviceInstances && canManage}
+				{#if status.runtimeId || served}<details class="runtime-details"><summary>{m.runtime_diagnostics({}, { locale })}</summary><dl>{#if served}<dt>{m.runtime_machine_id({}, { locale })}</dt><dd><code>{served.machine.id}</code></dd><dt class="mt-2">{m.runtime_machine_version({}, { locale })}</dt><dd><code>{[served.machine.version && `sandboxd ${served.machine.version}`, machinePlatform(served.machine)].filter(Boolean).join(" · ")}</code></dd>{/if}{#if status.runtimeId}<dt class:mt-2={served}>{m.runtime_id({}, { locale })}</dt><dd><code>{status.runtimeId}</code></dd>{/if}{#if phoneControl?.detail && !machine}<dt>{m.runtime_phone_control({}, { locale })}</dt><dd><code>{phoneControl.detail}</code></dd>{/if}</dl>{#if ownMachine}<code>cohub machine logs --follow</code>{/if}{#if status.runtimeId && (!machine || ownMachine)}<code>cohub runtime logs --follow{machine ? ` --space ${spaceId}` : ""}</code>{/if}</details>{/if}
+				{#if deviceInstances && canManage && !machine}
 					{#if deviceHint}<div class="runtime-hint">{#if devicePermission}<HostPermissionNotice kind={devicePermission} message={deviceHint} />{:else}{deviceHint}{/if}</div>{:else if devicePermission && device?.state === "error"}<div class="runtime-hint"><HostPermissionNotice kind={devicePermission} /></div>{/if}
 					{#if device?.error === "no_shell"}<p class="runtime-hint">{m.runtime_device_no_shell({}, { locale })} <a class="runtime-link" href="https://git-scm.com/download/win" target="_blank" rel="noreferrer">{m.runtime_device_install_git({}, { locale })}</a></p>{/if}
 					{#if screen?.error === "screen_recording"}<div class="runtime-hint"><HostPermissionNotice kind="screen" message={m.runtime_display_needs_recording({}, { locale })} /></div>{/if}
@@ -634,8 +631,7 @@ $effect(() => {
 							<button type="button" class="runtime-device-action" disabled={deviceBusy} onclick={chooseFolder}>{m.runtime_device_choose_folder({}, { locale })}</button>
 						{/if}
 					</div>
-				{:else if tone === "offline" && canManage}<div class="runtime-command"><span>{m.runtime_offline_hint({}, { locale })}</span><code>cohub runtime up --space {spaceId}</code></div>{/if}
-				{/if}
+				{:else if tone === "offline" && canManage && !machine}<div class="runtime-command"><span>{m.runtime_offline_hint({}, { locale })}</span><code>cohub runtime up --space {spaceId}</code></div>{/if}
 			</div>
 			<div class="runtime-footer">
 				<span class="runtime-meta" class:is-failed={failed}>{failed ? m.runtime_refresh_failed({}, { locale }) : fetchedAt ? m.runtime_last_updated({ time: ageLabel(fetchedAt) }, { locale }) : ""}</span>

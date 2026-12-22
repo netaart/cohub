@@ -4,6 +4,7 @@ import { AuthorizationError } from "@cohub/identity";
 import {
   LOCAL_SANDBOX_INVALID_TOKEN_MESSAGE,
   describeLocalSandboxTokenFailure,
+  isMachineRuntimeToken,
   relayAuthClose,
 } from "./local-sandbox-auth.js";
 
@@ -22,6 +23,12 @@ test("expired or invalid tokens are rejected as 401 and third-party access as 40
     describeLocalSandboxTokenFailure(new AuthorizationError("Current service does not allow third-party access", 403)),
     { ok: false, status: 403, message: "forbidden" },
   );
+});
+
+test("only a machine's token skips the user token check", () => {
+  const token = (claims: unknown) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+  assert.equal(isMachineRuntimeToken(token({ typ: "machine_runtime" })), true);
+  for (const other of [token({ typ: "app_session" }), token(null), "opaque", ""]) assert.equal(isMachineRuntimeToken(other), false);
 });
 
 test("relay close codes distinguish unauthorized from forbidden and unavailable", () => {

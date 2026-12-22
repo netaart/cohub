@@ -5,6 +5,7 @@ import type { AuthUserProfile } from "../auth.js";
 import type { ExecutionAuthPrincipal } from "../auth.js";
 import type { PreviewSessionPrincipal } from "../preview-sessions.js";
 import type { AppSessionPrincipal } from "../app-sessions.js";
+import type { MachineRuntimePrincipal } from "../machine-runtime.js";
 import { isUuidOrShortUuid } from "@cohub/protocol/identifiers";
 
 /** AuthUserProfile with guaranteed uuid (returned after auth checks pass). */
@@ -14,7 +15,8 @@ export type RequestPrincipal =
   | { type: "user"; user: AuthUser }
   | { type: "execution"; execution: ExecutionAuthPrincipal }
   | { type: "preview_session"; previewSession: PreviewSessionPrincipal }
-  | { type: "app_session"; appSession: AppSessionPrincipal };
+  | { type: "app_session"; appSession: AppSessionPrincipal }
+  | { type: "machine_runtime"; machineRuntime: MachineRuntimePrincipal };
 
 import { config } from "../config.js";
 import { isSpaceLikeStickerUrl } from "../public-asset-storage.js";
@@ -55,6 +57,13 @@ const principalToAuthUser = (principal: RequestPrincipal | null | undefined): Au
       phone_num: undefined,
       avatar_url: undefined,
       previewSession: principal.previewSession,
+    } as AuthUser & { previewSession: PreviewSessionPrincipal };
+  }
+  // Scoped to one Space the way a preview session is, so no permission check falls back to the owner's account.
+  if (principal?.type === "machine_runtime") {
+    return {
+      uuid: principal.machineRuntime.ownerId,
+      previewSession: principal.machineRuntime.session,
     } as AuthUser & { previewSession: PreviewSessionPrincipal };
   }
   return null;
@@ -106,6 +115,9 @@ export const authzDenied = (c: Context) => {
 
 export const getPrincipal = (c: Context): RequestPrincipal | null =>
   (c.get("principal") as RequestPrincipal | null | undefined) ?? null;
+
+export const isMachineRuntime = (c: Context): boolean =>
+  (c.get("principal") as RequestPrincipal | null | undefined)?.type === "machine_runtime";
 
 export const getExecutionPrincipal = (c: Context): ExecutionAuthPrincipal | null => {
   const principal = c.get("principal") as RequestPrincipal | null | undefined;

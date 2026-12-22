@@ -7,6 +7,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { endpointConfigPath } from "../auth.js";
 import { ensureSandboxdBinary, isDownloadedSandboxd } from "../commands/sandboxd-binary.js";
 import { packagePath } from "../package-paths.js";
+import { startMachineHarnesses } from "./harnesses.js";
 import { currentApiUrl, machineConfigPath, machineLogPath, readMachineConfig, runningMachinePid } from "./local.js";
 import { readService, serviceDefinition, serviceTarget } from "./service-platform.js";
 
@@ -88,6 +89,7 @@ function startChild(binary: string) {
         child.kill();
         throw err;
       }
+      startMachineHarnesses(child.pid);
     }
     return { child, exited };
   } finally {
