@@ -1,5 +1,23 @@
 [
 	{
+		"version": "2.142",
+		"date": "2026-12-23",
+		"tags": ["v2.142.0"],
+		"highlights": [
+			"**Local Harnesses on machine Spaces**: Spaces served by a paired machine now run the Harnesses installed on it — Claude Code, Codex, Pi and others appear in the composer's model picker with their own logins and models, as under `cohub runtime up`. The CLI runs one Runtime worker per served Space, signing in with a short-lived Space-scoped `runtime-token`; files and terminals stay on the relay, and Spaces of people a machine is shared with stay on Cohub.",
+			"**One-command machine setup**: `cohub machine up` now pairs, installs the login service (systemd user unit with lingering on Linux, login start on macOS and Windows), runs sandboxd in the background, returns once the machine is serving, and turns on screen viewing. `--foreground`, `-d` and `--no-display` opt out of each part, and `cohub machine logs [-f]` reads what sandboxd logged.",
+			"**Remote port and folder management**: owners can add a preview port or pick any folder to serve a Space from Library → Machines, with `-m` support in the CLI (`allow-port`, `allow`, `disallow-port`) and new SDK calls `machines.allowPort`, `disallowPort` and `allowFolder`. The API asks the machine over the relay via a new owner-only `settings:write` scope and sandboxd rewrites `machine.json` atomically, preserving fields written by newer CLIs.",
+			"**Machine-aware Runtime status**: a Space served by a machine now reports `machine` (OS and online state) in its Runtime status instead of looking like an outdated Runtime. The status panel shows the serving machine, its folder, ID, sandboxd version and the `cohub machine logs` command, pushes changes to open clients immediately, and the composer offers only Cohub for Spaces that run on Cohub.",
+			"**Machine page and CLI polish**: machines show an OS icon, runs expose their full command and output when selected, and the folder picker can browse an owner's whole filesystem (`all=true`, `folders:browse`), while still limiting grantees to folders the owner allowed."
+		],
+		"fixes": [
+			"A Space served by a paired machine no longer displays as an outdated Runtime or keeps stale Harnesses from an earlier local Runtime; its status, capabilities and folder are reported accurately and live-updated.",
+			"Chats in a machine Space stay on the Harness they were started with rather than silently switching to Cohub.",
+			"Local Harness workers keep retrying when a machine's API returns 404 or a launch fails, instead of giving up until the next machine restart.",
+			"Machines running an older sandboxd get actionable guidance to update the CLI (`npm install -g @neta-art/cohub-cli@latest`, then `cohub machine down && cohub machine up`) instead of an opaque failure."
+		]
+	},
+	{
 		"version": "2.141",
 		"date": "2026-12-22",
 		"tags": ["v2.141.0"],
