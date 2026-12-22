@@ -9,6 +9,7 @@ import { sdk } from "#lib/sdk.ts";
 import { buildSpaceLandingRoute } from "#lib/space-routes.ts";
 import { cacheSpaceRecordSoon } from "#lib/stores/space-record-cache.ts";
 import { goto } from "$app/navigation";
+import CopyCommand from "./CopyCommand.svelte";
 
 const {
 	machine,
@@ -114,7 +115,13 @@ $effect(() => {
 			<div class="h-8 rounded-md bg-bg-hover-strong"></div>
 		</div>
 	{:else if listing && !current && listing.folders.length === 0}
-		<p class="mt-3 text-[12px] leading-5 text-text-tertiary">{m.machines_folders_none({}, { locale })}</p>
+		{#if owned}
+			<!-- Only a sandboxd that can't list every folder has none to start from. -->
+			<p class="mt-3 text-[12px] leading-5 text-text-tertiary">{m.machines_folders_outdated({}, { locale })}</p>
+			<div class="mt-1.5 max-w-md"><CopyCommand command="cohub machine serve <folder>" {locale} /></div>
+		{:else}
+			<p class="mt-3 text-[12px] leading-5 text-text-tertiary">{m.machines_folders_none({}, { locale })}</p>
+		{/if}
 	{:else if listing}
 		<ul class="mt-2 max-h-72 overflow-y-auto overscroll-contain" aria-busy={loading}>
 			{#each listing.folders as folder (folder.path)}

@@ -145,7 +145,7 @@ const consentToPairing = ({ yes, display, service }: PairingChoices) => confirm(
   [
     `Cohub's agents will run commands on this computer as ${userInfo().username}, with that user's access to all of its files. Cohub serves only folders you allow, but commands are not confined to them.`,
     display && "The machine's owner can view this screen, click and type on it.",
-    service && "Cohub starts with this computer and runs in the background.",
+    service && "Cohub runs in the background and starts again after this computer restarts.",
   ].filter(Boolean).join("\n"),
   "Pair this computer?",
   yes,

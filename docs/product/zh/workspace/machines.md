@@ -21,7 +21,7 @@ cohub machine up
 cohub machine up --pair ABCD-EFGH-JKMN
 ```
 
-这一条命令会完成配对、在后台启动 Cohub，并设置为随电脑启动。它还会允许你在 Cohub 中查看和控制这台电脑的屏幕；不需要时可加上 `--no-display`。
+这一条命令会完成配对、在后台启动 Cohub，并在重启后自动恢复。它还会允许你在 Cohub 中查看和控制这台电脑的屏幕；不需要时可加上 `--no-display`。
 
 配对前会先请你确认，因为 Cohub 的 Agent 将以你的用户身份在这台电脑上运行命令，拥有该用户对其文件的访问权限；在脚本中可传 `--yes` 跳过确认。配对码只能使用一次，10 分钟内有效。机器以主机名命名；若你已有同名机器，会追加 `-2`、`-3`……可在设置中或用 `cohub machine rename` 重命名。
 
@@ -29,7 +29,7 @@ cohub machine up --pair ABCD-EFGH-JKMN
 
 `cohub machine down` 会停止 Cohub，直到电脑重启或你再次运行 `cohub machine up`。停止或重启会中断正在通过 Cohub 运行的命令，之后不会恢复。
 
-服务以当前用户身份运行，意外退出后会重试。在 Linux 上它随电脑启动；如果系统不允许，以及在 macOS 和 Windows 上，则在你登录后启动。`cohub machine service status` 查看状态，`cohub machine service uninstall` 取消自动启动，保留配对。
+服务以当前用户身份运行，意外退出后会重试。在 Linux 上它随电脑启动，方法是为你的用户启用 linger（可用 `loginctl disable-linger` 撤销）；如果系统不允许，以及在 macOS 和 Windows 上，则在你登录后启动。`cohub machine service status` 查看状态，`cohub machine service uninstall` 取消自动启动，保留配对；之后用 `cohub machine up -d` 可以不带自动启动地运行。
 
 在无法安装服务的环境（例如容器）里，`up` 会说明原因，并在后台运行到电脑重启为止。在任何电脑上加 `-d` 也是这样；`--foreground` 则让 Cohub 留在终端里，按 Ctrl-C 停止。
 
@@ -85,7 +85,7 @@ cohub machine cp gpu:~/projects/result.mp4 ./
 这两项只对机主开放。
 
 - **预览端口：** 在 **资源库 → 机器** 选择 **预览端口**，输入端口（例如 `5173`）后打开。CLI 中可用 `cohub machine allow-port 5173 -m <机器>` 和 `cohub machine ports <机器>`。链接有效 10 分钟，请勿转发。只支持 `localhost` 上的 HTTP GET 和 HEAD，不支持 WebSocket、表单提交或热更新。只添加可信的开发服务；点端口旁的 ✕，或用 `cohub machine disallow-port` 移除。
-- **查看屏幕：** 配对后默认开启，除非配对时加了 `--no-display`。可以刷新主屏快照、点击位置或向当前焦点输入文字。需要系统允许截屏和输入：macOS 首次使用时会请求「屏幕录制」和「辅助功能」权限，Linux 需要 X11 会话。只有在那台电脑上才能更改：`cohub machine display disable` 关闭，`cohub machine display enable` 开启。此前配对的电脑保持关闭，需要在那台电脑上开启。
+- **查看屏幕：** 配对后默认开启，除非配对时加了 `--no-display`。可以刷新主屏快照、点击位置或向当前焦点输入文字。需要系统允许截屏和输入：macOS 上请在系统设置中允许「屏幕录制」和「辅助功能」，Linux 需要 X11 会话。只有在那台电脑上才能更改：`cohub machine display disable` 关闭，`cohub machine display enable` 开启。此前配对的电脑保持关闭，需要在那台电脑上开启。
 
 ## 共享机器
 

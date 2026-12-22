@@ -4,7 +4,7 @@ import type { Command } from "commander";
 import { ensureSandboxdBinary } from "../commands/sandboxd-binary.js";
 import { error, json, jsonRequested, ok } from "../output.js";
 import { type BackgroundMachine, machineLogPath, machineLogSize, runningMachinePid } from "./local.js";
-import { installService, readService, serviceDefinition, serviceTarget, startsAtBoot, uninstallService } from "./service-platform.js";
+import { installService, readService, serviceDefinition, serviceTarget, enableAtBoot, uninstallService } from "./service-platform.js";
 import { cancelService, pairingKey, serviceArgv, serviceProfile, superviseMachine, supervisorState } from "./service-runner.js";
 
 type Confirm = (notice: string, question: string, yes: boolean | undefined) => Promise<void>;
@@ -43,7 +43,7 @@ export async function startService(path: string): Promise<{ machine: BackgroundM
   const deadline = Date.now() + 10_000;
   let ran = false;
   return {
-    starts: whenItStarts(startsAtBoot(target)),
+    starts: whenItStarts(enableAtBoot(target)),
     machine: {
       logOffset,
       exitCode: () => {
@@ -68,12 +68,12 @@ async function install(confirm: Confirm, yes?: boolean) {
   const target = serviceTarget(profile);
   const key = pairingKey();
   if (supervisorState() === "refused") throw new Error("Cohub stopped this machine. Check `cohub machine status`, then uninstall the service before installing again");
-  await confirm("Cohub will start now and with this computer. Anyone with command access to this machine can run commands as you, not just in allowed folders.", "Install the machine service?", yes);
+  await confirm("Cohub will start now, and again after this computer restarts. Anyone with command access to this machine can run commands as you, not just in allowed folders.", "Install the machine service?", yes);
   const binary = requireSandboxd(await ensureSandboxdBinary());
   if (pairingKey() !== key) throw new Error("Pairing changed during installation; try again");
   const manual = supervisorState() !== "running" && runningMachinePid();
   await installService(target, serviceArgv(profile, key, binary));
-  ok(`Installed ${target.manager} service, which starts ${whenItStarts(startsAtBoot(target))}. ${manual ? "It takes over from the current background process then." : "Check `cohub machine service status` for startup."}`);
+  ok(`Installed ${target.manager} service, which starts ${whenItStarts(enableAtBoot(target))}. ${manual ? "It takes over from the current background process then." : "Check `cohub machine service status` for startup."}`);
 }
 
 function status(options: { json?: boolean }) {
@@ -96,7 +96,7 @@ function status(options: { json?: boolean }) {
 
 function uninstall() {
   removeService();
-  ok("Machine service uninstalled. Pairing and allowed folders are unchanged");
+  ok("Machine service uninstalled. Pairing and allowed folders are unchanged. `cohub machine up -d` serves without it");
 }
 
 function guarded<Args extends unknown[]>(action: (...args: Args) => void | Promise<void>) {

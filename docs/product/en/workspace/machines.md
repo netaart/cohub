@@ -21,7 +21,7 @@ For a computer that is not signed in, such as a server, open **Library → Machi
 cohub machine up --pair ABCD-EFGH-JKMN
 ```
 
-That one command pairs the computer, starts Cohub in the background and sets it to start with the computer. It also lets you view and control the computer's screen from Cohub; add `--no-display` to leave that off.
+That one command pairs the computer, starts Cohub in the background and brings it back after a restart. It also lets you view and control the computer's screen from Cohub; add `--no-display` to leave that off.
 
 Pairing asks you to confirm first, because Cohub's agent will run commands on the computer as your user, with your user's access to its files; pass `--yes` to skip the question in scripts. A code works once, within 10 minutes. The machine is named after its hostname, with `-2`, `-3`… added when you already have one by that name; rename it in Settings or with `cohub machine rename`.
 
@@ -29,7 +29,7 @@ Pairing asks you to confirm first, because Cohub's agent will run commands on th
 
 `cohub machine down` stops Cohub until the computer restarts or you run `cohub machine up` again. A stop or restart ends the commands running through Cohub; they do not resume.
 
-The service runs as your user and retries if it crashes. On Linux it starts with the computer; where the system does not permit that, and on macOS and Windows, it starts when you sign in. `cohub machine service status` shows it, and `cohub machine service uninstall` turns off automatic startup without unpairing.
+The service runs as your user and retries if it crashes. On Linux it starts with the computer, by enabling lingering for your user (`loginctl disable-linger` undoes that); where the system does not permit it, and on macOS and Windows, it starts when you sign in. `cohub machine service status` shows it, and `cohub machine service uninstall` turns off automatic startup without unpairing; then use `cohub machine up -d` to serve without it.
 
 Where there is no service to install, such as in a container, `up` says so and runs in the background until the computer restarts. `-d` does the same on any computer, and `--foreground` keeps Cohub in the terminal until you press Ctrl-C.
 
@@ -85,7 +85,7 @@ Copy one regular file at a time. Existing files are never replaced. Use absolute
 Both are for the owner only.
 
 - **Preview ports:** in **Library → Machines**, choose **Preview ports**, enter a port such as `5173` and open it. In the CLI, use `cohub machine allow-port 5173 -m <machine>` and `cohub machine ports <machine>`. Keep the 10-minute links private. Only HTTP GET and HEAD to `localhost` are supported, not WebSockets, POST or hot reload. Add only trusted development servers, and remove a port with the ✕ beside it or `cohub machine disallow-port`.
-- **View screen:** on from pairing, unless you passed `--no-display`. Refresh the primary screen snapshot, click a point or type into the focused field. The system must allow capture and input: macOS asks for Screen Recording and Accessibility the first time, and Linux needs an X11 session. Only the computer itself can change this, with `cohub machine display disable` and `cohub machine display enable`. Computers paired before this was on by default stay off until you enable it there.
+- **View screen:** on from pairing, unless you passed `--no-display`. Refresh the primary screen snapshot, click a point or type into the focused field. The system must allow capture and input: on macOS, allow Screen Recording and Accessibility in System Settings; Linux needs an X11 session. Only the computer itself can change this, with `cohub machine display disable` and `cohub machine display enable`. Computers paired before this was on by default stay off until you enable it there.
 
 ## Share a machine
 
