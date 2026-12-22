@@ -459,14 +459,13 @@ export function createSandboxLifecycleController(input: {
     const shouldRefreshReport = Boolean(reportedImageVersion || heartbeat.capabilities || heartbeat.filesystem || heartbeat.metadata);
 
     const [sandbox] = await db.update(spaceSandboxes).set({
-      status: lifecycleStatus === "running" ? "running" : lifecycleStatus,
+      // A local sandbox is up while its computer is connected, which the relay or Gateway reports.
+      ...(isLocalSandboxProvider(existing?.provider) ? {} : { status: lifecycleStatus, stoppedAt: null, stopReason: null }),
       podName: heartbeat.metadata?.podName ?? existing?.podName ?? `sandbox-${input.spaceId}`,
       runtimeStatus,
       reportedImageVersion: reportedImageVersion ?? existing?.reportedImageVersion ?? null,
       ...(shouldRefreshReport ? { reportedAt: at } : {}),
       lastHeartbeatAt: at,
-      stoppedAt: null,
-      stopReason: null,
       meta: sql`coalesce(${spaceSandboxes.meta}, '{}'::jsonb) || ${JSON.stringify(reportMeta)}::jsonb`,
       updatedAt: at,
     }).where(eq(spaceSandboxes.spaceId, input.spaceId)).returning();

@@ -4,6 +4,7 @@ import * as schema from "@cohub/db";
 import { runtimeRegistrationKey } from "@cohub/protocol";
 import { MACHINE_CREDENTIAL_HEADER, RELAY_CALLBACK_HEADER } from "@cohub/protocol/relay";
 import { resolveSandboxConnectionOptions, signRelayCallbackToken, signRelayToken } from "@cohub/sandbox-client";
+import { createSandboxLifecycleController } from "@cohub/sandbox-controller";
 import { drizzle } from "drizzle-orm/pglite";
 import { createTestDatabase } from "../../../scripts/test/database.mjs";
 import { FakeRedis } from "./machines-fake-redis.js";
@@ -229,6 +230,29 @@ test("the relay's reports decide what is served, and only for the current connec
   assert.equal((await sandboxRow(served))?.meta?.wsEndpoint, undefined);
   assert.equal((await machines.listMachines("owner-d")).machines.find((item) => item.id === machine.id)?.online, false);
   assert.throws(() => resolveSandboxConnectionOptions({ spaceId: served, sandbox: { provider: "local", status: "stopped", machineId: machine.id }, signingKey: "unused", relay }));
+});
+
+test("an agent's heartbeat neither takes a served Space offline nor revives a disconnected one", async () => {
+  const { machine } = await pair("owner-heartbeat", "beat");
+  const spaceId = await localSpace("owner-heartbeat");
+  await machines.bindMachineSpace("owner-heartbeat", machine.name, spaceId, "/srv/beat");
+  await relayCall("connected", machine.id, { connectionId: "c1" });
+  await relayCall("serving", machine.id, { connectionId: "c1", spaces: [{ spaceId }] });
+  const lifecycle = createSandboxLifecycleController({ db: drizzle(client, { schema }) as never, infra: null });
+  const heartbeat = () => lifecycle.recordHeartbeat({ spaceId, heartbeat: { sandboxId: "beat", status: "ready" } as never });
+  const connect = async () => {
+    const row = await sandboxRow(spaceId);
+    return resolveSandboxConnectionOptions({ spaceId, sandbox: { ...row, machineId: row?.machine_id }, signingKey: "unused", relay });
+  };
+
+  await heartbeat();
+  assert.ok(await connect());
+  assert.equal((await machines.listMachines("owner-heartbeat")).machines[0]?.spaces[0]?.status, "serving");
+
+  await relayCall("disconnected", machine.id, { connectionId: "c1" });
+  await heartbeat();
+  await assert.rejects(connect(), /offline/);
+  assert.equal((await sandboxRow(spaceId))?.status, "stopped");
 });
 
 test("removing a machine keeps its Spaces and ends its connection", async () => {
