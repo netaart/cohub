@@ -4,6 +4,25 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.140 — 2026-12-22
+
+- **App voice calls**: Apps can start full-duplex calls with `client.voice.startCall()`, choose a voice, supply context and run their own tools. Omit `sessionId` to keep only usage records.
+- **Space secrets**: The web app and `cohub spaces env` mark new variables as secrets by default and hide their values in Agent command output. Existing variables stay plain until you mark them as secrets. Multiline values can be up to 64 KiB each.
+- **Questions from local agents**: Claude Code, Codex and `cohub ask` can ask the person who sent the message and wait for their reply in the same chat. Questions can include option descriptions and allow multiple selections.
+- **Generation cost estimates**: Check the price after discounts and remaining quota in the web composer, with `client.generations.estimate()` or with `cohub generate --estimate`. You don't need to upload media or spend quota to get an estimate.
+- **Board camera shots**: Open the timeline to see the camera frame at the playhead. Scripts can place captions and credits relative to the shot so they line up across windows and camera exports.
+- **Chat organization**: When someone writes in a chat started by an Agent or Automation, it moves to the Human list on every client and stays there. The original Agent badge remains visible.
+
+### Bug Fixes
+
+- Gifts and Space wallet transfers now accept paid subscription credits as well as purchased credits.
+- A temporary token verification failure no longer ends a voice call immediately.
+- Claude Code's "Allow for this chat" now remembers the rule shown on the approval card, so matching commands don't prompt again.
+- Nested `.board` cards open as Boards instead of JSON. Markdown now renders `file:///workspace` links and images.
+- Open questions close when their Turn ends. Retrying a rejected generation asks again instead of reusing an old answer.
+- The API streams large multimodal requests in chunks to reduce peak memory use.
+- Gemini model IDs without a version now respect the configured tool call and thinking settings.
+
 ## v2.139 — 2026-12-18
 
 - **App Store IAP shelf visibility filtering**: Cohub's Apple App Store catalog now filters public shelves to active products with `public` visibility (cached in Redis with a 60s TTL), while purchase preparation and receipt restoration keep honoring grandfathered private or archived IAP SKUs.
