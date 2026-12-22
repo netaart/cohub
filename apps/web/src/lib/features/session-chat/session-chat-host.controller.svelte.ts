@@ -493,7 +493,6 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	);
 	const runtimeCatalog = $derived(cachedRuntimeStatus(spaceId));
 	// Never falls back to Cohub on its own, so a draft cannot silently move to the cloud.
-	// A Space served by a machine only runs Cohub, so nothing else is offered there.
 	let rememberedRuntimes = $state<Record<string, ComposerRuntimePreference>>(
 		{},
 	);
@@ -507,12 +506,10 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			: null,
 	);
 	const composerHarness = $derived(
-		runtimeCatalog?.machine
-			? "cohub"
-			: (harnessBySession[harnessSelectionKey] ??
-					(activeSessionId
-						? resolveTurnHarness(composerAgentTurns.at(-1))
-						: (rememberedRuntime?.harness ?? "cohub"))),
+		harnessBySession[harnessSelectionKey] ??
+			(activeSessionId
+				? resolveTurnHarness(composerAgentTurns.at(-1))
+				: (rememberedRuntime?.harness ?? "cohub")),
 	);
 	// Local Turns always name a model and, when the model has a choice, a level:
 	// a Harness keeps a requested level for later Turns, so leaving it out would
