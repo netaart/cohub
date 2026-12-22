@@ -62,6 +62,8 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
     return json({ space: { id: "space-1", name: body.name }, taskRunId: null }, 201);
   }
   if (method === "GET" && url.pathname === "/api/spaces") return json({ items: [], pageInfo: { nextCursor: null, hasMore: false } });
+  if (method === "PUT" && url.pathname === "/api/me/machines/studio/folders") return json({ path: body.path });
+  if (url.pathname === "/api/me/machines/studio/ports/3000") return json({ ports: [] });
   if (method === "GET" && url.pathname === "/api/me/machines/studio/folders") {
     const path = url.searchParams.get("path");
     return json(path ? { path, parent: null, folders: [{ name: "site", path: `${path}/site` }] } : { path: null, parent: null, folders: [{ name: "/srv/projects", path: "/srv/projects" }] });
@@ -153,6 +155,18 @@ test("serve allows a folder on this computer and makes it a new local Space", as
   const before = requests.length;
   await run("serve", folder);
   assert.equal(requests.slice(before).filter((request) => request.method !== "GET").length, 0);
+});
+
+test("ports and folders of another of your machines are allowed from here", async () => {
+  const before = requests.length;
+  await run("allow-port", "3000", "-m", "studio");
+  await run("disallow-port", "3000", "-m", "studio");
+  assert.match(await run("allow", "/srv/data", "-m", "studio"), /Allowed \/srv\/data on studio/);
+  assert.deepEqual(requests.slice(before).map(({ method, path }) => `${method} ${path}`), [
+    "PUT /api/me/machines/studio/ports/3000",
+    "DELETE /api/me/machines/studio/ports/3000",
+    "PUT /api/me/machines/studio/folders",
+  ]);
 });
 
 test("run -m runs a command on the machine and streams its output from there until it ends", async () => {

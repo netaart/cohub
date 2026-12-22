@@ -1,5 +1,5 @@
 <script lang="ts">
-import { CornerDownLeft, Laptop, Loader2, SearchSlash } from "lucide-svelte";
+import { CornerDownLeft, Loader2, SearchSlash } from "lucide-svelte";
 import FilterBar from "#lib/components/list-page/FilterBar.svelte";
 import FilterChip from "#lib/components/list-page/FilterChip.svelte";
 import ListRowText from "#lib/components/list-page/ListRowText.svelte";
@@ -14,6 +14,7 @@ import {
 } from "#lib/composer-expansion.ts";
 import ConnectionAvatar from "#lib/features/connections/ConnectionAvatar.svelte";
 import { machinePresence } from "#lib/features/machines/format.ts";
+import OsIcon from "#lib/features/machines/OsIcon.svelte";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import {
 	buildMentionView,
@@ -164,7 +165,7 @@ $effect(() => {
 		</ListRowText>
 	{:else if item.type === "machine"}
 		<span class="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-bg-hover text-text-tertiary">
-			<Laptop class="h-[18px] w-[18px]" aria-hidden="true" />
+			<OsIcon os={item.machine.os} class="h-[18px] w-[18px]" />
 			<span class="absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full ring-2 ring-bg-content {item.machine.online ? 'bg-success' : 'bg-text-placeholder'}"></span>
 		</span>
 		<ListRowText tooltip={item.name}>

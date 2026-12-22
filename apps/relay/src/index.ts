@@ -20,6 +20,7 @@ export type Env = {
 
 const SPACE_PATH = /^\/spaces\/([0-9a-f-]{36})\/(files|session)$/;
 const CONTROL_PATH = /^\/internal\/machines\/([0-9a-f-]{36})\/(evict|reconnect|sync|runs)$/;
+const SETTINGS_PATH = /^\/machines\/([0-9a-f-]{36})\/settings$/;
 const FOLDERS_PATH = /^\/machines\/([0-9a-f-]{36})\/folders$/;
 const RUN_OUTPUT_PATH = /^\/machines\/([0-9a-f-]{36})\/runs\/([0-9a-f-]{36})\/output$/;
 
@@ -127,7 +128,23 @@ async function peer(request: Request, env: Env, url: URL, spaceId: string, kind:
   return peerRequest(request, env, url, spaceId, kind);
 }
 
-/** The folders a machine allows, for its owner to pick one to serve; only a token for the machine itself reaches it. */
+/** A change to what a machine allows, made by its owner and passed on by the API. */
+async function settings(request: Request, env: Env, machineId: string): Promise<Response> {
+  if (request.method !== "POST") return json(405, { error: "Method not allowed" });
+  const claims = await verifyRelayToken(bearer(request), env.RELAY_TOKEN_SECRET);
+  if (claims?.kind !== "peer") return json(401, { error: "A valid relay token is required" });
+  if (claims.mid !== machineId || claims.space !== "" || claims.path || claims.run || claims.scope.length !== 1 || claims.scope[0] !== "settings:write") {
+    return json(403, { error: "The relay token does not allow settings:write" });
+  }
+  return tunnel(env, machineId).fetch(new Request("https://tunnel/settings", {
+    method: "POST",
+    body: request.body,
+    headers: { [TUNNEL_HEADERS.role]: "http", [TUNNEL_HEADERS.space]: "", [TUNNEL_HEADERS.scope]: JSON.stringify(claims.scope) },
+    signal: request.signal,
+  }));
+}
+
+/** The folders a machine allows, or any with `folders:browse`, to pick one to serve; only a token for the machine itself reaches it. */
 async function folders(request: Request, env: Env, url: URL, machineId: string): Promise<Response> {
   if (request.method !== "GET") return json(405, { error: "Method not allowed" });
   const claims = await verifyRelayToken(bearer(request), env.RELAY_TOKEN_SECRET);
@@ -223,6 +240,8 @@ export default {
     if (match) return peer(request, env, url, match[1] as string, match[2] as string);
     const transferMatch = TRANSFER_PATH.exec(url.pathname);
     if (transferMatch) return transfer(request, env, url, transferMatch[1] as string);
+    const settingsMatch = SETTINGS_PATH.exec(url.pathname);
+    if (settingsMatch) return settings(request, env, settingsMatch[1] as string);
     const foldersMatch = FOLDERS_PATH.exec(url.pathname);
     if (foldersMatch) return folders(request, env, url, foldersMatch[1] as string);
     const displayMatch = DISPLAY_PATH.exec(url.pathname);

@@ -3,7 +3,16 @@ import { Check, Copy } from "lucide-svelte";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 
-const { command, locale }: { command: string; locale: Locale } = $props();
+const {
+	command,
+	locale,
+	wrap = false,
+}: {
+	command: string;
+	locale: Locale;
+	/** Shows all of a long command on several lines instead of scrolling one. */
+	wrap?: boolean;
+} = $props();
 
 let outcome = $state<"idle" | "copied" | "failed">("idle");
 let message = $state("");
@@ -32,8 +41,8 @@ async function copy() {
 }
 </script>
 
-<div class="flex min-w-0 items-center rounded-[5px] border border-border-subtle bg-bg-input">
-	<code class="min-w-0 flex-1 select-all overflow-x-auto whitespace-nowrap px-2.5 py-2 font-mono text-[12px] text-text-primary">{command}</code>
+<div class="flex min-w-0 {wrap ? 'items-start' : 'items-center'} rounded-[5px] border border-border-subtle bg-bg-input">
+	<code class="min-w-0 flex-1 select-all px-2.5 py-2 font-mono text-[12px] text-text-primary {wrap ? 'max-h-40 overflow-y-auto whitespace-pre-wrap break-words' : 'overflow-x-auto whitespace-nowrap'}">{command}</code>
 	<span class="relative flex shrink-0">
 		<button
 			type="button"

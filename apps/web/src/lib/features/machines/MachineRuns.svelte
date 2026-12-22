@@ -8,6 +8,7 @@ import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
+import CopyCommand from "./CopyCommand.svelte";
 import { machineUserLabel } from "./format.ts";
 import MachineCommand from "./MachineCommand.svelte";
 import RunOutput from "./RunOutput.svelte";
@@ -112,6 +113,7 @@ async function stop(run: RunRow) {
 					{/if}
 				</div>
 				{#if open === run.id}
+					<div class="mt-1.5"><CopyCommand command={run.command} {locale} wrap /></div>
 					<RunOutput taskRunId={run.id} {locale} />
 				{/if}
 			</li>

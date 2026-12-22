@@ -77,7 +77,10 @@ import {
 	cachedRuntimeStatus,
 	refreshRuntimeStatus,
 } from "#lib/features/space/runtime-status.svelte.ts";
-import { isStale } from "#lib/features/space/runtime-status-view.ts";
+import {
+	isStale,
+	runsLocalHarnesses,
+} from "#lib/features/space/runtime-status-view.ts";
 import { allowsParameterOnlyGeneration } from "#lib/generation/generation-input.ts";
 import {
 	type GenerationRequest,
@@ -3738,27 +3741,27 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			return approvalMode;
 		},
 		get local() {
-			return runtimeCatalog?.kind === "local";
+			return runsLocalHarnesses(runtimeCatalog);
 		},
 		get online() {
 			return runtimeCatalog?.online ?? false;
 		},
 		get harnesses() {
-			return runtimeCatalog?.kind === "local" && composerMode !== "chat"
-				? (runtimeCatalog.capabilities?.harnesses ?? [])
+			return runsLocalHarnesses(runtimeCatalog) && composerMode !== "chat"
+				? (runtimeCatalog?.capabilities?.harnesses ?? [])
 				: [];
 		},
 		get models() {
 			return runtimeCatalog?.capabilities?.models ?? [];
 		},
 		get commands() {
-			return runtimeCatalog?.kind === "local" && isLocalHarness(turnHarness)
-				? (runtimeCatalog.capabilities?.commands?.[turnHarness]?.listed ?? [])
+			return runsLocalHarnesses(runtimeCatalog) && isLocalHarness(turnHarness)
+				? (runtimeCatalog?.capabilities?.commands?.[turnHarness]?.listed ?? [])
 				: [];
 		},
 		limitsFor: (harness: LocalHarness) =>
-			runtimeCatalog?.kind === "local"
-				? (runtimeCatalog.limits?.[harness] ?? [])
+			runsLocalHarnesses(runtimeCatalog)
+				? (runtimeCatalog?.limits?.[harness] ?? [])
 				: [],
 		modelFor: localModelFor,
 		approvalFor,

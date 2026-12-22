@@ -42,19 +42,34 @@ test("LaunchAgent registration uses the current GUI domain and does not force a 
 const linux = { skip: process.platform !== "linux", timeout: 30_000 };
 function fixture(t: TestContext) {
   const home = mkdtempSync(join(import.meta.dirname, "service test-"));
-  t.after(() => rmSync(home, { recursive: true, force: true }));
+  t.after(() => {
+    if (existsSync(join(home, "starts"))) cli("down");
+    rmSync(home, { recursive: true, force: true });
+  });
   const env = { HOME: home, XDG_CONFIG_HOME: join(home, "xdg"), PATH: home, COHUB_SANDBOXD_BIN: join(home, "sandboxd.cjs"), COHUB_BASE_URL: "https://machine.invalid", ENV: "dev" };
   const calls = join(home, "calls");
-  writeFileSync(join(home, "systemctl"), '#!/bin/sh\necho "$*" >> "$HOME/calls"\nif [ -e "$HOME/fail" ]; then exit 1; fi\n', { mode: 0o700 });
+  const args = ["--import", "tsx", join(import.meta.dirname, "../../src/index.ts"), "machine"];
+  // Stands in for systemd: `enable --now` starts the unit's command from source when a test asks for it.
+  writeFileSync(join(home, "systemctl"), `#!${process.execPath}
+const fs = process.getBuiltinModule('fs');
+const root = process.env.HOME;
+const argv = process.argv.slice(2);
+fs.appendFileSync(root + '/calls', argv.join(' ') + '\\n');
+if (fs.existsSync(root + '/fail')) { console.error('Failed to connect to bus'); process.exit(1); }
+if (argv[1] === 'enable' && fs.existsSync(root + '/start')) {
+  const line = fs.readFileSync(process.env.XDG_CONFIG_HOME + '/systemd/user/' + argv[3], 'utf8').match(/^ExecStart=:(.*)$/m)[1];
+  const command = [...line.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+  process.getBuiltinModule('child_process').spawn(command[0], [...${JSON.stringify(args)}, ...command.slice(3)], { cwd: ${JSON.stringify(import.meta.dirname)}, detached: true, stdio: 'ignore' }).unref();
+}
+`, { mode: 0o700 });
   writeFileSync(env.COHUB_SANDBOXD_BIN, `#!${process.execPath}
 const fs = require('fs');
 const root = process.env.HOME;
 const code = fs.readFileSync(root + '/code', 'utf8');
 fs.appendFileSync(root + '/starts', JSON.stringify([Date.now(), ...process.argv.slice(2)]) + '\\n');
-if (code === 'stay') setInterval(() => {}, 60000);
+if (code === 'stay') { console.log('{"level":"INFO","msg":"relay tunnel connected"}'); setInterval(() => {}, 60000); }
 else process.exit(Number(code));
 `, { mode: 0o700 });
-  const args = ["--import", "tsx", join(import.meta.dirname, "../../src/index.ts"), "machine"];
   function cli(...argv: string[]) {
     const result = spawnSync(process.execPath, [...args, ...argv], { env, encoding: "utf8", timeout: 10_000 });
     if (result.status !== 0) throw new Error(result.stderr || String(result.error));
@@ -159,6 +174,33 @@ test("down cancels a retry even without a sandboxd PID", linux, async (t) => {
   f.cli("down");
   await done;
   assert.equal(f.status().state, "stopped");
+});
+
+test("up serves through the login service, and replaces one from an earlier pairing", linux, (t) => {
+  const f = fixture(t);
+  writeFileSync(join(f.home, "code"), "stay");
+  f.pair("chm_earlier");
+  f.install();
+  writeFileSync(join(f.home, "start"), "");
+  f.pair();
+  assert.match(f.cli("up"), /studio is serving in the background\n {2}Starts when you sign in/);
+  assert.equal(f.status().state, "running");
+  assert.match(f.cli("up"), /already serving/);
+  assert.match(f.cli("down"), /until this computer restarts/);
+  assert.match(f.cli("up"), /studio is serving/);
+  assert.equal(f.starts().length, 2);
+});
+
+test("up still serves where login services are unavailable, and adds one later without a restart", linux, (t) => {
+  const f = fixture(t);
+  writeFileSync(join(f.home, "code"), "stay");
+  f.pair();
+  writeFileSync(join(f.home, "fail"), "");
+  assert.match(f.cli("up"), /Cannot start automatically on this computer: Failed to connect to bus\nstudio is serving/);
+  rmSync(join(f.home, "fail"));
+  assert.match(f.cli("up"), /already serving[\s\S]*From now on it also starts when you sign in/);
+  assert.equal(f.status().installed, true);
+  assert.equal(f.starts().length, 1);
 });
 
 test("a changed pairing stops a live service and is never adopted on next login", linux, async (t) => {

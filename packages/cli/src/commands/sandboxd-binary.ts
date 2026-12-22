@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { chmod, copyFile, mkdir, mkdtemp, rename, rm, stat, lstat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
 
@@ -44,7 +44,10 @@ const resolveTarget = (): Target => {
   return { goos, goarch };
 };
 
-const cacheDir = (version: string): string => join(homedir(), ".cache", "cohub", "sandboxd", version);
+const cacheRoot = (): string => join(homedir(), ".cache", "cohub", "sandboxd");
+const cacheDir = (version: string): string => join(cacheRoot(), version);
+/** Whether the CLI downloaded this binary, rather than the user pointing at their own. */
+export const isDownloadedSandboxd = (path: string): boolean => path.startsWith(`${cacheRoot()}${sep}`);
 const cachedBinaryPath = (version: string, target: Target): string => join(cacheDir(version), binaryName(target.goos));
 const archiveName = (version: string, target: Target): string =>
   `${BINARY_NAME}_${version}_${target.goos}_${target.goarch}.tar.gz`;

@@ -19,7 +19,7 @@ import {
   type SharedMachine,
 } from "@cohub/protocol";
 import { getRealtimeUserRoom } from "@cohub/protocol/realtime";
-import { runtimeRegistrationKey, sandboxWatcherEvent } from "@cohub/protocol";
+import { runtimeRegistrationKey, sandboxWatcherEvent, type RuntimeStatus } from "@cohub/protocol";
 import type { RelayControlAction, RelayEvent, RelayServing } from "@cohub/protocol/relay";
 import { relayControlUrl, relayFoldersUrl, relayMachineUrl, relaySessionUrl, signRelayToken, type RelayConfig } from "@cohub/sandbox-client";
 import { and, asc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
@@ -36,9 +36,23 @@ import { dispatchSpaceDomainEvent } from "./space-events.js";
 
 const logger = createLogger({ serviceName: "cohub-api" });
 
+/** Tells everyone in these Spaces to read their Runtime status again. */
+async function publishSpaceRuntimesChanged(spaceIds: Iterable<string>): Promise<void> {
+  await Promise.all([...new Set(spaceIds)].map((spaceId) => dispatchRealtimeEvent({
+    id: crypto.randomUUID(),
+    timestamp: Date.now(),
+    domain: "space",
+    type: "space.runtime.changed",
+    spaceId,
+    sessionId: null,
+    payload: {},
+  } as Parameters<typeof dispatchRealtimeEvent>[0]))).catch((error) => logger.warn("[Machines] failed to publish Runtime change", { error }));
+}
+
 /** Drops the API's sandbox connections to Spaces whose machine's assignment changed, so callers see it at once. */
-function dropSpaceConnections(spaceIds: Iterable<string>, reason: string): void {
+async function dropSpaceConnections(spaceIds: string[], reason: string): Promise<void> {
   for (const spaceId of spaceIds) dropSpaceSandboxConnection(spaceId, reason);
+  await publishSpaceRuntimesChanged(spaceIds);
 }
 
 export type MachineRow = typeof machines.$inferSelect;
@@ -108,6 +122,22 @@ function describe(row: MachineRow) {
 function machineSpaceError(meta: unknown): string | null {
   const error = (meta as { machineError?: unknown } | null)?.machineError;
   return typeof error === "string" && error ? error : null;
+}
+
+/**
+ * A machine serves the files and the Cohub Harness runs in the cloud: online while the machine serves the
+ * Space. Everyone who can see the Space reads this, so it names neither the machine nor its folder.
+ */
+export async function machineRuntimeStatus(sandbox: { machineId: string; status: string }): Promise<RuntimeStatus> {
+  const [machine] = await db.select({ os: machines.os, connectionId: machines.connectionId }).from(machines).where(eq(machines.id, sandbox.machineId)).limit(1);
+  const online = sandbox.status === "ready";
+  const observedAt = new Date().toISOString();
+  return {
+    kind: "local", online, runtimeId: null, capabilities: null, client: null, limits: null, fileWatcher: null, displays: null,
+    workspace: { online, observedAt: online ? observedAt : null },
+    machine: { os: machine?.os ?? "", online: Boolean(machine?.connectionId) },
+    observedAt,
+  };
 }
 
 /** `<owner username>/<name>`: how users a machine is shared with address it. */
@@ -373,12 +403,15 @@ export async function findMachine(userId: string, ref: string): Promise<{ machin
 
 const FOLDERS_TIMEOUT_MS = 10_000;
 
-/** The folders a machine allows, or the subfolders of one, read from the machine through the relay. */
-export async function listMachineFolders(userId: string, name: string, path: string | undefined): Promise<MachineFolders> {
+/**
+ * The folders a machine allows, or the subfolders of one, read from the machine through the relay; with
+ * `all`, its owner browses every folder. A machine too old for that lists the allowed ones.
+ */
+export async function listMachineFolders(userId: string, name: string, path: string | undefined, all = false): Promise<MachineFolders> {
   const relay = requireRelay();
-  const { machine } = await findMachine(userId, name);
+  const machine = all ? await findOwned(userId, name) : (await findMachine(userId, name)).machine;
   if (!machine.connectionId) throw new MachineRequestError(409, `${name} is offline; start it with \`cohub machine up\``);
-  const { token } = signRelayToken(relay.secret, { kind: "peer", sub: userId, mid: machine.id, space: "", scope: ["folders:read"] }, 60);
+  const { token } = signRelayToken(relay.secret, { kind: "peer", sub: userId, mid: machine.id, space: "", scope: all ? ["folders:browse", "folders:read"] : ["folders:read"] }, 60);
   const url = relayFoldersUrl(relay.url, machine.id);
   if (path) url.searchParams.set("path", path);
   const response = await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(FOLDERS_TIMEOUT_MS) })
@@ -437,7 +470,7 @@ export async function removeMachine(userId: string, name: string): Promise<strin
     await tx.delete(machineRuns).where(eq(machineRuns.machineId, row.id));
     return runs;
   });
-  dropSpaceConnections(unbound, "The machine was removed from Cohub");
+  await dropSpaceConnections(unbound, "The machine was removed from Cohub");
   await controlMachine(row.id, "evict");
   await publishRunsUpdated(ended);
   await Promise.all(ended.filter((run) => !stoppedIds.has(run.id)).map((run) => wakeChat(run)
@@ -537,7 +570,7 @@ export async function bindMachineSpace(userId: string, name: string, spaceId: st
   });
   if (outcome.changed) {
     // A connection opened for the old binding must not keep reaching the old folder or machine.
-    dropSpaceConnections([spaceId], "The Space is served from another folder");
+    await dropSpaceConnections([spaceId], "The Space is served from another folder");
   }
   const previous = outcome.previous;
   const [audience, left] = await Promise.all([
@@ -597,7 +630,7 @@ export async function closeUserMachines(tx: Tx, userId: string): Promise<{ owned
 
 /** Tells machines, relays and watchers what a deactivated user's machine access ending changed. */
 export async function announceClosedMachines(closed: Awaited<ReturnType<typeof closeUserMachines>>): Promise<void> {
-  dropSpaceConnections(closed.unbound, "The account was deactivated");
+  await dropSpaceConnections(closed.unbound, "The account was deactivated");
   const quiet = new Set(closed.quiet ?? []);
   await Promise.all(closed.shared.flatMap((id) => [controlMachine(id, "sync"), controlMachine(id, "runs")]));
   await Promise.all([
@@ -617,7 +650,7 @@ export async function unbindMachineSpace(userId: string, name: string, spaceId: 
     .where(and(eq(spaceSandboxes.spaceId, spaceId), eq(spaceSandboxes.machineId, machine.id), owned ? undefined : ownedBy(userId)))
     .returning({ spaceId: spaceSandboxes.spaceId });
   if (!updated.length) throw new MachineRequestError(404, `${name} does not serve that Space`);
-  dropSpaceConnections(updated.map((item) => item.spaceId), `${name} no longer serves this Space`);
+  await dropSpaceConnections(updated.map((item) => item.spaceId), `${name} no longer serves this Space`);
   await controlMachine(machine.id, "sync");
   return machineAudience(machine.id, machine.userId);
 }
@@ -691,12 +724,13 @@ async function endGrant(machineId: string, granteeId: string): Promise<boolean> 
       .set({ ...offlineSandbox(new Date()), machineId: null, machineRoot: null, machineBinding: null })
       .where(and(eq(spaceSandboxes.machineId, machineId), ownedBy(granteeId)))
       .returning({ spaceId: spaceSandboxes.spaceId });
-    dropSpaceConnections(unbound.map((item) => item.spaceId), "The machine is no longer shared with you");
     const active = await activeRuns(tx, machineId, granteeId);
-    return stopRuns(tx, active.map(({ run }) => run), "The machine is no longer shared with you");
+    const runs = await stopRuns(tx, active.map(({ run }) => run), "The machine is no longer shared with you");
+    return { runs, unbound: unbound.map((item) => item.spaceId) };
   });
   if (!ended) return false;
-  await Promise.all([controlMachine(machineId, "sync"), controlMachine(machineId, "runs"), publishRunsUpdated(ended)]);
+  await dropSpaceConnections(ended.unbound, "The machine is no longer shared with you");
+  await Promise.all([controlMachine(machineId, "sync"), controlMachine(machineId, "runs"), publishRunsUpdated(ended.runs)]);
   return true;
 }
 
@@ -764,7 +798,7 @@ export async function machineDisconnected(machineId: string, connectionId: strin
   });
   if (!row) return false;
   const bound = await db.select({ spaceId: spaceSandboxes.spaceId }).from(spaceSandboxes).where(eq(spaceSandboxes.machineId, machineId));
-  dropSpaceConnections(bound.map((item) => item.spaceId), "The machine went offline");
+  await dropSpaceConnections(bound.map((item) => item.spaceId), "The machine went offline");
   await publishRunsUpdated(endedPending);
   await Promise.all(endedPending.map((run) => wakeChat(run)
     .catch((error) => logger.warn("[Machines] failed to tell the Chat a run ended", { taskRunId: run.id, error }))));
@@ -785,12 +819,13 @@ export async function machineServing(machineId: string, connectionId: string, se
       .returning();
     if (!machine) return null;
     const bound = await tx
-      .select({ spaceId: spaceSandboxes.spaceId, binding: spaceSandboxes.machineBinding })
+      .select({ spaceId: spaceSandboxes.spaceId, binding: spaceSandboxes.machineBinding, status: spaceSandboxes.status })
       .from(spaceSandboxes)
       .where(eq(spaceSandboxes.machineId, machineId))
       .for("update");
     const failed: string[] = [];
-    for (const { spaceId, binding } of bound) {
+    const started: string[] = [];
+    for (const { spaceId, binding, status } of bound) {
       const item = reported.get(spaceId);
       // A report for an earlier binding names a folder this Space no longer serves.
       if (item?.binding && binding && item.binding !== binding) continue;
@@ -807,12 +842,17 @@ export async function machineServing(machineId: string, connectionId: string, se
           updatedAt: now,
           meta: sql`coalesce(${spaceSandboxes.meta}, '{}'::jsonb) - 'machineError' || ${JSON.stringify({ kind: "machine", wsEndpoint: relaySessionUrl(relay.url, spaceId) })}::jsonb`,
         }).where(and(eq(spaceSandboxes.spaceId, spaceId), eq(spaceSandboxes.machineId, machineId))).returning({ spaceId: spaceSandboxes.spaceId });
-      if (error && updated.length) failed.push(spaceId);
+      if (!updated.length) continue;
+      if (error) failed.push(spaceId);
+      else if (status !== "ready") started.push(spaceId);
     }
-    return { machine, failed };
+    return { machine, failed, started };
   });
   if (row) {
-    dropSpaceConnections(row.failed, "The machine stopped serving this Space");
+    await Promise.all([
+      dropSpaceConnections(row.failed, "The machine stopped serving this Space"),
+      publishSpaceRuntimesChanged(row.started),
+    ]);
     await publishMachinesChanged(await machineAudience(row.machine.id, row.machine.userId));
   }
 }

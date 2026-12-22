@@ -11,9 +11,12 @@ import { sdk } from "#lib/sdk.ts";
 const {
 	machine,
 	locale,
+	owned = false,
 }: {
 	machine: { id: string; name: string };
 	locale: Locale;
+	/** The owner may allow a folder a transfer was refused in. */
+	owned?: boolean;
 } = $props();
 const id = $props.id();
 let open = $state(false);
@@ -23,13 +26,31 @@ let input = $state<HTMLInputElement>();
 let pending = $state<AbortController>();
 let uploaded = $state("");
 let error = $state("");
+let refused = $state<{ folder: string; file?: File } | null>(null);
 
 onDestroy(() => pending?.abort());
 
 function clear() {
 	error = "";
 	uploaded = "";
+	refused = null;
 }
+
+async function allow() {
+	if (!refused || pending) return;
+	const { folder, file } = refused;
+	try {
+		await sdk.machines.allowFolder(machine.name, folder);
+	} catch {
+		error = m.machines_allow_failed({ name: machine.name }, { locale });
+		return;
+	}
+	await transfer(file);
+}
+
+/** `~/a.txt` is in `~`, `/a.txt` in `/` and `C:\\a.txt` in `C:\\`. */
+const parentFolder = (file: string) =>
+	file.replace(/[^\\/]+$/, "").replace(/(?<=[^\\/:])[\\/]$/, "");
 
 function failure(cause: unknown) {
 	if (cause instanceof HttpError) {
@@ -67,7 +88,10 @@ async function transfer(file?: File) {
 			});
 		}
 	} catch (cause) {
-		if (!controller.signal.aborted) error = failure(cause);
+		if (controller.signal.aborted) return;
+		error = failure(cause);
+		if (owned && cause instanceof HttpError && cause.status === 403)
+			refused = { folder: parentFolder(target), file };
 	} finally {
 		pending = undefined;
 	}
@@ -105,6 +129,9 @@ async function transfer(file?: File) {
 			{/if}
 		</div>
 		{#if error}<p role="alert" class="mt-2 leading-5 text-error-soft">{error}</p>{/if}
+		{#if refused}
+			<button type="button" class="secondary-key mt-2 h-10 max-w-full px-3 sm:h-8" disabled={!!pending} onclick={() => void allow()}><span class="truncate">{m.machines_transfer_allow({ folder: refused.folder }, { locale })}</span></button>
+		{/if}
 		{#if uploaded}<p role="status" class="mt-2 leading-5 text-text-secondary break-all">{m.machines_transfer_uploaded({ path: uploaded }, { locale })}</p>{/if}
 	</form>
 {/if}

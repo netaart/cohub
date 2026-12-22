@@ -227,23 +227,24 @@ Pair a computer once, then serve its folders as Spaces: Cohub's agent works in t
 and the web opens their files, through the relay. The computer accepts no inbound connection.
 
 ```bash
-cohub machine up -d              # pair this computer (signed in) and serve in the background
+cohub machine up                 # pair this computer (signed in); serves in the background, also after a restart
 cohub machine serve ./project    # serve a folder as a new local Space; -s <space> for an existing one
 cohub machine                    # machines, their Spaces, and machines shared with you
 cohub machine ls                # names and availability, including for authorized Chat agents
-cohub machine service install   # opt in to automatic startup; status / uninstall
+cohub machine logs --follow     # on the computer: what Cohub logged while serving; --level warn, --json
+cohub machine service status    # automatic startup, set up by `up`; install / uninstall
 cohub machine cp ./scene.blend gpu:~/projects/   # one file into an allowed folder, no overwrite
 cohub machine cp gpu:~/projects/result.mp4 ./
-cohub machine allow-port 5173   # on the paired computer; disallow-port to revoke
+cohub machine allow-port 5173 -m gpu   # here without -m; disallow-port to revoke
 cohub machine ports gpu         # private, read-only HTTP preview links (owner only)
-cohub machine display enable    # local confirmation, one hour; disable to revoke
+cohub machine display disable   # on the computer: stop screen access, on since pairing; enable to allow it again
 cohub machine display snapshot gpu ./screen.jpg
 cohub machine display click gpu 0.5 0.5
 cohub machine display text gpu 'hello'
 cohub machine pair               # a one-time code for a computer that is not signed in
 cohub machine up --pair <code>   # run there to pair it
-cohub machine allow ~/projects   # allow a folder for `serve -m <machine>` from elsewhere; disallow to revoke
-cohub machine folders -m <machine> [path]  # the folders a machine allows, or the subfolders of one
+cohub machine allow ~/projects   # let people you share it with serve a folder; -m <machine> from elsewhere; disallow to revoke
+cohub machine folders -m <machine> [path]  # the folders a machine allows, or the subfolders of one; --all for any of your own
 cohub machine share <name> @user   # let a user serve their Spaces from it and run commands on it, as <you>/<name>
 cohub machine unshare <name> @user | leave <owner>/<name>
 cohub machine unserve ./project | status | down | rename <name> <new> | rm <name>
@@ -252,7 +253,8 @@ cohub run -m <machine> -- make render     # run it on the machine and stream its
 
 The computer serves only folders allowed on it; `serve` allows the folder it serves. Commands the agent
 runs are not confined to those folders: they run as your user, with your user's access. Pairing asks
-first for that reason; `--yes` skips the question.
+first for that reason; `--yes` skips the question. It also lets you view and control the screen from Cohub;
+`up --no-display` leaves that off.
 
 `run -m` runs in your home folder on the machine and keeps running after Ctrl-C or a dropped
 connection; `cohub tasks get` / `stop` take its taskRunId.

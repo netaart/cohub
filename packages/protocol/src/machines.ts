@@ -78,6 +78,9 @@ export type Machines = { machines: Machine[]; shared: SharedMachine[] };
 /** Addresses accepted by `run`, without account details, Spaces or command history. */
 export type MachineDiscovery = { machines: Pick<MachineFields, "name" | "online">[] };
 
+/** A read-only HTTP preview of a port on a machine, private to its owner. */
+export type MachinePort = { port: number; url: string; expiresIn: number };
+
 export type MachineTransferTicket = { url: string; token: string; expiresAt: string };
 
 export type MachinePairing = { code: string; expiresAt: string };
@@ -95,8 +98,9 @@ export type MachineToken = { token: string; expiresAt: string; relayUrl: string 
 export type MachineAssignments = { spaces: { spaceId: string; root: string; binding: string }[] };
 
 /**
- * Folders a machine allows, for picking one to serve. Without a path: the allowed folders
- * themselves; with one inside them, its subfolders. Never anything outside them.
+ * Folders of a machine, for picking one to serve. Without a path: the allowed folders themselves;
+ * with one inside them, its subfolders. Only the machine's owner may ask for folders outside them,
+ * and then the listing without a path has the places to start from.
  */
 export type MachineFolders = {
   path: string | null;

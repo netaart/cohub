@@ -23,7 +23,8 @@ type machineDisplay struct {
 	busy       sync.Mutex
 }
 
-// Consent is separate from the cached folder config. A missing, expired or
+// Consent is separate from the cached folder config, given when pairing or
+// with `cohub machine display enable`. A missing, expired or
 // unreadable grant must take effect even for an already authorized request.
 func (d *machineDisplay) enabled() bool {
 	var grant struct {
@@ -106,6 +107,7 @@ func (d *machineDisplay) serve(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, disabled, http.StatusForbidden)
 		return
 	}
+	joinDesktop(r.Context())
 	dial, err := display.DialerFor(d.spec, d.logger)
 	if err != nil {
 		http.Error(w, unavailable, http.StatusServiceUnavailable)

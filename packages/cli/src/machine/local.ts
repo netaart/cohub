@@ -48,7 +48,28 @@ export function disallowMachineRoot(config: MachineConfig, folder: string): bool
   return true;
 }
 
+const displayGrantPath = () => `${machineConfigPath()}.display.json`;
+
+/** Lets the machine's owner view and control this screen until `denyDisplay`. */
+export function allowDisplay(machineId: string) {
+  writePrivateJson(displayGrantPath(), { machineId, until: Number.MAX_SAFE_INTEGER });
+}
+
+export function displayAllowed(machineId: string): boolean {
+  try {
+    const grant = JSON.parse(readFileSync(displayGrantPath(), "utf8")) as { machineId?: unknown; until?: unknown };
+    return grant.machineId === machineId && Number(grant.until) > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+export function denyDisplay() {
+  rmSync(displayGrantPath(), { force: true });
+}
+
 export function forgetLocalMachine() {
+  denyDisplay();
   rmSync(machineConfigPath(), { force: true });
   rmSync(pidPath(), { force: true });
 }
@@ -122,18 +143,22 @@ const MACHINE_CONNECTED_LOG = "relay tunnel connected";
 /** What an older sandboxd, one that cannot serve machines, prints for `--machine`. */
 export const OUTDATED_SANDBOXD_LOG = /flag provided but not defined: -(machine|config)/;
 
-export type BackgroundMachine = { pid: number; exited: Promise<number | null>; logOffset: number };
+/** A machine started without this terminal; `exitCode` is undefined while it runs. */
+export type BackgroundMachine = { logOffset: number; exitCode: () => number | null | undefined };
+
+export const machineLogSize = () => statSync(machineLogPath(), { throwIfNoEntry: false })?.size ?? 0;
 
 export function startMachineInBackground(sandboxd: string): BackgroundMachine {
-  const logOffset = existsSync(machineLogPath()) ? statSync(machineLogPath()).size : 0;
+  const logOffset = machineLogSize();
   const log = openSync(machineLogPath(), "a", 0o600);
   try {
     const child = spawn(sandboxd, ["--machine", "--config", machineConfigPath()], { detached: true, stdio: ["ignore", log, log], windowsHide: true });
     if (!child.pid) throw new Error("sandboxd did not start");
-    const exited = new Promise<number | null>((done) => child.once("exit", (code) => done(code)));
+    let code: number | null | undefined;
+    child.once("exit", (exitCode) => { code = exitCode; });
     child.unref();
     writeFileSync(pidPath(), `${child.pid}\n`, { mode: 0o600 });
-    return { pid: child.pid, exited, logOffset };
+    return { logOffset, exitCode: () => code };
   } finally {
     closeSync(log);
   }
@@ -141,10 +166,9 @@ export function startMachineInBackground(sandboxd: string): BackgroundMachine {
 
 /** Waits until a background sandboxd connects or exits, reading what it logged since it started. */
 export async function waitForBackgroundMachine(machine: BackgroundMachine, timeoutMs = 20_000): Promise<{ state: "connected" | "connecting" | "exited"; code: number | null; log: string[] }> {
-  let code: number | null | undefined;
-  void machine.exited.then((exitCode) => (code = exitCode));
-  const read = () => readFileSync(machineLogPath()).subarray(machine.logOffset).toString("utf8").split("\n").filter(Boolean);
+  const read = () => existsSync(machineLogPath()) ? readFileSync(machineLogPath()).subarray(machine.logOffset).toString("utf8").split("\n").filter(Boolean) : [];
   for (let waited = 0; ; waited += 200) {
+    const code = machine.exitCode();
     const log = read();
     if (log.some((line) => line.includes(MACHINE_CONNECTED_LOG))) return { state: "connected", code: null, log };
     if (code !== undefined) return { state: "exited", code, log };

@@ -4,7 +4,9 @@ import type { LocalHarness } from "@cohub/protocol/runtime";
 import type { RuntimeStatus } from "@neta-art/cohub";
 import {
 	localHarnessOptions,
+	mergeRuntimeStatus,
 	RUNTIME_WATCHER_FRESHNESS_MS,
+	runsLocalHarnesses,
 	runtimeTone,
 } from "../lib/features/space/runtime-status-view.ts";
 
@@ -107,4 +109,32 @@ test("the picker lists every local harness, last reported first", () => {
 		"claude:offline",
 		"pi:missing",
 	]);
+});
+
+test("a Space served by a machine offers no local Harness", () => {
+	const previous = status({
+		capabilities: { harnesses: ["claude"], models: [] },
+	});
+	const away = mergeRuntimeStatus(status({ online: false }), previous);
+	assert.deepEqual(away.capabilities?.harnesses, ["claude"]);
+	assert.equal(runsLocalHarnesses(away), true);
+
+	const machine = { os: "linux", online: true };
+	const served = mergeRuntimeStatus(status({ machine }), previous);
+	assert.equal(served.capabilities, null);
+	assert.equal(runsLocalHarnesses(served), false);
+
+	const now = 1_000_000;
+	assert.equal(runtimeTone(served, now), "online");
+	assert.equal(
+		runtimeTone(status({ online: false, machine }), now),
+		"attention",
+	);
+	assert.equal(
+		runtimeTone(
+			status({ online: false, machine: { os: "linux", online: false } }),
+			now,
+		),
+		"offline",
+	);
 });

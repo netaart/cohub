@@ -1,8 +1,9 @@
+import type { MachinePort } from "@cohub/protocol";
 import { signRelayToken } from "@cohub/sandbox-client";
 import { relayPortPreview } from "./machine-preview.js";
 import { findOwned, MachineRequestError, requireRelay } from "./machines.js";
 
-export async function machinePorts(userId: string, name: string) {
+export async function machinePorts(userId: string, name: string): Promise<{ ports: MachinePort[] }> {
   const relay = requireRelay();
   const machine = await findOwned(userId, name);
   if (!machine.connectionId) throw new MachineRequestError(409, `${name} is offline`);

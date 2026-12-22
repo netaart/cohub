@@ -38,6 +38,7 @@ import {
 	readCohubPathFromDataTransfer,
 } from "#lib/drag/chat-draft-drop.ts";
 import { setSessionArchived } from "#lib/features/sessions/session-archive.ts";
+import { runsLocalHarnesses } from "#lib/features/space/runtime-status-view.ts";
 import { provideHookLogs } from "#lib/hook-logs.ts";
 import { takeHostShare } from "#lib/host-share.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
@@ -631,7 +632,7 @@ async function handleDraftDrop(event: DragEvent) {
 				{/if}
 				<SessionCacheNotice coldResend={host.coldResend} onskip={host.skipCompact} />
 				{#if activeSessionId}
-					<SessionAwaiting spaceId={host.spaceId} sessionId={activeSessionId} withApprovals={host.runtimeCatalog?.kind === "local"} asksKey={asksKey(activeSessionState?.session?.awaitingInput)} harnessOf={(turnId) => resolveTurnHarness(activeSessionState?.turns.find((turn) => turn.id === turnId) ?? activeSessionState?.turns.findLast((turn) => resolveTurnHarness(turn) !== "cohub"))} />
+					<SessionAwaiting spaceId={host.spaceId} sessionId={activeSessionId} withApprovals={runsLocalHarnesses(host.runtimeCatalog)} asksKey={asksKey(activeSessionState?.session?.awaitingInput)} harnessOf={(turnId) => resolveTurnHarness(activeSessionState?.turns.find((turn) => turn.id === turnId) ?? activeSessionState?.turns.findLast((turn) => resolveTurnHarness(turn) !== "cohub"))} />
 				{/if}
 				<SessionComposer
 					bind:value={composerInput}

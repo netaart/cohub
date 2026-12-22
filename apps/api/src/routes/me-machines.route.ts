@@ -14,6 +14,7 @@ import {
   unshareMachine,
 } from "../machines.js";
 import { machinePorts } from "../machine-ports.js";
+import { allowMachineFolder, servableRoot, setMachinePort } from "../machine-settings.js";
 import { machineTransferTicket } from "../machine-transfer.js";
 import { machineDisplayTicket } from "../machine-display.js";
 import { isUuid, MACHINE_COMMAND_MAX_LENGTH } from "@cohub/protocol";
@@ -119,11 +120,40 @@ router.get("/machines/:name/ports", async (c) => {
   }
 });
 
+async function changePort(c: Context, allow: boolean) {
+  const user = owner(c);
+  if (user instanceof Response) return user;
+  c.header("Cache-Control", "private, no-store");
+  const name = c.req.param("name") ?? "";
+  try {
+    await setMachinePort(user.uuid, name, c.req.param("port") ?? "", allow);
+    return c.json(await machinePorts(user.uuid, name));
+  } catch (error) {
+    if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
+    throw error;
+  }
+}
+
+router.put("/machines/:name/ports/:port", (c) => changePort(c, true));
+router.delete("/machines/:name/ports/:port", (c) => changePort(c, false));
+
+router.put("/machines/:name/folders", async (c) => {
+  const user = owner(c);
+  if (user instanceof Response) return user;
+  const body = await c.req.json().catch(() => null) as { path?: unknown } | null;
+  try {
+    return c.json(await allowMachineFolder(user.uuid, c.req.param("name"), body?.path));
+  } catch (error) {
+    if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
+    throw error;
+  }
+});
+
 router.get("/machines/:name/folders", async (c) => {
   const user = owner(c);
   if (user instanceof Response) return user;
   try {
-    return c.json(await listMachineFolders(user.uuid, c.req.param("name"), c.req.query("path") || undefined));
+    return c.json(await listMachineFolders(user.uuid, c.req.param("name"), c.req.query("path") || undefined, c.req.query("all") === "true"));
   } catch (error) {
     if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);
     throw error;
@@ -134,7 +164,10 @@ router.put("/machines/:name/spaces/:spaceId", async (c) => {
   const user = owner(c);
   if (user instanceof Response) return user;
   const body = await c.req.json().catch(() => null) as { root?: unknown } | null;
-  return respond(c, user.uuid, () => bindMachineSpace(user.uuid, c.req.param("name"), c.req.param("spaceId"), body?.root));
+  return respond(c, user.uuid, async () => {
+    const name = c.req.param("name");
+    return bindMachineSpace(user.uuid, name, c.req.param("spaceId"), await servableRoot(user.uuid, name, body?.root));
+  });
 });
 
 router.delete("/machines/:name/spaces/:spaceId", async (c) => {

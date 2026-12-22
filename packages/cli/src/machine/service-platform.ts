@@ -132,6 +132,17 @@ export async function installService(target: Target, argv: string[], run = execu
   }
 }
 
+/** Lets the service start before its user signs in and outlive their last session; false where it cannot. */
+export function enableAtBoot(target: Target, run = execute) {
+  if (target.manager !== "systemd") return false;
+  try {
+    run("loginctl", "--no-ask-password", "enable-linger");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function uninstallService(target: Target, run = execute) {
   if (!readService(target)) return;
   if (target.manager === "systemd") run("systemctl", "--user", "disable", "--now", target.name);
