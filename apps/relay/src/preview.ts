@@ -93,7 +93,8 @@ async function portClaims(token: string | null | undefined, env: Env, url: URL) 
 /** One port of a machine on its own origin, open to a browser that opened its signed link: a plain reverse proxy, WebSockets included. */
 export async function portTunnel(request: Request, env: Env, url: URL) {
   const token = url.searchParams.get(PORT_PARAM);
-  const opened = token === null ? null : await portClaims(token, env, url);
+  const link = token === null ? null : await portClaims(token, env, url);
+  const opened = link?.session ? null : link;
   const claims = opened ?? await portClaims(readCookie(request, PORT_COOKIE), env, url);
   if (!claims) return new Response("This link has expired. Open the port again in Cohub.", { status: 401 });
   if (token !== null) {
@@ -101,7 +102,7 @@ export async function portTunnel(request: Request, env: Env, url: URL) {
     const headers = new Headers({ "cache-control": "private, no-store", "referrer-policy": "no-referrer", location: url.toString() });
     if (opened) {
       const { sub, mid, host, target } = opened;
-      const session = await signRelayToken({ kind: "preview", sub, mid, host, target }, PORT_SESSION_SECONDS, env.RELAY_TOKEN_SECRET);
+      const session = await signRelayToken({ kind: "preview", sub, mid, host, target, session: true }, PORT_SESSION_SECONDS, env.RELAY_TOKEN_SECRET);
       headers.set("set-cookie", `${PORT_COOKIE}=${session}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${PORT_SESSION_SECONDS}`);
     }
     return new Response(null, { status: 302, headers });

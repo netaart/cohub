@@ -94,6 +94,7 @@ func next(t *testing.T, conn *websocket.Conn) received {
 type testRouter struct {
 	handler http.Handler
 	session SessionFunc
+	socket  SocketFunc
 }
 
 func (r testRouter) HTTP(space string, scope []string, pin *Pin, method, path string) (http.Handler, int, string) {
@@ -110,8 +111,11 @@ func (r testRouter) Session(space string, scope []string, path string) (SessionF
 	return r.session, ""
 }
 
-func (r testRouter) Socket([]string, string, http.Header) (SocketFunc, string) {
-	return nil, "no sockets"
+func (r testRouter) Socket(_ []string, _ string, header http.Header) (SocketFunc, string) {
+	if header.Get("Cookie") != "a=1" {
+		return nil, "no cookie"
+	}
+	return r.socket, ""
 }
 
 func startClient(t *testing.T, relay *fakeRelay, router Router) (context.CancelFunc, chan error) {
@@ -239,6 +243,44 @@ func TestSessionIsBridged(t *testing.T) {
 	send(t, conn, Frame{T: "wopen", ID: "w2", Space: "space-1", Scope: []string{"session"}, Path: "/session"})
 	if got := next(t, conn); got.frame["t"] != "wopened" || got.frame["id"] != "w2" {
 		t.Fatalf("got %v", got.frame)
+	}
+}
+
+func TestMachineSocketKeepsMessageTypes(t *testing.T) {
+	relay := newFakeRelay(t, DefaultWindow)
+	closed := make(chan error, 1)
+	startClient(t, relay, testRouter{socket: func(ctx context.Context, socket Socket) error {
+		if err := socket.Accept("chat"); err != nil {
+			return err
+		}
+		for {
+			kind, data, err := socket.ReadMessage(ctx)
+			if err != nil {
+				closed <- err
+				return nil
+			}
+			_ = socket.WriteMessage(ctx, kind, data)
+		}
+	}})
+	conn := relay.accept()
+	send(t, conn, Frame{T: "wopen", ID: "w1", Scope: []string{"preview:port"}, Path: "/ports/1/"})
+	if got := next(t, conn); got.frame["t"] != "werr" || got.frame["message"] != "no cookie" {
+		t.Fatalf("got %v", got.frame)
+	}
+	send(t, conn, Frame{T: "wopen", ID: "w2", Scope: []string{"preview:port"}, Path: "/ports/1/", Headers: map[string]string{"cookie": "a=1"}})
+	if got := next(t, conn); got.frame["t"] != "wopened" || got.frame["protocol"] != "chat" {
+		t.Fatalf("got %v", got.frame)
+	}
+	for _, kind := range []byte{KindSocketText, KindSocketBinary} {
+		frame, _ := encodeBinary(kind, "w2", []byte("hi"))
+		_ = conn.Write(context.Background(), websocket.MessageBinary, frame)
+		if got := next(t, conn); got.kind != kind || string(got.payload) != "hi" {
+			t.Fatalf("got %+v", got)
+		}
+	}
+	send(t, conn, Frame{T: "wclose", ID: "w2", Code: 4321, Reason: "done"})
+	if err := <-closed; websocket.CloseStatus(err) != 4321 {
+		t.Fatalf("closed with %v", err)
 	}
 }
 

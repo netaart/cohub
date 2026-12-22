@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
-import { gunzipSync, gzipSync } from "node:zlib";
+import { gzipSync } from "node:zlib";
 import { MACHINE_CREDENTIAL_HEADER, MACHINE_RUN_STATE_HEADER, RELAY_CALLBACK_HEADER, type RelayEvent, type RelayScope, type RelayServing } from "@cohub/protocol/relay";
 import {
   disconnectSandboxWsClient,
@@ -462,6 +462,8 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
       const session = opened.headers.get("set-cookie") ?? "";
       assert.match(session, /; Secure; HttpOnly; SameSite=Lax; Max-Age=86400$/);
       const cookie = `${session.split(";")[0]}; mine=2`;
+      const renewed = await worker.fetch(`${origin}/?__cohub_preview=${session.split(";")[0]?.split("=")[1]}`, { redirect: "manual" });
+      assert.deepEqual([renewed.status, renewed.headers.get("set-cookie")], [401, null], "a session opens no longer one");
       const expired = `${origin}/again?__cohub_preview=expired`;
       assert.equal((await worker.fetch(expired, { headers: { cookie }, redirect: "manual" })).headers.get("location"), `${origin}/again`);
 
@@ -486,7 +488,7 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
           resolve(Buffer.concat(await response.toArray()));
         }).on("error", reject);
       });
-      assert.equal(gunzipSync(packed).toString(), "packed");
+      assert.deepEqual(packed, gzipSync("packed"));
       const events = ((await worker.fetch(`${origin}/stream`, { headers: { cookie } })).body as ReadableStream<Uint8Array>).getReader();
       assert.equal(Buffer.from((await events.read()).value as Uint8Array).toString(), "data: 1\n\n");
       release();
@@ -521,6 +523,7 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
 
       const cut = dial({ cookie, origin });
       await once(cut, "open");
+      // The local Worker runtime is slow to end the connection of a socket that never sent anything, a session's too.
       cut.send("text");
       await once(cut, "message");
       const live = (await worker.fetch(`${origin}/stream`, { headers: { cookie } })).body as ReadableStream<Uint8Array>;

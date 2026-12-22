@@ -75,7 +75,7 @@ host, or when it is unset, the API serves machine Spaces itself.
 Owners can list allowed ports (`ports:read`) and open each at the root of its own origin, which stays the
 same for a machine's port, so an app keeps its cookies and storage. The link works for 10 minutes; keep it
 private. The browser that opens it keeps the port open for 24 hours, with a cookie the relay signs
-(`__Host-cohub-preview`) and never passes on.
+(`__Host-cohub-preview`), never passes on and never extends.
 
 A port is a plain reverse proxy: any method, header, cookie, body and response, streamed and still encoded,
 and WebSockets with their subprotocol. The machine checks its allowlist on every request, dials the loopback

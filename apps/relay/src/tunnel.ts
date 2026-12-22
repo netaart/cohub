@@ -37,6 +37,8 @@ const HEAD_TIMEOUT_MS = 120_000;
 const OPEN_TIMEOUT_MS = 30_000;
 const MAX_PENDING = 256;
 const MAX_PEERS = 256;
+/** Of each of the above, what ports may take, leaving the rest to Cohub's own requests and sessions. */
+const MAX_PORT_STREAMS = 192;
 const PRE_OPEN_MAX = 4 * 1024 * 1024;
 const QUEUE_MARK = 256 * 1024;
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "transfer-encoding", "content-length"]);
@@ -49,6 +51,7 @@ type OpenResult = { protocol?: string; error?: undefined } | { status: number; e
 type HeadResult = { status: number; headers: RelayHeaders; error?: undefined } | { status: number; error: string };
 
 type PendingRequest = {
+  port: boolean;
   head: (result: HeadResult) => void;
   headSent: boolean;
   timer: ReturnType<typeof setTimeout> | null;
@@ -269,10 +272,10 @@ export class MachineTunnel extends DurableObject<Env> {
   private async openSocket(request: Request, scope: RelayScope[]): Promise<Response> {
     const machine = this.machineSocket();
     if (!machine) return offline();
-    if (this.ctx.getWebSockets("peer").length >= MAX_PEERS) return json(503, { error: "Too many sessions on this machine" });
+    if (this.ctx.getWebSockets("peer").length >= MAX_PEERS || this.ctx.getWebSockets("port").length >= MAX_PORT_STREAMS) return json(503, { error: "Too many sessions on this machine" });
     const id = this.nextId("w");
     const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
-    this.ctx.acceptWebSocket(server, ["peer", `p:${id}`]);
+    this.ctx.acceptWebSocket(server, ["peer", "port", `p:${id}`]);
     server.serializeAttachment({ role: "peer", id, opened: false } satisfies Attachment);
     const url = new URL(request.url);
     const opened = await new Promise<OpenResult>((resolve) => {
@@ -438,7 +441,8 @@ export class MachineTunnel extends DurableObject<Env> {
   private async forwardHttp(request: Request, space: string, scope: RelayScope[], pin: RelayPin | undefined): Promise<Response> {
     const machine = this.machineSocket();
     if (!machine) return offline();
-    if (this.pending.size >= MAX_PENDING) return json(503, { error: "Too many requests to this machine" });
+    const port = scope.includes("preview:port");
+    if (this.pending.size >= MAX_PENDING || port && [...this.pending.values()].filter((entry) => entry.port).length >= MAX_PORT_STREAMS) return json(503, { error: "Too many requests to this machine" });
 
     const url = new URL(request.url);
     const id = this.nextId("h");
@@ -449,6 +453,7 @@ export class MachineTunnel extends DurableObject<Env> {
       resolveHead = resolve;
     });
     const entry: PendingRequest = {
+      port,
       head: (result) => resolveHead(result),
       headSent: false,
       timer: null,

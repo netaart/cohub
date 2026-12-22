@@ -95,6 +95,8 @@ export type RelayPreviewClaims = {
   mid: string;
   host: string;
   target: PreviewTarget;
+  /** On the token the relay gives a browser that opened a port's link; it opens the port, but no new session. */
+  session?: true;
   exp: number;
 };
 
