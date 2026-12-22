@@ -8,7 +8,7 @@ on:
       - 'v*.*.*'
     paths:
       - 'apps/sandbox/**'
-      - 'scripts/prewarm-sandbox.py'
+      - 'scripts/prewarm-sandbox.ts'
       - '.github/workflows/sandbox-docker-build-push.yml'
   workflow_dispatch:
     inputs:
@@ -31,7 +31,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       sandbox_release_changed: ${{ steps.release-scope.outputs.changed }}
-      sandbox_sha_tag: ${{ steps.sha-tag.outputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -69,7 +68,7 @@ jobs:
             exit 0
           fi
 
-          CHANGED_FILES=$(git diff --name-only "$PREV_TAG" "$TAG" -- apps/sandbox scripts/prewarm-sandbox.py .github/workflows/sandbox-docker-build-push.yml || true)
+          CHANGED_FILES=$(git diff --name-only "$PREV_TAG" "$TAG" -- apps/sandbox scripts/prewarm-sandbox.ts .github/workflows/sandbox-docker-build-push.yml || true)
 
           if [[ -z "$CHANGED_FILES" ]]; then
             echo "No sandbox-related changes detected between $PREV_TAG and $TAG."
@@ -209,86 +208,24 @@ jobs:
 
   deploy-dev:
     needs: build-and-push
-    if: ${{ github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 1
-
-      - name: Setup kubectl
-        uses: azure/setup-kubectl@v5
-        with:
-          version: 'v1.30.0'
-
-      - name: Configure kubectl
-        run: |
-          mkdir -p ~/.kube
-          echo "${{ secrets.KUBECONFIG_DEV }}" | base64 -d > ~/.kube/config
-
-      - name: Get short sha
-        id: get-sha
-        run: |
-          echo "sha=${GITHUB_SHA:0:7}" >> $GITHUB_OUTPUT
-
-      - name: Patch sandbox image config
-        run: |
-          kubectl patch configmap cohub-api-dev-config -n cohub-dev --type=merge \
-            -p='{"data":{"SANDBOX_IMAGE":"${{ env.REGISTRY }}/${{ env.NAMESPACE }}/cohub-sandbox:sha-${{ steps.get-sha.outputs.sha }}","SANDBOX_GAME_IMAGE":"${{ env.REGISTRY }}/${{ env.NAMESPACE }}/cohub-sandbox-game:sha-${{ steps.get-sha.outputs.sha }}"}}'
-
-      - name: Restart API to pick up new config
-        run: |
-          kubectl rollout restart deployment/cohub-api-dev -n cohub-dev
-          kubectl rollout status deployment/cohub-api-dev -n cohub-dev --timeout=300s
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/deploy.yml
+    with:
+      service: sandbox
+      target: dev
+    secrets:
+      GITEA_PAT: ${{ secrets.GITEA_PAT }}
 
   deploy-prod:
     needs: build-and-push
-    if: ${{ (startsWith(github.ref, 'refs/tags/v') && needs.build-and-push.outputs.sandbox_release_changed == 'true') || (github.event_name == 'workflow_dispatch' && github.event.inputs.deploy-prod == 'true') }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 1
-
-      - name: Setup kubectl
-        uses: azure/setup-kubectl@v5
-        with:
-          version: 'v1.30.0'
-
-      - name: Configure kubectl
-        run: |
-          mkdir -p ~/.kube
-          echo "${{ secrets.KUBECONFIG_PROD }}" | base64 -d > ~/.kube/config
-
-      - name: Resolve sandbox image tag
-        id: get-tag
-        run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            TAG="${{ needs.build-and-push.outputs.sandbox_sha_tag }}"
-          else
-            TAG="${{ github.ref_name }}"
-          fi
-          if [[ ! "$TAG" =~ ^(sha-[0-9a-f]{4,}|v[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
-            echo "Invalid sandbox image tag: '$TAG'" >&2
-            exit 1
-          fi
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
-
-      - name: Prewarm sandbox images
-        continue-on-error: true
-        run: |
-          python3 scripts/prewarm-sandbox.py --env prod \
-            --image '${{ env.REGISTRY }}/${{ env.NAMESPACE }}/cohub-sandbox:${{ steps.get-tag.outputs.tag }}' \
-            --image '${{ env.REGISTRY }}/${{ env.NAMESPACE }}/cohub-sandbox-game:${{ steps.get-tag.outputs.tag }}'
-
-      - name: Patch sandbox image config
-        run: |
-          kubectl patch configmap cohub-api-config -n cohub --type=merge \
-            -p='{"data":{"SANDBOX_IMAGE":"${{ env.REGISTRY }}/${{ env.NAMESPACE }}/cohub-sandbox:${{ steps.get-tag.outputs.tag }}","SANDBOX_GAME_IMAGE":"${{ env.REGISTRY }}/${{ env.NAMESPACE }}/cohub-sandbox-game:${{ steps.get-tag.outputs.tag }}"}}'
-
-      - name: Restart API to pick up new config
-        run: |
-          kubectl rollout restart deployment/cohub-api -n cohub
-          kubectl rollout status deployment/cohub-api -n cohub --timeout=300s
+    if: >-
+      needs.build-and-push.outputs.sandbox_release_changed == 'true' &&
+      (startsWith(github.ref, 'refs/tags/v') ||
+       (github.event_name == 'workflow_dispatch' && inputs.deploy-prod))
+    uses: ./.github/workflows/deploy.yml
+    with:
+      service: sandbox
+      target: prod
+      sandbox_tag: ${{ startsWith(github.ref, 'refs/tags/v') && github.event_name != 'workflow_dispatch' && github.ref_name || '' }}
+    secrets:
+      GITEA_PAT: ${{ secrets.GITEA_PAT }}

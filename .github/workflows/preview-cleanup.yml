@@ -19,53 +19,38 @@ permissions:
   contents: read
 
 env:
-  PR_NUMBER: ${{ github.event.pull_request.number }}
-  NAMESPACE: cohub-dev
-  API_APP_NAME: cohub-api-pr-${{ github.event.pull_request.number }}
-  GATEWAY_APP_NAME: cohub-gateway-pr-${{ github.event.pull_request.number }}
   WEB_WORKER_NAME: cohub-web-pr-${{ github.event.pull_request.number }}
 
 jobs:
   cleanup:
     if: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ubuntu-latest
-    env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    timeout-minutes: 35
     steps:
-      - name: Setup kubectl
-        uses: azure/setup-kubectl@v5
+      - uses: actions/checkout@v7
         with:
-          version: 'v1.30.0'
-
-      - name: Configure kubectl
-        run: |
-          mkdir -p ~/.kube
-          echo "${{ secrets.KUBECONFIG_DEV }}" | base64 -d > ~/.kube/config
-
-      - name: Delete preview k8s resources
-        run: |
-          set -euo pipefail
-          NS="${{ env.NAMESPACE }}"
-
-          # API
-          kubectl delete deployment "${{ env.API_APP_NAME }}" -n "$NS" --ignore-not-found
-          kubectl delete service "${{ env.API_APP_NAME }}" -n "$NS" --ignore-not-found
-          kubectl delete configmap "${{ env.API_APP_NAME }}-config" -n "$NS" --ignore-not-found
-          kubectl delete secret "${{ env.API_APP_NAME }}-secrets" -n "$NS" --ignore-not-found
-          kubectl delete httproute "${{ env.API_APP_NAME }}-route" -n "$NS" --ignore-not-found
-          kubectl delete serviceaccount "${{ env.API_APP_NAME }}" -n "$NS" --ignore-not-found
-          kubectl delete rolebinding "${{ env.API_APP_NAME }}-sessions-manager" \
-            -n cohub-sessions-dev --ignore-not-found
-
-          # Gateway
-          kubectl delete statefulset "${{ env.GATEWAY_APP_NAME }}" -n "$NS" --ignore-not-found
-          kubectl delete service "${{ env.GATEWAY_APP_NAME }}" -n "$NS" --ignore-not-found
-          kubectl delete configmap "${{ env.GATEWAY_APP_NAME }}-config" -n "$NS" --ignore-not-found
-          kubectl delete secret "${{ env.GATEWAY_APP_NAME }}-secrets" -n "$NS" --ignore-not-found
-          kubectl delete httproute "${{ env.GATEWAY_APP_NAME }}-route" -n "$NS" --ignore-not-found
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Delete preview backend via Gitea
+        env:
+          GITEA_PAT: ${{ secrets.GITEA_PAT }}
+          SERVICE: preview
+          TARGET: dev
+          RELEASE_MODE: cleanup
+          SOURCE_COMMIT: ${{ github.event.pull_request.head.sha }}
+          PREVIEW_PR: ${{ github.event.pull_request.number }}
+        run: node .github/scripts/deploy.ts
 
       - name: Delete Cloudflare Worker
+        if: always()
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           curl -sf -X DELETE \
             "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/${{ env.WEB_WORKER_NAME }}" \

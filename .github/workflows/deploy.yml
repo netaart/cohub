@@ -1,0 +1,51 @@
+name: Deploy
+
+on:
+  workflow_call:
+    inputs:
+      service:
+        required: true
+        type: string
+      target:
+        required: true
+        type: string
+      mode:
+        default: deploy
+        type: string
+      digest:
+        type: string
+      sandbox_tag:
+        type: string
+    secrets:
+      GITEA_PAT:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    concurrency:
+      group: cohub-release-${{ inputs.service }}-${{ inputs.target }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - name: Dispatch and wait for Gitea
+        env:
+          GITEA_PAT: ${{ secrets.GITEA_PAT }}
+          SERVICE: ${{ inputs.service }}
+          TARGET: ${{ inputs.target }}
+          RELEASE_MODE: ${{ inputs.mode }}
+          IMAGE_DIGEST: ${{ inputs.digest }}
+          SANDBOX_TAG: ${{ inputs.sandbox_tag }}
+        run: node .github/scripts/deploy.ts

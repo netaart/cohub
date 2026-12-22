@@ -1,7 +1,7 @@
 name: Preview Deploy
 
 # 预览环境：维护者打 preview label 后为 PR 部署临时环境（人工 gate，避免不可信代码
-# 自动获得 secrets 执行权）。部署脚本固定用 main 分支（可信），PR 代码只以镜像形式进入。
+# 自动获得 secrets 执行权）。部署脚本固定用 Gitea main 分支（可信），PR 代码只以镜像形式进入。
 # - 首次（labeled / reopened）：全量部署 api + gateway + web
 # - 后续 push（synchronize）：按变更路径增量部署（dorny/paths-filter）
 # - api / gateway：部署到 cohub-dev namespace（共享 PVC/配置），资源名带 pr-<n> 前缀隔离
@@ -22,19 +22,17 @@ on:
 
 concurrency:
   group: preview-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
+  pull-requests: read
 
 env:
   REGISTRY: git.talesofai.com
   IMAGE_NAMESPACE: ${{ secrets.GITEA_OWNER }}
   PR_NUMBER: ${{ github.event.pull_request.number }}
   IMAGE_TAG: pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
-  PREVIEW_NAMESPACE: cohub-dev
-  API_APP_NAME: cohub-api-pr-${{ github.event.pull_request.number }}
-  GATEWAY_APP_NAME: cohub-gateway-pr-${{ github.event.pull_request.number }}
   API_HOSTNAME: api-${{ github.event.pull_request.number }}-preview.cohub.live
   GATEWAY_HOSTNAME: gateway-${{ github.event.pull_request.number }}-preview.cohub.live
   # Web 域名必须以 dev 开头：auth.ts 的 IS_DEV 按 location.hostname.startsWith("dev")
@@ -192,8 +190,8 @@ jobs:
     if: >-
       contains(github.event.pull_request.labels.*.name, 'preview') &&
       github.event.pull_request.head.repo.full_name == github.repository
-    # build-images 全 skip（如仅 web 变更）时本 job 自动 skip
     needs: [build-images]
+    timeout-minutes: 40
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -204,22 +202,18 @@ jobs:
       url: https://dev-${{ github.event.pull_request.number }}-preview.cohub.live
     env:
       WEB_URL: https://dev-${{ github.event.pull_request.number }}-preview.cohub.live
+    # The trusted dispatcher is always from main, never the PR branch.
     steps:
-      # 部署脚本/模板必须来自 main（可信）；PR 的代码只以镜像 tag 形式进入
       - name: Checkout (main)
         uses: actions/checkout@v7
         with:
           ref: ${{ github.event.repository.default_branch }}
-
-      - name: Setup kubectl
-        uses: azure/setup-kubectl@v5
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - uses: actions/setup-node@v7
         with:
-          version: 'v1.30.0'
-
-      - name: Configure kubectl
-        run: |
-          mkdir -p ~/.kube
-          echo "${{ secrets.KUBECONFIG_DEV }}" | base64 -d > ~/.kube/config
+          node-version: 26
+          package-manager-cache: false
 
       - name: Detect changed apps
         id: changes
@@ -241,180 +235,32 @@ jobs:
               - 'pnpm-workspace.yaml'
               - 'tsconfig.base.json'
 
-      - name: Create preview ServiceAccount and RBAC
-        if: >-
-          contains(fromJSON('["labeled", "reopened"]'), github.event.action) ||
-          steps.changes.outputs.api == 'true'
+      - name: Deploy preview backend via Gitea
+        env:
+          GITEA_PAT: ${{ secrets.GITEA_PAT }}
+          SERVICE: preview
+          TARGET: dev
+          RELEASE_MODE: deploy
+          SOURCE_COMMIT: ${{ github.event.pull_request.head.sha }}
+          PREVIEW_PR: ${{ github.event.pull_request.number }}
+          FULL_DEPLOY: ${{ github.event.action == 'labeled' || github.event.action == 'reopened' }}
+          API_CHANGED: ${{ steps.changes.outputs.api }}
+          GATEWAY_CHANGED: ${{ steps.changes.outputs.gateway }}
         run: |
-          # 部署在 cohub-dev（共享 PVC/配置），不建 namespace；
-          # 资源名前缀 pr-<n> 隔离。API 的 ServiceAccount（deployment 通过
-          # serviceAccountName 引用）需要在 cohub-sessions-dev 管理 sandbox pods，
-          # 复用 dev 已有的 Role，只加一个跨 namespace 的 binding
-          kubectl create serviceaccount "${{ env.API_APP_NAME }}" \
-            -n "${{ env.PREVIEW_NAMESPACE }}" --dry-run=client -o yaml | kubectl apply -f -
-
-          kubectl create rolebinding "${{ env.API_APP_NAME }}-sessions-manager" \
-            -n cohub-sessions-dev \
-            --role=cohub-api-dev-sessions-manager \
-            --serviceaccount="${{ env.PREVIEW_NAMESPACE }}:${{ env.API_APP_NAME }}" \
-            --dry-run=client -o yaml | kubectl apply -f -
-
-      - name: Deploy API
-        if: >-
-          contains(fromJSON('["labeled", "reopened"]'), github.event.action) ||
-          steps.changes.outputs.api == 'true'
-        working-directory: deploy/api/dev
-        run: |
-          set -euo pipefail
-
-          # secrets 直接复制 dev 的（数据库/Redis/OSS 等全部共享，与 namespace 无关）
-          kubectl get secret cohub-api-dev-secrets -n cohub-dev -o json \
-            | jq --arg n "${{ env.API_APP_NAME }}-secrets" --arg ns "${{ env.PREVIEW_NAMESPACE }}" \
-              'del(.metadata.namespace, .metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields) | .metadata.name=$n | .metadata.namespace=$ns' \
-            > secrets.yaml
-
-          # values：继承 dev configmap 的真实配置，覆盖 preview 专属字段
-          get_cm() { kubectl get configmap cohub-api-dev-config -n cohub-dev -o jsonpath="{.data.$1}"; }
-          SPACE_STORAGE_PVC=$(kubectl get deployment cohub-api-dev -n cohub-dev -o jsonpath='{.spec.template.spec.volumes[?(@.name=="space-storage")].persistentVolumeClaim.claimName}')
-          SPACE_SYSTEM_PVC=$(kubectl get deployment cohub-api-dev -n cohub-dev -o jsonpath='{.spec.template.spec.volumes[?(@.name=="system-storage")].persistentVolumeClaim.claimName}')
-          CHECKPOINT_CACHE_PVC=$(kubectl get deployment cohub-api-dev -n cohub-dev -o jsonpath='{.spec.template.spec.volumes[?(@.name=="checkpoint-cache")].persistentVolumeClaim.claimName}')
-          IMAGE_PULL_SECRET=$(kubectl get deployment cohub-api-dev -n cohub-dev -o jsonpath='{.spec.template.spec.imagePullSecrets[0].name}')
-
-          cat > values.yaml <<EOF
-          NAMESPACE: "${{ env.PREVIEW_NAMESPACE }}"
-          APP_NAME: "${{ env.API_APP_NAME }}"
-          IMAGE_REPOSITORY: "${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/cohub-api"
-          IMAGE_TAG: "${{ env.IMAGE_TAG }}"
-          IMAGE_PULL_POLICY: "Always"
-          IMAGE_PULL_SECRET: "${IMAGE_PULL_SECRET}"
-          SERVICE_PORT: "8787"
-          CONTAINER_PORT: "8787"
-          REPLICAS: "1"
-          MAX_UNAVAILABLE: "0"
-          MAX_SURGE: "1"
-          TERMINATION_GRACE_PERIOD_SECONDS: "120"
-          REQUEST_CPU: "50m"
-          REQUEST_MEMORY: "128Mi"
-          LIMIT_CPU: "500m"
-          LIMIT_MEMORY: "512Mi"
-          LIVENESS_PATH: "/healthz"
-          LIVENESS_INITIAL_DELAY: "20"
-          LIVENESS_PERIOD: "10"
-          LIVENESS_TIMEOUT: "2"
-          LIVENESS_FAILURE_THRESHOLD: "3"
-          READINESS_PATH: "/readyz"
-          READINESS_INITIAL_DELAY: "5"
-          READINESS_PERIOD: "5"
-          READINESS_TIMEOUT: "2"
-          READINESS_FAILURE_THRESHOLD: "3"
-          LOGTO_ENDPOINT: "$(get_cm LOGTO_ENDPOINT)"
-          LOGTO_MANAGEMENT_API_RESOURCE: "$(get_cm LOGTO_MANAGEMENT_API_RESOURCE)"
-          WEB_ORIGIN: "${{ env.WEB_URL }}"
-          SANDBOX_IMAGE: "$(get_cm SANDBOX_IMAGE)"
-          SANDBOX_SEARCH_ENABLED: "$(get_cm SANDBOX_SEARCH_ENABLED)"
-          SANDBOX_SEARCH_VERSION: "$(get_cm SANDBOX_SEARCH_VERSION)"
-          SANDBOX_SEARCH_CDN_BASE_URL: "$(get_cm SANDBOX_SEARCH_CDN_BASE_URL)"
-          SPACE_STORAGE_ROOT: "$(get_cm SPACE_STORAGE_ROOT)"
-          SPACE_SYSTEM_ROOT: "$(get_cm SPACE_SYSTEM_ROOT)"
-          SPACE_STORAGE_PVC: "${SPACE_STORAGE_PVC}"
-          SPACE_SYSTEM_PVC: "${SPACE_SYSTEM_PVC}"
-          CHECKPOINT_CACHE_PVC: "${CHECKPOINT_CACHE_PVC}"
-          # 共享 dev 数据层：数据库已共享，文件 subpath 也必须用 dev 同款，
-          # 否则 preview 打开 dev 的 space 时找不到文件（404）。写入同样落在
-          # dev 数据上，与数据库共享的模型一致。
-          SPACE_STORAGE_SUBPATH: "$(get_cm SPACE_STORAGE_SUBPATH)"
-          SPACE_SYSTEM_SUBPATH: "$(get_cm SPACE_SYSTEM_SUBPATH)"
-          CHECKPOINT_CACHE_SUBPATH: "$(get_cm CHECKPOINT_CACHE_SUBPATH)"
-          PLATFORM_CONFIG_ROOT: "$(get_cm PLATFORM_CONFIG_ROOT)"
-          TURN_OBJECT_S3_ENDPOINT: "$(get_cm TURN_OBJECT_S3_ENDPOINT)"
-          TURN_OBJECT_S3_REGION: "$(get_cm TURN_OBJECT_S3_REGION)"
-          TURN_OBJECT_S3_BUCKET: "$(get_cm TURN_OBJECT_S3_BUCKET)"
-          TURN_OBJECT_CDN_BASE_URL: "$(get_cm TURN_OBJECT_CDN_BASE_URL)"
-          PUBLIC_ASSET_OSS_ENDPOINT: "$(get_cm PUBLIC_ASSET_OSS_ENDPOINT)"
-          PUBLIC_ASSET_OSS_PUBLIC_ENDPOINT: "$(get_cm PUBLIC_ASSET_OSS_PUBLIC_ENDPOINT)"
-          PUBLIC_ASSET_OSS_REGION: "$(get_cm PUBLIC_ASSET_OSS_REGION)"
-          PUBLIC_ASSET_OSS_BUCKET: "$(get_cm PUBLIC_ASSET_OSS_BUCKET)"
-          PUBLIC_ASSET_CDN_BASE_URL: "$(get_cm PUBLIC_ASSET_CDN_BASE_URL)"
-          USER_UPLOAD_S3_ENDPOINT: "$(get_cm USER_UPLOAD_S3_ENDPOINT)"
-          USER_UPLOAD_S3_REGION: "$(get_cm USER_UPLOAD_S3_REGION)"
-          CHAT_ATTACHMENT_S3_BUCKET: "$(get_cm CHAT_ATTACHMENT_S3_BUCKET)"
-          CHAT_ATTACHMENT_PUBLIC_BASE_URL: "$(get_cm CHAT_ATTACHMENT_PUBLIC_BASE_URL)"
-          SPACE_UPLOAD_S3_BUCKET: "$(get_cm SPACE_UPLOAD_S3_BUCKET)"
-          WORK_ASSET_CDN_BASE_URL: "$(get_cm WORK_ASSET_CDN_BASE_URL)"
-          CONFIGS_SUBPATH: "configs/dev"
-          SANDBOX_PUBLIC_DOMAINS: "$(get_cm SANDBOX_PUBLIC_DOMAINS)"
-          WORK_CONTENT_HOST_SUFFIXES: "$(get_cm WORK_CONTENT_HOST_SUFFIXES)"
-          CHECKPOINT_GIT_AUTHOR_EMAIL: "$(get_cm CHECKPOINT_GIT_AUTHOR_EMAIL)"
-          ROUTE_ENABLED: "true"
-          API_HOSTNAME: "${{ env.API_HOSTNAME }}"
-          ENV: "dev"
-          LOG_LEVEL: "debug"
-          EOF
-
-          # 不跑 migration：共享 dev 数据库，schema 变更只在 main 合并后迁移
-          bash deploy.sh
-
-      - name: Deploy Gateway
-        if: >-
-          contains(fromJSON('["labeled", "reopened"]'), github.event.action) ||
-          steps.changes.outputs.gateway == 'true'
-        working-directory: deploy/gateway/dev
-        run: |
-          set -euo pipefail
-
-          kubectl get secret cohub-gateway-dev-secrets -n cohub-dev -o json \
-            | jq --arg n "${{ env.GATEWAY_APP_NAME }}-secrets" --arg ns "${{ env.PREVIEW_NAMESPACE }}" \
-              'del(.metadata.namespace, .metadata.uid, .metadata.resourceVersion, .metadata.creationTimestamp, .metadata.managedFields) | .metadata.name=$n | .metadata.namespace=$ns' \
-            > secrets.yaml
-
-          get_cm() { kubectl get configmap cohub-gateway-dev-config -n cohub-dev -o jsonpath="{.data.$1}" 2>/dev/null || true; }
-          LOGTO_ENDPOINT=$(get_cm LOGTO_ENDPOINT)
-          if [ -z "$LOGTO_ENDPOINT" ]; then
-            LOGTO_ENDPOINT=$(kubectl get configmap cohub-api-dev-config -n cohub-dev -o jsonpath='{.data.LOGTO_ENDPOINT}')
+          if [[ "$FULL_DEPLOY" == true || ( "$API_CHANGED" == true && "$GATEWAY_CHANGED" == true ) ]]; then
+            export PREVIEW_APPS=both
+          elif [[ "$API_CHANGED" == true ]]; then
+            export PREVIEW_APPS=api
+          elif [[ "$GATEWAY_CHANGED" == true ]]; then
+            export PREVIEW_APPS=gateway
+          else
+            exit 0
           fi
+          node .github/scripts/deploy.ts
 
-          cat > values.yaml <<EOF
-          NAMESPACE: "${{ env.PREVIEW_NAMESPACE }}"
-          APP_NAME: "${{ env.GATEWAY_APP_NAME }}"
-          IMAGE_REPOSITORY: "${{ env.REGISTRY }}/${{ env.IMAGE_NAMESPACE }}/cohub-gateway"
-          IMAGE_TAG: "${{ env.IMAGE_TAG }}"
-          IMAGE_PULL_POLICY: "Always"
-          IMAGE_PULL_SECRET: "gitea-registry"
-          SERVICE_PORT: "8788"
-          CONTAINER_PORT: "8788"
-          REPLICAS: "1"
-          TERMINATION_GRACE_PERIOD_SECONDS: "120"
-          REQUEST_CPU: "50m"
-          REQUEST_MEMORY: "128Mi"
-          LIMIT_CPU: "500m"
-          LIMIT_MEMORY: "512Mi"
-          LIVENESS_PATH: "/healthz"
-          LIVENESS_INITIAL_DELAY: "10"
-          LIVENESS_PERIOD: "10"
-          LIVENESS_TIMEOUT: "2"
-          LIVENESS_FAILURE_THRESHOLD: "3"
-          READINESS_PATH: "/readyz"
-          READINESS_INITIAL_DELAY: "5"
-          READINESS_PERIOD: "5"
-          READINESS_TIMEOUT: "2"
-          READINESS_FAILURE_THRESHOLD: "3"
-          API_BASE_URL: "http://${{ env.API_APP_NAME }}.${{ env.PREVIEW_NAMESPACE }}.svc.cluster.local:8787"
-          LOGTO_ENDPOINT: "${LOGTO_ENDPOINT}"
-          ROUTE_ENABLED: "true"
-          GATEWAY_HOSTNAME: "${{ env.GATEWAY_HOSTNAME }}"
-          ENV: "dev"
-          LOG_LEVEL: "debug"
-          EOF
-
-          bash deploy.sh
-
-      - name: Wait for rollout and smoke test
+      - name: Smoke test preview URLs
         run: |
           set -euo pipefail
-
-          kubectl rollout status deployment/${{ env.API_APP_NAME }} -n ${{ env.PREVIEW_NAMESPACE }} --timeout=300s
-          kubectl rollout status statefulset/${{ env.GATEWAY_APP_NAME }} -n ${{ env.PREVIEW_NAMESPACE }} --timeout=300s
-
           for url in \
             "https://${{ env.API_HOSTNAME }}/healthz" \
             "https://${{ env.GATEWAY_HOSTNAME }}/healthz" \
