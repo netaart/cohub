@@ -302,6 +302,35 @@ test("a machine's file changes reach its own Spaces only, from its current conne
   assert.deepEqual(spaceEvents.map((event) => [event.spaceId, event.type, event.payload.source, event.payload.seq]), [[spaceId, "space.fs.changed", "sandbox-watch", 7]]);
 });
 
+test("a Space's Runtime status follows its machine and names neither it nor its folder", async () => {
+  const { machine } = await pair("owner-runtime", "secret-name");
+  const spaceId = await localSpace("owner-runtime");
+  await machines.bindMachineSpace("owner-runtime", machine.name, spaceId, "/home/private");
+  const read = async () => machines.machineRuntimeStatus({ machineId: machine.id, status: String((await sandboxRow(spaceId))?.status) });
+  const runtimeEvents = () => published.splice(0).filter((event) => (event as { type?: string }).type === "space.runtime.changed").length;
+  const serving = (items: unknown[]) => relayCall("serving", machine.id, { connectionId: "c1", spaces: items });
+
+  await relayCall("connected", machine.id, { connectionId: "c1" });
+  runtimeEvents();
+  await serving([{ spaceId }]);
+  assert.equal(runtimeEvents(), 1);
+  const status = await read();
+  assert.deepEqual([status.online, status.machine], [true, { os: "linux", online: true }]);
+  assert.doesNotMatch(JSON.stringify(status), /secret-name|private/);
+  await serving([{ spaceId }]);
+  assert.equal(runtimeEvents(), 0);
+
+  await serving([{ spaceId, error: "cannot open /home/private" }]);
+  assert.equal(runtimeEvents(), 1);
+  const failed = await read();
+  assert.deepEqual([failed.online, failed.machine?.online], [false, true]);
+  assert.doesNotMatch(JSON.stringify(failed), /private/);
+
+  await relayCall("disconnected", machine.id, { connectionId: "c1" });
+  assert.equal(runtimeEvents(), 1);
+  assert.equal((await read()).machine?.online, false);
+});
+
 async function profile(userId: string, username: string) {
   await client.query("INSERT INTO v2.user_profiles (user_uuid, logto_user_id, display_name, username, source) VALUES ($1, $1, $2, $2, '{}')", [userId, username]);
 }

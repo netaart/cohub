@@ -77,7 +77,10 @@ import {
 	cachedRuntimeStatus,
 	refreshRuntimeStatus,
 } from "#lib/features/space/runtime-status.svelte.ts";
-import { isStale } from "#lib/features/space/runtime-status-view.ts";
+import {
+	isStale,
+	runsLocalHarnesses,
+} from "#lib/features/space/runtime-status-view.ts";
 import { allowsParameterOnlyGeneration } from "#lib/generation/generation-input.ts";
 import {
 	type GenerationRequest,
@@ -490,6 +493,7 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 	);
 	const runtimeCatalog = $derived(cachedRuntimeStatus(spaceId));
 	// Never falls back to Cohub on its own, so a draft cannot silently move to the cloud.
+	// A Space served by a machine only runs Cohub, so nothing else is offered there.
 	let rememberedRuntimes = $state<Record<string, ComposerRuntimePreference>>(
 		{},
 	);
@@ -503,10 +507,12 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			: null,
 	);
 	const composerHarness = $derived(
-		harnessBySession[harnessSelectionKey] ??
-			(activeSessionId
-				? resolveTurnHarness(composerAgentTurns.at(-1))
-				: (rememberedRuntime?.harness ?? "cohub")),
+		runtimeCatalog?.machine
+			? "cohub"
+			: (harnessBySession[harnessSelectionKey] ??
+					(activeSessionId
+						? resolveTurnHarness(composerAgentTurns.at(-1))
+						: (rememberedRuntime?.harness ?? "cohub"))),
 	);
 	// Local Turns always name a model and, when the model has a choice, a level:
 	// a Harness keeps a requested level for later Turns, so leaving it out would
@@ -3738,27 +3744,27 @@ export function createSessionChatHost(options: SessionChatHostOptions) {
 			return approvalMode;
 		},
 		get local() {
-			return runtimeCatalog?.kind === "local";
+			return runsLocalHarnesses(runtimeCatalog);
 		},
 		get online() {
 			return runtimeCatalog?.online ?? false;
 		},
 		get harnesses() {
-			return runtimeCatalog?.kind === "local" && composerMode !== "chat"
-				? (runtimeCatalog.capabilities?.harnesses ?? [])
+			return runsLocalHarnesses(runtimeCatalog) && composerMode !== "chat"
+				? (runtimeCatalog?.capabilities?.harnesses ?? [])
 				: [];
 		},
 		get models() {
 			return runtimeCatalog?.capabilities?.models ?? [];
 		},
 		get commands() {
-			return runtimeCatalog?.kind === "local" && isLocalHarness(turnHarness)
-				? (runtimeCatalog.capabilities?.commands?.[turnHarness]?.listed ?? [])
+			return runsLocalHarnesses(runtimeCatalog) && isLocalHarness(turnHarness)
+				? (runtimeCatalog?.capabilities?.commands?.[turnHarness]?.listed ?? [])
 				: [];
 		},
 		limitsFor: (harness: LocalHarness) =>
-			runtimeCatalog?.kind === "local"
-				? (runtimeCatalog.limits?.[harness] ?? [])
+			runsLocalHarnesses(runtimeCatalog)
+				? (runtimeCatalog?.limits?.[harness] ?? [])
 				: [],
 		modelFor: localModelFor,
 		approvalFor,

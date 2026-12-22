@@ -30,6 +30,15 @@ import {
 	stopDeviceRuntime,
 	takeDeviceConnectIssue,
 } from "#lib/device-runtime.svelte.ts";
+import CopyCommand from "#lib/features/machines/CopyCommand.svelte";
+import {
+	machinePresence,
+	servingMachine,
+} from "#lib/features/machines/format.ts";
+import { machineHref } from "#lib/features/machines/machine-links.ts";
+import { watchMachines } from "#lib/features/machines/machines-sync.ts";
+import OsIcon from "#lib/features/machines/OsIcon.svelte";
+import * as account from "#lib/features/settings/account-data.ts";
 import { hostPlatform } from "#lib/host-bridge.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -100,6 +109,13 @@ const label = $derived(
 				: m.runtime_offline({}, { locale }),
 );
 const counts = $derived(harnessModelCounts(status));
+const machine = $derived(status?.machine ?? null);
+const served = $derived(
+	machine ? servingMachine(account.machines.data, spaceId) : null,
+);
+const title = $derived(
+	machine ? m.runtime_machine({}, { locale }) : m.runtime_title({}, { locale }),
+);
 const clientLabel = $derived(
 	status?.client
 		? `${RUNTIME_CLIENT_NAMES[status.client.name] ?? status.client.name} ${status.client.version}`
@@ -414,9 +430,13 @@ async function disconnect(force = false) {
 	}
 }
 
+$effect(() => {
+	if (open && machine) return watchMachines();
+});
+
 let issueChecked = false;
 $effect(() => {
-	if (issueChecked || status?.kind !== "local") return;
+	if (issueChecked || status?.kind !== "local" || machine) return;
 	issueChecked = true;
 	const issue = takeDeviceConnectIssue(spaceId);
 	if (!issue) return;
@@ -504,20 +524,35 @@ $effect(() => {
 </script>
 
 {#if status?.kind === "local"}
-	<button bind:this={trigger} type="button" class="header-action" data-tone={tone} aria-haspopup="dialog" aria-expanded={open} aria-label={`${m.runtime_title({}, { locale })} · ${label}`} title={`${m.runtime_title({}, { locale })} · ${label}`} onclick={() => open ? close() : void show()}>
-		<Monitor aria-hidden="true" />
-		<span class="hidden text-[13px] font-medium lg:inline">{m.runtime_local({}, { locale })}</span>
+	<button bind:this={trigger} type="button" class="header-action" data-tone={tone} aria-haspopup="dialog" aria-expanded={open} aria-label={`${title} · ${label}`} title={`${title} · ${label}`} onclick={() => open ? close() : void show()}>
+		{#if machine}<OsIcon os={machine.os} />{:else}<Monitor aria-hidden="true" />{/if}
+		<span class="hidden text-[13px] font-medium lg:inline">{machine ? title : m.runtime_local({}, { locale })}</span>
 		<span class="runtime-dot" aria-hidden="true"></span>
 		{#if tone === "attention" || tone === "offline"}<span class="runtime-label hidden lg:inline">{label}</span>{/if}
 	</button>
 	{#if open}
 		<button type="button" class="runtime-backdrop" aria-hidden="true" tabindex="-1" use:portal onclick={close}></button>
-		<div bind:this={panel} class="runtime-popover" data-tone={tone} role="dialog" aria-modal="true" aria-label={m.runtime_title({}, { locale })} tabindex="-1" onkeydown={onKeyDown} use:floatNear={{ getAnchor: () => trigger, placement: "bottom-end", gap: 8, width: 344, zIndex: 121 }}>
+		<div bind:this={panel} class="runtime-popover" data-tone={tone} role="dialog" aria-modal="true" aria-label={title} tabindex="-1" onkeydown={onKeyDown} use:floatNear={{ getAnchor: () => trigger, placement: "bottom-end", gap: 8, width: 344, zIndex: 121 }}>
 			<div class="runtime-header">
-				<div><h2>{m.runtime_title({}, { locale })}</h2><p class="runtime-state"><span class="runtime-dot" aria-hidden="true"></span>{label}</p></div>
+				<div class="min-w-0"><h2 class="break-words">{#if served}<a class="hover:underline" href={machineHref(served.machine.id)} onclick={close}>{served.machine.name}</a>{:else}{title}{/if}</h2><p class="runtime-state"><span class="runtime-dot" aria-hidden="true"></span>{label}</p></div>
 				<button type="button" class="runtime-action" aria-label={m.common_close({}, { locale })} onclick={close}><X class="h-4 w-4" /></button>
 			</div>
 			<div class="runtime-body">
+				{#if machine}
+				<dl>
+					<div class="runtime-row"><dt>{m.runtime_harnesses({}, { locale })}</dt><dd><span class="harness-line"><HarnessIcon harness="cohub" size={14} />{harnessLabel("cohub")}</span></dd></div>
+					<div class="runtime-row"><dt>{m.runtime_workspace_bridge({}, { locale })}</dt><dd>{tone === "unknown" ? m.runtime_watcher_unknown({}, { locale }) : bridgeLabel}{#if served && tone === "offline" && machinePresence(served.machine, locale)}<span class="runtime-meta block">{machinePresence(served.machine, locale)}</span>{/if}</dd></div>
+					{#if served}<div class="runtime-row"><dt>{m.runtime_machine_folder({}, { locale })}</dt><dd>{served.space.root}</dd></div>{/if}
+				</dl>
+				{#if tone === "unknown"}
+					<p class="runtime-hint">{m.runtime_unknown_hint({}, { locale })}</p>
+				{:else if tone === "attention"}
+					<p class="runtime-hint">{served?.space.error ?? m.runtime_machine_folder_failed({}, { locale })}</p>
+				{:else if tone === "offline"}
+					<p class="runtime-hint">{served ? m.runtime_machine_start({ name: served.machine.name }, { locale }) : m.runtime_machine_offline({}, { locale })}</p>
+					{#if served}<CopyCommand command="cohub machine up" {locale} />{/if}
+				{/if}
+				{:else}
 				<dl>
 					<div class="runtime-row"><dt>{m.runtime_harnesses({}, { locale })}</dt><dd>
 						{#if status.capabilities?.harnesses.length}
@@ -598,6 +633,7 @@ $effect(() => {
 						{/if}
 					</div>
 				{:else if tone === "offline" && canManage}<div class="runtime-command"><span>{m.runtime_offline_hint({}, { locale })}</span><code>cohub runtime up --space {spaceId}</code></div>{/if}
+				{/if}
 			</div>
 			<div class="runtime-footer">
 				<span class="runtime-meta" class:is-failed={failed}>{failed ? m.runtime_refresh_failed({}, { locale }) : fetchedAt ? m.runtime_last_updated({ time: ageLabel(fetchedAt) }, { locale }) : ""}</span>
@@ -653,7 +689,7 @@ $effect(() => {
 		</div>
 	{/if}
 {/if}
-{#if deviceInstances}
+{#if deviceInstances && !machine}
 	<DeviceFolderPicker open={pickingFolder} onClose={() => (pickingFolder = false)} onSelect={(folder) => { pickingFolder = false; void show(); void updateDevice(() => startDeviceRuntime(spaceId, folder.path)); }} />
 {/if}
 
