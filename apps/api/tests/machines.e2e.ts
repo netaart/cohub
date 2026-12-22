@@ -123,7 +123,7 @@ before(async () => {
 
   worker = await unstable_startWorker({
     config: fileURLToPath(new URL("../../relay/wrangler.toml", import.meta.url)),
-    bindings: { RELAY_TOKEN_SECRET: { type: "plain_text", value: relay.secret }, API_URL: { type: "plain_text", value: apiUrl }, PREVIEW_HOST: { type: "plain_text", value: new URL(apiUrl).host } },
+    bindings: { RELAY_TOKEN_SECRET: { type: "plain_text", value: relay.secret }, API_URL: { type: "plain_text", value: apiUrl }, PREVIEW_HOST: { type: "plain_text", value: new URL(apiUrl).host }, RELAY_HOST: { type: "plain_text", value: "relay.example.org" } },
     dev: { server: { port: 0 }, inspector: false, logLevel: "none" },
   });
   relay.url = (await worker.url).toString();
@@ -201,7 +201,7 @@ test("a paired machine serves Spaces and runs commands that the agent, the web a
 
   // In production a port preview sits beside the relay, not below it, and reaches the Worker the same way.
   const beside = relayPortPreview({ ...relay, url: "https://relay.example.org" }, OWNER, machine.id, port).origin;
-  assert.match(beside, /^https:\/\/p-[0-9a-f-]{36}-relay\.example\.org$/);
+  assert.match(beside, /^https:\/\/[a-z0-9]{6}-relay\.example\.org$/);
   assert.equal(await (await worker.fetch(`${beside}/`)).text(), "Preview expired. Reopen it in Cohub.");
 
   // Every preview starts at the API on /s/, which sends a machine Space's to the relay on /m/, on the same origin.

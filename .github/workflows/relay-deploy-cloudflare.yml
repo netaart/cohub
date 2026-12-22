@@ -85,7 +85,7 @@ jobs:
           exit 1
       - name: Check port previews
         run: |
-          url="https://p-$(cat /proc/sys/kernel/random/uuid)-$RELAY_HOST/"
+          url="https://$(openssl rand -hex 3)-$RELAY_HOST/"
           for _ in {1..8}; do
             if curl --silent --show-error --max-time 10 "$url" | grep -q 'Preview expired'; then exit 0; fi
             sleep 5

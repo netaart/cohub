@@ -26,7 +26,7 @@ routes = [
   { pattern = "*-relay-dev.cohub.live/*", zone_name = "cohub.live" },
   { pattern = "preview-dev.cohub.live/m/*", zone_name = "cohub.live" },
 ]
-vars = { API_URL = "https://api-dev.cohub.live", PREVIEW_HOST = "preview-dev.cohub.live" }
+vars = { API_URL = "https://api-dev.cohub.live", RELAY_HOST = "relay-dev.cohub.live", PREVIEW_HOST = "preview-dev.cohub.live" }
 durable_objects.bindings = [{ name = "MACHINE", class_name = "MachineTunnel" }]
 
 [env.prod]
@@ -36,5 +36,5 @@ routes = [
   { pattern = "*-relay.cohub.live/*", zone_name = "cohub.live" },
   { pattern = "preview.cohub.live/m/*", zone_name = "cohub.live" },
 ]
-vars = { API_URL = "https://api.cohub.live", PREVIEW_HOST = "preview.cohub.live" }
+vars = { API_URL = "https://api.cohub.live", RELAY_HOST = "relay.cohub.live", PREVIEW_HOST = "preview.cohub.live" }
 durable_objects.bindings = [{ name = "MACHINE", class_name = "MachineTunnel" }]

@@ -55,9 +55,11 @@ since the link itself is the credential.
 
 See [Relay deployment](../deploy/relay/README.md) for the Actions workflow.
 Route `RELAY_URL`, port previews and `/m/*` of the preview host to this Worker over HTTPS. Port previews sit
-beside the relay: with `relay.example.org` they are `p-<uuid>-relay.example.org`, routed as `*-relay.example.org/*`,
-so `*.example.org` DNS and TLS cover both. Use a dedicated domain that does not receive parent-domain application cookies. A workers.dev URL alone is not sufficient. Locally
-`127.0.0.1` uses `p-<uuid>.localhost` on the same port. Include the preview host in any embedding CSP.
+beside the relay under six random characters, such as `k3f9a2-relay.example.org` for `relay.example.org`:
+set the Worker's `RELAY_HOST` and route `*-relay.example.org/*`, and `*.example.org` DNS and TLS cover both.
+Use a dedicated domain that does not receive parent-domain application cookies. A workers.dev URL alone is
+not sufficient. Locally they are `k3f9a2.localhost` on the relay's port. Include the preview host in any
+embedding CSP.
 
 Every Space preview starts at the API, `<preview host>/s/:spaceId/<path>`, which checks the preview session.
 The API serves cloud Spaces itself; their previews never reach the relay. For a Space a machine serves, it
