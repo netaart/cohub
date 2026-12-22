@@ -1,9 +1,11 @@
 import { and, eq, sql } from "drizzle-orm";
 import { sessionTurns, spaceSessions } from "@cohub/db";
 import { readRuntimeRecovery, runtimeRecoveryActive } from "@cohub/core/sessions";
-import { resolveHarness, type LocalHarness, type RuntimeRecoveryState } from "@cohub/protocol";
+import { AGENT_TURN_ABORT_CHANNEL, resolveHarness, type LocalHarness, type RuntimeRecoveryState } from "@cohub/protocol";
 import type { AgentRuntimeRecoveryJobData } from "@cohub/infra/agent-queue";
+import { getAbortEvent } from "../abort.js";
 import { db } from "../db.js";
+import { redis } from "../redis.js";
 import { acquireSessionLock, type SessionLock } from "../session-lock.js";
 import { failSessionTurn, persistAssistantMessage, persistBatchUserMessages, publishSessionTurnsUpdated } from "../persistence.js";
 import { enqueueAgentTurnJob } from "../queue.js";
@@ -40,9 +42,23 @@ async function recordConfirmedStop(input: { spaceId: string; turn: typeof sessio
   return true;
 }
 
-/** Reconnect a disconnected host: `turn.recover` only replays a saved result, never new work. */
+/** Reconnect a disconnected host: `turn.recover` only waits for or replays a result, never new work. */
 async function recoverOrphanTurn(input: { spaceId: string; turn: typeof sessionTurns.$inferSelect; harness: LocalHarness; lock: SessionLock }): Promise<"recovered" | "attention" | "retry"> {
   const { turn, lock } = input;
+  const recovery = readRuntimeRecovery(turn.meta);
+  let running = false;
+  const markRecovery = async (state: "executing" | "attention") => {
+    await markRuntimeRecovery(turn.id, { state, ownerUserId: recovery?.ownerUserId });
+    await publishSessionTurnsUpdated({ sessionId: turn.sessionId, turnIds: [turn.id] });
+  };
+  const onRunning = async () => {
+    lock.signal.throwIfAborted();
+    running = true;
+    await markRecovery("executing");
+    // A stop asked for while the Runtime was away never reached it.
+    const stop = await getAbortEvent(turn.id);
+    if (stop) await redis.publish(AGENT_TURN_ABORT_CHANNEL, JSON.stringify(stop));
+  };
   try {
     const batch = await loadClaimedTurnBatch({ ...turn, intent: turn.intent ?? "followup" });
     const meta = turnMeta(turn);
@@ -50,7 +66,7 @@ async function recoverOrphanTurn(input: { spaceId: string; turn: typeof sessionT
       ? meta.context as Record<string, unknown>
       : null;
     const requestId = typeof context?.requestId === "string" ? context.requestId : null;
-    await executeRemoteHarnessTurn({ spaceId: input.spaceId, sessionId: turn.sessionId, batch, actorUserId: turn.userUuid, harness: input.harness, accessMode: "read_only", recovery: true, requestId, abortSignal: lock.signal, leaseSignal: lock.signal });
+    await executeRemoteHarnessTurn({ spaceId: input.spaceId, sessionId: turn.sessionId, batch, actorUserId: turn.userUuid, harness: input.harness, accessMode: "read_only", recovery: true, onRunning, requestId, abortSignal: lock.signal, leaseSignal: lock.signal });
     return "recovered";
   } catch (error) {
     if (error instanceof RuntimeNotStartedError) {
@@ -58,17 +74,10 @@ async function recoverOrphanTurn(input: { spaceId: string; turn: typeof sessionT
       await failSessionTurn({ spaceId: input.spaceId, sessionId: turn.sessionId, turnId: turn.id, errorMessage: error.message });
       return "recovered";
     }
-    if (!(error instanceof RuntimeResultUnavailableError)) {
-      logger.debug("[Runtime] automatic reconciliation will retry", { spaceId: input.spaceId, turnId: turn.id, error });
-      return "retry";
-    }
-    const recovery = readRuntimeRecovery(turn.meta);
-    if (!lock.signal.aborted && recovery?.state !== "attention") {
-      await markRuntimeRecovery(turn.id, { state: "attention", ownerUserId: recovery?.ownerUserId });
-      await publishSessionTurnsUpdated({ sessionId: turn.sessionId, turnIds: [turn.id] });
-    }
+    // Nothing waits for the Turn once this returns, so it must not be left looking alive.
+    if (!lock.signal.aborted && (running || recovery?.state !== "attention")) await markRecovery("attention");
     logger.debug("[Runtime] automatic reconciliation will retry", { spaceId: input.spaceId, turnId: turn.id, error });
-    return "attention";
+    return error instanceof RuntimeResultUnavailableError || (running && !lock.signal.aborted) ? "attention" : "retry";
   }
 }
 

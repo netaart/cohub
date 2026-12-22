@@ -238,7 +238,7 @@ export function parseRuntimeRegistration(raw: string): RuntimeRegistration | nul
 }
 
 /** Control frames a Gateway accepts beyond the base protocol; older Gateways omit the list. */
-export const RUNTIME_CONTROL_FEATURES = ["capabilities", "approvals", "approvalScopes", "nativeMessages", "handoff", "limits", "nativeTriggers", "nativeTasks", "nativeRequests", "asks"] as const;
+export const RUNTIME_CONTROL_FEATURES = ["capabilities", "approvals", "approvalScopes", "nativeMessages", "handoff", "limits", "nativeTriggers", "nativeTasks", "nativeRequests", "asks", "turnRunning"] as const;
 export const runtimeReadySchema = z.object({ type: z.literal("runtime.ready"), connectionId: z.string().uuid(), features: z.array(z.string()).optional() });
 
 export type RuntimeExecutionIdentity = { spaceId: string; sessionId: string; turnId: string; harness: LocalHarness };
@@ -327,6 +327,8 @@ export type RuntimeExecutionEvent =
   | { type: "turn.end"; message: RuntimeMessage; archive?: HarnessArchive | null; resume: "native" | "restored" | "handoff" | "new"; requests?: RequestMetric[] }
   | { type: "context.required"; pendingTurnIds?: string[] }
   | { type: "turn.acknowledged" }
+  /** Answers `turn.recover` while the Turn still runs; its result follows. Sent only to a Gateway with `turnRunning`. */
+  | { type: "turn.running" }
   | { type: "turn.error"; message: string; uncertain?: boolean; notStarted?: boolean };
 
 const id = z.string().uuid();
@@ -355,6 +357,7 @@ export const runtimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("turn.end"), message: runtimeMessageSchema, archive: harnessArchiveSchema.nullable().optional(), resume: z.enum(["native", "restored", "handoff", "new"]), requests: turnRequestsSchema }),
   z.object({ type: z.literal("context.required"), pendingTurnIds: z.array(id).max(LOCAL_HARNESSES.length).optional() }),
   z.object({ type: z.literal("turn.acknowledged") }),
+  z.object({ type: z.literal("turn.running") }),
   z.object({ type: z.literal("turn.error"), message: z.string().max(16_384), uncertain: z.boolean().optional(), notStarted: z.boolean().optional() }),
 ]);
 export const runtimeClientFrameSchema = z.discriminatedUnion("type", [

@@ -16,8 +16,11 @@ const drained: string[] = [];
 const recoveredBatches: ClaimedTurnBatch[] = [];
 const persistedBatches: ClaimedTurnBatch[] = [];
 const failures: string[] = [];
+const published: Array<string | undefined> = [];
+const stops: string[] = [];
+let stopRequested = false;
 
-function makeTurn(outcome: "saved" | "unknown" | "offline" | "not_started" = "unknown") {
+function makeTurn(outcome: "saved" | "unknown" | "offline" | "not_started" | "running" | "running_lost" = "unknown") {
   return {
     id: crypto.randomUUID(), sessionId: crypto.randomUUID(), userUuid: "owner", sequence: 1,
     status: "running", intent: "followup", userContent: [{ type: "text", text: "original" }],
@@ -66,21 +69,25 @@ mock.module("../env.js", { exports: { env: { AGENT_STALE_ACTIVE_TURN_MS: 60_000 
 mock.module("../session-lock.js", { exports: { acquireSessionLock: async (sessionId: string) => locked.has(sessionId) ? null : { signal: new AbortController().signal, release: async () => {} } } });
 mock.module("../persistence.js", { exports: {
   persistBatchUserMessages: async ({ batch }: { batch: ClaimedTurnBatch }) => { persistedBatches.push(batch); },
-  publishSessionTurnsUpdated: async () => {},
+  publishSessionTurnsUpdated: async ({ turnIds }: { turnIds: string[] }) => { for (const id of turnIds) published.push(readRuntimeRecovery(rows.get(id)?.meta)?.state); },
   persistAssistantMessage: async ({ turnId }: { turnId: string }) => { const turn = rows.get(turnId); assert(turn); turn.status = "interrupted"; },
   failSessionTurn: async ({ turnId, errorMessage }: { turnId: string; errorMessage: string }) => { const turn = rows.get(turnId); assert(turn); turn.status = "failed"; failures.push(errorMessage); },
 } });
 mock.module("../queue.js", { exports: { enqueueAgentTurnJob: async ({ sessionId }: { sessionId: string }) => { drained.push(sessionId); } } });
+mock.module("../abort.js", { exports: { getAbortEvent: async (turnId: string) => stopRequested ? { turnId, reason: "abort" } : null } });
+mock.module("../redis.js", { exports: { publishRealtimeEnvelope: async () => {}, redis: { publish: async (_channel: string, raw: string) => { stops.push(JSON.parse(raw).turnId); } } } });
 mock.module("../logger.js", { exports: { logger: { warn: () => {}, debug: () => {} } } });
 mock.module("../runtime/remote-runtime.js", { exports: {
   markRuntimeRecovery: async (id: string, state: RuntimeRecoveryState) => { const row = rows.get(id); assert(row); row.meta.runtimeRecovery = { ...row.meta.runtimeRecovery, ...state }; },
-  executeRemoteHarnessTurn: async (input: { recovery: boolean; batch: ClaimedTurnBatch }) => {
+  executeRemoteHarnessTurn: async (input: { recovery: boolean; batch: ClaimedTurnBatch; onRunning: () => Promise<void> }) => {
     recoveredBatches.push(input.batch);
     assert.equal(input.recovery, true, "recovery must never dispatch new work");
     const row = rows.get(input.batch.ownerTurn.id); assert(row);
     if (row.outcome === "offline") throw new Error("offline");
     if (row.outcome === "unknown") throw new RuntimeResultUnavailableError("no result");
     if (row.outcome === "not_started") throw new RuntimeNotStartedError("never received");
+    if (row.outcome.startsWith("running")) await input.onRunning();
+    if (row.outcome === "running_lost") throw new Error("Runtime disconnected");
     row.status = "completed";
   },
 } });
@@ -102,6 +109,28 @@ test("Session recovery restores a saved result and marks an unavailable result f
   assert.equal(readRuntimeRecovery(unknown.meta)?.state, "attention");
 });
 
+test("a Turn the Runtime reports as running stops asking for attention until the Runtime is lost again", async () => {
+  rows.clear(); drained.length = 0; published.length = 0;
+  const running = makeTurn("running"); rows.set(running.id, running);
+  assert.deepEqual(await recoverRuntime(job(running)), { recovered: 1, attention: 0 });
+  assert.equal(running.status, "completed");
+  assert.deepEqual([published, drained], [["executing"], [running.sessionId]]);
+
+  published.length = 0;
+  const lost = makeTurn("running_lost"); rows.set(lost.id, lost);
+  assert.deepEqual(await recoverRuntime(job(lost)), { recovered: 0, attention: 1 });
+  assert.equal(lost.status, "running");
+  assert.deepEqual(published, ["executing", "attention"]);
+});
+
+test("a stop asked for while the Runtime was away is sent again once it reports the Turn running", async (t) => {
+  rows.clear(); stops.length = 0; stopRequested = true;
+  t.after(() => { stopRequested = false; });
+  const running = makeTurn("running"); rows.set(running.id, running);
+  await recoverRuntime(job(running));
+  assert.deepEqual(stops, [running.id]);
+});
+
 test("Session recovery fails a Turn the Runtime never started, without asking for a stop, and drains the queue", async () => {
   rows.clear(); drained.length = 0; failures.length = 0;
   const turn = makeTurn("not_started"); rows.set(turn.id, turn);
@@ -115,6 +144,13 @@ test("Session recovery asks BullMQ to retry transient transport failures", async
   const offline = makeTurn("offline"); rows.set(offline.id, offline);
   await assert.rejects(() => recoverRuntime(job(offline)), /transport is unavailable/);
   assert.equal(offline.status, "running");
+});
+
+test("a Turn left executing by a recovery that died asks for attention when its Runtime is offline", async () => {
+  rows.clear();
+  const orphan = makeTurn("offline"); orphan.meta.runtimeRecovery = { state: "executing", ownerUserId: "owner" }; rows.set(orphan.id, orphan);
+  await assert.rejects(() => recoverRuntime(job(orphan)), /transport is unavailable/);
+  assert.equal(readRuntimeRecovery(orphan.meta)?.state, "attention");
 });
 
 test("Session recovery reconstructs only the original merged follow-up batch", async () => {
