@@ -12,7 +12,7 @@ A connection is a third-party account a user connected, such as Discord or Feish
 | Space channels: binding rules, listener tasks, routes | `apps/api/src/space-channels.ts`, `apps/api/src/channel-listeners.ts`, `apps/api/src/routes/spaces/channels.route.ts` |
 | Listeners | `apps/gateway/src/manager/`, `apps/gateway/src/listener-host.ts`, `apps/gateway/src/providers/` |
 | SDK / CLI | `client.connections`, `client.space(id).channels`, `cohub connections`, `cohub spaces channels` |
-| Web | Library → Connections (`/spaces/connections`), Space settings → Channels |
+| Web | Library → Connections (`/connections`), Space settings → Channels |
 
 ## Model
 

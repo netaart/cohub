@@ -26,13 +26,7 @@ const isLibraryPage = (
 ): entity is (typeof LIBRARY_PAGES)[number] =>
 	(LIBRARY_PAGES as readonly string[]).includes(entity);
 
-const RESERVED_SPACE_SEGMENTS = new Set([
-	"new",
-	"apps",
-	"scheduled",
-	"inbox",
-	"connections",
-]);
+const RESERVED_SPACE_SEGMENTS = new Set<string>(["new", ...LIBRARY_ENTITIES]);
 
 export function isSpaceIdSegment(segment: string | null | undefined) {
 	return Boolean(segment) && !RESERVED_SPACE_SEGMENTS.has(segment as string);
@@ -43,23 +37,14 @@ const ITEM_RESOURCE = {
 	scheduled: "cronjob",
 } as const satisfies Record<LibraryItemEntity, ResourceAppTarget["kind"]>;
 
-const LIBRARY_PATHS: Record<LibraryEntity, string> = {
-	spaces: "/spaces",
-	apps: "/spaces/apps",
-	scheduled: "/spaces/scheduled",
-	inbox: "/spaces/inbox",
-	connections: "/spaces/connections",
-	machines: "/machines",
-};
-
 export function libraryHref(entity: LibraryEntity) {
-	return LIBRARY_PATHS[entity];
+	return `/${entity}`;
 }
 
 export function libraryEntityAt(pathname: string): LibraryEntity | null {
 	const path = pathname.replace(/\/$/, "");
 	return (
-		LIBRARY_ENTITIES.find((entity) => LIBRARY_PATHS[entity] === path) ?? null
+		LIBRARY_ENTITIES.find((entity) => libraryHref(entity) === path) ?? null
 	);
 }
 

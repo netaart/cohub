@@ -88,5 +88,5 @@ export function notificationHref(
 	if ("machine" in notice.payload && notice.payload.machine) return "/machines";
 	if (notice.spaceId && notice.sessionId)
 		return buildSpaceSessionRoute(notice.spaceId, notice.sessionId);
-	return notice.spaceId ? buildSpaceRootRoute(notice.spaceId) : "/spaces/inbox";
+	return notice.spaceId ? buildSpaceRootRoute(notice.spaceId) : "/inbox";
 }

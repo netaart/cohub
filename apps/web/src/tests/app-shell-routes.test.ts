@@ -4,6 +4,7 @@ import { relative, sep } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { isAppShellPath } from "../lib/app-shell-routes.ts";
+import { LIBRARY_ENTITIES } from "../lib/library-routes.ts";
 
 const routesDir = fileURLToPath(new URL("../routes", import.meta.url));
 
@@ -13,6 +14,16 @@ function samplePages() {
 			(entry) => entry.isFile() && /^\+page\.(svelte|ts)$/.test(entry.name),
 		)
 		.map((entry) => relative(routesDir, entry.parentPath).split(sep))
+		.flatMap((segments) =>
+			segments.includes("[entity=library]")
+				? LIBRARY_ENTITIES.filter((entity) => entity !== "spaces").map(
+						(entity) =>
+							segments.map((segment) =>
+								segment === "[entity=library]" ? entity : segment,
+							),
+					)
+				: [segments],
+		)
 		.map((segments) => ({
 			app: segments[0] === "(app)",
 			path: `/${segments
@@ -20,11 +31,9 @@ function samplePages() {
 				.map((segment) =>
 					segment.startsWith("[...")
 						? "someone/project"
-						: segment === "[entity=library]"
-							? "apps"
-							: segment.startsWith("[")
-								? "x1"
-								: segment,
+						: segment.startsWith("[")
+							? "x1"
+							: segment,
 				)
 				.join("/")}`,
 		}));

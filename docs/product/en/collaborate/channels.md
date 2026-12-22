@@ -10,7 +10,7 @@ This page explains how to let a Space answer messages on Slack, Discord, Feishu 
 
 Channels take two steps:
 
-1. **Connect the bot** in **Library → Connections** (`/spaces/connections`), or with `cohub connections connect`. The connection belongs to your account. Its credentials are sealed on Cohub's servers and are never shown again.
+1. **Connect the bot** in **Library → Connections** (`/connections`), or with `cohub connections connect`. The connection belongs to your account. Its credentials are sealed on Cohub's servers and are never shown again.
 2. **Add the connection to a Space** in **Space Settings → Channels**, or with `cohub spaces channels bind`. No credentials are entered there. One connection can serve several Spaces when each Space names the chats it answers.
 
 Channels you created before are now under **Library → Connections** and stay attached to their Spaces; a bot whose platform no longer accepts its credentials has to be connected again.
@@ -29,7 +29,7 @@ Cohub supports seven external messaging platforms:
 
 ## Connect the bot in Library → Connections
 
-Open **Library → Connections** (`/spaces/connections`) and click **+**, or **New bot** while adding a channel in a Space's settings. Pick the platform from the list and follow its steps. The sidebar lists your connections, bots first, then accounts; each opens a page with its name, status, the Spaces that use it, its authorization and recent activity. Give a connection a **name** there to tell several bots apart; the platform's own name stays next to it.
+Open **Library → Connections** (`/connections`) and click **+**, or **New bot** while adding a channel in a Space's settings. Pick the platform from the list and follow its steps. The sidebar lists your connections, bots first, then accounts; each opens a page with its name, status, the Spaces that use it, its authorization and recent activity. Give a connection a **name** there to tell several bots apart; the platform's own name stays next to it.
 
 Until a bot hears its first message, its page shows the remaining setup steps, with links to the right pages of the platform's console.
 

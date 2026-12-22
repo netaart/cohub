@@ -27,7 +27,7 @@ const logger = createLogger({ serviceName: "cohub-api" });
 
 export const CONNECTION_CALLBACK_PATH = "/api/connections/oauth/callback";
 export const redirectUri = `${config.apiOrigin}${CONNECTION_CALLBACK_PATH}`;
-const defaultReturnTo = `${config.connectionReturnOrigins.defaultOrigin}/spaces/connections`;
+const defaultReturnTo = `${config.connectionReturnOrigins.defaultOrigin}/connections`;
 
 const AUTHORIZATION_TTL_SEC = 10 * 60;
 const authorizationKey = (id: string) => `connections:authorization:v1:${id}`;

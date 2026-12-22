@@ -1,5 +1,6 @@
 import { type Connection, isChannelConnectorId } from "@neta-art/cohub";
 import type { Locale } from "#lib/i18n/locale.ts";
+import { libraryHref } from "#lib/library-routes.ts";
 import { m } from "#lib/paraglide/messages.js";
 
 export type ConnectionTone = "ok" | "pending" | "warning" | "error" | "idle";
@@ -52,7 +53,7 @@ export const TONE_DOT: Record<ConnectionTone, string> = {
 	idle: "bg-text-placeholder",
 };
 
-export const CONNECTIONS_HREF = "/spaces/connections";
+export const CONNECTIONS_HREF = libraryHref("connections");
 
 export const connectionHref = (id: string) =>
 	`${CONNECTIONS_HREF}?connection=${encodeURIComponent(id)}`;

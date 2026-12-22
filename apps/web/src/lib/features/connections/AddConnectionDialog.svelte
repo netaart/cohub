@@ -8,6 +8,7 @@ import { m } from "#lib/paraglide/messages.js";
 import ConnectorCatalog from "./ConnectorCatalog.svelte";
 import ConnectPanel from "./ConnectPanel.svelte";
 import { ConnectFlow } from "./connect-flow.svelte.ts";
+import { CONNECTIONS_HREF } from "./connection-status.ts";
 import { type ConnectorKind, connectorName } from "./connector-copy.ts";
 
 const {
@@ -32,7 +33,7 @@ const {
 
 const flow = new ConnectFlow({
 	locale: () => locale,
-	returnTo: () => `${window.location.origin}/spaces/connections`,
+	returnTo: () => `${window.location.origin}${CONNECTIONS_HREF}`,
 	onConnected: (connection) => onConnected(connection),
 });
 

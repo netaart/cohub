@@ -15,7 +15,10 @@ import ConnectionAvatar from "#lib/features/connections/ConnectionAvatar.svelte"
 import ConnectorCatalog from "#lib/features/connections/ConnectorCatalog.svelte";
 import ConnectPanel from "#lib/features/connections/ConnectPanel.svelte";
 import { ConnectFlow } from "#lib/features/connections/connect-flow.svelte.ts";
-import { connectionHref } from "#lib/features/connections/connection-status.ts";
+import {
+	CONNECTIONS_HREF,
+	connectionHref,
+} from "#lib/features/connections/connection-status.ts";
 import { connectionCaption } from "#lib/features/connections/connector-copy.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -71,7 +74,7 @@ let picker = $state<ReturnType<typeof ChatScopePicker> | null>(null);
 const flow = new ConnectFlow({
 	locale: () => locale,
 	returnTo: (connection) =>
-		`${window.location.origin}${connection ? connectionHref(connection.id) : "/spaces/connections"}`,
+		`${window.location.origin}${connection ? connectionHref(connection.id) : CONNECTIONS_HREF}`,
 	onConnected: (connection) => {
 		created = connection;
 		choose(connection.id);

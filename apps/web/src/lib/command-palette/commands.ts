@@ -73,7 +73,7 @@ const COMMANDS: CommandPaletteItem[] = [
 		excerpt: "Library",
 		spaceName: null,
 		matchedField: "command",
-		href: "/spaces/connections",
+		href: "/connections",
 		score: 0.91,
 		textScore: 0.91,
 		recencyScore: 0.5,

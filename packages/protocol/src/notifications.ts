@@ -122,7 +122,7 @@ export const notificationPath = (notice: Pick<Notice, "spaceId" | "sessionId" | 
       ? `/spaces/${notice.spaceId}/sessions/${notice.sessionId}`
       : notice.spaceId
         ? `/spaces/${notice.spaceId}`
-        : "/spaces/inbox";
+        : "/inbox";
 
 export const notificationTag = (notice: Pick<Notice, "groupKey">) => `notification:${notice.groupKey}`;
 
