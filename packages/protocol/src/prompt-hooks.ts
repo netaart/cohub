@@ -61,6 +61,18 @@ export type GenerationHookContext = {
   turnId: string | null;
   userId: string;
   source: string;
+  /** False when nobody in Cohub can answer here, so asking blocks the generation. */
+  canAsk: boolean;
+};
+
+/** What a Turn has cost so far, in USD. */
+export type TurnSpend = {
+  /** Its model calls, at list price. */
+  modelUsd: number;
+  /** Its finished generations, as charged. */
+  generationUsd: number;
+  /** Its unfinished generations at their quotes; null when one of them had none. */
+  pendingUsd: number | null;
 };
 
 export type GenerationHookInput = {
@@ -68,6 +80,8 @@ export type GenerationHookInput = {
   context: GenerationHookContext;
   request: { model: string; parameters: Record<string, unknown>; count: number; content: unknown[] };
   quoteUsd: number | null;
+  /** Null when no agent Turn submitted the generation. */
+  turn: TurnSpend | null;
   ask?: PromptHookInput["ask"];
 };
 

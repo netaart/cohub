@@ -81,7 +81,7 @@ export async function enqueueGenerations(input: EnqueueGenerationInput & { count
 
   const requestedIds = input.taskRunIds ?? Array.from({ length: input.count ?? 1 }, () => crypto.randomUUID());
   const estimate = createGenerationEstimate({ declaration, content: input.content, parameters, meta: input.meta });
-  const permit = input.gate ? await gateGeneration({
+  const pass = input.gate ? await gateGeneration({
     userId: input.userId, spaceId: input.spaceId, sessionId: input.sessionId ?? null, model: input.model, provider: declaration.adapter?.type ?? null,
     usageType, parameters: parameters ?? {}, content: input.content, count: requestedIds.length, estimate, requestSource: input.requestSource ?? null, caller: input.gate.caller,
   }) : null;
@@ -101,7 +101,7 @@ export async function enqueueGenerations(input: EnqueueGenerationInput & { count
       estimate,
     });
   } catch (error) {
-    await releaseGenerationGate(permit);
+    await releaseGenerationGate(pass?.permit ?? null);
     if (error instanceof GenerationPricingUnavailableError) throw new GenerationRequestError(503, "generation_pricing_unavailable", error.message);
     if (error instanceof GenerationBillingUnavailableError) throw new GenerationRequestError(503, "generation_balance_unavailable", error.message);
     throw error;
@@ -120,6 +120,7 @@ export async function enqueueGenerations(input: EnqueueGenerationInput & { count
       ...(input.attribution ? { attribution: input.attribution } : {}),
       pricing,
       ...(hold ? { reserveHold: hold } : {}),
+      ...(pass?.quoteUsd == null ? {} : { quoteUsd: pass.quoteUsd / requestedIds.length }),
       ...(input.appId ? { appId: input.appId } : {}),
       ...(input.speech ? { speech: input.speech } : {}),
     };
@@ -141,7 +142,7 @@ export async function enqueueGenerations(input: EnqueueGenerationInput & { count
   }));
   const tasks = queued.filter((task) => task !== null);
   if (tasks.length === 0) {
-    await releaseGenerationGate(permit);
+    await releaseGenerationGate(pass?.permit ?? null);
     throw new GenerationRequestError(503, "generation_queue_unavailable", "Generation queue is temporarily unavailable. Please try again later.");
   }
   return {

@@ -107,8 +107,8 @@ export function isSpaceHookPath(path: string, dir = SPACE_HOOKS_DIR): boolean {
 
 export function parsePlatformHookDefinition(raw: string, path: string): SpaceHookDefinition {
   const definition = parseSpaceHookDefinition(raw, path, { dir: PLATFORM_HOOKS_DIR });
-  if (definition.event !== PROMPT_HOOK_EVENT) {
-    throw new Error(`platform hooks only support ${PROMPT_HOOK_EVENT} in ${definition.path}`);
+  if (!isSyncHookEvent(definition.event)) {
+    throw new Error(`platform hooks only support ${PROMPT_HOOK_EVENT} and ${GENERATION_HOOK_EVENT} in ${definition.path}`);
   }
   return definition;
 }
