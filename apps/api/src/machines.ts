@@ -340,7 +340,12 @@ export async function machineAssignments(machineId: string): Promise<MachineAssi
   return { spaces: rows.flatMap((row) => row.root ? [{ spaceId: row.spaceId, root: row.root, binding: row.binding ?? "" }] : []) };
 }
 
+/** One of the user's machines by its name, or by `<their username>/<name>`. */
 export async function findOwned(userId: string, name: string): Promise<MachineRow> {
+  if (name.includes("/")) {
+    const { machine, owned } = await findMachine(userId, name);
+    if (owned) return machine;
+  }
   const [row] = await db.select().from(machines).where(and(eq(machines.userId, userId), eq(machines.name, name))).limit(1);
   if (!row) throw new MachineRequestError(404, `No machine named "${name}"`);
   return row;

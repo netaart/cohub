@@ -359,6 +359,19 @@ cohub spaces channels run feishu_bot upload_file --file cover.jpg          # ima
 
 `connection_scope_missing` or `connection_reauth_required` means the user must connect again: the error names the command (for Feishu, `--connection <id> --access docs:write`-style capabilities); send them the link it prints, or ask them to grant it in Library → Connections. `connection_scopes_not_enabled` means their app has not turned those scopes on yet: they enable them in the app's console and publish a version first. Feishu permission errors name the permission their app must enable.
 
+## Machines
+
+Computers the user paired with Cohub, or that others shared with them. A mention such as `@[studio](cohub://machines/alex/studio)` names one: use what follows `cohub://machines/`, here `alex/studio`, as the machine.
+
+```bash
+cohub machine ls                                    # names and whether each is online
+cohub run -m alex/studio -- git status              # runs in the home folder, as the computer's user
+cohub run -m alex/studio --async -- pnpm build      # long commands: this Chat hears when it ends
+cohub machine cp ./report.pdf alex/studio:~/files/  # one file, either way; never overwrites
+```
+
+Commands reach everything that user can, so change only what was asked. When a machine is offline, tell the user to start it with `cohub machine up`. Copies work only inside folders its user allowed.
+
 ## Search
 
 Use Cohub search for product-level discovery. Use file tools for workspace file search.

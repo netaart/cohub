@@ -1,19 +1,21 @@
 import type { ComposerMode } from "#lib/composer-mode.ts";
 import type { ConnectionMentionSuggestion } from "./connection.ts";
+import type { MachineMentionSuggestion } from "./machine.ts";
 import type { SpaceMentionSuggestion } from "./space.ts";
 import type { UserMentionSuggestion } from "./user.ts";
 
 export type MentionSuggestion =
 	| SpaceMentionSuggestion
 	| ConnectionMentionSuggestion
+	| MachineMentionSuggestion
 	| UserMentionSuggestion;
 
 export type MentionKind = MentionSuggestion["type"];
 export type MentionTab = "all" | MentionKind;
 export type MentionOrder = readonly MentionKind[];
 
-const AGENT_ORDER: MentionOrder = ["space", "connection", "user"];
-const CHAT_ORDER: MentionOrder = ["user", "space", "connection"];
+const AGENT_ORDER: MentionOrder = ["space", "connection", "machine", "user"];
+const CHAT_ORDER: MentionOrder = ["user", "space", "connection", "machine"];
 
 export const mentionOrder = (mode: ComposerMode): MentionOrder =>
 	mode === "chat" ? CHAT_ORDER : AGENT_ORDER;

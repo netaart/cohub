@@ -1367,6 +1367,7 @@
 	"mention_tab_all": "All",
 	"mention_kind_space": "Spaces",
 	"mention_kind_connection": "Connections",
+	"mention_kind_machine": "Machines",
 	"mention_kind_user": "Members",
 	"mention_tab_hint": "Shift+Tab to switch",
 	"mention_empty": "No matches",

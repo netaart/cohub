@@ -323,6 +323,7 @@ test("display tickets require the owner, not a grant, app or execution token", a
   assert.equal((await request({ type: "execution", execution: { actorUserId: "display-owner" } })).status, 403);
   assert.equal((await request({ type: "app_session", appSession: { userUuid: "display-owner" } })).status, 403);
   assert.equal((await request({ type: "user", user: { uuid: "display-guest" } }, "input", "screenhost/gpu")).status, 404);
+  assert.equal((await request(owner, "snapshot", "screenhost/gpu")).status, 200);
   assert.equal((await request(owner, "enable")).status, 400);
   for (const action of ["snapshot", "input"]) {
     const response = await request(owner, action);
