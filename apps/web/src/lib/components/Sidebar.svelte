@@ -87,6 +87,7 @@ import { currentCatalogSubscription } from "#lib/features/billing/product.ts";
 import ConnectionsNav from "#lib/features/connections/ConnectionsNav.svelte";
 import LibraryList from "#lib/features/library/LibraryList.svelte";
 import LibraryTabs from "#lib/features/library/LibraryTabs.svelte";
+import MachinesNav from "#lib/features/machines/MachinesNav.svelte";
 import ChatsPane from "#lib/features/sessions/ChatsPane.svelte";
 import { chatsInbox } from "#lib/features/sessions/chats-inbox.svelte.ts";
 import { setSessionArchived } from "#lib/features/sessions/session-archive.ts";
@@ -3544,6 +3545,10 @@ $effect(() => {
     {:else if libraryEntity === "connections"}
       <div class="mt-1 flex min-h-0 flex-1 flex-col">
         <ConnectionsNav />
+      </div>
+    {:else if libraryEntity === "machines"}
+      <div class="mt-1 flex min-h-0 flex-1 flex-col">
+        <MachinesNav />
       </div>
     {:else if libraryEntity === "inbox"}
       <div class="flex-1"></div>

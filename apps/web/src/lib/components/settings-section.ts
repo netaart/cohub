@@ -4,7 +4,6 @@ import {
 	CreditCard,
 	Gift,
 	KeyRound,
-	Laptop,
 	NotebookPen,
 	Settings,
 } from "lucide-svelte";
@@ -20,7 +19,6 @@ export const SETTINGS_SECTION_ICONS = {
 	billing: CreditCard,
 	rules: NotebookPen,
 	byok: KeyRound,
-	machines: Laptop,
 } as const satisfies Record<SettingsSection, typeof Settings>;
 
 export function settingsSectionLabel(section: SettingsSection, locale: Locale) {
@@ -40,8 +38,6 @@ export function settingsSectionLabel(section: SettingsSection, locale: Locale) {
 			return m.nav_user_rules({}, options);
 		case "byok":
 			return m.nav_byok({}, options);
-		case "machines":
-			return m.nav_machines({}, options);
 	}
 }
 
@@ -62,7 +58,5 @@ export function settingsSectionTitle(section: SettingsSection, locale: Locale) {
 			return m.page_title_rules({}, options);
 		case "byok":
 			return m.page_title_byok({}, options);
-		case "machines":
-			return m.page_title_machines({}, options);
 	}
 }

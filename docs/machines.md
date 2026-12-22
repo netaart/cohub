@@ -84,7 +84,7 @@ file routes and the agent's tools work unchanged; only the transport is the rela
 ## Machine tools
 
 `cohub machine ls` (`client.machines.discover`) lets an eligible Chat agent choose an online machine without
-reading grants, folders or command history. Settings → Machines starts commands on owned and shared machines.
+reading grants, folders or command history. Library → Machines starts commands on owned and shared machines.
 `cohub machine cp` (`upload`, `download`) transfers one regular file through the relay, without needing a Space.
 Allowed roots apply in both directions. Uploads publish only after checking the size, without replacing a file.
 

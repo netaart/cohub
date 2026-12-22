@@ -10,11 +10,19 @@ import { sdk } from "#lib/sdk.ts";
 import { machineUserLabel } from "./format.ts";
 import MachineRuns from "./MachineRuns.svelte";
 import MachineSpaces from "./MachineSpaces.svelte";
+import MachineTitle from "./MachineTitle.svelte";
 import MachineTransfer from "./MachineTransfer.svelte";
 import ServeFolder from "./ServeFolder.svelte";
 
-const { machine, locale }: { machine: SharedMachine; locale: Locale } =
-	$props();
+const {
+	machine,
+	locale,
+	onRemoved,
+}: {
+	machine: SharedMachine;
+	locale: Locale;
+	onRemoved: () => void;
+} = $props();
 
 let picking = $state(false);
 let leaving = $state(false);
@@ -26,6 +34,7 @@ async function leave() {
 	try {
 		const result = await sdk.machines.leave(machine.name);
 		account.machines.update(() => result);
+		onRemoved();
 	} catch (caught) {
 		alert(
 			caught instanceof Error && caught.message
@@ -38,17 +47,10 @@ async function leave() {
 }
 </script>
 
-<li class="py-4">
+<article>
 	<div class="flex items-start gap-3">
 		<div class="min-w-0 flex-1">
-			<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-				<span class="truncate font-mono text-[13px] font-medium text-text-primary">{machine.name}</span>
-				{#if machine.online}
-					<span class="tag" data-tone="success">{m.machines_online({}, { locale })}</span>
-				{:else}
-					<span class="tag">{m.machines_offline({}, { locale })}</span>
-				{/if}
-			</div>
+			<MachineTitle {machine} {locale} />
 			<p class="mt-1 flex min-w-0 items-center gap-1.5 text-[12px] text-text-tertiary">
 				<UserAvatar name={machine.owner.displayName} avatarUrl={machine.owner.avatarUrl} seed={machine.owner.id} size="xxs" />
 				<span class="truncate">{m.machines_shared_by({ user: machineUserLabel(machine.owner) }, { locale })} · {machine.os}/{machine.arch}</span>
@@ -66,19 +68,27 @@ async function leave() {
 		</button>
 	</div>
 
-	{#if machine.spaces.length > 0}
-		<MachineSpaces {machine} {locale} />
-	{/if}
-
 	{#if machine.online}
-		<div class="mt-3 flex flex-wrap items-center gap-1.5">
-			<button type="button" class="secondary-key h-10 px-3 text-[12px] sm:h-8" aria-expanded={picking} onclick={() => (picking = !picking)}>{m.machines_serve_folder({}, { locale })}</button>
+		<div class="mt-4 flex flex-wrap items-center gap-1.5">
 			<MachineTransfer {machine} {locale} />
 		</div>
-		{#if picking}
-			<ServeFolder {machine} {locale} onclose={() => (picking = false)} />
-		{/if}
+	{/if}
+
+	{#if machine.spaces.length > 0 || machine.online}
+		<section class="mt-5 border-t border-border-subtle py-5">
+			<h2 class="text-[13px] font-medium text-text-primary">{m.library_spaces({}, { locale })}</h2>
+			{#if machine.spaces.length > 0}
+				<MachineSpaces {machine} {locale} />
+			{/if}
+
+			{#if machine.online}
+				<button type="button" class="secondary-key mt-3 h-10 px-3 text-[12px] sm:h-8" aria-expanded={picking} onclick={() => (picking = !picking)}>{m.machines_serve_folder({}, { locale })}</button>
+				{#if picking}
+					<ServeFolder {machine} {locale} onclose={() => (picking = false)} />
+				{/if}
+			{/if}
+		</section>
 	{/if}
 
 	<MachineRuns {machine} {locale} />
-</li>
+</article>

@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { resolveAppArea, shouldHideMobileTabBar } from "#lib/mobile-nav.ts";
+import {
+	isAppAreaPage,
+	resolveAppArea,
+	shouldHideMobileTabBar,
+} from "#lib/mobile-nav.ts";
 
 test("mobile navigation follows global routes and yields immersive surfaces", () => {
 	assert.equal(resolveAppArea("/sessions/abc"), "chats");
@@ -10,6 +14,8 @@ test("mobile navigation follows global routes and yields immersive surfaces", ()
 		"spaces",
 	);
 	assert.equal(resolveAppArea("/settings/billing"), "account");
+	assert.equal(resolveAppArea("/machines"), "spaces");
+	assert.equal(isAppAreaPage("spaces", "/machines"), true);
 
 	assert.equal(shouldHideMobileTabBar("/spaces/new"), true);
 	assert.equal(

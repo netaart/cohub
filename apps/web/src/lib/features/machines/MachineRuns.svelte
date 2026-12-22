@@ -75,8 +75,8 @@ async function stop(run: RunRow) {
 }
 </script>
 
-<section class="mt-4">
-	<h3 class="text-[12px] font-medium text-text-secondary">{m.machines_runs({}, { locale })}</h3>
+<section class="border-t border-border-subtle py-5">
+	<h2 class="mb-3 text-[13px] font-medium text-text-primary">{m.machines_runs({}, { locale })}</h2>
 	<MachineCommand {machine} {locale} onstarted={started} />
 	<ul class="mt-1.5 space-y-1 empty:hidden">
 		{#each runs as run (run.id)}

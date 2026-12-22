@@ -8,21 +8,25 @@ import { Trash2, X } from "lucide-svelte";
 import Spinner from "#lib/components/Spinner.svelte";
 import UserAvatar from "#lib/components/UserAvatar.svelte";
 import * as account from "#lib/features/settings/account-data.ts";
-import { formatTimeAgo } from "#lib/i18n/format.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import CopyCommand from "./CopyCommand.svelte";
-import { machineUserLabel } from "./format.ts";
+import { machinePresence, machineUserLabel } from "./format.ts";
 import MachineDisplay from "./MachineDisplay.svelte";
 import MachinePorts from "./MachinePorts.svelte";
 import MachineRuns from "./MachineRuns.svelte";
 import MachineSpaces from "./MachineSpaces.svelte";
+import MachineTitle from "./MachineTitle.svelte";
 import MachineTransfer from "./MachineTransfer.svelte";
 import ServeFolder from "./ServeFolder.svelte";
 
-const { machine, locale }: { machine: Machine; locale: Locale } = $props();
+const {
+	machine,
+	locale,
+	onRemoved,
+}: { machine: Machine; locale: Locale; onRemoved: () => void } = $props();
 
 let renaming = $state(false);
 let picking = $state(false);
@@ -38,19 +42,13 @@ const ownerUsername = $derived(authStore.profile?.username ?? null);
 
 const draftValid = $derived(MACHINE_NAME_PATTERN.test(draft));
 const details = $derived(
-	[machine.hostname, `${machine.os}/${machine.arch}`]
+	[
+		machine.hostname !== machine.name && machine.hostname,
+		`${machine.os}/${machine.arch}`,
+		machinePresence(machine, locale),
+	]
 		.filter(Boolean)
 		.join(" · "),
-);
-const presence = $derived(
-	machine.online
-		? null
-		: machine.lastSeenAt
-			? m.machines_last_seen(
-					{ time: formatTimeAgo(machine.lastSeenAt, locale) },
-					{ locale },
-				)
-			: m.machines_never_connected({}, { locale }),
 );
 
 function failure(caught: unknown, fallback: string) {
@@ -125,6 +123,7 @@ async function remove() {
 	try {
 		const result = await sdk.machines.remove(machine.name);
 		account.machines.update(() => result);
+		onRemoved();
 	} catch (caught) {
 		alert(failure(caught, m.machines_remove_failed({}, { locale })));
 	} finally {
@@ -133,8 +132,8 @@ async function remove() {
 }
 </script>
 
-<li class="py-4">
-	<div class="flex items-start gap-3">
+<article>
+	<div class="flex items-center gap-3">
 		<div class="min-w-0 flex-1">
 			{#if renaming}
 				<form class="flex flex-wrap items-center gap-2" onsubmit={rename}>
@@ -154,17 +153,8 @@ async function remove() {
 				</form>
 				<p class="mt-1 text-[11px] leading-4 {draftValid ? 'text-text-placeholder' : 'text-error-soft'}">{m.machines_name_hint({}, { locale })}</p>
 			{:else}
-				<div class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-					<span class="truncate font-mono text-[13px] font-medium text-text-primary">{machine.name}</span>
-					{#if machine.online}
-						<span class="tag" data-tone="success">{m.machines_online({}, { locale })}</span>
-					{:else}
-						<span class="tag">{m.machines_offline({}, { locale })}</span>
-					{/if}
-				</div>
+				<MachineTitle {machine} {locale} />
 			{/if}
-			<p class="mt-0.5 truncate text-[12px] text-text-tertiary" title={details}>{details}{presence ? ` · ${presence}` : ""}</p>
-			{#if error}<p class="mt-1 text-[12px] leading-5 text-error-soft break-words">{error}</p>{/if}
 		</div>
 		{#if !renaming}
 			<div class="flex shrink-0 items-center gap-1">
@@ -192,6 +182,8 @@ async function remove() {
 			</div>
 		{/if}
 	</div>
+	<p class="mt-0.5 truncate text-[12px] text-text-tertiary" title={details}>{details}</p>
+	{#if error}<p class="mt-1 text-[12px] leading-5 text-error-soft break-words">{error}</p>{/if}
 
 	{#if sharing}
 		<div class="mt-3 rounded-md border border-border-subtle bg-bg-surface p-3">
@@ -237,24 +229,30 @@ async function remove() {
 		</div>
 	{/if}
 
-	{#if machine.spaces.length > 0}
-		<MachineSpaces {machine} {locale} />
-	{:else}
-		<p class="mt-3 text-[12px] text-text-tertiary">{m.machines_no_spaces({}, { locale })}</p>
-		<div class="mt-1.5 max-w-md"><CopyCommand command="cohub machine serve <folder>" {locale} /></div>
-	{/if}
-
 	{#if machine.online}
-		<div class="mt-3 flex flex-wrap items-center gap-1.5">
-			<button type="button" class="secondary-key h-10 px-3 text-[12px] sm:h-8" aria-expanded={picking} onclick={() => (picking = !picking)}>{m.machines_serve_folder({}, { locale })}</button>
+		<div class="mt-4 flex flex-wrap items-center gap-1.5">
 			<MachineTransfer {machine} {locale} />
 			<MachinePorts name={machine.name} {locale} />
 			<MachineDisplay {machine} {locale} />
 		</div>
-		{#if picking}
-			<ServeFolder {machine} {locale} onclose={() => (picking = false)} />
-		{/if}
 	{/if}
 
+	<section class="mt-5 border-t border-border-subtle py-5">
+		<h2 class="text-[13px] font-medium text-text-primary">{m.library_spaces({}, { locale })}</h2>
+		{#if machine.spaces.length > 0}
+			<MachineSpaces {machine} {locale} />
+		{:else}
+			<p class="mt-3 text-[12px] text-text-tertiary">{m.machines_no_spaces({}, { locale })}</p>
+			<div class="mt-1.5 max-w-md"><CopyCommand command="cohub machine serve <folder>" {locale} /></div>
+		{/if}
+
+		{#if machine.online}
+			<button type="button" class="secondary-key mt-3 h-10 px-3 text-[12px] sm:h-8" aria-expanded={picking} onclick={() => (picking = !picking)}>{m.machines_serve_folder({}, { locale })}</button>
+			{#if picking}
+				<ServeFolder {machine} {locale} onclose={() => (picking = false)} />
+			{/if}
+		{/if}
+	</section>
+
 	<MachineRuns {machine} {locale} />
-</li>
+</article>

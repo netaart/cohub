@@ -37,4 +37,5 @@ test("every app route, and no public route, opens from the app shell", () => {
 		assert.equal(isAppShellPath(path), app, path);
 		assert.equal(isAppShellPath(`${path}?next=/x/y`), app, `${path}?…`);
 	}
+	assert.equal(isAppShellPath("/machines/project/w/app"), false);
 });

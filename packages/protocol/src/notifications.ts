@@ -117,7 +117,7 @@ export const notificationPath = (notice: Pick<Notice, "spaceId" | "sessionId" | 
     : "byokProvider" in notice.payload && notice.payload.byokProvider
     ? "/settings/byok"
     : "machine" in notice.payload && notice.payload.machine
-    ? "/settings/machines"
+    ? "/machines"
     : notice.spaceId && notice.sessionId
       ? `/spaces/${notice.spaceId}/sessions/${notice.sessionId}`
       : notice.spaceId

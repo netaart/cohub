@@ -5,6 +5,7 @@ const reserved = RESERVED_PLATFORM_PATH_SEGMENTS.join("|");
 
 export const APP_SHELL_ROUTES: readonly RegExp[] = [
 	/^\/(?:sessions|inbox|settings)(?:[/?]|$)/,
+	/^\/machines\/?(?:\?|$)/,
 	// Public: `/spaces/:id/{fund,join}`, `/:user/:slug/{w,join}`, reserved paths.
 	/^\/spaces(?:\/(?![^/?]+\/(?:fund|join)(?:[/?]|$))|\?|$)/,
 	new RegExp(

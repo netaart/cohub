@@ -156,7 +156,7 @@ async function pairThisMachine(code: string | undefined): Promise<MachineConfig>
   let pairing = code;
   if (!pairing) {
     if (!readAuthSession() && !process.env.COHUB_EXECUTION_TOKEN) {
-      error("Sign in to pair this machine", "Run `cohub auth login`, or pair with a code: create one in Settings → Machines or with `cohub machine pair` elsewhere, then run `cohub machine up --pair <code>`");
+      error("Sign in to pair this machine", "Run `cohub auth login`, or pair with a code: create one in Library → Machines or with `cohub machine pair` elsewhere, then run `cohub machine up --pair <code>`");
     }
     pairing = (await createClient().machines.createPairing()).code;
   }
@@ -251,7 +251,7 @@ export function registerMachine(program: Command): void {
   cmd
     .command("up")
     .description("Pair this computer if needed, then serve its Spaces")
-    .option("--pair <code>", "Pair with a code from Settings → Machines or `cohub machine pair`")
+    .option("--pair <code>", "Pair with a code from Library → Machines or `cohub machine pair`")
     .option("--allow-root <dir>", "Let Cohub serve this folder and everything in it (repeatable)", (dir: string, dirs: string[]) => [...dirs, dir], [] as string[])
     .option("-d, --detach", "Run in the background")
     .option("-y, --yes", "Pair without asking")

@@ -12,9 +12,10 @@ export const LIBRARY_ENTITIES = [
 	"scheduled",
 	"inbox",
 	"connections",
+	"machines",
 ] as const;
 export type LibraryEntity = (typeof LIBRARY_ENTITIES)[number];
-const LIBRARY_PAGES = ["spaces", "inbox", "connections"] as const;
+const LIBRARY_PAGES = ["spaces", "inbox", "connections", "machines"] as const;
 export type LibraryItemEntity = Exclude<
 	LibraryEntity,
 	(typeof LIBRARY_PAGES)[number]
@@ -42,16 +43,24 @@ const ITEM_RESOURCE = {
 	scheduled: "cronjob",
 } as const satisfies Record<LibraryItemEntity, ResourceAppTarget["kind"]>;
 
+const LIBRARY_PATHS: Record<LibraryEntity, string> = {
+	spaces: "/spaces",
+	apps: "/spaces/apps",
+	scheduled: "/spaces/scheduled",
+	inbox: "/spaces/inbox",
+	connections: "/spaces/connections",
+	machines: "/machines",
+};
+
 export function libraryHref(entity: LibraryEntity) {
-	return entity === "spaces" ? "/spaces" : `/spaces/${entity}`;
+	return LIBRARY_PATHS[entity];
 }
 
 export function libraryEntityAt(pathname: string): LibraryEntity | null {
-	const match = /^\/spaces(?:\/(apps|scheduled|inbox|connections))?\/?$/.exec(
-		pathname,
+	const path = pathname.replace(/\/$/, "");
+	return (
+		LIBRARY_ENTITIES.find((entity) => LIBRARY_PATHS[entity] === path) ?? null
 	);
-	if (!match) return null;
-	return (match[1] as LibraryEntity | undefined) ?? "spaces";
 }
 
 export type LibrarySelection = {

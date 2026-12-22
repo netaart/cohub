@@ -83,6 +83,23 @@ const COMMANDS: CommandPaletteItem[] = [
 	},
 	{
 		type: "command",
+		id: "machines",
+		spaceId: "",
+		sessionId: null,
+		title: "Machines",
+		excerpt: "Library",
+		spaceName: null,
+		matchedField: "command",
+		href: "/machines",
+		score: 0.905,
+		textScore: 0.905,
+		recencyScore: 0.5,
+		typePriorityScore: 0.6,
+		updatedAt: null,
+		source: "default",
+	},
+	{
+		type: "command",
 		id: "open-changelog",
 		spaceId: "",
 		sessionId: null,
@@ -127,7 +144,6 @@ const SETTINGS_ALIASES: Record<SettingsSection, string[]> = {
 	billing: ["billing", "plan", "subscription", "balance", "credits"],
 	rules: ["rules", "user rules", "instructions"],
 	byok: ["byok", "providers", "codex", "chatgpt"],
-	machines: ["machines", "computers", "pair", "local"],
 };
 
 const SETTINGS_COMMANDS: CommandPaletteItem[] = SETTINGS_SECTIONS.map(
@@ -186,6 +202,7 @@ function commandAliases(item: CommandPaletteItem) {
 			"github",
 			"钉钉",
 		];
+	if (item.id === "machines") return ["machines", "computers", "pair", "local"];
 	if (item.id === "open-changelog")
 		return [
 			"changelog",
@@ -244,9 +261,13 @@ export function searchCommandItems(
 			}));
 		return COMMANDS.filter(
 			(item) =>
-				!["open-changelog", "manage-spaces", "connections", "about"].includes(
-					item.id,
-				),
+				![
+					"open-changelog",
+					"manage-spaces",
+					"connections",
+					"machines",
+					"about",
+				].includes(item.id),
 		).map((item) => ({ ...item, source: "default" as const }));
 	}
 	const items: CommandPaletteItem[] = [];

@@ -1,7 +1,7 @@
 ---
 title: Machines
 description: Pair a computer with Cohub and serve its folders as Spaces, so Cohub's agent works in them from the cloud while files stay on the computer.
-seoDescription: Pair a computer with Cohub using cohub machine up, serve its folders as Spaces through the relay, and manage your paired machines in Settings → Machines.
+seoDescription: Pair a computer with Cohub using cohub machine up, serve its folders as Spaces through the relay, and manage your paired machines in Library → Machines.
 ---
 
 This page explains how to pair a computer with Cohub, serve its folders as Spaces, share it, and manage paired machines. Cohub's agent runs in the cloud and works in the folder; the files stay on the computer, which only makes an outgoing connection.
@@ -15,7 +15,7 @@ npm install -g @neta-art/cohub-cli
 cohub machine up -d
 ```
 
-For a computer that is not signed in, such as a server, open **Settings → Machines** (`/settings/machines`) and choose **Get a pairing code**, or run `cohub machine pair` elsewhere. Then run the command it shows on that computer:
+For a computer that is not signed in, such as a server, open **Library → Machines** (`/machines`) and choose **Get a pairing code**, or run `cohub machine pair` elsewhere. Then run the command it shows on that computer:
 
 ```bash
 cohub machine up --pair ABCD-EFGH-JKMN
@@ -45,7 +45,7 @@ cohub machine serve ./project            # a new Space named after the folder
 cohub machine serve ./project -s <space> # an existing local Space
 ```
 
-Each folder serves one Space. A folder linked by `cohub runtime up` keeps its Space; stop that Runtime with `cohub runtime down` first. The Space shows as **Serving** in Settings → Machines while the machine is online; **Can't open folder** shows the reason, such as a folder that was moved or one the computer has not allowed.
+Each folder serves one Space. A folder linked by `cohub runtime up` keeps its Space; stop that Runtime with `cohub runtime down` first. The Space shows as **Serving** in Library → Machines while the machine is online; **Can't open folder** shows the reason, such as a folder that was moved or one the computer has not allowed.
 
 A computer serves only folders allowed on it, and `cohub machine serve` allows the folder you serve. This limits which folders Cohub opens as Spaces; commands the agent runs are not confined to them. To serve a folder from another device with `cohub machine serve -m <machine> <path>`, allow it on that computer first:
 
@@ -54,7 +54,7 @@ cohub machine allow ~/projects      # this folder and everything in it
 cohub machine disallow ~/projects   # Spaces served from it go offline
 ```
 
-`cohub machine status` lists the folders a computer allows. While it is online, **Serve a folder** in Settings → Machines browses them and serves the one you pick as a new Space.
+`cohub machine status` lists the folders a computer allows. While it is online, **Serve a folder** in Library → Machines browses them and serves the one you pick as a new Space.
 
 `cohub machine unserve ./project` stops serving it. The Space and its Chats stay; it is offline until a machine serves it again.
 
@@ -69,7 +69,7 @@ The command runs on that computer, in the home folder of the user it runs Cohub 
 
 With `--async`, `cohub run` prints the Task Run ID and returns. `cohub tasks get <id>` shows how it ended and `cohub tasks stop <id>` stops it. A command an agent runs from a Chat shows among that Space's tasks, and the Chat hears when it ends.
 
-In **Settings → Machines**, enter `ls` and choose **Run**. You can follow the output or stop the command there. `cohub machine ls` lists names and availability for your machines and those shared with you. An authorized Chat agent can use it too. The computer keeps logs for the last 100 runs, up to 1 GiB each. Cohub keeps the last 64 KiB for when the computer is offline.
+In **Library → Machines**, enter `ls` and choose **Run**. You can follow the output or stop the command there. `cohub machine ls` lists names and availability for your machines and those shared with you. An authorized Chat agent can use it too. The computer keeps logs for the last 100 runs, up to 1 GiB each. Cohub keeps the last 64 KiB for when the computer is offline.
 
 ## Transfer a file
 
@@ -91,7 +91,7 @@ cohub machine allow-port 5173
 cohub machine display enable
 ```
 
-- In **Settings → Machines**, choose **Preview ports**, or run `cohub machine ports <machine>` elsewhere. Keep the 10-minute links private. Only HTTP GET and HEAD to `localhost` are supported, not WebSockets, POST or hot reload. Allow only trusted development servers. Revoke with `cohub machine disallow-port 5173`.
+- In **Library → Machines**, choose **Preview ports**, or run `cohub machine ports <machine>` elsewhere. Keep the 10-minute links private. Only HTTP GET and HEAD to `localhost` are supported, not WebSockets, POST or hot reload. Allow only trusted development servers. Revoke with `cohub machine disallow-port 5173`.
 - After confirming in the local terminal, choose **View screen**. Refresh the primary screen snapshot, click a point or type into the focused field. The OS must allow capture and input. Consent expires after an hour. Stop earlier with `cohub machine display disable`.
 
 ## Share a machine
@@ -101,9 +101,9 @@ cohub machine share <machine> @alex     # asks first; --yes skips the question
 cohub machine unshare <machine> @alex
 ```
 
-You can also choose **Share** on the machine in Settings → Machines. Sharing needs a username, set in General settings: the people you share with see the machine as `<your username>/<machine>`.
+You can also choose **Share** on the machine in Library → Machines. Sharing needs a username, set in General settings: the people you share with see the machine as `<your username>/<machine>`.
 
-They find it under **Shared with you** in Settings → Machines and in `cohub machine`. They can serve folders it allows as their own Spaces, with **Serve a folder** or `cohub machine serve -m <owner>/<machine> <path>`, and run commands on it with `cohub run -m <owner>/<machine>`. Their commands run as your user on that computer, with your user's access to all of its files, not only the allowed folders, including your Cohub sign-in and the machine's config; anyone they let prompt in their Spaces can also run commands on it. Share a machine only with people you would give that access.
+They find it under **Shared with you** in Library → Machines and in `cohub machine`. They can serve folders it allows as their own Spaces, with **Serve a folder** or `cohub machine serve -m <owner>/<machine> <path>`, and run commands on it with `cohub run -m <owner>/<machine>`. Their commands run as your user on that computer, with your user's access to all of its files, not only the allowed folders, including your Cohub sign-in and the machine's config; anyone they let prompt in their Spaces can also run commands on it. Share a machine only with people you would give that access.
 
 You see their Spaces and commands on your machine and can stop any of them. Stopping sharing, or `cohub machine leave <owner>/<machine>` on their side, stops their commands and takes their Spaces offline; the Spaces and their Chats stay.
 
@@ -115,4 +115,4 @@ You see their Spaces and commands on your machine and can stop any of them. Stop
 
 ## Remove a machine
 
-Remove it in Settings → Machines or with `cohub machine rm <name>`. Its Spaces stay, offline, and the computer is disconnected at once. Running `rm` on the computer itself also deletes its local credential.
+Remove it in Library → Machines or with `cohub machine rm <name>`. Its Spaces stay, offline, and the computer is disconnected at once. Running `rm` on the computer itself also deletes its local credential.

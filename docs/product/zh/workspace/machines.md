@@ -1,7 +1,7 @@
 ---
 title: 机器
 description: 将电脑与 Cohub 配对，把它的文件夹作为 Space 提供：Cohub 的 Agent 在云端处理这些文件夹，文件始终留在电脑上。
-seoDescription: 用 cohub machine up 将电脑与 Cohub 配对，经 Relay 把它的文件夹作为 Space 提供：Cohub 的 Agent 在云端处理这些文件夹，文件始终留在电脑上，电脑只发起出站连接；并可在设置 → 机器中查看在线状态、重命名或移除已配对的机器。
+seoDescription: 用 cohub machine up 将电脑与 Cohub 配对，经 Relay 把它的文件夹作为 Space 提供：Cohub 的 Agent 在云端处理这些文件夹，文件始终留在电脑上，电脑只发起出站连接；并可在资源库 → 机器中查看在线状态、重命名或移除已配对的机器。
 ---
 
 本页说明如何将电脑与 Cohub 配对、把它的文件夹作为 Space 提供、共享它，以及如何管理已配对的机器。Cohub 的 Agent 在云端运行并处理该文件夹；文件留在电脑上，电脑只发起出站连接。
@@ -15,7 +15,7 @@ npm install -g @neta-art/cohub-cli
 cohub machine up -d
 ```
 
-对于未登录的电脑（例如服务器），打开 **设置 → 机器**（`/settings/machines`）并选择 **获取配对码**，或在其他地方运行 `cohub machine pair`，然后在那台电脑上运行显示的命令：
+对于未登录的电脑（例如服务器），打开 **资源库 → 机器**（`/machines`）并选择 **获取配对码**，或在其他地方运行 `cohub machine pair`，然后在那台电脑上运行显示的命令：
 
 ```bash
 cohub machine up --pair ABCD-EFGH-JKMN
@@ -45,7 +45,7 @@ cohub machine serve ./project            # 以文件夹命名的新 Space
 cohub machine serve ./project -s <space> # 已有的本地 Space
 ```
 
-每个文件夹提供一个 Space。已用 `cohub runtime up` 关联的文件夹沿用原来的 Space，需先用 `cohub runtime down` 停止该 Runtime。机器在线时，该 Space 在设置 → 机器中显示为 **已提供**；**无法打开文件夹** 会附上原因，例如文件夹已被移动，或这台电脑尚未允许它。
+每个文件夹提供一个 Space。已用 `cohub runtime up` 关联的文件夹沿用原来的 Space，需先用 `cohub runtime down` 停止该 Runtime。机器在线时，该 Space 在资源库 → 机器中显示为 **已提供**；**无法打开文件夹** 会附上原因，例如文件夹已被移动，或这台电脑尚未允许它。
 
 电脑只提供在本机允许过的文件夹，`cohub machine serve` 会允许你提供的文件夹。这限制的是 Cohub 把哪些文件夹作为 Space 打开；Agent 运行的命令并不局限于这些文件夹。若要在其他设备上用 `cohub machine serve -m <机器> <路径>` 提供文件夹，请先在那台电脑上允许它：
 
@@ -54,7 +54,7 @@ cohub machine allow ~/projects      # 该文件夹及其中的一切
 cohub machine disallow ~/projects   # 从中提供的 Space 将离线
 ```
 
-`cohub machine status` 会列出电脑允许的文件夹。电脑在线时，可在设置 → 机器中选择 **提供文件夹** 浏览这些文件夹，并把选中的文件夹作为新 Space 提供。
+`cohub machine status` 会列出电脑允许的文件夹。电脑在线时，可在资源库 → 机器中选择 **提供文件夹** 浏览这些文件夹，并把选中的文件夹作为新 Space 提供。
 
 `cohub machine unserve ./project` 停止提供。Space 及其对话会保留，在再次由机器提供之前处于离线状态。
 
@@ -69,7 +69,7 @@ cohub run -m <机器> --async -- make render
 
 加上 `--async` 时，`cohub run` 打印任务 ID 后立即返回。用 `cohub tasks get <id>` 查看结果，用 `cohub tasks stop <id>` 停止它。Agent 在对话中运行的命令会出现在该 Space 的任务里，命令结束时会通知该对话。
 
-在 **设置 → 机器** 的命令框里输入 `ls`，选择 **运行** 即可查看实时输出或停止命令。`cohub machine ls` 列出自己和他人共享的机器及在线状态，获得授权的 Chat Agent 也可使用。机器保留最近 100 次命令的日志，每次最多 1 GiB；Cohub 保留最后 64 KiB，电脑离线时显示这部分。
+在 **资源库 → 机器** 的命令框里输入 `ls`，选择 **运行** 即可查看实时输出或停止命令。`cohub machine ls` 列出自己和他人共享的机器及在线状态，获得授权的 Chat Agent 也可使用。机器保留最近 100 次命令的日志，每次最多 1 GiB；Cohub 保留最后 64 KiB，电脑离线时显示这部分。
 
 ## 传输文件
 
@@ -91,7 +91,7 @@ cohub machine allow-port 5173
 cohub machine display enable
 ```
 
-- 在 **设置 → 机器** 选择 **预览端口**，或在其他设备上运行 `cohub machine ports <机器>`。链接有效 10 分钟，请勿转发。只支持 `localhost` 上的 HTTP GET 和 HEAD，不支持 WebSocket、表单提交或热更新。只允许可信开发服务。用 `cohub machine disallow-port 5173` 撤销。
+- 在 **资源库 → 机器** 选择 **预览端口**，或在其他设备上运行 `cohub machine ports <机器>`。链接有效 10 分钟，请勿转发。只支持 `localhost` 上的 HTTP GET 和 HEAD，不支持 WebSocket、表单提交或热更新。只允许可信开发服务。用 `cohub machine disallow-port 5173` 撤销。
 - 在本机终端确认屏幕授权后，选择 **查看屏幕**。可以刷新主屏快照、点击位置或向当前焦点输入文字，需要系统允许截屏和输入。授权一小时后过期，用 `cohub machine display disable` 可提前关闭。
 
 ## 共享机器
@@ -101,9 +101,9 @@ cohub machine share <机器> @alex     # 会先请你确认；--yes 跳过确认
 cohub machine unshare <机器> @alex
 ```
 
-也可以在设置 → 机器中对该机器选择 **共享**。共享需要用户名，请先在「通用」设置中设定：对方看到的机器名为 `<你的用户名>/<机器>`。
+也可以在资源库 → 机器中对该机器选择 **共享**。共享需要用户名，请先在「通用」设置中设定：对方看到的机器名为 `<你的用户名>/<机器>`。
 
-对方会在设置 → 机器的 **共享给你的** 和 `cohub machine` 中看到它。他们可以把它允许的文件夹作为自己的 Space 提供（用 **提供文件夹** 或 `cohub machine serve -m <所有者>/<机器> <路径>`），也可以用 `cohub run -m <所有者>/<机器>` 在上面运行命令。他们的命令以你在那台电脑上的用户身份执行，可访问该用户的全部文件（不限于允许的文件夹），包括你的 Cohub 登录信息与机器配置；对方允许在其 Space 中对话的人也可以在上面运行命令。只与你愿意给予这种访问权限的人共享。
+对方会在资源库 → 机器的 **共享给你的** 和 `cohub machine` 中看到它。他们可以把它允许的文件夹作为自己的 Space 提供（用 **提供文件夹** 或 `cohub machine serve -m <所有者>/<机器> <路径>`），也可以用 `cohub run -m <所有者>/<机器>` 在上面运行命令。他们的命令以你在那台电脑上的用户身份执行，可访问该用户的全部文件（不限于允许的文件夹），包括你的 Cohub 登录信息与机器配置；对方允许在其 Space 中对话的人也可以在上面运行命令。只与你愿意给予这种访问权限的人共享。
 
 你能看到他们在你机器上的 Space 和命令，并可以停止其中任何一个。停止共享，或对方运行 `cohub machine leave <所有者>/<机器>`，会停止他们的命令并让他们的 Space 离线；Space 及其对话会保留。
 
@@ -115,4 +115,4 @@ cohub machine unshare <机器> @alex
 
 ## 移除机器
 
-在设置 → 机器中或用 `cohub machine rm <name>` 移除。它的 Space 会保留并处于离线状态，电脑会立即断开。在该电脑上运行 `rm` 还会删除本地凭据。
+在资源库 → 机器中或用 `cohub machine rm <name>` 移除。它的 Space 会保留并处于离线状态，电脑会立即断开。在该电脑上运行 `rm` 还会删除本地凭据。

@@ -5,8 +5,7 @@ export type SettingsSection =
 	| "referrals"
 	| "billing"
 	| "rules"
-	| "byok"
-	| "machines";
+	| "byok";
 
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 	"general",
@@ -15,7 +14,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 	"referrals",
 	"rules",
 	"byok",
-	"machines",
 	"notifications",
 ];
 

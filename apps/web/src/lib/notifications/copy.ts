@@ -85,8 +85,7 @@ export function notificationHref(
 	if ("amountUsd" in notice.payload) return notificationPath(notice);
 	if ("byokProvider" in notice.payload && notice.payload.byokProvider)
 		return "/settings/byok";
-	if ("machine" in notice.payload && notice.payload.machine)
-		return "/settings/machines";
+	if ("machine" in notice.payload && notice.payload.machine) return "/machines";
 	if (notice.spaceId && notice.sessionId)
 		return buildSpaceSessionRoute(notice.spaceId, notice.sessionId);
 	return notice.spaceId ? buildSpaceRootRoute(notice.spaceId) : "/spaces/inbox";
