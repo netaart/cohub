@@ -18,7 +18,7 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 def request(path, payload=None):
     req = urllib.request.Request(BASE + path, headers={
-        'Authorization': 'token ' + os.environ['GITEA_DEPLOY_TOKEN'],
+        'Authorization': 'token ' + os.environ['GITEA_PAT'],
         'Content-Type': 'application/json',
     }, data=json.dumps(payload).encode() if payload else None)
     with urllib.request.build_opener(NoRedirect).open(req, timeout=15) as response:
@@ -26,8 +26,8 @@ def request(path, payload=None):
 
 
 def main():
-    if not os.environ.get('GITEA_DEPLOY_TOKEN'):
-        sys.exit('Missing GITEA_DEPLOY_TOKEN for Gateway Dev')
+    if not os.environ.get('GITEA_PAT'):
+        sys.exit('Missing GITEA_PAT for Gateway Dev')
     inputs = {'commit': os.environ['GITHUB_SHA'], 'digest': os.environ['IMAGE_DIGEST'],
               'build': os.environ['GITHUB_RUN_NUMBER'], 'mode': os.environ['RELEASE_MODE']}
     for key, pattern in [('commit', '[a-f0-9]{40}'), ('digest', 'sha256:[a-f0-9]{64}'),
@@ -67,4 +67,6 @@ if __name__ == '__main__':
     try:
         main()
     except urllib.error.HTTPError as exc:
+        if exc.code in (401, 403, 404):
+            sys.exit(f'Gitea HTTP {exc.code}: check GITEA_PAT access to cohub-deploy Actions and gateway-dev.yml')
         sys.exit(f'Gitea HTTP {exc.code} on {exc.url.split("?")[0]}')

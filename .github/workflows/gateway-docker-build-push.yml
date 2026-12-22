@@ -108,7 +108,7 @@ jobs:
           sparse-checkout: .github/scripts
       - name: Deploy Gateway Dev and wait for rollout
         env:
-          GITEA_DEPLOY_TOKEN: ${{ secrets.GITEA_DEPLOY_TOKEN }}
+          GITEA_PAT: ${{ secrets.GITEA_PAT }}
           IMAGE_DIGEST: ${{ needs.build-and-push.outputs.image_digest }}
           RELEASE_MODE: deploy
         run: python3 .github/scripts/gateway-dev.py
