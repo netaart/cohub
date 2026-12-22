@@ -78,3 +78,68 @@ test("the approval broker waits for a decision and declines otherwise", async ()
   broker.connect(async () => { throw new Error("Unsupported native sync event"); });
   assert.equal(await broker.request("s", "t", request, new AbortController().signal), "decline", "an old server declines at once");
 });
+
+test("Codex questions ask the Turn's sender, refuse secrets, and survive a lost connection", async () => {
+  const { answerCodexQuestion } = await import("../src/runtime/harnesses/codex-approval.js");
+  const { AskBroker } = await import("../src/runtime/native/asks.js");
+  const broker = new AskBroker();
+  const turn = input({ sessionId: "11111111-1111-4111-8111-111111111111", turnId: "22222222-2222-4222-8222-222222222222" });
+  const question = { id: "mode", header: "Mode", question: "Plan first?", isOther: true, options: [{ label: "Plan", description: "Write a plan" }, { label: "Build", description: "Start now" }] };
+  const signal = new AbortController().signal;
+  assert.deepEqual(await answerCodexQuestion({ itemId: "item", questions: [question] }, turn, broker, signal), { refused: "Asking requires a connected Cohub Runtime" });
+  assert.match(JSON.stringify(await answerCodexQuestion({ itemId: "item", questions: [{ ...question, isSecret: true }] }, turn, broker, signal)), /secrets/);
+
+  const asked: string[] = [];
+  broker.connect(async (event) => {
+    if (event.type === "ask") asked.push(event.toolCallId);
+    return { ask: { id: "ask-1", status: "pending", cancelReason: null, answers: null, expiresAt: null } };
+  });
+  const reply = answerCodexQuestion({ itemId: "item", questions: [question] }, turn, broker, signal);
+  await new Promise((resolve) => setImmediate(resolve));
+  broker.connect(null);
+  // The answer arrived while disconnected; asking again on reconnect reads it.
+  broker.connect(async () => ({ ask: { id: "ask-1", status: "answered", cancelReason: null, answers: { q1: { type: "choice", choice: "1", text: "keep it short" } }, expiresAt: null } }));
+  assert.deepEqual(await reply, { answers: { mode: { answers: ["Plan", "keep it short"] } } });
+  assert.deepEqual(asked, ["item"]);
+});
+
+test("the ask broker asks again after a connection lost mid-request, and re-checks a lost push", async () => {
+  const { AskBroker } = await import("../src/runtime/native/asks.js");
+  const broker = new AskBroker(20);
+  const call = { sessionId: "s", turnId: "t", toolCallId: "c", ask: { questions: { q1: { type: "noul" as const, instructions: "Go?" } } } };
+  const pending = { ask: { id: "ask-2", status: "pending", cancelReason: null, answers: null, expiresAt: null } };
+  broker.connect(async () => { broker.connect(null); throw new Error("Runtime native channel disconnected"); });
+  const outcome = broker.ask(call, new AbortController().signal);
+  await new Promise((resolve) => setImmediate(resolve));
+  let reads = 0;
+  // Back online: the Ask opens, its push is lost, and a re-check reads the answer.
+  broker.connect(async () => ++reads < 3 ? pending : { ask: { ...pending.ask, status: "answered", answers: { q1: { type: "noul", noul: true } } } });
+  assert.deepEqual(await outcome, { status: "answered", answers: { q1: { type: "noul", noul: true } } });
+  broker.connect(async () => { throw new Error("Turn is not running"); });
+  await assert.rejects(broker.ask(call, new AbortController().signal), /Turn is not running/, "a refusal on a live connection is final");
+
+  // Only the server says it expired: an answer given before the deadline counts, even read after reconnecting.
+  const late = new AskBroker(60_000);
+  late.connect(async () => ({ ask: { ...pending.ask, expiresAt: new Date(Date.now() + 30).toISOString() } }));
+  const lateOutcome = late.ask(call, new AbortController().signal);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  late.connect(null);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  late.connect(async () => ({ ask: { ...pending.ask, status: "answered", answers: { q1: { type: "noul", noul: false } } } }));
+  assert.deepEqual(await lateOutcome, { status: "answered", answers: { q1: { type: "noul", noul: false } } });
+
+  const unanswered = new AskBroker(60_000);
+  let checks = 0;
+  unanswered.connect(async () => ({ ask: { ...pending.ask, status: ++checks > 1 ? "expired" : "pending", expiresAt: new Date(Date.now() + 30).toISOString() } }));
+  assert.deepEqual(await unanswered.ask(call, new AbortController().signal), { status: "expired" });
+
+  // An outcome that cannot be read past the deadline ends the wait with an error, never a guess.
+  const refused = new AskBroker(10, 30);
+  let first = true;
+  refused.connect(async () => {
+    if (!first) throw new Error("Turn is not running");
+    first = false;
+    return { ask: { ...pending.ask, expiresAt: new Date(Date.now() + 20).toISOString() } };
+  });
+  await assert.rejects(refused.ask(call, new AbortController().signal), /cohub ask get ask-2/);
+});

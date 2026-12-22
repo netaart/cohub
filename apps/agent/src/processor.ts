@@ -338,22 +338,29 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
         if (fileVisibility !== "full") throw new Error("Local Harness requires full workspace access");
         await checkAbort();
         activeTurn.preparing = false;
-        await executeRemoteHarnessTurn({
-          spaceId: data.spaceId,
-          sessionId: data.sessionId,
-          batch,
-          actorUserId,
-          accessMode,
-          requestedThinkingLevel: resolveRequestedThinkingLevel(ownerMeta),
-          approvalMode: isApprovalMode(ownerMeta.approvalMode) ? ownerMeta.approvalMode : undefined,
-          requestedServiceTier: typeof ownerMeta.requestedServiceTier === "string" ? ownerMeta.requestedServiceTier : null,
-          harness: requestedHarness,
-          provider: typeof ownerMeta.provider === "string" ? ownerMeta.provider : null,
-          model: typeof ownerMeta.model === "string" ? ownerMeta.model : null,
-          requestId,
-          abortSignal: signal,
-          leaseSignal: lock.signal,
-        });
+        try {
+          await executeRemoteHarnessTurn({
+            spaceId: data.spaceId,
+            sessionId: data.sessionId,
+            batch,
+            actorUserId,
+            accessMode,
+            requestedThinkingLevel: resolveRequestedThinkingLevel(ownerMeta),
+            approvalMode: isApprovalMode(ownerMeta.approvalMode) ? ownerMeta.approvalMode : undefined,
+            requestedServiceTier: typeof ownerMeta.requestedServiceTier === "string" ? ownerMeta.requestedServiceTier : null,
+            harness: requestedHarness,
+            provider: typeof ownerMeta.provider === "string" ? ownerMeta.provider : null,
+            model: typeof ownerMeta.model === "string" ? ownerMeta.model : null,
+            requestId,
+            abortSignal: signal,
+            leaseSignal: lock.signal,
+          });
+        } catch (error) {
+          // An uncertain outcome may still be waiting on the person; recovery decides.
+          if (!(error instanceof RuntimeExecutionUncertainError)) await closeLocalTurnAsks(data.sessionId, batch.ownerTurn.id);
+          throw error;
+        }
+        await closeLocalTurnAsks(data.sessionId, batch.ownerTurn.id);
         terminalHandled = true;
         drainReason = "remote_turn_complete";
         return { ownerTurnId: batch.ownerTurn.id, mergedTurnIds: batch.mergedTurns.map((turn) => turn.id), userMessageCount: batch.turns.length };
@@ -828,6 +835,12 @@ export async function processAgentTurnJob(job: Job<AgentTurnJobData>) {
   // BullMQ uses this sentinel for manual delays. Capacity waits are successful spans.
   if (result instanceof DelayedError) throw result;
   return result;
+}
+
+/** A local Harness waits in place, so its Asks close with the Turn, as a steer or a stop. */
+function closeLocalTurnAsks(sessionId: string, turnId: string) {
+  const abort = getActiveAbortEvent(turnId);
+  return closeTurnAsks(sessionId, turnId, abort?.reason === "interrupt" && abort.continuedByTurnId ? "steered" : "stopped");
 }
 
 async function closeTurnAsks(sessionId: string, turnId: string, reason: "steered" | "stopped") {

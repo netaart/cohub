@@ -15,7 +15,7 @@ import {
 import { codexTranslator } from "../native/translate.js";
 import { codexRateLimits } from "../provider-limits.js";
 import { atLeast, harnessVersion } from "../native/version.js";
-import { codexApprovalMode, codexApprovalModes, codexApprovalRequest, codexDecision, resolveCodexApproval } from "./codex-approval.js";
+import { answerCodexQuestion, CODEX_USER_INPUT, codexApprovalMode, codexApprovalModes, codexApprovalRequest, codexDecision, resolveCodexApproval } from "./codex-approval.js";
 import { array, closeHost, harnessCommand, inlineImage, sessionEnvironment, text, turnEnvironment } from "./process.js";
 import { configFilesIn, configuredHost, readConfigs, type ConfiguredEndpoints } from "./endpoints.js";
 import { catalogCommand, listedCommands } from "./commands.js";
@@ -144,6 +144,12 @@ async function runCodex(executor: Executor, turn: HarnessTurn): Promise<HarnessR
         if (event.id != null) {
           // A terminal user's requests on the shared server are theirs to answer.
           if (codex.shared && (params.threadId !== threadId || nativeTurnId && params.turnId !== nativeTurnId)) return;
+          if (event.method === CODEX_USER_INPUT) {
+            const requestId = event.id;
+            void answerCodexQuestion(params, input, executor.asks, signal)
+              .then((reply) => "answers" in reply ? codex.respond(requestId, reply) : codex.refuse(requestId, reply.refused));
+            return;
+          }
           const request = codexApprovalRequest(event.method, params, changedPaths.get(text(params.itemId)));
           // A platform read-only Turn is never widened, whoever approves.
           if (!request || input.accessMode === "read_only" || !executor.approvals.available) { codex.refuse(event.id, "Approval requires an interactive local client"); return; }

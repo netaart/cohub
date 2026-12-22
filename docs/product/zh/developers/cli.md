@@ -168,7 +168,7 @@ cohub -s <spaceId> prompt --cron "0 9 * * 1" --timezone Asia/Shanghai "Weekly re
 
 ## 向人提问
 
-`cohub ask` 在 Chat 里向你提问，并在那里等你回答。问题格式与 `cohub decision` 相同（`noul`、`choice`、`score`，最多 10 个）；每个问题也都可以用自己的话回答。
+`cohub ask` 在 Chat 里向你提问，并在那里等你回答。问题格式与 `cohub decision` 相同（`noul`、`choice`、`score`，最多 10 个）；每个问题也都可以用自己的话回答。选择题可以为每个选项附说明（`details`），也可以允许多选（`multiple: true`）。
 
 ```bash
 cohub ask 'Generating 10 videos costs about $20.' --title "Continue?" \

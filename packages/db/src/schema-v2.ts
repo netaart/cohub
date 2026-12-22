@@ -1699,7 +1699,7 @@ export const sessionAsks = v2.table(
     sessionPendingIdx: index("v2_idx_session_asks_session_pending").on(table.sessionId, table.createdAt).where(sql`${table.status} = 'pending'`),
     sessionCreatedIdx: index("v2_idx_session_asks_session_created").on(table.sessionId, table.createdAt.desc()),
     pendingExpiryIdx: index("v2_idx_session_asks_pending_expiry").on(table.expiresAt).where(sql`${table.status} = 'pending' and ${table.expiresAt} is not null`),
-    turnCallIdx: uniqueIndex("v2_uidx_session_asks_turn_call").on(table.turnId, table.toolCallId).where(sql`${table.continuation} = 'suspend'`),
+    turnCallIdx: uniqueIndex("v2_uidx_session_asks_turn_call").on(table.turnId, table.toolCallId).where(sql`${table.continuation} in ('suspend', 'live')`),
     openPermitIdx: index("v2_idx_session_asks_open_permit").on(table.sessionId, table.subjectDigest).where(sql`${table.subjectDigest} is not null and ${table.consumedAt} is null`),
     continuationPendingIdx: index("v2_idx_session_asks_continuation_pending").on(table.updatedAt).where(sql`${table.continuationStatus} = 'pending'`),
     stalledIdx: index("v2_idx_session_asks_stalled").on(table.sessionId).where(sql`${table.continuationStatus} in ('blocked', 'failed')`),

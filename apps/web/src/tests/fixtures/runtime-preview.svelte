@@ -447,6 +447,38 @@ const askCases: Record<string, Ask[]> = {
 	blocked: [
 		stalledAsk("blocked", "Over budget: needs 2,000 credits, 1,200 left."),
 	],
+	native: [
+		{
+			...fixtureAsk,
+			id: "66666666-6666-4666-8666-666666666677",
+			title: null,
+			state: undefined,
+			continuation: { kind: "live", status: null, turnId: null, error: null },
+			expiresAt: new Date(approvalAt + 30 * 60_000).toISOString(),
+			questions: {
+				q1: {
+					type: "choice",
+					instructions: "Which output format should the report use?",
+					criteria: { 1: "Summary", 2: "Detailed" },
+					details: {
+						1: "One page, key numbers only",
+						2: "Every table with notes",
+					},
+				},
+				q2: {
+					type: "choice",
+					instructions: "Which sections should I include?",
+					criteria: {
+						1: "Introduction",
+						2: "Methods",
+						3: "Results",
+						4: "Conclusion",
+					},
+					multiple: true,
+				},
+			},
+		},
+	],
 	error: [{ ...fixtureAsk, id: "66666666-6666-4666-8666-666666666676" }],
 	mixed: [fixtureAsk],
 };

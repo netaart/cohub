@@ -3,12 +3,13 @@ import {
   ASK_WAIT_DEFAULT_MS,
   ASK_WAITING_EXIT_CODE,
   describeAskAnswer,
+  formatAskOutcome,
   formatAskWaiting,
   isAskStalled,
   type Ask,
   type AskAnswer,
   type CreateAskInput,
-  type DecisionQuestion,
+  type AskQuestion,
 } from "@neta-art/cohub";
 import type { Command } from "commander";
 import { createClient } from "../client.js";
@@ -31,12 +32,12 @@ async function sessionClient(command: Command, opts: SessionOptions) {
   return createClient().space(spaceId).session(sessionId);
 }
 
-function questionLine(key: string, question: DecisionQuestion) {
-  const options = question.type === "choice"
-    ? Object.entries(question.criteria).map(([choice, label]) => `${choice}=${label}`).join(", ")
-    : question.type === "score"
-      ? question.criteria.map((label, index) => `${index}=${label}`).join(", ")
-      : "yes, no";
+function questionLine(key: string, question: AskQuestion) {
+  if (question.type === "choice") {
+    const options = Object.entries(question.criteria).map(([choice, label]) => `    ${choice}=${label}${question.details?.[choice] ? ` — ${question.details[choice]}` : ""}`);
+    return `  ${key} (${question.multiple ? "choices, comma-separated" : "choice"}): ${question.instructions}\n${options.join("\n")}`;
+  }
+  const options = question.type === "score" ? question.criteria.map((label, index) => `${index}=${label}`).join(", ") : "yes, no";
   return `  ${key} (${question.type}): ${question.instructions}\n    ${options}`;
 }
 
@@ -81,10 +82,16 @@ async function runAsk(command: Command, words: string[], opts: AskOptions) {
       process.exitCode = ASK_WAITING_EXIT_CODE;
       return;
     }
-    const wait = opts.wait || Boolean(agentTurnId());
-    const ask = wait && created.status === "pending" ? await session.getAsk(created.id, { wait: true, timeoutMs: waitTimeout(opts) }) : created;
+    // A local Harness's Turn waits here until the person settles the Ask, which closes with its Turn.
+    const live = created.continuation.kind === "live";
+    const wait = opts.wait || live || Boolean(agentTurnId());
+    const timeoutMs = live && !opts.timeoutMs && created.expiresAt ? Math.max(0, Date.parse(created.expiresAt) - Date.now()) + 5_000 : waitTimeout(opts);
+    // A tool timeout may cut the wait short; the id lets the agent read the answer later.
+    if (live && created.status === "pending") console.error(`${formatAskWaiting(created.id)} If this stops early, run \`cohub ask get ${created.id} --wait\`.`);
+    const ask = wait && created.status === "pending" ? await session.getAsk(created.id, { wait: true, timeoutMs }) : created;
     if (jsonRequested(opts)) return outJson(ask);
     if (ask.status === "answered") return printAsk(ask);
+    if (live && ask.status !== "pending") return error(formatAskOutcome(ask), ask.id);
     if (ask.status !== "pending") return error(`Ask ${ask.status}`, ask.id);
     ok(`${wait ? "Still waiting" : "Asked"} — ${ask.id}; read it with \`cohub ask get ${ask.id} --wait\``);
   } catch (e: unknown) {
@@ -95,7 +102,7 @@ async function runAsk(command: Command, words: string[], opts: AskOptions) {
 const YES = new Set(["yes", "y", "true", "1"]);
 const NO = new Set(["no", "n", "false", "0"]);
 
-export function parseAnswers(questions: Record<string, DecisionQuestion>, pairs: string[], texts: string[]): Record<string, AskAnswer> {
+export function parseAnswers(questions: Record<string, AskQuestion>, pairs: string[], texts: string[]): Record<string, AskAnswer> {
   const split = (pair: string, flag: string) => {
     const at = pair.indexOf("=");
     if (at <= 0) return error(`Invalid ${flag}`, `Use key=value, got ${pair}`);
@@ -106,11 +113,16 @@ export function parseAnswers(questions: Record<string, DecisionQuestion>, pairs:
   const answers: Record<string, AskAnswer> = {};
   for (const pair of pairs) {
     const [key, value] = split(pair, "answer");
-    const question = questions[key] as DecisionQuestion;
+    const question = questions[key] as AskQuestion;
     if (question.type === "noul") {
       const word = value.toLowerCase();
       if (!YES.has(word) && !NO.has(word)) return error("Invalid answer", `${key} takes yes or no`);
       answers[key] = { type: "noul", noul: YES.has(word) };
+    } else if (question.type === "choice" && question.multiple) {
+      const choices = [...new Set(value.split(",").map((choice) => choice.trim()).filter(Boolean))];
+      const unknown = choices.find((choice) => !Object.hasOwn(question.criteria, choice));
+      if (!choices.length || unknown !== undefined) return error("Invalid answer", `${key} takes any of: ${Object.keys(question.criteria).join(", ")}, comma-separated`);
+      answers[key] = { type: "choices", choices };
     } else if (question.type === "choice") {
       if (!Object.hasOwn(question.criteria, value)) return error("Invalid answer", `${key} takes one of: ${Object.keys(question.criteria).join(", ")}`);
       answers[key] = { type: "choice", choice: value };

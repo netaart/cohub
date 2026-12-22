@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { askAnswersSchema, createAskSchema } from "../ask.js";
 import { contentBlockSchema } from "../core/content-schema.js";
 import { modelThinkingLevelSchema } from "../model/thinking.js";
 import { turnRequestsSchema } from "../model/metrics.js";
@@ -175,6 +176,8 @@ export const nativeRuntimeEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("approval"), sessionId: id, turnId: id, approval: runtimeApprovalSchema }).strict(),
   /** The Runtime stopped waiting: decided, timed out, or the Turn ended. */
   z.object({ type: z.literal("approval.closed"), sessionId: id, turnId: id, approvalId: id }).strict(),
+  /** A Harness asks the person who sent the Turn; asking again for the same call returns the same Ask. */
+  z.object({ type: z.literal("ask"), sessionId: id, turnId: id, toolCallId: z.string().min(1).max(255), ask: createAskSchema }).strict(),
   z.object({ type: z.literal("task"), input: nativeTaskSchema }).strict(),
   z.object({ type: z.literal("tasks"), input: nativeTasksSchema }).strict(),
 ]);
@@ -199,6 +202,15 @@ export const runtimeApprovalDecisionSchema = z.object({
 export type RuntimeApprovalDecision = z.infer<typeof runtimeApprovalDecisionSchema>;
 /** Every Gateway listens; the one holding the Space's Runtime forwards the decision. */
 export const RUNTIME_APPROVAL_CHANNEL = "pubsub:runtime:approval_decision";
+/** Pushed to the Runtime: a person answered or dismissed a local Harness's Ask. Expiry needs no push. */
+export const runtimeAskSettledSchema = z.object({
+  type: z.literal("runtime.ask.settled"), spaceId: id, sessionId: id, turnId: id, askId: id,
+  status: z.enum(["answered", "cancelled"]),
+  cancelReason: z.enum(["dismissed", "steered", "stopped"]).nullable(),
+  answers: askAnswersSchema.nullable(),
+}).strict();
+export type RuntimeAskSettled = z.infer<typeof runtimeAskSettledSchema>;
+export const RUNTIME_ASK_CHANNEL = "pubsub:runtime:ask_settled";
 export const runtimeApprovalsKey = (spaceId: string, sessionId: string) => `runtime:approvals:${spaceId}:${sessionId}`;
 
 export const NATIVE_SYNC_SOURCE = "native_client" as const;

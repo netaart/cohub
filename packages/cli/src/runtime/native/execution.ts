@@ -8,6 +8,7 @@ import type { HarnessExecutables, HarnessResult, HarnessRun, HarnessTurn } from 
 import type { WarmHosts } from "../harnesses/warm-hosts.js";
 import type { HarnessLimits } from "../limits.js";
 import type { ApprovalBroker } from "./approvals.js";
+import type { AskBroker } from "./asks.js";
 import type { CodexShared } from "./codex-link.js";
 import type { NativeIngest } from "./ingest.js";
 import type { PiLink } from "./pi-link.js";
@@ -26,6 +27,7 @@ export type Executor = {
   pi: PiLink;
   codex: CodexShared;
   approvals: ApprovalBroker;
+  asks: AskBroker;
   warm: WarmHosts;
   piExtension: string;
   limits: HarnessLimits;

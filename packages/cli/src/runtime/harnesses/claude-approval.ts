@@ -1,7 +1,10 @@
+import { randomUUID } from "node:crypto";
 import { APPROVAL_DECISIONS, APPROVAL_MODES, type ApprovalMode, type RuntimeTurnInput } from "@neta-art/cohub";
 import { record, type JsonRecord } from "../json-rpc.js";
 import type { ApprovalBroker, ApprovalRequest } from "../native/approvals.js";
+import type { AskBroker } from "../native/asks.js";
 import { array, text } from "./process.js";
+import { nativeAnswers, nativeAsk, unansweredReason } from "./questions.js";
 
 const PERMISSION_MODES: Record<ApprovalMode, string | null> = { inherit: null, auto: "auto", full_access: "bypassPermissions", read_only: "plan" };
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
@@ -181,4 +184,28 @@ export async function answerClaudeApproval(request: JsonRecord, input: RuntimeTu
   if (decision !== "accept_for_session") return allow;
   grants.add(input.sessionId, asked.grants);
   return asked.updates.length ? { ...allow, updatedPermissions: asked.updates } : allow;
+}
+
+/**
+ * `AskUserQuestion` asks the person who sent the Turn. Answers go back keyed by question text, as Claude
+ * Code expects. No answer is a plain denial the model reads; an interrupt would fail the Turn.
+ */
+export async function answerClaudeQuestion(request: JsonRecord, input: RuntimeTurnInput, asks: AskBroker, signal: AbortSignal): Promise<JsonRecord> {
+  const original = record(request.input);
+  const questions = array(original.questions).map(record);
+  const ask = nativeAsk(questions.map((question) => ({
+    key: text(question.question),
+    question: text(question.question),
+    options: array(question.options).map(record).map((option) => ({ label: text(option.label), description: text(option.description) })),
+    multiple: question.multiSelect === true,
+  })));
+  if (!ask) return { behavior: "deny", message: "Cohub cannot show these questions; ask in your reply instead" };
+  try {
+    const outcome = await asks.ask({ sessionId: input.sessionId, turnId: input.turnId, toolCallId: text(request.tool_use_id) || randomUUID(), ask }, signal);
+    if (outcome.status !== "answered") return { behavior: "deny", message: unansweredReason(outcome) };
+    const values = nativeAnswers(ask, outcome.answers);
+    return { behavior: "allow", updatedInput: { ...original, answers: Object.fromEntries(questions.map((question, index) => [text(question.question), (values[index] ?? []).join(", ")])) } };
+  } catch (error) {
+    return { behavior: "deny", message: error instanceof Error ? error.message : String(error) };
+  }
 }

@@ -434,6 +434,7 @@ export async function runRuntime(config: RuntimeLaunch, onState: (status: Runtim
       onNativeStop: (stop) => { native.stop(stop.sessionId, stop.turnId); },
       onNativeTaskStop: ({ harness, nativeSessionId, taskId }) => { native.tasks.stop({ harness, nativeSessionId, taskId }); },
       onApprovalDecision: (decision) => { native.executor.approvals.decide(decision); },
+      onAskSettled: (settled) => { native.executor.asks.settle(settled); },
       onNativeChannel: (send, features) => {
         native.connect(send, features);
         if (!importRequested) return;

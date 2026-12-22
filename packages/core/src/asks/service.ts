@@ -3,6 +3,7 @@ import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import { BillingAccessBlockedError } from "@cohub/billing";
 import { sessionAsks, sessionTurns, spaceSessions, spaces } from "@cohub/db";
 import {
+  ASK_LIVE_TTL_MS,
   ASK_MAX_PENDING_PER_SESSION,
   ASK_MAX_PER_SUBMISSION,
   askAnswersError,
@@ -41,6 +42,8 @@ const CONTINUE_ATTEMPTS = 5;
 const CONTINUE_RETRY_AFTER_MS = 2 * 60_000;
 const WAKE_RETRY_AFTER_MS = 60_000;
 const STALLED = ["blocked", "failed"] as const;
+/** Asks bound to their Turn: they close when it ends. */
+const TURN_BOUND = ["suspend", "live"] as const;
 const HELD_RETENTION_MS = 7 * 24 * 60 * 60_000;
 const SWEEP_BATCH = 200;
 
@@ -128,7 +131,7 @@ export async function readAskSummaries(db: Database, sessionIds: readonly string
 export async function cancelTurnAsks(db: Pick<Database, "update">, input: { turnId: string; reason: Exclude<AskCancelReason, "dismissed">; by: string | null }) {
   return db.update(sessionAsks)
     .set({ status: "cancelled", cancelReason: input.reason, cancelledBy: input.by, updatedAt: new Date() })
-    .where(and(eq(sessionAsks.turnId, input.turnId), eq(sessionAsks.continuation, "suspend"), eq(sessionAsks.status, "pending")))
+    .where(and(eq(sessionAsks.turnId, input.turnId), inArray(sessionAsks.continuation, [...TURN_BOUND]), eq(sessionAsks.status, "pending")))
     .returning({ id: sessionAsks.id, spaceId: sessionAsks.spaceId, sessionId: sessionAsks.sessionId });
 }
 
@@ -140,6 +143,8 @@ export type AskServiceDependencies = {
   wakeSession(target: SessionTarget): Promise<unknown>;
   notify?(items: NotificationSendItem[]): Promise<unknown>;
   onChanged?(session: SessionTarget): Promise<unknown>;
+  /** A person answered or dismissed an Ask a local Harness waits on. */
+  onLiveSettled?(ask: AskRow): Promise<unknown>;
   claimToolCall?(toolCallId: string): Promise<boolean>;
   logger?: Pick<Console, "warn">;
 };
@@ -154,6 +159,8 @@ export type CreateAskInput = AskQuestionSet & {
   initiator: SessionInitiator;
   title?: string | null;
   expiresInMs?: number | null;
+  /** A local Harness waits in place for the person who sent its Turn. */
+  live?: { answererId: string };
   gate?: { path: string; digest: string; quoteUsd: number | null; data: unknown };
 };
 
@@ -192,6 +199,10 @@ export function createAskService(deps: AskServiceDependencies) {
   function settled(row: AskRow) {
     changed(row);
     if (row.continuation === "suspend") wake(row);
+    if (row.continuation === "live" && row.toolCallId) {
+      void Promise.resolve(deps.onLiveSettled?.(row))
+        .catch((error: unknown) => logger.warn("[Asks] failed to tell the Runtime; it asks again on reconnect", { askId: row.id, error }));
+    }
     if (row.continuation === "resume" && row.continuationStatus === "pending") return enqueue(row.id);
   }
 
@@ -203,14 +214,15 @@ export function createAskService(deps: AskServiceDependencies) {
     : Promise.resolve(true);
 
   async function create(input: CreateAskInput): Promise<Ask> {
-    const findSuspending = () => deps.db.select().from(sessionAsks)
-      .where(and(eq(sessionAsks.turnId, input.turnId ?? ""), eq(sessionAsks.toolCallId, input.toolCallId ?? ""), eq(sessionAsks.continuation, "suspend")))
+    const findForCall = (continuation: "suspend" | "live") => deps.db.select().from(sessionAsks)
+      .where(and(eq(sessionAsks.turnId, input.turnId ?? ""), eq(sessionAsks.toolCallId, input.toolCallId ?? ""), eq(sessionAsks.continuation, continuation)))
       .limit(1);
     const findWaitingGate = async (digest: string) => (await deps.db.select().from(sessionAsks)
       .where(and(eq(sessionAsks.sessionId, input.sessionId), eq(sessionAsks.subjectDigest, digest), open())).limit(1))[0];
     const fromCall = Boolean(input.turnId && input.toolCallId);
+    const { live } = input;
     if (fromCall) {
-      const [existing] = await findSuspending();
+      const [existing] = await findForCall(live ? "live" : "suspend");
       if (existing) return toAsk(existing, input.userId);
     } else if (input.gate) {
       const waiting = await findWaitingGate(input.gate.digest);
@@ -223,7 +235,8 @@ export function createAskService(deps: AskServiceDependencies) {
     };
     const tooMany = () => new AskError(`This chat already has ${ASK_MAX_PENDING_PER_SESSION} open questions; cancel one first`, 429, "too_many_asks");
     if (await full(deps.db)) throw tooMany();
-    const suspends = fromCall && await claimToolCall(input.toolCallId as string);
+    const suspends = fromCall && !live && await claimToolCall(input.toolCallId as string);
+    const expiresInMs = live ? Math.min(input.expiresInMs ?? ASK_LIVE_TTL_MS, ASK_LIVE_TTL_MS) : input.expiresInMs;
     if (fromCall && !suspends && input.gate) {
       const waiting = await findWaitingGate(input.gate.digest);
       if (waiting) return toAsk(waiting, input.userId);
@@ -240,7 +253,7 @@ export function createAskService(deps: AskServiceDependencies) {
         requestSource: input.requestSource,
         initiator: input.initiator,
         requestedBy: input.userId,
-        answererId: input.userId,
+        answererId: live?.answererId ?? input.userId,
         title: input.title ?? null,
         state: input.state ?? null,
         questions: input.questions,
@@ -250,12 +263,12 @@ export function createAskService(deps: AskServiceDependencies) {
           subjectDigest: input.gate.digest,
           heldResume: { data: input.gate.data },
         } : {}),
-        continuation: suspends ? "suspend" : "none",
-        expiresAt: input.expiresInMs ? new Date(Date.now() + input.expiresInMs) : null,
+        continuation: live ? "live" : suspends ? "suspend" : "none",
+        expiresAt: expiresInMs ? new Date(Date.now() + expiresInMs) : null,
       }).onConflictDoNothing().returning();
     });
-    if (!row && suspends) {
-      const [raced] = await findSuspending();
+    if (!row && (suspends || live)) {
+      const [raced] = await findForCall(live ? "live" : "suspend");
       if (raced) return toAsk(raced, input.userId);
     }
     return toAsk(await inserted(row), input.userId);
@@ -456,7 +469,7 @@ export function createAskService(deps: AskServiceDependencies) {
       .limit(SWEEP_BATCH);
     for (const row of stranded) wake(row);
 
-    const orphan = and(eq(sessionAsks.status, "pending"), eq(sessionAsks.continuation, "suspend"), exists(deps.db.select({ id: sessionTurns.id }).from(sessionTurns)
+    const orphan = and(eq(sessionAsks.status, "pending"), inArray(sessionAsks.continuation, [...TURN_BOUND]), exists(deps.db.select({ id: sessionTurns.id }).from(sessionTurns)
       .where(and(eq(sessionTurns.id, sessionAsks.turnId), inArray(sessionTurns.status, [...SETTLED_TURN_STATUSES])))));
     const orphaned = await deps.db.update(sessionAsks).set({ status: "cancelled", cancelReason: "stopped", cancelledBy: null, updatedAt: now })
       .where(and(orphan, batch(orphan)))
