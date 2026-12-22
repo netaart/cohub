@@ -35,7 +35,15 @@ export type PromptHookRequest = {
   replyActions?: ChannelReplyAction[];
 };
 
-export type PromptHookContext = {
+/** What a hook can word its question by. */
+export type HookAudience = {
+  /** The language the user reads Cohub in, or null when unknown. */
+  locale: string | null;
+  /** The environment the client sent with the prompt, or null without one. */
+  env: Record<string, string> | null;
+};
+
+export type PromptHookContext = HookAudience & {
   spaceId: string;
   sessionId: string;
   userId: string;
@@ -55,7 +63,7 @@ export type PromptHookInput = {
   ask?: { id: string; answers: Record<string, AskAnswer>; answeredBy: string; data: unknown };
 };
 
-export type GenerationHookContext = {
+export type GenerationHookContext = HookAudience & {
   spaceId: string;
   sessionId: string | null;
   turnId: string | null;

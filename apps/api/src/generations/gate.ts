@@ -9,7 +9,7 @@ import { db } from "../db/index.js";
 import { generationReserveUsd, quoteGeneration } from "../generation-billing.js";
 import { generationHooks } from "../prompt-hooks.js";
 import type { GenerationEstimate } from "./estimate.js";
-import { readTurnSpend } from "./turn-spend.js";
+import { readCallingTurn } from "./calling-turn.js";
 
 export class GenerationGateError extends Error {
   constructor(readonly status: 403 | 409 | 429, readonly code: "generation_blocked" | "generation_needs_confirmation" | "generation_permit_used" | "too_many_asks", message: string, readonly ask?: Ask) {
@@ -69,13 +69,13 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
       digest = sha256(canonicalJson({ userId: input.userId, ...request }));
       const [quote, turn, permits] = await Promise.all([
         quoteGate(input),
-        input.caller ? readTurnSpend(db, input.caller.turnId) : null,
+        input.caller ? readCallingTurn(db, input.caller.turnId) : null,
         findGenerationPermits(db, { sessionId, digest }),
       ]);
       quoteUsd = quote;
       const answers = new Map([...permits].flatMap(([path, permit]) =>
-        permit.quoteUsd === null || (quote !== null && quote <= permit.quoteUsd) ? [[path, permit] as const] : []));
-      return { request, quoteUsd: quote, turn, answers };
+        permit.quoteUsd === null || (quote !== null && quote <= permit.quoteUsd) ? [[path, permit.ask] as const] : []));
+      return { request, quoteUsd: quote, turn: turn?.spend ?? null, env: turn?.env ?? null, answers };
     },
   });
   if (!outcome) return { permit: null, quoteUsd: null };
@@ -85,7 +85,7 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
     throw new GenerationGateError(403, "generation_blocked", reason);
   }
   if (outcome.asked) {
-    const { path, scope, ask, data, confirm } = outcome.asked;
+    const { path, scope, ask, data } = outcome.asked;
     await input.openSession?.();
     const created = await askService.create({
       ...ask,
@@ -96,7 +96,7 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
       toolCallId: input.caller?.toolCallId ?? null,
       requestSource: input.requestSource,
       initiator: "automation",
-      gate: { path, scope, digest, quoteUsd, data, confirm },
+      gate: { path, scope, digest, quoteUsd, data },
     }).catch((error: unknown) => {
       if (error instanceof AskError && error.status === 429) throw new GenerationGateError(429, "too_many_asks", error.message);
       throw error;

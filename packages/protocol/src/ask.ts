@@ -1,7 +1,6 @@
 import * as z from "zod";
 import type { ContentBlock } from "./core/content.js";
 import type { DecisionQuestion, DecisionState } from "./model/decision.js";
-import type { TurnSpend } from "./prompt-hooks.js";
 import type { SessionInitiator } from "./session-attribution.js";
 
 /** A decision question; a choice may describe its options and accept several picks. */
@@ -139,10 +138,7 @@ export const isAskStalled = (ask: Pick<Ask, "continuation">) =>
 
 export type AskTrigger = { event: string; path?: string };
 
-/** What a standard generation confirmation is about, for each client to word in its own language. */
-export type GenerationConfirm = { model: string; quoteUsd: number | null; turn: TurnSpend | null };
-
-export type AskSubject = { kind: "generation"; confirm?: GenerationConfirm };
+export type AskSubject = { kind: "generation" };
 
 export type Ask = AskQuestionSet & {
   id: string;

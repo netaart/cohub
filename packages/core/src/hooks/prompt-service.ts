@@ -29,7 +29,7 @@ export type PromptHooksOutcome = {
 };
 
 export type PromptHooksRunInput = {
-  context: PromptHookContext;
+  context: Omit<PromptHookContext, "locale">;
   request: PromptHookRequest;
   submissionId: string;
   canAsk: boolean;
@@ -53,6 +53,7 @@ export type PromptHooksServiceDependencies = {
   loadSpaceHooks(spaceId: string): Promise<SpaceHookDefinition[]>;
   loadPlatformHooks(): Promise<SpaceHookDefinition[]>;
   resolveSpaceOwner(spaceId: string): Promise<string | null>;
+  readLocale(userId: string): Promise<string | null>;
   runSpaceHook(input: {
     spaceId: string;
     sessionId: string;
@@ -114,7 +115,7 @@ export function createPromptHooksService(deps: PromptHooksServiceDependencies): 
       ];
       const chain = await runPromptHookChain({
         hooks,
-        context,
+        context: { ...context, locale: await deps.readLocale(context.userId) },
         request,
         submissionId,
         canAsk,

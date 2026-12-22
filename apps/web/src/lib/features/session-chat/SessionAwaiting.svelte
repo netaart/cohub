@@ -11,7 +11,7 @@ import {
 	TerminalSquare,
 } from "lucide-svelte";
 import { untrack } from "svelte";
-import { askTitle, localizedAsk } from "#lib/ask-answers.ts";
+import { askTitle } from "#lib/ask-answers.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
@@ -66,7 +66,7 @@ const items = $derived<Item[]>([
 		kind: "ask" as const,
 		id: ask.id,
 		expiresAt: ask.expiresAt,
-		ask: localizedAsk(ask, locale),
+		ask,
 	})),
 ]);
 const index = $derived(

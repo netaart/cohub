@@ -12,13 +12,12 @@ export async function findGenerationPermits(db: Pick<Database, "select">, input:
   const rows = await db.select().from(sessionAsks)
     .where(and(eq(sessionAsks.sessionId, input.sessionId), eq(sessionAsks.subjectDigest, input.digest), isNull(sessionAsks.consumedAt), eq(sessionAsks.status, "answered")))
     .orderBy(desc(sessionAsks.answeredAt));
-  const permits = new Map<string, { quoteUsd: number | null; confirm: boolean; ask: GenerationPermitAsk }>();
+  const permits = new Map<string, { quoteUsd: number | null; ask: GenerationPermitAsk }>();
   for (const row of rows) {
     const path = (row.trigger as { path?: string } | null)?.path;
     if (!path || permits.has(path) || !row.answers || !row.answeredBy) continue;
     permits.set(path, {
       quoteUsd: row.subject?.quoteUsd ?? null,
-      confirm: Boolean(row.subject?.confirm),
       ask: { id: row.id, answers: row.answers, answeredBy: row.answeredBy, data: (row.heldResume as { data?: unknown } | null)?.data ?? null },
     });
   }

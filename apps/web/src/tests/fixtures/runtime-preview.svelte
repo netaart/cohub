@@ -335,27 +335,6 @@ const askCases: Record<string, Ask[]> = {
 			},
 		},
 	],
-	confirm: [
-		{
-			...fixtureAsk,
-			id: "66666666-6666-4666-8666-666666666674",
-			title: null,
-			initiator: "automation",
-			trigger: { event: "generation.submit" },
-			subject: {
-				kind: "generation",
-				confirm: {
-					model: "seedance-2-5",
-					quoteUsd: 6,
-					turn: { modelUsd: 0.2, generationUsd: 2, pendingUsd: 1.4 },
-				},
-			},
-			state: "Default wording, replaced by the card.",
-			questions: {
-				confirm: { type: "noul", instructions: "Default question?" },
-			},
-		},
-	],
 	held: [
 		{
 			...fixtureAsk,

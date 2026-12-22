@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
 import type * as schema from "@cohub/db";
-import { spaces, taskRuns } from "@cohub/db";
+import { spaces, taskRuns, userProfiles } from "@cohub/db";
 import { SPACE_HOOK_TASK_TYPE } from "@cohub/protocol";
 import type { TaskPayload } from "@cohub/protocol/task";
 import { createPlatformHooksLoader, runPlatformHookProcess } from "./platform.js";
@@ -77,6 +77,10 @@ function serviceHookDependencies(input: ServiceHooksInput): PromptHooksServiceDe
     resolveSpaceOwner: async (spaceId) => {
       const [space] = await input.db.select({ userUuid: spaces.userUuid }).from(spaces).where(eq(spaces.id, spaceId)).limit(1);
       return space?.userUuid ?? null;
+    },
+    readLocale: async (userId) => {
+      const [profile] = await input.db.select({ locale: userProfiles.locale }).from(userProfiles).where(eq(userProfiles.userUuid, userId)).limit(1);
+      return profile?.locale ?? null;
     },
     runSpaceHook: input.runSpaceHook,
     runPlatformHook: (hook) => runPlatformHookProcess({ root: input.platformConfigRoot, ...hook }),

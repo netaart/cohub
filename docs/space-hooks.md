@@ -381,7 +381,7 @@ The script reads JSON on stdin:
 ```json
 {
   "event": "session.prompt.submit",
-  "context": { "spaceId": "…", "sessionId": "…", "userId": "…", "source": "web_app", "harness": "cohub", "credential": "platform" },
+  "context": { "spaceId": "…", "sessionId": "…", "userId": "…", "source": "web_app", "harness": "cohub", "credential": "platform", "locale": "zh-CN", "env": null },
   "request": { "content": [{ "type": "text", "text": "…" }], "model": "…", "provider": "cohub", "thinkingLevel": null },
   "submissionId": "…"
 }
@@ -389,6 +389,11 @@ The script reads JSON on stdin:
 
 `submissionId` identifies one sent message and stays the same when the chain resumes after an
 answer.
+
+`context.locale` is the language the user reads Cohub in, or null when unknown, and `context.env` is
+the environment the client sent with the prompt, or null. A hook words its `ask` or block reason by
+them: `const text = messages[context.locale] ?? messages.en`. A client with its own language or units
+says so in `env`. Both come from the client, so never authorize by them.
 
 | The script | Effect |
 | --- | --- |
@@ -575,7 +580,7 @@ The script reads JSON on stdin:
 ```json
 {
   "event": "generation.submit",
-  "context": { "spaceId": "…", "sessionId": "…", "turnId": "…", "userId": "…", "source": "bash", "canAsk": true },
+  "context": { "spaceId": "…", "sessionId": "…", "turnId": "…", "userId": "…", "source": "bash", "canAsk": true, "locale": "zh-CN", "env": null },
   "request": { "model": "seedance-2-0", "parameters": { "duration": 10 }, "count": 1, "content": [{ "type": "text", "text": "…" }] },
   "quoteUsd": 2.4,
   "turn": { "modelUsd": 0.31, "generationUsd": 1.2, "pendingUsd": 2.4 }
@@ -585,7 +590,8 @@ The script reads JSON on stdin:
 `quoteUsd` is the most the request can cost the person when the model has a configured ceiling, and
 null otherwise; a hook can also estimate from `model` and `parameters`. `turnId` is the agent Turn
 that submitted it, or null. Inline media arrives as its `sha256`. `canAsk` is false when nobody can
-answer, so an `ask` would block.
+answer, so an `ask` would block. `locale` and `env` are those of a [prompt hook](#prompt-hooks), `env`
+being what came with the prompt that started the Turn.
 
 `turn` is what that Turn has cost so far, or null without a Turn: `modelUsd` for its model calls at
 list price, `generationUsd` for its finished generations as charged, and `pendingUsd` for its
@@ -595,15 +601,9 @@ null when one of them had no quote. Generations submitted at the same moment may
 | The script | Effect |
 | --- | --- |
 | exits 0, prints nothing | the generation is admitted |
-| exits 0, prints `{ "confirm": true }` | asks whether to generate, in the reader's language; `false` admits it |
 | exits 0, prints `{ "ask": { … } }` | refused with 409 `generation_needs_confirmation` and the Ask, until the person answers |
 | exits 2 | refused with 403 `generation_blocked`; stderr is the reason |
 | fails, times out, or prints invalid output | `onError` decides: `continue` ignores the hook, `block` blocks |
-
-`confirm` is for a hook that only decides whether to ask. Cohub supplies the question and its facts
-(`subject.confirm` on the Ask: model, quote and Turn spend), each client words them, and Cohub reads
-the answer without running the hook again: yes admits the request, anything else blocks it. Use `ask`
-for a question of your own.
 
 `ask` and `data` take the same shape as a prompt hook's. When the same person submits the same
 request again after the answer, the hook that asked runs with the answer on stdin (`ask: { id,
@@ -632,13 +632,25 @@ run: node .cohub/platform-hooks/turn-spend.mjs
 ```
 
 ```js
-const { turn, quoteUsd, context } = JSON.parse(await new Response(process.stdin).text());
+const { turn, quoteUsd, request, context, ask } = JSON.parse(await new Response(process.stdin).text());
+if (ask) {
+  if (ask.answers.go?.noul) process.exit(0);
+  console.error("Not confirmed");
+  process.exit(2);
+}
 // A person's own click is its consent, and asking where nobody can answer would block.
 if (!turn || !context.canAsk) process.exit(0);
-const amounts = [turn.modelUsd, turn.generationUsd, turn.pendingUsd, quoteUsd];
+const used = turn.modelUsd + turn.generationUsd;
 // An unknown price asks too: null is not free.
-const confirm = amounts.includes(null) || amounts.reduce((sum, usd) => sum + usd) > Number(process.env.ASK_ABOVE_USD);
-console.log(JSON.stringify({ confirm }));
+if (turn.pendingUsd !== null && quoteUsd !== null && used + turn.pendingUsd + quoteUsd <= Number(process.env.ASK_ABOVE_USD)) process.exit(0);
+const usd = (amount) => (amount === null ? "an unknown amount" : `$${amount.toFixed(2)}`);
+console.log(JSON.stringify({
+  ask: {
+    title: `Spend up to ${usd(quoteUsd)} more?`,
+    state: `This turn has used ${usd(used)}, and ${usd(turn.pendingUsd)} is still running.`,
+    questions: { go: { type: "noul", instructions: `Generate with ${request.model}?` } },
+  },
+}));
 ```
 
 An answer covers one request, so past the limit each further generation of the Turn asks again.
