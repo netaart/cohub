@@ -23,7 +23,7 @@ jobs:
       service: configs
       target: dev
     secrets:
-      GITEA_PAT: ${{ secrets.GITEA_PAT }}
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
 
   sync-prod:
     if: inputs.target == 'prod' || inputs.target == 'both'
@@ -32,4 +32,4 @@ jobs:
       service: configs
       target: prod
     secrets:
-      GITEA_PAT: ${{ secrets.GITEA_PAT }}
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}

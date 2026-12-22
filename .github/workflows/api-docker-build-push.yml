@@ -116,7 +116,7 @@ jobs:
       target: dev
       digest: ${{ needs.build-and-push.outputs.image_digest }}
     secrets:
-      GITEA_PAT: ${{ secrets.GITEA_PAT }}
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
 
   deploy-prod:
     needs: build-and-push
@@ -127,7 +127,7 @@ jobs:
       target: prod
       digest: ${{ needs.build-and-push.outputs.image_digest }}
     secrets:
-      GITEA_PAT: ${{ secrets.GITEA_PAT }}
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
 
   migrate-dev:
     needs: build-and-push
@@ -139,7 +139,7 @@ jobs:
       mode: migrate
       digest: ${{ needs.build-and-push.outputs.image_digest }}
     secrets:
-      GITEA_PAT: ${{ secrets.GITEA_PAT }}
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
 
   migrate-prod:
     needs: build-and-push
@@ -151,4 +151,4 @@ jobs:
       mode: migrate
       digest: ${{ needs.build-and-push.outputs.image_digest }}
     secrets:
-      GITEA_PAT: ${{ secrets.GITEA_PAT }}
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}

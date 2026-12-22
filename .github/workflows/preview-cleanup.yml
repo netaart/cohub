@@ -38,7 +38,7 @@ jobs:
           package-manager-cache: false
       - name: Delete preview backend via Gitea
         env:
-          GITEA_PAT: ${{ secrets.GITEA_PAT }}
+          DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
           SERVICE: preview
           TARGET: dev
           RELEASE_MODE: cleanup

@@ -214,7 +214,7 @@ jobs:
       service: sandbox
       target: dev
     secrets:
-      GITEA_PAT: ${{ secrets.GITEA_PAT }}
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
 
   deploy-prod:
     needs: build-and-push
@@ -228,4 +228,4 @@ jobs:
       target: prod
       sandbox_tag: ${{ startsWith(github.ref, 'refs/tags/v') && github.event_name != 'workflow_dispatch' && github.ref_name || '' }}
     secrets:
-      GITEA_PAT: ${{ secrets.GITEA_PAT }}
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
