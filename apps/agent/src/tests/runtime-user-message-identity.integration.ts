@@ -10,6 +10,7 @@ import { resolveRuntimeModelsConfig } from "@cohub/infra/config-runtime/models";
 import type { AgentTurnAbortEvent, RuntimeContextMessage } from "@cohub/protocol";
 import { SandboxRpcError } from "@cohub/sandbox-client";
 import type { ClaimedTurnBatch } from "../batch.js";
+import type { TurnResume } from "../turn-resume.js";
 
 const root = await mkdtemp(join(tmpdir(), "cohub-agent-identity-"));
 process.env.WORKSPACE_ROOT = root;
@@ -29,7 +30,7 @@ type Turn = ClaimedTurnBatch["ownerTurn"];
 type Call = { kind: string; turnId?: string; userMessageId?: string; continuedByTurnId?: string | null; text?: string; stopReason?: unknown };
 
 const calls: Call[] = [];
-const claims: ClaimedTurnBatch[] = [];
+const claims: Array<ClaimedTurnBatch & { resume?: TurnResume }> = [];
 const abortEvents = new Map<string, AgentTurnAbortEvent>();
 let beforePrompt: ((turnId: string) => void) | null = null;
 const contextMessages = new Map<string, RuntimeContextMessage[]>();
@@ -83,7 +84,7 @@ mock.module("../batch.js", { exports: {
   nextQueuedTurnId,
   claimNextTurnBatch: async () => {
     const batch = claims.shift();
-    return batch ? { kind: "claimed", batch } : { kind: "noop" };
+    return batch ? { kind: "claimed", batch, resume: batch.resume } : { kind: "noop" };
   },
   buildUserMessagesForBatch: (batch: ClaimedTurnBatch) => batch.turns.map((turn) => ({
     turnId: turn.id, turnSeq: turn.sequence, userMessageId: (turn.meta as { userMessageId: string }).userMessageId, content: turn.userContent, meta: turn.meta,
@@ -203,8 +204,8 @@ function batchOf(turns: Turn[]): ClaimedTurnBatch {
 
 const idOf = (turn: Turn) => (turn.meta as { userMessageId: string }).userMessageId;
 
-async function run(sessionId: string, turns: Turn[]) {
-  claims.push(batchOf(turns));
+async function run(sessionId: string, turns: Turn[], resume?: TurnResume) {
+  claims.push({ ...batchOf(turns), resume });
   calls.length = 0;
   upstream.length = 0;
   const job = { id: "job", data: { spaceId, sessionId, reason: "prompt" }, attemptsMade: 0, timestamp: Date.now() } as unknown as Job<never>;
@@ -260,6 +261,25 @@ test("refreshing durable history on a reused read-only handle preserves its tool
   assert.equal(handleOf(sessionId), original);
   assert.match(JSON.stringify(upstream[0]?.body.messages), /durable note/);
   assert.deepEqual(upstream[0]?.body.tools?.map((tool) => (tool as { name: string }).name), ["read"]);
+});
+
+test("a reused handle stops a generation Ask whose open call is only in durable history", async () => {
+  const sessionId = crypto.randomUUID();
+  assert.equal(await run(sessionId, [makeTurn(sessionId, "first")]), null);
+  const original = handleOf(sessionId);
+  const turn = makeTurn(sessionId, "draw");
+  contextMessages.set(sessionId, [
+    { id: idOf(turn), turnId: turn.id, role: "user", content: turn.userContent },
+    { id: "a", turnId: turn.id, role: "assistant", content: [{ type: "tool_use", id: "c", name: "bash", input: { command: "cohub generate cat" } }] },
+  ]);
+  assert.equal(await run(sessionId, [turn], {
+    suspension: { askId: "ask", toolCallId: "c", messageId: "a", ordinal: 0, output: "", suspendedAt: new Date().toISOString() },
+    ask: { status: "cancelled", cancelReason: "stopped", subject: { kind: "generation" }, questions: {}, answers: null, title: null },
+    steeredByTurnId: null,
+  }), null);
+  assert.equal(handleOf(sessionId), original);
+  assert.deepEqual(kinds("abort", "fail"), [{ kind: "abort", turnId: turn.id }]);
+  assert.equal(upstream.length, 0);
 });
 
 test("a stale pending message does not take over the current message", async () => {

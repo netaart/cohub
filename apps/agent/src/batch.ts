@@ -326,7 +326,7 @@ export async function hasPendingAgentTurn({ sessionId }: AgentTurnJobData) {
   const [turn] = await db.execute(sql`
     select 1 from v2.session_turns
     where session_id = ${sessionId} and execution_kind = 'agent'
-      and (status in ('running', 'abort_requested') or (status = 'queued' and intent in ('steer', 'followup')))
+      and (status in ('running', 'abort_requested', 'suspended') or (status = 'queued' and intent in ('steer', 'followup')))
     limit 1
   `);
   return Boolean(turn);

@@ -507,8 +507,8 @@ export async function loadOrCreateSessionHandle(input: {
       existing.spaceOwnerUserId = spaceOwnerUserId;
       if (!existing.currentUserMessageId && syncCloudContext(existing.sessionManager, await loadDurableContext(existing.sessionManager), projectionOptions)) {
         await existing.session.reload();
-        const appended = await syncGenerationMessagesToSessionFile(input.sessionId, existing.sessionManager, input.beforeTurnSequence);
-        if (appended.length > 0) existing.session.agent.state.messages.push(...appended);
+        await syncGenerationMessagesToSessionFile(input.sessionId, existing.sessionManager, input.beforeTurnSequence);
+        existing.session.agent.state.messages = existing.sessionManager.buildSessionContext().messages;
       }
       logger.debug(`[Session] reuse sessionId=${input.sessionId} spaceId=${input.spaceId}`);
       return existing;

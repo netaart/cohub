@@ -35,7 +35,7 @@ const redis = { async eval(_script: string, _keys: number, key: string, by: stri
   return claims.get(key);
 } };
 mock.module("../redis.js", { exports: { redis, publishRealtimeEnvelope: async () => {} } });
-const { claimNextTurnBatch } = await import("../batch.js");
+const { claimNextTurnBatch, hasPendingAgentTurn } = await import("../batch.js");
 const { withAskSuspension } = await import("../ask-suspension.js");
 const { getCurrentToolExecutionContext, runWithToolExecutionContext } = await import("../tool-context.js");
 const { claimAskCall } = await import("@cohub/core/asks");
@@ -62,7 +62,7 @@ async function suspendedSession(input: { askStatus?: string; suspendedAt?: strin
     userContent: [{ type: "text", text: "go" }],
     meta: { suspension: { askId, toolCallId: "c3", output: "partial", messageId: crypto.randomUUID(), ordinal: 0, suspendedAt: input.suspendedAt ?? new Date().toISOString(), ...(input.stopRequested ? { stopRequested: true } : {}) } },
   });
-  return { sessionId, turnId, askId };
+  return { spaceId, sessionId, turnId, askId };
 }
 
 async function queue(sessionId: string, sequence: number, intent: "steer" | "followup") {
@@ -116,7 +116,8 @@ test("a steer takes the open Ask's place and the Turn resumes to close its batch
 });
 
 test("a Stop wins over an answer that arrived before the Turn resumed", async () => {
-  const { sessionId } = await suspendedSession({ askStatus: "answered", stopRequested: true });
+  const { spaceId, sessionId } = await suspendedSession({ askStatus: "answered", stopRequested: true });
+  assert.equal(await hasPendingAgentTurn({ spaceId, sessionId, reason: "ask" }), true);
   const claim = await claimNextTurnBatch({ sessionId });
   assert.deepEqual(claim.kind === "claimed" ? [claim.resume?.ask.status, claim.resume?.ask.cancelReason] : [], ["cancelled", "stopped"]);
 });
