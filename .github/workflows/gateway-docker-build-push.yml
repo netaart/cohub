@@ -10,8 +10,8 @@ on:
       - 'apps/gateway/**'
       - 'packages/**'
       - '.github/workflows/gateway-docker-build-push.yml'
-      - '.github/scripts/gitea-deploy.py'
-      - '.github/workflows/gitea-deploy.yml'
+      - '.github/scripts/deploy.ts'
+      - '.github/workflows/deploy.yml'
   workflow_dispatch:
 
 permissions:
@@ -97,7 +97,7 @@ jobs:
   deploy-dev:
     needs: build-and-push
     if: github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/gitea-deploy.yml
+    uses: ./.github/workflows/deploy.yml
     with:
       service: gateway
       target: dev
@@ -108,7 +108,7 @@ jobs:
   deploy-prod:
     needs: build-and-push
     if: startsWith(github.ref, 'refs/tags/v')
-    uses: ./.github/workflows/gitea-deploy.yml
+    uses: ./.github/workflows/deploy.yml
     with:
       service: gateway
       target: prod

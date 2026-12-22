@@ -89,7 +89,7 @@ apps/sandbox/scripts/pin-checksums.sh
 
 ### Release-time image prewarming
 
-Before patching the prod API image configuration, CI runs `scripts/prewarm-sandbox.py` for both images. Dev releases skip automatic prewarming. CI reads the API's base scheduling settings and `sandbox-prewarm-targets` in `cohub` (`cohub-dev` for a manual dev run). It never executes commands in API Pods.
+Before patching the prod API image configuration, CI runs the deployment repository's reviewed copy of `scripts/prewarm-sandbox.ts` for both images. Dev releases skip automatic prewarming. CI reads the API's base scheduling settings and `sandbox-prewarm-targets` in `cohub` (`cohub-dev` for a manual dev run). It never executes commands in API Pods.
 
 The user worker publishes `pools.json` on platform checkpoint save, at startup and every five minutes to recover from failed writes. Only the default override and pools assigned to owners are included, with names, selectors and tolerations only. An invalid placement file leaves the previous ConfigMap intact. Removing the file publishes `[]`, restoring API defaults. An unreadable or uninitialized ConfigMap triggers a GitHub Actions warning and a visible fallback to API defaults.
 
@@ -102,7 +102,7 @@ kubectl get configmap sandbox-prewarm-targets -n cohub -o jsonpath='{.data.pools
 ```
 
 ```bash
-python3 scripts/prewarm-sandbox.py --env dev \
+node scripts/prewarm-sandbox.ts --env dev \
   --image REGISTRY/cohub-sandbox:VERSION \
   --image REGISTRY/cohub-sandbox-game:VERSION --dry-run
 ```

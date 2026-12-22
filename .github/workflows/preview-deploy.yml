@@ -210,6 +210,10 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
           sparse-checkout: .github/scripts
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
 
       - name: Detect changed apps
         id: changes
@@ -252,7 +256,7 @@ jobs:
           else
             exit 0
           fi
-          python3 .github/scripts/gitea-deploy.py
+          node .github/scripts/deploy.ts
 
       - name: Smoke test preview URLs
         run: |

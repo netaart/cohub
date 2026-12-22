@@ -18,7 +18,7 @@ permissions:
 jobs:
   sync-dev:
     if: inputs.target == 'dev' || inputs.target == 'both'
-    uses: ./.github/workflows/gitea-deploy.yml
+    uses: ./.github/workflows/deploy.yml
     with:
       service: configs
       target: dev
@@ -27,7 +27,7 @@ jobs:
 
   sync-prod:
     if: inputs.target == 'prod' || inputs.target == 'both'
-    uses: ./.github/workflows/gitea-deploy.yml
+    uses: ./.github/workflows/deploy.yml
     with:
       service: configs
       target: prod

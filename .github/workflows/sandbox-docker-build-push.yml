@@ -8,7 +8,7 @@ on:
       - 'v*.*.*'
     paths:
       - 'apps/sandbox/**'
-      - 'scripts/prewarm-sandbox.py'
+      - 'scripts/prewarm-sandbox.ts'
       - '.github/workflows/sandbox-docker-build-push.yml'
   workflow_dispatch:
     inputs:
@@ -68,7 +68,7 @@ jobs:
             exit 0
           fi
 
-          CHANGED_FILES=$(git diff --name-only "$PREV_TAG" "$TAG" -- apps/sandbox scripts/prewarm-sandbox.py .github/workflows/sandbox-docker-build-push.yml || true)
+          CHANGED_FILES=$(git diff --name-only "$PREV_TAG" "$TAG" -- apps/sandbox scripts/prewarm-sandbox.ts .github/workflows/sandbox-docker-build-push.yml || true)
 
           if [[ -z "$CHANGED_FILES" ]]; then
             echo "No sandbox-related changes detected between $PREV_TAG and $TAG."
@@ -209,7 +209,7 @@ jobs:
   deploy-dev:
     needs: build-and-push
     if: github.ref == 'refs/heads/main'
-    uses: ./.github/workflows/gitea-deploy.yml
+    uses: ./.github/workflows/deploy.yml
     with:
       service: sandbox
       target: dev
@@ -222,7 +222,7 @@ jobs:
       needs.build-and-push.outputs.sandbox_release_changed == 'true' &&
       (startsWith(github.ref, 'refs/tags/v') ||
        (github.event_name == 'workflow_dispatch' && inputs.deploy-prod))
-    uses: ./.github/workflows/gitea-deploy.yml
+    uses: ./.github/workflows/deploy.yml
     with:
       service: sandbox
       target: prod

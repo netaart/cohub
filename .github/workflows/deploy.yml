@@ -1,4 +1,4 @@
-name: Dispatch to Gitea
+name: Deploy
 
 on:
   workflow_call:
@@ -36,6 +36,10 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: .github/scripts
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 26
+          package-manager-cache: false
       - name: Dispatch and wait for Gitea
         env:
           GITEA_PAT: ${{ secrets.GITEA_PAT }}
@@ -44,4 +48,4 @@ jobs:
           RELEASE_MODE: ${{ inputs.mode }}
           IMAGE_DIGEST: ${{ inputs.digest }}
           SANDBOX_TAG: ${{ inputs.sandbox_tag }}
-        run: python3 .github/scripts/gitea-deploy.py
+        run: node .github/scripts/deploy.ts
