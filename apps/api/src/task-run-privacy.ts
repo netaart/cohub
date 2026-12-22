@@ -92,7 +92,7 @@ export function sanitizeTaskRunPricingForViewer<T extends TaskRunView>(
     let changed = false;
     for (const key of isBillingRetry
       ? ["modelDiscount", "officialCostUsd", "amountUsd", "reason", "quota"]
-      : ["modelDiscount", "pricing", "reserveHold"]) {
+      : ["modelDiscount", "pricing", "reserveHold", "quoteUsd"]) {
       if (Object.hasOwn(data, key)) {
         delete data[key];
         changed = true;

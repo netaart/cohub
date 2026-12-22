@@ -161,7 +161,7 @@ export type CreateAskInput = AskQuestionSet & {
   expiresInMs?: number | null;
   /** A local Harness waits in place for the person who sent its Turn. */
   live?: { answererId: string };
-  gate?: { path: string; digest: string; quoteUsd: number | null; data: unknown };
+  gate?: { path: string; scope: StoredTrigger["scope"]; digest: string; quoteUsd: number | null; data: unknown };
 };
 
 export function createAskService(deps: AskServiceDependencies) {
@@ -258,7 +258,7 @@ export function createAskService(deps: AskServiceDependencies) {
         state: input.state ?? null,
         questions: input.questions,
         ...(input.gate ? {
-          trigger: { event: GENERATION_HOOK_EVENT, path: input.gate.path, scope: "space" } satisfies StoredTrigger,
+          trigger: { event: GENERATION_HOOK_EVENT, path: input.gate.path, scope: input.gate.scope } satisfies StoredTrigger,
           subject: { kind: "generation" as const, quoteUsd: input.gate.quoteUsd },
           subjectDigest: input.gate.digest,
           heldResume: { data: input.gate.data },

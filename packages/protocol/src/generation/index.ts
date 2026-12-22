@@ -84,6 +84,8 @@ export type GenerationTaskData = {
   modelDiscount?: GenerationModelDiscountSnapshot;
   /** Submission-time balance hold for whitelisted models; released when the task ends. */
   reserveHold?: GenerationReserveHold | null;
+  /** What this run was quoted at when a generation hook checked it. */
+  quoteUsd?: number;
   appId?: string | null;
   speech?: TurnSpeechTarget;
   category?: ModelCategory;

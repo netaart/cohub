@@ -523,7 +523,8 @@ run: node .cohub/platform-hooks/moderate.mjs
 A Space without matching prompt hooks pays one cached definition read. Platform
 hook files are re-read at most every 10 seconds; a file that stops parsing keeps
 its last valid version. At most 16 platform hook processes run per service, and
-waiting for a slot counts toward the hook's timeout. A failed platform hook shows
+waiting for a slot counts toward the hook's timeout. Only `session.prompt.submit` and
+[`generation.submit`](#generation-gates) are supported. A failed platform hook shows
 the Space only the kind of failure (`exit 1`, `timed out`, `invalid output`);
 its output goes to the service log.
 
@@ -557,7 +558,7 @@ Deploy the agent before the API and worker: older agents reject the new
 `generation.submit` runs before a generation in a chat is admitted, whether it comes from
 `cohub generate`, an App or the Web composer, and lets it through, blocks it, or asks the person
 first. A generation that starts a new chat is gated too; one run outside any chat is not. Nothing is
-gated until a Space adds such a hook. Only `run` is supported; `timeoutSecs` and `onError` work as
+gated until a Space or the platform adds such a hook. Only `run` is supported; `timeoutSecs` and `onError` work as
 for prompt hooks, and matching hooks run one at a time in file order.
 
 ```yaml
@@ -574,15 +575,22 @@ The script reads JSON on stdin:
 ```json
 {
   "event": "generation.submit",
-  "context": { "spaceId": "…", "sessionId": "…", "turnId": "…", "userId": "…", "source": "bash" },
+  "context": { "spaceId": "…", "sessionId": "…", "turnId": "…", "userId": "…", "source": "bash", "canAsk": true },
   "request": { "model": "seedance-2-0", "parameters": { "duration": 10 }, "count": 1, "content": [{ "type": "text", "text": "…" }] },
-  "quoteUsd": 2.4
+  "quoteUsd": 2.4,
+  "turn": { "modelUsd": 0.31, "generationUsd": 1.2, "pendingUsd": 2.4 }
 }
 ```
 
 `quoteUsd` is the most the request can cost the person when the model has a configured ceiling, and
 null otherwise; a hook can also estimate from `model` and `parameters`. `turnId` is the agent Turn
-that submitted it, or null. Inline media arrives as its `sha256`.
+that submitted it, or null. Inline media arrives as its `sha256`. `canAsk` is false when nobody can
+answer, so an `ask` would block.
+
+`turn` is what that Turn has cost so far, or null without a Turn: `modelUsd` for its model calls at
+list price, `generationUsd` for its finished generations as charged, and `pendingUsd` for its
+unfinished ones at their quotes, since a generation is charged only once it succeeds. `pendingUsd` is
+null when one of them had no quote. Generations submitted at the same moment may miss each other.
 
 | The script | Effect |
 | --- | --- |
@@ -598,23 +606,48 @@ turn, each keeping its own answer. The answers are spent together on the one run
 [Asks → Generation gates](asks.md#generation-gates). When nobody can answer (a Turn from a channel or
 with App authority), an `ask` blocks the generation with its title.
 
-A cost gate that asks above $5:
+### Gating every Space
+
+A platform hook on `generation.submit` gates the generations of every Space. It runs after the
+Space's own hooks, as [platform prompt hooks](#where-they-run) do: as a subprocess of the API, with
+no execution token, its path and output hidden from Spaces. This one, in
+`.cohub/platform-hooks/turn-spend.yml`, asks once a Turn would go over $5:
+
+```yaml
+schema: cohub.space-hook.v1
+
+on:
+  event: generation.submit
+
+env:
+  ASK_ABOVE_USD: "5"
+
+run: node .cohub/platform-hooks/turn-spend.mjs
+```
 
 ```js
-const input = JSON.parse(await new Response(process.stdin).text());
-if (input.ask) {
-  if (input.ask.answers.go?.noul) process.exit(0);
+const { turn, quoteUsd, request, context, ask } = JSON.parse(await new Response(process.stdin).text());
+if (ask) {
+  if (ask.answers.go?.noul) process.exit(0);
   console.error("Not confirmed");
   process.exit(2);
 }
-if ((input.quoteUsd ?? 0) <= 5) process.exit(0);
+// A person's own click is its consent, and asking where nobody can answer would block.
+if (!turn || !context.canAsk) process.exit(0);
+const used = turn.modelUsd + turn.generationUsd;
+// An unknown price asks too: null is not free.
+if (turn.pendingUsd !== null && quoteUsd !== null && used + turn.pendingUsd + quoteUsd <= Number(process.env.ASK_ABOVE_USD)) process.exit(0);
+const usd = (amount) => (amount === null ? "an unknown amount" : `$${amount.toFixed(2)}`);
 console.log(JSON.stringify({
   ask: {
-    title: `Spend up to $${input.quoteUsd}?`,
-    questions: { go: { type: "noul", instructions: "Run this generation?" } },
+    title: `Spend up to ${usd(quoteUsd)} more?`,
+    state: `This turn has used ${usd(used)}, and ${usd(turn.pendingUsd)} is still running.`,
+    questions: { go: { type: "noul", instructions: `Generate with ${request.model}?` } },
   },
 }));
 ```
+
+An answer covers one request, so past the limit each further generation of the Turn asks again.
 
 ## MVP limits
 

@@ -226,8 +226,8 @@ the Ask drops the message; Web's "Don't send" dismisses it and puts the text bac
 | --- | --- |
 | An agent's tool call asks the person and its Turn resumes at that call with the answer | Yes |
 | The platform requires a confirmation before a prompt is sent | Yes, with a `session.prompt.submit` hook |
-| The platform requires a confirmation before a generation runs | Yes, with a `generation.submit` hook, for generations in a chat |
-| A confirmed cost caps what the Turn then spends | No; a hook confirms one request at its quote, not a budget |
+| The platform requires a confirmation before a generation runs | Yes, with a `generation.submit` hook of the Space or the platform, for generations in a chat |
+| A confirmed cost caps what the Turn then spends | No; a hook confirms one request at its quote, though it can weigh what the Turn has spent |
 
 ## Jobs
 

@@ -110,7 +110,7 @@ export async function createGenerationSessionExecution(input: {
   const taskRunIds = Array.from({ length: input.count ?? 1 }, () => crypto.randomUUID());
   const [firstTaskId] = taskRunIds as [string, ...string[]];
   const estimate = createGenerationEstimate({ declaration, content: input.content, parameters, meta: input.meta });
-  const permit = await gateGeneration({
+  const { permit } = await gateGeneration({
     userId: input.userId, spaceId: input.spaceId, sessionId, model: input.model, provider, usageType,
     parameters: parameters ?? {}, content: input.content, count: taskRunIds.length, estimate, requestSource: input.requestSource ?? null, caller: null, openSession,
   });
