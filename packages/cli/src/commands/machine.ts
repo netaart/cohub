@@ -208,7 +208,7 @@ function updatePort(value: string, allow: boolean) {
   if (allow) ports.add(port);
   else ports.delete(port);
   writeMachineConfig({ ...config, ports: [...ports].sort((a, b) => a - b) });
-  ok(`${allow ? "Allowed" : "No longer allowed"}: http://127.0.0.1:${port}`);
+  ok(`${allow ? "Allowed" : "No longer allowed"}: http://localhost:${port}`);
 }
 
 export function registerMachine(program: Command): void {

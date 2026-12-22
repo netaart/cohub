@@ -350,7 +350,7 @@ func (r *machineRuns) start(id, command string) {
 	run := &activeRun{id: id, started: started, done: make(chan struct{})}
 	r.active[id] = run
 	r.mu.Unlock()
-	processID, stdout, stderr, exits, err := r.processes.StartWithOptions("machine-run:"+id, process.StartOptions{Command: command, CWD: r.home})
+	processID, stdout, stderr, exits, err := r.processes.StartWithOptions("machine-run:"+id, process.StartOptions{Command: command, Login: true, CWD: r.home})
 	if err != nil {
 		r.mu.Lock()
 		delete(r.active, id)

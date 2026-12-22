@@ -101,7 +101,9 @@ func NewManager(logger *slog.Logger) *Manager {
 }
 
 type StartOptions struct {
-	Command     string
+	Command string
+	// Login runs Command in a login shell, for the PATH the user's own terminal has.
+	Login       bool
 	Argv        []string
 	CWD         string
 	TimeoutSecs int
@@ -132,7 +134,7 @@ func (m *Manager) StartWithOptions(ownerIdentity string, options StartOptions) (
 	if len(options.Argv) > 0 {
 		cmd = exec.CommandContext(ctx, options.Argv[0], options.Argv[1:]...)
 	} else {
-		shell, err := shellCommand(ctx, options.Command)
+		shell, err := shellCommand(ctx, options.Command, options.Login)
 		if err != nil {
 			return "", nil, nil, nil, err
 		}

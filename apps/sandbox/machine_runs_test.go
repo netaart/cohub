@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -102,6 +103,21 @@ func TestMachineRunsRunInTheHomeFolderAndReportUntilCohubHasTheEnd(t *testing.T)
 	syncRuns(t, runs)
 	if last := cohub.reports[len(cohub.reports)-1]; len(last.Ended) != 0 {
 		t.Fatalf("report = %+v, want the end reported once", last)
+	}
+}
+
+func TestMachineRunsUseTheLoginEnvironment(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is not installed")
+	}
+	runs, cohub := newTestRuns(t)
+	if err := os.WriteFile(filepath.Join(runs.home, ".bash_profile"), []byte("export PATH=\"$HOME/tools:$PATH\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cohub.order(runsOrders{Start: []runOrder{{ID: testRunID, Command: `case "$PATH" in "$HOME/tools:"*) printf found;; esac`}}})
+	syncRuns(t, runs)
+	if end := ended(t, runs, testRunID); end.Output != "found" {
+		t.Fatalf("output = %q, want the profile's PATH", end.Output)
 	}
 }
 

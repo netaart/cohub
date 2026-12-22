@@ -91,7 +91,7 @@ cohub machine allow-port 5173
 cohub machine display enable
 ```
 
-- In **Settings → Machines**, choose **Preview ports**, or run `cohub machine ports <machine>` elsewhere. Keep the 10-minute links private. Only HTTP GET and HEAD to `127.0.0.1` are supported, not WebSockets, POST or hot reload. Allow only trusted development servers. Revoke with `cohub machine disallow-port 5173`.
+- In **Settings → Machines**, choose **Preview ports**, or run `cohub machine ports <machine>` elsewhere. Keep the 10-minute links private. Only HTTP GET and HEAD to `localhost` are supported, not WebSockets, POST or hot reload. Allow only trusted development servers. Revoke with `cohub machine disallow-port 5173`.
 - After confirming in the local terminal, choose **View screen**. Refresh the primary screen snapshot, click a point or type into the focused field. The OS must allow capture and input. Consent expires after an hour. Stop earlier with `cohub machine display disable`.
 
 ## Share a machine

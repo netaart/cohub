@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net"
@@ -14,9 +15,26 @@ import (
 
 // Never use a system proxy or follow redirects on behalf of a preview.
 var previewTransport = &http.Transport{
-	DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+	DialContext:           dialLoopback,
 	ResponseHeaderTimeout: 30 * time.Second,
 	IdleConnTimeout:       30 * time.Second,
+}
+
+// dialLoopback reaches a server on either loopback address, whatever the
+// hosts file says: dev servers often listen on ::1 alone.
+func dialLoopback(ctx context.Context, network, addr string) (net.Conn, error) {
+	_, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	dialer := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := dialer.DialContext(ctx, network, net.JoinHostPort("127.0.0.1", port))
+	if err != nil && ctx.Err() == nil {
+		if v6, v6Err := dialer.DialContext(ctx, network, net.JoinHostPort("::1", port)); v6Err == nil {
+			return v6, nil
+		}
+	}
+	return conn, err
 }
 
 func (r *machineRouter) previewPort(scope []string, method, path string) (http.Handler, int, string) {
@@ -41,7 +59,7 @@ func (r *machineRouter) previewPort(scope []string, method, path string) (http.H
 	if err != nil {
 		return nil, http.StatusBadRequest, "Invalid HTTP preview path"
 	}
-	target.Scheme, target.Host = "http", "127.0.0.1:"+value
+	target.Scheme, target.Host = "http", "localhost:"+value
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if !slices.Contains(r.config().Ports, port) {
 			http.Error(w, "This computer does not allow this port", http.StatusForbidden)
@@ -65,7 +83,7 @@ func (r *machineRouter) previewPort(scope []string, method, path string) (http.H
 		}
 		if res.StatusCode >= 300 && res.StatusCode < 400 && res.Header.Get("Location") != "" {
 			next, err := target.Parse(res.Header.Get("Location"))
-			if err != nil || next.Scheme != target.Scheme || next.Host != target.Host || strings.HasPrefix(next.Path, "//") {
+			if err != nil || next.Scheme != target.Scheme || !slices.Contains([]string{target.Host, "127.0.0.1:" + value, "[::1]:" + value}, next.Host) || strings.HasPrefix(next.Path, "//") {
 				http.Error(w, "External redirect blocked", http.StatusBadGateway)
 				return
 			}

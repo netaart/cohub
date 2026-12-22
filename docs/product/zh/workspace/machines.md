@@ -91,7 +91,7 @@ cohub machine allow-port 5173
 cohub machine display enable
 ```
 
-- 在 **设置 → 机器** 选择 **预览端口**，或在其他设备上运行 `cohub machine ports <机器>`。链接有效 10 分钟，请勿转发。只支持 `127.0.0.1` 上的 HTTP GET 和 HEAD，不支持 WebSocket、表单提交或热更新。只允许可信开发服务。用 `cohub machine disallow-port 5173` 撤销。
+- 在 **设置 → 机器** 选择 **预览端口**，或在其他设备上运行 `cohub machine ports <机器>`。链接有效 10 分钟，请勿转发。只支持 `localhost` 上的 HTTP GET 和 HEAD，不支持 WebSocket、表单提交或热更新。只允许可信开发服务。用 `cohub machine disallow-port 5173` 撤销。
 - 在本机终端确认屏幕授权后，选择 **查看屏幕**。可以刷新主屏快照、点击位置或向当前焦点输入文字，需要系统允许截屏和输入。授权一小时后过期，用 `cohub machine display disable` 可提前关闭。
 
 ## 共享机器
