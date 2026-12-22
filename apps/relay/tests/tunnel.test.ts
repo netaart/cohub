@@ -386,6 +386,32 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
     assert.equal(await (await read()).text(), "allowed later");
   });
 
+  it("lets only the owner's settings token allow a folder, which is then served at once", async () => {
+    const picked = join(work, "picked");
+    mkdirSync(join(picked, "inside"), { recursive: true });
+    const settings = new URL(`/machines/${machineId}/settings`, base);
+    const change = (token: string, body: unknown) => fetch(settings, { method: "POST", headers: { authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+    for (const token of [peerToken(["settings:write"]), peerToken(["folders:browse"], ""), peerToken(["settings:write", "folders:read"], ""), sign({ kind: "peer", sub: "user-1", mid: randomUUID(), space: "", scope: ["settings:write"] })]) {
+      assert.equal((await change(token, { allowFolder: picked })).status, 403);
+    }
+
+    api.assignments = [{ spaceId, root }, { spaceId: otherSpaceId, root: picked }];
+    const refused = await sync(api.reports.length);
+    assert.ok(refused.spaces?.find((item) => item.spaceId === otherSpaceId)?.error);
+    const before = api.reports.length;
+    const owner = peerToken(["settings:write"], "");
+    assert.deepEqual(await (await change(owner, { allowFolder: picked })).json(), { ports: [], folder: picked });
+    const allowed = await api.next((report) => report.event === "serving" && api.reports.indexOf(report) >= before);
+    assert.equal(allowed.spaces?.find((item) => item.spaceId === otherSpaceId)?.error, undefined);
+    assert.equal((await change(owner, { allowFolder: join(work, "gone") })).status, 422);
+    assert.deepEqual(await (await change(owner, { allowPort: 5173 })).json(), { ports: [5173] });
+
+    const browse = new URL(`/machines/${machineId}/folders`, base);
+    browse.searchParams.set("path", work);
+    const listing = await fetch(browse, { headers: { authorization: `Bearer ${peerToken(["folders:browse", "folders:read"], "")}` } });
+    assert.ok(((await listing.json()) as { folders: { name: string }[] }).folders.some((folder) => folder.name === "picked"));
+  });
+
   it("streams a pinned machine transfer without Space access or overwrite", async () => {
     const url = new URL(`/machines/${machineId}/transfer`, base);
     const path = "~/workspace/文 档 #1.bin";

@@ -6,7 +6,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { after, before, mock, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as schema from "@cohub/db";
@@ -49,6 +49,7 @@ mock.module("../src/session-prompts.js", { exports: { submitSessionPrompt: async
 mock.module("../src/realtime-events.js", { exports: { dispatchTaskCreated: async () => {}, dispatchTaskUpdated: async () => {} } });
 
 const machines = await import("../src/machines.js");
+const settings = await import("../src/machine-settings.js");
 const router = (await import("../src/routes/machines.route.js")).default;
 const { machinePorts } = await import("../src/machine-ports.js");
 const { machineSpacePreviewToken, relayPortPreview } = await import("../src/machine-preview.js");
@@ -166,6 +167,14 @@ test("a paired machine serves Spaces and runs commands that the agent, the web a
   await until(async () => (await machines.listMachines(OWNER)).machines.find((item) => item.id === machine.id)?.online, "the machine to connect");
 
   assert.deepEqual((await machines.listMachineFolders(OWNER, machine.name, undefined)).folders.map((folder) => folder.path), [root]);
+  await settings.setMachinePort(OWNER, machine.name, String(port), false);
+  assert.deepEqual((await machinePorts(OWNER, machine.name)).ports, []);
+  await settings.setMachinePort(OWNER, machine.name, String(port), true);
+  const outside = join(dirname(root), "outside");
+  mkdirSync(outside);
+  assert.ok((await machines.listMachineFolders(OWNER, machine.name, dirname(root), true)).folders.some((folder) => folder.path === outside));
+  assert.equal(await settings.servableRoot(OWNER, machine.name, outside), outside);
+  assert.deepEqual((await machines.listMachineFolders(OWNER, machine.name, undefined)).folders.map((folder) => folder.path), [root, outside]);
   await assert.rejects(machines.listMachineFolders(OWNER, machine.name, work), { status: 403 });
 
   const spaceId = await localSpace(OWNER, "E2E");

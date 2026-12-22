@@ -12,7 +12,6 @@ import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
-import CopyCommand from "./CopyCommand.svelte";
 import {
 	machinePlatform,
 	machinePresence,
@@ -235,7 +234,7 @@ async function remove() {
 
 	{#if machine.online}
 		<div class="mt-4 flex flex-wrap items-center gap-1.5">
-			<MachineTransfer {machine} {locale} />
+			<MachineTransfer {machine} {locale} owned />
 			<MachinePorts name={machine.name} {locale} />
 			<MachineDisplay {machine} {locale} />
 		</div>
@@ -246,14 +245,13 @@ async function remove() {
 		{#if machine.spaces.length > 0}
 			<MachineSpaces {machine} {locale} />
 		{:else}
-			<p class="mt-3 text-[12px] text-text-tertiary">{m.machines_no_spaces({}, { locale })}</p>
-			<div class="mt-1.5 max-w-md"><CopyCommand command="cohub machine serve <folder>" {locale} /></div>
+			<p class="mt-3 text-[12px] text-text-tertiary">{machine.online ? m.machines_no_spaces({}, { locale }) : m.machines_no_spaces_offline({}, { locale })}</p>
 		{/if}
 
 		{#if machine.online}
 			<button type="button" class="secondary-key mt-3 h-10 px-3 text-[12px] sm:h-8" aria-expanded={picking} onclick={() => (picking = !picking)}>{m.machines_serve_folder({}, { locale })}</button>
 			{#if picking}
-				<ServeFolder {machine} {locale} onclose={() => (picking = false)} />
+				<ServeFolder {machine} {locale} owned onclose={() => (picking = false)} />
 			{/if}
 		{/if}
 	</section>

@@ -32,7 +32,8 @@ import { LogtoUserRequiredError } from "../../user-profiles.js";
 import { publicSpacePath, recordSpaceSlugChange, redirectTarget, resolvePublicSpace } from "../../slug-history.js";
 import type { AuthUser } from "../../lib/middleware.js";
 import { dispatchSpaceListChanged } from "../../space-list-events.js";
-import { controlMachine, findMachine, machineAudience, machineRoot, MachineRequestError, publishMachinesChanged } from "../../machines.js";
+import { servableRoot } from "../../machine-settings.js";
+import { controlMachine, findMachine, machineAudience, MachineRequestError, publishMachinesChanged } from "../../machines.js";
 import { decodeSpaceListCursor, isSpaceListFilter, listLegacySpaces, listMemberSpaces, listRecentSpaces, parseSpaceVisits, type SpaceListRow } from "../../space-list.js";
 import { prepareSpaceModInserts, spaceModErrorResponse, type CreateSpaceModInput } from "../../space-mods.js";
 import { parseChannelConfigPatch } from "../../lib/channel-model-config.js";
@@ -443,7 +444,7 @@ router.post("/", async (c) => {
     if (!machineName) return c.json({ message: "machine.name is required" }, 400);
     try {
       const { machine, owned } = await findMachine(user.uuid, machineName);
-      const root = machineRoot(body.machine?.root, machine.os);
+      const root = await servableRoot(user.uuid, machineName, body.machine?.root);
       machineBinding = { machine, owned, name: machineName, root };
     } catch (error) {
       if (error instanceof MachineRequestError) return c.json({ message: error.message }, error.status);

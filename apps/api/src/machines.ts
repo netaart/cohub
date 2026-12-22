@@ -373,12 +373,15 @@ export async function findMachine(userId: string, ref: string): Promise<{ machin
 
 const FOLDERS_TIMEOUT_MS = 10_000;
 
-/** The folders a machine allows, or the subfolders of one, read from the machine through the relay. */
-export async function listMachineFolders(userId: string, name: string, path: string | undefined): Promise<MachineFolders> {
+/**
+ * The folders a machine allows, or the subfolders of one, read from the machine through the relay; with
+ * `all`, its owner browses every folder. A machine too old for that lists the allowed ones.
+ */
+export async function listMachineFolders(userId: string, name: string, path: string | undefined, all = false): Promise<MachineFolders> {
   const relay = requireRelay();
-  const { machine } = await findMachine(userId, name);
+  const machine = all ? await findOwned(userId, name) : (await findMachine(userId, name)).machine;
   if (!machine.connectionId) throw new MachineRequestError(409, `${name} is offline; start it with \`cohub machine up\``);
-  const { token } = signRelayToken(relay.secret, { kind: "peer", sub: userId, mid: machine.id, space: "", scope: ["folders:read"] }, 60);
+  const { token } = signRelayToken(relay.secret, { kind: "peer", sub: userId, mid: machine.id, space: "", scope: all ? ["folders:browse", "folders:read"] : ["folders:read"] }, 60);
   const url = relayFoldersUrl(relay.url, machine.id);
   if (path) url.searchParams.set("path", path);
   const response = await fetch(url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(FOLDERS_TIMEOUT_MS) })

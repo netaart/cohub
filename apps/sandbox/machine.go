@@ -266,7 +266,9 @@ type machineRouter struct {
 	mu     sync.RWMutex
 	spaces map[string]*machineSpace
 	// config gives the allowed folders, for listing them to the machine's owner.
-	config  func() machineConfig
+	config func() machineConfig
+	// change applies a setting the machine's owner made from Cohub.
+	change  func(settingsChange) (settingsResult, error)
 	display *machineDisplay
 	runs    *machineRuns
 }
@@ -284,6 +286,9 @@ func (r *machineRouter) HTTP(space string, scope []string, pin *tunnel.Pin, meth
 		}
 		if path == "/ports" || strings.HasPrefix(path, "/ports/") {
 			return r.previewPort(scope, method, path)
+		}
+		if path == "/settings" {
+			return r.settings(scope, pin, method)
 		}
 		if path == "/transfer" {
 			return r.transfer(scope, pin, method)
@@ -328,7 +333,8 @@ func (r *machineRouter) HTTP(space string, scope []string, pin *tunnel.Pin, meth
 	return local.Files(served.dispatcher, pin.Version), 0, ""
 }
 
-// folders answers a request for the machine itself: the folders it allows.
+// folders answers a request for the machine itself: the folders it allows, or
+// any folder for its owner to pick one from.
 func (r *machineRouter) folders(scope []string, method, path string) (http.Handler, int, string) {
 	target, err := url.Parse(path)
 	if err != nil || target.Path != "/folders" || r.config == nil {
@@ -337,11 +343,14 @@ func (r *machineRouter) folders(scope []string, method, path string) (http.Handl
 	if method != http.MethodGet {
 		return nil, http.StatusMethodNotAllowed, "Method not allowed"
 	}
-	if !slices.Contains(scope, "folders:read") {
+	list := machineConfig.listFolders
+	if slices.Contains(scope, "folders:browse") {
+		list = machineConfig.browseFolders
+	} else if !slices.Contains(scope, "folders:read") {
 		return nil, http.StatusForbidden, "The relay token does not allow folders:read"
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		listing, status, err := r.config().listFolders(target.Query().Get("path"))
+		listing, status, err := list(r.config(), target.Query().Get("path"))
 		w.Header().Set("content-type", "application/json")
 		if err != nil {
 			w.WriteHeader(status)
@@ -402,13 +411,15 @@ type machine struct {
 	// (a typo, a half-written edit) keeps serving what it allowed.
 	configMu sync.Mutex
 	config   machineConfig
-	logger   *slog.Logger
-	api      machineAPI
-	hostname string
-	router   *machineRouter
-	syncs    chan struct{}
-	mu       sync.Mutex
-	send     func(tunnel.Frame) error
+	// settingsMu orders the changes this process makes to machine.json.
+	settingsMu sync.Mutex
+	logger     *slog.Logger
+	api        machineAPI
+	hostname   string
+	router     *machineRouter
+	syncs      chan struct{}
+	mu         sync.Mutex
+	send       func(tunnel.Frame) error
 	// resync makes every Space report its whole tree after a reconnect, since
 	// changes made while offline never reached Cohub.
 	resync bool
@@ -986,6 +997,7 @@ func runMachine(logger *slog.Logger, configPath string) int {
 		fail:       fail,
 	}
 	m.router.config = m.currentConfig
+	m.router.change = m.changeSettings
 	m.router.display = &machineDisplay{configPath: configPath, machineID: config.MachineID, logger: logger, spec: "auto"}
 	dir, err := runsDir(config.APIURL, config.MachineID)
 	reportRuns := func(reportCtx context.Context, report runsReport) (runsOrders, error) {

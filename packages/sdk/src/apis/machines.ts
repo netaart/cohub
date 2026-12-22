@@ -1,4 +1,4 @@
-import type { Machine, MachineDiscovery, MachineEnrollInput, MachineEnrollment, MachineFolders, MachinePairing, MachineRunOutputLink, MachineRunStarted, Machines, MachineTransferTicket } from "@cohub/protocol";
+import type { Machine, MachineDiscovery, MachineEnrollInput, MachineEnrollment, MachineFolders, MachinePairing, MachinePort, MachineRunOutputLink, MachineRunStarted, Machines, MachineTransferTicket } from "@cohub/protocol";
 import { transferFile, type TransferTarget } from "./machine-transfer.js";
 import type { HttpTransport } from "../transport.js";
 import { requestDisplay, type DisplayTarget, type MachineDisplayInput } from "./machine-display.js";
@@ -68,15 +68,30 @@ export class MachinesApi {
 
   /**
    * The folders a machine allows, or with `folder`, the subfolders of one of them. Here and below,
-   * `name` is one of your machines, or `<owner>/<name>` for one shared with you.
+   * `name` is one of your machines, or `<owner>/<name>` for one shared with you. With `all`, on your
+   * own machine, every folder; without `folder`, the places to start from.
    */
-  folders(name: string, folder?: string) {
-    return this.transport.request<MachineFolders>(`${path(name)}/folders${folder ? `?path=${encodeURIComponent(folder)}` : ""}`);
+  folders(name: string, folder?: string, options: { all?: boolean } = {}) {
+    const query = new URLSearchParams({ ...(folder ? { path: folder } : {}), ...(options.all ? { all: "true" } : {}) }).toString();
+    return this.transport.request<MachineFolders>(`${path(name)}/folders${query ? `?${query}` : ""}`);
   }
 
-  /** Private, short-lived HTTP previews of ports explicitly allowed on this computer. */
+  /** Let your machine serve a folder and everything in it, also to people it is shared with. */
+  allowFolder(name: string, folder: string) {
+    return this.transport.request<{ path: string }>(`${path(name)}/folders`, { ...json({ path: folder }), method: "PUT" });
+  }
+
+  /** Private, short-lived HTTP previews of the ports your machine allows. */
   ports(name: string) {
-    return this.transport.request<{ ports: { port: number; url: string; expiresIn: number }[] }>(`${path(name)}/ports`);
+    return this.transport.request<{ ports: MachinePort[] }>(`${path(name)}/ports`);
+  }
+
+  allowPort(name: string, port: number) {
+    return this.transport.request<{ ports: MachinePort[] }>(`${path(name)}/ports/${port}`, { method: "PUT" });
+  }
+
+  disallowPort(name: string, port: number) {
+    return this.transport.request<{ ports: MachinePort[] }>(`${path(name)}/ports/${port}`, { method: "DELETE" });
   }
 
   /** A short-lived Bearer ticket for one file and one HTTP method. */
@@ -98,7 +113,7 @@ export class MachinesApi {
     return transferFile(this.transport, ticket, undefined, signal);
   }
 
-  /** Serve a local Space from an absolute folder on the machine. */
+  /** Serve a local Space from an absolute folder on the machine; on your own, this allows the folder. */
   serve(name: string, spaceId: string, root: string) {
     return this.transport.request<Machines>(`${path(name)}/spaces/${encodeURIComponent(spaceId)}`, { ...json({ root }), method: "PUT" });
   }

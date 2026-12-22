@@ -49,9 +49,10 @@ mock.module("../src/session-prompts.js", {
 });
 
 const realFetch = globalThis.fetch;
-globalThis.fetch = (async (input: string | URL | Request) => {
+let answer: ((path: string, init: RequestInit) => Response) | null = null;
+globalThis.fetch = (async (input: string | URL | Request, init: RequestInit = {}) => {
   controls.push(String(input));
-  return new Response(JSON.stringify({ ok: true }));
+  return answer?.(new URL(String(input)).pathname, init) ?? new Response(JSON.stringify({ ok: true }));
 }) as typeof fetch;
 after(() => { globalThis.fetch = realFetch; });
 
@@ -87,6 +88,7 @@ beforeEach(() => {
   spaceEvents.length = 0;
   taskEvents.length = 0;
   prompts.length = 0;
+  answer = null;
 });
 
 test("a pairing code enrolls one machine, named after its hostname", async () => {
@@ -336,6 +338,56 @@ test("display tickets require the owner, not a grant, app or execution token", a
   }
   await machines.removeMachine("display-owner", "gpu");
   assert.equal((await request(owner)).status, 404);
+});
+
+test("only a machine's owner allows its ports and folders, and allows a folder by serving it", async () => {
+  const { Hono } = await import("hono");
+  const me = (await import("../src/routes/me-machines.route.js")).default;
+  await onlineMachine("allow-owner", "allowhost");
+  await profile("allow-guest", "allowguest");
+  await machines.shareMachine("allow-owner", "gpu", "allowguest");
+  const user = (uuid: string) => ({ type: "user", user: { uuid } });
+  const request = (principal: unknown, method: string, path: string, body?: unknown) => {
+    const app = new Hono();
+    app.use(async (c, next) => {
+      c.set("principal", principal);
+      await next();
+    });
+    return app.route("/", me).request(path, { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
+  };
+  const changes: unknown[] = [];
+  let status = 200;
+  answer = (path, init) => {
+    if (path.endsWith("/ports")) return Response.json([5173]);
+    if (!path.endsWith("/settings")) return Response.json({ ok: true });
+    changes.push(JSON.parse(String(init.body)));
+    return Response.json(status === 200 ? { ports: [5173], folder: "/data/real" } : { message: "/data/link does not exist on this computer" }, { status });
+  };
+
+  for (const [method, path, body] of [["PUT", "ports/5173"], ["DELETE", "ports/5173"], ["PUT", "folders", { path: "/data" }], ["GET", "folders?all=true"]] as const) {
+    assert.equal((await request({ type: "execution", execution: { actorUserId: "allow-owner" } }, method, `/machines/gpu/${path}`, body)).status, 403);
+    assert.equal((await request(user("allow-guest"), method, `/machines/allowhost%2Fgpu/${path}`, body)).status, 404);
+  }
+  const theirs = await localSpace("allow-guest");
+  assert.equal((await request(user("allow-guest"), "PUT", `/machines/allowhost%2Fgpu/spaces/${theirs}`, { root: "/data/theirs" })).status, 200);
+  assert.equal((await sandboxRow(theirs))?.machine_root, "/data/theirs");
+  assert.deepEqual(changes, []);
+
+  assert.equal((await request(user("allow-owner"), "PUT", "/machines/gpu/ports/0")).status, 400);
+  const ports = await (await request(user("allow-owner"), "PUT", "/machines/gpu/ports/5173")).json() as { ports: { port: number }[] };
+  assert.deepEqual(ports.ports.map((item) => item.port), [5173]);
+  assert.deepEqual(await (await request(user("allow-owner"), "PUT", "/machines/gpu/folders", { path: "/data/link" })).json(), { path: "/data/real" });
+  const mine = await localSpace("allow-owner");
+  assert.equal((await request(user("allow-owner"), "PUT", `/machines/gpu/spaces/${mine}`, { root: "/data/link" })).status, 200);
+  assert.equal((await sandboxRow(mine))?.machine_root, "/data/real");
+  assert.deepEqual(changes, [{ allowPort: 5173 }, { allowFolder: "/data/link" }, { allowFolder: "/data/link" }]);
+
+  status = 422;
+  const missing = await request(user("allow-owner"), "PUT", "/machines/gpu/folders", { path: "/data/link" });
+  assert.deepEqual([missing.status, await missing.json()], [409, { message: "/data/link does not exist on this computer" }]);
+  status = 404;
+  assert.match((await (await request(user("allow-owner"), "PUT", "/machines/gpu/ports/3000")).json() as { message: string }).message, /Update Cohub on gpu/);
+  assert.equal((await request(user("allow-owner"), "PUT", `/machines/gpu/spaces/${mine}`, { root: "/data/old" })).status, 200);
 });
 
 test("transfer tickets require a current grant and a trusted caller", async () => {
