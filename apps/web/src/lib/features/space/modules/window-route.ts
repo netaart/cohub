@@ -1,4 +1,8 @@
-import { readResourceAppTarget, writeResourceAppTarget } from "@cohub/protocol";
+import {
+	isBoardPath,
+	readResourceAppTarget,
+	writeResourceAppTarget,
+} from "@cohub/protocol";
 import { DISPLAY_ID_PATTERN } from "@cohub/protocol/display";
 import { buildSpaceRootRoute } from "#lib/space-routes.ts";
 import type { ReadonlyURLSearchParams } from "$app/state";
@@ -39,6 +43,13 @@ export function isValidPortKey(key: string): boolean {
 	return Number.isInteger(n) && n >= 1 && n <= 65535;
 }
 
+export function workspaceFileWindow(path: string): {
+	kind: "file" | "board";
+	key: string;
+} {
+	return { kind: isBoardPath(path) ? "board" : "file", key: path };
+}
+
 export function encodeWindowParam(ref: WindowRef): string {
 	return `${ref.kind}:${ref.key}`;
 }
@@ -58,6 +69,7 @@ export function parseWindowParam(
 	if (kind === "port" && !isValidPortKey(key)) return null;
 	if (kind === "app" && !isValidAppKey(key)) return null;
 	if (kind === "display" && !isValidDisplayKey(key)) return null;
+	if (kind === "file") return workspaceFileWindow(key);
 	return { kind: kind as WindowKind, key };
 }
 
@@ -182,6 +194,14 @@ export function buildDisplayWindowRoute(
 	});
 }
 
+export function buildSpaceFileWindowRoute(spaceId: string, path: string) {
+	return withWindowParam(
+		buildSpaceRootRoute(spaceId),
+		null,
+		workspaceFileWindow(path),
+	);
+}
+
 /** Deterministic ingress for legacy `/spaces/:id/files/...` routes. */
 export function buildFileIngressMainRoute(
 	spaceId: string,
@@ -198,8 +218,5 @@ export function buildFileIngressMainRoute(
 		})
 		.filter(Boolean)
 		.join("/");
-	return withWindowParam(buildSpaceRootRoute(spaceId), null, {
-		kind: "file",
-		key: cleaned,
-	});
+	return buildSpaceFileWindowRoute(spaceId, cleaned);
 }

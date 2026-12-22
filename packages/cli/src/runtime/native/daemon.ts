@@ -7,6 +7,7 @@ import { record } from "../json-rpc.js";
 import type { SessionTurnProjectionClient } from "../turn-projection.js";
 import { readTranscript, type Harness } from "./adapters.js";
 import { ApprovalBroker } from "./approvals.js";
+import { AskBroker } from "./asks.js";
 import { CodexShared, type CodexChannel, type CodexEvent } from "./codex-link.js";
 import { readNativeConfig, type NativeConfig } from "./config.js";
 import type { Executor } from "./execution.js";
@@ -65,6 +66,7 @@ export class NativeRuntime {
   private readonly active = new Set<string>();
   private send: ((event: NativeRuntimeEvent) => Promise<unknown>) | null = null;
   private readonly approvals = new ApprovalBroker();
+  private readonly asks = new AskBroker();
   private readonly lifetime = new AbortController();
   readonly tasks: NativeTasks;
   private extension: PiExtensionState = "missing";
@@ -155,6 +157,7 @@ export class NativeRuntime {
       pi: this.pi,
       codex: this.codex,
       approvals: this.approvals,
+      asks: this.asks,
       warm: new WarmHosts({
         reply: (binding, event) => this.onHostReply(binding, event),
         bound: (binding) => this.tasks.follow(binding.harness, binding.nativeSessionId, binding.activity),
@@ -194,11 +197,12 @@ export class NativeRuntime {
     if (this.codex.enabled) void this.codex.get();
   }
 
-  /** `approvals`: the Gateway relays approval decisions back. `nativeMessages`: a large Turn is sent in several frames. */
-  connect(send: ((event: NativeRuntimeEvent) => Promise<unknown>) | null, features: { approvals?: boolean; nativeMessages?: boolean; nativeTriggers?: boolean; nativeTasks?: boolean; nativeRequests?: boolean } = {}): void {
+  /** `approvals` / `asks`: the Gateway relays decisions and answers back. `nativeMessages`: a large Turn is sent in several frames. */
+  connect(send: ((event: NativeRuntimeEvent) => Promise<unknown>) | null, features: { approvals?: boolean; approvalScopes?: boolean; asks?: boolean; nativeMessages?: boolean; nativeTriggers?: boolean; nativeTasks?: boolean; nativeRequests?: boolean } = {}): void {
     this.send = send;
     this.ingest.connect(send ? nativeWebSocketTransport(send, { messages: features.nativeMessages, triggers: features.nativeTriggers, requests: features.nativeRequests }) : null);
-    this.approvals.connect(send && features.approvals ? send : null);
+    this.approvals.connect(send && features.approvals ? send : null, features.approvalScopes);
+    this.asks.connect(send && features.asks ? send : null);
     this.tasks.connect(send && features.nativeTasks ? send : null);
   }
 

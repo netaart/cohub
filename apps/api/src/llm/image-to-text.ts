@@ -203,9 +203,9 @@ export async function prepareCompletionImagesForModel(input: {
   config: ImageToTextConfig | null;
   signal?: AbortSignal;
 }): Promise<PreparedImageToTextMessages> {
-  const messages = structuredClone(input.messages);
-  if (!input.config || input.targetModel.input.includes("image")) {
-    return { messages, projectedMessages: structuredClone(messages), calls: [] };
+  const { config } = input;
+  if (!config || input.targetModel.input.includes("image")) {
+    return { messages: input.messages, projectedMessages: input.messages, calls: [] };
   }
 
   const pending: Array<{
@@ -214,14 +214,16 @@ export async function prepareCompletionImagesForModel(input: {
     imageIndex: number;
     block: Extract<ContentBlock, { type: "image" }>;
   }> = [];
-  for (const [messageIndex, message] of messages.entries()) {
+  const messages = input.messages.map((message, messageIndex) => {
+    const before = pending.length;
     let imageIndex = 0;
     for (const [blockIndex, block] of message.content.entries()) {
       if (block.type !== "image") continue;
       if (!readDescription(block)) pending.push({ messageIndex, blockIndex, imageIndex, block });
       imageIndex += 1;
     }
-  }
+    return pending.length === before ? message : { ...message, content: message.content.slice() };
+  });
 
   const calls: ImageToTextCall[] = [];
   await mapWithConcurrency(pending, 2, async (item) => {
@@ -229,15 +231,15 @@ export async function prepareCompletionImagesForModel(input: {
     if (!image) return;
     const startedAt = Date.now();
     try {
-      const result = await describeImage({ config: input.config as ImageToTextConfig, image, signal: input.signal });
+      const result = await describeImage({ config, image, signal: input.signal });
       const message = messages[item.messageIndex];
       if (message) message.content[item.blockIndex] = withDescription(item.block, result.description);
       calls.push({
         type: "image_description",
         messageIndex: item.messageIndex,
         imageIndex: item.imageIndex,
-        provider: input.config?.model.provider ?? "unknown",
-        model: input.config?.model.id ?? "unknown",
+        provider: config.model.provider,
+        model: config.model.id,
         status: "succeeded",
         description: result.description,
         usage: result.usage,
@@ -248,8 +250,8 @@ export async function prepareCompletionImagesForModel(input: {
         type: "image_description",
         messageIndex: item.messageIndex,
         imageIndex: item.imageIndex,
-        provider: input.config?.model.provider ?? "unknown",
-        model: input.config?.model.id ?? "unknown",
+        provider: config.model.provider,
+        model: config.model.id,
         status: "failed",
         usage: null,
         durationMs: Math.max(0, Date.now() - startedAt),
@@ -259,13 +261,16 @@ export async function prepareCompletionImagesForModel(input: {
   });
 
   calls.sort((a, b) => a.messageIndex - b.messageIndex || a.imageIndex - b.imageIndex);
-  const projectedMessages = structuredClone(messages);
-  for (const message of projectedMessages) {
-    message.content = message.content.map((block) => {
-      if (block.type !== "image") return block;
+  const projectedMessages = messages.map((message) => {
+    let content = message.content;
+    for (const [index, block] of message.content.entries()) {
+      if (block.type !== "image") continue;
       const description = readDescription(block);
-      return description ? descriptionText(description.text) : block;
-    });
-  }
+      if (!description) continue;
+      if (content === message.content) content = content.slice();
+      content[index] = descriptionText(description.text);
+    }
+    return content === message.content ? message : { ...message, content };
+  });
   return { messages, projectedMessages, calls };
 }

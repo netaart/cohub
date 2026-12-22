@@ -95,6 +95,16 @@ test("renderMarkdown allows web and workspace URLs in source HTML", async () => 
 	assert.match(html, /src="assets\/preview\.png"/);
 });
 
+test("renderMarkdown treats file:///workspace URLs as workspace paths", async () => {
+	const html = await renderMarkdown(
+		"![a](file:///workspace/r/a.png) `file:///workspace/r/b.md` ![c](file:///etc/c.png)",
+	);
+
+	assert.match(html, /<img src="\/workspace\/r\/a\.png"/);
+	assert.match(html, /<a href="\/workspace\/r\/b\.md"/);
+	assert.match(html, /<img alt="c">/);
+});
+
 test("renderStreamingMarkdownSplit escapes source HTML in the live tail", async () => {
 	const { stableHtml, tailHtml } = await renderSplit(
 		"<h1>Bad Request</h1>\n\n<img src=x onerror=alert(1)>",

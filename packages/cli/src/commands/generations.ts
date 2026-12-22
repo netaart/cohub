@@ -107,6 +107,11 @@ async function parseMediaInput(type: MediaInputType, rawValue: string): Promise<
   return { type, value, role };
 }
 
+function formatEstimate(amountUsd: number, listAmountUsd: number | null): string {
+  const usd = (value: number) => `$${value.toFixed(value > 0 && value < 0.01 ? 4 : 2)}`;
+  return listAmountUsd !== null && listAmountUsd > amountUsd ? `≈ ${usd(amountUsd)} (list ${usd(listAmountUsd)})` : `≈ ${usd(amountUsd)}`;
+}
+
 /** Uploads a local input and returns its durable URL; `null` keeps it inline. */
 type InputUploader = ((path: string, mediaType: string) => Promise<string>) | null;
 
@@ -381,6 +386,7 @@ export function registerGenerations(program: Command): void {
     .option("-o, --output <path>", "Save generated output to a file or directory")
     .option("--inline", "Send local input files inline instead of uploading them to an unlisted public URL")
     .option("--async", "Queue the generation task and return immediately")
+    .option("--estimate", "Print the estimated cost without generating or uploading anything")
     .option("-n, --count <n>", "Run the request as this many independent generations, each billed on its own")
     .option("--timeout-ms <ms>", "Maximum time to wait in synchronous mode")
     .option("--json", "Output as JSON")
@@ -402,6 +408,7 @@ Examples:
   cohub -s <space-id> generate -m song2 --text "prompt=upbeat synthwave" --text "lyrics=[Verse] Neon lights" --param seed=42
   cohub -s <space-id> generate "A calm lake" -m <model> --count 4 -o lakes/
   cohub -s <space-id> generate "A calm lake" -m <model> --async
+  cohub -s <space-id> generate "A calm lake" -m seedance-2-0 --param duration=10 --estimate
 `)
     .action(async (prompt: string | undefined, opts: {
       model: string;
@@ -415,6 +422,7 @@ Examples:
       meta?: string;
       output?: string;
       async?: boolean;
+      estimate?: boolean;
       inline?: boolean;
       count?: string;
       timeoutMs?: string;
@@ -476,6 +484,28 @@ Examples:
 
         const meta = parseMeta(opts.meta);
         const client = createClient();
+        if (opts.estimate) {
+          const estimated = await client.generations.estimate({
+            spaceId,
+            model: opts.model,
+            content: [
+              ...(prompt === undefined ? [] : [{ type: "text" as const, text: prompt }]),
+              ...texts.map(({ role, text }) => ({ type: "text" as const, text, meta: { role } })),
+              ...inputs.map(({ type, value, role }) => ({
+                type,
+                ...(/^https?:\/\//.test(value) ? { source: { type: "url" as const, url: value } } : {}),
+                ...(role ? { meta: { role } } : {}),
+              })),
+            ],
+            parameters,
+            meta,
+            ...(count > 1 ? { count } : {}),
+          });
+          if (jsonRequested(opts)) return outJson(estimated);
+          if (estimated.amountUsd === null) return error("No estimate", `${opts.model} cannot be priced before it runs.`);
+          console.log(formatEstimate(estimated.amountUsd, estimated.listAmountUsd));
+          return;
+        }
         // Validate everything first, so rejected requests never upload files.
         const upload: InputUploader = opts.inline ? null : async (path, mimeType) => {
           const { url, reused } = await uploadOnce({ spaceId, path, mimeType }, async () => (await client.publicAssets.uploadGenerationInput({

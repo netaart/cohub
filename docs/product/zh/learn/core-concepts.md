@@ -75,7 +75,7 @@ Channel 将外部消息平台接入 Space，使外部消息映射为 Chat，并�
 
 Label 用于在 Space 中组织 Chats、Saves 与文件。
 
-- **系统标签** 由平台自动写入，用于归因来源（`session-source:*`，如 `web`、`desktop`、`mobile`、`cli`、`feishu`、`wechat`、`discord`、`qq`、`scheduled_task`、`space_hook`）和发起者（`session-initiator:*`，即 `human`、`agent` 或 `automation`）。
+- **系统标签** 由平台自动写入，用于归因来源（`session-source:*`，如 `web`、`desktop`、`mobile`、`cli`、`feishu`、`wechat`、`discord`、`qq`、`scheduled_task`、`space_hook`）和发起者（`session-initiator:*`，即 `human`、`agent` 或 `automation`）。由 Agent 或自动化发起的对话，在有人发言后会改为 `human`，且不再变回。
 - **用户标签** 用于自定义分组与侧栏筛选。
 - 个人标签与 Space 标签的管理见 [个人资料、标签与推荐](/zh/docs/account/profile-labels-and-referrals)。
 

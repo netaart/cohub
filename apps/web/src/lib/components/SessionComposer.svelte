@@ -68,6 +68,7 @@ import {
 	type VoiceCallError,
 	VoiceCallSession,
 } from "#lib/features/voice-call/voice-call.svelte.ts";
+import { createGenerationEstimate } from "#lib/generation/generation-estimate.svelte.ts";
 import { allowsParameterOnlyGeneration } from "#lib/generation/generation-input.ts";
 import { haptic } from "#lib/haptics.ts";
 import {
@@ -85,8 +86,10 @@ import {
 } from "#lib/mentions/connection.ts";
 import {
 	buildMentionView,
+	type MentionKind,
 	type MentionSuggestion,
 	type MentionTab,
+	mentionOrder,
 	nextMentionTab,
 } from "#lib/mentions/mention-view.ts";
 import {
@@ -297,6 +300,7 @@ const mentionResults = new StableResults<MentionSuggestion>(
 );
 let officialSpaceMention = $state<SpaceMentionSuggestion | null>(null);
 let mentionMembers = $state<SpaceMember[]>([]);
+let mentionMembersReady = $state(false);
 let mentionConnections = $state.raw<readonly Connection[]>([]);
 let spaceMentionHoldExpired = $state(false);
 let spaceMentionHoldTimer: number | null = null;
@@ -368,6 +372,32 @@ const hasDraft = $derived(
 			allowsParameterOnlyGeneration(generation.model, generation.parameters)),
 );
 const showAbort = $derived(Boolean(isRunning && !hasDraft));
+
+const generationEstimate = createGenerationEstimate(() => {
+	const model = generation?.model;
+	if (mode !== "generate" || !generation || !model || !currentSpaceId)
+		return null;
+	// Only audio models price by text; skipping it elsewhere keeps typing from re-pricing.
+	const text = model.category === "audio" ? value.trim() : "";
+	const parameters = Object.fromEntries(
+		Object.entries(generation.parameters).filter(
+			([, parameter]) => parameter !== undefined,
+		),
+	);
+	return {
+		spaceId: currentSpaceId,
+		model: model.model,
+		content: [
+			...(text ? [{ type: "text" as const, text }] : []),
+			...attachments
+				.filter(isComposerImageAttachment)
+				.map(() => ({ type: "image" as const })),
+			...(generation.media ?? []),
+		],
+		...(Object.keys(parameters).length > 0 ? { parameters } : {}),
+		...(generation.count > 1 ? { count: generation.count } : {}),
+	};
+});
 const submitDisabled = $derived(
 	disabled || sending || (!hasDraft && !showAbort),
 );
@@ -528,26 +558,39 @@ const connectionMentionItems = $derived(
 			)
 		: [],
 );
+const mentionKindOrder = $derived(mentionOrder(mode));
+const mentionFrameKey = $derived(
+	spaceMentionKey ? `${mentionKindOrder.join()}|${spaceMentionKey}` : null,
+);
 $effect.pre(() => {
-	if (!spaceMentionKey) {
+	if (!mentionFrameKey) {
 		mentionResults.reset();
 		return;
 	}
+	const leadReady = mentionKindOrder[0] !== "user" || mentionMembersReady;
+	const byKind: Record<MentionKind, readonly MentionSuggestion[]> | null =
+		spaceMentionItems && leadReady
+			? {
+					space: spaceMentionItems,
+					connection: connectionMentionItems,
+					user: peopleMentionItems,
+				}
+			: null;
 	mentionResults.present(
-		spaceMentionKey,
-		spaceMentionItems && [
-			...spaceMentionItems,
-			...connectionMentionItems,
-			...peopleMentionItems,
-		],
+		mentionFrameKey,
+		byKind && mentionKindOrder.flatMap((kind) => byKind[kind]),
 	);
 });
 const mentionView = $derived(
-	buildMentionView(mentionResults.items as MentionSuggestion[], mentionTab),
+	buildMentionView(
+		mentionResults.items as MentionSuggestion[],
+		mentionTab,
+		mentionKindOrder,
+	),
 );
 const mentionItems = $derived(mentionView.items);
 const spaceMentionHolding = $derived(
-	!spaceMentionKey || !mentionResults.settledFor(spaceMentionKey),
+	!mentionFrameKey || !mentionResults.settledFor(mentionFrameKey),
 );
 $effect(() => {
 	if (!queuedMentionAccept || spaceMentionHolding) return;
@@ -1218,14 +1261,22 @@ function refreshMentionMembers() {
 	const spaceId = currentSpaceId;
 	if (!spaceId) {
 		mentionMembers = [];
+		mentionMembersReady = true;
 		return;
 	}
-	mentionMembers = getCachedSpaceMembers(spaceId) ?? [];
+	const cached = getCachedSpaceMembers(spaceId);
+	const settle = () => {
+		if (currentSpaceId === spaceId) mentionMembersReady = true;
+	};
+	mentionMembers = cached ?? [];
+	mentionMembersReady = cached != null;
+	if (!cached) window.setTimeout(settle, REMOTE_MENTION_GRACE_MS);
 	void fetchSpaceMembersWithCache(spaceId)
 		.then((members) => {
 			if (currentSpaceId === spaceId) mentionMembers = members;
 		})
-		.catch(() => undefined);
+		.catch(() => undefined)
+		.finally(settle);
 }
 
 function refreshOfficialSpaceMention() {
@@ -1821,7 +1872,7 @@ const hideQuickActionsForShortViewport = $derived(
 							if (showSpaceMentions) {
 								if (event.key === 'Tab' && event.shiftKey) {
 									event.preventDefault();
-									selectMentionTab(nextMentionTab(mentionTab, mentionView.filled));
+									selectMentionTab(nextMentionTab(mentionTab, mentionView.filled, mentionKindOrder));
 									return;
 								}
 								const action = getMenuNavAction(event);
@@ -1938,6 +1989,7 @@ const hideQuickActionsForShortViewport = $derived(
 						open={showSpaceMentions}
 						placement={mentionMenuPlacement}
 						frame={mentionResults.items}
+						order={mentionKindOrder}
 						tab={mentionTab}
 						query={spaceMentionTrigger?.query ?? ""}
 						selectedIndex={selectedSpaceMentionIndex}
@@ -1983,6 +2035,7 @@ const hideQuickActionsForShortViewport = $derived(
 									],
 								}}
 								{generation}
+								estimate={generationEstimate}
 								disabled={disabled || sending}
 							/>
 							{#if mode === "chat" && onpicksystemprompt}

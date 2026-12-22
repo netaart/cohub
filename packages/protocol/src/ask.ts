@@ -3,9 +3,14 @@ import type { ContentBlock } from "./core/content.js";
 import type { DecisionQuestion, DecisionState } from "./model/decision.js";
 import type { SessionInitiator } from "./session-attribution.js";
 
+/** A decision question; a choice may describe its options and accept several picks. */
+export type AskQuestion =
+  | Exclude<DecisionQuestion, { type: "choice" }>
+  | (Extract<DecisionQuestion, { type: "choice" }> & { details?: Record<string, string>; multiple?: boolean });
+
 export type AskQuestionSet = {
   state?: DecisionState;
-  questions: Record<string, DecisionQuestion>;
+  questions: Record<string, AskQuestion>;
 };
 
 export const ASK_MAX_QUESTIONS = 10;
@@ -18,6 +23,8 @@ export const ASK_MAX_PER_SUBMISSION = 5;
 export const ASK_MAX_TTL_MS = 30 * 24 * 60 * 60_000;
 export const ASK_POLL_MAX_MS = 25_000;
 export const ASK_WAIT_DEFAULT_MS = 60_000;
+/** A local Harness waits in place, holding its Turn, so its questions close sooner. */
+export const ASK_LIVE_TTL_MS = 30 * 60_000;
 
 const MIN_CRITERIA = 2;
 const instructions = z.string().trim().min(1);
@@ -42,7 +49,12 @@ export const decisionQuestionSchema = z.discriminatedUnion("type", [
       (criteria) => Object.keys(criteria).length >= MIN_CRITERIA,
       `Choice questions need at least ${MIN_CRITERIA} criteria.`,
     ),
-  }).loose(),
+    details: z.record(z.string(), z.string().max(ASK_MAX_TEXT_CHARS)).optional(),
+    multiple: z.boolean().optional(),
+  }).loose().refine(
+    (question) => !question.details || Object.keys(question.details).every((key) => Object.hasOwn(question.criteria, key)),
+    "Details must describe listed criteria.",
+  ),
   z.object({ type: z.literal("score"), instructions, criteria: z.array(z.string()).min(MIN_CRITERIA) }).loose(),
 ]);
 
@@ -75,6 +87,7 @@ export const createAskSchema = z.object({
 export type AskAnswer =
   | { type: "noul"; noul: boolean; text?: string }
   | { type: "choice"; choice: string; text?: string }
+  | { type: "choices"; choices: string[]; text?: string }
   | { type: "score"; score: number; text?: string }
   | { type: "text"; text: string };
 
@@ -82,20 +95,28 @@ const answerText = z.string().trim().min(1).max(ASK_MAX_TEXT_CHARS);
 export const askAnswerSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("noul"), noul: z.boolean(), text: answerText.optional() }).strict(),
   z.object({ type: z.literal("choice"), choice: z.string().min(1), text: answerText.optional() }).strict(),
+  z.object({ type: z.literal("choices"), choices: z.array(z.string().min(1)).min(1).max(100), text: answerText.optional() }).strict(),
   z.object({ type: z.literal("score"), score: z.number().int().min(0), text: answerText.optional() }).strict(),
   z.object({ type: z.literal("text"), text: answerText }).strict(),
 ]);
 export const askAnswersSchema = z.record(z.string(), askAnswerSchema);
 
-export function askAnswersError(questions: Record<string, DecisionQuestion>, answers: Record<string, AskAnswer>): string | null {
+const expectedAnswer = (question: AskQuestion) => question.type === "choice" && question.multiple ? "choices" : question.type;
+
+export function askAnswersError(questions: Record<string, AskQuestion>, answers: Record<string, AskAnswer>): string | null {
   for (const key of Object.keys(answers)) if (!Object.hasOwn(questions, key)) return `Unknown question: ${key}`;
   for (const [key, question] of Object.entries(questions)) {
     const answer = answers[key];
     if (!answer) return `Missing answer: ${key}`;
     if (answer.type === "text") continue;
-    if (answer.type !== question.type) return `${key} is a ${question.type} question`;
+    if (answer.type !== expectedAnswer(question)) return `${key} takes a ${expectedAnswer(question)} answer`;
     if (answer.type === "choice" && question.type === "choice" && !Object.hasOwn(question.criteria, answer.choice)) {
       return `${key} has no choice ${answer.choice}`;
+    }
+    if (answer.type === "choices" && question.type === "choice") {
+      const missing = answer.choices.find((choice) => !Object.hasOwn(question.criteria, choice));
+      if (missing !== undefined) return `${key} has no choice ${missing}`;
+      if (new Set(answer.choices).size !== answer.choices.length) return `${key} repeats a choice`;
     }
     if (answer.type === "score" && question.type === "score" && answer.score >= question.criteria.length) {
       return `${key} score must be below ${question.criteria.length}`;
@@ -108,7 +129,7 @@ export type AskStatus = "pending" | "answered" | "cancelled" | "expired";
 
 export type AskCancelReason = "dismissed" | "steered" | "stopped";
 
-export type AskContinuation = "none" | "suspend" | "resume";
+export type AskContinuation = "none" | "suspend" | "resume" | "live";
 
 export type AskContinuationStatus = "pending" | "completed" | "noted" | "blocked" | "failed" | "dropped";
 
@@ -205,13 +226,16 @@ const ASK_WAITING_LINES = [
 export const stripAskWaiting = (output: string) =>
   output.split("\n").filter((line) => !ASK_WAITING_LINES.some((pattern) => pattern.test(line.trim()))).join("\n").trim();
 
-export function describeAskAnswer(question: DecisionQuestion, answer: AskAnswer | undefined): string {
+export function describeAskAnswer(question: AskQuestion, answer: AskAnswer | undefined): string {
   if (!answer) return "(no answer)";
+  const choice = (key: string) => question.type === "choice" ? `${key} (${question.criteria[key] ?? ""})` : key;
   switch (answer.type) {
     case "noul":
       return answer.noul ? "yes" : "no";
     case "choice":
-      return question.type === "choice" ? `${answer.choice} (${question.criteria[answer.choice] ?? ""})` : answer.choice;
+      return choice(answer.choice);
+    case "choices":
+      return answer.choices.map(choice).join(", ");
     case "score":
       return question.type === "score" ? `${answer.score} (${question.criteria[answer.score] ?? ""})` : String(answer.score);
     case "text":

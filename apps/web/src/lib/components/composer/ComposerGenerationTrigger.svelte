@@ -4,16 +4,18 @@ import { minuteClock } from "#lib/clock.svelte.ts";
 import AspectRatioIcon from "#lib/components/generation/AspectRatioIcon.svelte";
 import { generationRatioValue } from "#lib/components/generation/generation-labels.ts";
 import OfferBadge from "#lib/components/pricing/OfferBadge.svelte";
+import type { GenerationEstimate } from "#lib/generation/generation-estimate.svelte.ts";
 import { featuredGenerationParameters } from "#lib/generation/generation-parameters.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { useNarrowShell } from "#lib/layout/compact-shell.svelte.ts";
-import { liveOffer } from "#lib/model-pricing.ts";
+import { formatGenerationEstimate, liveOffer } from "#lib/model-pricing.ts";
 import { m } from "#lib/paraglide/messages.js";
 import ComposerModelTrigger from "./ComposerModelTrigger.svelte";
 import type { ComposerGeneration } from "./composer-generation.ts";
 
 let {
 	generation,
+	estimate,
 	icon,
 	disabled = false,
 	expanded = false,
@@ -21,6 +23,7 @@ let {
 	onclick,
 }: {
 	generation: ComposerGeneration;
+	estimate?: GenerationEstimate;
 	icon?: typeof LucideIcon;
 	disabled?: boolean;
 	expanded?: boolean;
@@ -28,10 +31,10 @@ let {
 	onclick: () => void;
 } = $props();
 
-const SUMMARY_VALUES = 2;
-
 const locale = $derived(getLocale());
 const narrow = $derived(useNarrowShell());
+const price = $derived(formatGenerationEstimate(estimate, locale));
+const summaryValues = $derived(narrow && price ? 1 : 2);
 const model = $derived(generation.model);
 const title = $derived(
 	model ? model.title?.trim() || model.model : m.composer_model({}, { locale }),
@@ -44,7 +47,7 @@ const summary = $derived.by(() => {
 			(parameter, index) =>
 				index === 0 || generation.parameters[parameter.name] !== undefined,
 		)
-		.slice(0, SUMMARY_VALUES)
+		.slice(0, summaryValues)
 		.map((parameter) => ({
 			name: parameter.name,
 			label:
@@ -65,7 +68,13 @@ const count = $derived(
 	bind:element
 	{icon}
 	label={title}
-	ariaLabel={[m.generation_settings({}, { locale }), title, ...summary.map((item) => item.label), count].filter(Boolean).join(" · ")}
+	ariaLabel={[
+		m.generation_settings({}, { locale }),
+		title,
+		...summary.map((item) => item.label),
+		count,
+		price ? m.generation_estimate_label({ amount: price.amount }, { locale }) : "",
+	].filter(Boolean).join(" · ")}
 	loading={generation.loading && !model}
 	{disabled}
 	{expanded}
@@ -84,6 +93,12 @@ const count = $derived(
 			<span class="flex shrink-0 items-center gap-0.5 text-[10px] leading-none tabular-nums text-text-placeholder/80 transition-colors group-hover:text-text-placeholder" aria-hidden="true">
 				<span class="opacity-40">·</span>
 				<span>{count}</span>
+			</span>
+		{/if}
+		{#if price}
+			<span class="flex shrink-0 items-center gap-0.5 text-[10px] leading-none tabular-nums text-text-placeholder/80 transition-[color,opacity] group-hover:text-text-placeholder" class:opacity-50={estimate?.refreshing} aria-hidden="true">
+				<span class="opacity-40">·</span>
+				<span>{price.amount}</span>
 			</span>
 		{/if}
 	{/snippet}

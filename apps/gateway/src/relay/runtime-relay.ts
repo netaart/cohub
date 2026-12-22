@@ -2,7 +2,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { WebSocket } from "ws";
 import { createLogger } from "@cohub/infra/logging";
-import { isUuid, RUNTIME_CONTROL_FEATURES, RUNTIME_HANDOFF_GRACE_MS, RUNTIME_NOT_FORWARDED_CLOSE, type RuntimeCatalogRefresh, type RuntimeApprovalDecision, type RuntimeNativeTaskStop, RUNTIME_MAX_FRAME_BYTES, runtimeClientFrameSchema, runtimeCommandSchema, type RuntimePendingExecution, type RuntimeRegistration, type RuntimeTraceContext } from "@cohub/protocol";
+import { isUuid, RUNTIME_CONTROL_FEATURES, RUNTIME_HANDOFF_GRACE_MS, RUNTIME_NOT_FORWARDED_CLOSE, type RuntimeCatalogRefresh, type RuntimeApprovalDecision, type RuntimeAskSettled, type RuntimeNativeTaskStop, RUNTIME_MAX_FRAME_BYTES, runtimeClientFrameSchema, runtimeCommandSchema, type RuntimePendingExecution, type RuntimeRegistration, type RuntimeTraceContext } from "@cohub/protocol";
 
 const logger = createLogger({ serviceName: "cohub-gateway" });
 
@@ -451,13 +451,13 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
       return false;
     }
   }
-  /** Forward a person's approval decision to the Space's Runtime if it is connected here. */
-  function decide(input: Omit<RuntimeApprovalDecision, "type">): boolean {
+  /** Forward a person's approval decision or answer to the Space's Runtime if it is connected here. */
+  function decide(input: RuntimeApprovalDecision | RuntimeAskSettled): boolean {
     const registration = registrations.get(input.spaceId);
     if (!registration) return false;
-    try { send(registration.socket, { type: "runtime.approval.decision", ...input }); return true; }
+    try { send(registration.socket, input); return true; }
     catch (error) {
-      logger.warn("runtime.approval.decision_failed", { spaceId: input.spaceId, turnId: input.turnId, error });
+      logger.warn("runtime.decision_failed", { type: input.type, spaceId: input.spaceId, turnId: input.turnId, error });
       return false;
     }
   }

@@ -1,8 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { APPROVAL_DECISIONS, APPROVAL_MODES, type ApprovalDecision, type ApprovalMode, type RuntimeTurnInput } from "@neta-art/cohub";
 import type { ApprovalRequest } from "../native/approvals.js";
 import { record, type JsonRecord } from "../json-rpc.js";
+import type { AskBroker } from "../native/asks.js";
 import type { CodexChannel } from "../native/codex-link.js";
 import { atLeast, type Version } from "../native/version.js";
+import { array, text } from "./process.js";
+import { nativeAnswers, nativeAsk, unansweredReason } from "./questions.js";
 
 /** First app-server whose thread and Turn approval overrides Cohub has verified. */
 export const CODEX_APPROVAL_MIN_VERSION: Version = [0, 162, 1];
@@ -74,4 +78,26 @@ export function codexApprovalRequest(method: string, params: JsonRecord, paths: 
   const command = clip(params.command, 16_384);
   const cwd = clip(params.cwd, 4096);
   return { kind: "command", decisions, ...(command ? { command } : {}), ...(cwd ? { cwd } : {}), ...(reason ? { reason } : {}) };
+}
+
+export const CODEX_USER_INPUT = "item/tool/requestUserInput";
+
+/** `request_user_input` asks the person who sent the Turn; answers go back by question id. Secrets are never stored in an Ask. */
+export async function answerCodexQuestion(params: JsonRecord, input: RuntimeTurnInput, asks: AskBroker, signal: AbortSignal): Promise<{ answers: JsonRecord } | { refused: string }> {
+  const questions = array(params.questions).map(record);
+  if (questions.some((question) => question.isSecret === true)) return { refused: "Cohub does not collect secrets; ask the person to set it locally" };
+  const ask = nativeAsk(questions.map((question) => ({
+    key: text(question.id),
+    question: text(question.question),
+    options: array(question.options).map(record).map((option) => ({ label: text(option.label), description: text(option.description) })),
+  })));
+  if (!ask || questions.some((question) => !text(question.id))) return { refused: "Cohub cannot show these questions; ask in your reply instead" };
+  try {
+    const outcome = await asks.ask({ sessionId: input.sessionId, turnId: input.turnId, toolCallId: text(params.itemId) || randomUUID(), ask }, signal);
+    if (outcome.status !== "answered") return { refused: unansweredReason(outcome) };
+    const values = nativeAnswers(ask, outcome.answers);
+    return { answers: Object.fromEntries(questions.map((question, index) => [text(question.id), { answers: values[index] ?? [] }])) };
+  } catch (error) {
+    return { refused: error instanceof Error ? error.message : String(error) };
+  }
 }

@@ -173,7 +173,7 @@ export function createSpaceWalletTransfers(input: {
         input.walletUsable(ref.spaceId),
       ]);
       if (!plan || !usable) throw new SpaceWalletTransferError("transfer_unavailable", "This Space wallet cannot accept this transfer");
-      if (amountUsd > available) throw new SpaceWalletTransferError("transfer_insufficient", "Not enough purchased balance to transfer");
+      if (amountUsd > available) throw new SpaceWalletTransferError("transfer_insufficient", "Not enough paid balance to transfer");
       const preview = await billing.preflightUsage({ userId: ref.userId, usageType: SPACE_WALLET_TRANSFER_USAGE_TYPE, estimatedAmountUsd: amountUsd });
       if (!preview.allowed) throw new SpaceWalletTransferError("transfer_insufficient", "Not enough balance to transfer");
       await walletBilling.ensureCustomer({ userId: spaceWalletCustomerId(ref.spaceId) });

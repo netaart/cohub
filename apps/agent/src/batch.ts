@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { sessionAsks, sessionTurns, spaces } from "@cohub/db";
 import { cancelTurnAsks, toAsk } from "@cohub/core/asks";
 import type { ContentBlock } from "@cohub/protocol/core";
+import { publishSessionAwaitingInput } from "./awaiting-input.js";
 import { db } from "./db.js";
 import { env } from "./env.js";
 import type { AgentTurnJobData } from "./queue.js";
@@ -222,6 +223,7 @@ async function resolveQueueConfig(tx: Transaction, userUuid: string | null) {
 
 export async function claimNextTurnBatch(input: Pick<AgentTurnJobData, "sessionId">): Promise<ClaimResult> {
   let recovered: SettledTurn | undefined;
+  let closedAsks = false;
   const claim = await db.transaction(async (tx) => {
     await tx.execute(sql`select id from v2.space_sessions where id = ${input.sessionId} for update`);
 
@@ -236,6 +238,7 @@ export async function claimNextTurnBatch(input: Pick<AgentTurnJobData, "sessionI
     if (active) {
       if (resolveHarness(active.meta) === "cohub" && isStaleActiveTurn(active)) {
         recovered = await markStaleTurnInterrupted(tx, active);
+        if (recovered) closedAsks = (await cancelTurnAsks(tx, { turnId: recovered.id, reason: "stopped", by: null })).length > 0;
       } else {
         return { kind: "busy" as const, activeTurnId: active.id, activeUpdatedAt: active.updatedAt, activeStatus: active.status };
       }
@@ -291,6 +294,7 @@ export async function claimNextTurnBatch(input: Pick<AgentTurnJobData, "sessionI
     return batch ? { kind: "claimed" as const, batch } : { kind: "noop" as const };
   });
   if (recovered) void onTurnSettled(recovered);
+  if (closedAsks) void publishSessionAwaitingInput(input.sessionId);
   return claim;
 }
 

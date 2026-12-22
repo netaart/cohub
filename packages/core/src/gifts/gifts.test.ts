@@ -4,11 +4,7 @@ import { createDisabledBillingOperations, type BillingCreditGrantStatus, type Bi
 import { createGifts, GiftError, giftNotices, type GiftEvent } from "./index.js";
 
 const PRODUCT = { productKey: "gift_20", name: "Gift $20", amountUsd: 20, priceUsd: 20 };
-const purchased = (amountUsd: number) => ({
-  netUsd: amountUsd,
-  globalAvailableUsd: 0,
-  groups: [{ key: "never" as const, remainingAmountUsd: amountUsd, grants: [{ grantKind: "purchased", sourceType: "order", status: "active", availableNow: true, remainingAmountUsd: amountUsd, originalAmountUsd: amountUsd } as BillingCreditGrantStatus] }],
-});
+const purchased = (amountUsd: number) => [{ grantKind: "purchased", sourceType: "order", status: "active", availableNow: true, remainingAmountUsd: amountUsd, originalAmountUsd: amountUsd } as BillingCreditGrantStatus];
 const permanent = (message: string) => Object.assign(new Error(message), { status: 409 });
 
 function setup(options: { failSealOnce?: boolean } = {}) {
@@ -31,7 +27,8 @@ function setup(options: { failSealOnce?: boolean } = {}) {
     ...createDisabledBillingOperations(),
     status: { configured: true, provider: "talesofai" as const },
     async getGiftCatalog() { return { products: [PRODUCT], payment: { available: true, reason: null } }; },
-    async getCreditStatus() { return purchased(100); },
+    async getCreditStatus() { return { netUsd: 100, globalAvailableUsd: 0, groups: [] }; },
+    async listCreditGrants(input: { grantKind: string }) { return input.grantKind === "purchased" ? purchased(100) : []; },
     async sumTransactions(input: { operationId?: string; usageType?: string }) {
       if (input.operationId) {
         const debit = debits.get(input.operationId);

@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { AskError } from "@cohub/core/asks";
 import { ASK_POLL_MAX_MS, askAnswersSchema, createAskSchema } from "@cohub/protocol";
 import { askService } from "../../asks.js";
-import { readCallerTurn } from "../../caller-turn.js";
+import { readCallerTurn, readLocalCallerTurn } from "../../caller-turn.js";
 import { authzDenied, getAppSessionPrincipal, getExecutionPrincipal, getPreviewSessionPrincipal, requireValidId, useAuth } from "../../lib/middleware.js";
 import { getRequestSource } from "../../lib/request-source.js";
 import { hasPermission } from "../../permissions.js";
@@ -18,6 +18,12 @@ const record = (value: unknown): Record<string, unknown> =>
 const askErrorResponse = (c: Context, error: unknown) => {
   if (error instanceof AskError) return c.json({ code: error.code, message: error.message, ...(error.ask ? { ask: error.ask } : {}) }, error.status);
   throw error;
+};
+
+const delegateOf = (c: Context) => {
+  const execution = getExecutionPrincipal(c);
+  if (execution) return { turnId: execution.turnId };
+  return getAppSessionPrincipal(c) || getPreviewSessionPrincipal(c) ? { turnId: null } : undefined;
 };
 
 async function sessionScope(c: Context, permission: "session.view" | "session.prompt.readonly") {
@@ -38,7 +44,8 @@ router.post("/:id/sessions/:sessionId/asks", limit, async (c) => {
   const parsed = createAskSchema.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ code: "invalid_ask", message: parsed.error.issues[0]?.message ?? "Invalid ask" }, 400);
   const asking = await readCallerTurn(c, scope.sessionId);
-  if (asking && !asking.reachable) {
+  const local = asking ? null : await readLocalCallerTurn(c, scope.spaceId, scope.sessionId);
+  if ((asking && !asking.reachable) || (local && !local.answererId)) {
     return c.json({ code: "ask_unanswerable", message: "Nobody can answer here; ask in your reply instead" }, 422);
   }
   try {
@@ -47,10 +54,11 @@ router.post("/:id/sessions/:sessionId/asks", limit, async (c) => {
       spaceId: scope.spaceId,
       sessionId: scope.sessionId,
       userId: scope.user.uuid,
-      turnId: asking?.turnId ?? null,
+      turnId: asking?.turnId ?? local?.turnId ?? null,
       toolCallId: asking?.toolCallId ?? null,
+      ...(local?.answererId ? { live: { answererId: local.answererId } } : {}),
       requestSource: getRequestSource(c),
-      initiator: asking ? "agent" : getExecutionPrincipal(c) || getAppSessionPrincipal(c) ? "automation" : "human",
+      initiator: asking || local ? "agent" : getExecutionPrincipal(c) || getAppSessionPrincipal(c) ? "automation" : "human",
     });
     return c.json({ ask }, 201);
   } catch (error) {
@@ -103,7 +111,7 @@ router.post("/:id/sessions/:sessionId/asks/:askId/cancel", async (c) => {
   const askId = c.req.param("askId");
   if (!requireValidId(askId)) return c.json({ code: "ask_not_found", message: "Ask not found" }, 404);
   try {
-    return c.json({ ask: await askService.dismiss(scope.sessionId, askId, scope.user.uuid) });
+    return c.json({ ask: await askService.dismiss(scope.sessionId, askId, scope.user.uuid, { delegate: delegateOf(c) }) });
   } catch (error) {
     return askErrorResponse(c, error);
   }

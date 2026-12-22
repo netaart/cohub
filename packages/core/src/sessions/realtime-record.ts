@@ -1,4 +1,4 @@
-import { readSessionInitiator, type SessionActiveTurn, type SessionAwaitingInput, type SessionRecord, type SessionTurnIssue } from "@cohub/protocol/model";
+import { readSessionInitiator, readSessionOriginInitiator, type SessionActiveTurn, type SessionAwaitingInput, type SessionRecord, type SessionTurnIssue } from "@cohub/protocol/model";
 import type { RealtimeSessionRecord } from "@cohub/protocol/realtime";
 import { readSessionParticipantUserUuids } from "./session-meta.js";
 
@@ -58,6 +58,10 @@ export const toRealtimeSessionRecord = (session: RealtimeSessionInput): Realtime
   createdAt: toIso(session.createdAt),
   updatedAt: toIso(session.updatedAt),
   ...("meta" in session
-    ? { participantUserUuids: readSessionParticipantUserUuids(session.meta), initiator: readSessionInitiator(session) ?? undefined }
+    ? {
+      participantUserUuids: readSessionParticipantUserUuids(session.meta),
+      initiator: readSessionInitiator(session) ?? undefined,
+      originInitiator: readSessionOriginInitiator(session) ?? undefined,
+    }
     : {}),
 });

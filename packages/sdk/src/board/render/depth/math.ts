@@ -79,8 +79,9 @@ export function aimBoardCamera(view: View3D, projection: BoardProjection) {
 	camera.quaternion.set(qx, qy, qz, qw);
 }
 
+/** Drops clear texels so they write no depth over lifted pictures drawn after them. */
 export const straightBit: ShaderBit = {
 	name: "cohubDepthStraight",
-	gl: { fragment: { material: "{ if (alpha > 0.0001) albedo /= alpha; }" } },
-	gpu: { fragment: { material: "{ if (alpha > 0.0001) { albedo = albedo / alpha; } }" } },
+	gl: { fragment: { material: "{ if (alpha < 0.004) discard; albedo /= alpha; }" } },
+	gpu: { fragment: { material: "{ if (alpha < 0.004) { discard; } albedo = albedo / alpha; }" } },
 };

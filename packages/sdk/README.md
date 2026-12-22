@@ -524,8 +524,8 @@ await client.space(spaceId).profile({ fundingEnabled: true });
 ```
 
 Open `checkout.checkoutUrl` to pay. Confirmation requires the contributor's
-session; a payment redirect is not proof of settlement. Only purchased balance
-can be transferred; a transfer that cannot be credited is returned to the
+session; a payment redirect is not proof of settlement. Only paid balance (credit
+purchases and subscription credits) can be transferred; a transfer that cannot be credited is returned to the
 original credits automatically. Space funds pay whole
 usage charges when sufficient, otherwise the original user's balance is used.
 Personal balance transfers and withdrawals are not supported.

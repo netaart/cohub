@@ -1,7 +1,9 @@
 export type AskPick = string | number | boolean;
+/** A multiple-choice question keeps its picks in the order made. */
+export type AskPicks = AskPick | string[];
 
 class AskDraft {
-	picks = $state<Record<string, AskPick>>({});
+	picks = $state<Record<string, AskPicks>>({});
 	texts = $state<Record<string, string>>({});
 	writing = $state<Record<string, boolean>>({});
 	constructor(readonly sessionId: string) {}

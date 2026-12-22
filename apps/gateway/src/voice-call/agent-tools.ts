@@ -2,7 +2,7 @@ import type { VoiceCallAgentStatus } from "@cohub/protocol";
 import type { SeeduplexTool } from "./seeduplex.js";
 
 export const ASK_AGENT = "ask_agent";
-const CHECK_AGENT = "check_agent";
+export const CHECK_AGENT = "check_agent";
 const STATUS_TASKS = 3;
 
 export const AGENT_TOOLS: SeeduplexTool[] = [

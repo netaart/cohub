@@ -75,7 +75,7 @@ A Channel connects an external messaging platform to a Space so incoming message
 
 Labels organize Chats, Saves, and files inside a Space.
 
-- **System labels** record attribution automatically, including Chat source (`session-source:*` such as `web`, `desktop`, `mobile`, `cli`, `feishu`, `wechat`, `discord`, `qq`, `scheduled_task`, and `space_hook`) and initiator (`session-initiator:*` for `human`, `agent`, or `automation`).
+- **System labels** record attribution automatically, including Chat source (`session-source:*` such as `web`, `desktop`, `mobile`, `cli`, `feishu`, `wechat`, `discord`, `qq`, `scheduled_task`, and `space_hook`) and initiator (`session-initiator:*` for `human`, `agent`, or `automation`). A Chat an Agent or an Automation started moves to `human` once a person writes in it, and stays there.
 - **User labels** provide custom grouping and sidebar filtering.
 - See [Profile, Labels & Referrals](/docs/account/profile-labels-and-referrals) for managing personal and Space labels.
 

@@ -16,10 +16,11 @@ import ConnectionAvatar from "#lib/features/connections/ConnectionAvatar.svelte"
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import {
 	buildMentionView,
-	MENTION_TABS,
 	type MentionKind,
+	type MentionOrder,
 	type MentionSuggestion,
 	type MentionTab,
+	mentionTabs,
 } from "#lib/mentions/mention-view.ts";
 import type { SpaceMentionSuggestion } from "#lib/mentions/space.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -28,6 +29,7 @@ type Props = {
 	open?: boolean;
 	placement?: ComposerMenuPlacement;
 	frame?: readonly MentionSuggestion[];
+	order: MentionOrder;
 	tab?: MentionTab;
 	query?: string;
 	selectedIndex?: number;
@@ -44,6 +46,7 @@ let {
 	open = false,
 	placement = "above",
 	frame = [],
+	order,
 	tab = "all",
 	query = "",
 	selectedIndex = 0,
@@ -57,9 +60,10 @@ let {
 const layer = $derived(COMPOSER_MENU_LAYER[placement]);
 let desktopListEl = $state<HTMLDivElement | null>(null);
 
-const view = $derived(buildMentionView(frame, tab));
+const tabKeys = $derived(mentionTabs(order));
+const view = $derived(buildMentionView(frame, tab, order));
 const items = $derived(view.items);
-const tabIndex = $derived(MENTION_TABS.indexOf(tab));
+const tabIndex = $derived(tabKeys.indexOf(tab));
 const swipe = new SwipeTabs(() => ({ index: tabIndex, enabled: true }));
 const normalizedQuery = $derived(query.trim().toLowerCase());
 const selectedItem = $derived(items[selectedIndex]);
@@ -178,7 +182,7 @@ $effect(() => {
 	<!-- svelte-ignore a11y_no_static_element_interactions -->
 	<div class="mention-tabs border-b border-border-subtle/70 px-1.5" onpointerdown={(event) => event.preventDefault()}>
 		<FilterBar label={m.mention_aria({}, { locale })} role="tablist" activeKey={tab} position={swipe.position} glide={swipe.glide}>
-			{#each MENTION_TABS as value (value)}
+			{#each tabKeys as value (value)}
 				<FilterChip
 					kind="tab"
 					label={tabLabel(value)}
@@ -230,10 +234,10 @@ $effect(() => {
 		<div class={`pointer-events-auto mx-1 ${layer.card} overflow-hidden rounded-[22px] border border-border-subtle bg-bg-content shadow-[0_18px_50px_rgba(15,23,42,0.24)]`}>
 			{@render tabs()}
 			<div class="flex min-h-0 flex-col" {@attach holdHeight}>
-				<SwipePager keys={MENTION_TABS} index={tabIndex} onChange={(index) => ontab?.(MENTION_TABS[index] ?? "all")} onPosition={swipe.track}>
+				<SwipePager keys={tabKeys} index={tabIndex} onChange={(index) => ontab?.(tabKeys[index] ?? "all")} onPosition={swipe.track}>
 					{#snippet page(index, current)}
-						{@const pageTab = MENTION_TABS[index] ?? "all"}
-						{@const rows = current ? items : buildMentionView(frame, pageTab).items}
+						{@const pageTab = tabKeys[index] ?? "all"}
+						{@const rows = current ? items : buildMentionView(frame, pageTab, order).items}
 						<div class="max-h-[min(42dvh,360px)] min-h-0 overflow-y-auto py-1" data-drawer-swipe-ignore>
 							{#if searching(pageTab, rows)}
 								<div class="flex items-center gap-2 px-4 py-4 text-[12px] text-text-tertiary"><Loader2 class="h-3.5 w-3.5 animate-spin text-brand" /><span>{m.mention_searching_spaces({}, { locale })}</span></div>

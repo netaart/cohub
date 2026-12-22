@@ -1,0 +1,88 @@
+diff --git a/dist/api/google-shared.d.ts b/dist/api/google-shared.d.ts
+index 71151eb06b7e9b39f8c0fa126c79e949f7e1dcf5..8ac520036ca71a597fd8400a025fdecf9eb0859b 100644
+--- a/dist/api/google-shared.d.ts
++++ b/dist/api/google-shared.d.ts
+@@ -52,7 +52,7 @@ export declare function retainThoughtSignature(existing: string | undefined, inc
+ /**
+  * Models via Google APIs that require explicit tool call IDs in function calls/responses.
+  */
+-export declare function requiresToolCallId(modelId: string): boolean;
++export declare function requiresToolCallId<T extends GoogleApiType>(model: Model<T>): boolean;
+ /**
+  * Convert internal messages to Gemini Content[] format.
+  */
+diff --git a/dist/api/google-shared.js b/dist/api/google-shared.js
+index 42b7af05aad3590cb75b1378d2eb9ac79ad6169f..c4b2dacce0774f0c5ca0ba1382695ff51dad878b 100644
+--- a/dist/api/google-shared.js
++++ b/dist/api/google-shared.js
+@@ -37,7 +37,11 @@ export function resolveGoogleThinkingLevel(model, level) {
+  * model's `thinkingLevelMap`; this only selects the Google wire format.
+  */
+ export function usesGoogleThinkingLevel(model) {
+-    const id = model.id.toLowerCase();
++    const format = model.compat?.thinkingConfig;
++    return format !== undefined ? format === "level" : usesThinkingLevelById(model.id);
++}
++function usesThinkingLevelById(modelId) {
++    const id = modelId.toLowerCase();
+     return (
+     // Match Gemini 3 Pro/Flash IDs with or without a minor version, such as
+     // gemini-3-flash-preview, gemini-3.1-pro-preview, and gemini-3.8-flash.
+@@ -163,11 +167,12 @@ function resolveThoughtSignature(isSameProviderAndModel, signature) {
+ /**
+  * Models via Google APIs that require explicit tool call IDs in function calls/responses.
+  */
+-export function requiresToolCallId(modelId) {
+-    const geminiMajorVersion = getGeminiMajorVersion(modelId);
+-    return (modelId.startsWith("claude-") ||
+-        modelId.startsWith("gpt-oss-") ||
+-        (geminiMajorVersion !== undefined && geminiMajorVersion >= 3));
++export function requiresToolCallId(model) {
++    const geminiMajorVersion = getGeminiMajorVersion(model.id);
++    return (model.compat?.requiresToolCallId ??
++        (model.id.startsWith("claude-") ||
++            model.id.startsWith("gpt-oss-") ||
++            (geminiMajorVersion !== undefined && geminiMajorVersion >= 3)));
+ }
+ function getGeminiMajorVersion(modelId) {
+     // Unanchored like usesGoogleThinkingLevel: some hosts prefix the ID, e.g. randomprefix-gemini-4-argon (#12321).
+@@ -191,7 +196,7 @@ export function convertMessages(model, context) {
+     const conversation = withoutInitialSystemMessage(collapseSystemMessages(context).messages);
+     const contents = [];
+     const normalizeToolCallId = (id) => {
+-        if (!requiresToolCallId(model.id))
++        if (!requiresToolCallId(model))
+             return id;
+         return id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64);
+     };
+@@ -274,7 +279,7 @@ export function convertMessages(model, context) {
+                         functionCall: {
+                             name: block.name,
+                             args: block.arguments ?? {},
+-                            ...(requiresToolCallId(model.id) ? { id: block.id } : {}),
++                            ...(requiresToolCallId(model) ? { id: block.id } : {}),
+                         },
+                         ...(thoughtSignature && { thoughtSignature }),
+                     };
+@@ -309,7 +314,7 @@ export function convertMessages(model, context) {
+                     data: imageBlock.data,
+                 },
+             }));
+-            const includeId = requiresToolCallId(model.id);
++            const includeId = requiresToolCallId(model);
+             const functionResponsePart = {
+                 functionResponse: {
+                     name: msg.toolName,
+diff --git a/dist/providers/compat-schema.d.ts b/dist/providers/compat-schema.d.ts
+index f02f19adfeabb3da3362031164849a1d4e1e80c1..05ea92f3319a85b3228c757cd8bf83958ee72818 100644
+--- a/dist/providers/compat-schema.d.ts
++++ b/dist/providers/compat-schema.d.ts
+@@ -192,6 +192,8 @@ export declare const MistralConversationsCompatSchema: import("@earendil-works/p
+ }>;
+ export declare const GoogleCompatSchema: import("@earendil-works/pi-schema").Schema<{
+     supportsStrictMode?: boolean | undefined;
++    thinkingConfig?: "level" | "budget" | undefined;
++    requiresToolCallId?: boolean | undefined;
+ }>;
+ export declare const SystemOneCompatSchema: import("@earendil-works/pi-schema").Schema<{
+     imageInput?: "assets" | "images" | "state-image-urls" | undefined;

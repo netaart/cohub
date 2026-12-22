@@ -5,6 +5,7 @@ import {
   byokProviders,
   cronJobs,
   pushTargets,
+  spaceEnv,
   sessionTurns,
   spaceInvitations,
   spaceSandboxes,
@@ -16,6 +17,7 @@ import {
   type AccountDeactivationChanges,
   type AccountDeactivationRecord,
 } from "@cohub/db";
+import { normalizeSpaceEnv } from "@cohub/core/space-env";
 import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { LRUCache } from "lru-cache";
 import { syncListeners } from "./channel-listeners.js";
@@ -24,7 +26,7 @@ import { revokeAppBrowserSessions } from "./lib/app-browser-epoch.js";
 import { suspendLogtoUser } from "./logto-management.js";
 import { announceClosedMachines, closeUserMachines, reconnectUserMachines } from "./machines.js";
 import { enqueueSandboxIdleCheck } from "./sandbox-idle-scheduler.js";
-import { enqueueSessionAbort } from "./space-sessions.js";
+import { deleteSpaceEnvCache, enqueueSessionAbort } from "./space-sessions.js";
 import { disableCronJob } from "./tasks.js";
 import { fallbackPublicUserProfile } from "./user-profiles.js";
 
@@ -117,6 +119,8 @@ export async function deactivateAccount(input: {
 
   const subscriptions = await closeSubscriptions(input.userUuid, false);
   for (const spaceId of record.changes.neverSandboxSpaceIds ?? []) await enqueueSandboxIdleCheck(spaceId, 0);
+  const ownedSpaces = await db.select({ id: spaces.id }).from(spaces).where(eq(spaces.userUuid, input.userUuid));
+  await deleteSpaceEnvCache(ownedSpaces.map((space) => space.id));
 
   await markDeactivation(input.userUuid, "completedAt");
   return { userUuid: input.userUuid, dryRun: false, resumed, changes, subscriptions, cancelledTurns, abortedTurns, logto };
@@ -225,6 +229,8 @@ async function closeAccount(tx: Transaction, input: { userUuid: string; reason: 
     .returning({ id: spaceInvitations.id });
 
   const machines = await closeUserMachines(tx, input.userUuid);
+  const erasedEnv = await eraseOwnedSpaceEnv(tx, input.userUuid, now);
+
   const changes: AccountDeactivationChanges = {
     accessPolicies: policies.map(({ id: _id, ...policy }) => policy),
     apps: publicApps.map((app) => ({ id: app.id, visibility: "public" })),
@@ -234,6 +240,7 @@ async function closeAccount(tx: Transaction, input: { userUuid: string; reason: 
     pushTargets: push.map((target) => target.id),
     neverSandboxSpaceIds: sandboxes.map((space) => space.id),
     spaceInvitations: invitations.map((invitation) => invitation.id),
+    spaceEnv: erasedEnv,
   };
 
   if (profile.deactivatedAt && profile.deactivation) {
@@ -277,7 +284,29 @@ function mergeChanges(earlier: AccountDeactivationChanges, latest: AccountDeacti
     pushTargets: [...earlier.pushTargets, ...latest.pushTargets],
     neverSandboxSpaceIds: [...new Set([...(earlier.neverSandboxSpaceIds ?? []), ...(latest.neverSandboxSpaceIds ?? [])])],
     spaceInvitations: [...earlier.spaceInvitations, ...latest.spaceInvitations],
+    spaceEnv: [...(earlier.spaceEnv ?? []), ...(latest.spaceEnv ?? [])],
   };
+}
+
+async function eraseOwnedSpaceEnv(tx: Transaction, userUuid: string, now: Date): Promise<NonNullable<AccountDeactivationChanges["spaceEnv"]>> {
+  const owned = await tx.select({ id: spaces.id, extraEnv: sql<unknown>`${spaces.meta}->'extraEnv'` }).from(spaces)
+    .where(eq(spaces.userUuid, userUuid))
+    .for("update");
+  if (owned.length === 0) return [];
+  const ownedIds = owned.map((space) => space.id);
+  const rows = await tx.delete(spaceEnv).where(inArray(spaceEnv.spaceId, ownedIds))
+    .returning({ spaceId: spaceEnv.spaceId, name: spaceEnv.name });
+  const legacy = owned.filter((space) => space.extraEnv !== null);
+  if (legacy.length > 0) {
+    await tx.update(spaces).set({ meta: sql`${spaces.meta} - 'extraEnv'`, updatedAt: now })
+      .where(inArray(spaces.id, legacy.map((space) => space.id)));
+  }
+
+  const erased = new Map(rows.map((row) => [`${row.spaceId}/${row.name}`, row]));
+  for (const space of legacy) {
+    for (const { name } of normalizeSpaceEnv(space.extraEnv)) erased.set(`${space.id}/${name}`, { spaceId: space.id, name });
+  }
+  return [...erased.values()];
 }
 
 async function stopTurns(userUuid: string): Promise<{ cancelledTurns: number; abortedTurns: number }> {

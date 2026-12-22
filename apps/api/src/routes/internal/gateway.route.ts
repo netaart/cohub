@@ -35,6 +35,8 @@ import { reconcileNativeTasks, recordNativeTask } from "../../native-tasks.js";
 import { publishNativeIngest } from "../../native-ingest-events.js";
 import { publishNativeProgress } from "../../native-turn-progress.js";
 import { ApprovalError, closeRuntimeApproval, openRuntimeApproval } from "../../runtime-approvals.js";
+import { openRuntimeAsk } from "../../runtime-asks.js";
+import { AskError } from "@cohub/core/asks";
 
 const nativeLogger = createLogger({ serviceName: "cohub-api" });
 const nativeErrorFields = ["code", "detail", "hint", "constraint", "table", "column", "schema", "position"] as const;
@@ -354,6 +356,7 @@ router.post("/native-runtime-event", async (c) => {
     if (event.type === "progress") return c.json({ result: await publishNativeProgress(spaceId, ownerUserId, event.sessionId, event.turnId, event.progress) });
     if (event.type === "approval") return c.json({ result: await openRuntimeApproval(spaceId, event.sessionId, event.turnId, event.approval) });
     if (event.type === "approval.closed") return c.json({ result: await closeRuntimeApproval(spaceId, event.sessionId, event.approvalId) });
+    if (event.type === "ask") return c.json({ result: await openRuntimeAsk(spaceId, ownerUserId, event) });
     if (event.type === "task") return c.json({ result: await recordNativeTask(spaceId, ownerUserId, event.input) });
     if (event.type === "tasks") return c.json({ result: await reconcileNativeTasks(spaceId, event.input.running) });
     return c.json({ result: await observeNativeTurn(spaceId, ownerUserId, event.sessionId, event.turnId, event.controllable) });
@@ -361,6 +364,7 @@ router.post("/native-runtime-event", async (c) => {
     // Business rejections keep their status; unexpected failures stay 500 so the Daemon retries the same batch.
     if (error instanceof NativeTurnError) return c.json({ message: error.message }, error.status);
     if (error instanceof ApprovalError) return c.json({ message: error.message }, error.status);
+    if (error instanceof AskError) return c.json({ code: error.code, message: error.message }, error.status);
     const identity = event.type === "ingest"
       ? { sessionId: null, turnId: event.input.turns[0]?.turnId ?? null }
       : event.type === "task" ? { sessionId: null, turnId: event.input.turnId }

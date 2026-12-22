@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import type { ApprovalDecision, LocalHarness, RuntimeApproval, RuntimeExecutionEvent, RuntimeTurnInput } from "@neta-art/cohub";
+import type { ApprovalDecision, LocalHarness, RuntimeApproval, RuntimeAskSettled, RuntimeExecutionEvent, RuntimeTurnInput } from "@neta-art/cohub";
 import { resolveRuntimeThinkingLevel } from "@cohub/protocol";
 import { RuntimeArchiveStore } from "../../src/runtime/archive-store.js";
 import { RuntimeDiagnostics } from "../../src/runtime/diagnostics.js";
@@ -141,6 +141,27 @@ async function streamJsonTurns(harness: Extract<LocalHarness, "claude" | "workbu
     assert.deepEqual(await reply("approve:WebFetch"), [{ type: "text", text: "deny stdio null" }]);
     assert.deepEqual(await reply("approve:Bash", { access: "read_only" }), [{ type: "text", text: "deny null plan" }]);
     assert.deepEqual(cards.map((card) => [card.kind, card.command, card.reason, card.decisions]), Array(2).fill(["command", "make clean", "Clean the build", ["accept", "accept_for_session", "decline"]]));
+
+    // AskUserQuestion asks the person who sent the Turn; answers return keyed by question text, a dismissal as words the model reads.
+    const asked: Array<{ toolCallId: string; questions: unknown }> = [];
+    type Outcome = Pick<RuntimeAskSettled, "status" | "cancelReason" | "answers">;
+    const outcomes: Outcome[] = [
+      { status: "answered", cancelReason: null, answers: { q1: { type: "choice", choice: "2" }, q2: { type: "choices", choices: ["1", "2"], text: "both" } } },
+      { status: "cancelled", cancelReason: "dismissed", answers: null },
+    ];
+    cold.executor.asks.connect(async (event) => {
+      if (event.type !== "ask") return null;
+      asked.push({ toolCallId: event.toolCallId, questions: event.ask.questions });
+      const askId = randomUUID();
+      setTimeout(() => cold.executor.asks.settle({ askId, sessionId: event.sessionId, turnId: event.turnId, ...(outcomes.shift() as Outcome) }), 10);
+      return { ask: { id: askId, status: "pending", cancelReason: null, answers: null, expiresAt: new Date(Date.now() + 60_000).toISOString() } };
+    });
+    assert.deepEqual(await reply("approve:AskUserQuestion"), [{ type: "text", text: 'allow stdio null answers:{"Which format?":"Detailed","Which sections?":"Intro, Outro, both"}' }]);
+    assert.deepEqual(await reply("approve:AskUserQuestion"), [{ type: "text", text: "deny stdio null: The person dismissed the question without answering." }]);
+    assert.deepEqual(asked[0], { toolCallId: "toolu-AskUserQuestion", questions: {
+      q1: { type: "choice", instructions: "Which format?", criteria: { 1: "Summary", 2: "Detailed" }, details: { 1: "Brief", 2: "Full" } },
+      q2: { type: "choice", instructions: "Which sections?", criteria: { 1: "Intro", 2: "Outro" }, multiple: true },
+    } });
     assert.deepEqual(await reply("continue", { approvalMode: "full_access" }), [{ type: "text", text: "no history bypassPermissions" }]);
     assert.deepEqual(await reply("continue", { approvalMode: "inherit" }), [{ type: "text", text: "no history null" }]);
 
@@ -170,6 +191,15 @@ async function streamJsonTurns(harness: Extract<LocalHarness, "claude" | "workbu
     assert.equal(await spawned(), tunes ? 2 : 3, "a stopped Turn's process is not kept");
     await next({ model: "opus" });
     assert.equal(await spawned(), tunes ? 3 : 4);
+
+    cold.executor.approvals.connect(async (event) => {
+      if (event.type === "approval") cold.executor.approvals.decide({ sessionId: event.sessionId, turnId: event.turnId, approvalId: event.approval.id, decision: "accept_for_session" });
+    }, true);
+    assert.deepEqual((await next({ model: "opus", prompt: "approve:Bash" })).event.message.content, [{ type: "text", text: "allow stdio null remembered" }]);
+    await next({ model: "opus", prompt: "wait" });
+    assert.equal(await spawned(), 3, "a grant keeps the process");
+    assert.deepEqual((await next({ model: "opus", prompt: "approve:Bash" })).event.message.content, [{ type: "text", text: "allow stdio null allowed:Bash(make *)" }]);
+    assert.equal(await spawned(), 4);
     delete process.env.STREAM_JSON_FIXTURE_SPAWNS;
   } finally {
     for (const { native, diagnostics } of runtimes) { await native.close(AbortSignal.timeout(2_000)); await diagnostics.close(); }

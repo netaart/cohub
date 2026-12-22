@@ -427,7 +427,7 @@ cohub -s <spaceId> spaces wallet public-funding on
 cohub -s <spaceId> spaces wallet activity --json
 ```
 
-`transfer` moves purchased personal balance (whole USD) into the wallet;
+`transfer` moves paid personal balance (whole USD) into the wallet;
 `recharge` prints a payment URL for a funding tier. Request IDs are generated
 automatically; when a result is uncertain the CLI prints a retry command with
 `--request-id` that continues the same transfer or order. Viewers of the Space
@@ -553,6 +553,8 @@ cohub generate -m meshy --param operation=animation --param action_id=92 \
 cohub generate "a calm lake" \
   --model <model> \
   --async
+
+cohub generate "a calm lake" --model seedance-2-0 --param duration=10 --estimate
 
 cohub tasks get <taskRunId> --json
 ```

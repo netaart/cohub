@@ -5,7 +5,9 @@ import { drizzle } from "drizzle-orm/pglite";
 import { createTestDatabase } from "../../../../scripts/test/database.mjs";
 import type { PermissionStore } from "../permissions/index.js";
 import type { SubmitSessionPromptInput } from "../sessions/prompt.js";
-import { AskError, createAskService } from "./service.js";
+import { findGenerationPermits, spendRefusedPermits } from "./permits.js";
+import { ASK_LIVE_TTL_MS } from "@cohub/protocol";
+import { AskError, cancelTurnAsks, createAskService } from "./service.js";
 
 const client = await createTestDatabase();
 after(() => client.close());
@@ -42,6 +44,7 @@ async function newTurn(sessionId: string, status: string, meta: Record<string, u
 
 const submitted: SubmitSessionPromptInput[] = [];
 const woken: string[] = [];
+const told: string[] = [];
 let callRunning = true;
 const asks = createAskService({
   db,
@@ -55,6 +58,7 @@ const asks = createAskService({
   enqueueContinue: async () => undefined,
   wakeSession: async ({ sessionId }) => woken.push(sessionId),
   claimToolCall: async () => callRunning,
+  onLiveSettled: async (ask) => told.push(ask.id),
   logger: { warn: () => undefined },
 });
 
@@ -127,3 +131,56 @@ test("a held prompt is sent once, as a follow-up, after its answer", async () =>
   assert.deepEqual(sent?.resumeAsk?.data, { estimate: 20 });
 });
 
+test("an agent withdraws only what its own Turn asked", async () => {
+  const sessionId = await newSession();
+  const turnId = await newTurn(sessionId, "running");
+  callRunning = false;
+  const own = await agentAsk(sessionId, turnId).finally(() => { callRunning = true; });
+  const message = await held(sessionId, "m-cancel");
+  const denied = (error: unknown) => error instanceof AskError && error.code === "ask_cancel_requires_person";
+
+  await assert.rejects(asks.dismiss(sessionId, message.id, owner, { delegate: { turnId: null } }), denied, "a token without a Turn cancels nothing");
+  await assert.rejects(asks.dismiss(sessionId, message.id, owner, { delegate: { turnId } }), denied, "nor a held message");
+  await assert.rejects(asks.dismiss(sessionId, own.id, owner, { delegate: { turnId: await newTurn(sessionId, "running") } }), denied, "nor another Turn's question");
+  assert.equal((await asks.dismiss(sessionId, own.id, owner, { delegate: { turnId } })).status, "cancelled");
+  assert.equal((await asks.dismiss(sessionId, message.id, owner)).status, "cancelled", "the person still can");
+});
+
+test("a refusal spends the older answers too, so a retry asks again", async () => {
+  const sessionId = await newSession();
+  const answer = (consumed: boolean, minutesAgo: number) => client.query<{ id: string }>(
+    `INSERT INTO v2.session_asks (space_id, session_id, initiator, requested_by, answerer_id, questions, status, answers, answered_by, answered_at, consumed_at, subject_digest, trigger, continuation)
+     VALUES ($1, $2, 'automation', $3, $3, $4, 'answered', $5, $3, now() - make_interval(mins => $6), $7, 'digest', '{"event":"generation.submit","path":"cost.ts","scope":"space"}', 'none') RETURNING id`,
+    [spaceId, sessionId, owner, JSON.stringify(question), JSON.stringify(go), minutesAgo, consumed ? new Date() : null]);
+  await answer(false, 10);
+  const refused = (await answer(false, 5)).rows[0]?.id as string;
+  await spendRefusedPermits(db, { sessionId, digest: "digest", path: "cost.ts", askId: refused, by: "task-2" });
+  assert.equal((await findGenerationPermits(db, { sessionId, digest: "digest" })).size, 0);
+  const later = (await answer(false, 1)).rows[0]?.id;
+  await spendRefusedPermits(db, { sessionId, digest: "digest", path: "cost.ts", askId: refused, by: "task-3" });
+  assert.equal((await findGenerationPermits(db, { sessionId, digest: "digest" })).get("cost.ts")?.ask.id, later, "an answer given after the refusal stands");
+});
+
+test("a local Harness's question goes to the Turn's sender, tells the Runtime, and closes with the Turn", async () => {
+  const sessionId = await newSession();
+  const turnId = await newTurn(sessionId, "running");
+  members.add("sender");
+  const pick = { scope: { type: "choice" as const, instructions: "Which parts?", criteria: { "1": "API", "2": "Web" }, details: { "2": "Desktop and mobile" }, multiple: true } };
+  const live = (toolCallId: string, expiresInMs?: number) => asks.create({
+    spaceId, sessionId, userId: owner, turnId, toolCallId, requestSource: null, initiator: "agent", questions: pick, expiresInMs, live: { answererId: "sender" },
+  });
+  const ask = await live("item-1", 7 * 24 * 60 * 60_000);
+  assert.equal(ask.continuation.kind, "live");
+  assert.equal(ask.answererId, "sender");
+  assert.ok(Date.parse(ask.expiresAt ?? "") - Date.now() <= ASK_LIVE_TTL_MS, "the Harness holds its Turn, so it waits at most the live limit");
+  assert.equal((await live("item-1")).id, ask.id, "asking again after a reconnect finds the same question");
+
+  await assert.rejects(asks.answer(sessionId, ask.id, "sender", { scope: { type: "choice", choice: "1" } }), (error: unknown) => error instanceof AskError && error.status === 422);
+  assert.equal((await asks.answer(sessionId, ask.id, "sender", { scope: { type: "choices", choices: ["2", "1"] } })).status, "answered");
+  assert.deepEqual([told.splice(0), woken.splice(0)], [[ask.id], []], "the Runtime hears; no Turn wakes");
+
+  const open = await live("item-2");
+  await cancelTurnAsks(db, { turnId, reason: "steered", by: null });
+  const [closed] = await asks.list(sessionId, "sender", { status: "all" });
+  assert.deepEqual([closed?.id, closed?.status, closed?.cancelReason], [open.id, "cancelled", "steered"]);
+});

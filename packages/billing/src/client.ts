@@ -9,6 +9,7 @@ import {
   type BillingCheckoutInput,
   type BillingCheckoutConfirmation,
   type BillingCheckoutResult,
+  type BillingCreditGrantStatus,
   type BillingCreditStatus,
   type BillingCreditUnit,
   type BillingFeatureEntitlement,
@@ -268,6 +269,10 @@ export function createDisabledBillingOperations(
 
     async getCreditStatus(): Promise<BillingCreditStatus> {
       return emptyCreditStatus();
+    },
+
+    async listCreditGrants(): Promise<BillingCreditGrantStatus[]> {
+      return [];
     },
 
     async confirmSpaceWalletOrder() {

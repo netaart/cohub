@@ -293,12 +293,14 @@ Publishing captures Space file dependencies and lists remote references in
 itself: glTF buffers and images. Remote media remains live and can change
 or disappear; it is not an immutable captured asset. A published Board never
 needs access to the original Space to resolve a URL. Automatic remote capture
-and proxying are not part of this behavior.
+and proxying are not part of this behavior. A `.board` file card is a link, not
+a dependency: publishing records the public App that publishes the same path in
+the Board's Space at that moment, if any, and never uploads the link file.
 
 A published Board browses like the editor without writing: pan, zoom, scripts,
 animations and their playback bar, media and models in place, App cards, export, and a
-menu to open, copy, focus or link. Files open as captured, and task cards open
-their featured result. Each viewer's view is remembered on their device. A URL
+menu to open, copy, focus or link. Files open as captured, `.board` cards open
+the App publishing that Board, and task cards open their featured result. Each viewer's view is remembered on their device. A URL
 fragment opens it at an item, a view or a moment of an animation:
 `#focus=<itemId>`, `#view=<x>,<y>,<zoom>` (the world point at the center) or
 `#play=<animationId>&t=<ms>`; **Copy link to this view** writes one.
@@ -374,9 +376,9 @@ when children may extend outside it. The web selection toolbar can toggle its ap
 Images and videos show as works by default: a card in the viewer's theme (the pixel
 themes print an image on a photo card unless its edges are transparent, and run videos
 on film). `props.decoration: "none"` draws only the picture instead, with its
-transparency and no card, tag, play key or placeholder while loading or after a
-failure, for scenery, sprites and other parts of a scene or game; bare videos play
-with `autoplay` or `props.time`. A frame's `contentDecoration` sets the default for
+transparency and no card, tag or play key, for scenery, sprites and other parts of a
+scene or game; until it loads it keeps its place as a quiet box, also zoomed out, and
+shows a cross once loading fails. Bare videos play with `autoplay` or `props.time`. A frame's `contentDecoration` sets the default for
 the images and videos inside; an item's own `decoration` wins, then the nearest frame.
 A script's temporary items are bare unless they say otherwise. Lock scenery that
 viewers should not pick or open (`locked: true`).
@@ -489,7 +491,9 @@ for field definitions and behavior.
 ### Edit in the web app
 
 **Animation** (⇧A) docks a timeline under the Board, and a faint outline marks the
-canvas while it is open. Rows group tracks by item, with the camera and nested
+canvas while it is open. When the animation has camera tracks, its shot at the playhead
+is framed on the Board and everything around it dimmed, and stays on that area of the
+Board as you pan and zoom away from it. Rows group tracks by item, with the camera and nested
 animations first; selected items also list position, rotation, scale and opacity.
 ◇ beside a property keys its shown value at the playhead, and moving an item while
 its property is animated keys the change. **Auto key** keys every change instead.
@@ -599,7 +603,9 @@ created it is its home: its relative file paths and script modules resolve there
 new generations land there by default, and its members can view and edit it. A
 `.board` file is a link holding the id, so any Space can link the same Board;
 copying the file links it again, and deleting it leaves the Board in place. A link
-grants no access. Reads report the home as `spaceId`.
+grants no access. Reads report the home as `spaceId`. A file card on a Board opens
+its file in the Board's home, so a `.board` card opens its Board there, never its
+JSON.
 
 ## Reading
 
@@ -672,7 +678,8 @@ Space's sandbox and returns its id at once; paths are then Space paths.
 A `--camera` export follows the camera scripts direct with `present("camera", …)` over
 the animation camera, as viewers do in play. Scripts see what is exported as their view: the camera for `--camera`, otherwise the
 fixed region at the output's pixels, delivered as `viewchange` like on a screen. Their
-screen layers (HUDs, buttons) are left out unless `--screen`. A
+screen layers (HUDs, buttons) are left out unless `--screen`; their shot scenes
+(captions, credits) are part of the picture in every camera export. A
 shader a script declares that the image does not show is named in the warnings with the
 reason: hidden, clipped by a frame, every pass switched off, or a failed compile; one
 outside the area is not reported.

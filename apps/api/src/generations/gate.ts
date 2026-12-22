@@ -1,13 +1,14 @@
 import { createHash } from "node:crypto";
-import { AskError, canonicalJson, consumeGenerationPermits, findGenerationPermits, releaseGenerationPermits } from "@cohub/core/asks";
+import { AskError, canonicalJson, consumeGenerationPermits, findGenerationPermits, releaseGenerationPermits, spendRefusedPermits } from "@cohub/core/asks";
 import type { Ask } from "@cohub/protocol";
 import type { GenerationContentBlock } from "@cohub/protocol/generation";
 import type { RequestSource } from "@cohub/protocol/provenance";
 import { createLogger } from "@cohub/infra/logging";
 import { askService } from "../asks.js";
 import { db } from "../db/index.js";
-import { quoteGenerationUsd } from "../generation-billing.js";
+import { generationReserveUsd, quoteGeneration } from "../generation-billing.js";
 import { generationHooks } from "../prompt-hooks.js";
+import type { GenerationEstimate } from "./estimate.js";
 
 export class GenerationGateError extends Error {
   constructor(readonly status: 403 | 409 | 429, readonly code: "generation_blocked" | "generation_needs_confirmation" | "generation_permit_used" | "too_many_asks", message: string, readonly ask?: Ask) {
@@ -26,6 +27,7 @@ export type GenerationGateInput = {
   parameters: Record<string, unknown>;
   content: GenerationContentBlock[];
   count: number;
+  estimate: GenerationEstimate;
   requestSource: RequestSource | null;
   caller: { turnId: string; toolCallId: string | null; reachable: boolean } | null;
   openSession?: () => Promise<void>;
@@ -41,6 +43,13 @@ const hookContent = (content: GenerationContentBlock[]) => content.map((block) =
 
 export type GenerationPermit = { askIds: string[]; by: string } | null;
 
+async function quoteGate(input: GenerationGateInput): Promise<number | null> {
+  const officialUsd = (await input.estimate()) ?? (await generationReserveUsd(input.model));
+  if (officialUsd === null) return null;
+  const quote = await quoteGeneration({ ...input, officialUsd, withQuota: false });
+  return quote.amountUsd;
+}
+
 export async function gateGeneration(input: GenerationGateInput): Promise<GenerationPermit> {
   if (!input.sessionId) return null;
   const sessionId = input.sessionId;
@@ -53,7 +62,7 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
       const request = { model: input.model, parameters: input.parameters, count: input.count, content: hookContent(input.content) };
       digest = sha256(canonicalJson({ userId: input.userId, ...request }));
       const [quote, permits] = await Promise.all([
-        quoteGenerationUsd({ userId: input.userId, model: input.model, provider: input.provider, usageType: input.usageType, count: input.count }),
+        quoteGate(input),
         findGenerationPermits(db, { sessionId, digest }),
       ]);
       quoteUsd = quote;
@@ -63,7 +72,11 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
     },
   });
   if (!outcome) return null;
-  if (outcome.blocked) throw new GenerationGateError(403, "generation_blocked", outcome.blocked.reason);
+  if (outcome.blocked) {
+    const { askId, path, reason } = outcome.blocked;
+    if (askId) await spendRefusedPermits(db, { sessionId, digest, path, askId, by: outcome.taskRunId });
+    throw new GenerationGateError(403, "generation_blocked", reason);
+  }
   if (outcome.asked) {
     const { path, ask, data } = outcome.asked;
     await input.openSession?.();

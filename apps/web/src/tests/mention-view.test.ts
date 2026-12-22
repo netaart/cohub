@@ -3,6 +3,7 @@ import test from "node:test";
 import {
 	buildMentionView,
 	type MentionSuggestion,
+	mentionOrder,
 } from "#lib/mentions/mention-view.ts";
 import {
 	advanceResultFrame,
@@ -30,9 +31,11 @@ test("rows on screen never move when more results land for the same query", () =
 	let shown: string[] = [];
 	for (const next of arrivals) {
 		frame = advanceResultFrame(frame, "q", next, idOf);
-		const now: string[] = buildMentionView(frame?.items ?? [], "all").items.map(
-			(item) => item.id,
-		);
+		const now: string[] = buildMentionView(
+			frame?.items ?? [],
+			"all",
+			mentionOrder("agent"),
+		).items.map((item) => item.id);
 		assert.deepEqual(now.slice(0, shown.length), shown);
 		shown = now;
 	}

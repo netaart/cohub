@@ -1,13 +1,18 @@
 import {
   VOICE_CALL_INPUT_SAMPLE_RATE,
+  VOICE_CALL_LIMITS,
   VOICE_CALL_OUTPUT_SAMPLE_RATE,
   type VoiceCallAgentStatus,
   type VoiceCallClientMessage,
+  type VoiceCallContextItem,
   type VoiceCallErrorCode,
   type VoiceCallServerMessage,
+  type VoiceCallTool,
+  type VoiceCallVoice,
 } from "@cohub/protocol";
 
-export type { VoiceCallAgentStatus, VoiceCallErrorCode } from "@cohub/protocol";
+export { VOICE_CALL_VOICES } from "@cohub/protocol";
+export type { VoiceCallAgentStatus, VoiceCallContextItem, VoiceCallErrorCode, VoiceCallVoice } from "@cohub/protocol";
 
 export type VoiceCallState = "connecting" | "live" | "ended";
 
@@ -22,11 +27,35 @@ export type VoiceCallCallbacks = {
   onError?: (error: { code: VoiceCallErrorCode | "microphone" | "microphone_denied" | "connection"; message: string }) => void;
 };
 
-export type VoiceCallOptions = VoiceCallCallbacks & {
-  url: string;
+export type VoiceCallToolHandler = {
+  description: string;
+  parameters?: Record<string, unknown>;
+  run: (args: Record<string, unknown>) => unknown;
+};
+
+export type VoiceCallTools = Record<string, VoiceCallToolHandler>;
+
+export type VoiceCallSetup = {
   spaceId: string;
-  sessionId: string;
-  getAccessToken: () => Promise<string | null> | string | null;
+  /** Omit for a call that keeps nothing but usage. */
+  sessionId?: string;
+  instructions?: string;
+  voice?: VoiceCallVoice;
+  context?: VoiceCallContextItem[];
+  tools?: VoiceCallTools;
+};
+
+export type VoiceCallOptions = VoiceCallCallbacks & VoiceCallSetup & {
+  url: string;
+  getAccessToken: (options?: { forceRefresh?: boolean }) => Promise<string | null> | string | null;
+};
+
+const toolDefinitions = (tools: VoiceCallTools = {}): VoiceCallTool[] =>
+  Object.entries(tools).map(([name, { description, parameters }]) => ({ name, description, ...(parameters ? { parameters } : {}) }));
+
+const toolOutput = (value: unknown) => {
+  const text = typeof value === "string" ? value : JSON.stringify(value) ?? "done";
+  return text.length > VOICE_CALL_LIMITS.toolResult ? `${text.slice(0, VOICE_CALL_LIMITS.toolResult)}…` : text;
 };
 
 const PLAYBACK_LEAD_SECONDS = 0.05;
@@ -86,8 +115,11 @@ export class VoiceCall {
   private muted = false;
   private state: VoiceCallState = "connecting";
   private failed = false;
+  private tools: VoiceCallTools;
+  private readonly unsaid: string[] = [];
 
   constructor(private readonly options: VoiceCallOptions) {
+    this.tools = options.tools ?? {};
     const AudioContextImpl = getAudioContext();
     if (!AudioContextImpl) throw new Error("Audio is not available in this environment");
     this.audioContext = new AudioContextImpl({ latencyHint: "interactive" });
@@ -110,6 +142,17 @@ export class VoiceCall {
     if (this.state === "ended") return;
     this.send({ type: "end" });
     this.finish();
+  }
+
+  /** Speaks this text word for word once nobody is talking. */
+  say(text: string) {
+    if (this.live) this.send({ type: "say", text });
+    else this.unsaid.push(text);
+  }
+
+  setTools(tools: VoiceCallTools) {
+    this.tools = tools;
+    this.send({ type: "tools", tools: toolDefinitions(tools) });
   }
 
   private async start() {
@@ -155,7 +198,8 @@ export class VoiceCall {
     socket.binaryType = "arraybuffer";
     this.socket = socket;
     socket.onopen = () => {
-      this.send({ type: "start", token, spaceId: this.options.spaceId, sessionId: this.options.sessionId });
+      const { spaceId, sessionId, instructions, voice, context } = this.options;
+      this.send({ type: "start", token, spaceId, sessionId, instructions, voice, context, tools: toolDefinitions(this.tools) });
       if (this.muted) this.send({ type: "mute", muted: true });
     };
     socket.onmessage = (event: MessageEvent<ArrayBuffer | string>) => {
@@ -173,6 +217,7 @@ export class VoiceCall {
       case "ready":
         this.live = true;
         this.setState("live");
+        for (const text of this.unsaid.splice(0)) this.send({ type: "say", text });
         return;
       case "user":
         this.options.onUserText?.(message.text, message.final);
@@ -189,12 +234,31 @@ export class VoiceCall {
       case "agent":
         this.options.onAgent?.(message.turnId, message.status);
         return;
+      case "tool.call":
+        void this.runTool(message.name, message.arguments).then((output) => this.send({ type: "tool.result", callId: message.callId, output }));
+        return;
+      case "token":
+        void Promise.resolve(this.options.getAccessToken({ forceRefresh: true })).then((token) => {
+          if (token) this.send({ type: "token", token });
+        }, () => undefined);
+        return;
       case "error":
         this.report({ code: message.code, message: message.message });
         return;
       case "ended":
         this.finish();
         return;
+    }
+  }
+
+  private async runTool(name: string, args: string) {
+    const tool = this.tools[name];
+    if (!tool) return `Unknown tool: ${name}`;
+    try {
+      const parsed: unknown = args ? JSON.parse(args) : {};
+      return toolOutput(await tool.run(parsed && typeof parsed === "object" ? parsed as Record<string, unknown> : {}));
+    } catch (error) {
+      return toolOutput(`The tool failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 

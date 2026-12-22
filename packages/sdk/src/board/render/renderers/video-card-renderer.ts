@@ -1,9 +1,10 @@
 import { getMediaResourceTitle } from "../../model/media.js";
+import { isBoardScriptTemporary } from "../../model/script-scene.js";
 import type { BoardSceneItem, SceneItem } from "../../model/scene.js";
 import type { BoardVideoItem } from "@cohub/protocol";
 import { Container, Graphics } from "pixi.js";
 import { createCardTag, formatBoardDuration, syncCardTag, type CardTag, zoomCardTag } from "../card-tag.js";
-import { SQUARE_PICTURE, cardElevation, containRect, drawCardSurface, fillCardPicture } from "../surface.js";
+import { SQUARE_PICTURE, cardElevation, containRect, drawBarePlaceholder, drawCardSurface, fillCardPicture } from "../surface.js";
 import { boardCardDetailed } from "../lod.js";
 import { positionShell } from "./base-card-renderer.js";
 import type { BoardCardRenderer, BoardRenderContext } from "./board-renderer-registry.js";
@@ -41,6 +42,7 @@ function sync(container: Container, item: SceneItem<BoardVideoItem>, context: Bo
 	const live = context.mediaTexture?.(item.id) ?? null;
 	const key = context.assetKey(item);
 	const texture = live ?? (key ? context.getTexture(key) : null);
+	const failed = Boolean(key && !texture && context.hasError(key));
 	const elevation = cardElevation(context, item.id);
 	const sig = [
 		key ?? "",
@@ -51,6 +53,7 @@ function sync(container: Container, item: SceneItem<BoardVideoItem>, context: Bo
 		boardCardDetailed(context.zoom),
 		item.props.time === undefined,
 		bare,
+		failed,
 		context.themeKey,
 	].join("|");
 	if (sig === parts.sig) return;
@@ -62,6 +65,7 @@ function sync(container: Container, item: SceneItem<BoardVideoItem>, context: Bo
 	const screen = { x: framed ? rail * 0.6 : 0, y: rail, width: width - (framed ? rail * 1.2 : 0), height: height - rail * 2 };
 
 	parts.plate.clear();
+	if (bare && !texture && !isBoardScriptTemporary(item.id)) drawBarePlaceholder(parts.plate, width, height, context.palette, failed);
 	if (!bare) {
 		drawCardSurface(parts.plate, rect, context.style, {
 			fill: framed ? context.palette.text : context.palette.surface,

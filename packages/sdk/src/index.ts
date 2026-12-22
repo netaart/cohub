@@ -6,7 +6,7 @@ export {
   LOCAL_HARNESSES, LOCAL_HARNESS_SPECS, harnessSchema, localHarnessSchema,
   fingerprintProjectionTurns, isProjectionCompaction, isProjectionPendingGeneration, projectNativeMessageMeta, projectNativeSession, serializeProjection, serializeProjectionRecords, trimProjectionTurnsToCompaction, projectionContextMessage,
   RUNTIME_ARCHIVE_SEGMENT_BYTES, RUNTIME_EXECUTION_RESOLVED_CODE, NATIVE_STOP_CONFIRMATION_REQUIRED, harnessArchiveIndexSchema, validateArchiveBoundary,
-  runtimeCatalogRefreshSchema, nativeTurnCompleteSchema, TURN_MAX_REQUESTS, nativeTurnProgressSchema, nativeIngestTurnSchema, nativeRuntimeEventSchema, runtimeNativeStopSchema, runtimeNativeTaskStopSchema, runtimeApprovalDecisionSchema, runtimeApprovalSchema, approvalDecisionSchema, APPROVAL_DECISIONS, NATIVE_INGEST_MAX_TURNS, NATIVE_TASK_OUTPUT_MAX, NATIVE_TASK_COMMAND_MAX, NATIVE_TASK_CWD_MAX, SETTLED_TURN_STATUSES, NATIVE_SYNC_SOURCE, isNativeClientTurn,
+  runtimeCatalogRefreshSchema, nativeTurnCompleteSchema, TURN_MAX_REQUESTS, nativeTurnProgressSchema, nativeIngestTurnSchema, nativeRuntimeEventSchema, runtimeNativeStopSchema, runtimeNativeTaskStopSchema, runtimeApprovalDecisionSchema, runtimeAskSettledSchema, runtimeApprovalSchema, approvalDecisionSchema, APPROVAL_DECISIONS, NATIVE_INGEST_MAX_TURNS, NATIVE_TASK_OUTPUT_MAX, NATIVE_TASK_COMMAND_MAX, NATIVE_TASK_CWD_MAX, SETTLED_TURN_STATUSES, NATIVE_SYNC_SOURCE, isNativeClientTurn,
 } from "@cohub/protocol";
 export type {
   ApprovalMode, ContentBlock, HarnessKind, HarnessCommand, HarnessCommands, RuntimeLimits, UsageLimits, UsageWindow, UsageCredential, LocalHarness, LocalHarnessSpec, RuntimeCapabilities, RuntimeClient, RuntimeModel, RuntimeCommand, RuntimeContext, RuntimePendingExecution,
@@ -14,11 +14,12 @@ export type {
   CanonicalProjectionMessage, CanonicalProjectionTurn, NativeProjection, ProjectionCursor, ProjectionInput, ProjectionRecord, ProjectionTarget, ProjectionWarning,
   RuntimeStatus, RuntimeSessionRecoveryStatus, RuntimeStopConfirmation, HarnessArchiveIndex, RuntimeArchiveSegment, RuntimeArchiveUpload, RuntimeArchivePage,
   RuntimeTraceContext, MessageToolCallsFile, SessionTurnRecord, StoredIntermediateMessage, StoredToolCall, TurnIntermediateMessagesFile,
-  NativeTurnMessage, NativeTurnComplete, NativeTurnMessagesResult, NativeTurnProgress, NativeRuntimeEvent, NativeIngest, NativeIngestTurn, NativeCaller, NativeTrigger, NativeTask, NativeTaskKey, NativeTaskResult, NativeTasksResult, NativeIngestResult, NativeKnownResult, RuntimeNativeStop, RuntimeNativeTaskStop, RuntimeApproval, RuntimeApprovalDecision, SessionApproval, ApprovalDecision,
+  NativeTurnMessage, NativeTurnComplete, NativeTurnMessagesResult, NativeTurnProgress, NativeRuntimeEvent, NativeIngest, NativeIngestTurn, NativeCaller, NativeTrigger, NativeTask, NativeTaskKey, NativeTaskResult, NativeTasksResult, NativeIngestResult, NativeKnownResult, RuntimeNativeStop, RuntimeNativeTaskStop, RuntimeApproval, RuntimeApprovalDecision, RuntimeAskSettled, SessionApproval, ApprovalDecision,
 } from "@cohub/protocol";
 export { buildViewportContentBlock } from "@cohub/protocol";
 export { GIFT_MESSAGE_MAX_LENGTH, giftClaimPath } from "@cohub/protocol";
 export { isUserAppFilter, isUserCronJobFilter, USER_APP_FILTERS, USER_CRONJOB_FILTERS } from "@cohub/protocol";
+export { SPACE_ENV_SECRET_MIN_LENGTH } from "@cohub/protocol/sandbox";
 export type { UserAppFilter, UserCronJobFilter } from "@cohub/protocol";
 export {
   buildUserMentionMarkdown,
@@ -140,8 +141,19 @@ export { CohubClient, createCohubClient } from "./client.js";
 export { WebsocketClient, createWebsocketClient } from "./websocket.js";
 export type { WebsocketClientState } from "./websocket.js";
 export { VoiceApi, VoiceInputClient, createVoiceInputClient } from "./voice-input.js";
-export { VoiceCall } from "./voice-call.js";
-export type { VoiceCallAgentStatus, VoiceCallCallbacks, VoiceCallErrorCode, VoiceCallOptions, VoiceCallState } from "./voice-call.js";
+export { VOICE_CALL_VOICES, VoiceCall } from "./voice-call.js";
+export type {
+  VoiceCallAgentStatus,
+  VoiceCallCallbacks,
+  VoiceCallContextItem,
+  VoiceCallErrorCode,
+  VoiceCallOptions,
+  VoiceCallSetup,
+  VoiceCallState,
+  VoiceCallToolHandler,
+  VoiceCallTools,
+  VoiceCallVoice,
+} from "./voice-call.js";
 export { UsersApi } from "./apis/users.js";
 export { AppsApi } from "./apis/apps.js";
 export { DesktopCommandsApi } from "./apis/desktop-commands.js";
@@ -330,6 +342,7 @@ export {
   isSessionInitiator,
   isSessionSourceKey,
   readSessionInitiator,
+  readSessionOriginInitiator,
   readTurnInitiator,
   resolveSessionSourceKey,
   SESSION_INITIATOR_LABEL_SYSTEM_KEY_PREFIX,
@@ -341,8 +354,8 @@ export {
   sessionSourceForHostPlatform,
 } from "@cohub/protocol/model";
 export type { SessionInitiator, SessionAwaitingInput, SessionSourceKey } from "@cohub/protocol/model";
-export { ASK_MAX_QUESTIONS, ASK_MAX_TTL_MS, ASK_POLL_MAX_MS, ASK_WAIT_DEFAULT_MS, ASK_WAITING_EXIT_CODE, askAnswersError, describeAskAnswer, formatAskAnswers, formatAskOutcome, formatAskWaiting, isAskSettled, isAskStalled } from "@cohub/protocol";
-export type { AnswerAskInput, Ask, AskAnswer, AskCancelReason, AskQuestionSet, AskContinuation, AskContinuationStatus, AskStatus, AskSubject, CreateAskInput, HeldPromptResponse } from "@cohub/protocol";
+export { ASK_LIVE_TTL_MS, ASK_MAX_QUESTIONS, ASK_MAX_TTL_MS, ASK_POLL_MAX_MS, ASK_WAIT_DEFAULT_MS, ASK_WAITING_EXIT_CODE, askAnswersError, describeAskAnswer, formatAskAnswers, formatAskOutcome, formatAskWaiting, isAskSettled, isAskStalled } from "@cohub/protocol";
+export type { AnswerAskInput, Ask, AskAnswer, AskCancelReason, AskQuestion, AskQuestionSet, AskContinuation, AskContinuationStatus, AskStatus, AskSubject, CreateAskInput, HeldPromptResponse } from "@cohub/protocol";
 export type { RequestSource, RequestSourceVia } from "@cohub/protocol/provenance";
 export {
   GENERATION_CATEGORIES,

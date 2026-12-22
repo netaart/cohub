@@ -18,7 +18,7 @@ export type GenerationHookAsked = { path: string; scope: PromptHookScope; ask: P
 export type GenerationHooksOutcome = {
   taskRunId: string;
   runs: PromptHookRun[];
-  blocked: { path: string; reason: string } | null;
+  blocked: { path: string; reason: string; askId: string | null } | null;
   asked: GenerationHookAsked | null;
   permitAskIds: string[];
 };
@@ -95,7 +95,7 @@ export function createGenerationHooksService(deps: Pick<PromptHooksServiceDepend
         runs.push(run);
         audit.push({ ...run, exitCode: execution.exitCode, stdout: execution.stdout, stderr: execution.stderr });
         if (run.status === "blocked" || (run.status === "failed" && (definition.onError === "block" || ask))) {
-          blocked = { path, reason: run.error ?? "Blocked by generation hook" };
+          blocked = { path, reason: run.error ?? "Blocked by generation hook", askId: run.status === "blocked" ? ask?.id ?? null : null };
           break;
         }
         if (asked) break;

@@ -13,7 +13,7 @@ drill down from a row through its Session and hour.
 | `bucket_start_at` | UTC hour |
 | `user_id` | Who was billed (the actor); empty when unknown |
 | `space_id`, `session_id` | Where it ran; the zero UUID without a Session |
-| `operation` | `agent_turn`, `compaction`, `image_to_text`, `session_title`, `completion`, `decision`, `generation`, `speech`; `unknown` only for history that could not be rebuilt |
+| `operation` | `agent_turn`, `compaction`, `image_to_text`, `session_title`, `completion`, `decision`, `generation`, `speech`, `voice_call`; `unknown` only for history that could not be rebuilt |
 | `model_category` | The model's declared category at call time: `llm`, `image`, `video`, `audio`, `3d`, `uncategorized` |
 | `harness`, `credential`, `provider`, `host`, `model` | How it ran; `harness` is set for Agent Turns only, `provider` is the adapter type for generations |
 | `attribution_kind`, `attribution_id`, `attribution_version_id` | See below; `none` with empty id for direct use |

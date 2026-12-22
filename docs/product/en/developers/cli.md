@@ -168,7 +168,7 @@ cohub -s <spaceId> prompt --cron "0 9 * * 1" --timezone Asia/Shanghai "Weekly re
 
 ## Ask a person
 
-`cohub ask` puts questions to you in a Chat and waits for your answer there. Questions use the `cohub decision` shape (`noul`, `choice`, `score`; at most 10); any question can also be answered in your own words.
+`cohub ask` puts questions to you in a Chat and waits for your answer there. Questions use the `cohub decision` shape (`noul`, `choice`, `score`; at most 10); any question can also be answered in your own words. Choice questions may describe each option (`details`) and take several picks (`multiple: true`).
 
 ```bash
 cohub ask 'Generating 10 videos costs about $20.' --title "Continue?" \

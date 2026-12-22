@@ -14,7 +14,7 @@ import {
 import { runWithToolExecutionContext } from "./tool-context.js";
 import { logger } from "./logger.js";
 import { AGENT_SANDBOX_BASH_ATOMIC_JOB_NAME, type AgentSandboxBashUploadJobData } from "./queue.js";
-import { loadSpaceEnvSnapshot } from "./runtime/env-cache.js";
+import { loadSpaceEnvSnapshot } from "./runtime/space-env.js";
 import { SANDBOX_WORKSPACE_PATH } from "./runtime/paths.js";
 import { ensureSandboxConnection } from "./sandbox-pool.js";
 

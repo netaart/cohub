@@ -52,6 +52,7 @@ export const MODEL_USAGE_OPERATIONS = [
   "decision",
   "generation",
   "speech",
+  "voice_call",
   "unknown",
 ] as const;
 export type ModelUsageOperation = (typeof MODEL_USAGE_OPERATIONS)[number];

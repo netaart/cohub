@@ -8,7 +8,10 @@ import {
 	markdownImageVariants,
 } from "#lib/markdown-image.ts";
 import { COHUB_WEB_ORIGIN_SOURCE } from "#lib/mentions/platform-origin.ts";
-import { normalizeWorkspaceFileLinkTarget } from "#lib/workspace-file-links.ts";
+import {
+	canonicalWorkspaceHref,
+	normalizeWorkspaceFileLinkTarget,
+} from "#lib/workspace-file-links.ts";
 
 const MARKDOWN_RENDER_CACHE_LIMIT = 512;
 const STREAMING_MARKDOWN_TAIL_PLAIN_THRESHOLD = 1_800;
@@ -561,6 +564,13 @@ function collectCodespans(tokens: Token[] | undefined, into: WeakSet<Token>) {
 	}
 }
 
+function canonicalizeWorkspaceHrefTokens(tokens: Token[]) {
+	marked.walkTokens(tokens, (token) => {
+		if (token.type === "link" || token.type === "image")
+			token.href = canonicalWorkspaceHref(token.href);
+	});
+}
+
 /** Turns inline code holding an absolute /workspace path into a file link. */
 function linkWorkspaceCodeTokens(tokens: Token[]) {
 	const skip = new WeakSet<Token>();
@@ -570,11 +580,15 @@ function linkWorkspaceCodeTokens(tokens: Token[]) {
 			return;
 		}
 		if (token.type !== "codespan" || skip.has(token)) return;
-		const path = token.text;
+		const path = canonicalWorkspaceHref(token.text);
 		if (!WORKSPACE_CODE_PATH_PATTERN.test(path)) return;
 		if (!normalizeWorkspaceFileLinkTarget(path)) return;
 
-		const code = { type: "codespan", raw: token.raw, text: path } as Token;
+		const code = {
+			type: "codespan",
+			raw: token.raw,
+			text: token.text,
+		} as Token;
 		skip.add(code);
 		Object.assign(token, {
 			type: "link",
@@ -778,6 +792,7 @@ function renderMarkdownChunk(
 	const tokens = marked.lexer(source, markedOptions);
 	const final = mode === "final";
 	prepareSourceHtmlTokens(tokens, final);
+	canonicalizeWorkspaceHrefTokens(tokens);
 	if (final) {
 		enhanceMediaPreviewTokens(tokens);
 		enhanceCohubAskTokens(tokens);

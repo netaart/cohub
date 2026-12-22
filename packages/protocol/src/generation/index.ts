@@ -1,4 +1,4 @@
-import type { GenerationContentBlock, GenerationModelDeclaration } from "@neta-art/generation";
+import type { GenerationContentBlock, GenerationContentBlockMeta, GenerationModelDeclaration } from "@neta-art/generation";
 import type { BillingPayload, ModelOffer, ModelQuotaOffer } from "../billing.js";
 import type { RequestSource } from "../provenance.js";
 import type { ModelCategory, ModelUsageOperation, UsageAttribution } from "../model-usage.js";
@@ -48,6 +48,24 @@ export type CreateGenerationTaskResponse = {
   billing?: BillingPayload | null;
   /** Present when a whitelisted model held its reserve against the payer's balance. */
   reservation?: { amountUsd: number; status: "held" } | null;
+};
+
+export type GenerationEstimateContentBlock =
+  | GenerationContentBlock
+  | { type: Exclude<GenerationContentBlock["type"], "text">; meta?: GenerationContentBlockMeta };
+
+export type EstimateGenerationRequest = {
+  spaceId: string;
+  model: string;
+  content?: GenerationEstimateContentBlock[];
+  parameters?: Record<string, unknown>;
+  meta?: Record<string, unknown>;
+  count?: number;
+};
+
+export type EstimateGenerationResponse = {
+  amountUsd: number | null;
+  listAmountUsd: number | null;
 };
 
 export type GenerationTaskData = {

@@ -6,7 +6,7 @@ import { JsonRpcProcess, record, type JsonRecord } from "../json-rpc.js";
 import { copyNativeArchive } from "../native/archive.js";
 import { projectChainedSession, projectionMeta, projectionToolId, rebindSessionId } from "./chained-projection.js";
 import { projectDirectory, projectTranscript } from "./chained-transcript.js";
-import { answerClaudeApproval, claudeApprovalMode, claudeApprovalModes, claudePermissionMode, SessionGrants } from "./claude-approval.js";
+import { answerClaudeApproval, answerClaudeQuestion, claudeApprovalMode, claudeApprovalModes, claudePermissionMode, SessionGrants } from "./claude-approval.js";
 import { CLAUDE_REPLY_ENDED, claudeSessionHeader, claudeSubagent, readClaudeTranscript } from "./claude-transcript.js";
 import { array, harnessCommand, text } from "./process.js";
 import { catalogCommand, listedCommands, unsupportedCommands } from "./commands.js";
@@ -120,7 +120,9 @@ const profile: StreamJsonProfile = {
     const permission = claudePermissionMode(mode);
     return {
       args: [...(modes.length ? ["--permission-prompt-tool", "stdio"] : []), ...(permission ? ["--permission-mode", permission] : [])],
-      ...(modes.length ? { answer: (request, signal) => answerClaudeApproval(request, input, executor.approvals, grants, signal) } : {}),
+      ...(modes.length ? { spawnArgs: grants.args(input.sessionId, mode), answer: (request, signal) => request.tool_name === "AskUserQuestion"
+        ? answerClaudeQuestion(request, input, executor.asks, signal)
+        : answerClaudeApproval(request, input, mode, executor.approvals, grants, signal) } : {}),
     };
   },
 };

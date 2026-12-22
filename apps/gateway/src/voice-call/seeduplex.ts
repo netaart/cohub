@@ -1,11 +1,11 @@
 import WebSocket, { type RawData } from "ws";
-import type { VoiceCallContextItem } from "@cohub/protocol";
+import type { VoiceCallContextItem, VoiceCallUsage } from "@cohub/protocol";
 
 const FRAME_BYTES = 640;
 const CLOSE_TIMEOUT_MS = 3_000;
 const USAGE_GRACE_MS = 6_000;
 
-export type SeeduplexUsage = { inputText: number; inputAudio: number; inputCached: number; outputText: number; outputAudio: number };
+export type SeeduplexUsage = VoiceCallUsage;
 
 export type SeeduplexTool = { type: "function"; name: string; description: string; parameters: Record<string, unknown> };
 
@@ -32,6 +32,7 @@ export type SeeduplexOptions = {
   connectId: string;
   model: string;
   voice: string;
+  instructions?: string;
   tools: SeeduplexTool[];
   context: VoiceCallContextItem[];
 };
@@ -76,21 +77,24 @@ export class SeeduplexSession {
   private usagePending = false;
   private usageArrived: (() => void) | null = null;
   private closing: Promise<void> | null = null;
+  private pendingTools: SeeduplexTool[] | null = null;
+  private readonly session: Record<string, unknown>;
 
   constructor(options: SeeduplexOptions, private readonly onEvent: (event: SeeduplexEvent) => void) {
     this.socket = new WebSocket(options.url, {
       headers: { "X-Api-Key": options.apiKey, "X-Api-Connect-Id": options.connectId },
     });
+    this.session = {
+      model: options.model,
+      audio: {
+        input: { format: { type: "pcm", rate: 16_000 } },
+        output: { format: { type: "pcm_s16le", rate: 24_000 }, voice: options.voice },
+      },
+      ...(options.instructions ? { instructions: options.instructions } : {}),
+    };
     this.socket.once("open", () => this.send({
       type: "session.create",
-      session: {
-        model: options.model,
-        audio: {
-          input: { format: { type: "pcm", rate: 16_000 } },
-          output: { format: { type: "pcm_s16le", rate: 24_000 }, voice: options.voice },
-        },
-        ...(options.tools.length ? { tools: options.tools } : {}),
-      },
+      session: { ...this.session, ...(options.tools.length ? { tools: options.tools } : {}) },
       // Only `dialog_context` seeds history; context added with conversation.item.create is acknowledged but unused.
       ...(options.context.length ? { extension: { dialog: { dialog_context: options.context } } } : {}),
     }));
@@ -121,6 +125,12 @@ export class SeeduplexSession {
 
   returnToolResult(callId: string, text: string) {
     this.send({ type: "conversation.item.create", items: [{ call_id: callId, role: "tool", content: [{ type: "input_text", text }] }] });
+  }
+
+  /** An update may overwrite the whole session, so all of it is sent again. */
+  setTools(tools: SeeduplexTool[]) {
+    if (this.ready) this.send({ type: "session.update", session: { ...this.session, tools } });
+    else this.pendingTools = tools;
   }
 
   speak(text: string) {
@@ -168,6 +178,8 @@ export class SeeduplexSession {
       case "session.created":
         this.ready = true;
         if (this.muted) this.send({ type: "input_audio_mute.commit" });
+        if (this.pendingTools) this.setTools(this.pendingTools);
+        this.pendingTools = null;
         this.onEvent({ type: "ready" });
         return;
       case "session.closed":

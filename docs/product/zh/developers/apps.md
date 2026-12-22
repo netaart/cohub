@@ -304,6 +304,8 @@ if (result.status === "joined") {
 | 写入 / 删除 / 移动 Space 文件 | `file.edit` | App 或访客 |
 | 在 Sandbox 执行命令 | `command.execute` | App 或访客 |
 | 发起多模态生成任务 | `generation.create` | **仅访客** |
+| 不在 Session 里的语音通话（`voice.startCall`） | `generation.create` | **仅访客** |
+| 在 Session 里的语音通话 | `session.view` + `session.prompt.readonly` | App 或访客 |
 | 轮询任务、读取 Task Run | `taskrun.view` | App 或访客 |
 | 列出访客的 Space / Chat / 用量 / 全部任务 | `user.space.list` / `user.session.list` / `user.usage.read` / `user.taskrun.list` | **仅访客** |
 | 列出访客跨 Space 的 App / 定时任务 | `user.app.list` / `user.cronjob.list` | **仅访客** |
@@ -426,6 +428,50 @@ const url = result.output?.find((block) => block.type === "image")?.source?.url;
 ```
 
 模型 ID 始终从 `client.models.listMultimodal()` 读取，不要硬编码。`generation.create` 只能通过访客授权获得，且必须搭配 `taskrun.view` 才能完成状态轮询。
+
+### 语音通话
+
+`client.voice.startCall()` 发起全双工语音通话：访客和语音可以自然地互相打断，双方都有实时字幕。先声明麦克风并在通话前申请；首次同意会让 App 页面重新加载一次，所以放在一个单独的按钮上申请。
+
+```html
+<meta name="cohub:devices" content="microphone" />
+```
+
+```ts
+// 先在一次点击里：获得通话所在 Space 的 generation.create 访客授权。
+const grant = await client.auth.authorize({
+  target: { kind: "viewer-home" },
+  scopes: ["generation.create"],
+  reason: "和口语老师对话。",
+});
+// 放在单独的按钮上：首次同意会让 App 重新加载一次。
+await client.app.devices.request(["microphone"]);
+
+// 在点击里直接发起，浏览器才允许通话播放声音。
+startButton.onclick = () => {
+  if (grant.status !== "granted" || grant.target.kind !== "space") return;
+  const call = client.voice.startCall({
+    spaceId: grant.target.spaceId,
+    instructions: "你是一位耐心的英语口语老师，回答尽量简短。",
+    tools: {
+      show_word: {
+        description: "在白板上展示一个单词",
+        parameters: { type: "object", properties: { word: { type: "string" } }, required: ["word"] },
+        run: ({ word }) => board.show(String(word)),
+      },
+    },
+    onUserText: (text, final) => showCaption("you", text, final),
+    onAssistantText: (text, final) => showCaption("tutor", text, final),
+    onError: (error) => showNotice(error.message),
+  });
+  call.say("你好！今天练哪个单词？");
+};
+```
+
+- 不传 `tools` 就是普通打电话。`voice` 取自 `VOICE_CALL_VOICES`；`context` 以 user/assistant 成对的形式带入之前的对话。
+- `run` 在你的页面里执行，返回字符串或 JSON。语音会等每个结果都回来才继续说，超过 15 秒没有结果会按超时回复。通话中用 `call.setTools()` 整体替换工具。`say()` 会在没人说话时把文字原样念出来。
+- 传 `sessionId` 则在 Session 里通话：通话会带上这个 Session 最近几轮，并把每一轮记录下来（需要 `session.view` 和 `session.prompt.readonly`；有 `session.prompt.fullaccess` 时语音还能把任务交给 Agent）。不传则除了用量什么都不保存。
+- 每位访客同时只能有一通电话：在任何 App 或 Cohub 里发起新通话都会结束上一通。一通电话最长 30 分钟，静默 5 分钟会自动挂断。
 
 ### Space 文件与 Sandbox 命令
 

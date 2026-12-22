@@ -6,6 +6,7 @@ import type { Command } from "commander";
 import { createClient } from "../client.js";
 import { accessScopes, formatAccess, formatAction, formatCatalog, formatConnectors } from "../connector-catalog.js";
 import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok, table } from "../output.js";
+import { readSecret } from "../secret-input.js";
 
 const POLL_MS = 2_000;
 
@@ -63,37 +64,6 @@ export function parseInput(value: string | undefined): Record<string, unknown> {
   error("--input must be a JSON object", `Example: --input '{"guildId":"1234567890123456789"}'`);
 }
 
-async function readSecret(label: string, echo = false): Promise<string> {
-  const stdin = process.stdin;
-  if (!stdin.isTTY) {
-    const chunks: Buffer[] = [];
-    for await (const chunk of stdin) chunks.push(Buffer.from(chunk));
-    return Buffer.concat(chunks).toString("utf8").trim();
-  }
-  process.stderr.write(`  ${label}: `);
-  stdin.setRawMode(true);
-  stdin.resume();
-  return new Promise((resolve) => {
-    let value = "";
-    const onData = (chunk: Buffer) => {
-      for (const char of chunk.toString("utf8")) {
-        if (char === "\u0003") process.exit(130);
-        if (char === "\r" || char === "\n") {
-          stdin.setRawMode(false);
-          stdin.pause();
-          stdin.off("data", onData);
-          process.stderr.write("\n");
-          return resolve(value.trim());
-        }
-        const erased = char === "\u007f";
-        if (echo && (!erased || value)) process.stderr.write(erased ? "\b \b" : char);
-        value = erased ? value.slice(0, -1) : value + char;
-      }
-    };
-    stdin.on("data", onData);
-  });
-}
-
 async function collectFields(connector: Connector, given: string[] = [], reusing: boolean): Promise<Record<string, string> | undefined> {
   if (connector.fields.length === 0) return undefined;
   const keys = connector.fields.map((field) => field.key);
@@ -138,7 +108,7 @@ async function waitForAuthorization(client: Client, authorization: ConnectionAut
     let status = await client.connections.getAuthorization(authorization.id).catch(expired);
     if (status.state === "code_required") {
       if (!process.stdin.isTTY) error("The service asks for the code it shows on the phone", "Run this in a terminal to enter it");
-      status = await client.connections.submitAuthorizationCode(authorization.id, await readSecret("Code shown on the phone", true)).catch(expired);
+      status = await client.connections.submitAuthorizationCode(authorization.id, await readSecret("Code shown on the phone", { echo: true })).catch(expired);
     }
     if (status.state === "completed" && status.connection) return status.connection;
     if (status.state === "failed") error(FAILURES[status.error ?? ""] ?? `Authorization failed: ${status.error}`, retry);

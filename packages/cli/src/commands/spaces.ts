@@ -41,6 +41,7 @@ import { registerSpaceInvitations } from "./space-invitations.js";
 import { registerSpaceTurns } from "./space-turns.js";
 import { registerSpaceChannels } from "./space-channels.js";
 import { registerSpaceWebhooks } from "./space-webhooks.js";
+import { registerSpaceEnv } from "./space-env.js";
 
 type ModOptions = {
   json?: boolean;
@@ -1153,6 +1154,7 @@ export function registerSpaces(program: Command): void {
 
   // ── spaces webhooks ──
   registerSpaceWebhooks(spacesCmd);
+  registerSpaceEnv(spacesCmd);
   registerSpaceChannels(spacesCmd);
 
   // ── spaces pin / unpin (user-scope label convenience) ──

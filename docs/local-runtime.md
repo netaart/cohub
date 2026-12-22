@@ -312,7 +312,7 @@ it) and Decline need `session.prompt.fullaccess` and a person: an agent, App or 
 a `runtime.approval.decision` push from whichever Gateway holds its connection. A card nobody
 answers within 30 minutes, a Turn that ends or is stopped, and a Runtime that loses its connection
 decline the request. Platform read-only Turns are never widened: their requests are declined
-without a card. Other requests (permission profiles, tool input, MCP elicitation) are refused as
+without a card. Codex's `request_user_input` becomes an Ask (below); other requests (permission profiles, MCP elicitation) are refused as
 before. Gateways announce the `approvals` feature in `runtime.ready`; against an older Gateway or
 API the Runtime declines at once, as before.
 
@@ -335,6 +335,23 @@ Turn is a new process, so Allow for this chat is kept by the Runtime per Cohub c
 or file path, at most 200 per chat for 200 chats, forgotten after a day unused or when the Runtime
 restarts); Claude Code's own settings are never written. A Claude Code without the flag offers no modes
 and keeps today's behaviour. WorkBuddy offers no modes.
+
+**Questions.** Claude Code's `AskUserQuestion` (through the same `can_use_tool` channel, so only where
+approval modes are offered) and Codex's `request_user_input` become an [Ask](asks.md#local-harnesses)
+of the person who sent the Turn, on the same card as approvals, in the web and on mobile. Options keep
+their descriptions, and Claude Code's multi-select questions take several picks. The Harness waits in
+place: answers go back as labels (and any words the person added), keyed as each Harness expects; a
+dismissal, or nobody answering within 30 minutes, is told to the model, which goes on. Interrupting
+instead would end Claude Code's Turn as an error. `cohub ask` run
+from a tool asks the same way and waits until the Ask settles, for every Harness. A terminal user's own
+questions stay in their terminal; Codex secrets, questions with fewer than two options and an older
+Gateway or API are refused as before.
+
+**问题。** Claude Code 的 `AskUserQuestion`（同样经 `can_use_tool`，因此仅在提供审批模式时可用）与 Codex 的
+`request_user_input` 会成为向该 Turn 发送者提出的 [Ask](asks.md#local-harnesses)，与审批共用网页和移动端的卡片。
+选项保留说明，Claude Code 的多选问题可选多项。Harness 原地等待：答案以选项标签（及用户补充的文字）按各 Harness
+的格式返回；用户关闭问题或 30 分钟无人回答时如实告诉模型，由模型继续（若改为中断，Claude Code 的 Turn 会以错误结束）。工具里运行的 `cohub ask` 也以同样方式提问，
+并等到问题结束，适用于所有 Harness。终端用户自己的问题仍在终端回答；Codex 的密钥输入、少于两个选项的问题以及旧版 Gateway / API 照旧拒绝。
 
 **Fast.** A Codex model whose catalog lists the `priority` service tier shows a Fast switch next
 to its thinking level. Untouched, it shows the model's default: the configured `service_tier`
@@ -794,7 +811,7 @@ Never infer that a disconnected execution has stopped.
 - A Turn sent to a live terminal client runs in that process. Otherwise Cohub starts a Pi (or a
   private Codex app-server) for the Turn; in-process PTY handles and background terminals do not
   survive between such Turns. A shared Codex app-server keeps its threads loaded across Turns.
-- Verified with Pi 1.0.0 and 1.5.2 and Codex 0.156.1; approval modes and Fast with Codex 0.162.1 and 0.166.0 (0.156.1 hides them). Codex rollout-path recovery is an upstream
+- Verified with Pi 1.0.0 and 1.10.0 and Codex 0.156.1; approval modes and Fast with Codex 0.162.1 and 0.166.0 (0.156.1 hides them). Codex rollout-path recovery is an upstream
   experimental API; incompatible versions fail explicitly.
 - Cohub never grants an escalation by itself: Codex and Claude Code approvals are answered on a web
   card or with `cohub spaces sessions approvals decide` by a person (or by the Harness's own

@@ -1721,13 +1721,13 @@ export class SpaceEnvApi {
     );
   }
 
-  update(name: string, value: string) {
+  update(name: string, input: string | Partial<Omit<SpaceEnvInput, "name">>) {
     return this.transport.request<{ env: SpaceEnvInput[] }>(
       `/api/spaces/${this.spaceId}/env/${encodeURIComponent(name)}`,
       {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ value }),
+        body: JSON.stringify(typeof input === "string" ? { value: input } : input),
       },
     );
   }

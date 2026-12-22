@@ -16,7 +16,7 @@ writeFileSync(input, "png");
 
 mock.module("../logger.js", { exports: { logger: { error() {}, warn() {} } } });
 mock.module("../queue.js", { exports: { AGENT_SANDBOX_BASH_ATOMIC_JOB_NAME: "sandbox_bash_atomic" } });
-mock.module("../runtime/env-cache.js", { exports: { loadSpaceEnvSnapshot: async () => ({}) } });
+mock.module("../runtime/space-env.js", { exports: { loadSpaceEnvSnapshot: async () => ({ values: {}, secrets: {} }) } });
 mock.module("../sandbox-pool.js", { exports: {
   ensureSandboxConnection: async () => ({ capabilities: { fsWriteSource: true, fsWriteExpected: true, fsWriteDisposition: true } }),
   recoverSandboxForUpgrade() {},

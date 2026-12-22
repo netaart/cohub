@@ -10,7 +10,7 @@ import {
   sessionTurns,
   spaceSessions,
 } from "@cohub/db";
-import { RECORD_ONLY_TURN_KINDS, SESSION_ARCHIVED_LABEL_SYSTEM_KEY } from "@cohub/protocol/model";
+import { readSessionInitiator, readSessionOriginInitiator, RECORD_ONLY_TURN_KINDS, SESSION_ARCHIVED_LABEL_SYSTEM_KEY } from "@cohub/protocol/model";
 import {
   getRealtimeSpaceRoom,
   type RealtimeRoom,
@@ -32,6 +32,7 @@ export type SessionSnapshotEvent = SessionUpdatedEvent & {
 
 const SNAPSHOT_FIELDS = [
   "title",
+  "initiator",
   "latestMessageText",
   "lastMessageAt",
   "lastMessageId",
@@ -274,6 +275,8 @@ export async function publishSessionSnapshot(
           createdAt: iso(session.createdAt),
           updatedAt: iso(session.updatedAt),
           participantUserUuids: readSessionParticipantUserUuids(session.meta),
+          initiator: readSessionInitiator(session) ?? undefined,
+          originInitiator: readSessionOriginInitiator(session) ?? undefined,
           ...active,
           ...(stats ? { stats } : {}),
         },

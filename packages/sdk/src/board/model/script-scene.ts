@@ -11,6 +11,7 @@ import {
 } from "@cohub/protocol/board-model";
 import type { BoardScriptCamera, BoardScriptOutput } from "./script.js";
 import { applyMatrix, createBoardLayout } from "@cohub/protocol/board-layout";
+import type { BoardShotPlacement } from "./sampling.js";
 import type { BoardScene } from "./scene.js";
 import { boardScriptAttachments, isBoardRootScript } from "./script-index.js";
 import { boardScriptScope } from "./script-scope.js";
@@ -84,6 +85,7 @@ export function validateBoardScriptOutput(output: BoardScriptOutput): void {
         (point && ![point.x, point.y].every((n) => Number.isFinite(n) && n >= 0 && n <= 1)))
       throw new Error("Invalid screen scene anchor.");
   }
+  if (output.shot !== undefined && (output.shot !== true || output.anchor)) throw new Error("Invalid screen scene shot.");
   if (output.shader !== undefined) validateBoardShader(output.shader);
   if (output.camera !== undefined) {
     if (!output.camera || typeof output.camera !== "object") throw new Error('present("camera") takes a record.');
@@ -216,6 +218,10 @@ export function validateBoardScriptCommit(
   return result.document;
 }
 
+export function isBoardScriptTemporary(id: string): boolean {
+  return id.startsWith("~script-");
+}
+
 export function isBoardScriptScreenRoot(id: string): boolean {
   return id.startsWith("~script-") && id.endsWith("-~screen");
 }
@@ -339,12 +345,21 @@ export function prepareBoardScriptOutput(
   return prepared;
 }
 
+export type BoardScriptScreen = {
+  zoom: number;
+  x?: number;
+  y?: number;
+  place?: (point: { x: number; y: number }) => { x: number; y: number };
+  shot?: BoardShotPlacement | null;
+  hud?: boolean;
+};
+
 export function composeBoardScriptItems(
   document: BoardDocument,
   scene: BoardScene,
   outputs: ReadonlyMap<string, BoardScriptOutput>,
   incoming: ReadonlyMap<string, BoardItem> = new Map(),
-  screen?: { zoom: number; x?: number; y?: number; place?: (point: { x: number; y: number }) => { x: number; y: number } },
+  screen?: BoardScriptScreen,
   onError?: (owner: string, error: unknown) => void,
   gestureLayout?: BoardScene["layout"],
 ): Map<string, BoardItem> {
@@ -394,11 +409,12 @@ export function composeBoardScriptItems(
         }));
         for (const [id, item] of prepared.world.items) changes.set(id, item);
       }
-      if (screen && prepared.screen.items.size) {
+      const shot = output.shot ? screen?.shot : null;
+      if (screen && prepared.screen.items.size && (output.shot ? shot : screen.hud !== false)) {
         changes.set(prepared.screen.root, parseBoardItem({
           type: "frame",
           position: { x: 0, y: 0 },
-          scale: 1 / screen.zoom,
+          scale: (shot?.scale ?? 1) / screen.zoom,
           origin: { x: 0, y: 0 },
           size: { width: 1, height: 1 },
           z: SCREEN_Z + rank,
@@ -419,6 +435,11 @@ export function composeBoardScriptItems(
     );
     for (const [owner, rootId] of screenRoots) {
       const root = result.get(rootId);
+      const shot = outputs.get(owner)?.shot ? screen?.shot : null;
+      if (shot) {
+        if (root) result.set(rootId, { ...root, position: { x: (shot.x - (screen?.x ?? 0)) / (screen?.zoom ?? 1), y: (shot.y - (screen?.y ?? 0)) / (screen?.zoom ?? 1) } });
+        continue;
+      }
       const anchor = outputs.get(owner)?.anchor;
       if (!anchor && isBoardRootScript(document, owner)) {
         if (root) result.set(rootId, { ...root, position: { x: -(screen?.x ?? 0) / (screen?.zoom ?? 1), y: -(screen?.y ?? 0) / (screen?.zoom ?? 1) } });

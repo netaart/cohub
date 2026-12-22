@@ -1,4 +1,4 @@
-import { BOARD_CAMERA_VIEWPORT, BOARD_MAX_PITCH, itemBindings, type BoardDocument, type BoardFrame, type BoardItem } from "@cohub/protocol";
+import { BOARD_CAMERA_VIEWPORT, BOARD_MAX_PITCH, itemBindings, type BoardDocument, type BoardFrame, type BoardItem, type BoardRect } from "@cohub/protocol";
 import {
   applyBoardEvaluation,
   boardAnimationTime,
@@ -84,6 +84,23 @@ export type BoardAnimationSampler = ReturnType<typeof createBoardAnimationSample
 
 export function boardCameraScale(surface: Size, viewport: Size = BOARD_CAMERA_VIEWPORT): number {
   return Math.min(surface.width / viewport.width, surface.height / viewport.height);
+}
+
+export type BoardShotPlacement = { x: number; y: number; scale: number };
+
+export function boardShotPlacement(surface: Size, viewport: Size = BOARD_CAMERA_VIEWPORT): BoardShotPlacement {
+  const scale = boardCameraScale(surface, viewport);
+  return { x: (surface.width - viewport.width * scale) / 2, y: (surface.height - viewport.height * scale) / 2, scale };
+}
+
+export function boardCameraShot(camera: BoardViewport, surface: Size, viewport: Size = BOARD_CAMERA_VIEWPORT): BoardRect {
+  const { x, y, scale } = boardShotPlacement(surface, viewport);
+  return {
+    x: (x - camera.x) / camera.zoom,
+    y: (y - camera.y) / camera.zoom,
+    width: (viewport.width * scale) / camera.zoom,
+    height: (viewport.height * scale) / camera.zoom,
+  };
 }
 
 export function resolveBoardAnimationCamera(

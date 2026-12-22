@@ -1,6 +1,6 @@
-import { COHUB_BILLING_USAGE_TYPES, type BillingCreditStatus, type BillingOperations } from "@cohub/billing";
+import { COHUB_BILLING_USAGE_TYPES, type BillingCreditGrantStatus, type BillingOperations } from "@cohub/billing";
 import { randomUUID } from "node:crypto";
-import { isPurchasedOrderGrant } from "./space-wallet/policy.js";
+import { isPaidCreditGrant } from "./space-wallet/policy.js";
 import { SPACE_WALLET_TRANSFER_USAGE_TYPE } from "./space-wallet/transfer-policy.js";
 
 const OUTGOING_USAGE_TYPES = [SPACE_WALLET_TRANSFER_USAGE_TYPE, COHUB_BILLING_USAGE_TYPES.giftSend];
@@ -15,27 +15,39 @@ export type BalanceTransferRedis = {
 
 export type BalanceTransferGuard = () => Promise<void>;
 
-export function transferableUsd(credit: BillingCreditStatus, transferredUsd: number): number {
+const isLive = (grant: BillingCreditGrantStatus) => grant.status === "active" && grant.availableNow !== false;
+
+// Lapsed subscription periods keep only what was spent from them.
+function keptUsd(grant: BillingCreditGrantStatus) {
+  if (isLive(grant) || grant.status === "depleted") return grant.originalAmountUsd ?? grant.remainingAmountUsd;
+  if (grant.status === "revoked") return 0;
+  return (grant.usageConsumedAmountUsd ?? 0) + (grant.settledOverageAmountUsd ?? 0);
+}
+
+export function transferableUsd(netUsd: number, grants: BillingCreditGrantStatus[], transferredUsd: number): number {
   let remaining = 0;
-  let purchased = 0;
-  for (const group of credit.groups) {
-    for (const grant of group.grants) {
-      if (!isPurchasedOrderGrant(grant)) continue;
-      purchased += grant.originalAmountUsd ?? grant.remainingAmountUsd;
-      if (grant.status === "active" && grant.availableNow !== false) remaining += grant.remainingAmountUsd;
-    }
+  let kept = 0;
+  for (const grant of grants) {
+    if (!isPaidCreditGrant(grant)) continue;
+    if (isLive(grant)) remaining += grant.remainingAmountUsd;
+    kept += keptUsd(grant);
   }
-  const available = Math.min(remaining, purchased - transferredUsd, credit.netUsd);
+  const available = Math.min(remaining, kept - transferredUsd, netUsd);
   return Math.max(0, Math.floor(available * 100) / 100);
 }
 
-export async function balanceTransferAllowance(billing: Pick<BillingOperations, "getCreditStatus" | "sumTransactions">, userId: string): Promise<number> {
-  const [credit, ...totals] = await Promise.all([
-    billing.getCreditStatus({ userId, grants: "all", grantKind: "purchased" }),
+export async function balanceTransferAllowance(
+  billing: Pick<BillingOperations, "getCreditStatus" | "listCreditGrants" | "sumTransactions">,
+  userId: string,
+): Promise<number> {
+  const [credit, purchased, subscribed, ...totals] = await Promise.all([
+    billing.getCreditStatus({ userId, grants: "none" }),
+    billing.listCreditGrants({ userId, grantKind: "purchased" }),
+    billing.listCreditGrants({ userId, grantKind: "plan_period" }),
     ...OUTGOING_USAGE_TYPES.map((usageType) => billing.sumTransactions({ userId, usageType })),
   ]);
   const transferred = totals.reduce((sum, total) => sum + total.consumeUsd - total.reversalUsd, 0);
-  return transferableUsd(credit, transferred);
+  return transferableUsd(credit.netUsd, [...purchased, ...subscribed], transferred);
 }
 
 export async function withBalanceTransferLock<T>(

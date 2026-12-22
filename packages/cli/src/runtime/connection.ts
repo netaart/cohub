@@ -12,9 +12,11 @@ import {
   runtimeNativeStopSchema,
   runtimeNativeTaskStopSchema,
   runtimeApprovalDecisionSchema,
+  runtimeAskSettledSchema,
   type RuntimeNativeStop,
   type RuntimeNativeTaskStop,
   type RuntimeApprovalDecision,
+  type RuntimeAskSettled,
   type RuntimeCapabilities,
   type RuntimeLimits,
   type RuntimeContext,
@@ -70,11 +72,12 @@ export type RuntimeConnectionOptions = {
   runtimeId?: string;
   diagnostics?: RuntimeDiagnostics;
   leaseConflictTimeoutMs?: number;
-  onNativeChannel?: (send: (event: NativeRuntimeEvent) => Promise<unknown>, features: { approvals: boolean; nativeMessages: boolean; nativeTriggers: boolean; nativeTasks: boolean; nativeRequests: boolean }) => void;
+  onNativeChannel?: (send: (event: NativeRuntimeEvent) => Promise<unknown>, features: { approvals: boolean; approvalScopes: boolean; asks: boolean; nativeMessages: boolean; nativeTriggers: boolean; nativeTasks: boolean; nativeRequests: boolean }) => void;
   /** The web asked to stop a Turn; one running in a native client is stopped there. */
   onNativeStop?: (stop: RuntimeNativeStop) => void;
   onNativeTaskStop?: (stop: RuntimeNativeTaskStop) => void;
   onApprovalDecision?: (decision: RuntimeApprovalDecision) => void;
+  onAskSettled?: (settled: RuntimeAskSettled) => void;
   executions?: Map<string, Execution>;
   handoff?: { prepare: ((commit: () => boolean) => Promise<boolean>) | null };
 };
@@ -566,7 +569,7 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         }, { connectionId });
         nativeChannelReady = true;
         capabilitiesFrame = frame.features?.includes("capabilities") === true;
-        options.onNativeChannel?.(sendNative, { approvals: frame.features?.includes("approvals") === true, nativeMessages: frame.features?.includes("nativeMessages") === true, nativeTriggers: frame.features?.includes("nativeTriggers") === true, nativeTasks: frame.features?.includes("nativeTasks") === true, nativeRequests: frame.features?.includes("nativeRequests") === true });
+        options.onNativeChannel?.(sendNative, { approvals: frame.features?.includes("approvals") === true, approvalScopes: frame.features?.includes("approvalScopes") === true, asks: frame.features?.includes("asks") === true, nativeMessages: frame.features?.includes("nativeMessages") === true, nativeTriggers: frame.features?.includes("nativeTriggers") === true, nativeTasks: frame.features?.includes("nativeTasks") === true, nativeRequests: frame.features?.includes("nativeRequests") === true });
         options.onReady();
         options.announce.current = announceHere;
         options.catalog.publish = publishCatalog;
@@ -615,6 +618,12 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         const decision = runtimeApprovalDecisionSchema.safeParse(raw);
         if (!decision.success) { log("warn", "runtime.protocol.invalid_approval_decision", { error: decision.error.message }, { connectionId }); return; }
         if (decision.data.spaceId === options.spaceId) options.onApprovalDecision?.(decision.data);
+        return;
+      }
+      if (raw.type === "runtime.ask.settled") {
+        const settled = runtimeAskSettledSchema.safeParse(raw);
+        if (!settled.success) { log("warn", "runtime.protocol.invalid_ask_settled", { error: settled.error.message }, { connectionId }); return; }
+        if (settled.data.spaceId === options.spaceId) options.onAskSettled?.(settled.data);
         return;
       }
       if (raw.type === "runtime.native.result") {

@@ -1,15 +1,33 @@
 import { randomUUID } from "node:crypto";
 import { WebSocket, type RawData } from "ws";
 import * as z from "zod";
-import { toSpeechSegments, type VoiceCallAgentStatus, type VoiceCallContextItem, type VoiceCallErrorCode, type VoiceCallServerMessage } from "@cohub/protocol";
+import {
+  toSpeechSegments,
+  VOICE_CALL_LIMITS,
+  VOICE_CALL_VOICES,
+  type VoiceCallAgentStatus,
+  type VoiceCallErrorCode,
+  type VoiceCallServerMessage,
+} from "@cohub/protocol";
 import { createLogger } from "@cohub/infra/logging";
-import { authenticateRealtimeToken, openVoiceCall, readVoiceCallTurn, recordVoiceCallTurn, submitInternalSessionPrompt, VoiceCallApiError } from "../api-client.js";
+import {
+  authenticateRealtimeToken,
+  openVoiceCall,
+  readVoiceCallTurn,
+  recordVoiceCallTurn,
+  reportVoiceCallUsage,
+  submitInternalSessionPrompt,
+  VoiceCallApiError,
+  type VoiceCallGrant,
+} from "../api-client.js";
 import { gatewayConfig } from "../config.js";
 import { redisCommandClient } from "../redis.js";
 import { followTurn, type WatchedTurn } from "../turn-watch.js";
 import { VoiceCallRounds } from "./rounds.js";
-import { AGENT_STARTED, AGENT_TOOLS, AgentTasks } from "./agent-tools.js";
+import { AGENT_STARTED, AGENT_TOOLS, AgentTasks, CHECK_AGENT } from "./agent-tools.js";
+import { ClientTools, voiceCallToolsSchema } from "./client-tools.js";
 import { SeeduplexSession, type SeeduplexUsage } from "./seeduplex.js";
+import { authorizeTokenRenewal } from "./token-renewal.js";
 
 const logger = createLogger({ serviceName: "cohub-gateway" });
 
@@ -19,6 +37,7 @@ const IDLE_MS = 5 * 60_000;
 const CLAIM_TTL_SECONDS = 20;
 const CLAIM_CHECK_MS = 5_000;
 const RECORD_RETRY_DELAYS_MS = [1_000, 3_000];
+const TOKEN_RENEW_LEAD_MS = 2 * 60_000;
 const PROVIDER = "volcengine";
 const MODEL = "seeduplex";
 const SUBMIT_TIMEOUT_MS = 10_000;
@@ -26,11 +45,32 @@ const SUBMIT_TIMEOUT_MS = 10_000;
 const agentStatus = (turn: WatchedTurn): VoiceCallAgentStatus =>
   turn.status === "completed" ? "completed" : turn.status === "failed" ? "failed" : "stopped";
 
+const contextSchema = z.array(z.object({ role: z.enum(["user", "assistant"]), text: z.string().trim().min(1).max(VOICE_CALL_LIMITS.contextText) }))
+  .max(VOICE_CALL_LIMITS.contextItems)
+  .refine((items) => items.every((item, index) => item.role === (index % 2 ? "assistant" : "user")) && items.length % 2 === 0, "context must be user/assistant pairs");
+
+const startSchema = z.object({
+  type: z.literal("start"),
+  token: z.string().min(1),
+  spaceId: z.uuid(),
+  sessionId: z.uuid().optional(),
+  instructions: z.string().trim().max(VOICE_CALL_LIMITS.instructions).optional(),
+  voice: z.enum(VOICE_CALL_VOICES).optional(),
+  context: contextSchema.optional(),
+  tools: voiceCallToolsSchema.optional(),
+}).refine((start) => !(start.sessionId && start.context?.length), "context is only for calls without a Session");
+
 const clientMessageSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("start"), token: z.string().min(1), spaceId: z.uuid(), sessionId: z.uuid() }),
+  startSchema,
   z.object({ type: z.literal("mute"), muted: z.boolean() }),
+  z.object({ type: z.literal("say"), text: z.string().trim().min(1).max(VOICE_CALL_LIMITS.say) }),
+  z.object({ type: z.literal("tools"), tools: voiceCallToolsSchema }),
+  z.object({ type: z.literal("tool.result"), callId: z.string().min(1).max(255), output: z.string() }),
+  z.object({ type: z.literal("token"), token: z.string().min(1) }),
   z.object({ type: z.literal("end") }),
 ]);
+
+type StartMessage = z.infer<typeof startSchema>;
 
 const claimKey = (userId: string) => `voice-call:user:${userId}`;
 
@@ -53,7 +93,13 @@ const withRetries = async <T>(attempt: () => Promise<T>): Promise<T> => {
 };
 
 const apiErrorCode = (error: unknown): VoiceCallErrorCode =>
-  error instanceof VoiceCallApiError ? (error.status === 403 ? "forbidden" : error.status === 404 ? "not_found" : "unavailable") : "unavailable";
+  error instanceof VoiceCallApiError
+    ? error.status === 401 ? "unauthorized" : error.status === 403 ? "forbidden" : error.status === 404 ? "not_found" : "unavailable"
+    : "unavailable";
+
+const attributedApp = (attribution: unknown) => (attribution as { id?: string } | null)?.id ?? null;
+
+const errorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export const handleVoiceCallConnection = (socket: WebSocket) => {
   const callId = randomUUID();
@@ -61,9 +107,15 @@ export const handleVoiceCallConnection = (socket: WebSocket) => {
   const usage: SeeduplexUsage = { inputText: 0, inputAudio: 0, inputCached: 0, outputText: 0, outputAudio: 0 };
   const timers: NodeJS.Timeout[] = [];
   const tasks = new Set<() => void>();
-  let call: { userId: string; spaceId: string; sessionId: string } | null = null;
+  const clientTools = new ClientTools([], (message) => send(message));
+  let call: { userId: string; spaceId: string; sessionId: string | null; attribution: unknown } | null = null;
+  let token = "";
+  let tokenExpiresAt: number | undefined;
+  let renewTimer: NodeJS.Timeout | undefined;
+  let awaitingToken = false;
   let provider: SeeduplexSession | null = null;
   let rounds: VoiceCallRounds | null = null;
+  let delegate = false;
   let ending: Promise<void> | null = null;
   let started = false;
   let ready = false;
@@ -85,61 +137,112 @@ export const handleVoiceCallConnection = (socket: WebSocket) => {
     ending ??= (async () => {
       for (const timer of timers) clearTimeout(timer);
       clearTimeout(idleTimer);
+      clearTimeout(renewTimer);
       for (const stop of tasks) stop();
       tasks.clear();
+      clientTools.close();
       if (error) send({ type: "error", ...error });
       const recording = rounds?.end();
       send({ type: "ended" });
       socket.close(1000);
       await Promise.all([provider?.close(), recording]);
-      if (call) {
-        await redisCommandClient.eval(
-          "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0",
-          1,
-          claimKey(call.userId),
-          callId,
-        ).catch(() => undefined);
-        logger.info("[VoiceCall] ended", { callId, ...call, durationMs: Date.now() - startedAt, rounds: rounds?.recorded ?? 0, usage, reason: error?.code ?? "hangup" });
+      if (!call) return;
+      await redisCommandClient.eval(
+        "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0",
+        1,
+        claimKey(call.userId),
+        callId,
+      ).catch(() => undefined);
+      const reason = error?.code ?? "hangup";
+      logger.info("[VoiceCall] ended", { callId, ...call, durationMs: Date.now() - startedAt, rounds: rounds?.recorded ?? 0, usage, reason });
+      if (ready) {
+        await reportVoiceCallUsage({ ...call, provider: PROVIDER, model: MODEL, usage, failed: reason === "unavailable" })
+          .catch((cause: unknown) => logger.warn("[VoiceCall] failed to report usage", { callId, error: errorMessage(cause) }));
       }
     })().catch((cause) => {
-      logger.warn("[VoiceCall] failed to end cleanly", { callId, error: cause instanceof Error ? cause.message : String(cause) });
+      logger.warn("[VoiceCall] failed to end cleanly", { callId, error: errorMessage(cause) });
       socket.terminate();
     });
     return ending;
   };
 
-  const start = async (input: { token: string; spaceId: string; sessionId: string }) => {
+  const endIfUnauthorized = (error: unknown) => {
+    if (!(error instanceof VoiceCallApiError)) return;
+    if (error.status === 401) void end({ code: "unauthorized", message: "Sign in again to keep talking" });
+    if (error.status === 403) void end({ code: "forbidden", message: "You no longer have access to this chat" });
+  };
+
+  const scheduleRenewal = () => {
+    clearTimeout(renewTimer);
+    if (!tokenExpiresAt) return;
+    const expiresAt = tokenExpiresAt;
+    renewTimer = setTimeout(() => {
+      awaitingToken = true;
+      send({ type: "token" });
+      renewTimer = setTimeout(() => void end({ code: "unauthorized", message: "Sign in again to keep talking" }), Math.max(0, expiresAt - Date.now()));
+    }, Math.max(0, expiresAt - TOKEN_RENEW_LEAD_MS - Date.now()));
+  };
+
+  const allTools = () => [...(delegate ? AGENT_TOOLS : []), ...clientTools.definitions];
+
+  const renewToken = async (next: string) => {
+    if (!call || !awaitingToken) return;
+    awaitingToken = false;
+    const { attribution, ...target } = call;
+    const renewed = await authorizeTokenRenewal({ ...target, token: next, expiresAt: tokenExpiresAt ?? 0 }, {
+      stopped: () => ending !== null,
+      onRetry: (error) => logger.warn("[VoiceCall] token renewal will retry", { callId, error: errorMessage(error) }),
+    });
+    if (ending) return;
+    if (!renewed || attributedApp(renewed.grant.attribution) !== attributedApp(attribution)) {
+      return void end({ code: "unauthorized", message: "Sign in again to keep talking" });
+    }
+    if (renewed.grant.delegate !== delegate) {
+      delegate = renewed.grant.delegate;
+      provider?.setTools(allTools());
+    }
+    token = next;
+    tokenExpiresAt = renewed.expiresAt;
+    scheduleRenewal();
+  };
+
+  const start = async (input: StartMessage) => {
     const { apiKey, url, model, voice } = gatewayConfig.volcVoiceCall;
     if (!apiKey) return end({ code: "unavailable", message: "Voice calls are not configured" });
     const auth = await authenticateRealtimeToken({ token: input.token });
     if (!auth.ok) return end({ code: "unauthorized", message: auth.error.message });
-    const target = { userId: auth.user.uuid, spaceId: input.spaceId, sessionId: input.sessionId };
-    let context: VoiceCallContextItem[];
-    let delegate: boolean;
+    token = input.token;
+    tokenExpiresAt = auth.appSessionExpiresAt;
+    const userId = auth.user.uuid;
+    const sessionId = input.sessionId ?? null;
+    let grant: VoiceCallGrant;
     try {
-      ({ context, delegate } = await openVoiceCall(target));
+      grant = await openVoiceCall({ userId, token, spaceId: input.spaceId, sessionId });
     } catch (error) {
-      return end({ code: apiErrorCode(error), message: error instanceof Error ? error.message : "Voice call is unavailable" });
+      return end({ code: apiErrorCode(error), message: error instanceof VoiceCallApiError ? error.message : "Voice call is unavailable" });
     }
     if (ending) return;
-    call = target;
-    await redisCommandClient.set(claimKey(target.userId), callId, "EX", CLAIM_TTL_SECONDS);
+    call = { userId, spaceId: input.spaceId, sessionId, attribution: grant.attribution };
+    delegate = grant.delegate;
+    await redisCommandClient.set(claimKey(userId), callId, "EX", CLAIM_TTL_SECONDS);
     if (ending) return;
     const keepClaim = setInterval(() => {
-      void redisCommandClient.get(claimKey(target.userId)).then(async (owner) => {
+      void redisCommandClient.get(claimKey(userId)).then(async (owner) => {
         if (owner !== callId) await end({ code: "replaced", message: "The call continued on another device" });
-        else await redisCommandClient.expire(claimKey(target.userId), CLAIM_TTL_SECONDS);
+        else await redisCommandClient.expire(claimKey(userId), CLAIM_TTL_SECONDS);
       }).catch(() => undefined);
     }, CLAIM_CHECK_MS);
     timers.push(keepClaim, setTimeout(() => void end({ code: "time_limit", message: "The call reached its time limit" }), MAX_CALL_MS));
+    scheduleRenewal();
 
     const agentTasks = new AgentTasks();
     const announced = new Set<string>();
-    const followAgent = (turnId: string, prompt: string) => {
+    const followAgent = (target: { spaceId: string; sessionId: string }, turnId: string, prompt: string) => {
       if (ending) return;
       agentTasks.start(turnId, prompt);
       send({ type: "agent", turnId, status: "running" });
-      const read = (id: string) => readVoiceCallTurn({ ...target, turnId: id }).catch((error: unknown) => {
+      const read = (id: string) => readVoiceCallTurn({ ...target, userId, token, turnId: id }).catch((error: unknown) => {
+        endIfUnauthorized(error);
         if (error instanceof VoiceCallApiError && error.status < 500) return { id, status: "cancelled" };
         throw error;
       });
@@ -157,13 +260,16 @@ export const handleVoiceCallConnection = (socket: WebSocket) => {
       tasks.add(stop);
     };
 
+    const session = sessionId ? { spaceId: input.spaceId, sessionId } : null;
     rounds = new VoiceCallRounds({
       send,
       audio: (pcm) => {
         if (socket.readyState === WebSocket.OPEN) socket.send(pcm, { binary: true });
       },
-      record: (round) => withRetries(() => recordVoiceCallTurn({
-        ...target,
+      record: session ? (round) => withRetries(() => recordVoiceCallTurn({
+        ...session,
+        userId,
+        token,
         clientMessageId: `${callId}:${round.itemId}`,
         userText: round.userText,
         assistantText: round.replyText,
@@ -171,33 +277,50 @@ export const handleVoiceCallConnection = (socket: WebSocket) => {
         startedAt: round.startedAt.toISOString(),
         provider: PROVIDER,
         model: MODEL,
-      })),
-      onRecordError: (error) => logger.warn("[VoiceCall] failed to record round", { callId, error: error instanceof Error ? error.message : String(error) }),
+      })) : undefined,
+      onRecordError: (error) => {
+        logger.warn("[VoiceCall] failed to record round", { callId, error: errorMessage(error) });
+        endIfUnauthorized(error);
+      },
       delegate: async ({ itemId, prompt }) => {
+        if (!session) return { delegated: false, result: "There is no agent in this call." };
         if (!prompt) return { delegated: false, result: "Nothing was handed off: the request was empty." };
         try {
           const { turnId } = await submitInternalSessionPrompt({
-            ...target,
-            authToken: input.token,
+            ...session,
+            userId,
+            authToken: token,
             clientMessageId: `${callId}:${itemId}`,
             content: [{ type: "text", text: prompt }],
             source: "voice_call",
             signal: AbortSignal.timeout(SUBMIT_TIMEOUT_MS),
           });
-          followAgent(turnId, prompt);
+          followAgent(session, turnId, prompt);
           return { delegated: true, result: AGENT_STARTED };
         } catch (error) {
-          const message = error instanceof Error ? error.message : String(error);
+          const message = errorMessage(error);
           logger.warn("[VoiceCall] failed to hand off to the agent", { callId, error: message });
           return { delegated: false, result: `The agent could not start: ${message}` };
         }
       },
-      callTool: (name) => agentTasks.answer(name),
+      callTool: (toolCall) => {
+        if (delegate && toolCall.name === CHECK_AGENT) return agentTasks.answer(toolCall.name);
+        if (clientTools.has(toolCall.name)) return clientTools.call(toolCall);
+        return `Unknown tool: ${toolCall.name}`;
+      },
       returnToolResult: (toolCallId, text) => provider?.returnToolResult(toolCallId, text),
       speak: (text) => provider?.speak(text),
     });
-    const tools = delegate ? AGENT_TOOLS : [];
-    provider = new SeeduplexSession({ url, apiKey, connectId: callId, model, voice, tools, context }, (event) => {
+    provider = new SeeduplexSession({
+      url,
+      apiKey,
+      connectId: callId,
+      model,
+      voice: input.voice ?? voice,
+      instructions: input.instructions || undefined,
+      tools: allTools(),
+      context: session ? grant.context : input.context ?? [],
+    }, (event) => {
       if (event.type === "ready") {
         ready = true;
         keepAlive();
@@ -228,23 +351,41 @@ export const handleVoiceCallConnection = (socket: WebSocket) => {
     let message: z.infer<typeof clientMessageSchema>;
     try {
       message = clientMessageSchema.parse(JSON.parse(data.toString()));
-    } catch {
-      void end({ code: "bad_request", message: "Invalid voice call message" });
+    } catch (error) {
+      const issue = error instanceof z.ZodError ? error.issues[0]?.message : undefined;
+      void end({ code: "bad_request", message: issue ? `Invalid voice call message: ${issue}` : "Invalid voice call message" });
       return;
     }
-    if (message.type === "start") {
-      if (started) return;
-      started = true;
-      start(message).catch((error) => {
-        logger.warn("[VoiceCall] failed to start", { callId, error: error instanceof Error ? error.message : String(error) });
-        void end({ code: "unavailable", message: "Voice call is unavailable. Try again." });
-      });
-      return;
+    switch (message.type) {
+      case "start":
+        if (started) return;
+        started = true;
+        clientTools.replace(message.tools ?? []);
+        start(message).catch((error) => {
+          logger.warn("[VoiceCall] failed to start", { callId, error: errorMessage(error) });
+          void end({ code: "unavailable", message: "Voice call is unavailable. Try again." });
+        });
+        return;
+      case "mute":
+        muted = message.muted;
+        provider?.setMuted(muted);
+        return;
+      case "say":
+        rounds?.speak(message.text);
+        return;
+      case "tools":
+        clientTools.replace(message.tools);
+        provider?.setTools(allTools());
+        return;
+      case "tool.result":
+        clientTools.settle(message.callId, message.output);
+        return;
+      case "token":
+        void renewToken(message.token).catch((error: unknown) => logger.warn("[VoiceCall] failed to renew token", { callId, error: errorMessage(error) }));
+        return;
+      case "end":
+        void end();
     }
-    if (message.type === "mute") {
-      muted = message.muted;
-      provider?.setMuted(muted);
-    } else void end();
   });
   socket.on("close", () => void end());
   socket.on("error", () => void end());

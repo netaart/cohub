@@ -1,7 +1,7 @@
 <script lang="ts">
-import type { Ask, AskAnswer, DecisionQuestion } from "@neta-art/cohub";
+import type { Ask, AskAnswer, AskQuestion } from "@neta-art/cohub";
 import { HttpError, isAskStalled } from "@neta-art/cohub";
-import { Loader2 } from "lucide-svelte";
+import { Loader2, Square, SquareCheck } from "lucide-svelte";
 import { askAnswerLabel } from "#lib/ask-answers.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -40,7 +40,15 @@ const complete = $derived(
 		([key]) => key in draft.picks || Boolean(draft.texts[key]?.trim()),
 	),
 );
-const instant = $derived(single && !draft.writing[entries[0]?.[0] ?? ""]);
+const multiple = (question: AskQuestion) =>
+	question.type === "choice" && question.multiple === true;
+// One single-pick question answers on the first click; several picks need a submit.
+const instant = $derived.by(() => {
+	const [key, question] = entries[0] ?? [];
+	return (
+		single && !!question && !multiple(question) && !draft.writing[key ?? ""]
+	);
+});
 const answered = $derived(
 	entries.flatMap(([key, question]) => {
 		const answer = ask.answers?.[key];
@@ -52,7 +60,9 @@ const answered = $derived(
 	}),
 );
 
-const options = (question: DecisionQuestion) => {
+const options = (
+	question: AskQuestion,
+): Array<{ value: Pick; label: string; detail?: string }> => {
 	if (question.type === "noul")
 		return [
 			{ value: true as Pick, label: m.ask_yes({}, { locale }) },
@@ -60,8 +70,9 @@ const options = (question: DecisionQuestion) => {
 		];
 	if (question.type === "choice")
 		return Object.entries(question.criteria).map(([value, label]) => ({
-			value: value as Pick,
+			value,
 			label,
+			detail: question.details?.[value],
 		}));
 	return question.criteria.map((label, value) => ({
 		value: value as Pick,
@@ -69,19 +80,27 @@ const options = (question: DecisionQuestion) => {
 	}));
 };
 
-const optionClass = (key: string, question: DecisionQuestion, value: Pick) => {
+const picked = (key: string, value: Pick) => {
+	const current = draft.picks[key];
+	return Array.isArray(current)
+		? current.includes(value as string)
+		: current === value;
+};
+
+const optionClass = (key: string, question: AskQuestion, value: Pick) => {
 	if (instant)
 		return question.type === "noul" && value === true
 			? "primary-key"
 			: "secondary-key";
-	return draft.picks[key] === value ? "primary-key" : "secondary-key";
+	return picked(key, value) ? "primary-key" : "secondary-key";
 };
 
-function answerFor(key: string, question: DecisionQuestion): AskAnswer | null {
+function answerFor(key: string, question: AskQuestion): AskAnswer | null {
 	const text = draft.texts[key]?.trim() || undefined;
 	const pick = draft.picks[key];
 	if (pick === undefined) return text ? { type: "text", text } : null;
 	const note = text ? { text } : {};
+	if (Array.isArray(pick)) return { type: "choices", choices: pick, ...note };
 	if (question.type === "noul")
 		return { type: "noul", noul: pick as boolean, ...note };
 	if (question.type === "choice")
@@ -125,7 +144,17 @@ async function run(kind: "answer" | "cancel" | "retry") {
 	}
 }
 
-function pick(key: string, value: Pick) {
+function pick(key: string, question: AskQuestion, value: Pick) {
+	if (multiple(question)) {
+		const current = draft.picks[key];
+		const choices = Array.isArray(current) ? current : [];
+		const next = choices.includes(value as string)
+			? choices.filter((choice) => choice !== value)
+			: [...choices, value as string];
+		if (next.length) draft.picks[key] = next;
+		else delete draft.picks[key];
+		return;
+	}
 	draft.picks[key] = value;
 	if (instant) void run("answer");
 }
@@ -224,11 +253,11 @@ const dismissLabel = $derived(
 							<button
 								type="button"
 								class="{optionClass(key, question, option.value)} min-h-9 px-3 py-1.5 text-start"
-								aria-pressed={instant ? undefined : draft.picks[key] === option.value}
+								aria-pressed={instant ? undefined : picked(key, option.value)}
 								aria-busy={instant && busy === "answer" && draft.picks[key] === option.value}
 								disabled={busy !== null}
-								onclick={() => pick(key, option.value)}
-							>{@render spinner(instant && busy === "answer" && draft.picks[key] === option.value)}{option.label}</button>
+								onclick={() => pick(key, question, option.value)}
+							>{@render spinner(instant && busy === "answer" && draft.picks[key] === option.value)}{#if multiple(question)}{@const Mark = picked(key, option.value) ? SquareCheck : Square}<Mark class="h-3.5 w-3.5 shrink-0 self-start mt-[3px]" aria-hidden="true" />{/if}{#if option.detail}<span class="flex flex-col gap-0.5"><span>{option.label}</span><span class="text-[12px] font-normal opacity-70">{option.detail}</span></span>{:else}{option.label}{/if}</button>
 						{/each}
 						{#if !draft.writing[key]}
 							<button type="button" class="min-h-9 rounded-md px-2 text-[13px] text-text-secondary hover:text-text-primary disabled:opacity-50" disabled={busy !== null} onclick={() => (draft.writing[key] = true)}>{m.ask_other({}, { locale })}</button>

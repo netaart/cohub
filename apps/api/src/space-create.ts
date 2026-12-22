@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { chmod, mkdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { resolveSessionInitiatorLabelId } from "@cohub/core/labels/session-attribution";
+import { syncSpaceEnvRows, toLegacySpaceEnv, type SpaceEnvEntry } from "@cohub/core/space-env";
 import { createLogger } from "@cohub/infra/logging";
 import { DEFAULT_SESSION_INITIATOR } from "@cohub/protocol/model";
 import type { SandboxSpecId } from "@cohub/sandbox-controller";
@@ -20,6 +21,7 @@ import type { PreparedSpaceModInsert } from "./space-mods.js";
 import { ensureSpaceSandbox, reconcileSpaceSandbox } from "./space-sandboxes.js";
 import { ensureMachineSpaceCapacity, holdMachineAccess, type MachineRow } from "./machines.js";
 import { dispatchSpaceDomainEvent, dispatchSpaceFsChanged } from "./space-events.js";
+import { spaceEnvBox } from "./space-env.js";
 import { setSpaceEnv } from "./space-sessions.js";
 import { enqueueTask } from "./tasks.js";
 import { ensurePersistedCurrentUserProfile } from "./user-profiles.js";
@@ -56,7 +58,7 @@ export type CreateOwnedSpaceInput = {
     spec?: SandboxSpecId | null;
     image?: "default" | "game" | null;
   };
-  extraEnv?: Array<{ name: string; value: string }>;
+  extraEnv?: SpaceEnvEntry[];
   /** Prepared mod rows; spaceId is rewritten to the new space id. */
   mods?: PreparedSpaceModInsert[];
   /** Optional extra meta merged under space.meta (config/bootstrap/extraEnv still owned here). */
@@ -75,7 +77,7 @@ export type ProvisionCreatedSpaceInput = {
   user: AuthUser;
   space: typeof spaces.$inferSelect;
   bootstrapSource: SpaceBootstrapSource;
-  extraEnv?: Array<{ name: string; value: string }>;
+  extraEnv?: SpaceEnvEntry[];
   sandbox: {
     provider: SpaceSandboxProvider;
     autoDestroy: SpaceSandboxAutoDestroyPolicy;
@@ -261,7 +263,7 @@ async function insertOwnedSpaceRecord(
               image: input.sandbox.image ?? null,
             },
           },
-          extraEnv,
+          extraEnv: toLegacySpaceEnv(extraEnv),
           bootstrap: {
             status: "pending",
             stage: null,
@@ -304,6 +306,10 @@ async function insertOwnedSpaceRecord(
 
     if (mods.length > 0) {
       await tx.insert(spaceMods).values(mods);
+    }
+
+    if (extraEnv.length > 0) {
+      await syncSpaceEnvRows(tx, spaceEnvBox, createdSpace.id, extraEnv, input.user.uuid);
     }
 
     for (const binding of channelBindings) {

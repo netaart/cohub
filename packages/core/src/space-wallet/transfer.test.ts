@@ -5,7 +5,6 @@ import { createSpaceWalletTransfers } from "./index.js";
 
 const denominations = [100, 50, 20, 10, 5, 2, 1].map((amountUsd) => ({ key: `space_wallet_transfer_${amountUsd}`, amountUsd }));
 const grant = (input: Partial<BillingCreditGrantStatus>) => ({ grantKind: "purchased", sourceType: "order", status: "active", availableNow: true, remainingAmountUsd: 0, originalAmountUsd: 0, ...input }) as BillingCreditGrantStatus;
-const credit = (grants: BillingCreditGrantStatus[], netUsd = 100) => ({ netUsd, globalAvailableUsd: 0, groups: [{ key: "never" as const, remainingAmountUsd: 0, grants }] });
 
 function setup(options: { failGrantAt?: number } = {}) {
   const debits = new Map<string, number>();
@@ -16,7 +15,8 @@ function setup(options: { failGrantAt?: number } = {}) {
   const status = { configured: true, provider: "talesofai" as const };
   const billing = {
     ...disabled, status,
-    async getCreditStatus() { return credit([grant({ remainingAmountUsd: 60, originalAmountUsd: 60 })]); },
+    async getCreditStatus() { return { netUsd: 100, globalAvailableUsd: 0, groups: [] }; },
+    async listCreditGrants(input: { grantKind: string }) { return input.grantKind === "purchased" ? [grant({ remainingAmountUsd: 60, originalAmountUsd: 60 })] : []; },
     async sumTransactions(input: { operationId?: string }) {
       if (input.operationId) return { grantUsd: 0, consumeUsd: debits.get(input.operationId) ?? 0, reversalUsd: 0 };
       return { grantUsd: 0, consumeUsd: [...debits.values()].reduce((a, b) => a + b, 0), reversalUsd: [...reversed.values()].reduce((a, b) => a + b, 0) };

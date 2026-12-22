@@ -62,7 +62,12 @@ let undoTimer: ReturnType<typeof setTimeout> | null = null;
 const current = $derived(loaded?.url === content.url ? loaded : null);
 const scope = $derived<BoardScope | null>(
 	current
-		? { kind: "app", appId, assetSource: current.board.assetSource }
+		? {
+				kind: "app",
+				appId,
+				assetSource: current.board.assetSource,
+				boardApps: current.board.boardApps,
+			}
 		: null,
 );
 

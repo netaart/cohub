@@ -74,6 +74,7 @@ export type AccountDeactivationChanges = {
   pushTargets: string[];
   spaceInvitations: string[];
   neverSandboxSpaceIds?: string[];
+  spaceEnv?: Array<{ spaceId: string; name: string }>;
 };
 
 export type AccountDeactivationRecord = {
@@ -189,6 +190,23 @@ export const spaces = v2.table(
       "v2_chk_spaces_slug_format",
       sql`${table.slug} is null or (length(${table.slug}) between 1 and 80 and ${table.slug} !~ '[^a-z0-9_-]' and left(${table.slug}, 1) ~ '[a-z0-9]' and right(${table.slug}, 1) ~ '[a-z0-9]')`,
     ),
+  }),
+);
+
+export const spaceEnv = v2.table(
+  "space_env",
+  {
+    spaceId: uuid("space_id").notNull(),
+    name: varchar("name", { length: 128 }).notNull(),
+    sealed: text("sealed").notNull(),
+    secret: boolean("secret").notNull().default(false),
+    size: integer("size").notNull(),
+    updatedBy: varchar("updated_by", { length: 255 }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    pk: primaryKey({ name: "v2_pk_space_env", columns: [table.spaceId, table.name] }),
   }),
 );
 
@@ -1692,7 +1710,7 @@ export const sessionAsks = v2.table(
     sessionPendingIdx: index("v2_idx_session_asks_session_pending").on(table.sessionId, table.createdAt).where(sql`${table.status} = 'pending'`),
     sessionCreatedIdx: index("v2_idx_session_asks_session_created").on(table.sessionId, table.createdAt.desc()),
     pendingExpiryIdx: index("v2_idx_session_asks_pending_expiry").on(table.expiresAt).where(sql`${table.status} = 'pending' and ${table.expiresAt} is not null`),
-    turnCallIdx: uniqueIndex("v2_uidx_session_asks_turn_call").on(table.turnId, table.toolCallId).where(sql`${table.continuation} = 'suspend'`),
+    turnCallIdx: uniqueIndex("v2_uidx_session_asks_turn_call").on(table.turnId, table.toolCallId).where(sql`${table.continuation} in ('suspend', 'live')`),
     openPermitIdx: index("v2_idx_session_asks_open_permit").on(table.sessionId, table.subjectDigest).where(sql`${table.subjectDigest} is not null and ${table.consumedAt} is null`),
     continuationPendingIdx: index("v2_idx_session_asks_continuation_pending").on(table.updatedAt).where(sql`${table.continuationStatus} = 'pending'`),
     stalledIdx: index("v2_idx_session_asks_stalled").on(table.sessionId).where(sql`${table.continuationStatus} in ('blocked', 'failed')`),

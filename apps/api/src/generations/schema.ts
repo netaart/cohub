@@ -31,6 +31,24 @@ export const createGenerationTaskRequestSchema = z.object({
   count: generationCountSchema.optional(),
 });
 
+const estimateMediaBlockSchema = <T extends "image" | "video" | "audio" | "3d">(type: T) =>
+  z.object({ type: z.literal(type), source: generationSourceSchema.optional(), meta: metaSchema.optional() });
+
+export const estimateGenerationRequestSchema = z.object({
+  spaceId: z.string().uuid(),
+  model: z.string().min(1),
+  content: z.array(z.discriminatedUnion("type", [
+    z.object({ type: z.literal("text"), text: z.string(), meta: metaSchema.optional() }),
+    estimateMediaBlockSchema("image"),
+    estimateMediaBlockSchema("video"),
+    estimateMediaBlockSchema("audio"),
+    estimateMediaBlockSchema("3d"),
+  ])).optional(),
+  parameters: z.record(z.string(), z.unknown()).optional(),
+  meta: z.record(z.string(), z.unknown()).optional(),
+  count: generationCountSchema.optional(),
+});
+
 export type CreateGenerationTaskRequestInput = z.infer<typeof createGenerationTaskRequestSchema>;
 
 /**

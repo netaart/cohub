@@ -27,6 +27,10 @@ import {
 	boardMediaNaturalSize,
 	boardTextureEdge,
 	boardTimedMedia,
+	BOARD_CAMERA_VIEWPORT,
+	type BoardShotPlacement,
+	boardCameraShot,
+	boardShotPlacement,
 	createBoardAnimationSampler,
 	resolveBoardAnimationCamera,
 	featuredTaskArtifact,
@@ -265,6 +269,7 @@ const NO_IDS: ReadonlySet<string> = new Set();
 const MARCH_STEP_MS = 160;
 const MARCH_SMOOTH_MS = 40;
 const TEXTURE_SETTLE_MS = 150;
+const SHOT_MATTE_ALPHA = 0.28;
 const ADOPT_PIXELS_PER_FRAME = 4 * 1024 * 1024;
 const LOAD_LEAD_MS = 300;
 const CULL_PADDING = 96;
@@ -469,6 +474,8 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 	let playbackId: string | null = null;
 	let directed = false;
 	let cameraDirected = false;
+	let shot: Rect | null = null;
+	let shotBase: BoardViewport | null = null;
 	const scriptListeners = new Set<() => void>();
 	const notifyCamera = () => {
 		for (const listener of scriptListeners) listener();
@@ -828,8 +835,8 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 		return strokes;
 	}
 
-	function followCamera(override: BoardCameraOverride, frame: BoardPlayerFrame, renderScene: BoardScene): BoardViewport {
-		return resolveBoardAnimationCamera(override, (id) => renderScene.get(id)?.frame, surface, frame.time, editor.camera, frame.cameraViewport);
+	function followCamera(override: BoardCameraOverride, frame: BoardPlayerFrame, renderScene: BoardScene, base = editor.camera): BoardViewport {
+		return resolveBoardAnimationCamera(override, (id) => renderScene.get(id)?.frame, surface, frame.time, base, frame.cameraViewport);
 	}
 
 	let effectSampler: ReturnType<typeof createBoardAnimationSampler> | undefined;
@@ -906,6 +913,16 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 
 	let viewClip = "";
 
+	function coverOutside(target: Graphics, camera: BoardViewport, hole: Rect, alpha?: number) {
+		const visible = visibleWorldRect(camera, surface.width, surface.height);
+		const margin = Math.max(visible.width, visible.height);
+		const x = Math.min(visible.x, hole.x) - margin;
+		const y = Math.min(visible.y, hole.y) - margin;
+		const right = Math.max(visible.x + visible.width, hole.x + hole.width) + margin;
+		const bottom = Math.max(visible.y + visible.height, hole.y + hole.height) + margin;
+		drawBoardFrameMask(target, { x, y, width: right - x, height: bottom - y }, hole, undefined, alpha);
+	}
+
 	function drawPresentation(target: Graphics, camera: BoardViewport): boolean {
 		const view = editor.frameView;
 		const hole = view?.present ? editor.frames.find((region) => region.id === view.id)?.rect : undefined;
@@ -913,10 +930,20 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 		const clipPath = hole ? `path("M${hole.x * zoom + cx} ${hole.y * zoom + cy}h${hole.width * zoom}v${hole.height * zoom}h${-hole.width * zoom}Z")` : "";
 		if (clipPath !== viewClip) views.element.style.clipPath = viewClip = clipPath;
 		if (!hole) return false;
-		const visible = visibleWorldRect(camera, surface.width, surface.height);
-		const margin = Math.max(visible.width, visible.height);
-		drawBoardFrameMask(target, { x: visible.x - margin, y: visible.y - margin, width: visible.width + margin * 2, height: visible.height + margin * 2 }, hole);
+		coverOutside(target, camera, hole);
 		return true;
+	}
+
+	function shotOnScreen(camera: BoardViewport, viewport: { width: number; height: number }, follows: boolean): BoardShotPlacement | null {
+		if (shot && isBoardViewLevel(camera))
+			return { x: shot.x * camera.zoom + camera.x, y: shot.y * camera.zoom + camera.y, scale: (shot.width * camera.zoom) / viewport.width };
+		return follows ? boardShotPlacement(surface, viewport) : null;
+	}
+
+	function drawShot(target: Graphics, camera: BoardViewport, color: number) {
+		if (!shot || !isBoardViewLevel(camera)) return;
+		coverOutside(target, camera, shot, SHOT_MATTE_ALPHA);
+		target.rect(shot.x, shot.y, shot.width, shot.height).stroke({ color, width: 1 / Math.max(camera.zoom, 0.0001), alpha: 0.7 });
 	}
 
 	function drawInteraction() {
@@ -931,6 +958,7 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 			stopMarch();
 			return;
 		}
+		drawShot(overlay, camera, current.palette.muted);
 		const interaction = editor.interaction;
 		const selected = editor.selection.flatMap((id) => renderScene.get(id) ?? []);
 		const single = selected.length === 1 ? selected[0] : undefined;
@@ -1513,7 +1541,12 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 		const override = directing ? { ...frame.camera, ...directing } : frame.camera;
 		const steered = Object.keys(override).length > 0;
 		const follows = editor.cameraPolicy === "follow" && steered;
-		playbackCamera = follows ? followCamera(override, frame, editor.scene) : null;
+		if (!editor.playhead) shotBase = null;
+		if (follows || !shotBase) shotBase = editor.camera;
+		const framed = steered && (follows || editor.playhead) ? followCamera(override, frame, editor.scene, shotBase) : null;
+		playbackCamera = follows ? framed : null;
+		const viewport = frame.cameraViewport ?? BOARD_CAMERA_VIEWPORT;
+		shot = editor.playhead && framed && isBoardViewLevel(framed) ? boardCameraShot(framed, surface, viewport) : null;
 		editor.followCamera(playbackCamera, { settle: directed });
 		directed = Boolean(directing) && follows;
 		if (steered !== cameraDirected) {
@@ -1523,7 +1556,7 @@ export function mountBoardStage(host: HTMLElement, options: BoardStageOptions): 
 		const camera = renderCamera();
 		const level = isBoardViewLevel(camera);
 		const projection = level ? null : boardProjection(camera, surface);
-		scripts.compose(camera, moving.size > 0, projection ? (point) => pointToWorld(projection.project(point.x, point.y), camera) : undefined);
+		scripts.compose(camera, moving.size > 0, projection ? (point) => pointToWorld(projection.project(point.x, point.y), camera) : undefined, shotOnScreen(camera, viewport, follows));
 
 		syncBackdrop(current, camera);
 		const renderScene = editor.scene;

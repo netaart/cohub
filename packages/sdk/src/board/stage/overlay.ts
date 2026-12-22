@@ -208,7 +208,7 @@ export function drawBoardOverlay(graphics: Graphics, input: BoardOverlayInput) {
 
 export const BOARD_PRESENT_BACKDROP = 0x1e1e1e;
 
-export function drawBoardFrameMask(graphics: Graphics, view: Rect, hole: Rect, color = BOARD_PRESENT_BACKDROP) {
-	graphics.rect(view.x, view.y, view.width, view.height).fill({ color });
+export function drawBoardFrameMask(graphics: Graphics, view: Rect, hole: Rect, color = BOARD_PRESENT_BACKDROP, alpha = 1) {
+	graphics.rect(view.x, view.y, view.width, view.height).fill({ color, alpha });
 	graphics.rect(hole.x, hole.y, hole.width, hole.height).cut();
 }

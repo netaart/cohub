@@ -19,7 +19,7 @@ import { createAgentExecutionToken } from "./execution-grants.js";
 import { normalizePermissionScopes } from "@cohub/core/permissions";
 import { getAbortEvent, watchTaskStop } from "./abort.js";
 import { clearActiveAbortController, setActiveAbortController, setActiveAbortEvent } from "./active-turns.js";
-import { loadSpaceEnvSnapshot } from "./runtime/env-cache.js";
+import { loadSpaceEnvSnapshot } from "./runtime/space-env.js";
 
 const tools = createSandboxCodingTools();
 const tracer = getAgentTracer();

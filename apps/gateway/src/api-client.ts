@@ -3,7 +3,7 @@ import { AuthorizationError, verifyUserAccessToken } from "@cohub/identity";
 import { buildTraceHeaders, getTraceResponseHeaders, type TraceIdentifiers } from "@cohub/infra/tracing";
 import type { ContentBlock } from "@cohub/protocol/core";
 import type { RealtimeRoom, RealtimeRoomDescriptor, RealtimeRoomRejection } from "@cohub/protocol/realtime";
-import type { ApprovalMode, BillingPayload, HarnessKind, VoiceCallContextItem } from "@cohub/protocol";
+import type { ApprovalMode, BillingPayload, HarnessKind, VoiceCallContextItem, VoiceCallUsage } from "@cohub/protocol";
 import type { GatewayAuthUser } from "./config.js";
 import { gatewayConfig } from "./config.js";
 import { verifyLocalSandboxAccessToken } from "./local-sandbox-auth.js";
@@ -17,10 +17,13 @@ export type RealtimeAuthResult =
       ok: true;
       user: GatewayAuthUser & { uuid: string };
       sourceSpaceId?: string;
+      /** Read from an App token's claims to renew it in time; never used to grant access. */
+      appSessionExpiresAt?: number;
     }
   | {
       ok: false;
       status: 401 | 403;
+      unavailable?: boolean;
       error: {
         message: string;
         type: "authentication_error";
@@ -76,6 +79,7 @@ export const authenticateRealtimeToken = async (input: { token: string }): Promi
     return {
       ok: false,
       status: response?.status === 403 ? 403 : 401,
+      unavailable: !response || response.status === 429 || response.status >= 500,
       error: {
         message: response?.status === 403 ? "Forbidden" : "Unauthorized",
         type: "authentication_error",
@@ -96,10 +100,12 @@ export const authenticateRealtimeToken = async (input: { token: string }): Promi
   // The API verified this exact bearer. Its Space claim is only used to revoke, never to grant access.
   const payload = input.token.split(".")[1];
   let sourceSpaceId: string | undefined;
+  let appSessionExpiresAt: number | undefined;
   if (payload) {
     try {
       const claims: unknown = JSON.parse(Buffer.from(payload, "base64url").toString());
       if (isRecord(claims) && typeof claims.spaceId === "string") sourceSpaceId = claims.spaceId;
+      if (isRecord(claims) && claims.typ === "app_session" && typeof claims.exp === "number") appSessionExpiresAt = claims.exp * 1000;
     } catch {
       // Account credentials may be opaque.
     }
@@ -107,6 +113,7 @@ export const authenticateRealtimeToken = async (input: { token: string }): Promi
   return {
     ok: true,
     sourceSpaceId,
+    appSessionExpiresAt,
     user: {
       uuid: data.uuid,
       nick_name: data.profile?.displayName ?? undefined,
@@ -513,10 +520,17 @@ export class VoiceCallApiError extends Error {
   }
 }
 
-const requestVoiceCall = async <T>(path: string, body?: Record<string, unknown>): Promise<T> => {
+type VoiceCallCaller = { userId: string; token: string };
+
+const requestVoiceCall = async <T>(path: string, caller: VoiceCallCaller | null, body?: Record<string, unknown>): Promise<T> => {
   const response = await fetch(`${gatewayConfig.apiBaseUrl}/internal/spaces/${path}`, {
     method: body ? "POST" : "GET",
-    headers: { "content-type": "application/json", "x-worker-secret": gatewayConfig.workerSecret, ...buildTraceHeaders() },
+    headers: {
+      "content-type": "application/json",
+      "x-worker-secret": gatewayConfig.workerSecret,
+      ...(caller ? { "x-cohub-caller-token": caller.token } : {}),
+      ...buildTraceHeaders(),
+    },
     ...(body ? { body: JSON.stringify(body) } : {}),
     signal: AbortSignal.timeout(10_000),
   });
@@ -525,18 +539,24 @@ const requestVoiceCall = async <T>(path: string, body?: Record<string, unknown>)
   return data;
 };
 
-export const openVoiceCall = (input: { spaceId: string; sessionId: string; userId: string }) =>
-  requestVoiceCall<{ context: VoiceCallContextItem[]; delegate: boolean }>(`${input.spaceId}/sessions/${input.sessionId}/voice-call`, { userId: input.userId });
+export type VoiceCallGrant = {
+  context: VoiceCallContextItem[];
+  delegate: boolean;
+  attribution: unknown;
+};
 
-export const readVoiceCallTurn = (input: { spaceId: string; sessionId: string; userId: string; turnId: string }) =>
+export const openVoiceCall = (input: VoiceCallCaller & { spaceId: string; sessionId: string | null }) =>
+  requestVoiceCall<VoiceCallGrant>(`${input.spaceId}/voice-call`, input, { userId: input.userId, sessionId: input.sessionId });
+
+export const readVoiceCallTurn = (input: VoiceCallCaller & { spaceId: string; sessionId: string; turnId: string }) =>
   requestVoiceCall<{ id: string; status: string; assistantText: string | null; summary: { mergedIntoTurnId: string | null } }>(
     `${input.spaceId}/sessions/${input.sessionId}/voice-call/turns/${input.turnId}?userId=${encodeURIComponent(input.userId)}`,
+    input,
   );
 
-export const recordVoiceCallTurn = (input: {
+export const recordVoiceCallTurn = (input: VoiceCallCaller & {
   spaceId: string;
   sessionId: string;
-  userId: string;
   clientMessageId: string;
   userText: string;
   assistantText: string;
@@ -545,6 +565,20 @@ export const recordVoiceCallTurn = (input: {
   provider: string;
   model: string;
 }) => {
-  const { spaceId, sessionId, ...body } = input;
-  return requestVoiceCall<{ turnId: string }>(`${spaceId}/sessions/${sessionId}/voice-call/turns`, body);
+  const { spaceId, sessionId, token, ...body } = input;
+  return requestVoiceCall<{ turnId: string }>(`${spaceId}/sessions/${sessionId}/voice-call/turns`, input, body);
+};
+
+export const reportVoiceCallUsage = (input: {
+  spaceId: string;
+  sessionId: string | null;
+  userId: string;
+  attribution: unknown;
+  provider: string;
+  model: string;
+  usage: VoiceCallUsage;
+  failed: boolean;
+}) => {
+  const { spaceId, ...body } = input;
+  return requestVoiceCall<{ ok: true }>(`${spaceId}/voice-call/usage`, null, body);
 };

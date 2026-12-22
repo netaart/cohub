@@ -1,15 +1,16 @@
-import { collectToolMetrics } from "@cohub/protocol/model";
+import { collectToolMetrics, readRecordedTurnInitiator } from "@cohub/protocol/model";
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { hasPermission } from "./permissions.js";
 import { sessionMessages, sessionTurnSegments, sessionTurns, spaceSessions } from "@cohub/db";
 import { NATIVE_SYNC_SOURCE, SETTLED_TURN_STATUSES, isNativeClientTurn, readUsageHost, type NativeTurnStart, type NativeTurnBinding, type NativeTurnComplete, type NativeTurnMessage, type NativeTurnMessages, type NativeTurnMessagesResult, type NativeIngest, type NativeIngestResult, type NativeKnownResult } from "@cohub/protocol";
-import { addSessionParticipantMeta, deriveMessagePreviewText, deriveSessionFallbackTitle, recordSentTurn, resolveSessionTurnOrigin, runtimeResolutionOpen } from "@cohub/core/sessions";
+import { addSessionParticipantMeta, addSessionTurnMeta, deriveMessagePreviewText, deriveSessionFallbackTitle, recordSentTurn, resolveSessionTurnOrigin, runtimeResolutionOpen } from "@cohub/core/sessions";
 import { turnTriggerReference } from "@cohub/core/references";
 import { enqueueReferences } from "./reference-index-queue.js";
 import { sanitizeContentBlocksForPostgresJson, sanitizePostgresJsonValue } from "@cohub/core/content/sanitize";
-import { unarchiveSessionInTx } from "@cohub/core/labels";
+import { setSessionInitiatorLabelInTx, unarchiveSessionInTx } from "@cohub/core/labels";
 import { publishSessionArchiveChange } from "./session-archive.js";
+import { publishSessionHumanJoined } from "./session-initiator.js";
 import { db } from "./db/index.js";
 import { createSessionForkInTransaction, findSegmentForTurn, publishSessionFork } from "./session-forks.js";
 import { addUsage, buildIntermediateObjectsForTurn } from "./session-turns.js";
@@ -123,6 +124,7 @@ export async function startNativeTurn(spaceId: string, userId: string, input: Na
     let sessionCreated = false;
     let unarchivedLabelId: string | null = null;
     let fork: Awaited<ReturnType<typeof createSessionForkInTransaction>> | null = null;
+    let appendedTo: typeof spaceSessions.$inferSelect | null = null;
     let sequence = 1;
     if (sessionId) {
       const [parent] = await tx.select().from(spaceSessions).where(and(eq(spaceSessions.id, sessionId), eq(spaceSessions.spaceId, spaceId))).for("update").limit(1);
@@ -150,6 +152,7 @@ export async function startNativeTurn(spaceId: string, userId: string, input: Na
       if (trigger && unfinished) conflict("The Session has an unsettled Turn; a background task's Turn follows once it settles");
       if (canAppend || trigger) {
         sequence = (head?.sequence ?? 0) + 1;
+        appendedTo = parent;
         unarchivedLabelId = await unarchiveSessionInTx(tx, { spaceId, sessionId });
       }
       else if (anchor) {
@@ -189,6 +192,12 @@ export async function startNativeTurn(spaceId: string, userId: string, input: Na
         ...(controllable === undefined ? {} : { controllable }) },
     };
     await tx.insert(sessionTurns).values({ id: input.turnId, sessionId, spaceId, userUuid: userId, sequence, status: "running", intent: "followup", userContent, userText, meta, startedAt, createdAt: startedAt });
+    const joined = appendedTo && addSessionTurnMeta(appendedTo, { userUuid: userId, initiator: readRecordedTurnInitiator(meta) });
+    let humanJoinedLabelIds: string[] | null = null;
+    if (joined?.humanJoined) {
+      await tx.update(spaceSessions).set({ meta: sanitizePostgresJsonValue(joined.meta) }).where(eq(spaceSessions.id, sessionId));
+      humanJoinedLabelIds = await setSessionInitiatorLabelInTx(tx, { spaceId, sessionId, initiator: "human" });
+    }
     const [last] = await tx.select({ sequence: sessionMessages.sequence }).from(sessionMessages).where(eq(sessionMessages.sessionId, sessionId)).orderBy(desc(sessionMessages.sequence)).limit(1);
     await tx.insert(sessionMessages).values({ id: userMessageId, sessionId, turnId: input.turnId, role: "user", content: userContent, text: userText, sequence: (last?.sequence ?? 0) + 1, idempotencyKey: `native:${input.turnId}:user`, meta: { ...meta, turnId: input.turnId, messageKind: "user" }, startedAt, completedAt: startedAt, createdAt: startedAt });
     const linked = origin ? await recordSentTurn(tx, { spaceId, sessionId, turnId: input.turnId, meta }) : null;
@@ -196,10 +205,13 @@ export async function startNativeTurn(spaceId: string, userId: string, input: Na
     const [session] = await tx.select().from(spaceSessions).where(eq(spaceSessions.id, sessionId)).limit(1);
     if (!session) throw new Error("Native Session disappeared before commit");
     const binding: NativeTurnBinding = { sessionId, turnId: input.turnId, forked: input.sessionId !== null && sessionId !== input.sessionId };
-    return { binding, session, created: true, sessionCreated, fork, unarchivedLabelId, callerTurn, projection: { userText, userMessageId, startedAt, title: deriveSessionFallbackTitle({ content: userContent }) } };
+    return { binding, session, created: true, sessionCreated, fork, unarchivedLabelId, humanJoinedLabelIds, callerTurn, projection: { userText, userMessageId, startedAt, title: deriveSessionFallbackTitle({ content: userContent }) } };
   });
   if ("unarchivedLabelId" in committed && committed.unarchivedLabelId) {
     await publishSessionArchiveChange({ spaceId, sessionId: committed.binding.sessionId, labelId: committed.unarchivedLabelId, archived: false });
+  }
+  if ("humanJoinedLabelIds" in committed && committed.humanJoinedLabelIds) {
+    await publishSessionHumanJoined({ spaceId, sessionId: committed.binding.sessionId, affectedLabelIds: committed.humanJoinedLabelIds });
   }
   if (committed.created && origin) {
     const reference = turnTriggerReference({ id: committed.binding.turnId, spaceId, sessionId: committed.binding.sessionId, meta: { origin } });

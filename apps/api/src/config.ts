@@ -57,6 +57,8 @@ export type AppConfig = {
   platformConfigRoot: string;
   /** The relay machines connect through; unset where machines are unavailable. */
   relay?: { url: string; secret: string };
+  generationApiKey?: string;
+  generationBaseUrl?: string;
   rtcTurnKeyId?: string;
   rtcTurnKeyApiToken?: string;
   rtcSfuAppId?: string;
@@ -264,6 +266,8 @@ export const config: AppConfig = {
   relay: process.env.RELAY_URL?.trim() && process.env.RELAY_TOKEN_SECRET?.trim()
     ? { url: process.env.RELAY_URL.trim(), secret: process.env.RELAY_TOKEN_SECRET.trim() }
     : undefined,
+  generationApiKey: process.env.GENERATION_API_KEY?.trim() || undefined,
+  generationBaseUrl: process.env.GENERATION_BASE_URL?.trim() || undefined,
   rtcTurnKeyId: process.env.RTC_TURN_KEY_ID?.trim() || undefined,
   rtcTurnKeyApiToken: process.env.RTC_TURN_KEY_API_TOKEN?.trim() || undefined,
   rtcSfuAppId: process.env.RTC_SFU_APP_ID?.trim() || undefined,

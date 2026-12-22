@@ -104,6 +104,7 @@ export function createScriptRuntime(
     screen: effects?.screen ?? {},
   };
   let anchor = effects?.anchor;
+  let shot = effects?.shot;
   let view: BoardScriptView | null = null;
   let peers: BoardScriptContext["peers"] = [];
   let hits: BoardScriptOutput["hits"] = effects?.hits ?? {};
@@ -203,13 +204,18 @@ export function createScriptRuntime(
       const space = options?.space ?? "world";
       if (space !== "world" && space !== "screen") throw new Error("Scene space must be world or screen.");
       if (options?.anchor && space !== "screen") throw new Error("Only screen scenes take an anchor.");
+      if (options?.shot !== undefined && typeof options.shot !== "boolean") throw new Error("Scene shot must be true or false.");
+      if (options?.shot && (space !== "screen" || options.anchor)) throw new Error("Only screen scenes without an anchor take shot.");
       if (!next || typeof next !== "object") throw new Error("scene() takes a record of items.");
       const other = layers[space === "world" ? "screen" : "world"];
       for (const id of Object.keys(next))
         if (Object.hasOwn(other, id)) throw new Error(`Temporary item IDs must be unique across scenes: ${id}`);
       if (JSON.stringify(next).length > 1_000_000) throw new Error("A temporary scene exceeds 1 MB.");
       layers[space] = structuredClone(next);
-      if (space === "screen") anchor = options?.anchor ? structuredClone(options.anchor) : undefined;
+      if (space === "screen") {
+        anchor = options?.anchor ? structuredClone(options.anchor) : undefined;
+        shot = options?.shot === true || undefined;
+      }
       invalidate();
     },
     hitRegions(next) {
@@ -369,6 +375,7 @@ export function createScriptRuntime(
         world: layers.world,
         screen: layers.screen,
         anchor,
+        shot,
         hits,
         shader: module.shader,
         bend: module.bend,
@@ -391,7 +398,7 @@ export function createScriptRuntime(
         state,
         time,
         random: randomState,
-        effects: includeEffects ? { patches, camera, world: layers.world, screen: layers.screen, anchor, hits, uniforms, passes } : undefined,
+        effects: includeEffects ? { patches, camera, world: layers.world, screen: layers.screen, anchor, shot, hits, uniforms, passes } : undefined,
       };
       return clone ? structuredClone(snapshot) : snapshot;
     },

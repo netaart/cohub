@@ -19,6 +19,7 @@ import {
 } from "../generation-billing.js";
 import { enqueueTask } from "../tasks.js";
 import { loadGenerationDeclaration } from "./declarations.js";
+import { createGenerationEstimate } from "./estimate.js";
 import { resolveOutputReferences } from "./output-references.js";
 import { resolveGenerationRequestParameters } from "./schema.js";
 import { gateGeneration, releaseGenerationGate, type GenerationGateInput } from "./gate.js";
@@ -79,9 +80,10 @@ export async function enqueueGenerations(input: EnqueueGenerationInput & { count
   const context = { userId: input.userId, spaceId: input.spaceId, model: input.model };
 
   const requestedIds = input.taskRunIds ?? Array.from({ length: input.count ?? 1 }, () => crypto.randomUUID());
+  const estimate = createGenerationEstimate({ declaration, content: input.content, parameters, meta: input.meta });
   const permit = input.gate ? await gateGeneration({
     userId: input.userId, spaceId: input.spaceId, sessionId: input.sessionId ?? null, model: input.model, provider: declaration.adapter?.type ?? null,
-    usageType, parameters: parameters ?? {}, content: input.content, count: requestedIds.length, requestSource: input.requestSource ?? null, caller: input.gate.caller,
+    usageType, parameters: parameters ?? {}, content: input.content, count: requestedIds.length, estimate, requestSource: input.requestSource ?? null, caller: input.gate.caller,
   }) : null;
   let admissions: GenerationAdmission[];
   try {
@@ -96,6 +98,7 @@ export async function enqueueGenerations(input: EnqueueGenerationInput & { count
       provider: declaration.adapter?.type ?? null,
       usageType,
       parameters,
+      estimate,
     });
   } catch (error) {
     await releaseGenerationGate(permit);

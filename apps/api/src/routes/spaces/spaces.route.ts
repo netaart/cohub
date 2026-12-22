@@ -25,7 +25,7 @@ import {
   type SpaceChannelBindingInsert,
 } from "../../space-create.js";
 import { normalizeSpaceBootstrapSource } from "../../space-bootstrap-source.js";
-import { normalizeSpaceEnv } from "../../space-sessions.js";
+import { normalizeSpaceEnv } from "@cohub/core/space-env";
 import { parseChannelActions, parseChannelScope, SpaceChannelError, channelsChanged, type SpaceChannelRow } from "../../space-channels.js";
 import { asAccountIdentity, hasPermission } from "../../permissions.js";
 import { LogtoUserRequiredError } from "../../user-profiles.js";
@@ -314,7 +314,7 @@ router.post("/", async (c) => {
       cwd?: string;
       protocol?: "pi" | "acp" | "internal";
       meta?: Record<string, unknown>;
-      extraEnv?: Array<{ name: string; value: string }>;
+      extraEnv?: Array<{ name: string; value: string; secret?: boolean }>;
       channelBindings?: Array<{ connectionId: string; config?: Record<string, unknown> | null; scope?: string[] | null; actions?: string[] }>;
       mods?: CreateSpaceModInput[];
       bootstrapSource?:
@@ -331,7 +331,7 @@ router.post("/", async (c) => {
     cwd?: string;
     protocol?: "pi" | "acp" | "internal";
     meta?: Record<string, unknown>;
-    extraEnv?: Array<{ name: string; value: string }>;
+    extraEnv?: Array<{ name: string; value: string; secret?: boolean }>;
     channelBindings?: Array<{ connectionId: string; config?: Record<string, unknown> | null; scope?: string[] | null; actions?: string[] }>;
     mods?: CreateSpaceModInput[];
     bootstrapSource?:
@@ -359,6 +359,9 @@ router.post("/", async (c) => {
     .limit(1);
   if (existingSpace.length > 0) return c.json({ message: "space already exists" }, 409);
 
+  if (Array.isArray(body.extraEnv) && body.extraEnv.some((item) => item?.secret !== undefined && typeof item.secret !== "boolean")) {
+    return c.json({ message: "secret must be a boolean" }, 400);
+  }
   const normalizedExtraEnv = normalizeSpaceEnv(body.extraEnv);
   const envValidationError = validateSpaceEnvForResponse(normalizedExtraEnv);
   if (envValidationError) return c.json(envValidationError, 400);

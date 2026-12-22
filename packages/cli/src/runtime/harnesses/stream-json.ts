@@ -69,6 +69,8 @@ export type StreamJsonProfile = {
 export type StreamJsonApprovals = {
   /** Replaces `--permission-mode acceptEdits`. */
   args: string[];
+  /** Only for a new process: a kept one learned them as granted. */
+  spawnArgs?: string[];
   /** Answers a `can_use_tool` request; absent, it is denied. */
   answer?(request: JsonRecord, signal: AbortSignal): Promise<JsonRecord>;
 };
@@ -338,7 +340,7 @@ export async function runStreamJson(profile: StreamJsonProfile, executor: Execut
   const content = await prompt(profile, input);
   signal.throwIfAborted();
   const kept = profile.warm ? await executor.warm.take(input.sessionId, prepared.resume === "native" ? session.nativeSessionId : "", launch, tuning) : null;
-  const host = kept ?? new JsonRpcProcess(...harnessCommand(executable, args, executor.cwd), executor.cwd, "stream", profile.warm ? environment : turnEnvironment(input));
+  const host = kept ?? new JsonRpcProcess(...harnessCommand(executable, [...args, ...approvals?.spawnArgs ?? []], executor.cwd), executor.cwd, "stream", profile.warm ? environment : turnEnvironment(input));
   turn.spawned(host);
   const activity = HostActivity.of(host);
   activity.tuning ??= tuning;

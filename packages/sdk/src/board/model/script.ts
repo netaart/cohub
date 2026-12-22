@@ -25,6 +25,7 @@ export type BoardScriptAnchor = {
 export type BoardScriptSceneOptions = {
   space?: "world" | "screen";
   anchor?: BoardScriptAnchor;
+  shot?: boolean;
 };
 
 export type BoardScriptEvent = {
@@ -181,7 +182,7 @@ export type BoardScriptSnapshot = {
   time: number;
   random: number;
   configuration?: string;
-  effects?: Pick<BoardScriptOutput, "patches" | "world" | "screen" | "anchor" | "hits" | "uniforms" | "passes" | "camera">;
+  effects?: Pick<BoardScriptOutput, "patches" | "world" | "screen" | "anchor" | "shot" | "hits" | "uniforms" | "passes" | "camera">;
 };
 export type BoardScriptParameter = {
   type: "number" | "boolean" | "string" | "color";
@@ -199,6 +200,7 @@ export type BoardScriptOutput = {
   world: Record<string, unknown>;
   screen: Record<string, unknown>;
   anchor?: BoardScriptAnchor;
+  shot?: boolean;
   hits: Record<string, BoardScriptHit>;
   listens: string[];
   animated: boolean;

@@ -46,7 +46,8 @@ mock.module("../src/db/index.js", { namedExports: { db: drizzle(client, { schema
 mock.module("../src/logto-management.js", { namedExports: { suspendLogtoUser, getLogtoUser: async () => ({}), updateLogtoUserProfile: async () => {} } });
 mock.module("../src/tasks.js", { namedExports: { disableCronJob } });
 mock.module("../src/channel-listeners.js", { namedExports: { syncListeners: async () => ({ failed: 0 }) } });
-mock.module("../src/space-sessions.js", { namedExports: { enqueueSessionAbort: async () => {} } });
+const deleteSpaceEnvCache = mock.fn(async (_spaceIds: string[]) => {});
+mock.module("../src/space-sessions.js", { namedExports: { enqueueSessionAbort: async () => {}, deleteSpaceEnvCache } });
 mock.module("../src/lib/app-browser-epoch.js", { namedExports: { revokeAppBrowserSessions: async () => {} } });
 mock.module("../src/machines.js", { namedExports: { reconnectUserMachines, closeUserMachines, announceClosedMachines } });
 
@@ -96,6 +97,7 @@ test("deactivation previews and retries personal subscription cancellations and 
       ('carol', 'Idle', '{"config":{"sandbox":{"autoDestroy":{"mode":"idle","ttlSeconds":900}}}}'),
       ('bob', 'Other', '{"config":{"sandbox":{"autoDestroy":{"mode":"never"}}}}');
   `);
+  await client.exec(`INSERT INTO v2.space_env (space_id, name, sealed, size) SELECT id, 'API_KEY', 'v1.x', 20 FROM v2.spaces WHERE user_uuid = 'carol' AND name = 'Cloud'`);
   const input = { userUuid: "carol", reason: "user request", operator: "ops" };
   const preview = await deactivateAccount({ ...input, dryRun: true });
   assert.deepEqual(preview.subscriptions, { autoRenew: ["pro"], checkouts: ["pending"], manualReview: ["store", "grace"] });
@@ -114,8 +116,40 @@ test("deactivation previews and retries personal subscription cancellations and 
   const rows = (await client.query<{ id: string; name: string; sandbox: unknown }>(`SELECT id, name, meta #> '{config,sandbox}' AS sandbox FROM v2.spaces WHERE meta IS NOT NULL`)).rows;
   const cloud = rows.find((space) => space.name === "Cloud");
   assert.deepEqual(enqueueSandboxIdleCheck.mock.calls.map((call) => call.arguments[0]), [cloud?.id]);
+  assert.deepEqual(
+    new Set(deleteSpaceEnvCache.mock.calls.at(-1)?.arguments[0]),
+    new Set(rows.filter((space) => space.name !== "Other").map((space) => space.id)),
+    "clears the env cache of every owned Space, including ones whose env is already gone",
+  );
   assert.deepEqual(Object.fromEntries(rows.map(({ name, sandbox }) => [name, sandbox])), {
     Cloud: { spec: "small" }, Local: { provider: "local", autoDestroy: { mode: "never" } },
     Idle: { autoDestroy: { mode: "idle", ttlSeconds: 900 } }, Other: { autoDestroy: { mode: "never" } },
   });
+});
+
+test("deactivation erases env from owned Spaces only and records names, not values", async () => {
+  billingOperations.status.configured = false;
+  await client.query(`INSERT INTO v2.user_profiles (user_uuid, logto_user_id, display_name, source) VALUES ('dave', 'dave', 'Dave', '{}')`);
+  const owned = (await client.query<{ id: string }>(
+    `INSERT INTO v2.spaces (user_uuid, name, meta) VALUES ('dave', 'Ops', '{"extraEnv":[{"name":"KUBECONFIG_DATA","value":"apiVersion: v1"}],"config":{}}') RETURNING id`,
+  )).rows[0]?.id;
+  const shared = (await client.query<{ id: string }>(`INSERT INTO v2.spaces (user_uuid, name) VALUES ('bob', 'Team') RETURNING id`)).rows[0]?.id;
+  await client.query(
+    `INSERT INTO v2.space_env (space_id, name, sealed, size) VALUES ($1, 'KUBECONFIG_DATA', 'v1.x', 14), ($1, 'API_KEY', 'v1.y', 20), ($2, 'API_KEY', 'v1.z', 20)`,
+    [owned, shared],
+  );
+  const env = async () => (await client.query<{ space_id: string; name: string }>(`SELECT space_id, name FROM v2.space_env ORDER BY name`)).rows;
+
+  await deactivateAccount({ userUuid: "dave", reason: "user request", operator: "ops" });
+  assert.deepEqual(await env(), [{ space_id: shared, name: "API_KEY" }]);
+  const [space] = (await client.query<{ meta: Record<string, unknown> }>(`SELECT meta FROM v2.spaces WHERE id = $1`, [owned])).rows;
+  assert.deepEqual(space?.meta, { config: {} });
+  assert.deepEqual(deleteSpaceEnvCache.mock.calls.at(-1)?.arguments, [[owned]]);
+
+  const [profile] = (await client.query<{ deactivation: schema.AccountDeactivationRecord }>(`SELECT deactivation FROM v2.user_profiles WHERE user_uuid = 'dave'`)).rows;
+  assert.deepEqual(
+    profile?.deactivation.changes.spaceEnv?.map((item) => item.name).sort(),
+    ["API_KEY", "KUBECONFIG_DATA"],
+  );
+  assert.ok(!JSON.stringify(profile?.deactivation).includes("apiVersion"));
 });

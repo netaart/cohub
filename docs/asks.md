@@ -2,8 +2,10 @@
 
 An Ask puts structured questions to a person in a Session and acts on the answer. Its input is the
 `{ state, questions }` a [decision model](decisions.md) answers, with the same `noul`, `choice` and
-`score` question types. A person may always answer in their own words (`{ type: "text", text }`) or
-add a note (`text`) to a pick; answers carry no probabilities. Types and limits live in
+`score` question types. A `choice` may describe its options (`details`, keyed like `criteria`) and take
+several picks (`multiple: true`, answered `{ type: "choices", choices }`). A person may always answer in
+their own words (`{ type: "text", text }`) or add a note (`text`) to a pick; answers carry no
+probabilities. Types and limits live in
 `packages/protocol/src/ask.ts`, the service in `packages/core/src/asks/service.ts`.
 
 An Ask is a persisted request for a person's input. Nothing waits in memory for it: when an agent's
@@ -29,6 +31,7 @@ Two state machines, kept apart:
 | `none` | Asked outside a Turn's tool call (a person, script, App, or a background or direct shell command) | Nothing; the caller reads the answer |
 | `suspend` | Asked from an agent Turn's tool call | Resumes the suspended Turn at that call (see [Suspended Turns](#suspended-turns)) |
 | `resume` | A prompt hook asked about a message | Sends the held message, resuming the hook chain (see [Held prompts](#held-prompts)) |
+| `live` | A local Harness's Turn asked | Nothing to resume: the Harness waits in place for the answer (see [Local Harnesses](#local-harnesses)) |
 
 Answering a `resume` Ask sets `continuation.status: pending` and queues the `session.ask.continue`
 job, which ends in one of:
@@ -75,7 +78,8 @@ waiting call with the call's own output followed by the outcome:
 The resumed round updates the row persisted at suspension in place, keeping its usage and billing.
 While a Turn is suspended, follow-ups queue behind it; a steer takes the Ask's place, and Stop
 settles the Ask as `stopped`. A Turn's `durationMs` counts only the time it ran (`meta.pausedMs`
-holds the time it was suspended).
+holds the time it was suspended). A Turn that ends any other way (failed, stopped, recovered after
+a crash, or completed because the asking call failed) cancels its open Asks as `stopped`.
 
 A background command (`run_in_background`) or a person's direct shell command has no tool call to
 suspend: its Ask is `none`, and the CLI waits in place. So does a command that outlived its call (one
@@ -83,6 +87,38 @@ started with `&`) or its Turn: a call can be suspended only while it runs. When 
 agent and the API race for the Redis key `ask:call:<COHUB_TOOL_CALL_ID>`; the API claims it just
 before inserting a `suspend` Ask, the agent right after the call returns, and whoever loses yields.
 A Turn that is not `running` gives its calls to nobody.
+
+## Local Harnesses
+
+A [local Harness](local-runtime.md) runs in a process Cohub cannot suspend, so its Turn waits in place
+while it asks. Its Asks are `live`: bound to the Turn, put to the person who sent it (not the
+Runtime's owner, whose credentials the Harness's tools use), and open for at most 30 minutes, since
+the waiting Turn holds its Session. Two ways in:
+
+- **`cohub ask`** in a tool call. The request names its Turn (`COHUB_TURN_ID`); the API binds it when
+  that Turn is the Runtime's running local Turn and its owner is the caller. The command then waits
+  until the Ask settles rather than 60 seconds. A tool timeout that kills it leaves the Ask open, and
+  `cohub ask get <id> --wait` reads it.
+- **The Harness's own question tool**: Claude Code's `AskUserQuestion` and Codex's
+  `request_user_input`. The Runtime sends an `ask` native event with the tool call's id; asking again
+  for the same call (after a reconnect) returns the same Ask. Options become `criteria` and their
+  descriptions `details`; a multi-select question is `multiple`. A person's answer or dismissal is
+  pushed back as `runtime.ask.settled` through whichever Gateway holds the Runtime; expiry needs no
+  push. Questions Cohub cannot show as a choice (fewer than two options) and Codex secrets are refused,
+  as before.
+
+| Outcome | The Harness gets | Then |
+| --- | --- | --- |
+| Answered | The picked labels, then any words | The Turn goes on |
+| Expired | `No answer came before the deadline.` | The model goes on |
+| Dismissed | `The person dismissed the question without answering.` | The model goes on |
+| Steered / Stopped | The Turn is already stopping | The Ask closes as `steered` / `stopped` |
+
+The Agent closes a local Turn's open Asks when it ends, as a steer or a stop; one whose outcome is
+uncertain keeps them for recovery. A lost connection or push keeps the Harness waiting: it asks again
+on reconnect and every minute, and only the server decides an Ask expired. An outcome it still cannot
+read 5 minutes past the deadline ends the wait with an error naming the Ask. The sweep closes Asks
+whose Turn ended. A Turn from a channel cannot ask (422 `ask_unanswerable`).
 
 ## Generation gates
 
@@ -103,19 +139,25 @@ match exactly, so a re-signed URL is a new request; inline media is hashed) find
 and the hook that asked runs again with the answer and decides. When several hooks ask, each asks in
 turn and each gets its own answer. An answer covers one run and the price the person saw: all
 answers a run used are spent together when the request is admitted (`consumedAt`), given back if
-the run never starts, and ignored if the quote has risen. The CLI reuses its upload of an unchanged
-local input, so running the same command again sends the same request. Outside a Turn's tool call,
-`cohub generate` waits for each answer and submits again itself.
+the run never starts, and ignored if the quote has risen. A hook that turns an answer down
+(403 `generation_blocked`) spends it and any older answer it held for the request, so submitting
+again asks afresh; an answer the hook failed on is kept for the next try. The CLI reuses its upload
+of an unchanged local input, so running the same command again sends the same request. Outside a
+Turn's tool call, `cohub generate` waits for each answer and submits again itself.
 
 ## Who asks and answers
 
-- **Asking** needs `session.prompt.readonly` on the Session. The person asked is always the user
-  whose credentials created the Ask (`answererId = requestedBy`); an agent's Ask goes to the person
-  whose Turn it runs, and a held message's Ask to its sender.
+- **Asking** needs `session.prompt.readonly` on the Session. The person asked is the user whose
+  credentials created the Ask (`answererId = requestedBy`); an agent's Ask goes to the person whose
+  Turn it runs, and a held message's Ask to its sender. A local Harness asks as its Runtime's owner,
+  so its `live` Asks go to the Turn's sender instead.
 - **Answering** is for that person only (403 `ask_not_answerer`). Execution tokens, App sessions and
   preview sessions cannot answer anyone's Ask (403 `ask_answer_requires_person`), so an agent, hook
   or App never answers in a person's name.
-- **Cancelling** is for the asker or the person asked.
+- **Cancelling** is for the asker or the person asked. An execution token may withdraw only an Ask
+  its own Turn created; App sessions, preview sessions and execution tokens without a Turn cannot
+  cancel (403 `ask_cancel_requires_person`), so a held message or another Turn's question is never
+  dropped behind the person's back.
 - **Continuing** runs as the original actor under current permissions: a follow-up as the person
   asked, a held message as its sender, each re-checked when it runs. `answeredBy` records who
   confirmed.
@@ -196,7 +238,8 @@ Both run on the system queue (`apps/worker/src/system/jobs/session-asks`):
 - `session.ask.sweep` runs every 30 seconds in batches of 200. It marks overdue Asks `expired` and
   wakes their suspended Turns, wakes suspended Turns whose Ask settled over a minute ago (a lost
   wake), re-queues continuations pending for 2 minutes (a lost job), drops continuations stalled for
-  7 days, and clears held payloads 7 days after their Ask settled for good (`heldPurgedAt`).
+  7 days, cancels suspending Asks whose Turn already ended, and clears held payloads 7 days after
+  their Ask settled for good (`heldPurgedAt`).
 
 ## Sessions and notifications
 
@@ -218,9 +261,11 @@ email off), grouped per Ask (`ask:<askId>`); its payload says whether a message 
   a wait that runs out returns it still `pending`. `prompt()` resolves `{ mode: "held", ask }` for a
   held message.
 - **CLI**: `cohub ask` (also `cohub spaces ask`) with `ls`, `get`, `answer`, `retry` and `cancel`.
-  In an agent Turn's tool call it exits 75 and the Turn suspends; elsewhere `--wait` waits for the
-  answer.
+  In an agent Turn's tool call it exits 75 and the Turn suspends; in a local Harness's Turn it waits
+  until the Ask settles; elsewhere `--wait` waits for the answer. A `multiple` question takes
+  comma-separated picks (`cohub ask answer <id> parts=1,2`).
 - **Web**: one card above the composer for approvals and Asks, one at a time with a 1/N counter.
+  Option descriptions show under their labels; a `multiple` question toggles picks and submits.
   Esc collapses it and never declines; "Other…" answers in the person's own words; Cmd/Ctrl+Enter
   sends. Session lists show "Awaiting an answer" while a Turn is suspended.
 
@@ -234,5 +279,6 @@ email off), grouped per Ask (`ask:<askId>`); its payload says whether a message 
 | Open Asks per Session | 20, checked when an agent or caller asks |
 | Asks about one held message | 5 |
 | Expiry | None by default; 1 minute to 30 days |
+| A local Harness's (`live`) Ask | At most 30 minutes |
 | One long poll | 25 seconds |
 | A client wait | 60 seconds by default |

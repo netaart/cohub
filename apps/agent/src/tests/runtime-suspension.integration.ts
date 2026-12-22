@@ -34,7 +34,7 @@ const redis = { async eval(_script: string, _keys: number, key: string, by: stri
   if (!claims.has(key)) claims.set(key, by);
   return claims.get(key);
 } };
-mock.module("../redis.js", { exports: { redis } });
+mock.module("../redis.js", { exports: { redis, publishRealtimeEnvelope: async () => {} } });
 const { claimNextTurnBatch } = await import("../batch.js");
 const { withAskSuspension } = await import("../ask-suspension.js");
 const { getCurrentToolExecutionContext, runWithToolExecutionContext } = await import("../tool-context.js");

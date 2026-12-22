@@ -26,10 +26,10 @@ type Round = VoiceCallRound & {
 export type VoiceCallRoundsOutput = {
   send(message: VoiceCallServerMessage): void;
   audio(pcm: Buffer): void;
-  record(round: VoiceCallRound): Promise<{ turnId: string }>;
+  record?(round: VoiceCallRound): Promise<{ turnId: string }>;
   onRecordError(error: unknown): void;
   delegate(input: { itemId: string; prompt: string }): Promise<VoiceCallDelegation>;
-  callTool(name: string): string;
+  callTool(call: SeeduplexToolCall): string | Promise<string>;
   returnToolResult(callId: string, text: string): void;
   speak(text: string): void;
 };
@@ -106,7 +106,7 @@ export class VoiceCallRounds {
       case "tool.call":
         for (const call of event.calls) {
           if (call.name === ASK_AGENT) this.delegate(call);
-          else this.output.returnToolResult(call.callId, this.output.callTool(call.name));
+          else void Promise.resolve(this.output.callTool(call)).then((result) => this.output.returnToolResult(call.callId, result));
         }
         return;
     }
@@ -184,13 +184,14 @@ export class VoiceCallRounds {
     if (this.lastHeard === round && round.replyText.trim() && !round.delegation) this.lastHeard = null;
     if (round.replyText) this.output.send({ type: "assistant", text: round.replyText, final: true });
     const userText = round.userText.trim();
-    if (round.spoken || !userText || !round.replyText.trim()) return;
+    const record = this.output.record;
+    if (!record || round.spoken || !userText || !round.replyText.trim()) return;
     const finished: VoiceCallRound = { itemId: round.itemId, startedAt: round.startedAt, userText, replyText: round.replyText.trim(), interrupted };
     const delegation = round.delegation;
     void this.enqueue(async () => {
       if (delegation && (await delegation.catch(() => null))?.delegated) return;
       try {
-        const { turnId } = await this.output.record(finished);
+        const { turnId } = await record(finished);
         this.recorded += 1;
         this.output.send({ type: "recorded", turnId });
       } catch (error) {

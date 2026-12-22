@@ -111,7 +111,7 @@ const runtime = cohubPixiRuntime.load();
 			boardId="dev-gallery"
 			{document}
 			playback={null}
-			scope={{ kind: "app", appId: "dev-gallery", assetSource }}
+			scope={{ kind: "app", appId: "dev-gallery", assetSource, boardApps: new Map() }}
 			{mode}
 			launch={parseBoardLaunch(page.url.hash)}
 			{isMobile}

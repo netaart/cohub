@@ -3,12 +3,16 @@ import { ChevronLeft } from "lucide-svelte";
 import { onMount } from "svelte";
 import GenerationModelList from "#lib/components/generation/GenerationModelList.svelte";
 import GenerationSettingsPanel from "#lib/components/generation/GenerationSettingsPanel.svelte";
+import type { GenerationEstimate } from "#lib/generation/generation-estimate.svelte.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { billingQuotasStore } from "#lib/stores/billing-quotas.svelte.ts";
 import type { ComposerGeneration } from "./composer-generation.ts";
 
-const { generation }: { generation: ComposerGeneration } = $props();
+const {
+	generation,
+	estimate,
+}: { generation: ComposerGeneration; estimate?: GenerationEstimate } = $props();
 
 const locale = $derived(getLocale());
 let browsing = $state(false);
@@ -58,6 +62,7 @@ function select(modelId: string) {
 			parameters={generation.parameters}
 			count={generation.count}
 			customized={generation.customized}
+			{estimate}
 			onchange={generation.setParameter}
 			oncount={generation.setCount}
 			onreset={generation.reset}
