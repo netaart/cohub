@@ -1367,6 +1367,7 @@
 	"mention_tab_all": "全部",
 	"mention_kind_space": "Space",
 	"mention_kind_connection": "连接",
+	"mention_kind_machine": "机器",
 	"mention_kind_user": "成员",
 	"mention_tab_hint": "Shift+Tab 切换",
 	"mention_empty": "没有匹配结果",

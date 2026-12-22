@@ -1,7 +1,13 @@
 import * as z from "zod";
+import { mentionLabel } from "./notifications.js";
 
 /** A machine's name under its owner, derived from its hostname: lowercase letters, digits and dashes. */
 export const MACHINE_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+
+export const MACHINE_MENTION_URI_PREFIX = "cohub://machines/";
+/** `address` is `<owner username>/<name>`, so it names the same machine whoever's Turn reads it. */
+export const buildMachineMentionMarkdown = (input: { address: string; label: string }) =>
+  `@[${mentionLabel(input.label, "machine")}](${MACHINE_MENTION_URI_PREFIX}${input.address})`;
 
 /** A pairing code works once, within this many seconds. */
 export const MACHINE_PAIRING_TTL_SECONDS = 10 * 60;

@@ -31,7 +31,7 @@ cohub -s <space> prompt --harness codex --approval-mode read_only --service-tier
 
 - **附件：** 在 Web 输入框附加图片或文本文件；CLI 可重复传入 `--image <path>` 附加图片。
 - **斜杠命令与 skills（`/`）：** 输入 `/` 调用来自当前 Space、Home Space、已挂载 Mods 或平台的 prompt templates 与 skills（如 `/skill:name`，详见 [Mods、Skills 与提示模板](/zh/docs/extend/mods-skills-and-prompts)）。Prompt templates 支持插值 `{{cohub.session.id}}`、`{{cohub.space.id}}` 和 `{{cohub.user.uuid}}`，未知或不可用变量保留原文。
-- **提及（Mentions）：** 输入 `@space` 引入其他可访问 Space 的上下文；粘贴公开 App URL 可生成 App 提及；输入 `@` 提及 Space 成员会向有权限打开该对话的成员发送通知（通知渠道见 [收件箱与通知](/zh/docs/account/inbox-and-notifications)）。
+- **提及（Mentions）：** 输入 `@space` 引入其他可访问 Space 的上下文；粘贴公开 App URL 可生成 App 提及；选择你的连接或[机器](/zh/docs/workspace/machines)，让 Agent 使用它；输入 `@` 提及 Space 成员会向有权限打开该对话的成员发送通知（通知渠道见 [收件箱与通知](/zh/docs/account/inbox-and-notifications)）。
 - **仅记录备注（不触发 AI 回复）：** 使用 `cohub prompt --note` 在对话中写入一条不触发 Agent 回复的消息。
 - **跨 Space 回复（`--reply`）：** 将任务交给另一个 Space，并在其完成后把最终回复送回调用方 Chat：
 

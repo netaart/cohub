@@ -1,5 +1,5 @@
 <script lang="ts">
-import { CornerDownLeft, Loader2, SearchSlash } from "lucide-svelte";
+import { CornerDownLeft, Laptop, Loader2, SearchSlash } from "lucide-svelte";
 import FilterBar from "#lib/components/list-page/FilterBar.svelte";
 import FilterChip from "#lib/components/list-page/FilterChip.svelte";
 import ListRowText from "#lib/components/list-page/ListRowText.svelte";
@@ -13,6 +13,7 @@ import {
 	type ComposerMenuPlacement,
 } from "#lib/composer-expansion.ts";
 import ConnectionAvatar from "#lib/features/connections/ConnectionAvatar.svelte";
+import { machinePresence } from "#lib/features/machines/format.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import {
 	buildMentionView,
@@ -87,6 +88,7 @@ function tabLabel(value: MentionTab) {
 function kindLabel(kind: MentionKind) {
 	if (kind === "space") return m.mention_kind_space({}, { locale });
 	if (kind === "connection") return m.mention_kind_connection({}, { locale });
+	if (kind === "machine") return m.mention_kind_machine({}, { locale });
 	return m.mention_kind_user({}, { locale });
 }
 
@@ -159,6 +161,15 @@ $effect(() => {
 		<ListRowText tooltip={item.name}>
 			{#snippet title()}{@render highlighted(item.name)}{/snippet}
 			{#snippet subtitle()}{item.service}{/snippet}
+		</ListRowText>
+	{:else if item.type === "machine"}
+		<span class="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-bg-hover text-text-tertiary">
+			<Laptop class="h-[18px] w-[18px]" aria-hidden="true" />
+			<span class="absolute -right-0.5 -bottom-0.5 h-2 w-2 rounded-full ring-2 ring-bg-content {item.machine.online ? 'bg-success' : 'bg-text-placeholder'}"></span>
+		</span>
+		<ListRowText tooltip={item.name}>
+			{#snippet title()}{@render highlighted(item.name)}{/snippet}
+			{#snippet subtitle()}{machinePresence(item.machine, locale) ?? m.machines_online({}, { locale })}{/snippet}
 		</ListRowText>
 	{:else}
 		<SpaceAvatar name={item.name} profile={item.spaceProfile} seed={item.spaceId} size={LIST_ROW_AVATAR.compact} />

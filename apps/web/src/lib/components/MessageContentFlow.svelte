@@ -112,13 +112,13 @@ const userShellCommandBlocks = $derived(
 	),
 );
 
-type ResourceMentionToken = Exclude<
-	ResourceMentionTextToken,
-	{ type: "text" } | { type: "userMention" } | { type: "connectionMention" }
->;
 type ChipMentionToken = Extract<
 	ResourceMentionTextToken,
-	{ type: "userMention" } | { type: "connectionMention" }
+	{ type: "userMention" | "connectionMention" | "machineMention" }
+>;
+type ResourceMentionToken = Exclude<
+	ResourceMentionTextToken,
+	{ type: "text" } | ChipMentionToken
 >;
 
 type UserTextToken =
@@ -238,7 +238,7 @@ const segments = $derived.by(() => {
 	{#if userTextBlocks.length > 0}
 		<div class="whitespace-pre-wrap [overflow-wrap:anywhere] text-inherit" class:mt-2={userShellCommandBlocks.length > 0}>
 			{#each userTextTokens as token}
-				{#if token.type === 'userMention' || token.type === 'connectionMention'}
+				{#if token.type === 'userMention' || token.type === 'connectionMention' || token.type === 'machineMention'}
 					<span class={userMentionChipClass}>{token.text}</span>
 				{:else if token.type !== 'text'}
 					<button

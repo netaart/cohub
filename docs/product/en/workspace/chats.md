@@ -32,7 +32,7 @@ cohub -s <space> prompt --chat --system-prompt prompts/editor.md --temperature 0
 
 - **Attachments:** Attach images or text files in the Web composer, or pass repeatable `--image <path>` flags to `cohub prompt`.
 - **Slash commands and skills (`/`):** Type `/` to insert prompt templates or skills (such as `/skill:name`) available from the Space, your Home Space, mounted Mods, or the platform (see [Mods, Skills & Prompts](/docs/extend/mods-skills-and-prompts)). Prompt templates interpolate `{{cohub.session.id}}`, `{{cohub.space.id}}`, and `{{cohub.user.uuid}}`; unknown or unavailable variables stay literal.
-- **Mentions:** Use `@space` to pull context from another Space you can access, paste a public App URL to attach an App mention, or `@` a Space member to notify them (only members with access to the Chat receive notifications; see [Inbox & Notifications](/docs/account/inbox-and-notifications)).
+- **Mentions:** Use `@space` to pull context from another Space you can access, paste a public App URL to attach an App mention, pick one of your connections or [machines](/docs/workspace/machines) to have the Agent work with it, or `@` a Space member to notify them (only members with access to the Chat receive notifications; see [Inbox & Notifications](/docs/account/inbox-and-notifications)).
 - **Notes without AI reply:** Pass `--note` to `cohub prompt` to record a message in the Chat without triggering an Agent turn.
 - **Cross-Space replies:** Hand work to another Space and route its final reply back into the calling Chat with `--reply`:
 

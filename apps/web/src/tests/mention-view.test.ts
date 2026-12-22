@@ -18,14 +18,24 @@ const connection = (id: string) =>
 		id: `connection:${id}`,
 		name: id,
 	}) as MentionSuggestion;
+const machine = (id: string) =>
+	({ type: "machine", id: `machine:${id}`, name: id }) as MentionSuggestion;
 const user = (id: string) =>
 	({ type: "user", id: `user:${id}`, name: id }) as MentionSuggestion;
 
 test("rows on screen never move when more results land for the same query", () => {
 	const idOf = (item: MentionSuggestion) => `${item.type}:${item.id}`;
 	const arrivals = [
-		[space("a"), space("b"), connection("k"), user("m")],
-		[space("c"), space("a"), space("b"), connection("k"), user("m"), user("n")],
+		[space("a"), space("b"), connection("k"), machine("s"), user("m")],
+		[
+			space("c"),
+			space("a"),
+			space("b"),
+			connection("k"),
+			machine("s"),
+			user("m"),
+			user("n"),
+		],
 	];
 	let frame: ResultFrame<MentionSuggestion> | null = null;
 	let shown: string[] = [];
@@ -39,5 +49,12 @@ test("rows on screen never move when more results land for the same query", () =
 		assert.deepEqual(now.slice(0, shown.length), shown);
 		shown = now;
 	}
-	assert.deepEqual(shown, ["a", "b", "connection:k", "user:m", "user:n"]);
+	assert.deepEqual(shown, [
+		"a",
+		"b",
+		"connection:k",
+		"machine:s",
+		"user:m",
+		"user:n",
+	]);
 });

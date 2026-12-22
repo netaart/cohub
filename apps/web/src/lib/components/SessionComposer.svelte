@@ -4,6 +4,7 @@ import { harnessLabel } from "@cohub/protocol/runtime";
 import type {
 	BillingConversionIntent,
 	Connection,
+	Machines,
 	PromptTemplateCatalogEntry,
 	SkillCatalogEntry,
 	SpaceMember,
@@ -84,6 +85,10 @@ import {
 	buildConnectionMentionSnippet,
 	matchConnectionMentions,
 } from "#lib/mentions/connection.ts";
+import {
+	buildMachineMentionSnippet,
+	matchMachineMentions,
+} from "#lib/mentions/machine.ts";
 import {
 	buildMentionView,
 	type MentionKind,
@@ -302,6 +307,7 @@ let officialSpaceMention = $state<SpaceMentionSuggestion | null>(null);
 let mentionMembers = $state<SpaceMember[]>([]);
 let mentionMembersReady = $state(false);
 let mentionConnections = $state.raw<readonly Connection[]>([]);
+let mentionMachines = $state.raw<Machines | null>(null);
 let spaceMentionHoldExpired = $state(false);
 let spaceMentionHoldTimer: number | null = null;
 let spaceMentionRemoteError = $state<string | null>(null);
@@ -558,6 +564,15 @@ const connectionMentionItems = $derived(
 			)
 		: [],
 );
+const machineMentionItems = $derived(
+	spaceMentionTrigger
+		? matchMachineMentions(
+				mentionMachines,
+				spaceMentionTrigger.query,
+				authStore.profile?.username ?? null,
+			)
+		: [],
+);
 const mentionKindOrder = $derived(mentionOrder(mode));
 const mentionFrameKey = $derived(
 	spaceMentionKey ? `${mentionKindOrder.join()}|${spaceMentionKey}` : null,
@@ -573,6 +588,7 @@ $effect.pre(() => {
 			? {
 					space: spaceMentionItems,
 					connection: connectionMentionItems,
+					machine: machineMentionItems,
 					user: peopleMentionItems,
 				}
 			: null;
@@ -613,7 +629,8 @@ const shouldPrepareComposerMentionMirror = $derived(
 		(value.includes("](cohub://spaces/") ||
 			value.includes("](cohub://apps/") ||
 			value.includes("](cohub://users/") ||
-			value.includes("](cohub://connections/")),
+			value.includes("](cohub://connections/") ||
+			value.includes("](cohub://machines/")),
 );
 const composerMentionTokens = $derived.by<ResourceMentionTextToken[]>(() =>
 	shouldPrepareComposerMentionMirror ? tokenizeResourceMentionText(value) : [],
@@ -1183,7 +1200,10 @@ function handleComposerFocus() {
 	syncCaretFromDom();
 	refreshMentionState();
 	prewarmSpaceMentionCorpus(authStore.userUuid);
-	if (authStore.userUuid) void account.connections.load();
+	if (authStore.userUuid) {
+		void account.connections.load();
+		void account.machines.load();
+	}
 	if (hasUsedVoiceInput()) prewarmVoiceInput();
 	if (
 		slashCommandActive &&
@@ -1316,6 +1336,7 @@ function openSpaceMentionSearch() {
 	refreshOfficialSpaceMention();
 	refreshMentionMembers();
 	mentionConnections = account.connections.data?.connections ?? [];
+	mentionMachines = account.machines.data;
 	spaceMentionCorpus = peekSpaceMentionCorpus(authStore.userUuid);
 	if (!spaceMentionCorpus.loaded) {
 		spaceMentionHoldTimer = window.setTimeout(() => {
@@ -1389,7 +1410,9 @@ function applySpaceMention(item: MentionSuggestion) {
 			? buildUserMentionSnippet(item)
 			: item.type === "connection"
 				? buildConnectionMentionSnippet(item)
-				: `${buildSpaceMentionMarkdown({ spaceId: item.spaceId, label: item.name })} `;
+				: item.type === "machine"
+					? buildMachineMentionSnippet(item)
+					: `${buildSpaceMentionMarkdown({ spaceId: item.spaceId, label: item.name })} `;
 	value = value.slice(0, trigger.start) + snippet + value.slice(trigger.end);
 	showSpaceMentions = false;
 	spaceMentionTrigger = null;
@@ -1876,7 +1899,7 @@ const hideQuickActionsForShortViewport = $derived(
 									return;
 								}
 								const action = getMenuNavAction(event);
-								if (action === 'accept' && spaceMentionHolding && (localSpaceMentionItems.length > 0 || connectionMentionItems.length > 0 || peopleMentionItems.length > 0)) {
+								if (action === 'accept' && spaceMentionHolding && (localSpaceMentionItems.length > 0 || connectionMentionItems.length > 0 || machineMentionItems.length > 0 || peopleMentionItems.length > 0)) {
 									event.preventDefault();
 									queuedMentionAccept = spaceMentionKey;
 									return;
