@@ -4,6 +4,7 @@ import {
 	normalizeCohubRuntimeEnv,
 } from "@cohub/protocol";
 import type { DeviceFolderListing } from "@cohub/protocol/host-bridge";
+import { SPACE_ENV_SECRET_MIN_LENGTH } from "@cohub/protocol/sandbox";
 import {
 	type ChannelConfig,
 	type Connection,
@@ -34,6 +35,7 @@ import ConnectionAvatar from "#lib/features/connections/ConnectionAvatar.svelte"
 import { CONNECTIONS_HREF } from "#lib/features/connections/connection-status.ts";
 import { connectionName } from "#lib/features/connections/connector-copy.ts";
 import ChatScopePicker from "#lib/features/space-settings/ChatScopePicker.svelte";
+import EnvKindSelect from "#lib/features/space-settings/EnvKindSelect.svelte";
 import { channelProblemText } from "#lib/features/space-settings/space-channel-copy.ts";
 import {
 	type ChannelOffer,
@@ -189,7 +191,7 @@ function toggleChannel(channelId: string, checked: boolean) {
 }
 
 function addEnvRow() {
-	extraEnv = [...extraEnv, { name: "", value: "" }];
+	extraEnv = [...extraEnv, { name: "", value: "", secret: true }];
 }
 
 function removeEnvRow(index: number) {
@@ -205,6 +207,12 @@ function updateEnvName(index: number, value: string) {
 function updateEnvValue(index: number, value: string) {
 	extraEnv = extraEnv.map((item, idx) =>
 		idx === index ? { ...item, value: value } : item,
+	);
+}
+
+function updateEnvSecret(index: number, secret: boolean) {
+	extraEnv = extraEnv.map((item, idx) =>
+		idx === index ? { ...item, secret } : item,
 	);
 }
 
@@ -311,8 +319,16 @@ async function handleSubmit(event: SubmitEvent) {
 		channelScopeProblemById = scopeProblems;
 		if (Object.keys(scopeProblems).length > 0) return;
 		const normalizedExtraEnv: SpaceEnvInput[] = extraEnv
-			.map((item) => ({ name: item.name.trim(), value: item.value }))
+			.map((item) => ({ ...item, name: item.name.trim() }))
 			.filter((item) => item.name.length > 0);
+		const shortSecret = normalizedExtraEnv.find(
+			(item) =>
+				item.secret && item.value.trim().length < SPACE_ENV_SECRET_MIN_LENGTH,
+		);
+		if (shortSecret) {
+			submitError = `${shortSecret.name}: ${m.space_env_secret_short({ count: SPACE_ENV_SECRET_MIN_LENGTH }, { locale })}`;
+			return;
+		}
 
 		const onDevice = placement === "device";
 		const bootstrapSource =
@@ -577,7 +593,7 @@ async function handleSubmit(event: SubmitEvent) {
         <div class="border border-border-subtle rounded-md bg-bg-surface p-4 space-y-3">
           <div>
             <div class="text-[10px] uppercase tracking-wider text-text-placeholder font-medium">{m.space_new_env_vars({}, { locale })}</div>
-            <p class="text-[13px] text-text-tertiary mt-1">Optional env vars injected into the space environment.</p>
+            <p class="text-[13px] text-text-tertiary mt-1">{m.space_available_to_process({}, { locale })}</p>
           </div>
 
           {#if extraEnv.length === 0}
@@ -600,6 +616,7 @@ async function handleSubmit(event: SubmitEvent) {
                     oninput={(event) => updateEnvValue(index, (event.currentTarget as HTMLInputElement).value)}
                     class="flex-1 px-3 py-[6px] rounded-[5px] bg-bg-input border border-border-subtle text-[13px] text-text-primary placeholder:text-text-placeholder focus:border-brand/40 focus:outline-none font-mono transition-colors"
                   />
+                  <EnvKindSelect class="h-8" name={envItem.name.trim()} secret={envItem.secret === true} onchange={(secret) => updateEnvSecret(index, secret)} />
                   <button type="button" class="w-full sm:w-auto px-3 py-[6px] rounded-[5px] bg-bg-input border border-border-subtle text-[12px] text-text-tertiary hover:text-error-soft hover:border-error-soft/20 transition-colors" onclick={() => removeEnvRow(index)}>
                     Remove
                   </button>

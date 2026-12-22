@@ -55,13 +55,13 @@ export async function processPromptHookJob(job: Job<AgentPromptHookJobData>): Pr
     let stdoutBytes = 0;
     let stderrBytes = 0;
     let error: string | undefined;
-    const { redact } = createSecretRedactor({ env: spaceEnv, token: executionToken });
+    const { redact } = createSecretRedactor({ secrets: spaceEnv.secrets, token: executionToken });
     const result = await tracedRpc(connection, "process.start", {
       command: buildPromptHookCommand(data.run, Object.keys(chunks).length),
       cwd: SANDBOX_WORKSPACE_PATH,
       timeoutSecs: data.timeoutSecs,
       env: {
-        ...spaceEnv,
+        ...spaceEnv.values,
         ...data.env,
         COHUB_HARNESS: "cohub",
         COHUB_SPACE_ID: data.spaceId,

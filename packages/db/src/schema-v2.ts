@@ -199,6 +199,7 @@ export const spaceEnv = v2.table(
     spaceId: uuid("space_id").notNull(),
     name: varchar("name", { length: 128 }).notNull(),
     sealed: text("sealed").notNull(),
+    secret: boolean("secret").notNull().default(false),
     size: integer("size").notNull(),
     updatedBy: varchar("updated_by", { length: 255 }),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

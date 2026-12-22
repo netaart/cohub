@@ -6820,6 +6820,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "secret": {
+          "name": "secret",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "size": {
           "name": "size",
           "type": "integer",

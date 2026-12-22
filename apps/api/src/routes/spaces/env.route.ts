@@ -45,10 +45,23 @@ async function change(
   }
 }
 
-const upsert = (current: SpaceEnvEntry[], entry: SpaceEnvEntry) =>
-  current.some((item) => item.name === entry.name)
-    ? current.map((item) => (item.name === entry.name ? entry : item))
-    : [...current, entry];
+type EnvPatch = { name: string; value?: string; secret?: boolean };
+
+const upsert = (current: SpaceEnvEntry[], { name, value, secret }: EnvPatch) => {
+  const stored = current.find((item) => item.name === name);
+  const next = value ?? stored?.value;
+  if (next === undefined) return null;
+  const entry = { name, value: next, secret: secret ?? stored?.secret ?? false };
+  return stored ? current.map((item) => (item === stored ? entry : item)) : [...current, entry];
+};
+
+const readPatch = (body: { value?: unknown; secret?: unknown } | null) => ({
+  value: body?.value === undefined || body.value === null ? undefined : String(body.value),
+  secret: typeof body?.secret === "boolean" ? body.secret : undefined,
+});
+
+const invalidSecret = (c: Context, body: { secret?: unknown } | null) =>
+  body?.secret === undefined || typeof body.secret === "boolean" ? null : c.json({ message: "secret must be a boolean" }, 400);
 
 router.get("/:id/env", async (c) => {
   const auth = await authorize(c);
@@ -62,13 +75,13 @@ router.get("/:id/env", async (c) => {
 router.post("/:id/env", async (c) => {
   const auth = await authorize(c);
   if (auth instanceof Response) return auth;
-  const body = await c.req.json<{ name?: unknown; value?: unknown }>().catch(() => null);
+  const body = await c.req.json<{ name?: unknown; value?: unknown; secret?: unknown }>().catch(() => null);
   if (typeof body?.name !== "string" || !body.name.trim() || body.value === undefined || body.value === null) {
     return c.json({ message: "name and value are required" }, 400);
   }
-  const entry = { name: body.name.trim(), value: String(body.value) };
-  const reserved = reservedName(c, entry.name);
-  if (reserved) return reserved;
+  const entry = { name: body.name.trim(), ...readPatch(body) };
+  const invalid = reservedName(c, entry.name) ?? invalidSecret(c, body);
+  if (invalid) return invalid;
   return change(c, { spaceId: auth.spaceId, name: entry.name, actor: auth.user.uuid, status: 201 }, (current) => upsert(current, entry));
 });
 
@@ -77,11 +90,11 @@ router.put("/:id/env/:name", async (c) => {
   if (auth instanceof Response) return auth;
   const name = c.req.param("name").trim();
   if (!name) return c.json({ message: "env name is required" }, 400);
-  const reserved = reservedName(c, name);
-  if (reserved) return reserved;
-  const body = await c.req.json<{ value?: unknown }>().catch(() => null);
-  if (body?.value === undefined || body.value === null) return c.json({ message: "value is required" }, 400);
-  const entry = { name, value: String(body.value) };
+  const body = await c.req.json<{ value?: unknown; secret?: unknown }>().catch(() => null);
+  const invalid = reservedName(c, name) ?? invalidSecret(c, body);
+  if (invalid) return invalid;
+  const entry = { name, ...readPatch(body) };
+  if (entry.value === undefined && entry.secret === undefined) return c.json({ message: "value or secret is required" }, 400);
   return change(c, { spaceId: auth.spaceId, name, actor: auth.user.uuid }, (current) => upsert(current, entry));
 });
 

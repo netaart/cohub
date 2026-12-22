@@ -6,13 +6,18 @@ import { logger } from "../logger.js";
 
 const box = createSpaceEnvBox(env.APP_ENCRYPTION_KEY);
 
-export async function loadSpaceEnvSnapshot(spaceId: string): Promise<Readonly<Record<string, string>>> {
+export type SpaceEnvSnapshot = Readonly<{ values: Readonly<Record<string, string>>; secrets: Readonly<Record<string, string>> }>;
+
+export async function loadSpaceEnvSnapshot(spaceId: string): Promise<SpaceEnvSnapshot> {
   const entries = await listSpaceEnv(db, box, spaceId, {
     onUnreadable: (name, error) => logger.error("[SpaceEnv] cannot decrypt env", { spaceId, name, error }),
   });
-  const snapshot: Record<string, string> = {};
-  for (const { name, value } of entries) {
-    if (!SYSTEM_ENV_KEY_SET.has(name)) snapshot[name] = value;
+  const values: Record<string, string> = {};
+  const secrets: Record<string, string> = {};
+  for (const { name, value, secret } of entries) {
+    if (SYSTEM_ENV_KEY_SET.has(name)) continue;
+    values[name] = value;
+    if (secret) secrets[name] = value;
   }
-  return snapshot;
+  return { values, secrets };
 }

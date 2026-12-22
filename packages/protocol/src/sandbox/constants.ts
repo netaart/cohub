@@ -59,5 +59,7 @@ export const SYSTEM_ENV_KEYS = [
 
 export const SYSTEM_ENV_KEY_SET: Set<string> = new Set(SYSTEM_ENV_KEYS);
 
+export const SPACE_ENV_SECRET_MIN_LENGTH = 8;
+
 /** Redis key pattern for space-level user env cache */
 export const SPACE_ENV_REDIS_KEY = (spaceId: string) => `space:env:${spaceId}`;

@@ -36,7 +36,7 @@ const send = (spaceId: string, method: string, path = "", body?: object) => api.
   method,
   ...(body ? { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
 });
-const list = async (spaceId: string) => ((await (await send(spaceId, "GET")).json()) as { env: Array<{ name: string; value: string }> }).env;
+const list = async (spaceId: string) => ((await (await send(spaceId, "GET")).json()) as { env: Array<{ name: string; value: string; secret: boolean }> }).env;
 const stored = async (spaceId: string) =>
   (await client.query<{ name: string; sealed: string }>(`SELECT name, sealed FROM v2.space_env WHERE space_id = $1 ORDER BY name`, [spaceId])).rows;
 
@@ -44,11 +44,11 @@ const kubeconfig = `apiVersion: v1\nclusters:\n- cluster:\n    certificate-autho
 
 test("stores env encrypted, keeps legacy env on first write, and mirrors it for running agents", async () => {
   const id = await space({ extraEnv: [{ name: "LEGACY", value: "from-meta" }], config: { keep: true } });
-  assert.deepEqual(await list(id), [{ name: "LEGACY", value: "from-meta" }]);
+  assert.deepEqual(await list(id), [{ name: "LEGACY", value: "from-meta", secret: false }]);
 
-  const created = await send(id, "POST", "", { name: "KUBECONFIG_DATA", value: kubeconfig });
+  const created = await send(id, "POST", "", { name: "KUBECONFIG_DATA", value: kubeconfig, secret: true });
   assert.equal(created.status, 201);
-  assert.deepEqual(await list(id), [{ name: "KUBECONFIG_DATA", value: kubeconfig }, { name: "LEGACY", value: "from-meta" }]);
+  assert.deepEqual(await list(id), [{ name: "KUBECONFIG_DATA", value: kubeconfig, secret: true }, { name: "LEGACY", value: "from-meta", secret: false }]);
 
   const rows = await stored(id);
   assert.deepEqual(rows.map((row) => row.name), ["KUBECONFIG_DATA", "LEGACY"]);
@@ -62,15 +62,30 @@ test("stores env encrypted, keeps legacy env on first write, and mirrors it for 
 test("backfill copies legacy env and repairs drift left by pods that only wrote meta", async () => {
   const legacy = await space({ extraEnv: [{ name: "A", value: "1" }] });
   const drifted = await space();
-  await send(drifted, "PUT", "/A", { value: "old" });
-  await client.query(`UPDATE v2.spaces SET meta = '{"extraEnv":[{"name":"A","value":"new"},{"name":"B","value":"2"}]}' WHERE id = $1`, [drifted]);
+  await send(drifted, "PUT", "/A", { value: "old-value", secret: true });
+  await client.query(`UPDATE v2.spaces SET meta = '{"extraEnv":[{"name":"A","value":"new-value"},{"name":"B","value":"2"}]}' WHERE id = $1`, [drifted]);
 
   const preview = await backfillSpaceEnv({ dryRun: true });
   assert.deepEqual(new Set(preview.repaired), new Set([legacy, drifted]));
   assert.equal((await stored(legacy)).length, 0);
 
   await backfillSpaceEnv();
-  assert.deepEqual(await list(legacy), [{ name: "A", value: "1" }]);
-  assert.deepEqual(await list(drifted), [{ name: "A", value: "new" }, { name: "B", value: "2" }]);
+  assert.deepEqual(await list(legacy), [{ name: "A", value: "1", secret: false }]);
+  assert.deepEqual(await list(drifted), [{ name: "A", value: "new-value", secret: true }, { name: "B", value: "2", secret: false }]);
   assert.deepEqual((await backfillSpaceEnv()).repaired, []);
+});
+
+test("a kind set by the user survives value updates, changes on its own, and needs a long enough secret", async () => {
+  const id = await space();
+  await send(id, "PUT", "/TOKEN", { value: "first-token", secret: true });
+  await send(id, "PUT", "/TOKEN", { value: "second-token" });
+  assert.deepEqual(await list(id), [{ name: "TOKEN", value: "second-token", secret: true }]);
+
+  assert.equal((await send(id, "PUT", "/TOKEN", { secret: false })).status, 200);
+  assert.deepEqual(await list(id), [{ name: "TOKEN", value: "second-token", secret: false }]);
+
+  await send(id, "PUT", "/PORT", { value: "3000" });
+  assert.equal((await send(id, "PUT", "/PORT", { secret: true })).status, 400);
+  assert.equal((await send(id, "PUT", "/MISSING", { secret: true })).status, 404);
+  assert.deepEqual((await list(id)).map((entry) => entry.secret), [false, false]);
 });

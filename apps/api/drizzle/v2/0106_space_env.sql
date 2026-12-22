@@ -2,6 +2,7 @@ CREATE TABLE "v2"."space_env" (
 	"space_id" uuid NOT NULL,
 	"name" varchar(128) NOT NULL,
 	"sealed" text NOT NULL,
+	"secret" boolean DEFAULT false NOT NULL,
 	"size" integer NOT NULL,
 	"updated_by" varchar(255),
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,

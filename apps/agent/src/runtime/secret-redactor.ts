@@ -1,3 +1,5 @@
+import { SPACE_ENV_SECRET_MIN_LENGTH } from "@cohub/protocol/sandbox";
+
 export type SecretRedactor = {
   redact(text: string): string;
   stream(): RedactionStream;
@@ -8,32 +10,21 @@ export type RedactionStream = {
   flush(): string;
 };
 
-const PREFIX_LENGTH = 8;
-const TOKEN_RUN = /[A-Za-z0-9+/=_-]{24,}/g;
-const HEX = /^[0-9a-f]{32,}$/i;
+const PREFIX_LENGTH = SPACE_ENV_SECRET_MIN_LENGTH;
 
-const keyLike = (text: string) => (/\d/.test(text) && /[a-z]/.test(text) && /[A-Z]/.test(text)) || HEX.test(text);
-
-function urlPassword(value: string): string | null {
-  if (!value.includes("://")) return null;
+function urlPasswords(text: string): string[] {
+  const password = URL.parse(text)?.password;
+  if (!password) return [];
   try {
-    return decodeURIComponent(new URL(value).password) || null;
+    return [password, decodeURIComponent(password)];
   } catch {
-    return null;
+    return [password];
   }
 }
 
-/** Hides keys, URL passwords, and key-like runs in files such as kubeconfig; ids, hosts, URLs, and paths stay readable. */
-export function secretPatterns(value: string): string[] {
-  const patterns = new Set<string>();
-  const whole = value.trim();
-  if (!/\s/.test(whole) && keyLike(whole)) patterns.add(whole);
-  const password = urlPassword(whole);
-  if (password) patterns.add(password);
-  for (const [run] of value.matchAll(TOKEN_RUN)) {
-    if (keyLike(run)) patterns.add(run);
-  }
-  return [...patterns].filter((pattern) => pattern.length >= PREFIX_LENGTH);
+function secretPatterns(value: string): string[] {
+  const parts = [value, ...value.split("\n")];
+  return [...parts, ...parts.flatMap(urlPasswords)].map((text) => text.trim()).filter((text) => text.length >= PREFIX_LENGTH);
 }
 
 const PASSTHROUGH: SecretRedactor = {
@@ -45,10 +36,10 @@ const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$
 
 type Scan = { output: string; held: string };
 
-export function createSecretRedactor(input: { env?: Readonly<Record<string, string>> | null; token?: string | null }): SecretRedactor {
+export function createSecretRedactor(input: { secrets?: Readonly<Record<string, string>> | null; token?: string | null }): SecretRedactor {
   const labels = new Map<string, string>();
   if (input.token && input.token.length >= PREFIX_LENGTH) labels.set(input.token, "[REDACTED_TOKEN]");
-  for (const [name, value] of Object.entries(input.env ?? {})) {
+  for (const [name, value] of Object.entries(input.secrets ?? {})) {
     for (const pattern of secretPatterns(value)) {
       if (!labels.has(pattern)) labels.set(pattern, `[REDACTED:${name}]`);
     }

@@ -19,6 +19,7 @@ export type {
 export { buildViewportContentBlock } from "@cohub/protocol";
 export { GIFT_MESSAGE_MAX_LENGTH, giftClaimPath } from "@cohub/protocol";
 export { isUserAppFilter, isUserCronJobFilter, USER_APP_FILTERS, USER_CRONJOB_FILTERS } from "@cohub/protocol";
+export { SPACE_ENV_SECRET_MIN_LENGTH } from "@cohub/protocol/sandbox";
 export type { UserAppFilter, UserCronJobFilter } from "@cohub/protocol";
 export {
   buildUserMentionMarkdown,

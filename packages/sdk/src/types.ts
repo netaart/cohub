@@ -1201,6 +1201,8 @@ export type SkillCatalogResponse = {
 export type SpaceEnvInput = {
   name: string;
   value: string;
+  /** Hidden from the output of commands the Agent runs. Left out, an existing env keeps its kind and a new one is plain. */
+  secret?: boolean;
 };
 
 export type SpaceChannelBindingInput = SpaceChannelInput & {

@@ -536,7 +536,7 @@ function createRemoteBashOperations(): BashOperations {
               const actorUserId = ctx?.actorUserId ?? sessionExecutionAuth?.actorUserId ?? null;
               const executionToken = ctx?.executionToken ?? sessionExecutionAuth?.executionToken ?? null;
               const injectedEnv: Record<string, string> = {
-                ...(ctx?.spaceEnv ?? {}),
+                ...(ctx?.spaceEnv?.values ?? {}),
                 ...(env ?? {}),
                 ...(ctx?.env ?? {}),
                 ...(ctx?.generationPolicy ? { [GENERATION_POLICY_ENV_KEY]: encodeGenerationPolicy(ctx.generationPolicy) } : {}),
@@ -553,7 +553,7 @@ function createRemoteBashOperations(): BashOperations {
                 ...(actorUserId ? { COHUB_USER_UUID: actorUserId } : {}),
                 ...(executionToken ? { COHUB_EXECUTION_TOKEN: executionToken } : {}),
               };
-              const redactor = createSecretRedactor({ env: ctx?.spaceEnv, token: executionToken });
+              const redactor = createSecretRedactor({ secrets: ctx?.spaceEnv?.secrets, token: executionToken });
               outputStreams = { stdout: redactor.stream(), stderr: redactor.stream() };
               logger.debug(`[Tool:bash] exec summary="${cmdSummary}" cwd=${sandboxCwd}`);
 
