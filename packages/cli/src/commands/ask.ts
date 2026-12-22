@@ -25,6 +25,10 @@ type AskOptions = QuestionInputOptions & SessionOptions & { title?: string; expi
 const env = (name: string) => process.env[name]?.trim() || undefined;
 const agentTurnId = () => env("COHUB_TURN_ID");
 
+function ownField<T>(record: Record<string, T> | null | undefined, key: string): T | undefined {
+  return record && Object.hasOwn(record, key) ? record[key] : undefined;
+}
+
 async function sessionClient(command: Command, opts: SessionOptions) {
   const sessionId = opts.session ?? env("COHUB_SESSION_ID");
   if (!sessionId) return error("Session required", "Pass --session <id>, or run inside a Cohub chat");
@@ -34,7 +38,10 @@ async function sessionClient(command: Command, opts: SessionOptions) {
 
 function questionLine(key: string, question: AskQuestion) {
   if (question.type === "choice") {
-    const options = Object.entries(question.criteria).map(([choice, label]) => `    ${choice}=${label}${question.details?.[choice] ? ` — ${question.details[choice]}` : ""}`);
+    const options = Object.entries(question.criteria).map(([choice, label]) => {
+      const detail = ownField(question.details, choice);
+      return `    ${choice}=${label}${detail ? ` — ${detail}` : ""}`;
+    });
     return `  ${key} (${question.multiple ? "choices, comma-separated" : "choice"}): ${question.instructions}\n${options.join("\n")}`;
   }
   const options = question.type === "score" ? question.criteria.map((label, index) => `${index}=${label}`).join(", ") : "yes, no";
@@ -45,7 +52,7 @@ function printAsk(ask: Ask) {
   console.log(`${ask.title ?? "Question"}  [${ask.cancelReason ? `${ask.status}: ${ask.cancelReason}` : ask.status}]  ${ask.id}`);
   if (typeof ask.state === "string") console.log(ask.state);
   for (const [key, question] of Object.entries(ask.questions)) {
-    const answer = ask.answers?.[key];
+    const answer = ownField(ask.answers, key);
     console.log(answer ? `  ${key}: ${question.instructions}\n    → ${describeAskAnswer(question, answer)}${answer.type !== "text" && answer.text ? ` — ${answer.text}` : ""}` : questionLine(key, question));
   }
   const { status, error: reason } = ask.continuation;
@@ -110,34 +117,35 @@ export function parseAnswers(questions: Record<string, AskQuestion>, pairs: stri
     if (!Object.hasOwn(questions, key)) return error("Unknown question", `${key} is not one of: ${Object.keys(questions).join(", ")}`);
     return [key, pair.slice(at + 1)] as const;
   };
-  const answers: Record<string, AskAnswer> = {};
+  // A Map keeps question keys like `toString` or `__proto__` from colliding with Object.prototype.
+  const answers = new Map<string, AskAnswer>();
   for (const pair of pairs) {
     const [key, value] = split(pair, "answer");
     const question = questions[key] as AskQuestion;
     if (question.type === "noul") {
       const word = value.toLowerCase();
       if (!YES.has(word) && !NO.has(word)) return error("Invalid answer", `${key} takes yes or no`);
-      answers[key] = { type: "noul", noul: YES.has(word) };
+      answers.set(key, { type: "noul", noul: YES.has(word) });
     } else if (question.type === "choice" && question.multiple) {
       const choices = [...new Set(value.split(",").map((choice) => choice.trim()).filter(Boolean))];
       const unknown = choices.find((choice) => !Object.hasOwn(question.criteria, choice));
       if (!choices.length || unknown !== undefined) return error("Invalid answer", `${key} takes any of: ${Object.keys(question.criteria).join(", ")}, comma-separated`);
-      answers[key] = { type: "choices", choices };
+      answers.set(key, { type: "choices", choices });
     } else if (question.type === "choice") {
       if (!Object.hasOwn(question.criteria, value)) return error("Invalid answer", `${key} takes one of: ${Object.keys(question.criteria).join(", ")}`);
-      answers[key] = { type: "choice", choice: value };
+      answers.set(key, { type: "choice", choice: value });
     } else {
       const index = /^\d+$/.test(value) ? Number(value) : question.criteria.indexOf(value);
       if (index < 0 || index >= question.criteria.length) return error("Invalid answer", `${key} takes 0-${question.criteria.length - 1} or a label`);
-      answers[key] = { type: "score", score: index };
+      answers.set(key, { type: "score", score: index });
     }
   }
   for (const pair of texts) {
     const [key, text] = split(pair, "--text");
-    const picked = answers[key];
-    answers[key] = picked && picked.type !== "text" ? { ...picked, text } : { type: "text", text };
+    const picked = answers.get(key);
+    answers.set(key, picked && picked.type !== "text" ? { ...picked, text } : { type: "text", text });
   }
-  return answers;
+  return Object.fromEntries(answers);
 }
 
 // Commander hands options `ask` shares with a subcommand to `ask`, so subcommands read them merged.

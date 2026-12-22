@@ -1,6 +1,4 @@
-export type AskPick = string | number | boolean;
-/** A multiple-choice question keeps its picks in the order made. */
-export type AskPicks = AskPick | string[];
+import type { AskPicks } from "#lib/ask-records.ts";
 
 class AskDraft {
 	picks = $state<Record<string, AskPicks>>({});

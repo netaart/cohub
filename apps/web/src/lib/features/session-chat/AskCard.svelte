@@ -3,15 +3,18 @@ import type { Ask, AskAnswer, AskQuestion } from "@neta-art/cohub";
 import { HttpError, isAskStalled } from "@neta-art/cohub";
 import { Loader2, Square, SquareCheck } from "lucide-svelte";
 import { askAnswerLabel } from "#lib/ask-answers.ts";
+import {
+	askDraftAnswer,
+	askDraftComplete,
+	askRecordValue,
+	openAskWriting,
+	type AskPick as Pick,
+} from "#lib/ask-records.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import { insertComposerSnippet } from "#lib/stores/composer-insert.ts";
-import {
-	askDraft,
-	clearAskDraft,
-	type AskPick as Pick,
-} from "./ask-drafts.svelte.ts";
+import { askDraft, clearAskDraft } from "./ask-drafts.svelte.ts";
 
 const {
 	ask,
@@ -36,8 +39,9 @@ const heldText = $derived(
 		.join("\n\n"),
 );
 const complete = $derived(
-	entries.every(
-		([key]) => key in draft.picks || Boolean(draft.texts[key]?.trim()),
+	askDraftComplete(
+		entries.map(([key]) => key),
+		draft,
 	),
 );
 const multiple = (question: AskQuestion) =>
@@ -46,12 +50,15 @@ const multiple = (question: AskQuestion) =>
 const instant = $derived.by(() => {
 	const [key, question] = entries[0] ?? [];
 	return (
-		single && !!question && !multiple(question) && !draft.writing[key ?? ""]
+		single &&
+		!!question &&
+		!multiple(question) &&
+		!askRecordValue(draft.writing, key ?? "")
 	);
 });
 const answered = $derived(
 	entries.flatMap(([key, question]) => {
-		const answer = ask.answers?.[key];
+		const answer = askRecordValue(ask.answers, key);
 		if (!answer) return [];
 		const note =
 			answer.type !== "text" && answer.text ? ` — ${answer.text}` : "";
@@ -72,7 +79,7 @@ const options = (
 		return Object.entries(question.criteria).map(([value, label]) => ({
 			value,
 			label,
-			detail: question.details?.[value],
+			detail: askRecordValue(question.details, value),
 		}));
 	return question.criteria.map((label, value) => ({
 		value: value as Pick,
@@ -81,7 +88,7 @@ const options = (
 };
 
 const picked = (key: string, value: Pick) => {
-	const current = draft.picks[key];
+	const current = askRecordValue(draft.picks, key);
 	return Array.isArray(current)
 		? current.includes(value as string)
 		: current === value;
@@ -94,19 +101,6 @@ const optionClass = (key: string, question: AskQuestion, value: Pick) => {
 			: "secondary-key";
 	return picked(key, value) ? "primary-key" : "secondary-key";
 };
-
-function answerFor(key: string, question: AskQuestion): AskAnswer | null {
-	const text = draft.texts[key]?.trim() || undefined;
-	const pick = draft.picks[key];
-	if (pick === undefined) return text ? { type: "text", text } : null;
-	const note = text ? { text } : {};
-	if (Array.isArray(pick)) return { type: "choices", choices: pick, ...note };
-	if (question.type === "noul")
-		return { type: "noul", noul: pick as boolean, ...note };
-	if (question.type === "choice")
-		return { type: "choice", choice: pick as string, ...note };
-	return { type: "score", score: pick as number, ...note };
-}
 
 const settledElsewhere = (cause: unknown) =>
 	cause instanceof HttpError && (cause.status === 409 || cause.status === 410);
@@ -128,9 +122,9 @@ async function run(kind: "answer" | "cancel" | "retry") {
 		} else if (kind === "retry") {
 			await session.answerAsk(ask.id, ask.answers ?? {});
 		} else {
-			const answers: Record<string, AskAnswer> = {};
+			const answers: Record<string, AskAnswer> = Object.create(null);
 			for (const [key, question] of entries) {
-				const answer = answerFor(key, question);
+				const answer = askDraftAnswer(question, key, draft);
 				if (answer) answers[key] = answer;
 			}
 			await session.answerAsk(ask.id, answers);
@@ -146,7 +140,7 @@ async function run(kind: "answer" | "cancel" | "retry") {
 
 function pick(key: string, question: AskQuestion, value: Pick) {
 	if (multiple(question)) {
-		const current = draft.picks[key];
+		const current = askRecordValue(draft.picks, key);
 		const choices = Array.isArray(current) ? current : [];
 		const next = choices.includes(value as string)
 			? choices.filter((choice) => choice !== value)
@@ -254,26 +248,26 @@ const dismissLabel = $derived(
 								type="button"
 								class="{optionClass(key, question, option.value)} min-h-9 px-3 py-1.5 text-start"
 								aria-pressed={instant ? undefined : picked(key, option.value)}
-								aria-busy={instant && busy === "answer" && draft.picks[key] === option.value}
+								aria-busy={instant && busy === "answer" && askRecordValue(draft.picks, key) === option.value}
 								disabled={busy !== null}
 								onclick={() => pick(key, question, option.value)}
-							>{@render spinner(instant && busy === "answer" && draft.picks[key] === option.value)}{#if multiple(question)}{@const Mark = picked(key, option.value) ? SquareCheck : Square}<Mark class="h-3.5 w-3.5 shrink-0 self-start mt-[3px]" aria-hidden="true" />{/if}{#if option.detail}<span class="flex flex-col gap-0.5"><span>{option.label}</span><span class="text-[12px] font-normal opacity-70">{option.detail}</span></span>{:else}{option.label}{/if}</button>
+							>{@render spinner(instant && busy === "answer" && askRecordValue(draft.picks, key) === option.value)}{#if multiple(question)}{@const Mark = picked(key, option.value) ? SquareCheck : Square}<Mark class="h-3.5 w-3.5 shrink-0 self-start mt-[3px]" aria-hidden="true" />{/if}{#if option.detail}<span class="flex flex-col gap-0.5"><span>{option.label}</span><span class="text-[12px] font-normal opacity-70">{option.detail}</span></span>{:else}{option.label}{/if}</button>
 						{/each}
-						{#if !draft.writing[key]}
-							<button type="button" class="min-h-9 rounded-md px-2 text-[13px] text-text-secondary hover:text-text-primary disabled:opacity-50" disabled={busy !== null} onclick={() => (draft.writing[key] = true)}>{m.ask_other({}, { locale })}</button>
+						{#if !askRecordValue(draft.writing, key)}
+							<button type="button" class="min-h-9 rounded-md px-2 text-[13px] text-text-secondary hover:text-text-primary disabled:opacity-50" disabled={busy !== null} onclick={() => openAskWriting(draft, key)}>{m.ask_other({}, { locale })}</button>
 						{/if}
 						{#if instant}
 							<button type="button" class="secondary-key ms-auto min-h-9 px-3 text-text-secondary" disabled={busy !== null} aria-busy={busy === "cancel"} onclick={() => void run("cancel")}>{dismissLabel}</button>
 						{/if}
 					</div>
-					{#if draft.writing[key]}
+					{#if askRecordValue(draft.writing, key)}
 						<!-- svelte-ignore a11y_autofocus -->
 						<textarea
 							class="min-h-16 w-full resize-y rounded-md border border-border-subtle bg-bg-surface px-2.5 py-1.5 text-[13px] text-text-primary placeholder:text-text-placeholder focus:outline-2 focus:outline-brand/60"
 							maxlength={4000}
 							disabled={busy !== null}
 							autofocus
-							placeholder={key in draft.picks ? m.ask_note_placeholder({}, { locale }) : m.ask_other_placeholder({}, { locale })}
+							placeholder={askRecordValue(draft.picks, key) !== undefined ? m.ask_note_placeholder({}, { locale }) : m.ask_other_placeholder({}, { locale })}
 							bind:value={draft.texts[key]}
 						></textarea>
 					{/if}
