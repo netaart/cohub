@@ -595,9 +595,15 @@ null when one of them had no quote. Generations submitted at the same moment may
 | The script | Effect |
 | --- | --- |
 | exits 0, prints nothing | the generation is admitted |
+| exits 0, prints `{ "confirm": true }` | asks whether to generate, in the reader's language; `false` admits it |
 | exits 0, prints `{ "ask": { … } }` | refused with 409 `generation_needs_confirmation` and the Ask, until the person answers |
 | exits 2 | refused with 403 `generation_blocked`; stderr is the reason |
 | fails, times out, or prints invalid output | `onError` decides: `continue` ignores the hook, `block` blocks |
+
+`confirm` is for a hook that only decides whether to ask. Cohub supplies the question and its facts
+(`subject.confirm` on the Ask: model, quote and Turn spend), each client words them, and Cohub reads
+the answer without running the hook again: yes admits the request, anything else blocks it. Use `ask`
+for a question of your own.
 
 `ask` and `data` take the same shape as a prompt hook's. When the same person submits the same
 request again after the answer, the hook that asked runs with the answer on stdin (`ask: { id,
@@ -626,25 +632,13 @@ run: node .cohub/platform-hooks/turn-spend.mjs
 ```
 
 ```js
-const { turn, quoteUsd, request, context, ask } = JSON.parse(await new Response(process.stdin).text());
-if (ask) {
-  if (ask.answers.go?.noul) process.exit(0);
-  console.error("Not confirmed");
-  process.exit(2);
-}
+const { turn, quoteUsd, context } = JSON.parse(await new Response(process.stdin).text());
 // A person's own click is its consent, and asking where nobody can answer would block.
 if (!turn || !context.canAsk) process.exit(0);
-const used = turn.modelUsd + turn.generationUsd;
+const amounts = [turn.modelUsd, turn.generationUsd, turn.pendingUsd, quoteUsd];
 // An unknown price asks too: null is not free.
-if (turn.pendingUsd !== null && quoteUsd !== null && used + turn.pendingUsd + quoteUsd <= Number(process.env.ASK_ABOVE_USD)) process.exit(0);
-const usd = (amount) => (amount === null ? "an unknown amount" : `$${amount.toFixed(2)}`);
-console.log(JSON.stringify({
-  ask: {
-    title: `Spend up to ${usd(quoteUsd)} more?`,
-    state: `This turn has used ${usd(used)}, and ${usd(turn.pendingUsd)} is still running.`,
-    questions: { go: { type: "noul", instructions: `Generate with ${request.model}?` } },
-  },
-}));
+const confirm = amounts.includes(null) || amounts.reduce((sum, usd) => sum + usd) > Number(process.env.ASK_ABOVE_USD);
+console.log(JSON.stringify({ confirm }));
 ```
 
 An answer covers one request, so past the limit each further generation of the Turn asks again.

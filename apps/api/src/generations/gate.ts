@@ -74,7 +74,7 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
       ]);
       quoteUsd = quote;
       const answers = new Map([...permits].flatMap(([path, permit]) =>
-        permit.quoteUsd === null || (quote !== null && quote <= permit.quoteUsd) ? [[path, permit.ask] as const] : []));
+        permit.quoteUsd === null || (quote !== null && quote <= permit.quoteUsd) ? [[path, permit] as const] : []));
       return { request, quoteUsd: quote, turn, answers };
     },
   });
@@ -85,7 +85,7 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
     throw new GenerationGateError(403, "generation_blocked", reason);
   }
   if (outcome.asked) {
-    const { path, scope, ask, data } = outcome.asked;
+    const { path, scope, ask, data, confirm } = outcome.asked;
     await input.openSession?.();
     const created = await askService.create({
       ...ask,
@@ -96,7 +96,7 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
       toolCallId: input.caller?.toolCallId ?? null,
       requestSource: input.requestSource,
       initiator: "automation",
-      gate: { path, scope, digest, quoteUsd, data },
+      gate: { path, scope, digest, quoteUsd, data, confirm },
     }).catch((error: unknown) => {
       if (error instanceof AskError && error.status === 429) throw new GenerationGateError(429, "too_many_asks", error.message);
       throw error;
