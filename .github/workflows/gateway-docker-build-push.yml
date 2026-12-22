@@ -10,7 +10,8 @@ on:
       - 'apps/gateway/**'
       - 'packages/**'
       - '.github/workflows/gateway-docker-build-push.yml'
-      - '.github/scripts/gateway-dev.py'
+      - '.github/scripts/gitea-deploy.py'
+      - '.github/workflows/gitea-deploy.yml'
   workflow_dispatch:
 
 permissions:
@@ -95,51 +96,22 @@ jobs:
 
   deploy-dev:
     needs: build-and-push
-    if: ${{ github.ref == 'refs/heads/main' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 13
-    concurrency:
-      group: gateway-dev-release
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/scripts
-      - name: Deploy Gateway Dev and wait for rollout
-        env:
-          GITEA_PAT: ${{ secrets.GITEA_PAT }}
-          IMAGE_DIGEST: ${{ needs.build-and-push.outputs.image_digest }}
-          RELEASE_MODE: deploy
-        run: python3 .github/scripts/gateway-dev.py
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/gitea-deploy.yml
+    with:
+      service: gateway
+      target: dev
+      digest: ${{ needs.build-and-push.outputs.image_digest }}
+    secrets:
+      GITEA_PAT: ${{ secrets.GITEA_PAT }}
 
   deploy-prod:
     needs: build-and-push
-    if: ${{ startsWith(github.ref, 'refs/tags/v') }}
-    runs-on: ubuntu-latest
-    steps:
-      - name: Setup kubectl
-        uses: azure/setup-kubectl@v5
-        with:
-          version: 'v1.30.0'
-
-      - name: Configure kubectl
-        run: |
-          mkdir -p ~/.kube
-          echo "${{ secrets.KUBECONFIG_PROD }}" | base64 -d > ~/.kube/config
-
-      - name: Get tag
-        id: get-tag
-        run: |
-          TAG="${{ github.ref_name }}"
-          echo "tag=$TAG" >> $GITHUB_OUTPUT
-
-      - name: Deploy to Prod
-        run: |
-          TAG="${{ steps.get-tag.outputs.tag }}"
-          # 更新 StatefulSet image
-          kubectl set image statefulset/cohub-gateway cohub-gateway=git.talesofai.com/talesofai/cohub-gateway:$TAG -n cohub
-
-      - name: Verify deployment
-        run: |
-          kubectl rollout status statefulset/cohub-gateway -n cohub --timeout=300s
+    if: startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/gitea-deploy.yml
+    with:
+      service: gateway
+      target: prod
+      digest: ${{ needs.build-and-push.outputs.image_digest }}
+    secrets:
+      GITEA_PAT: ${{ secrets.GITEA_PAT }}

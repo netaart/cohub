@@ -1,4 +1,4 @@
-"""Dispatch a Gateway Dev release and wait for the matching Gitea run."""
+"""Dispatch a Cohub deployment and wait for the matching Gitea run."""
 
 import json
 import os
@@ -27,22 +27,31 @@ def request(path, payload=None):
 
 def main():
     if not os.environ.get('GITEA_PAT'):
-        sys.exit('Missing GITEA_PAT for Gateway Dev')
-    inputs = {'commit': os.environ['GITHUB_SHA'], 'digest': os.environ['IMAGE_DIGEST'],
-              'build': os.environ['GITHUB_RUN_NUMBER'], 'mode': os.environ['RELEASE_MODE']}
-    for key, pattern in [('commit', '[a-f0-9]{40}'), ('digest', 'sha256:[a-f0-9]{64}'),
-                         ('build', '[1-9][0-9]{0,14}'), ('mode', 'check|deploy')]:
-        if not re.fullmatch(pattern, inputs[key]):
-            sys.exit(f'Invalid {key}')
-    details = request('/workflows/gateway-dev.yml/dispatches?return_run_details=true',
+        sys.exit('Missing GITEA_PAT for cohub-deploy')
+    inputs = {
+        'service': os.environ['SERVICE'], 'target': os.environ['TARGET'],
+        'mode': os.environ['RELEASE_MODE'], 'build': os.environ['GITHUB_RUN_NUMBER'],
+        'commit': os.getenv('SOURCE_COMMIT') or os.environ['GITHUB_SHA'],
+        'digest': os.getenv('IMAGE_DIGEST', ''), 'tag': os.getenv('SANDBOX_TAG', ''),
+        'pr': os.getenv('PREVIEW_PR', ''), 'apps': os.getenv('PREVIEW_APPS', ''),
+    }
+    if inputs['service'] == 'preview':
+        if inputs['target'] != 'dev' or not re.fullmatch('[1-9][0-9]{0,8}', inputs['pr']):
+            sys.exit('Preview requires a Dev PR')
+    elif not re.fullmatch(r'refs/heads/main|refs/tags/v[0-9]+\.[0-9]+\.[0-9]+', os.environ['GITHUB_REF']):
+        sys.exit('Deploy from main or a stable release tag')
+    if inputs['service'] in ('gateway', 'worker', 'api', 'agent'):
+        if not re.fullmatch('sha256:[a-f0-9]{64}', inputs['digest']):
+            sys.exit('Buildx did not provide a valid digest')
+    details = request('/workflows/deploy.yml/dispatches?return_run_details=true',
                       {'ref': 'main', 'inputs': inputs})
     run = int(details['workflow_run_id'])
     url = f'https://git.talesofai.com/talesofai/cohub-deploy/actions/runs/{run}'
     print(f'Gitea: {url}', flush=True)
     if os.environ.get('GITHUB_STEP_SUMMARY'):
         with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-            print(f'[Gateway Dev {inputs["mode"]} · run {run}]({url})', file=summary)
-    deadline = time.monotonic() + 660
+            print(f'[{inputs["service"]} {inputs["target"]} {inputs["mode"]} · run {run}]({url})', file=summary)
+    deadline = time.monotonic() + 32 * 60
     while time.monotonic() < deadline:
         try:
             state = request(f'/runs/{run}')
@@ -60,7 +69,7 @@ def main():
                 print(f'Gitea run {run} succeeded')
                 return
         time.sleep(5)
-    sys.exit(f'Gitea run {run} did not finish in 11 minutes; check it before retrying')
+    sys.exit(f'Gitea run {run} did not finish in 32 minutes; check it before retrying')
 
 
 if __name__ == '__main__':
@@ -68,5 +77,5 @@ if __name__ == '__main__':
         main()
     except urllib.error.HTTPError as exc:
         if exc.code in (401, 403, 404):
-            sys.exit(f'Gitea HTTP {exc.code}: check GITEA_PAT access to cohub-deploy Actions and gateway-dev.yml')
+            sys.exit(f'Gitea HTTP {exc.code}: check GITEA_PAT access to cohub-deploy Actions and deploy.yml')
         sys.exit(f'Gitea HTTP {exc.code} on {exc.url.split("?")[0]}')
