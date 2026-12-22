@@ -7,7 +7,6 @@ on:
     paths:
       - 'apps/relay/**'
       - 'packages/protocol/src/relay/**'
-      - 'deploy/relay/**'
       - '.github/workflows/relay-deploy-cloudflare.yml'
   workflow_dispatch:
     inputs:
@@ -17,10 +16,6 @@ on:
         options: [dev, prod]
         required: true
         default: dev
-      configure_cluster:
-        description: Sync relay settings to Kubernetes and roll API, FS API and Agent after verification
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -92,13 +87,12 @@ jobs:
           done
           echo "::error::*-$RELAY_HOST does not reach the relay."
           exit 1
-      - uses: azure/setup-kubectl@v5
-        if: inputs.configure_cluster
-        with:
-          version: 'v1.30.0'
-      - name: Configure Kubernetes services
-        if: inputs.configure_cluster
-        env:
-          KUBE_CONFIG: ${{ secrets[env.TARGET == 'prod' && 'KUBECONFIG_PROD' || 'KUBECONFIG_DEV'] }}
-          RELAY_TOKEN_SECRET: ${{ secrets[env.TARGET == 'prod' && 'RELAY_TOKEN_SECRET_PROD' || 'RELAY_TOKEN_SECRET_DEV'] }}
-        run: bash deploy/relay/cluster.sh
+
+  configure-services:
+    needs: deploy
+    uses: ./.github/workflows/deploy.yml
+    with:
+      service: relay
+      target: ${{ inputs.environment || (startsWith(github.ref, 'refs/tags/') && 'prod' || 'dev') }}
+    secrets:
+      DEPLOY_TOKEN: ${{ secrets.DEPLOY_TOKEN }}
