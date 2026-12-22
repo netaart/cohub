@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { WebSocketServer } from "ws";
 import type { RuntimeTurnInput } from "@cohub/protocol";
-import { exchangeRuntimeTurn } from "../../../apps/agent/src/runtime/exchange.js";
+import { exchangeRuntimeTurn, RuntimeExecutionUncertainError } from "../../../apps/agent/src/runtime/exchange.js";
 import { serveRuntime } from "../src/runtime/connection.js";
 
 const input = (): RuntimeTurnInput => {
@@ -85,6 +85,33 @@ for (const retryPersistence of [false, true]) test(`terminal events are serializ
     assert.equal(persisted, 1);
     assert.equal(ends, retryPersistence ? 4 : 3);
     assert.deepEqual(starts, retryPersistence ? [false, true] : [false], "duplicate ready never dispatches another execution");
+  } finally { await close(server); }
+});
+
+for (const held of [true, false]) test(`a reconnect earns a new disconnect budget only once it has held (${held})`, { timeout: 10_000 }, async () => {
+  const { server, url } = await listen();
+  const connectionId = crypto.randomUUID();
+  let connections = 0;
+  server.on("connection", (socket) => {
+    const connection = ++connections;
+    const send = (frame: unknown) => socket.send(JSON.stringify(frame));
+    send({ type: "runtime.ready", connectionId });
+    socket.on("message", (raw) => {
+      const frame = JSON.parse(raw.toString());
+      const reply = (event: unknown) => send({ type: "runtime.event", requestId: frame.requestId, event });
+      if (frame.type === "turn.ack") reply({ type: "turn.acknowledged" });
+      else if (!held || connection === 1) socket.close(1012, "Gateway restarting");
+      else if (connection === 2) setTimeout(() => socket.close(1012, "Gateway restarting"), 1500);
+      else reply({ type: "turn.end", resume: "native", message: { ordinal: 0, content: [{ type: "text", text: "saved answer" }], stopReason: "stop" } });
+    });
+  });
+  const turn = input();
+  const exchange = () => exchangeRuntimeTurn({ input: turn, signal: AbortSignal.timeout(8000), endpoint: async () => `${url}?connection=${connectionId}`, reconnectMs: 1000, heartbeatMs: 50,
+    event: async (event, send, requestId) => { if (event.type === "turn.end") send({ type: "turn.ack", requestId, turnId: turn.turnId, revision: "completed" }); },
+  });
+  try {
+    if (held) { await exchange(); assert.equal(connections, 3); }
+    else await assert.rejects(exchange, RuntimeExecutionUncertainError);
   } finally { await close(server); }
 });
 

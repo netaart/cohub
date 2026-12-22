@@ -352,6 +352,7 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
     }
   };
   let limitsFrame = false;
+  let turnRunningFrame = false;
   let sentLimits: RuntimeLimits = {};
   let limitsTimer: ReturnType<typeof setTimeout> | undefined;
   const publishLimits = () => {
@@ -576,6 +577,7 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         if (options.handoff) options.handoff.prepare = frame.features?.includes("handoff") ? handoffHere : null;
         publishCatalog();
         limitsFrame = frame.features?.includes("limits") === true;
+        turnRunningFrame = frame.features?.includes("turnRunning") === true;
         publishLimits();
         let recoveryBatch = 0;
         for await (const executions of options.executor.results.pendingBatches()) {
@@ -605,7 +607,10 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
       if (raw.type === "runtime.native.stop") {
         const stop = runtimeNativeStopSchema.safeParse(raw);
         if (!stop.success) { log("warn", "runtime.protocol.invalid_native_stop", { error: stop.error.message }, { connectionId }); return; }
-        if (stop.data.spaceId === options.spaceId) options.onNativeStop?.(stop.data);
+        if (stop.data.spaceId !== options.spaceId) return;
+        // A detached execution lost the exchange that carries its turn.abort.
+        for (const entry of active.values()) if (entry.detached && entry.sessionId === stop.data.sessionId && entry.turnId === stop.data.turnId) entry.controller.abort();
+        options.onNativeStop?.(stop.data);
         return;
       }
       if (raw.type === "runtime.native.task.stop") {
@@ -704,6 +709,7 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
               // A detached execution was not superseded by this host; wait for its result instead of discarding it.
               if (running[1].detached) {
                 log("info", "runtime.recovery_waiting_detached", { runningRequestId: running[0] }, context);
+                if (turnRunningFrame && !running[1].result) send({ type: "runtime.event", requestId: frame.requestId, event: { type: "turn.running" } });
                 // A recovery the server gave up on must not hold an execution slot until the Turn ends.
                 const stopped = recovery.controller.signal;
                 await Promise.race([running[1].promise, new Promise<void>((resolve) => stopped.addEventListener("abort", () => resolve(), { once: true }))]);
