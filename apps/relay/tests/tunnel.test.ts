@@ -124,6 +124,7 @@ async function readJson(request: IncomingMessage): Promise<Record<string, unknow
 describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is not installed" }, () => {
   let worker: Awaited<ReturnType<typeof unstable_startWorker>>;
   let sandboxd: ChildProcess;
+  let sandboxdExited: Promise<number | null>;
   let base: URL;
   let binary: string;
   let config: string;
@@ -185,6 +186,7 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
     writeConfig([root, otherRoot]);
     const started = startSandboxd();
     sandboxd = started.child;
+    sandboxdExited = started.exited;
     await started.connected;
   });
 
@@ -546,6 +548,8 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
   });
 
   it("drops a machine Cohub no longer knows", async () => {
+    // The next one refuses to start while this one still holds the machine's lock.
+    await sandboxdExited;
     api.removed = true;
     const { child, exited } = startSandboxd();
     sandboxd = child;
