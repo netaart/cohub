@@ -36,11 +36,13 @@ def main():
         'pr': os.getenv('PREVIEW_PR', ''), 'apps': os.getenv('PREVIEW_APPS', ''),
     }
     if inputs['service'] == 'preview':
-        if inputs['target'] != 'dev' or not re.fullmatch('[1-9][0-9]{0,8}', inputs['pr']):
-            sys.exit('Preview requires a Dev PR')
+        if inputs['target'] != 'dev':
+            sys.exit('Preview is Dev only')
+        if inputs['mode'] != 'preflight' and not re.fullmatch('[1-9][0-9]{0,8}', inputs['pr']):
+            sys.exit('Preview requires a PR number')
     elif not re.fullmatch(r'refs/heads/main|refs/tags/v[0-9]+\.[0-9]+\.[0-9]+', os.environ['GITHUB_REF']):
         sys.exit('Deploy from main or a stable release tag')
-    if inputs['service'] in ('gateway', 'worker', 'api', 'agent'):
+    if inputs['mode'] != 'preflight' and inputs['service'] in ('gateway', 'worker', 'api', 'agent'):
         if not re.fullmatch('sha256:[a-f0-9]{64}', inputs['digest']):
             sys.exit('Buildx did not provide a valid digest')
     details = request('/workflows/deploy.yml/dispatches?return_run_details=true',
