@@ -85,7 +85,7 @@ export type RelayControlClaims = {
 
 export type RelayPin = { path: string; version?: string };
 
-/** Carries a machine Space's preview token from the API to the relay on the preview host. */
+/** Carries a machine Space's preview token from the API to the relay on the preview host. Its presence keeps the API from redirecting again. */
 export const PREVIEW_RELAY_PARAM = "__cohub_relay";
 export type PreviewTarget = { space: string; binding: string } | { port: number };
 export type RelayPreviewClaims = {

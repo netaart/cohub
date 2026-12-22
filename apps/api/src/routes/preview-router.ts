@@ -124,7 +124,6 @@ export function createPreviewRouter(dependencies: PreviewRouterDependencies) {
     if (querySession) setPreviewSessionCookie(context, queryToken, querySession);
 
     try {
-      // The relay takes this redirect; when it is not in front of this host, the retry reaches here and is served below.
       const ttl = session.exp - Math.floor(Date.now() / 1000);
       const relayToken = context.req.query(PREVIEW_RELAY_PARAM) === undefined && ttl > 0
         ? await dependencies.machineSpacePreviewToken?.(session.userUuid, spaceId, context.req.header("host") ?? "", ttl)
@@ -135,7 +134,7 @@ export function createPreviewRouter(dependencies: PreviewRouterDependencies) {
         url.searchParams.set(PREVIEW_RELAY_PARAM, relayToken);
         context.header("Cache-Control", "private, no-store");
         context.header("Referrer-Policy", "no-referrer");
-        return context.redirect(`${url.pathname}${url.search}`, 302);
+        return context.redirect(`/m/${url.pathname.slice("/s/".length)}${url.search}`, 302);
       }
       const download = await dependencies.resolveSpaceFileDownload(spaceId, path, {
         visibility: "full",

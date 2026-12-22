@@ -2,10 +2,10 @@
 set -euo pipefail
 : "${RELAY_TOKEN_SECRET:?Missing relay secret}"
 : "${KUBE_CONFIG:?Missing Kubernetes configuration}"
-case "$TARGET:$RELAY_HOST" in
-  dev:relay-dev.cohub.live) suffix=-dev ;;
-  prod:relay.cohub.live) suffix='' ;;
-  *) echo 'Invalid target and relay host' >&2; exit 1 ;;
+case "$TARGET:$RELAY_HOST:$PREVIEW_HOST" in
+  dev:relay-dev.cohub.live:preview-dev.cohub.live) suffix=-dev ;;
+  prod:relay.cohub.live:preview.cohub.live) suffix='' ;;
+  *) echo 'Invalid target, relay host and preview host' >&2; exit 1 ;;
 esac
 
 umask 077
@@ -21,7 +21,7 @@ agent="cohub-agent$suffix"
 k get deployment "$api" "$fs" "$agent" -o name
 k get secret "$api-secrets" "$agent-secrets" -o name
 for service in "$api" "$agent"; do
-  jq -n '{stringData: {RELAY_URL: ("https://" + env.RELAY_HOST), RELAY_TOKEN_SECRET: env.RELAY_TOKEN_SECRET}}' |
+  jq -n '{stringData: {RELAY_URL: ("https://" + env.RELAY_HOST), RELAY_TOKEN_SECRET: env.RELAY_TOKEN_SECRET, RELAY_PREVIEW_HOST: env.PREVIEW_HOST}}' |
     k patch secret "$service-secrets" --type=merge --patch-file=/dev/stdin
 done
 unset RELAY_TOKEN_SECRET

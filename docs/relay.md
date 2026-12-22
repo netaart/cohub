@@ -54,17 +54,21 @@ since the link itself is the credential.
 ## Previews and machine tools
 
 See [Relay deployment](../deploy/relay/README.md) for the Actions workflow and DNS setup.
-Route `RELAY_URL`, its wildcard subdomains (port previews) and `/s/*` of the preview host to this Worker,
+Route `RELAY_URL`, its wildcard subdomains (port previews) and `/m/*` of the preview host to this Worker,
 with HTTPS and certificates covering each. For example, `relay.example.org` and `*.relay.example.org`. Use a dedicated domain that
 does not receive parent-domain application cookies. A workers.dev URL alone is not sufficient. Locally
 `127.0.0.1` uses `p-<uuid>.localhost` on the same port. Include the preview host in any embedding CSP.
 
-Space previews keep one address, `<preview host>/s/:spaceId/<path>`, wherever the Space runs. The Worker
-is routed in front of the API on `/s/*` there (`PREVIEW_HOST`) and passes requests on. For a Space a
-machine serves, the API checks the preview session and redirects to the same URL with a `__cohub_relay`
-token; the Worker keeps it in an HttpOnly cookie scoped to that Space's path, and HTML, scripts and Range
-requests then go directly through the tunnel. The machine checks the binding on every request, and a
-stale one returns to the API. Without the Worker in front, the API serves the redirected request itself.
+Every Space preview starts at the API, `<preview host>/s/:spaceId/<path>`, which checks the preview session.
+The API serves cloud Spaces itself; their previews never reach the relay. For a Space a machine serves, it
+redirects to `/m/:spaceId/<path>` on the same host with a `__cohub_relay` token. The Worker answers there
+(`PREVIEW_HOST`), keeps the token in an HttpOnly cookie scoped to that path, and HTML, scripts and Range
+requests then go directly through the tunnel. The machine checks the binding on every request. Without a
+usable token the Worker redirects back to `/s/`, where the API decides again; a token refused as soon as it
+was given leaves the API to serve the file, so the two never redirect in circles.
+
+Set `RELAY_PREVIEW_HOST` on the API to the preview host whose `/m/*` reaches the Worker. On any other preview
+host, or when it is unset, the API serves machine Spaces itself.
 
 Owners can list allowed ports (`ports:read`) and open a 10-minute preview at the root of a fresh origin.
 Keep the bootstrap URL private. The machine checks its allowlist on every request and dials the

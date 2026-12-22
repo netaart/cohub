@@ -31,7 +31,7 @@ function hasGo() {
   }
 }
 
-const relay = { url: "", secret: "machines-e2e-secret" };
+const relay = { url: "", secret: "machines-e2e-secret", previewHost: "" };
 const client = await createTestDatabase();
 const db = drizzle(client, { schema });
 mock.module("../src/db/index.js", { exports: { db } });
@@ -101,6 +101,7 @@ before(async () => {
   if (!hasGo()) return;
   mkdirSync(root);
   writeFileSync(join(root, "hello.txt"), "hello from the machine");
+  writeFileSync(join(root, "你好 1.txt"), "你好");
   execFileSync("go", ["build", "-o", join(work, "sandboxd"), "."], { cwd: fileURLToPath(new URL("../../sandbox", import.meta.url)), stdio: "inherit" });
 
   const app = new Hono().route("/api/machines", router).route("/", createPreviewRouter({
@@ -118,6 +119,7 @@ before(async () => {
   api = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
   await new Promise<void>((resolve) => api.once("listening", resolve));
   apiUrl = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
+  relay.previewHost = new URL(apiUrl).host;
 
   worker = await unstable_startWorker({
     config: fileURLToPath(new URL("../../relay/wrangler.toml", import.meta.url)),
@@ -197,31 +199,43 @@ test("a paired machine serves Spaces and runs commands that the agent, the web a
     site.close();
   }
 
-  // The preview host keeps one origin: the API redirects to it with a relay token, and the relay answers from the machine.
+  // Every preview starts at the API on /s/, which sends a machine Space's to the relay on /m/, on the same origin.
   const file = `${apiUrl}/s/${spaceId}/hello.txt`;
   const cookies = (response: { headers: { getSetCookie(): string[] } }) => response.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ");
-  const opened = await worker.fetch(`${file}?token=${createPreviewSessionToken({ userUuid: OWNER, spaceId })}`, { redirect: "manual" });
-  assert.equal(opened.status, 302);
+  const location = (response: { status: number; headers: { get(name: string): string | null } }) => {
+    assert.equal(response.status, 302);
+    return new URL(response.headers.get("location") as string, file);
+  };
+  const opened = await fetch(`${file}?v=1&token=${createPreviewSessionToken({ userUuid: OWNER, spaceId })}`, { redirect: "manual" });
   const session = cookies(opened);
-  const next = new URL(opened.headers.get("location") as string, file);
-  assert.equal(next.origin, apiUrl);
-  const served = await worker.fetch(next.href, { headers: { cookie: session } });
+  const next = location(opened);
+  assert.deepEqual([next.origin, next.pathname, next.searchParams.get("v"), next.searchParams.get("token")], [apiUrl, `/m/${spaceId}/hello.txt`, "1", null]);
+  const served = await worker.fetch(next.href);
   assert.equal(await served.text(), "hello from the machine");
   const cookie = cookies(served);
-  assert.match(served.headers.get("set-cookie") ?? "", new RegExp(`Path=/s/${spaceId}/;`));
-  const partial = await worker.fetch(file, { headers: { cookie, range: "bytes=0-4" } });
+  assert.match(served.headers.get("set-cookie") ?? "", new RegExp(`Path=/m/${spaceId}/;`));
+  const onMachine = `${apiUrl}/m/${spaceId}/hello.txt`;
+  const partial = await worker.fetch(onMachine, { headers: { cookie, range: "bytes=0-4" } });
   assert.deepEqual([partial.status, await partial.text()], [206, "hello"]);
-  // Without the relay in front of it, the API serves the file rather than redirecting again.
-  assert.equal(await (await fetch(next, { headers: { cookie: session } })).text(), "from api");
-  // A relay token opens only its own Space, and one for an earlier folder asks the API again.
-  assert.equal((await worker.fetch(`${apiUrl}/s/${randomUUID()}/hello.txt`, { headers: { cookie } })).status, 401);
-  const stale = signRelayToken(relay.secret, { kind: "preview", sub: OWNER, mid: machine.id, host: new URL(apiUrl).host, target: { space: spaceId, binding: "old" } }, 60).token;
-  const again = await worker.fetch(file, { headers: { cookie: `${session}; __Secure-cohub-preview=${stale}` }, redirect: "manual" });
-  assert.equal(new URL(again.headers.get("location") as string, file).pathname, `/s/${spaceId}/hello.txt`);
-  // A Space no machine serves stays with the API.
+  const named = location(await fetch(`${apiUrl}/s/${spaceId}/${encodeURIComponent("你好 1.txt")}`, { headers: { cookie: session }, redirect: "manual" }));
+  assert.equal(await (await worker.fetch(named.href)).text(), "你好");
+
+  // Without a token, with another Space's or with one for an earlier folder, the browser asks the API again.
+  assert.equal(location(await worker.fetch(`${onMachine}?v=1`, { redirect: "manual" })).href, `${file}?v=1`);
+  const other = randomUUID();
+  assert.equal(location(await worker.fetch(`${apiUrl}/m/${other}/hello.txt`, { headers: { cookie }, redirect: "manual" })).pathname, `/s/${other}/hello.txt`);
+  const stale = signRelayToken(relay.secret, { kind: "preview", sub: OWNER, mid: machine.id, host: relay.previewHost, target: { space: spaceId, binding: "old" } }, 60).token;
+  assert.equal(location(await worker.fetch(onMachine, { headers: { cookie: `__Secure-cohub-preview=${stale}` }, redirect: "manual" })).href, file);
+  // A token refused as soon as it was given ends at the API instead of going around.
+  const refused = location(await worker.fetch(`${onMachine}?__cohub_relay=${stale}`, { redirect: "manual" }));
+  assert.equal(await (await fetch(refused, { headers: { cookie: session }, redirect: "manual" })).text(), "from api");
+
+  // The API serves cloud Spaces, and machine Spaces on a preview host the relay is not on.
   const cloudSpace = await localSpace(OWNER, "Cloud");
-  const cloud = await worker.fetch(`${apiUrl}/s/${cloudSpace}/a.txt?token=${createPreviewSessionToken({ userUuid: OWNER, spaceId: cloudSpace })}`);
+  const cloud = await fetch(`${apiUrl}/s/${cloudSpace}/a.txt?token=${createPreviewSessionToken({ userUuid: OWNER, spaceId: cloudSpace })}`, { redirect: "manual" });
   assert.equal(await cloud.text(), "from api");
+  relay.previewHost = "";
+  assert.equal(await (await fetch(file, { headers: { cookie: session }, redirect: "manual" })).text(), "from api");
 
   const options = resolveSandboxConnectionOptions({ spaceId, sandbox: { ...sandbox, machineId: sandbox.machine_id }, signingKey: "unused", relay });
   await startSandboxWsClient({ spaceId, wsUrl: options.wsUrl, identity: "machines-e2e", headers: options.headers });

@@ -83,13 +83,15 @@ jobs:
           set -euo pipefail
           curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 --max-time 10 \
             "https://$RELAY_HOST/healthz" | jq -e '.ok == true and .protocol == 1'
-          # Every Space preview passes the Worker, which must still reach the API behind it.
-          status=$(curl --silent --show-error --retry 5 --retry-all-errors --retry-delay 5 --max-time 10 \
-            -o /dev/null -w '%{http_code}' "https://$PREVIEW_HOST/s/$(cat /proc/sys/kernel/random/uuid)/check")
-          if [[ "$status" != 401 ]]; then
-            echo "::error::Space previews on $PREVIEW_HOST do not reach the API (HTTP $status)."
-            exit 1
-          fi
+          # Without a token, the relay sends a machine Space's preview back to the API.
+          file="$(cat /proc/sys/kernel/random/uuid)/check"
+          for _ in {1..8}; do
+            target=$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{redirect_url}' "https://$PREVIEW_HOST/m/$file") || true
+            if [[ "$target" == "https://$PREVIEW_HOST/s/$file" ]]; then exit 0; fi
+            sleep 5
+          done
+          echo "::error::$PREVIEW_HOST/m/* does not reach the relay."
+          exit 1
       - name: Check port previews
         run: |
           host="p-$(cat /proc/sys/kernel/random/uuid).$RELAY_HOST"

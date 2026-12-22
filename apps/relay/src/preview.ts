@@ -78,30 +78,27 @@ export async function portPreview(request: Request, env: Env, url: URL) {
   return previewResponse(response);
 }
 
-const SPACE_PATH = /^\/s\/([0-9a-f-]{36})\/(.*)$/;
+const SPACE_PATH = /^\/m\/([0-9a-f-]{36})\/(.*)$/;
 
 /**
- * The preview host shows every Space's files. The API behind it checks who may see them, and sends a machine
- * Space's requests back with a token, whose bytes then come straight from the machine. Anything else goes to the API.
+ * A machine Space's files, on the preview host's `/m/*`. The API checks who may see them at `/s/*`, where every
+ * preview starts, and sends the browser here with a token. Without a usable one, the browser goes back to ask again.
  */
 export async function spacePreview(request: Request, env: Env, url: URL): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405 });
   const match = SPACE_PATH.exec(url.pathname);
-  if (!match || (request.method !== "GET" && request.method !== "HEAD")) return fetch(request);
+  if (!match) return new Response(null, { status: 404 });
   const [, spaceId, rawPath] = match as unknown as [string, string, string];
-  const cookie = (value: string, maxAge: number) =>
-    `${SPACE_COOKIE}=${value}; Path=/s/${spaceId}/; Secure; HttpOnly; SameSite=None; Partitioned; Max-Age=${maxAge}`;
-  const held = readCookie(request, SPACE_COOKIE);
-  if (url.searchParams.has("token")) {
-    // A new session: the API decides again who serves the Space, so what was decided before ends here.
-    const response = await fetch(request);
-    if (!held) return response;
-    const fresh = new Response(response.body, response);
-    fresh.headers.append("set-cookie", cookie("", 0));
-    return fresh;
-  }
   const granted = url.searchParams.get(PREVIEW_RELAY_PARAM);
-  const claims = await verifyRelayToken(granted ?? held ?? null, env.RELAY_TOKEN_SECRET);
-  if (claims?.kind !== "preview" || claims.host !== url.host || !("space" in claims.target) || claims.target.space !== spaceId) return fetch(request);
+  const askApi = () => {
+    // Left in place, the parameter has the API serve the file itself: the token it just gave did not work here.
+    if (granted !== null) url.searchParams.set(PREVIEW_RELAY_PARAM, "");
+    return new Response(null, { status: 302, headers: {
+      "cache-control": "private, no-store", "referrer-policy": "no-referrer", location: `/s/${spaceId}/${rawPath}${url.search}`,
+    } });
+  };
+  const claims = await verifyRelayToken(granted ?? readCookie(request, SPACE_COOKIE) ?? null, env.RELAY_TOKEN_SECRET);
+  if (claims?.kind !== "preview" || claims.host !== url.host || !("space" in claims.target) || claims.target.space !== spaceId) return askApi();
   let path: string;
   try {
     path = decodeURIComponent(rawPath);
@@ -110,10 +107,12 @@ export async function spacePreview(request: Request, env: Env, url: URL): Promis
   }
   const query = new URLSearchParams({ binding: claims.target.binding, path });
   const response = await read(request, env, claims.mid, `/preview?${query}`, "preview:space", spaceId);
-  if (response.status === 403 && !granted) {
+  if (response.status === 403) {
     // The Space may be served from another folder or machine by now, which the API knows.
     await response.body?.cancel();
-    return fetch(request);
+    return askApi();
   }
-  return previewResponse(response, granted ? { "set-cookie": cookie(granted, secondsLeft(claims.exp)) } : {});
+  return previewResponse(response, granted ? {
+    "set-cookie": `${SPACE_COOKIE}=${granted}; Path=/m/${spaceId}/; Secure; HttpOnly; SameSite=None; Partitioned; Max-Age=${secondsLeft(claims.exp)}`,
+  } : {});
 }

@@ -56,7 +56,7 @@ export type AppConfig = {
   configsSubpath: string;
   platformConfigRoot: string;
   /** The relay machines connect through; unset where machines are unavailable. */
-  relay?: { url: string; secret: string };
+  relay?: { url: string; secret: string; /** The preview host whose `/m/*` reaches the relay; the API serves machine Spaces itself elsewhere. */ previewHost?: string };
   generationApiKey?: string;
   generationBaseUrl?: string;
   rtcTurnKeyId?: string;
@@ -264,7 +264,7 @@ export const config: AppConfig = {
   configsSubpath: process.env.CONFIGS_SUBPATH ?? (env === "prod" ? "configs/prod" : "configs/dev"),
   platformConfigRoot: process.env.PLATFORM_CONFIG_ROOT ?? "/configs",
   relay: process.env.RELAY_URL?.trim() && process.env.RELAY_TOKEN_SECRET?.trim()
-    ? { url: process.env.RELAY_URL.trim(), secret: process.env.RELAY_TOKEN_SECRET.trim() }
+    ? { url: process.env.RELAY_URL.trim(), secret: process.env.RELAY_TOKEN_SECRET.trim(), previewHost: process.env.RELAY_PREVIEW_HOST?.trim() || undefined }
     : undefined,
   generationApiKey: process.env.GENERATION_API_KEY?.trim() || undefined,
   generationBaseUrl: process.env.GENERATION_BASE_URL?.trim() || undefined,

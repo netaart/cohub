@@ -12,7 +12,7 @@ export type Env = {
   RELAY_TOKEN_SECRET?: string;
   /** Where the relay reports machines connecting, what they serve and disconnecting; unset in isolated tests. */
   API_URL?: string;
-  /** The host of Space previews, whose `/s/*` is routed here in front of the API. */
+  /** The host of Space previews, whose `/m/*` is routed here; the API serves the rest of it. */
   PREVIEW_HOST?: string;
 };
 
@@ -209,13 +209,9 @@ async function peerRequest(request: Request, env: Env, url: URL, spaceId: string
 }
 
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    if (env.PREVIEW_HOST && url.host === env.PREVIEW_HOST) {
-      // Every Space's previews pass here, so a fault must leave them to the API.
-      ctx.passThroughOnException();
-      return spacePreview(request, env, url);
-    }
+    if (env.PREVIEW_HOST && url.host === env.PREVIEW_HOST) return spacePreview(request, env, url);
     if (/^p-[0-9a-f-]{36}\./.test(url.hostname)) return portPreview(request, env, url);
     const portsMatch = /^\/machines\/([0-9a-f-]{36})\/ports$/.exec(url.pathname);
     if (portsMatch) return ports(request, env, portsMatch[1] as string);
