@@ -4,6 +4,19 @@ All notable changes to Cohub are documented in this file.
 
 <!-- Generated from apps/web/src/lib/changelog/entries.json. Do not edit. -->
 
+## v2.141 — 2026-12-22
+
+- **Machines**: Pair a computer with `cohub machine up` and use `cohub machine serve` to turn a local folder into a Space. Files stay on the computer. A single outbound WebSocket connects all its Spaces to Cohub's Cloudflare Workers relay without opening an inbound port.
+- **Machine mentions and commands**: Type `@` in chat to select your own machine or one shared with you. Run commands from Library → Machines, `cohub run -m` or `client.machines` and watch their output live. Only share with people you trust: commands run as your local user, not just inside the folders you serve.
+- **File transfers and previews**: Copy individual files to and from allowed folders without overwriting existing files. Owners can also enable HTTP port previews or grant temporary access to screen snapshots, clicks and typing.
+- **Generation cost checks**: Platform and Space `generation.submit` hooks can now consider model costs, completed charges and pending quotes for the current Turn before allowing a request or asking for confirmation.
+- **Localized hook questions**: Prompt and generation hooks receive the user's language and the environment sent with the prompt. Generation hooks also report whether someone can answer.
+
+### Bug Fixes
+
+- After repeated disconnects, a local Turn that is still running shows as active again and can be stopped from Cohub.
+- Agent heartbeats no longer overwrite a local Space's online status. It now follows the computer's connection to the relay or Gateway.
+
 ## v2.140 — 2026-12-22
 
 - **App voice calls**: Apps can start full-duplex calls with `client.voice.startCall()`, choose a voice, supply context and run their own tools. Omit `sessionId` to keep only usage records.
