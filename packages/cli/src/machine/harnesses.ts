@@ -86,7 +86,14 @@ export async function runMachineHarnesses(pid: number, start = launch) {
       worker.checking = false;
     }
     if (stopping || workers.get(spaceId) !== worker) return;
-    const child = start(config.machineId, worker, env);
+    let child: ChildProcess;
+    try {
+      child = start(config.machineId, worker, env);
+    } catch (error) {
+      retry(worker);
+      log("WARN", "local Harnesses could not start; retrying", { spaceId, root, error: String(error) });
+      return;
+    }
     worker.child = child;
     worker.startedAt = Date.now();
     worker.startingUntil = Date.now() + STARTING_MS;

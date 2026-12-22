@@ -24,7 +24,8 @@ export function machineRuntimeAccess(spaceId: string) {
     if (!response.ok) {
       const { message } = await response.json().catch(() => ({})) as { message?: string };
       const reason = message ?? `HTTP ${response.status}`;
-      throw [401, 403, 404].includes(response.status) ? new AuthRequiredError(reason) : new Error(`Cannot sign this machine in: ${reason}`);
+      // A 404 is an API from before machines ran Harnesses, which may be updated while this runs.
+      throw [401, 403].includes(response.status) ? new AuthRequiredError(reason) : new Error(`Cannot sign this machine in: ${reason}`);
     }
     current = await response.json() as MachineRuntimeToken;
     return current.token;

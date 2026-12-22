@@ -464,7 +464,7 @@ export function registerMachine(program: Command): void {
       if (existing && !options.space) {
         if (jsonRequested(options)) return outJson({ spaceId: existing.id, root, machine: machine.name });
         ok(`${machine.name} already serves ${root}\n    ${runtimeWebUrl(existing.id)}`);
-        if (folder) await offerNativeSync(machine.id, existing.id, folder);
+        if (folder && !("owner" in machine)) await offerNativeSync(machine.id, existing.id, folder);
         return;
       }
       const identity = currentIdentityKey();
@@ -486,7 +486,7 @@ export function registerMachine(program: Command): void {
       }
       if (jsonRequested(options)) return outJson({ spaceId, root, machine: machine.name });
       ok(`${machine.name} serves ${root}\n    ${runtimeWebUrl(spaceId)}`);
-      if (folder) await offerNativeSync(machine.id, spaceId, folder);
+      if (folder && !("owner" in machine)) await offerNativeSync(machine.id, spaceId, folder);
       if ("owner" in machine) {
         process.stdout.write(`  ${machine.name} serves only folders it allows; if it refuses, ask ${userLabel(machine.owner)} to run \`cohub machine allow ${root}\` on it\n`);
       }

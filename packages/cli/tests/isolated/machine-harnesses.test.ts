@@ -9,6 +9,9 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { WebSocketServer } from "ws";
 import { endpointConfig } from "../fixtures/machine-config.js";
+import { machineIdentity } from "../../src/machine/runtime-access.js";
+import { piSessionDirectoryName } from "../../src/runtime/harnesses/pi.js";
+import { runtimeStateRoot, writeNativeConfig } from "../../src/runtime/native/config.js";
 
 const until = async (what: string, done: () => boolean, detail = () => "", ms = 20_000) => {
   for (const deadline = Date.now() + ms; !done();) {
@@ -27,12 +30,15 @@ test("a machine runs its owner's Harnesses in the folders it serves, and stops w
   const server = createServer((req, res) => {
     const spaceId = req.url?.split("/")[4] ?? "";
     asked.push(spaceId);
+    // An API from before machines ran Harnesses has no such route until it is updated.
+    if (spaceId === mine.spaceId && asked.filter((id) => id === spaceId).length === 1) return void res.writeHead(404).end();
     const allowed = req.headers["x-machine-credential"] === "chm_test" && spaceId === mine.spaceId;
     res.writeHead(allowed ? 200 : 403, { "content-type": "application/json" });
     res.end(JSON.stringify(allowed ? { token: "machine-token", expiresAt: new Date(Date.now() + 600_000).toISOString() } : { message: "no" }));
   });
   type Hello = { type: string; token: string; spaceId: string; capabilities: { harnesses: string[]; models: unknown[] } };
   const connected = new Map<string, Hello>();
+  const synced: unknown[] = [];
   const sockets = new WebSocketServer({ server });
   sockets.on("connection", (socket) => {
     let spaceId = "";
@@ -42,6 +48,11 @@ test("a machine runs its owner's Harnesses in the folders it serves, and stops w
         spaceId = frame.spaceId;
         connected.set(spaceId, frame);
         socket.send(JSON.stringify({ type: "runtime.ready", connectionId: crypto.randomUUID() }));
+      }
+      if (frame.type === "runtime.native") {
+        const { requestId, event } = frame as unknown as { requestId: string; event: { type: string; input: { turns: Array<{ turnId: string }> } } };
+        if (event.type === "ingest") synced.push(event.input);
+        socket.send(JSON.stringify({ type: "runtime.native.result", requestId, result: event.type === "ingest" ? { sessionId: crypto.randomUUID(), turns: event.input.turns.map(({ turnId }) => ({ turnId, status: "created" })) } : { turns: [] } }));
       }
       if (frame.type === "runtime.heartbeat") socket.send(JSON.stringify({ type: "runtime.heartbeat" }));
     });
@@ -68,6 +79,19 @@ test("a machine runs its owner's Harnesses in the folders it serves, and stops w
   const served = (...items: Served[]) => writeFileSync(spacesFile, JSON.stringify(items));
   served(mine, shared, refused);
 
+  // What agreeing to sync in `cohub machine serve` leaves, and a chat from the user's own terminal.
+  await writeNativeConfig(runtimeStateRoot(mine.spaceId, join(home, ".local", "state", "cohub", "runtime")), {
+    version: 2, identity: machineIdentity("m-1"), spaceId: mine.spaceId, root: mine.root, harnesses: ["pi"], enabledAt: new Date(Date.now() - 60_000).toISOString(), codexShared: false,
+  });
+  const chats = join(home, ".pi", "agent", "sessions", piSessionDirectoryName(mine.root));
+  mkdirSync(chats, { recursive: true });
+  const timestamp = new Date().toISOString(), chat = crypto.randomUUID();
+  writeFileSync(join(chats, `${chat}.jsonl`), [
+    { type: "session", version: 3, id: chat, cwd: mine.root, timestamp },
+    { type: "message", id: "u1", parentId: null, timestamp, message: { role: "user", content: "asked in the terminal" } },
+    { type: "message", id: "a1", parentId: "u1", timestamp, message: { role: "assistant", content: [{ type: "text", text: "answered" }], stopReason: "stop" } },
+  ].map((row) => `${JSON.stringify(row)}\n`).join(""));
+
   const sandboxd = spawn("/bin/sleep", ["60"]);
   const host = spawn(process.execPath, ["--import", "tsx", join(import.meta.dirname, "../../src/index.ts"), "machine", "harnesses", String(sandboxd.pid)], { env, cwd: join(import.meta.dirname, "../.."), stdio: ["ignore", "pipe", "inherit"] });
   let output = "";
@@ -91,6 +115,7 @@ test("a machine runs its owner's Harnesses in the folders it serves, and stops w
   assert.ok(asked.includes(shared.spaceId), "the owner's token is asked for each Space");
   assert.equal(asked.includes(refused.spaceId), false, "a folder no longer allowed runs nothing");
   assert.equal(connected.size, 1);
+  await until("synced the terminal chat", () => JSON.stringify(synced).includes("asked in the terminal"), () => output);
 
   served(shared);
   await until("stopped after unserve", () => !connected.has(mine.spaceId), () => output, 10_000);

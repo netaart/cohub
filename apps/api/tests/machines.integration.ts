@@ -361,8 +361,9 @@ test("a machine's Harness token opens only its owner's Space, only for what a Ru
   });
   assert.deepEqual(await (await app.request("/")).json(), [true, false, false, false]);
   const id = crypto.randomUUID();
-  assert.ok(machineRuntimeMayCall("POST", `/api/spaces/${id}/runtime/archives/prepare`));
-  assert.ok(machineRuntimeMayCall("GET", `/api/sessions/${id}/turns/${id}`));
+  for (const [method, path] of [["POST", `/api/spaces/${id}/runtime/archives/prepare`], ["POST", `/api/spaces/${id}/runtime/archives/commit`], ["GET", `/api/spaces/${id}/runtime/archives/${id}/${id}`], ["GET", `/api/sessions/${id}/turns`], ["GET", `/api/sessions/${id}/turns/${id}`], ["POST", `/api/sessions/${id}/turns/${id}/signed-urls`]] as const) {
+    assert.ok(machineRuntimeMayCall(method, path), path);
+  }
   for (const [method, path] of [["GET", "/api/me/machines"], ["POST", `/api/spaces/${id}/prompt`], ["DELETE", `/api/spaces/${id}`], ["GET", `/api/spaces/${id}/runtime/archives/../../../me`]] as const) {
     assert.equal(machineRuntimeMayCall(method, path), false, path);
   }
