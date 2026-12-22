@@ -33,14 +33,16 @@ function releaseInputs() {
 async function request(path: string, body?: object) {
   const response = await fetch(api + path, {
     method: body ? "POST" : "GET",
-    headers: { Authorization: `token ${required("GITEA_PAT")}`, "Content-Type": "application/json" },
+    headers: { Authorization: `token ${required("DEPLOY_TOKEN")}`, "Content-Type": "application/json" },
     body: body && JSON.stringify(body),
     redirect: "error",
     signal: AbortSignal.timeout(15_000),
   });
   if (!body && [429, 500, 502, 503, 504].includes(response.status)) return null;
   if (!response.ok) {
-    const hint = [401, 403, 404].includes(response.status) ? ": check GITEA_PAT access to cohub-deploy Actions and deploy.yml" : "";
+    const hint = [401, 403, 404].includes(response.status)
+      ? ": check DEPLOY_TOKEN (write:repository, private cohub-deploy access and Actions write permission)"
+      : "";
     throw new Error(`Gitea HTTP ${response.status}${hint}`);
   }
   return response.json();
