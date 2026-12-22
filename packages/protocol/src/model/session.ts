@@ -185,6 +185,7 @@ export type SessionRecord = {
   title: string | null;
   source: string | null;
   initiator?: SessionInitiator;
+  originInitiator?: SessionInitiator;
   status: string | null;
   activeTurn?: SessionActiveTurn | null;
   activeTurnSequence?: number;

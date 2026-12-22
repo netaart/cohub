@@ -59,6 +59,11 @@ export function getSessionDomainServices(input: {
         affectedLabelIds,
       });
     },
+    onSessionHumanJoined: async ({ spaceId, sessionId, affectedLabelIds }) => {
+      void scheduleSessionSnapshot(sessionId);
+      if (affectedLabelIds.length === 0) return;
+      await dispatchLabelAssignmentsUpdated({ spaceId, resourceType: "session", resourceRef: sessionId, sessionId, affectedLabelIds });
+    },
     onSessionUnarchived: async ({ spaceId, sessionId, labelId }) => {
       void scheduleSessionSnapshot(sessionId);
       await dispatchLabelAssignmentsUpdated({ spaceId, resourceType: "session", resourceRef: sessionId, sessionId, affectedLabelIds: [labelId] });

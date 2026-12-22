@@ -413,6 +413,7 @@ export type RealtimeSessionRecord = Pick<
   | "title"
   | "source"
   | "initiator"
+  | "originInitiator"
   | "status"
   | "activeTurn"
   | "activeTurnSequence"

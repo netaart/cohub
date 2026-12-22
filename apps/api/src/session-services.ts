@@ -9,6 +9,7 @@ import { expandPromptTemplate, type LoadPromptTemplatesOptions, type ExpandedPro
 import { expandSkillCommand, type ExpandedSkill, type LoadSkillsOptions } from "./skills.js";
 import { recoverSpaceSandbox } from "./space-sandboxes.js";
 import { announceRecordedUserMessage, assignSessionUserLabelsAndDispatch, getSpaceSessionById, getSpaceById } from "./space-sessions.js";
+import { publishSessionHumanJoined } from "./session-initiator.js";
 import { touchSpaceActivity } from "./space-activity.js";
 import { publishSessionArchiveChange } from "./session-archive.js";
 import { dispatchSessionUpdated, dispatchTurnCreated } from "./realtime-events.js";
@@ -107,6 +108,7 @@ export function getSessionDomainServices(input?: {
       await dispatchSessionUpdated({ session, changed });
     },
     onSessionParticipantsUpdated: assignSessionUserLabelsAndDispatch,
+    onSessionHumanJoined: publishSessionHumanJoined,
     onSessionUnarchived: (unarchived) => publishSessionArchiveChange({ ...unarchived, archived: false }),
     onUserMessageRecorded: announceRecordedUserMessage,
     agentTurnQueue: {

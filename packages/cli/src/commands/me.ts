@@ -36,7 +36,7 @@ export function registerMe(program: Command): void {
     .description("List sessions you created across all spaces (archived sessions are hidden by default)")
     .option("--limit <n>", "Maximum number of sessions (default 20)")
     .option("--cursor <cursor>", "Pagination cursor from a previous result")
-    .option("--initiator <kinds>", `Only sessions started by these, comma-separated: ${SESSION_INITIATORS.join(", ")}`)
+    .option("--initiator <kinds>", `Only sessions of these initiators, comma-separated (a session a human joined is human): ${SESSION_INITIATORS.join(", ")}`)
     .option("--source <kinds>", "Only sessions from these sources, comma-separated, e.g. web,desktop,cli")
     .option("--archived", "List only archived sessions")
     .option("--all", "Include archived sessions")

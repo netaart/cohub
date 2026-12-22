@@ -1,3 +1,5 @@
+import { readSessionInitiator, SESSION_HUMAN_JOINED_AT_META_KEY, type SessionInitiator } from "@cohub/protocol/model";
+
 const normalizeRecord = (value: unknown): Record<string, unknown> =>
   value && typeof value === "object" && !Array.isArray(value) ? { ...(value as Record<string, unknown>) } : {};
 
@@ -7,6 +9,7 @@ export const inheritSessionMetaForFork = (meta: unknown): Record<string, unknown
   delete inherited.origin;
   delete inherited.requestSource;
   delete inherited.nativeSync;
+  delete inherited[SESSION_HUMAN_JOINED_AT_META_KEY];
   return inherited;
 };
 
@@ -109,3 +112,13 @@ export const addSessionParticipantMeta = (
   userUuid: string | null | undefined,
   now = new Date(),
 ): Record<string, unknown> => setSessionParticipantsMeta(meta, [...readSessionParticipantUserUuids(meta), userUuid], now);
+
+export const addSessionTurnMeta = (
+  session: { source: string | null; meta: unknown },
+  turn: { userUuid: string | null | undefined; initiator: SessionInitiator | null },
+  now = new Date(),
+): { meta: Record<string, unknown>; humanJoined: boolean } => {
+  const meta = addSessionParticipantMeta(session.meta, turn.userUuid, now);
+  const humanJoined = turn.initiator === "human" && readSessionInitiator(session) !== "human";
+  return { meta: humanJoined ? { ...meta, [SESSION_HUMAN_JOINED_AT_META_KEY]: now.toISOString() } : meta, humanJoined };
+};

@@ -322,6 +322,7 @@ export {
   isSessionInitiator,
   isSessionSourceKey,
   readSessionInitiator,
+  readSessionOriginInitiator,
   readTurnInitiator,
   resolveSessionSourceKey,
   SESSION_INITIATOR_LABEL_SYSTEM_KEY_PREFIX,

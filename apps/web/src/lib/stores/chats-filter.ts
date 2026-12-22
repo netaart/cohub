@@ -6,6 +6,7 @@ import {
 	isSessionInitiator,
 	isSessionSourceKey,
 	readSessionInitiator,
+	readSessionOriginInitiator,
 	resolveSessionSourceKey,
 	SESSION_SOURCE_NAMES,
 	type SessionInitiator,
@@ -87,7 +88,7 @@ export function sessionAttributionName(
 		Partial<Pick<SessionRecord, "meta" | "initiator">>,
 	locale: Locale,
 ): string | null {
-	if (readSessionInitiator(session) === "agent")
+	if (readSessionOriginInitiator(session) === "agent")
 		return sessionInitiatorName("agent", locale);
 	const source = resolveSessionSourceKey(session.source);
 	return APP_SESSION_SOURCES.has(source) ? null : chatsKindName(source, locale);
@@ -107,10 +108,13 @@ export type SessionEventRecord = Partial<SessionRecord> & {
 	spaceId: string;
 };
 
-function matchesKind(session: SessionEventRecord, kind: ChatsKind) {
-	return isSessionInitiator(kind)
-		? readSessionInitiator(session) === kind
-		: resolveSessionSourceKey(session.source) === kind;
+function kindFit(session: SessionEventRecord, kind: ChatsKind): LiveFit {
+	if (!isSessionInitiator(kind))
+		return resolveSessionSourceKey(session.source) === kind ? "in" : "keep";
+	const initiator = readSessionInitiator(session);
+	if (initiator === kind) return "in";
+	// A Session only ever becomes human, so a human one has left the other initiator lists.
+	return initiator === "human" ? "out" : "keep";
 }
 
 export function sessionFit(
@@ -131,7 +135,7 @@ export function sessionFit(
 		if (!listed) return participants ? "out" : "keep";
 	}
 	if (!filter.kind || filter.archived) return "in";
-	return matchesKind(session, filter.kind) ? "in" : "keep";
+	return kindFit(session, filter.kind);
 }
 
 export function sameChatsFilter(a: ChatsFilter, b: ChatsFilter) {
