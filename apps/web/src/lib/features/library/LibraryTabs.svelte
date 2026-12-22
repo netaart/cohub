@@ -68,7 +68,7 @@ function open(event: MouseEvent, entity: LibraryEntity) {
 			class={variant === "rail"
 				? `flex h-8 w-8 items-center justify-center rounded-[6px] transition-colors duration-100 ${active ? "bg-bg-active text-text-primary" : "text-text-tertiary hover:bg-bg-hover hover:text-text-secondary"}`
 				: variant === "sidebar"
-					? `flex h-7 items-center justify-center rounded-[5px] text-[12px] transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 ${active ? "min-w-0 flex-1 bg-bg-primary px-2 font-medium text-text-primary shadow-[0_1px_2px_rgb(0_0_0/0.08)]" : "w-7 shrink-0 text-text-tertiary hover:bg-bg-hover hover:text-text-secondary"}`
+					? `flex h-7 items-center justify-center rounded-[5px] text-[12px] transition-colors duration-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand/35 ${active ? "shrink-0 grow bg-bg-primary px-1.5 font-medium text-text-primary shadow-[0_1px_2px_rgb(0_0_0/0.08)]" : "w-7 min-w-5.5 text-text-tertiary hover:bg-bg-hover hover:text-text-secondary"}`
 					: `shrink-0 truncate text-[15px] tracking-tight transition-colors duration-100 ${active ? "font-semibold text-text-primary" : "font-medium text-text-tertiary hover:text-text-secondary"}`}
 		>
 			{#if variant === "rail"}
