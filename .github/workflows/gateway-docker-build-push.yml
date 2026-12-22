@@ -9,6 +9,8 @@ on:
     paths:
       - 'apps/gateway/**'
       - 'packages/**'
+      - '.github/workflows/gateway-docker-build-push.yml'
+      - '.github/scripts/gateway-dev.py'
   workflow_dispatch:
 
 permissions:
@@ -24,8 +26,7 @@ jobs:
     if: ${{ !startsWith(github.ref, 'refs/tags/') || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-latest
     outputs:
-      image_tag: ${{ steps.meta.outputs.tags }}
-      image_version: ${{ steps.meta.outputs.version }}
+      image_digest: ${{ steps.build.outputs.digest }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -80,6 +81,7 @@ jobs:
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -95,26 +97,21 @@ jobs:
     needs: build-and-push
     if: ${{ github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
-    env:
-      IMAGE_TAG: ${{ needs.build-and-push.outputs.image_version }}
+    timeout-minutes: 13
+    concurrency:
+      group: gateway-dev-release
+      cancel-in-progress: false
     steps:
-      - name: Setup kubectl
-        uses: azure/setup-kubectl@v5
+      - uses: actions/checkout@v7
         with:
-          version: 'v1.30.0'
-
-      - name: Configure kubectl
-        run: |
-          mkdir -p ~/.kube
-          echo "${{ secrets.KUBECONFIG_DEV }}" | base64 -d > ~/.kube/config
-
-      - name: Deploy to Dev
-        run: |
-          kubectl set image statefulset/cohub-gateway-dev cohub-gateway-dev=${{ env.REGISTRY }}/${{ env.NAMESPACE }}/${{ env.IMAGE_NAME }}:${{ env.IMAGE_TAG }} -n cohub-dev
-
-      - name: Verify deployment
-        run: |
-          kubectl rollout status statefulset/cohub-gateway-dev -n cohub-dev --timeout=300s
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Deploy Gateway Dev and wait for rollout
+        env:
+          GITEA_DEPLOY_TOKEN: ${{ secrets.GITEA_DEPLOY_TOKEN }}
+          IMAGE_DIGEST: ${{ needs.build-and-push.outputs.image_digest }}
+          RELEASE_MODE: deploy
+        run: python3 .github/scripts/gateway-dev.py
 
   deploy-prod:
     needs: build-and-push
