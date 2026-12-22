@@ -23,6 +23,7 @@ export type RealtimeAuthResult =
   | {
       ok: false;
       status: 401 | 403;
+      unavailable?: boolean;
       error: {
         message: string;
         type: "authentication_error";
@@ -78,6 +79,7 @@ export const authenticateRealtimeToken = async (input: { token: string }): Promi
     return {
       ok: false,
       status: response?.status === 403 ? 403 : 401,
+      unavailable: !response || response.status === 429 || response.status >= 500,
       error: {
         message: response?.status === 403 ? "Forbidden" : "Unauthorized",
         type: "authentication_error",

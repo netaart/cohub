@@ -76,7 +76,7 @@ Holding the microphone button in a Session's composer starts a full-duplex voice
 
 The browser talks to the gateway at `/voice-call/ws`: JSON text frames for control and captions, binary frames for audio (16 kHz PCM16 up, 24 kHz PCM16 down). The gateway reuses `VOLC_ASR_API_KEY`.
 
-The gateway holds no permission logic. It forwards the client's bearer to the API's internal voice-call routes, which resolve it the way the internal prompt route does: an App token narrows the account to that App's grants, and an ended App token is refused instead of falling back to the account. Rounds are recorded on the Turn with the App's `attribution`. App tokens live an hour, so the gateway asks the client for a fresh one (`{ type: "token" }`) two minutes before it expires and ends the call if none arrives.
+The gateway holds no permission logic. It forwards the client's bearer to the API's internal voice-call routes, which resolve it the way the internal prompt route does: an App token narrows the account to that App's grants, and an ended App token is refused instead of falling back to the account. Rounds are recorded on the Turn with the App's `attribution`. App tokens live an hour, so the gateway asks the client for a fresh one (`{ type: "token" }`) two minutes before it expires and ends the call if none arrives or the new one is refused. While the API cannot answer, the gateway keeps checking that same token until the old one expires.
 
 A call is held in a Space, with or without a Session.
 

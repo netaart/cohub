@@ -27,6 +27,7 @@ import { VoiceCallRounds } from "./rounds.js";
 import { AGENT_STARTED, AGENT_TOOLS, AgentTasks, CHECK_AGENT } from "./agent-tools.js";
 import { ClientTools, voiceCallToolsSchema } from "./client-tools.js";
 import { SeeduplexSession, type SeeduplexUsage } from "./seeduplex.js";
+import { authorizeTokenRenewal } from "./token-renewal.js";
 
 const logger = createLogger({ serviceName: "cohub-gateway" });
 
@@ -187,23 +188,21 @@ export const handleVoiceCallConnection = (socket: WebSocket) => {
   const renewToken = async (next: string) => {
     if (!call || !awaitingToken) return;
     awaitingToken = false;
-    const target = call;
-    const unauthorized = () => void end({ code: "unauthorized", message: "Sign in again to keep talking" });
-    const auth = await authenticateRealtimeToken({ token: next });
+    const { attribution, ...target } = call;
+    const renewed = await authorizeTokenRenewal({ ...target, token: next, expiresAt: tokenExpiresAt ?? 0 }, {
+      stopped: () => ending !== null,
+      onRetry: (error) => logger.warn("[VoiceCall] token renewal will retry", { callId, error: errorMessage(error) }),
+    });
     if (ending) return;
-    if (!auth.ok || auth.user.uuid !== target.userId || (auth.appSessionExpiresAt ?? 0) <= (tokenExpiresAt ?? 0)) return unauthorized();
-    const grant = await openVoiceCall({ userId: target.userId, token: next, spaceId: target.spaceId, sessionId: target.sessionId }).catch((error: unknown) => error);
-    if (ending) return;
-    if (grant instanceof VoiceCallApiError && grant.status < 500) return unauthorized();
-    if (grant instanceof Error) throw grant;
-    const renewed = grant as VoiceCallGrant;
-    if (attributedApp(renewed.attribution) !== attributedApp(target.attribution)) return unauthorized();
-    if (renewed.delegate !== delegate) {
-      delegate = renewed.delegate;
+    if (!renewed || attributedApp(renewed.grant.attribution) !== attributedApp(attribution)) {
+      return void end({ code: "unauthorized", message: "Sign in again to keep talking" });
+    }
+    if (renewed.grant.delegate !== delegate) {
+      delegate = renewed.grant.delegate;
       provider?.setTools(allTools());
     }
     token = next;
-    tokenExpiresAt = auth.appSessionExpiresAt;
+    tokenExpiresAt = renewed.expiresAt;
     scheduleRenewal();
   };
 
