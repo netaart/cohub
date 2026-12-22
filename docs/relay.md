@@ -57,7 +57,7 @@ See [Relay deployment](../deploy/relay/README.md) for the Actions workflow and D
 Route `RELAY_URL`, its wildcard subdomains (port previews) and `/s/*` of the preview host to this Worker,
 with HTTPS and certificates covering each. For example, `relay.example.org` and `*.relay.example.org`. Use a dedicated domain that
 does not receive parent-domain application cookies. A workers.dev URL alone is not sufficient. Locally
-`127.0.0.1` uses `p-<uuid>.localhost` on the same port. Include the preview wildcard in any embedding CSP.
+`127.0.0.1` uses `p-<uuid>.localhost` on the same port. Include the preview host in any embedding CSP.
 
 Space previews keep one address, `<preview host>/s/:spaceId/<path>`, wherever the Space runs. The Worker
 is routed in front of the API on `/s/*` there (`PREVIEW_HOST`) and passes requests on. For a Space a

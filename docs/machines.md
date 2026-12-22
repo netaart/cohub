@@ -101,8 +101,9 @@ send the machine a `runs` frame. sandboxd then syncs: it reports the runs it has
 and the API answers what to start and stop. sandboxd also syncs every 2 minutes and on each connect,
 so nothing waits on the frame.
 
-sandboxd runs each command with `bash -lc`, so a login service finds the same `PATH` as a terminal (Git Bash on Windows; `sh -c` fallback on Unix) in the home folder of the user it runs as, as that user,
-unconfined, with no time limit. It writes the whole output to a log in its cache
+sandboxd runs each command with `bash -lc` (Git Bash on Windows; `sh -c` fallback on Unix) in the home
+folder of the user it runs as, as that user. `PATH` comes from the bash login files, not from zsh's or an
+interactive `.bashrc`. Commands run unconfined, with no time limit. It writes the whole output to a log in its cache
 (`~/.cache/cohub/machine/runs/<id>.log` on Linux, the last 100 runs, up to 1 GiB each) and reports the
 end with its exit code and the last 64 KiB of output, which the Task Run keeps. The output never passes
 through the API: `GET /machines/:machineId/runs/:runId/output?offset=` on the relay streams the log from
