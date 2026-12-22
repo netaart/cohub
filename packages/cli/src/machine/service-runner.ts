@@ -5,6 +5,7 @@ import { uptime } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { endpointConfigPath } from "../auth.js";
+import { ensureSandboxdBinary, isDownloadedSandboxd } from "../commands/sandboxd-binary.js";
 import { packagePath } from "../package-paths.js";
 import { currentApiUrl, machineConfigPath, machineLogPath, readMachineConfig, runningMachinePid } from "./local.js";
 import { readService, serviceDefinition, serviceTarget } from "./service-platform.js";
@@ -129,10 +130,12 @@ export async function superviseMachine(profile: string, key: string, binary: str
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
   try {
+    // An updated CLI brings its own sandboxd; offline, the installed one still serves.
+    const current = isDownloadedSandboxd(binary) ? await ensureSandboxdBinary().catch(() => binary) : binary;
     let backoff = 1000;
     while (allowed() && !runningMachinePid()) {
       const started = Date.now();
-      const { child, exited } = startChild(binary);
+      const { child, exited } = startChild(current);
       active = child;
       const code = await exited;
       active = undefined;

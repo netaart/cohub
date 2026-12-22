@@ -1,26 +1,22 @@
-import { rmSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import type { Command } from "commander";
-import { writePrivateJson } from "../auth.js";
 import { createClient } from "../client.js";
-import { error, formatLocalDateTime, handleHttp, ok } from "../output.js";
-import { machineConfigPath, type MachineConfig } from "./local.js";
+import { error, handleHttp, ok } from "../output.js";
+import { allowDisplay, denyDisplay, type MachineConfig } from "./local.js";
 
 export function registerMachineDisplay(cmd: Command, local: () => MachineConfig, confirm: (notice: string, question: string, yes: undefined) => Promise<void>) {
   const display = cmd.command("display").description("View and control your computer's primary screen");
-  const grantPath = () => `${machineConfigPath()}.display.json`;
 
-  display.command("enable").description("Allow the owner to view and control this screen for one hour").action(async () => {
+  display.command("enable").description("Allow the owner to view and control this screen, as pairing does").action(async () => {
     if (!process.stdin.isTTY || !process.stdout.isTTY || process.env.COHUB_EXECUTION_TOKEN) error("Enable screen control in a local interactive terminal");
     const { machineId, name } = local();
-    await confirm(`The Cohub owner of ${name} can see this screen, click and type as you for one hour.`, "Allow screen control?", undefined);
-    const until = Date.now() + 3_600_000;
-    writePrivateJson(grantPath(), { machineId, until });
-    ok(`Screen control enabled until ${formatLocalDateTime(until)}. Stop with \`cohub machine display disable\``);
+    await confirm(`The Cohub owner of ${name} can see this screen, click and type as you until you turn this off.`, "Allow screen control?", undefined);
+    allowDisplay(machineId);
+    ok("Screen control enabled. Turn it off with `cohub machine display disable`");
   });
 
   display.command("disable").description("Stop screen access on this computer now").action(() => {
-    rmSync(grantPath(), { force: true });
+    denyDisplay();
     ok("Screen control disabled");
   });
 

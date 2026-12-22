@@ -4,14 +4,16 @@ import { arch, platform, userInfo } from "node:os";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { CohubHttpClient, type Machine, type MachineRun, type Machines, type MachineSpace, type MachineUser, type SharedMachine } from "@neta-art/cohub";
-import type { Command } from "commander";
+import { type Command, Option } from "commander";
 import { readAuthSession } from "../auth.js";
 import { createClient } from "../client.js";
 import {
+  allowDisplay,
   allowMachineRoot,
   currentApiUrl,
   disallowMachineRoot,
   detectHostname,
+  displayAllowed,
   forgetLocalMachine,
   formatMachineLog,
   machineConfigPath,
@@ -28,7 +30,7 @@ import {
 import { registerMachineDisplay } from "../machine/display.js";
 import { registerMachineCopy } from "../machine/copy.js";
 import { machineBasename, normalizeMachineRoot } from "../machine/root.js";
-import { registerMachineService } from "../machine/service.js";
+import { registerMachineService, removeService, serviceAllowed, serviceInstalled, startService } from "../machine/service.js";
 import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok } from "../output.js";
 import { runtimeWebUrl } from "../runtime/presentation.js";
 import { getRuntimeSpaceBinding } from "../runtime/space-binding.js";
@@ -137,8 +139,14 @@ async function confirm(notice: string, question: string, yes: boolean | undefine
   error("Cancelled");
 }
 
-const consentToPairing = (yes: boolean | undefined) => confirm(
-  `Cohub's agents will run commands on this computer as ${userInfo().username}, with that user's access to all of its files. Cohub serves only folders you allow, but commands are not confined to them.`,
+type PairingChoices = { yes?: boolean; display: boolean; service: boolean };
+
+const consentToPairing = ({ yes, display, service }: PairingChoices) => confirm(
+  [
+    `Cohub's agents will run commands on this computer as ${userInfo().username}, with that user's access to all of its files. Cohub serves only folders you allow, but commands are not confined to them.`,
+    display && "The machine's owner can view this screen, click and type on it.",
+    service && "Cohub starts with this computer and runs in the background.",
+  ].filter(Boolean).join("\n"),
   "Pair this computer?",
   yes,
 );
@@ -200,15 +208,32 @@ async function runInForeground(sandboxd: string, config: MachineConfig): Promise
   return code;
 }
 
-function updatePort(value: string, allow: boolean) {
+/** Starts the machine as a login service; null where this computer has none to offer, as in a container. */
+async function tryService(sandboxd: string) {
+  try {
+    return await startService(sandboxd);
+  } catch (err) {
+    const reason = (err instanceof Error ? err.message : String(err)).trim().split("\n").at(-1);
+    process.stdout.write(`Cannot start automatically on this computer: ${reason}\n`);
+    return null;
+  }
+}
+
+async function updatePort(value: string, allow: boolean, name: string | undefined) {
   const port = Number(value);
   if (!/^\d{1,5}$/.test(value) || port < 1 || port > 65535) return error("Expected a port between 1 and 65535");
+  const done = `${allow ? "Allowed" : "No longer allowed"}: http://localhost:${port}`;
+  if (name) {
+    const { machines } = createClient();
+    await (allow ? machines.allowPort(name, port) : machines.disallowPort(name, port)).catch(handleHttp);
+    return ok(`${done} on ${name}`);
+  }
   const config = requireLocalMachine();
   const ports = new Set(config.ports);
   if (allow) ports.add(port);
   else ports.delete(port);
   writeMachineConfig({ ...config, ports: [...ports].sort((a, b) => a - b) });
-  ok(`${allow ? "Allowed" : "No longer allowed"}: http://localhost:${port}`);
+  ok(done);
 }
 
 export function registerMachine(program: Command): void {
@@ -250,20 +275,26 @@ export function registerMachine(program: Command): void {
 
   cmd
     .command("up")
-    .description("Pair this computer if needed, then serve its Spaces")
+    .description("Pair this computer if needed, then keep it serving in the background, also after a restart")
     .option("--pair <code>", "Pair with a code from Library → Machines or `cohub machine pair`")
     .option("--allow-root <dir>", "Let Cohub serve this folder and everything in it (repeatable)", (dir: string, dirs: string[]) => [...dirs, dir], [] as string[])
-    .option("-d, --detach", "Run in the background")
+    .option("-d, --detach", "Run in the background without starting automatically")
+    .addOption(new Option("--foreground", "Run in this terminal until Ctrl-C").conflicts("detach"))
+    .option("--no-display", "Pair without letting the owner view and control this screen")
     .option("-y, --yes", "Pair without asking")
-    .action(async (options: { pair?: string; allowRoot: string[]; detach?: boolean; yes?: boolean }) => {
+    .action(async (options: { pair?: string; allowRoot: string[]; detach?: boolean; foreground?: boolean; display: boolean; yes?: boolean }) => {
+      const service = serviceAllowed() && !options.detach && !options.foreground;
       let config = readMachineConfig();
       if (config && config.apiUrl !== currentApiUrl()) error(`This machine is paired with ${config.apiUrl}`, `Switch to that endpoint, or remove ${machineConfigPath()} to pair again`);
       if (config && options.pair) error(`This machine is already paired as ${config.name}`, "Remove it with `cohub machine rm` first to pair it again");
       const allowed = await Promise.all(options.allowRoot.map(localFolder));
       if (!config) {
-        await consentToPairing(options.yes);
+        // A Chat's command may pair a computer, but only its user may share the screen.
+        const display = options.display && !process.env.COHUB_EXECUTION_TOKEN;
+        await consentToPairing({ yes: options.yes, display, service });
         config = await pairThisMachine(options.pair).catch(handleHttp);
-        process.stdout.write(`Paired as ${config.name}\n`);
+        if (display) allowDisplay(config.machineId);
+        process.stdout.write(`Paired as ${config.name}${display ? ". You can view and control its screen from Cohub; `cohub machine display disable` stops that" : ""}\n`);
       }
       for (const root of allowed) {
         config = allowMachineRoot(config, root);
@@ -272,22 +303,30 @@ export function registerMachine(program: Command): void {
       const running = runningMachinePid();
       if (running) {
         process.stdout.write(`${config.name} is already serving in the background (pid ${running}). Stop it with \`cohub machine down\`\n`);
+        // Restarting would end the commands it runs, so the service takes over from the next start.
+        if (service && !serviceInstalled()) {
+          const started = await tryService(await ensureSandboxdBinary());
+          if (started) process.stdout.write(`From now on it also starts ${started.starts}\n`);
+        }
         return;
       }
       const sandboxd = await ensureSandboxdBinary({ onStatus: (message) => process.stderr.write(`${message}\n`) });
-      if (options.detach) {
-        const started = startMachineInBackground(sandboxd);
-        const { state, code, log } = await waitForBackgroundMachine(started);
-        if (state === "exited") machineExited(code, log);
-        const waiting = state === "connecting" ? log.map(formatMachineLog).filter(Boolean).at(-1) : null;
-        process.stdout.write(state === "connected"
-          ? `${config.name} is serving in the background (pid ${started.pid})\n  Logs  ${machineLogPath()}\n`
-          : `${config.name} started in the background (pid ${started.pid}) and is still connecting${waiting ? `: ${waiting}` : ""}\n  Logs  ${machineLogPath()}\n`);
+      if (options.foreground) {
+        const code = await runInForeground(sandboxd, config);
+        if (code === 3) machineExited(code, []);
+        process.exitCode = code;
         return;
       }
-      const code = await runInForeground(sandboxd, config);
-      if (code === 3) machineExited(code, []);
-      process.exitCode = code;
+      const started = service ? await tryService(sandboxd) : null;
+      const machine = started?.machine ?? startMachineInBackground(sandboxd);
+      const { state, code, log } = await waitForBackgroundMachine(machine);
+      if (state === "exited") machineExited(code, log);
+      const waiting = state === "connecting" ? log.map(formatMachineLog).filter(Boolean).at(-1) : null;
+      process.stdout.write([
+        state === "connected" ? `${config.name} is serving in the background` : `${config.name} started in the background and is still connecting${waiting ? `: ${waiting}` : ""}`,
+        started ? `  Starts ${started.starts}; turn that off with \`cohub machine service uninstall\`` : "  Run `cohub machine up` again after this computer restarts",
+        `  Logs  ${machineLogPath()}\n`,
+      ].join("\n"));
     });
 
   cmd
@@ -300,7 +339,7 @@ export function registerMachine(program: Command): void {
         return;
       }
       await stopMachine(pid);
-      ok("Stopped");
+      ok(serviceInstalled() ? "Stopped until this computer restarts or you run `cohub machine up`" : "Stopped");
     });
 
   cmd
@@ -311,7 +350,7 @@ export function registerMachine(program: Command): void {
       const config = readMachineConfig();
       const pid = runningMachinePid();
       const machine = config ? (await createClient().machines.list().catch(handleHttp)).machines.find((item) => item.id === config.machineId) ?? null : null;
-      if (jsonRequested(options)) return outJson({ paired: Boolean(config), name: config?.name ?? null, pid, allowed: config?.roots ?? [], machine });
+      if (jsonRequested(options)) return outJson({ paired: Boolean(config), name: config?.name ?? null, pid, allowed: config?.roots ?? [], ports: config?.ports ?? [], display: config ? displayAllowed(config.machineId) : false, machine });
       if (!config) return void process.stdout.write("Not paired. Run `cohub machine up`\n");
       if (!machine) return error(`${config.name} was removed from Cohub`, `Remove ${machineConfigPath()} and run \`cohub machine up\` to pair again`);
       process.stdout.write(`${machine.name}  ${machineState(machine)}  ${pid ? `background pid ${pid}` : "not running in the background"}\n`);
@@ -319,17 +358,21 @@ export function registerMachine(program: Command): void {
       printRuns(machine, "  ");
       if (machine.grants.length) process.stdout.write(`Shared with ${machine.grants.map((grant) => userLabel(grant.user)).join(", ")}\n`);
       process.stdout.write(config.roots.length ? `Allowed folders\n${config.roots.map((root) => `  ${root}\n`).join("")}` : "No folders allowed yet. Allow one with `cohub machine allow <dir>`\n");
+      if (config.ports?.length) process.stdout.write(`Allowed ports\n  ${config.ports.join(", ")}\n`);
+      process.stdout.write(displayAllowed(config.machineId) ? "Screen control on\n" : "Screen control off. Turn it on with `cohub machine display enable`\n");
     });
 
   cmd
     .command("allow-port <port>")
-    .description("Allow the owner to preview a local HTTP server on this computer through the relay")
-    .action((value: string) => updatePort(value, true));
+    .description("Let the owner preview a local HTTP server on this computer through the relay")
+    .option("-m, --machine <name>", "Another of your machines")
+    .action((value: string, options: { machine?: string }) => updatePort(value, true, options.machine));
 
   cmd
     .command("disallow-port <port>")
     .description("Stop allowing previews of this local port")
-    .action((value: string) => updatePort(value, false));
+    .option("-m, --machine <name>", "Another of your machines")
+    .action((value: string, options: { machine?: string }) => updatePort(value, false, options.machine));
 
   cmd
     .command("ports <name>")
@@ -338,7 +381,7 @@ export function registerMachine(program: Command): void {
     .action(async (name: string, options: { json?: boolean }) => {
       const result = await createClient().machines.ports(name).catch(handleHttp);
       if (jsonRequested(options)) return outJson(result);
-      if (!result.ports.length) return void process.stdout.write(`No ports allowed. Run \`cohub machine allow-port <port>\` on ${name}\n`);
+      if (!result.ports.length) return void process.stdout.write(`No ports allowed. Allow one with \`cohub machine allow-port <port> -m ${name}\`\n`);
       for (const item of result.ports) process.stdout.write(`${item.port}  ${item.url}\n`);
     });
 
@@ -346,19 +389,25 @@ export function registerMachine(program: Command): void {
     .command("folders [path]")
     .description("List the folders a machine allows, or the subfolders of one")
     .option("-m, --machine <name>", "Another machine: yours, or <owner>/<name> shared with you")
+    .option("-a, --all", "Any folder of your own machine, not only allowed ones")
     .option("--json", "JSON output")
-    .action(async (path: string | undefined, options: { machine?: string; json?: boolean }) => {
+    .action(async (path: string | undefined, options: { machine?: string; all?: boolean; json?: boolean }) => {
       const name = options.machine ?? await localMachineName();
-      const listing = await createClient().machines.folders(name, path).catch(handleHttp);
+      const listing = await createClient().machines.folders(name, path, { all: options.all }).catch(handleHttp);
       if (jsonRequested(options)) return outJson(listing);
-      if (!listing.path && !listing.folders.length) return void process.stdout.write(`${name} allows no folders yet. Run \`cohub machine allow <dir>\` on it\n`);
+      if (!listing.path && !listing.folders.length) return void process.stdout.write(`${name} allows no folders yet. Allow one with \`cohub machine allow <dir> -m ${name}\`\n`);
       for (const folder of listing.folders) process.stdout.write(`${folder.path}\n`);
     });
 
   cmd
     .command("allow [dir]")
     .description("Let Cohub serve this folder of this computer, and everything in it")
-    .action(async (dir: string | undefined) => {
+    .option("-m, --machine <name>", "Another of your machines; dir is then an absolute path on it")
+    .action(async (dir: string | undefined, options: { machine?: string }) => {
+      if (options.machine) {
+        const { path } = await createClient().machines.allowFolder(options.machine, dir ?? "").catch(handleHttp);
+        return ok(`Allowed ${path} on ${options.machine}`);
+      }
       const root = await localFolder(dir);
       allowMachineRoot(requireLocalMachine(), root);
       ok(`Allowed ${root}`);
@@ -418,9 +467,8 @@ export function registerMachine(program: Command): void {
       }
       if (jsonRequested(options)) return outJson({ spaceId, root, machine: machine.name });
       ok(`${machine.name} serves ${root}\n    ${runtimeWebUrl(spaceId)}`);
-      if (remote) {
-        const fix = "owner" in machine ? `ask ${userLabel(machine.owner)} to run \`cohub machine allow ${root}\` on it` : `run \`cohub machine serve ${root}\` on it`;
-        process.stdout.write(`  ${machine.name} serves only folders it allows; if it refuses, ${fix}\n`);
+      if ("owner" in machine) {
+        process.stdout.write(`  ${machine.name} serves only folders it allows; if it refuses, ask ${userLabel(machine.owner)} to run \`cohub machine allow ${root}\` on it\n`);
       }
     });
 
@@ -494,6 +542,11 @@ export function registerMachine(program: Command): void {
       if (local?.machineId === machine.id) {
         const pid = runningMachinePid();
         if (pid) await stopMachine(pid);
+        try {
+          removeService();
+        } catch (err) {
+          process.stderr.write(`Could not remove the login service: ${err instanceof Error ? err.message : String(err)}\n`);
+        }
         forgetLocalMachine();
       }
       ok(`Removed ${name}`);

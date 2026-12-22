@@ -12,7 +12,7 @@ On a computer where the Cohub CLI is signed in:
 
 ```bash
 npm install -g @neta-art/cohub-cli
-cohub machine up -d
+cohub machine up
 ```
 
 For a computer that is not signed in, such as a server, open **Library → Machines** (`/machines`) and choose **Get a pairing code**, or run `cohub machine pair` elsewhere. Then run the command it shows on that computer:
@@ -21,24 +21,21 @@ For a computer that is not signed in, such as a server, open **Library → Machi
 cohub machine up --pair ABCD-EFGH-JKMN
 ```
 
+That one command pairs the computer, starts Cohub in the background and sets it to start with the computer. It also lets you view and control the computer's screen from Cohub; add `--no-display` to leave that off.
+
 Pairing asks you to confirm first, because Cohub's agent will run commands on the computer as your user, with your user's access to its files; pass `--yes` to skip the question in scripts. A code works once, within 10 minutes. The machine is named after its hostname, with `-2`, `-3`… added when you already have one by that name; rename it in Settings or with `cohub machine rename`.
 
-`cohub machine up` runs in the foreground until you press Ctrl-C; `-d` keeps it running in the background, and `cohub machine down` stops it.
+## Start and stop
 
-## Start automatically
+`cohub machine down` stops Cohub until the computer restarts or you run `cohub machine up` again. A stop or restart ends the commands running through Cohub; they do not resume.
 
-On the paired computer, stop any manual instance (Ctrl-C in the foreground or `cohub machine down` in the background), then run:
+The service runs as your user and retries if it crashes. On Linux it starts with the computer; where the system does not permit that, and on macOS and Windows, it starts when you sign in. `cohub machine service status` shows it, and `cohub machine service uninstall` turns off automatic startup without unpairing.
 
-```bash
-cohub machine service install
-cohub machine service status
-```
-
-The service runs as your user, starts at login and retries if sandboxd crashes. Linux uses a systemd user service; ask an administrator to enable lingering for this user to start at boot without signing in. macOS and Windows start at login. `cohub machine down` stops the current run. `cohub machine service uninstall` turns off automatic startup without unpairing. Restarting does not resume interrupted commands.
+Where there is no service to install, such as in a container, `up` says so and runs in the background until the computer restarts. `-d` does the same on any computer, and `--foreground` keeps Cohub in the terminal until you press Ctrl-C.
 
 ## Serve a folder
 
-On the paired computer:
+While the computer is online, open it in **Library → Machines**, choose **New Space from a folder** and pick any folder on it. Or on the paired computer:
 
 ```bash
 cohub machine serve ./project            # a new Space named after the folder
@@ -47,14 +44,15 @@ cohub machine serve ./project -s <space> # an existing local Space
 
 Each folder serves one Space. A folder linked by `cohub runtime up` keeps its Space; stop that Runtime with `cohub runtime down` first. The Space shows as **Serving** in Library → Machines while the machine is online; **Can't open folder** shows the reason, such as a folder that was moved or one the computer has not allowed.
 
-A computer serves only folders allowed on it, and `cohub machine serve` allows the folder you serve. This limits which folders Cohub opens as Spaces; commands the agent runs are not confined to them. To serve a folder from another device with `cohub machine serve -m <machine> <path>`, allow it on that computer first:
+A computer serves only folders allowed on it. As its owner, you allow a folder by serving it, from the page or with `cohub machine serve`, also from another device with `-m <machine>`. People you share the computer with can only use folders you already allowed. This limits which folders Cohub opens as Spaces; commands the agent runs are not confined to them.
 
 ```bash
-cohub machine allow ~/projects      # this folder and everything in it
-cohub machine disallow ~/projects   # Spaces served from it go offline
+cohub machine allow ~/projects                 # this folder and everything in it
+cohub machine allow /srv/projects -m <machine> # the same, on another of your machines
+cohub machine disallow ~/projects              # on the computer: Spaces served from it go offline
 ```
 
-`cohub machine status` lists the folders a computer allows. While it is online, **Serve a folder** in Library → Machines browses them and serves the one you pick as a new Space.
+`cohub machine status` lists the folders a computer allows.
 
 `cohub machine unserve ./project` stops serving it. The Space and its Chats stay; it is offline until a machine serves it again.
 
@@ -69,11 +67,11 @@ The command runs on that computer, in the home folder of the user it runs Cohub 
 
 With `--async`, `cohub run` prints the Task Run ID and returns. `cohub tasks get <id>` shows how it ended and `cohub tasks stop <id>` stops it. A command an agent runs from a Chat shows among that Space's tasks, and the Chat hears when it ends.
 
-In **Library → Machines**, enter `ls` and choose **Run**. You can follow the output or stop the command there. `cohub machine ls` lists names and availability for your machines and those shared with you. An authorized Chat agent can use it too. The computer keeps logs for the last 100 runs, up to 1 GiB each. Cohub keeps the last 64 KiB for when the computer is offline.
+In **Library → Machines**, enter `ls` and choose **Run**. Select a command to see all of it with its output, or stop it there. `cohub machine ls` lists names and availability for your machines and those shared with you. An authorized Chat agent can use it too. The computer keeps logs for the last 100 runs, up to 1 GiB each. Cohub keeps the last 64 KiB for when the computer is offline.
 
 ## Transfer a file
 
-No Space is needed. Run `cohub machine allow ~/projects` on the machine to allow an existing folder. On another device, choose **Transfer a file** or use the CLI:
+No Space is needed. Choose **Transfer a file** or use the CLI. The folder must be allowed; if it is not yet, the page offers to allow it:
 
 ```bash
 cohub machine cp ./scene.blend gpu:~/projects/
@@ -84,15 +82,10 @@ Copy one regular file at a time. Existing files are never replaced. Use absolute
 
 ## Preview ports and control the screen
 
-Both features are owner-only and off by default. Enable only what you need on the paired computer:
+Both are for the owner only.
 
-```bash
-cohub machine allow-port 5173
-cohub machine display enable
-```
-
-- In **Library → Machines**, choose **Preview ports**, or run `cohub machine ports <machine>` elsewhere. Keep the 10-minute links private. Only HTTP GET and HEAD to `localhost` are supported, not WebSockets, POST or hot reload. Allow only trusted development servers. Revoke with `cohub machine disallow-port 5173`.
-- After confirming in the local terminal, choose **View screen**. Refresh the primary screen snapshot, click a point or type into the focused field. The OS must allow capture and input. Consent expires after an hour. Stop earlier with `cohub machine display disable`.
+- **Preview ports:** in **Library → Machines**, choose **Preview ports**, enter a port such as `5173` and open it. In the CLI, use `cohub machine allow-port 5173 -m <machine>` and `cohub machine ports <machine>`. Keep the 10-minute links private. Only HTTP GET and HEAD to `localhost` are supported, not WebSockets, POST or hot reload. Add only trusted development servers, and remove a port with the ✕ beside it or `cohub machine disallow-port`.
+- **View screen:** on from pairing, unless you passed `--no-display`. Refresh the primary screen snapshot, click a point or type into the focused field. The system must allow capture and input: macOS asks for Screen Recording and Accessibility the first time, and Linux needs an X11 session. Only the computer itself can change this, with `cohub machine display disable` and `cohub machine display enable`. Computers paired before this was on by default stay off until you enable it there.
 
 ## Share a machine
 
@@ -103,7 +96,7 @@ cohub machine unshare <machine> @alex
 
 You can also choose **Share** on the machine in Library → Machines. Sharing needs a username, set in General settings: the people you share with see the machine as `<your username>/<machine>`.
 
-They find it under **Shared with you** in Library → Machines and in `cohub machine`. They can serve folders it allows as their own Spaces, with **Serve a folder** or `cohub machine serve -m <owner>/<machine> <path>`, and run commands on it with `cohub run -m <owner>/<machine>`. Their commands run as your user on that computer, with your user's access to all of its files, not only the allowed folders, including your Cohub sign-in and the machine's config; anyone they let prompt in their Spaces can also run commands on it. Share a machine only with people you would give that access.
+They find it under **Shared with you** in Library → Machines and in `cohub machine`. They can serve folders it allows as their own Spaces, with **New Space from a folder** or `cohub machine serve -m <owner>/<machine> <path>`, and run commands on it with `cohub run -m <owner>/<machine>`. Their commands run as your user on that computer, with your user's access to all of its files, not only the allowed folders, including your Cohub sign-in and the machine's config; anyone they let prompt in their Spaces can also run commands on it. Share a machine only with people you would give that access.
 
 You see their Spaces and commands on your machine and can stop any of them. Stopping sharing, or `cohub machine leave <owner>/<machine>` on their side, stops their commands and takes their Spaces offline; the Spaces and their Chats stay.
 

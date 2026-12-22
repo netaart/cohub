@@ -76,6 +76,9 @@ Owners can list allowed ports (`ports:read`) and open a 10-minute preview at the
 Keep the bootstrap URL private. The machine checks its allowlist on every request and dials the
 loopback address (127.0.0.1, then ::1) directly. GET and HEAD only; no WebSocket upgrades, credentials, upstream cookies or external redirects.
 File transfers use a 60-second ticket for one path and method (`transfer:read` or `transfer:write`).
+Changing what a machine allows (`settings:write`, POST `/machines/:mid/settings`) and listing any of its folders
+(`folders:browse`) are the API's to ask, for the machine's owner only.
+
 Screen capture and input have separate 30-second tickets (`display:read`, `display:input`) and require
 local consent. These endpoints do not use the preview cookie or relay file links.
 

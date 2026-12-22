@@ -20,7 +20,7 @@ files, without the machine accepting any inbound connection.
 ## CLI
 
 ```bash
-cohub machine up                 # pair this computer (signed in), then serve its Spaces; -d for background
+cohub machine up                 # pair this computer (signed in) and keep it serving, also after a restart
 cohub machine pair               # a code for a computer that is not signed in…
 cohub machine up --pair <code>   # …which pairs it there
 cohub machine serve [dir]        # serve a folder as a new local Space (-s for an existing one)
@@ -33,13 +33,18 @@ cohub machine status | down | rename <name> <new> | rm <name>
 ```
 
 The credential lives in `~/.config/cohub/machine.json` (mode 600), one per Cohub endpoint, beside the
-CLI's sign-in. `up` runs sandboxd in machine mode; set `COHUB_SANDBOXD_BIN` to use a local build.
+CLI's sign-in. `up` pairs, installs the login service and returns once it serves. Where a service cannot be
+installed it runs a plain background process, as `-d` does; `--foreground` stays in the terminal. The service
+runs the sandboxd its CLI pins when it starts; set `COHUB_SANDBOXD_BIN` to use a local build.
 `serve` reuses the Space a folder was linked to by `cohub runtime up`. Pairing asks first, since Cohub's
 agents then run commands as this computer's user; `--yes` skips the question.
 
 The machine decides what it serves. `machine.json` keeps `roots`, the folders its user allowed:
 `cohub machine serve <dir>` on the computer adds that folder, `allow <dir>` (or `up --allow-root <dir>`)
-adds one ahead of a remote `serve -m`, `disallow <dir>` removes one, and `status` lists them. sandboxd re-reads the list whenever the file changes and reports any Space
+adds one ahead of time, `disallow <dir>` removes one, and `status` lists them. Its owner may also add a folder
+or a preview port from elsewhere, and does so by serving a folder: the API asks sandboxd over the relay
+(`settings:write`), which edits the same file. That grants nothing new, since the owner's commands could edit
+it already; grantees and agents cannot ask. sandboxd re-reads the list whenever the file changes and reports any Space
 outside it as an error, without saying whether the path exists. The list gates what is served, not what
 commands reach: they run as the user, unconfined.
 
@@ -50,16 +55,18 @@ commands reach: they run as the user, unconfined.
 | `GET /api/me/machines` | user | `{ machines, shared }`: theirs with every Space and recent run on them and their grants; shared ones as `<owner>/<name>` with the user's own Spaces and runs on them |
 | `GET /api/me/machines/discover` | user, authorized Chat agent | machine names and availability only |
 | `POST /api/me/machines/:name/transfer` `{ path, method, machineId? }` | owner, grantee, authorized agent | a single-path `GET` or create-only `PUT` ticket for the relay |
-| `GET /api/me/machines/:name/ports` | owner | read-only HTTP previews of locally allowed ports |
-| `POST /api/me/machines/:name/display/:action` | owner | ticket for a snapshot or input, subject to a local one-hour grant |
+| `GET /api/me/machines/:name/ports` | owner | read-only HTTP previews of its allowed ports |
+| `PUT`, `DELETE /api/me/machines/:name/ports/:port` | owner | allow a port, or stop allowing it: the previews left |
+| `POST /api/me/machines/:name/display/:action` | owner | ticket for a snapshot or input, subject to a local grant |
 | `POST /api/me/machines/pairings` | user | a pairing code |
 | `PATCH /api/me/machines/:name` `{ name }` | owner | rename |
 | `DELETE /api/me/machines/:name` | owner | forget it: its Spaces stay, unbound and offline, and the relay drops it |
 | `POST /api/me/machines/:name/grants` `{ username }` | owner | share it; the grantee gets a `mention` notification with `machine` set |
 | `DELETE /api/me/machines/:name/grants/:userId` | owner | stop sharing; the grantee's Spaces on it stay, unbound and offline |
 | `DELETE /api/me/machines/shared/:owner%2F:name` | grantee | leave it; their Spaces on it stay, unbound and offline |
-| `PUT /api/me/machines/:name/spaces/:spaceId` `{ root }` | owner, grantee | serve a local Space the user owns from an absolute folder |
-| `GET /api/me/machines/:name/folders?path=` | owner, grantee | the folders the machine allows, or the subfolders of one, read through the relay |
+| `PUT /api/me/machines/:name/spaces/:spaceId` `{ root }` | owner, grantee | serve a local Space the user owns from an absolute folder; the owner allows the folder by this |
+| `GET /api/me/machines/:name/folders?path=` | owner, grantee | the folders the machine allows, or the subfolders of one, read through the relay; with `all=true`, any folder, for the owner only |
+| `PUT /api/me/machines/:name/folders` `{ path }` | owner | allow a folder: `{ path }` with its links resolved |
 | `POST /api/me/machines/:name/runs` `{ command, wake? }` | owner, grantee | run a command on it: `{ taskRunId }` |
 | `GET /api/me/machines/runs/:taskRunId/output` | owner, the run's user | a 10-minute link to the run's output on the machine |
 | `DELETE /api/me/machines/:name/spaces/:spaceId` | owner, grantee | stop serving it: the owner any Space on the machine, a grantee their own |
@@ -88,10 +95,11 @@ reading grants, folders or command history. Library → Machines starts commands
 `cohub machine cp` (`upload`, `download`) transfers one regular file through the relay, without needing a Space.
 Allowed roots apply in both directions. Uploads publish only after checking the size, without replacing a file.
 
-Owners can explicitly allow HTTP previews with `allow-port` (`ports`) and enable primary-screen snapshots,
-clicks and text for one hour with `display enable` (`displaySnapshot`, `displayInput`). `disallow-port` and
-`display disable` revoke at the computer. These controls gate the tools, not unconfined shell commands.
-`service install` opts into login startup with crash recovery. See the [user guide](product/en/workspace/machines.md).
+Owners allow HTTP previews by port (`allowPort`, `ports`), and may take primary-screen snapshots, click and
+type (`displaySnapshot`, `displayInput`). Pairing turns the screen on, unless with `--no-display` or from a
+Chat's command; it is recorded in `machine.json.display.json` beside the pairing it belongs to, and only
+`display enable` / `disable` on the computer change it. These controls gate the tools, not unconfined shell
+commands. See the [user guide](product/en/workspace/machines.md).
 
 ## Runs
 
