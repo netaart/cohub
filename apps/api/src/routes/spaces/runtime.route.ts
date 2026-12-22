@@ -41,7 +41,7 @@ router.get("/:id/runtime", async (c) => {
   const [sandbox, registration] = await Promise.all([
     getSpaceSandboxBySpaceId(spaceId), getRuntimeRegistration(spaceId),
   ]);
-  if (sandbox?.machineId) return c.json(await machineRuntimeStatus({ machineId: sandbox.machineId, status: sandbox.status }));
+  if (sandbox?.machineId) return c.json(await machineRuntimeStatus({ machineId: sandbox.machineId, status: sandbox.status }, registration));
   const local = sandbox?.provider === "local" && Boolean(registration);
   const [rawWatcher, rawDisplays] = local
     ? await Promise.all([

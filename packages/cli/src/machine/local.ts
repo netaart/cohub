@@ -5,6 +5,7 @@ import { sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { resolveApiBaseUrl } from "@neta-art/cohub";
 import { endpointConfigPath, writePrivateJson } from "../auth.js";
+import { startMachineHarnesses } from "./harnesses.js";
 
 /**
  * What `cohub machine up` keeps on the machine; sandboxd reads it with `--machine --config`.
@@ -31,6 +32,12 @@ export function writeMachineConfig(config: MachineConfig) {
 }
 
 const within = (root: string, folder: string) => folder === root || folder.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+
+/** Whether `folder`, a real path, is inside one this computer's user allows. */
+export function machineRootAllowed(config: MachineConfig, folder: string): boolean {
+  const same = (path: string) => platform() === "win32" ? path.toLowerCase() : path;
+  return config.roots.some((root) => within(same(root), same(folder)));
+}
 
 /** Lets this computer serve `folder` (a real path); returns the config as saved. */
 export function allowMachineRoot(config: MachineConfig, folder: string): MachineConfig {
@@ -91,7 +98,7 @@ export function detectHostname(): string {
   return /^[0-9a-f]{12,64}$/.test(name) ? "container" : name;
 }
 
-const alive = (pid: number) => {
+export const machineAlive = (pid: number) => {
   try {
     process.kill(pid, 0);
     return true;
@@ -133,7 +140,7 @@ export function runningMachinePid(): number | null {
   const path = pidPath();
   if (!existsSync(path)) return null;
   const pid = Number(readFileSync(path, "utf8").trim());
-  if (Number.isSafeInteger(pid) && pid > 0 && alive(pid) && isMachineSandboxd(pid)) return pid;
+  if (Number.isSafeInteger(pid) && pid > 0 && machineAlive(pid) && isMachineSandboxd(pid)) return pid;
   rmSync(path, { force: true });
   return null;
 }
@@ -158,6 +165,7 @@ export function startMachineInBackground(sandboxd: string): BackgroundMachine {
     child.once("exit", (exitCode) => { code = exitCode; });
     child.unref();
     writeFileSync(pidPath(), `${child.pid}\n`, { mode: 0o600 });
+    startMachineHarnesses(child.pid);
     return { logOffset, exitCode: () => code };
   } finally {
     closeSync(log);
@@ -188,8 +196,8 @@ export async function stopMachine(pid: number): Promise<boolean> {
     rmSync(pidPath(), { force: true });
     return false;
   }
-  for (let waited = 0; waited < 10_000 && alive(pid); waited += 100) await delay(100);
-  if (alive(pid)) process.kill(pid, "SIGKILL");
+  for (let waited = 0; waited < 10_000 && machineAlive(pid); waited += 100) await delay(100);
+  if (machineAlive(pid)) process.kill(pid, "SIGKILL");
   rmSync(pidPath(), { force: true });
   return true;
 }

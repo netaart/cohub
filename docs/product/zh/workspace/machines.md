@@ -1,10 +1,10 @@
 ---
 title: 机器
-description: 将电脑与 Cohub 配对，把它的文件夹作为 Space 提供：Cohub 的 Agent 在云端处理这些文件夹，文件始终留在电脑上。
+description: 将电脑与 Cohub 配对，把它的文件夹作为 Space 提供：Cohub 和电脑上的 Harness 都能处理这些文件夹，文件始终留在电脑上。
 seoDescription: 用 cohub machine up 将电脑与 Cohub 配对，经 Relay 把它的文件夹作为 Space 提供：Cohub 的 Agent 在云端处理这些文件夹，文件始终留在电脑上，电脑只发起出站连接；并可在资源库 → 机器中查看在线状态、重命名或移除已配对的机器。
 ---
 
-本页说明如何将电脑与 Cohub 配对、把它的文件夹作为 Space 提供、共享它，以及如何管理已配对的机器。Cohub 的 Agent 在云端运行并处理该文件夹；文件留在电脑上，电脑只发起出站连接。
+本页说明如何将电脑与 Cohub 配对、把它的文件夹作为 Space 提供、共享它，以及如何管理已配对的机器。Cohub 从云端处理该文件夹；电脑上安装的 Harness（如 Claude Code、Codex）则在电脑上运行。文件留在电脑上，电脑只发起出站连接。
 
 ## 配对电脑
 
@@ -57,6 +57,15 @@ cohub machine disallow ~/projects            # 在那台电脑上运行：从中
 `cohub machine status` 会列出电脑允许的文件夹。
 
 `cohub machine unserve ./project` 停止提供。Space 及其对话会保留，在再次由机器提供之前处于离线状态。
+
+## 使用 Claude Code、Codex 等本地 Harness
+
+机器上的 Space 和其他本地 Space 一样：电脑上安装的 Claude Code、Codex、Pi 等 Harness 会和 Cohub 一起出现在输入框的模型选择器里，使用它们自己的登录和模型。点 Space 里的电脑图标，可以看到已连接的 Harness。
+
+- 新安装或登录某个 Harness 后，在那台电脑上运行 `cohub machine down && cohub machine up`。
+- 想同时看到在电脑终端里开始的对话，在那台电脑上运行 `cohub machine serve <文件夹>` 并同意同步。
+- 你把电脑共享给别人后，对方的 Space 只能使用 Cohub，不会从选择器里消耗你的 Claude 或 Codex 额度。对方在这台电脑上运行的命令仍以你的用户身份执行。
+- 如果一个都没有出现，在那台电脑上更新 Cohub：`npm install -g @neta-art/cohub-cli@latest && cohub machine down && cohub machine up`。
 
 ## 在机器上运行命令
 

@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { MACHINE_SPACES_MAX, machineRunsReportSchema } from "@cohub/protocol";
+import { isUuidLike } from "@cohub/protocol/identifiers";
 import { MACHINE_CREDENTIAL_HEADER, RELAY_CALLBACK_HEADER, type RelayEvent, type RelayServing } from "@cohub/protocol/relay";
 import { verifyRelayCallbackToken } from "@cohub/sandbox-client";
 import {
@@ -15,6 +16,7 @@ import {
   parseEnrollInput,
   requireRelay,
 } from "../machines.js";
+import { issueMachineRuntimeToken } from "../machine-runtime.js";
 import { syncMachineRuns } from "../machine-runs.js";
 
 const router = new Hono();
@@ -44,6 +46,13 @@ router.post("/token", (c) => guarded(c, async () => {
 router.get("/spaces", (c) => guarded(c, async () => {
   const machine = await authenticateMachine(c.req.header(MACHINE_CREDENTIAL_HEADER));
   return c.json(await machineAssignments(machine.id));
+}));
+
+router.post("/spaces/:spaceId/runtime-token", (c) => guarded(c, async () => {
+  const machine = await authenticateMachine(c.req.header(MACHINE_CREDENTIAL_HEADER));
+  const spaceId = c.req.param("spaceId");
+  if (!isUuidLike(spaceId)) return c.json({ message: "Space not found" }, 404);
+  return c.json(await issueMachineRuntimeToken(machine, spaceId));
 }));
 
 router.post("/runs/sync", (c) => guarded(c, async () => {

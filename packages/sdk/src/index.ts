@@ -86,6 +86,7 @@ export type {
   MachineRunStarted,
   Machines,
   MachineSpace,
+  MachineRuntimeToken,
   MachineTransferTicket,
   MachineUser,
   SharedMachine,

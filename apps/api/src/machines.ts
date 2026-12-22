@@ -19,7 +19,7 @@ import {
   type SharedMachine,
 } from "@cohub/protocol";
 import { getRealtimeUserRoom } from "@cohub/protocol/realtime";
-import { runtimeRegistrationKey, sandboxWatcherEvent, type RuntimeStatus } from "@cohub/protocol";
+import { runtimeRegistrationKey, sandboxWatcherEvent, type RuntimeRegistration, type RuntimeStatus } from "@cohub/protocol";
 import type { RelayControlAction, RelayEvent, RelayServing } from "@cohub/protocol/relay";
 import { relayControlUrl, relayFoldersUrl, relayMachineUrl, relaySessionUrl, signRelayToken, type RelayConfig } from "@cohub/sandbox-client";
 import { and, asc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
@@ -47,6 +47,16 @@ async function publishSpaceRuntimesChanged(spaceIds: Iterable<string>): Promise<
     sessionId: null,
     payload: {},
   } as Parameters<typeof dispatchRealtimeEvent>[0]))).catch((error) => logger.warn("[Machines] failed to publish Runtime change", { error }));
+}
+
+/** Ends the Harness connection of Spaces a machine no longer serves; the Gateway closes one whose lease is gone. */
+async function releaseHarnesses(spaceIds: string[]): Promise<void> {
+  if (spaceIds.length) await redis.del(...spaceIds.map(runtimeRegistrationKey)).catch((error) => logger.warn("[Machines] failed to end Harness connections", { error }));
+}
+
+async function unbindSpaceConnections(spaceIds: string[], reason: string): Promise<void> {
+  await releaseHarnesses(spaceIds);
+  await dropSpaceConnections(spaceIds, reason);
 }
 
 /** Drops the API's sandbox connections to Spaces whose machine's assignment changed, so callers see it at once. */
@@ -125,16 +135,19 @@ function machineSpaceError(meta: unknown): string | null {
 }
 
 /**
- * A machine serves the files and the Cohub Harness runs in the cloud: online while the machine serves the
- * Space. Everyone who can see the Space reads this, so it names neither the machine nor its folder.
+ * The files come through the relay and the local Harnesses through the Gateway, as a local Runtime's do. A CLI
+ * from before machines ran Harnesses registers none; the Space is then online for the Cohub Harness only.
+ * Everyone who can see the Space reads this, so it names neither the machine nor its folder.
  */
-export async function machineRuntimeStatus(sandbox: { machineId: string; status: string }): Promise<RuntimeStatus> {
+export async function machineRuntimeStatus(sandbox: { machineId: string; status: string }, registration: RuntimeRegistration | null = null): Promise<RuntimeStatus> {
   const [machine] = await db.select({ os: machines.os, connectionId: machines.connectionId }).from(machines).where(eq(machines.id, sandbox.machineId)).limit(1);
-  const online = sandbox.status === "ready";
+  const serving = sandbox.status === "ready";
   const observedAt = new Date().toISOString();
   return {
-    kind: "local", online, runtimeId: null, capabilities: null, client: null, limits: null, fileWatcher: null, displays: null,
-    workspace: { online, observedAt: online ? observedAt : null },
+    kind: "local", online: serving,
+    runtimeId: registration?.runtimeId ?? null, capabilities: registration?.capabilities ?? null, client: registration?.client ?? null, limits: registration?.limits ?? null,
+    fileWatcher: null, displays: null,
+    workspace: { online: serving, observedAt: serving ? observedAt : null },
     machine: { os: machine?.os ?? "", online: Boolean(machine?.connectionId) },
     observedAt,
   };
@@ -470,7 +483,7 @@ export async function removeMachine(userId: string, name: string): Promise<strin
     await tx.delete(machineRuns).where(eq(machineRuns.machineId, row.id));
     return runs;
   });
-  await dropSpaceConnections(unbound, "The machine was removed from Cohub");
+  await unbindSpaceConnections(unbound, "The machine was removed from Cohub");
   await controlMachine(row.id, "evict");
   await publishRunsUpdated(ended);
   await Promise.all(ended.filter((run) => !stoppedIds.has(run.id)).map((run) => wakeChat(run)
@@ -535,7 +548,7 @@ export async function bindMachineSpace(userId: string, name: string, spaceId: st
     .limit(1);
   if (!space || space.ownerId !== userId) throw new MachineRequestError(404, "Space not found");
   if (space.provider !== "local") throw new MachineRequestError(409, "Only a local Space can be served from a machine");
-  if (space.machineId !== machine.id && await redis.get(runtimeRegistrationKey(spaceId))) {
+  if (!space.machineId && await redis.get(runtimeRegistrationKey(spaceId))) {
     throw new MachineRequestError(409, "A local Runtime serves this Space; stop it with `cohub runtime down` on that computer first");
   }
   const now = new Date();
@@ -570,7 +583,7 @@ export async function bindMachineSpace(userId: string, name: string, spaceId: st
   });
   if (outcome.changed) {
     // A connection opened for the old binding must not keep reaching the old folder or machine.
-    await dropSpaceConnections([spaceId], "The Space is served from another folder");
+    await unbindSpaceConnections([spaceId], "The Space is served from another folder");
   }
   const previous = outcome.previous;
   const [audience, left] = await Promise.all([
@@ -630,7 +643,7 @@ export async function closeUserMachines(tx: Tx, userId: string): Promise<{ owned
 
 /** Tells machines, relays and watchers what a deactivated user's machine access ending changed. */
 export async function announceClosedMachines(closed: Awaited<ReturnType<typeof closeUserMachines>>): Promise<void> {
-  await dropSpaceConnections(closed.unbound, "The account was deactivated");
+  await unbindSpaceConnections(closed.unbound, "The account was deactivated");
   const quiet = new Set(closed.quiet ?? []);
   await Promise.all(closed.shared.flatMap((id) => [controlMachine(id, "sync"), controlMachine(id, "runs")]));
   await Promise.all([
@@ -650,7 +663,7 @@ export async function unbindMachineSpace(userId: string, name: string, spaceId: 
     .where(and(eq(spaceSandboxes.spaceId, spaceId), eq(spaceSandboxes.machineId, machine.id), owned ? undefined : ownedBy(userId)))
     .returning({ spaceId: spaceSandboxes.spaceId });
   if (!updated.length) throw new MachineRequestError(404, `${name} does not serve that Space`);
-  await dropSpaceConnections(updated.map((item) => item.spaceId), `${name} no longer serves this Space`);
+  await unbindSpaceConnections(updated.map((item) => item.spaceId), `${name} no longer serves this Space`);
   await controlMachine(machine.id, "sync");
   return machineAudience(machine.id, machine.userId);
 }
@@ -729,7 +742,7 @@ async function endGrant(machineId: string, granteeId: string): Promise<boolean> 
     return { runs, unbound: unbound.map((item) => item.spaceId) };
   });
   if (!ended) return false;
-  await dropSpaceConnections(ended.unbound, "The machine is no longer shared with you");
+  await unbindSpaceConnections(ended.unbound, "The machine is no longer shared with you");
   await Promise.all([controlMachine(machineId, "sync"), controlMachine(machineId, "runs"), publishRunsUpdated(ended.runs)]);
   return true;
 }

@@ -35,7 +35,7 @@ const relay = createRuntimeRelay({
     const host = gatewayConfig.podIp.includes(":") ? `[${gatewayConfig.podIp}]` : gatewayConfig.podIp;
     return `ws://${host}:${gatewayConfig.port}/internal/runtime-relay/${spaceId}?connection=${connectionId}`;
   },
-  authorize: (authToken, spaceId) => authorizeLocalSandbox({ authToken, spaceId }),
+  authorize: (authToken, spaceId) => authorizeLocalSandbox({ authToken, spaceId, purpose: "harness" }),
   claim: async (spaceId: string, record: RuntimeRegistration) => {
     const claimed = await redisCommandClient.eval(claimScript, 1, runtimeRegistrationKey(spaceId),
       JSON.stringify(record), record.runtimeId ?? "", record.ownerUserId) === 1;

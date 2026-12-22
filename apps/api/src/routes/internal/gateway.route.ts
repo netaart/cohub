@@ -16,9 +16,8 @@ import { notSuspended, type Permission } from "@cohub/core/permissions";
 import { hasPermission } from "../../permissions.js";
 import { type BoardAccess, canAccessBoard, readBoardSpace } from "../../board-access.js";
 import { ensureInternalRequest, getOptionalAuth, getAppSessionPrincipal, requireValidId, useAccountPrincipal } from "../../lib/middleware.js";
-import { getSpaceById } from "../../space-sessions.js";
 import { canViewPublishedApp } from "../../app-access.js";
-import { getSpaceSandboxBySpaceId } from "../../space-sandboxes.js";
+import { authorizeLocalSandbox } from "../../lib/sandbox/authorize-local-sandbox.js";
 import { reportLocalRuntimeStatus, type LocalRuntimeStatusReport } from "../../lib/sandbox/local-runtime-status.js";
 import { runtimeWorkspaceKey } from "@cohub/protocol";
 import { redisCommandClient } from "../../redis.js";
@@ -376,36 +375,7 @@ router.post("/native-runtime-event", async (c) => {
   }
 });
 
-router.post("/local-sandbox/authorize", async (c) => {
-  const forbidden = ensureInternalRequest(c);
-  if (forbidden) return forbidden;
-
-  const user = getOptionalAuth(c);
-  if (!user) return c.json({ ok: false, message: "authentication is required" }, 401);
-
-  const body = await c.req.json<{ spaceId?: string }>().catch(() => null);
-  const spaceId = typeof body?.spaceId === "string" ? body.spaceId.trim() : "";
-  if (!spaceId || !requireValidId(spaceId)) return c.json({ ok: false, message: "spaceId is required" }, 400);
-
-  const space = await getSpaceById(spaceId);
-  if (!space) return c.json({ ok: false, message: "space not found" }, 404);
-
-  const allowed = await hasPermission(user, "sandbox.manage", { spaceId }).catch((error) => {
-    logger.warn("[LocalSandbox] failed to authorize connect", { spaceId, userId: user.uuid, error });
-    return false;
-  });
-  if (!allowed) return c.json({ ok: false, message: "missing sandbox.manage permission" }, 403);
-
-  const sandbox = await getSpaceSandboxBySpaceId(spaceId);
-  if (sandbox?.provider !== "local") {
-    return c.json({ ok: false, message: "space is not configured for a local sandbox" }, 409);
-  }
-  if (sandbox.machineId) {
-    return c.json({ ok: false, message: "space is served by a machine; stop that with cohub machine unserve first" }, 409);
-  }
-
-  return c.json({ ok: true, spaceId, userId: user.uuid });
-});
+router.post("/local-sandbox/authorize", authorizeLocalSandbox);
 
 // POST /internal/gateway/local-sandbox/status
 // Called by the gateway relay to report a local sandbox's connection state. The

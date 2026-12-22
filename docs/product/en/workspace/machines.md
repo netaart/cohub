@@ -1,10 +1,10 @@
 ---
 title: Machines
-description: Pair a computer with Cohub and serve its folders as Spaces, so Cohub's agent works in them from the cloud while files stay on the computer.
+description: Pair a computer with Cohub and serve its folders as Spaces, so Cohub and the Harnesses on that computer work in them while files stay there.
 seoDescription: Pair a computer with Cohub using cohub machine up, serve its folders as Spaces through the relay, and manage your paired machines in Library → Machines.
 ---
 
-This page explains how to pair a computer with Cohub, serve its folders as Spaces, share it, and manage paired machines. Cohub's agent runs in the cloud and works in the folder; the files stay on the computer, which only makes an outgoing connection.
+This page explains how to pair a computer with Cohub, serve its folders as Spaces, share it, and manage paired machines. Cohub works in the folder from the cloud, and Harnesses installed on the computer, such as Claude Code and Codex, run there. The files stay on the computer, which only makes outgoing connections.
 
 ## Pair a computer
 
@@ -57,6 +57,15 @@ cohub machine disallow ~/projects              # on the computer: Spaces served 
 `cohub machine status` lists the folders a computer allows.
 
 `cohub machine unserve ./project` stops serving it. The Space and its Chats stay; it is offline until a machine serves it again.
+
+## Use Claude Code, Codex and other local Harnesses
+
+A Space on your machine works like any local Space: the Harnesses installed on the computer, such as Claude Code, Codex or Pi, appear in the composer's model picker beside Cohub, with their own login and models. Click the computer icon in the Space to see which ones are connected.
+
+- After you install or sign in to a Harness, run `cohub machine down && cohub machine up` on the computer.
+- To also see the chats you start in the computer's own terminal, run `cohub machine serve <folder>` there and agree to sync them.
+- Spaces of people you share the computer with use Cohub only, so nobody else spends your Claude or Codex quota from the picker. Commands they run on the computer still run as your user.
+- If none appear, update Cohub on the computer: `npm install -g @neta-art/cohub-cli@latest && cohub machine down && cohub machine up`.
 
 ## Run a command on a machine
 

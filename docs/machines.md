@@ -74,6 +74,7 @@ commands reach: they run as the user, unconfined.
 | `POST /api/machines/enroll` | anyone with a code | pair |
 | `POST /api/machines/token` | machine | a 10-minute relay token and the relay URL |
 | `GET /api/machines/spaces` | machine | `{ spaces: [{ spaceId, root }] }` to serve |
+| `POST /api/machines/spaces/:spaceId/runtime-token` | machine | a 10-minute token that runs the local Harnesses of one Space it serves for its owner |
 | `POST /api/machines/runs/sync` `{ running, ended }` | machine | report its runs: `{ start, stop }` |
 
 Under `/api/me/machines`, `:name` is one of the user's machines, or `<owner username>/<name>` (with
@@ -88,6 +89,21 @@ the machine is shared with.
 A Space's status follows its machine: `serving` once the machine reports it serves it, `error` when it
 could not open the folder, `offline` otherwise. Its sandbox row stays `provider = 'local'`, so the API's
 file routes and the agent's tools work unchanged; only the transport is the relay.
+
+## Local Harnesses
+
+A Space on a machine is a local Space: Claude Code, Codex, Pi and the others run in it as they do under
+`cohub runtime up`. Beside sandboxd, the CLI runs one Runtime worker for each Space sandboxd serves, which
+registers the installed Harnesses with the Gateway (`/runtime/relay`). Files and terminals stay on the relay.
+The workers follow what sandboxd serves and end with it; `cohub machine logs` shows them.
+
+A worker signs in with a `runtime-token`, not the account of whoever is signed in on the computer. The token
+names the Space and its binding, so serving the Space elsewhere ends it. It has `sandbox.manage` and
+`session.view` on that Space, on the routes a Runtime needs, and cannot open the Space's files connection.
+Unbinding a Space also ends its Harness connection.
+
+Only the owner's own Spaces get local Harnesses, since they use the logins and quota of the user the machine
+runs as. A grantee's Spaces run the Cohub Harness, as do those of a machine whose CLI predates this.
 
 ## Machine tools
 

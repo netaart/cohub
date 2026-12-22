@@ -65,7 +65,7 @@ const sandboxRelay = createSandboxRelay({
   nodeId: gatewayConfig.nodeId,
   selfEndpoint: `${hostHeader(gatewayConfig.podIp)}:${gatewayConfig.port}`,
   peerEndpoint: (spaceId) => `ws://${hostHeader(gatewayConfig.podIp)}:${gatewayConfig.port}/internal/sandbox-relay/${spaceId}`,
-  authorize: (authToken, spaceId) => authorizeLocalSandbox({ authToken, spaceId }),
+  authorize: (authToken, spaceId) => authorizeLocalSandbox({ authToken, spaceId, purpose: "files" }),
   renewWorkspace: renewWorkspaceLease,
   releaseWorkspace: releaseWorkspaceLease,
   handingOff: async (spaceId, runtimeId) => await redisCommandClient.get(runtimeHandoffKey(spaceId)) === runtimeId,

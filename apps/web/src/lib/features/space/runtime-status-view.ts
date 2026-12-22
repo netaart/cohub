@@ -58,9 +58,12 @@ export function runtimeTone(
 	return watcher && watcher.state !== "running" ? "attention" : "online";
 }
 
-/** Whether local Harnesses can run here: a Space served by a machine only runs Cohub. */
+/**
+ * Whether local Harnesses can run here. A machine whose Cohub predates them, or
+ * one its owner shared, serves the Space without reporting any.
+ */
 export const runsLocalHarnesses = (status: RuntimeStatus | null | undefined) =>
-	status?.kind === "local" && !status.machine;
+	status?.kind === "local" && !(status.machine && !status.capabilities);
 
 /** Keeps the last reported Harnesses while a local Runtime is away. */
 export const mergeRuntimeStatus = (
@@ -68,9 +71,11 @@ export const mergeRuntimeStatus = (
 	previous: RuntimeStatus | null | undefined,
 ): RuntimeStatus => ({
 	...status,
-	capabilities: status.machine
-		? null
-		: (status.capabilities ?? previous?.capabilities ?? null),
+	capabilities:
+		status.capabilities ??
+		(status.machine && (status.online || !previous?.machine)
+			? null
+			: (previous?.capabilities ?? null)),
 });
 
 /** Local model counts per Harness, for the capability summary. */

@@ -17,6 +17,7 @@ import { verifyUserAccessToken } from "@cohub/identity";
 
 import { getTokenFromRequest, type AuthUserProfile, consumeExecutionAuthFromToken, type ExecutionAuthPrincipal } from "./auth.js";
 import { describeUserAccessTokenFailure } from "./auth-failure.js";
+import { authenticateMachineRuntime, machineRuntimeMayCall, type MachineRuntimePrincipal } from "./machine-runtime.js";
 import { recordAuthTrace, type AuthPrincipalType } from "./auth-observability.js";
 import { isAccountDeactivated } from "./account-deactivation.js";
 import { verifyPreviewSessionToken, type PreviewSessionPrincipal } from "./preview-sessions.js";
@@ -41,7 +42,7 @@ const app = new Hono<{
     executionAuth: ExecutionAuthPrincipal | null;
     previewSession: PreviewSessionPrincipal | null;
     appSession: AppSessionPrincipal | null;
-    principal: { type: "user"; user: AuthUserProfile } | { type: "execution"; execution: ExecutionAuthPrincipal } | { type: "preview_session"; previewSession: PreviewSessionPrincipal } | { type: "app_session"; appSession: AppSessionPrincipal } | null;
+    principal: { type: "user"; user: AuthUserProfile } | { type: "execution"; execution: ExecutionAuthPrincipal } | { type: "preview_session"; previewSession: PreviewSessionPrincipal } | { type: "app_session"; appSession: AppSessionPrincipal } | { type: "machine_runtime"; machineRuntime: MachineRuntimePrincipal } | null;
     requestId: string;
     traceId: string | null;
     /** Request provenance with the Turn a local harness could not name filled in. */
@@ -144,6 +145,16 @@ app.use(async (c, next) => {
         principalType: "execution",
         outcome: "authenticated",
       });
+      await next();
+      return;
+    }
+
+    const machineRuntime = onPreviewHost ? null : await authenticateMachineRuntime(token);
+    if (machineRuntime === "refused") return c.json({ message: "This machine no longer serves that Space" }, 401);
+    if (machineRuntime) {
+      if (!machineRuntimeMayCall(c.req.method, c.req.path)) return c.json({ message: "forbidden" }, 403);
+      c.set("principal", { type: "machine_runtime", machineRuntime });
+      recordAuthTrace(trace.getActiveSpan(), { credentialPresent: true, principalType: "machine_runtime", outcome: "authenticated" });
       await next();
       return;
     }
