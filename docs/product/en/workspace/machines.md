@@ -29,6 +29,8 @@ Pairing asks you to confirm first, because Cohub's agent will run commands on th
 
 `cohub machine down` stops Cohub until the computer restarts or you run `cohub machine up` again. A stop or restart ends the commands running through Cohub; they do not resume.
 
+`cohub machine logs --follow` shows what Cohub is doing on the computer: connections, the folders it serves and errors. Add `--level warn` for problems only.
+
 The service runs as your user and retries if it crashes. On Linux it starts with the computer, by enabling lingering for your user (`loginctl disable-linger` undoes that); where the system does not permit it, and on macOS and Windows, it starts when you sign in. `cohub machine service status` shows it, and `cohub machine service uninstall` turns off automatic startup without unpairing; then use `cohub machine up -d` to serve without it.
 
 Where there is no service to install, such as in a container, `up` says so and runs in the background until the computer restarts. `-d` does the same on any computer, and `--foreground` keeps Cohub in the terminal until you press Ctrl-C.

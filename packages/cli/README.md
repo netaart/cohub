@@ -231,6 +231,7 @@ cohub machine up                 # pair this computer (signed in); serves in the
 cohub machine serve ./project    # serve a folder as a new local Space; -s <space> for an existing one
 cohub machine                    # machines, their Spaces, and machines shared with you
 cohub machine ls                # names and availability, including for authorized Chat agents
+cohub machine logs --follow     # on the computer: what Cohub logged while serving; --level warn, --json
 cohub machine service status    # automatic startup, set up by `up`; install / uninstall
 cohub machine cp ./scene.blend gpu:~/projects/   # one file into an allowed folder, no overwrite
 cohub machine cp gpu:~/projects/result.mp4 ./

@@ -29,6 +29,7 @@ import {
 } from "../machine/local.js";
 import { registerMachineDisplay } from "../machine/display.js";
 import { registerMachineCopy } from "../machine/copy.js";
+import { registerMachineLogs } from "../machine/logs.js";
 import { machineBasename, normalizeMachineRoot } from "../machine/root.js";
 import { registerMachineService, removeService, serviceAllowed, serviceInstalled, startService } from "../machine/service.js";
 import { error, formatLocalDateTime, handleHttp, json as outJson, jsonRequested, ok } from "../output.js";
@@ -241,6 +242,7 @@ export function registerMachine(program: Command): void {
   registerMachineDisplay(cmd, requireLocalMachine, confirm);
   registerMachineService(cmd, confirm);
   registerMachineCopy(cmd);
+  registerMachineLogs(cmd);
 
   cmd
     .command("list", { isDefault: true })
@@ -325,7 +327,7 @@ export function registerMachine(program: Command): void {
       process.stdout.write([
         state === "connected" ? `${config.name} is serving in the background` : `${config.name} started in the background and is still connecting${waiting ? `: ${waiting}` : ""}`,
         started ? `  Starts ${started.starts}; turn that off with \`cohub machine service uninstall\`` : "  Run `cohub machine up` again after this computer restarts",
-        `  Logs  ${machineLogPath()}\n`,
+        `  Logs  cohub machine logs --follow\n`,
       ].join("\n"));
     });
 

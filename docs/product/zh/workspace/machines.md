@@ -29,6 +29,8 @@ cohub machine up --pair ABCD-EFGH-JKMN
 
 `cohub machine down` 会停止 Cohub，直到电脑重启或你再次运行 `cohub machine up`。停止或重启会中断正在通过 Cohub 运行的命令，之后不会恢复。
 
+`cohub machine logs --follow` 查看 Cohub 在这台电脑上的运行日志：连接、正在提供的文件夹和错误。加 `--level warn` 只看问题。
+
 服务以当前用户身份运行，意外退出后会重试。在 Linux 上它随电脑启动，方法是为你的用户启用 linger（可用 `loginctl disable-linger` 撤销）；如果系统不允许，以及在 macOS 和 Windows 上，则在你登录后启动。`cohub machine service status` 查看状态，`cohub machine service uninstall` 取消自动启动，保留配对；之后用 `cohub machine up -d` 可以不带自动启动地运行。
 
 在无法安装服务的环境（例如容器）里，`up` 会说明原因，并在后台运行到电脑重启为止。在任何电脑上加 `-d` 也是这样；`--foreground` 则让 Cohub 留在终端里，按 Ctrl-C 停止。

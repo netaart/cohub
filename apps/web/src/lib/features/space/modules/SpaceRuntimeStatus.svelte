@@ -32,6 +32,7 @@ import {
 } from "#lib/device-runtime.svelte.ts";
 import CopyCommand from "#lib/features/machines/CopyCommand.svelte";
 import {
+	machinePlatform,
 	machinePresence,
 	servingMachine,
 } from "#lib/features/machines/format.ts";
@@ -552,6 +553,7 @@ $effect(() => {
 					<p class="runtime-hint">{served ? m.runtime_machine_start({ name: served.machine.name }, { locale }) : m.runtime_machine_offline({}, { locale })}</p>
 					{#if served}<CopyCommand command="cohub machine up" {locale} />{/if}
 				{/if}
+				{#if served}<details class="runtime-details"><summary>{m.runtime_diagnostics({}, { locale })}</summary><dl><dt>{m.runtime_machine_id({}, { locale })}</dt><dd><code>{served.machine.id}</code></dd><dt class="mt-2">{m.runtime_machine_version({}, { locale })}</dt><dd><code>{[served.machine.version && `sandboxd ${served.machine.version}`, machinePlatform(served.machine)].filter(Boolean).join(" · ")}</code></dd></dl>{#if !("owner" in served.machine)}<code>cohub machine logs --follow</code>{/if}</details>{/if}
 				{:else}
 				<dl>
 					<div class="runtime-row"><dt>{m.runtime_harnesses({}, { locale })}</dt><dd>

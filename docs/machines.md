@@ -29,6 +29,7 @@ cohub machine                    # your machines, their Spaces, and machines sha
 cohub run -m <name> -- <command>    # run a command on it and stream its output; --async returns its Task Run
 cohub machine share <name> <user>  # let a user serve their Spaces from it and run commands on it
 cohub machine unshare <name> <user> | leave <owner>/<name>
+cohub machine logs [-f]          # what sandboxd logged on this computer
 cohub machine status | down | rename <name> <new> | rm <name>
 ```
 
