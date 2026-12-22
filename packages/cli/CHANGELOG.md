@@ -1,5 +1,22 @@
 # @neta-art/cohub-cli
 
+## 10.57.0
+
+### Minor Changes
+
+- a7fe3ec: Spaces served by your machine now run its local Harnesses: Claude Code, Codex, Pi and the others installed on the computer appear in the model picker, as with `cohub runtime up`. `cohub machine serve <folder>` offers to sync the folder's terminal chats. Spaces of people you share a machine with keep using Cohub.
+  
+  由你的机器提供的 Space 现在可以使用它的本地 Harness：电脑上安装的 Claude Code、Codex、Pi 等会出现在模型选择器中，与 `cohub runtime up` 一样。`cohub machine serve <文件夹>` 会询问是否同步该文件夹的终端对话。你把机器共享给他人后，对方的 Space 仍使用 Cohub。
+- 23b0c18: `cohub machine up` now sets a computer up in one step: it pairs, runs in the background, comes back after a restart and lets you view its screen from Cohub. Use `--foreground` to stay in the terminal, `-d` to skip automatic startup and `--no-display` to keep the screen private. Allow ports and folders on another of your machines with `-m`, or `client.machines.allowPort`, `disallowPort` and `allowFolder`. Read what it logged with `cohub machine logs`. A Space served by a machine now reports `machine` in its Runtime status.
+  
+  `cohub machine up` 现在一步完成设置：配对、转到后台运行、重启后自动恢复，并允许你在 Cohub 中查看它的屏幕。`--foreground` 留在终端运行，`-d` 不设置自动启动，`--no-display` 不开放屏幕。加上 `-m`，或使用 `client.machines.allowPort`、`disallowPort` 和 `allowFolder`，可以在其他设备上允许自己机器的端口和文件夹。用 `cohub machine logs` 查看运行日志。由机器提供的 Space 现在会在 Runtime 状态中返回 `machine`。
+
+### Patch Changes
+
+- Updated dependencies [a7fe3ec]
+- Updated dependencies [23b0c18]
+  - @neta-art/cohub@13.54.0
+
 ## 10.56.1
 
 ### Patch Changes
