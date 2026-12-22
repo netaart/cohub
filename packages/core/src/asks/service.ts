@@ -86,10 +86,7 @@ export function toAsk(row: AskRow, viewerId: string | null, now = Date.now()): A
     title: row.title,
     initiator: row.initiator,
     trigger: trigger ? { event: trigger.event, ...(trigger.scope === "space" ? { path: trigger.path } : {}) } : null,
-    subject: row.subject ? {
-      kind: row.subject.kind,
-      ...(row.subject.confirm ? { confirm: { ...row.subject.confirm, quoteUsd: row.subject.quoteUsd } } : {}),
-    } : null,
+    subject: row.subject ? { kind: row.subject.kind, confirm: row.subject.confirm } : null,
     ...(row.state != null ? { state: row.state } : {}),
     questions: row.questions,
     held: row.heldKind ? { kind: row.heldKind, ...(heldContent ? { content: heldContent } : {}) } : null,
@@ -165,7 +162,7 @@ export type CreateAskInput = AskQuestionSet & {
   expiresInMs?: number | null;
   /** A local Harness waits in place for the person who sent its Turn. */
   live?: { answererId: string };
-  gate?: { path: string; scope: StoredTrigger["scope"]; digest: string; quoteUsd: number | null; data: unknown; confirm?: Omit<GenerationConfirm, "quoteUsd"> };
+  gate?: { path: string; scope: StoredTrigger["scope"]; digest: string; quoteUsd: number | null; data: unknown; confirm?: GenerationConfirm };
 };
 
 export function createAskService(deps: AskServiceDependencies) {
@@ -263,7 +260,7 @@ export function createAskService(deps: AskServiceDependencies) {
         questions: input.questions,
         ...(input.gate ? {
           trigger: { event: GENERATION_HOOK_EVENT, path: input.gate.path, scope: input.gate.scope } satisfies StoredTrigger,
-          subject: { kind: "generation" as const, quoteUsd: input.gate.quoteUsd, ...(input.gate.confirm ? { confirm: input.gate.confirm } : {}) },
+          subject: { kind: "generation" as const, quoteUsd: input.gate.quoteUsd, confirm: input.gate.confirm },
           subjectDigest: input.gate.digest,
           heldResume: { data: input.gate.data },
         } : {}),

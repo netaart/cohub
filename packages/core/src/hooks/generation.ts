@@ -17,7 +17,7 @@ import { buildPlatformHookEnv } from "./platform.js";
 import type { PromptHooksServiceDependencies } from "./prompt-service.js";
 import type { SpaceHookDefinition } from "./types.js";
 
-export type GenerationHookAsked = { path: string; scope: PromptHookScope; ask: PromptHookAsk; data: unknown; confirm?: Omit<GenerationConfirm, "quoteUsd"> };
+export type GenerationHookAsked = { path: string; scope: PromptHookScope; ask: PromptHookAsk; data: unknown; confirm?: GenerationConfirm };
 
 export type GenerationHooksOutcome = {
   taskRunId: string;
@@ -42,27 +42,20 @@ const usd = (amount: number) => `$${amount.toFixed(2)}`;
 
 /** The wording for agents, the CLI and clients that do not word a confirmation themselves. */
 function confirmAsk({ model, quoteUsd, turn }: GenerationConfirm): PromptHookAsk {
-  const running = turn?.pendingUsd === null ? ", and generations of unknown price are still running" : turn?.pendingUsd ? `, and up to ${usd(turn.pendingUsd)} is still running` : "";
+  const upTo = (amount: number | null) => amount === null ? "an unknown amount" : `up to ${usd(amount)}`;
+  const spent = ({ modelUsd, generationUsd, pendingUsd }: TurnSpend) =>
+    `This turn has used ${usd(modelUsd + generationUsd)}${pendingUsd === 0 ? "" : `, and ${upTo(pendingUsd)} is still running`}.`;
   return {
-    ...(turn ? { state: `This turn has used ${usd(turn.modelUsd + turn.generationUsd)}${running}.` } : {}),
-    questions: {
-      [CONFIRM_QUESTION]: { type: "noul", instructions: quoteUsd === null ? `Generate with ${model} at an unknown price?` : `Generate with ${model} for up to ${usd(quoteUsd)}?` },
-    },
+    ...(turn ? { state: spent(turn) } : {}),
+    questions: { [CONFIRM_QUESTION]: { type: "noul", instructions: `Generate with ${model} for ${upTo(quoteUsd)}?` } },
   };
-}
-
-function readConfirmAnswer({ answers }: GenerationHookAnswer["ask"]): PromptHookExecution {
-  const answer = answers[CONFIRM_QUESTION];
-  return answer?.type === "noul" && answer.noul
-    ? { exitCode: 0, stdout: "", stderr: "" }
-    : { exitCode: PROMPT_HOOK_BLOCK_EXIT_CODE, stdout: "", stderr: "The person did not confirm it" };
 }
 
 function readGenerationAsk(parsed: Record<string, unknown>, about: GenerationConfirm): Omit<GenerationHookAsked, "path" | "scope"> | null {
   if (parsed.confirm === undefined) return readHookAsk(parsed);
   if (typeof parsed.confirm !== "boolean" || parsed.ask !== undefined) throw new HookAskRejected("confirm must be true or false, without an ask");
   if (!parsed.confirm) return null;
-  return { ask: confirmAsk(about), data: null, confirm: { model: about.model, turn: about.turn } };
+  return { ask: confirmAsk(about), data: null, confirm: about };
 }
 
 export function createGenerationHooksService(deps: PromptHooksServiceDependencies): GenerationHooksRunner {
@@ -107,7 +100,9 @@ export function createGenerationHooksService(deps: PromptHooksServiceDependencie
         const ask = answer?.ask;
         const input = JSON.stringify({ event: GENERATION_HOOK_EVENT, context, request, quoteUsd, turn, ...(ask ? { ask } : {}) } satisfies GenerationHookInput);
         const hookStartedAt = Date.now();
-        const execution: PromptHookExecution = answer?.confirm ? readConfirmAnswer(answer.ask) : Buffer.byteLength(input) > PROMPT_HOOK_INPUT_MAX_BYTES
+        const execution: PromptHookExecution = answer?.confirm
+          ? { exitCode: null, stdout: "", stderr: "" }
+          : Buffer.byteLength(input) > PROMPT_HOOK_INPUT_MAX_BYTES
           ? { exitCode: null, stdout: "", stderr: "", error: `hook input exceeds ${PROMPT_HOOK_INPUT_MAX_BYTES} bytes` }
           : await (scope === "space"
               ? deps.runSpaceHook({
@@ -118,7 +113,12 @@ export function createGenerationHooksService(deps: PromptHooksServiceDependencie
             ).catch((error: unknown) => ({ exitCode: null, stdout: "", stderr: "", error: error instanceof Error ? error.message : String(error) }));
 
         let run: PromptHookRun;
-        if (execution.exitCode === PROMPT_HOOK_BLOCK_EXIT_CODE) {
+        if (answer?.confirm) {
+          const given = answer.ask.answers[CONFIRM_QUESTION];
+          run = given?.type === "noul" && given.noul
+            ? { path, scope, status: "passed", durationMs: 0 }
+            : { path, scope, status: "blocked", durationMs: 0, error: "The person did not confirm it" };
+        } else if (execution.exitCode === PROMPT_HOOK_BLOCK_EXIT_CODE) {
           run = { path, scope, status: "blocked", durationMs: 0, error: clipHookReason(execution.stderr) || "Blocked by generation hook" };
         } else if (!execution.error && execution.exitCode === 0) {
           try {

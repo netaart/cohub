@@ -125,7 +125,8 @@ whose Turn ended. A Turn from a channel cannot ask (422 `ask_unanswerable`).
 A `generation.submit` hook (see [Space hooks](space-hooks.md#generation-gates)) can ask before a
 generation is admitted. The API refuses the request with 409 `generation_needs_confirmation` and the
 Ask, which carries `subject: { kind: "generation" }`, the request's digest and the quote the person
-saw. A standard confirmation also carries its facts in `subject.confirm`. From an agent's tool call the Turn suspends as above.
+saw. A standard confirmation also carries its facts in `subject.confirm`. From an agent's tool call the
+Turn suspends as above.
 
 When the person picks an answer without words and the call was a lone `cohub generate` (quoted
 arguments, nothing to expand, chain or redirect), the resumed Turn runs that same call again, and

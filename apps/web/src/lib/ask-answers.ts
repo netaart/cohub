@@ -42,7 +42,7 @@ const turnSpend = (turn: TurnSpend, locale: Locale) => {
 };
 
 /** A standard confirmation carries its facts, so the card words it in the reader's language. */
-export const localizeAsk = (ask: Ask, locale: Locale): Ask => {
+export const localizedAsk = (ask: Ask, locale: Locale): Ask => {
 	const confirm = ask.subject?.confirm;
 	if (!confirm) return ask;
 	const { model, quoteUsd, turn } = confirm;

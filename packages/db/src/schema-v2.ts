@@ -1679,7 +1679,7 @@ export const sessionAsks = v2.table(
     answeredAt: timestamp("answered_at", { withTimezone: true }),
     cancelledBy: varchar("cancelled_by", { length: 255 }),
     cancelReason: varchar("cancel_reason", { length: 20 }).$type<import("@cohub/protocol").AskCancelReason | null>(),
-    subject: jsonb("subject").$type<{ kind: "generation"; quoteUsd: number | null; confirm?: Omit<import("@cohub/protocol").GenerationConfirm, "quoteUsd"> } | null>(),
+    subject: jsonb("subject").$type<import("@cohub/protocol").AskSubject & { quoteUsd: number | null } | null>(),
     subjectDigest: varchar("subject_digest", { length: 64 }),
     consumedAt: timestamp("consumed_at", { withTimezone: true }),
     consumedBy: varchar("consumed_by", { length: 255 }),
