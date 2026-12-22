@@ -102,7 +102,8 @@ replace("../src/sandbox-placement.js", { getSpaceSandboxPlacement: async () => (
 replace("@cohub/billing", { billingOperations: { getState: async () => ({ entitlements: [] }) }, COHUB_BILLING_FEATURES: {} });
 replace("@cohub/sandbox-client", {
   createSandboxRpcNonce, createSandboxRpcToken, resolveSandboxConnectionOptions, SandboxConnectionConfigError,
-  SandboxRpcError: class extends Error {}, getSandboxClientConnection: () => null,
+  SandboxRpcError: class extends Error {}, getSandboxClientConnection: () => null, getSandboxClientBinding: () => undefined,
+  machineSandboxBinding: () => "",
   hasPendingSandboxRequests: () => false, disconnectSandboxWsClient: () => {},
   startSandboxWsClient: async () => {}, waitForSandboxConnection: async () => ({ capabilities: { fsRead: true } }),
 });

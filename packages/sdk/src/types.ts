@@ -1033,6 +1033,8 @@ export type CreateSpaceInput = {
   mods?: CreateSpaceModInput[];
   bootstrapSource?: SpaceBootstrapSource;
   config?: SpaceConfigInput;
+  /** Serve the new Space from a folder on a machine, in the same request that creates it. */
+  machine?: { name: string; root: string };
 };
 
 export type SpaceConfigResponse = {
@@ -1053,7 +1055,7 @@ export type SpaceConfigUpdateResponse = {
 
 export type SpaceCreateResponse = {
   space: SpaceRecord;
-  taskRunId: string;
+  taskRunId: string | null;
 };
 
 export type SpaceDefaultResponse = {

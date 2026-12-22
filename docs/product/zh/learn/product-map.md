@@ -19,17 +19,18 @@ Cohub 按屏幕尺寸划分顶层导航入口：
 - **全局搜索与帮助：** 按 `⌘K` / `Ctrl K` 打开全局搜索与导航，按 `?` 打开快捷键面板。
 - **移动端底栏自动隐藏：** 进入 `/spaces/new`、具体对话页（`/spaces/:id/sessions/:sessionId`）或 Space 子页面（`files`、`checkpoints`、`cronjobs`、`apps`、`tasks`）时，底部标签栏会自动收起。
 
-## 资源库（5 个视图）
+## 资源库（6 个视图）
 
-进入 **资源库**（`/spaces`）后，可在五个跨 Space 视图之间切换：
+进入 **资源库**（`/spaces`）后，可在六个跨 Space 视图之间切换：
 
 | 视图 | 路由 | 内容 |
 | --- | --- | --- |
 | **Space** | `/spaces` | 你拥有或加入的全部 Space，以及新建入口（`/spaces/new`） |
-| **App** | `/spaces/apps` | 跨 Space 的已发布 App，支持按 **我发布的**、**全部可管理**、**已停用** 筛选 |
-| **定时任务** | `/spaces/scheduled` | 跨 Space 的定时 prompt / cron job 列表 |
-| **通知**（Inbox） | `/spaces/inbox` | 账户通知与跨 Space 动态（`/inbox` 同样指向此处） |
-| **连接**（Connections） | `/spaces/connections` | 你接入的第三方账号与机器人（Discord、飞书/Lark、QQ、微信）；接入的机器人可以添加为 Space 的渠道 |
+| **App** | `/apps` | 跨 Space 的已发布 App，支持按 **我发布的**、**全部可管理**、**已停用** 筛选 |
+| **定时任务** | `/scheduled` | 跨 Space 的定时 prompt / cron job 列表 |
+| **通知**（Inbox） | `/inbox` | 账户通知与跨 Space 动态 |
+| **连接**（Connections） | `/connections` | 你接入的第三方账号与机器人（Discord、飞书/Lark、QQ、微信）；接入的机器人可以添加为 Space 的渠道 |
+| **机器**（Machines） | `/machines` | 你配对的电脑与他人共享给你的电脑：把文件夹作为 Space 提供、运行命令、传输文件、预览端口 |
 
 ## 进入单个 Space 后
 

@@ -7,7 +7,8 @@ export const params = defineParams({
 		param === "apps" ||
 		param === "scheduled" ||
 		param === "inbox" ||
-		param === "connections"
+		param === "connections" ||
+		param === "machines"
 			? param
 			: undefined,
 	// `:username/:spaceSlug/...`; platform path segments are never Space addresses.

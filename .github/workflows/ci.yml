@@ -72,6 +72,12 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Validate relay deployments
+        working-directory: apps/relay
+        run: |
+          pnpm exec wrangler deploy --dry-run --env dev
+          pnpm exec wrangler deploy --dry-run --env prod
+
   # Shards are filled from scripts/test/timings.json; refresh it with
   # `pnpm test:timings` when the shards drift apart.
   test:
@@ -85,6 +91,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-workspace
+
+      # The relay test builds sandboxd and runs it against the relay.
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: apps/sandbox/go.mod
+          cache-dependency-path: apps/sandbox/go.sum
 
       - name: Build packages
         run: pnpm build:packages

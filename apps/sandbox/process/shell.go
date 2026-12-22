@@ -11,3 +11,11 @@ var commandShell = sync.OnceValue(func() string {
 	}
 	return "sh"
 })
+
+// shellFlag asks for a login shell only of bash: some sh reject -l.
+func shellFlag(shell string, login bool) string {
+	if login && shell == "bash" {
+		return "-lc"
+	}
+	return "-c"
+}

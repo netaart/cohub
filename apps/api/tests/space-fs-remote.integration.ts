@@ -16,6 +16,7 @@ const mocks = [
   } }),
   mock.module("../src/config.js", { exports: { config: { apiOrigin: "https://api.test", appEncryptionKey: "test-key" } } }),
   mock.module("../src/space-sandboxes.js", { exports: { getSpaceSandboxBySpaceId: async () => null } }),
+  mock.module("../src/db/index.js", { exports: { db: { select: () => ({ from: () => ({ where: () => ({ limit: async () => [] }) }) }) } } }),
   mock.module("../src/space-fs-cdn-cache.js", { exports: {
     buildPreparingFile: () => {}, buildUrlFileResponse: () => {}, ensureFsCdnManifest: () => {},
     enqueueFsCdnWarmForMeta: () => {}, getFreshFsCdnManifests: () => {}, shouldUseFsCdnForMeta: () => {},

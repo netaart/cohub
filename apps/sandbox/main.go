@@ -131,6 +131,8 @@ func main() {
 	localRoot := flag.String("root", "", "local mode: workspace directory to expose")
 	localSpace := flag.String("space", "", "local mode: target space id")
 	localRelay := flag.String("relay", "", "local mode: gateway relay control url (wss://…/sandbox/relay)")
+	machineMode := flag.Bool("machine", false, "serve this machine's Spaces over the Cohub relay")
+	machineConfigPath := flag.String("config", "", "machine mode: path of the machine config the CLI writes")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println(env.ResolveSandboxVersion(buildVersion))
@@ -138,11 +140,14 @@ func main() {
 	}
 
 	var handler slog.Handler = slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
-	if *localMode || strings.EqualFold(strings.TrimSpace(os.Getenv("COHUB_LOG_FORMAT")), "json") {
+	if *localMode || *machineMode || strings.EqualFold(strings.TrimSpace(os.Getenv("COHUB_LOG_FORMAT")), "json") {
 		handler = slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})
 	}
 	logger := slog.New(handler)
 
+	if *machineMode {
+		os.Exit(runMachine(logger, *machineConfigPath))
+	}
 	if *localMode {
 		runLocal(logger, *localSpace, *localRoot, *localRelay)
 		return
@@ -255,17 +260,19 @@ func buildRuntime(
 		logger.Info("file watcher started", slog.String("workspaceDir", cfg.WorkspaceDir))
 	}
 
-	if watcher, err := portwatch.Start(cfg.PublicPorts, logger, func(batch portwatch.Batch) {
-		portsSink(protocol.PortsChangedPayload{
-			Seq:    batch.Seq,
-			Resync: batch.Resync,
-			Ports:  toProtocolPortChanges(batch.Changes),
-		})
-	}); err != nil {
-		logger.Warn("port watcher disabled", slog.String("error", err.Error()))
-	} else {
-		closers = append(closers, func() { watcher.Close() })
-		logger.Info("port watcher started", slog.Any("ports", cfg.PublicPorts))
+	if len(cfg.PublicPorts) > 0 {
+		if watcher, err := portwatch.Start(cfg.PublicPorts, logger, func(batch portwatch.Batch) {
+			portsSink(protocol.PortsChangedPayload{
+				Seq:    batch.Seq,
+				Resync: batch.Resync,
+				Ports:  toProtocolPortChanges(batch.Changes),
+			})
+		}); err != nil {
+			logger.Warn("port watcher disabled", slog.String("error", err.Error()))
+		} else {
+			closers = append(closers, func() { watcher.Close() })
+			logger.Info("port watcher started", slog.Any("ports", cfg.PublicPorts))
+		}
 	}
 
 	closers = append(closers, searchManager.Close, keeper.Close, func() {

@@ -25,7 +25,7 @@ Web 界面、`cohub` CLI 与 `@neta-art/cohub` SDK 操作的是同一套 Space �
 | 分区 | 涵盖内容 | 页面 |
 | --- | --- | --- |
 | **入门** | 端到端上手流程、核心对象定义与约束、Web 界面布局 | [快速开始](/zh/docs/learn/quick-start)、[核心概念](/zh/docs/learn/core-concepts)、[产品地图](/zh/docs/learn/product-map) |
-| **工作区** | Spaces、Chats、Files、云端 Sandbox、不可变 Saves、本地 Runtime 与屏幕显示 | [Spaces](/zh/docs/workspace/spaces)、[Chats](/zh/docs/workspace/chats)、[Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox)、[Saves](/zh/docs/workspace/saves)、[本地 Runtime](/zh/docs/workspace/local-runtime)、[屏幕与显示](/zh/docs/workspace/displays) |
+| **工作区** | Spaces、Chats、Files、云端 Sandbox、不可变 Saves、本地 Runtime、机器与屏幕显示 | [Spaces](/zh/docs/workspace/spaces)、[Chats](/zh/docs/workspace/chats)、[Files 与 Sandbox](/zh/docs/workspace/files-and-sandbox)、[Saves](/zh/docs/workspace/saves)、[本地 Runtime](/zh/docs/workspace/local-runtime)、[机器](/zh/docs/workspace/machines)、[屏幕与显示](/zh/docs/workspace/displays) |
 | **创作与分享** | 发布 Apps、编辑 `.board` 画板、模型与多模态生成、公共文件直链 | [Apps](/zh/docs/create/apps)、[画板](/zh/docs/create/boards)、[模型与多模态生成](/zh/docs/create/media-and-models)、[公共文件](/zh/docs/create/public-files) |
 | **协作** | Space 角色（`host`/`builder`/`guest`）、邀请与访问策略、外部消息渠道（Discord、飞书/Lark、微信、QQ）与实时房间 | [成员、邀请与权限](/zh/docs/collaborate/members-and-access)、[外部消息渠道](/zh/docs/collaborate/channels)、[实时房间与音视频](/zh/docs/collaborate/rooms) |
 | **扩展** | 挂载 Mods、Skills、提示模板、用户规则、Tasks、定时调度与 `.cohub/hooks` [Space Hooks](/zh/features/space-hooks) | [Mods、Skills 与提示模板](/zh/docs/extend/mods-skills-and-prompts)、[任务与定时提示](/zh/docs/extend/tasks-and-schedules)、[Space Hooks 与 Webhooks](/zh/docs/extend/hooks-and-webhooks) |

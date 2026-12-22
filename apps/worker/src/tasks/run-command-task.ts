@@ -7,7 +7,7 @@ import {
   type AgentRunCommandJobData,
   type AgentRunCommandJobResult,
 } from "@cohub/infra/agent-queue";
-import { RUN_COMMAND_TASK_TYPE, RUN_COMMAND_TIMEOUT_SECONDS, MAX_RUN_COMMAND_TIMEOUT_SECONDS, buildRunCommandQueuedProgress } from "@cohub/core/commands";
+import { RUN_COMMAND_TASK_TYPE, RUN_COMMAND_TIMEOUT_SECONDS, MAX_RUN_COMMAND_TIMEOUT_SECONDS, buildRunCommandQueuedProgress, formatCommandEndedMessage } from "@cohub/core/commands";
 import type { Job } from "bullmq";
 import type { TaskPayload } from "@cohub/protocol/task";
 import type { GenerationPolicy } from "@cohub/protocol/generation";
@@ -87,34 +87,6 @@ function backgroundTaskAuthExp(timeout: number | undefined) {
   return Math.floor((Date.now() + ((timeout ?? RUN_COMMAND_TIMEOUT_SECONDS) + 60) * 1000) / 1000);
 }
 
-function formatBackgroundBashTaskMessage(input: {
-  command: string;
-  exitCode: number | null;
-  output: string;
-  truncated: boolean;
-  termination?: AgentRunCommandJobResult["termination"];
-}) {
-  const reason = input.termination?.reason;
-  const title = reason === "timed_out"
-    ? "Background bash command timed out."
-    : reason === "aborted"
-      ? "Background bash command was aborted."
-      : input.exitCode === 0
-        ? "Background bash command finished."
-        : "Background bash command failed.";
-  const output = input.output.trimEnd();
-  return [
-    title,
-    "",
-    `Command: ${input.command}`,
-    `Exit code: ${input.exitCode ?? "unknown"}`,
-    "",
-    "Output:",
-    output || "(no output)",
-    input.truncated ? "\n[Output truncated]" : "",
-  ].filter(Boolean).join("\n");
-}
-
 async function notifyRunCommandCompletion(input: {
   payload: TaskPayload;
   taskRunId: string;
@@ -136,7 +108,8 @@ async function notifyRunCommandCompletion(input: {
     clientMessageId: `background-bash-task:${input.taskRunId}:completion`,
     content: [{
       type: "text",
-      text: formatBackgroundBashTaskMessage({
+      text: formatCommandEndedMessage({
+        subject: "Background bash command",
         command: input.command,
         exitCode: input.result.exitCode,
         output: input.result.output,

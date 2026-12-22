@@ -24,6 +24,7 @@ import { syncListeners } from "./channel-listeners.js";
 import { db } from "./db/index.js";
 import { revokeAppBrowserSessions } from "./lib/app-browser-epoch.js";
 import { suspendLogtoUser } from "./logto-management.js";
+import { announceClosedMachines, closeUserMachines, reconnectUserMachines } from "./machines.js";
 import { enqueueSandboxIdleCheck } from "./sandbox-idle-scheduler.js";
 import { deleteSpaceEnvCache, enqueueSessionAbort } from "./space-sessions.js";
 import { disableCronJob } from "./tasks.js";
@@ -54,7 +55,12 @@ class DryRunRollback extends Error {
   }
 }
 
-type ClosedAccount = { record: AccountDeactivationRecord; changes: AccountDeactivationChanges; resumed: boolean };
+type ClosedAccount = {
+  record: AccountDeactivationRecord;
+  changes: AccountDeactivationChanges;
+  resumed: boolean;
+  machines: Awaited<ReturnType<typeof closeUserMachines>>;
+};
 
 const deactivatedCache = new LRUCache<string, boolean>({
   max: 10_000,
@@ -97,8 +103,10 @@ export async function deactivateAccount(input: {
   }
   deactivatedCache.set(input.userUuid, true);
 
-  const { record, changes, resumed } = closed;
+  const { record, changes, resumed, machines } = closed;
   await revokeAppBrowserSessions(input.userUuid);
+  await reconnectUserMachines(input.userUuid);
+  await announceClosedMachines(machines);
   for (const cronJobId of record.changes.cronJobs) await disableCronJob(cronJobId);
   const connectionIds = record.changes.connections.map((connection) => connection.id);
   if (connectionIds.length > 0) {
@@ -220,6 +228,7 @@ async function closeAccount(tx: Transaction, input: { userUuid: string; reason: 
     .where(and(inArray(spaceInvitations.spaceId, ownedSpaceIds), isNull(spaceInvitations.revokedAt)))
     .returning({ id: spaceInvitations.id });
 
+  const machines = await closeUserMachines(tx, input.userUuid);
   const erasedEnv = await eraseOwnedSpaceEnv(tx, input.userUuid, now);
 
   const changes: AccountDeactivationChanges = {
@@ -237,7 +246,7 @@ async function closeAccount(tx: Transaction, input: { userUuid: string; reason: 
   if (profile.deactivatedAt && profile.deactivation) {
     const record = { ...profile.deactivation, changes: mergeChanges(profile.deactivation.changes, changes), completedAt: null };
     await tx.update(userProfiles).set({ deactivation: record, updatedAt: now }).where(eq(userProfiles.userUuid, input.userUuid));
-    return { record, changes, resumed: true };
+    return { record, changes, resumed: true, machines };
   }
 
   const { deactivation: _deactivation, deactivatedAt: _deactivatedAt, ...snapshot } = profile;
@@ -262,7 +271,7 @@ async function closeAccount(tx: Transaction, input: { userUuid: string; reason: 
     updatedAt: now,
   }).where(eq(userProfiles.userUuid, input.userUuid));
 
-  return { record, changes, resumed: false };
+  return { record, changes, resumed: false, machines };
 }
 
 function mergeChanges(earlier: AccountDeactivationChanges, latest: AccountDeactivationChanges): AccountDeactivationChanges {

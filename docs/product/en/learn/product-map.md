@@ -19,17 +19,18 @@ Cohub separates top-level navigation by viewport:
 - **Command palette and help:** Press `⌘K` / `Ctrl K` for global search and navigation, and `?` for the keyboard shortcuts panel.
 - **Mobile tab bar visibility:** The mobile bottom tab bar hides automatically on `/spaces/new`, individual Chat pages (`/spaces/:id/sessions/:sessionId`), and Space sub-pages (`files`, `checkpoints`, `cronjobs`, `apps`, `tasks`).
 
-## Library (5 views)
+## Library (6 views)
 
-Opening **Library** (`/spaces`) switches across five top-level collections:
+Opening **Library** (`/spaces`) switches across six top-level collections:
 
 | View | Route | What it shows |
 | --- | --- | --- |
 | **Spaces** | `/spaces` | Spaces you own or belong to, plus **New Space** (`/spaces/new`) |
-| **Apps** | `/spaces/apps` | Apps across Spaces, filterable by **Published by me**, **All manageable**, and **Disabled** |
-| **Scheduled** | `/spaces/scheduled` | Scheduled prompts / cron jobs across your Spaces |
-| **Inbox** | `/spaces/inbox` | Account notifications and cross-Space updates (`/inbox` routes here) |
-| **Connections** | `/spaces/connections` | Third-party accounts and bots you connected (Discord, Feishu/Lark, QQ, WeChat); a connected bot can be added to a Space as a channel |
+| **Apps** | `/apps` | Apps across Spaces, filterable by **Published by me**, **All manageable**, and **Disabled** |
+| **Scheduled** | `/scheduled` | Scheduled prompts / cron jobs across your Spaces |
+| **Inbox** | `/inbox` | Account notifications and cross-Space updates |
+| **Connections** | `/connections` | Third-party accounts and bots you connected (Discord, Feishu/Lark, QQ, WeChat); a connected bot can be added to a Space as a channel |
+| **Machines** | `/machines` | Computers you paired and ones shared with you: serve their folders as Spaces, run commands, transfer files, and preview ports |
 
 ## Inside a Space
 

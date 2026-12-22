@@ -1,0 +1,12 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["@types/node"],
+    "paths": {
+      "@cohub/protocol/relay": ["../../../packages/protocol/src/relay/index.ts"],
+      "@cohub/sandbox-client": ["../../../packages/sandbox-client/src/index.ts"]
+    }
+  },
+  "include": ["."]
+}

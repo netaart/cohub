@@ -13,6 +13,7 @@ const MESSAGES = {
     finished: (where: string) => `${where} finished`,
     failed: (where: string) => `${where} failed`,
     shared: (actor: string, provider: string) => `${actor} shared ${provider} with you`,
+    sharedMachine: (actor: string, machine: string) => `${actor} shared the machine ${machine} with you`,
     giftReceived: (actor: string, amount: string) => `${actor} sent you ${amount}`,
     giftClaimed: (actor: string, amount: string) => `${actor} claimed your ${amount} gift card`,
     giftDelivered: (actor: string, amount: string) => `Your ${amount} gift reached ${actor}`,
@@ -33,6 +34,7 @@ const MESSAGES = {
     finished: (where: string) => `${where} 已完成`,
     failed: (where: string) => `${where} 运行失败`,
     shared: (actor: string, provider: string) => `${actor} 把 ${provider} 共享给了你`,
+    sharedMachine: (actor: string, machine: string) => `${actor} 把机器 ${machine} 共享给了你`,
     giftReceived: (actor: string, amount: string) => `${actor} 送了你 ${amount}`,
     giftClaimed: (actor: string, amount: string) => `${actor} 领取了你的 ${amount} 礼品卡`,
     giftDelivered: (actor: string, amount: string) => `你送给 ${actor} 的 ${amount} 已送达`,
@@ -74,9 +76,9 @@ export function renderNotice(notice: Notice, locale: NotificationLocale) {
     case "mention": {
       const where = notice.payload.sessionTitle || notice.payload.spaceTitle;
       const actor = notice.actors[0]?.displayName ?? t.someone;
-      const provider = notice.payload.byokProvider;
+      const { byokProvider: provider, machine } = notice.payload;
       return {
-        title: clip(provider ? t.shared(actor, provider) : t.mentioned(actor), 120),
+        title: clip(provider ? t.shared(actor, provider) : machine ? t.sharedMachine(actor, machine) : t.mentioned(actor), 120),
         body: clip(notice.payload.preview || (where ? t.mentionedIn(where) : ""), 240),
         path: notificationPath(notice),
       };

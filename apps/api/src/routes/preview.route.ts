@@ -10,11 +10,13 @@ import {
   spaceFsJsonError,
   streamSpaceFile,
 } from "../space-fs-backend.js";
+import { machineSpacePreviewToken } from "../machine-preview.js";
 import { createPreviewRouter } from "./preview-router.js";
 
 const router = createPreviewRouter({
   getPreviewSessionPrincipal,
   hasPreviewSessionPermission,
+  machineSpacePreviewToken,
   previewHostnames: () => config.previewHostnames,
   previewSessionTtlSeconds: PREVIEW_SESSION_TTL_SECONDS,
   requireValidId,

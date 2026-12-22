@@ -4,7 +4,8 @@ import { RESERVED_PLATFORM_PATH_SEGMENTS } from "../../../../packages/protocol/s
 const reserved = RESERVED_PLATFORM_PATH_SEGMENTS.join("|");
 
 export const APP_SHELL_ROUTES: readonly RegExp[] = [
-	/^\/(?:sessions|inbox|settings)(?:[/?]|$)/,
+	/^\/(?:sessions|settings)(?:[/?]|$)/,
+	/^\/(?:apps|scheduled|inbox|connections|machines)\/?(?:\?|$)/,
 	// Public: `/spaces/:id/{fund,join}`, `/:user/:slug/{w,join}`, reserved paths.
 	/^\/spaces(?:\/(?![^/?]+\/(?:fund|join)(?:[/?]|$))|\?|$)/,
 	new RegExp(

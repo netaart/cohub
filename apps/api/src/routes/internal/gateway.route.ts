@@ -400,6 +400,9 @@ router.post("/local-sandbox/authorize", async (c) => {
   if (sandbox?.provider !== "local") {
     return c.json({ ok: false, message: "space is not configured for a local sandbox" }, 409);
   }
+  if (sandbox.machineId) {
+    return c.json({ ok: false, message: "space is served by a machine; stop that with cohub machine unserve first" }, 409);
+  }
 
   return c.json({ ok: true, spaceId, userId: user.uuid });
 });

@@ -255,11 +255,21 @@ export const spaceSandboxes = v2.table(
     stoppedAt: timestamp("stopped_at", { withTimezone: true }),
     stopReason: varchar("stop_reason", { length: 30 }),
     meta: jsonb("meta"),
+    /** The machine serving this Space through the relay, from `machineRoot` on it. */
+    machineId: uuid("machine_id"),
+    machineRoot: text("machine_root"),
+    /** Changes on every bind, so a serving report from an earlier folder is not taken for this one. */
+    machineBinding: uuid("machine_binding"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow(),
   },
   (table) => ({
     spaceIdx: uniqueIndex("v2_uq_space_sandboxes_space_id").on(table.spaceId),
+    machineRootUniqueIdx: uniqueIndex("v2_uq_space_sandboxes_machine_root").on(table.machineId, table.machineRoot).where(sql`${table.machineId} is not null`),
+    machineCheck: check(
+      "v2_chk_space_sandboxes_machine",
+      sql`(${table.machineId} is null and ${table.machineRoot} is null and ${table.machineBinding} is null) or (${table.machineId} is not null and ${table.machineRoot} is not null and ${table.machineBinding} is not null and ${table.provider} = 'local')`,
+    ),
     statusIdx: index("v2_idx_space_sandboxes_status").on(table.status),
     desiredImageIdx: index("v2_idx_space_sandboxes_desired_image").on(table.desiredImage),
     reportedImageVersionIdx: index("v2_idx_space_sandboxes_reported_image_version").on(table.reportedImageVersion),
@@ -1792,6 +1802,63 @@ export const byokProviderGrants = v2.table(
   (table) => ({
     pk: primaryKey({ name: "v2_pk_byok_provider_grants", columns: [table.providerId, table.granteeId] }),
     granteeIdx: index("v2_idx_byok_provider_grants_grantee").on(table.granteeId),
+  }),
+);
+
+/** A computer a user paired with Cohub; its sandboxd serves Spaces from its folders through the relay. */
+export const machines = v2.table(
+  "machines",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: varchar("user_id", { length: 255 }).notNull(),
+    name: varchar("name", { length: 63 }).notNull(),
+    hostname: varchar("hostname", { length: 255 }).notNull(),
+    os: varchar("os", { length: 32 }).notNull(),
+    arch: varchar("arch", { length: 32 }).notNull(),
+    version: varchar("version", { length: 64 }),
+    /** SHA-256 of the machine's credential; the credential itself stays on the machine. */
+    credentialHash: varchar("credential_hash", { length: 64 }).notNull(),
+    /** The relay connection serving it now; null while offline. */
+    connectionId: varchar("connection_id", { length: 64 }),
+    /** The sandboxd process behind that connection: only it may claim or lose runs. */
+    instanceId: varchar("instance_id", { length: 64 }),
+    connectedAt: timestamp("connected_at", { withTimezone: true }),
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    userNameUniqueIdx: uniqueIndex("v2_uq_machines_user_name").on(table.userId, table.name),
+    credentialUniqueIdx: uniqueIndex("v2_uq_machines_credential_hash").on(table.credentialHash),
+  }),
+);
+
+/** Users a machine is shared with; they reach it as `<owner username>/<name>`. */
+export const machineGrants = v2.table(
+  "machine_grants",
+  {
+    machineId: uuid("machine_id").notNull(),
+    granteeId: varchar("grantee_id", { length: 255 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    pk: primaryKey({ name: "v2_pk_machine_grants", columns: [table.machineId, table.granteeId] }),
+    granteeIdx: index("v2_idx_machine_grants_grantee").on(table.granteeId),
+  }),
+);
+
+/** Commands run on a machine; each is a Task Run, which holds its state. */
+export const machineRuns = v2.table(
+  "machine_runs",
+  {
+    taskRunId: uuid("task_run_id").primaryKey(),
+    machineId: uuid("machine_id").notNull(),
+    /** Set when someone asks to stop it while it runs; the machine stops it when it next syncs. */
+    stopRequestedAt: timestamp("stop_requested_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    machineCreatedIdx: index("v2_idx_machine_runs_machine_created").on(table.machineId, table.createdAt),
   }),
 );
 

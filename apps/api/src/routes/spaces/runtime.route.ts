@@ -40,6 +40,12 @@ router.get("/:id/runtime", async (c) => {
   const [sandbox, registration] = await Promise.all([
     getSpaceSandboxBySpaceId(spaceId), getRuntimeRegistration(spaceId),
   ]);
+  // A machine serves the files and the Cohub Harness runs in the cloud: online while the machine serves the Space.
+  if (sandbox?.machineId) {
+    const serving = sandbox.status === "ready";
+    const observedAt = new Date().toISOString();
+    return c.json({ kind: "local", online: serving, runtimeId: null, capabilities: null, client: null, limits: null, fileWatcher: null, displays: null, workspace: { online: serving, observedAt: serving ? observedAt : null }, observedAt });
+  }
   const local = sandbox?.provider === "local" && Boolean(registration);
   const [rawWatcher, rawDisplays] = local
     ? await Promise.all([

@@ -1,5 +1,6 @@
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
+import { PREVIEW_RELAY_PARAM } from "@cohub/protocol/relay";
 import { Hono, type Context } from "hono";
 import { setCookie } from "hono/cookie";
 import { fileRangeResponse } from "../lib/file-range.js";
@@ -22,6 +23,7 @@ export type PreviewRouterDependencies = {
     spaceId: string,
   ) => boolean;
   requireValidId: (value: string | null | undefined) => boolean;
+  machineSpacePreviewToken?: typeof import("../machine-preview.js").machineSpacePreviewToken;
   resolveSpaceFileDownload: typeof resolveSpaceFileDownload;
   spaceFsJsonError: typeof spaceFsJsonError;
   streamSpaceFile: typeof streamSpaceFile;
@@ -122,6 +124,18 @@ export function createPreviewRouter(dependencies: PreviewRouterDependencies) {
     if (querySession) setPreviewSessionCookie(context, queryToken, querySession);
 
     try {
+      const ttl = session.exp - Math.floor(Date.now() / 1000);
+      const relayToken = context.req.query(PREVIEW_RELAY_PARAM) === undefined && ttl > 0
+        ? await dependencies.machineSpacePreviewToken?.(session.userUuid, spaceId, context.req.header("host") ?? "", ttl)
+        : null;
+      if (relayToken) {
+        const url = new URL(context.req.url);
+        url.searchParams.delete("token");
+        url.searchParams.set(PREVIEW_RELAY_PARAM, relayToken);
+        context.header("Cache-Control", "private, no-store");
+        context.header("Referrer-Policy", "no-referrer");
+        return context.redirect(`/m/${url.pathname.slice("/s/".length)}${url.search}`, 302);
+      }
       const download = await dependencies.resolveSpaceFileDownload(spaceId, path, {
         visibility: "full",
       });

@@ -54,12 +54,26 @@ func failure(code, message string) *protocol.RPCErrorPayload {
 }
 
 func (d *Dispatcher) OpenFile(rawPath string) (*os.File, os.FileInfo, *protocol.RPCErrorPayload) {
+	return d.openFile(rawPath, false, "")
+}
+
+// OpenWorkspaceFile opens a file for a relay peer: only inside the workspace,
+// never the mounts (they hold the owner's user skills), and, when version is
+// set, only while the file is still that version.
+func (d *Dispatcher) OpenWorkspaceFile(rawPath, version string) (*os.File, os.FileInfo, *protocol.RPCErrorPayload) {
+	return d.openFile(rawPath, true, version)
+}
+
+func (d *Dispatcher) openFile(rawPath string, workspaceOnly bool, version string) (*os.File, os.FileInfo, *protocol.RPCErrorPayload) {
 	if d.activity != nil {
 		d.activity()
 	}
 	resolved, err := resolveSandboxPath(d.cfg, rawPath, "")
 	if err != nil {
 		return nil, nil, pathFailure(err)
+	}
+	if workspaceOnly && resolved.readOnly {
+		return nil, nil, failure("ACCESS_DENIED", "path is outside the workspace")
 	}
 	file, err := os.Open(resolved.path)
 	if err != nil {
@@ -76,6 +90,10 @@ func (d *Dispatcher) OpenFile(rawPath string) (*os.File, os.FileInfo, *protocol.
 	if info.IsDir() {
 		_ = file.Close()
 		return nil, nil, failure("NOT_FILE", fmt.Sprintf("not a file: %s", resolved.path))
+	}
+	if version != "" && readVersion(info) != version {
+		_ = file.Close()
+		return nil, nil, failure("CONFLICT", "file changed since this link was issued")
 	}
 	return file, info, nil
 }

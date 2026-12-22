@@ -50,12 +50,12 @@ func platformEnv(env []string) []string {
 
 // shellCommand runs commands through Git Bash. `bash` is never looked up on PATH:
 // it commonly resolves to the WSL launcher, which has different filesystem semantics.
-func shellCommand(ctx context.Context, command string) (*exec.Cmd, error) {
+func shellCommand(ctx context.Context, command string, login bool) (*exec.Cmd, error) {
 	bash, err := gitBashPath()
 	if err != nil {
 		return nil, err
 	}
-	return exec.CommandContext(ctx, bash, "-c", command), nil
+	return exec.CommandContext(ctx, bash, shellFlag("bash", login), command), nil
 }
 
 func gitBashPath() (string, error) {

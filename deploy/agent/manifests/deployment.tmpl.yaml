@@ -55,6 +55,18 @@ spec:
                 secretKeyRef:
                   name: {{APP_NAME}}-secrets
                   key: BULLMQ_REDIS_URL
+            - name: RELAY_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{APP_NAME}}-secrets
+                  key: RELAY_URL
+                  optional: true
+            - name: RELAY_TOKEN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{APP_NAME}}-secrets
+                  key: RELAY_TOKEN_SECRET
+                  optional: true
             - name: WORKER_SECRET
               valueFrom:
                 secretKeyRef:

@@ -52,6 +52,10 @@ export const byok = new AccountResource("byok-providers", () =>
 	sdk.byok.list(),
 );
 
+export const machines = new AccountResource("machines-v1", () =>
+	sdk.machines.list(),
+);
+
 export const connections = new AccountResource("connections-v4", () =>
 	sdk.connections.list(),
 );

@@ -258,9 +258,9 @@ const statusOf = async (userId: string, id: string) =>
 
 test("only the browser the service redirected, signed in as the starter, completes an authorization", async () => {
   const { id, location, completion } = await consent("user-a");
-  assert.equal(location.origin + location.pathname, "https://web.test/spaces/connections");
+  assert.equal(location.origin + location.pathname, "https://web.test/connections");
   assert.notEqual(completion, id);
-  assert.equal((await app.request(`/api/connections/oauth/callback?state=${id}&code=again`)).headers.get("location"), "https://web.test/spaces/connections?cohub_connection_error=expired");
+  assert.equal((await app.request(`/api/connections/oauth/callback?state=${id}&code=again`)).headers.get("location"), "https://web.test/connections?cohub_connection_error=expired");
 
   const byState = await complete("user-a", id);
   assert.equal(byState.status, 404);

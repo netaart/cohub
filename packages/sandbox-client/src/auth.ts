@@ -1,10 +1,22 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { isIP } from "node:net";
+import { relaySessionUrl, signRelayToken, type RelayConfig } from "./relay.js";
 
 export type SandboxConnectionOptions = {
   wsUrl: string;
   headers: Record<string, string>;
+  /** What the connection reaches; a different binding means the Space moved and the connection is replaced. */
+  binding?: string;
 };
+
+/** The binding a machine-backed connection reaches; a changed binding replaces the connection. */
+export function machineSandboxBinding(sandbox: {
+  machineId?: string | null;
+  machineRoot?: string | null;
+  machineBinding?: string | null;
+}): string {
+  return `machine:${sandbox.machineId ?? ""}:${sandbox.machineBinding ?? sandbox.machineRoot ?? ""}`;
+}
 
 export class SandboxConnectionConfigError extends Error {
   constructor(message: string) {
@@ -32,12 +44,38 @@ export function sandboxWsEndpoint(podIp: string): string {
   return `ws://${family === 6 ? `[${podIp}]` : podIp}:8788/sandbox`;
 }
 
+const RELAY_SESSION_TOKEN_TTL_SECONDS = 5 * 60;
+
 export function resolveSandboxConnectionOptions(input: {
   spaceId: string;
-  sandbox: { provider?: string | null; meta?: unknown } | null;
+  sandbox: {
+    provider?: string | null;
+    meta?: unknown;
+    machineId?: string | null;
+    machineRoot?: string | null;
+    machineBinding?: string | null;
+    status?: string | null;
+  } | null;
   signingKey: string;
   workerSecret?: string;
+  relay?: RelayConfig;
 }): SandboxConnectionOptions {
+  const machineId = input.sandbox?.machineId;
+  if (machineId) {
+    // The relay address comes from config, never from the row: the token below opens a full session.
+    if (input.sandbox?.provider !== "local" || !input.relay?.url || !input.relay.secret) {
+      throw new SandboxConnectionConfigError("Machine relay is not configured.");
+    }
+    if (input.sandbox.status !== "ready") throw new SandboxConnectionConfigError("Machine is offline.");
+    const { token } = signRelayToken(input.relay.secret, {
+      kind: "peer", sub: "cohub", mid: machineId, space: input.spaceId, scope: ["session"],
+    }, RELAY_SESSION_TOKEN_TTL_SECONDS);
+    return {
+      wsUrl: relaySessionUrl(input.relay.url, input.spaceId),
+      headers: { authorization: `Bearer ${token}` },
+      binding: machineSandboxBinding(input.sandbox),
+    };
+  }
   const meta = input.sandbox?.meta as Record<string, unknown> | null | undefined;
   const podIp = typeof meta?.podIp === "string" ? meta.podIp.trim() : "";
   const explicitEndpoint = typeof meta?.wsEndpoint === "string" ? meta.wsEndpoint.trim() : "";

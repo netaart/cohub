@@ -12,9 +12,10 @@ export const LIBRARY_ENTITIES = [
 	"scheduled",
 	"inbox",
 	"connections",
+	"machines",
 ] as const;
 export type LibraryEntity = (typeof LIBRARY_ENTITIES)[number];
-const LIBRARY_PAGES = ["spaces", "inbox", "connections"] as const;
+const LIBRARY_PAGES = ["spaces", "inbox", "connections", "machines"] as const;
 export type LibraryItemEntity = Exclude<
 	LibraryEntity,
 	(typeof LIBRARY_PAGES)[number]
@@ -25,13 +26,7 @@ const isLibraryPage = (
 ): entity is (typeof LIBRARY_PAGES)[number] =>
 	(LIBRARY_PAGES as readonly string[]).includes(entity);
 
-const RESERVED_SPACE_SEGMENTS = new Set([
-	"new",
-	"apps",
-	"scheduled",
-	"inbox",
-	"connections",
-]);
+const RESERVED_SPACE_SEGMENTS = new Set<string>(["new", ...LIBRARY_ENTITIES]);
 
 export function isSpaceIdSegment(segment: string | null | undefined) {
 	return Boolean(segment) && !RESERVED_SPACE_SEGMENTS.has(segment as string);
@@ -43,15 +38,14 @@ const ITEM_RESOURCE = {
 } as const satisfies Record<LibraryItemEntity, ResourceAppTarget["kind"]>;
 
 export function libraryHref(entity: LibraryEntity) {
-	return entity === "spaces" ? "/spaces" : `/spaces/${entity}`;
+	return `/${entity}`;
 }
 
 export function libraryEntityAt(pathname: string): LibraryEntity | null {
-	const match = /^\/spaces(?:\/(apps|scheduled|inbox|connections))?\/?$/.exec(
-		pathname,
+	const path = pathname.replace(/\/$/, "");
+	return (
+		LIBRARY_ENTITIES.find((entity) => libraryHref(entity) === path) ?? null
 	);
-	if (!match) return null;
-	return (match[1] as LibraryEntity | undefined) ?? "spaces";
 }
 
 export type LibrarySelection = {

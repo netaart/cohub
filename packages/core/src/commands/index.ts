@@ -92,6 +92,36 @@ export function buildRunCommandToolContent(state: RunCommandToolCallState): Cont
   return [toolUse, toolResult];
 }
 
+/** What a Chat is told when a command it left running ends. */
+export function formatCommandEndedMessage(input: {
+  subject: string;
+  command: string;
+  exitCode: number | null;
+  output: string;
+  truncated: boolean;
+  termination?: Pick<RunCommandTermination, "reason">;
+}) {
+  const reason = input.termination?.reason;
+  const title = reason === "timed_out"
+    ? `${input.subject} timed out.`
+    : reason === "aborted"
+      ? `${input.subject} was aborted.`
+      : input.exitCode === 0
+        ? `${input.subject} finished.`
+        : `${input.subject} failed.`;
+  const output = input.output.trimEnd();
+  return [
+    title,
+    "",
+    `Command: ${input.command}`,
+    `Exit code: ${input.exitCode ?? "unknown"}`,
+    "",
+    "Output:",
+    output || "(no output)",
+    input.truncated ? "\n[Output truncated]" : "",
+  ].filter(Boolean).join("\n");
+}
+
 export function buildRunCommandQueuedProgress(state: RunCommandToolCallState): RunCommandTaskProgress {
   return {
     kind: RUN_COMMAND_TASK_TYPE,

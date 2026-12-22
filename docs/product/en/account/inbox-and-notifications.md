@@ -8,7 +8,7 @@ This page explains how to receive `@` mentions, task completion and failure aler
 
 ## Inbox in the web UI
 
-Open your Inbox at **Library → Inbox** (`/spaces/inbox`; `/inbox` redirects to `/spaces/inbox`).
+Open your Inbox at **Library → Inbox** (`/inbox`).
 
 - **Views and unread badge:** Switch between **All** and **Unread**. Items load newest-first (30 per page) and sync live across open tabs and devices via `inbox.changed`. The unread counter caps at `99+`.
 - **Grouping and merging:** Notices with the same group key merge into a single row instead of flooding the list. Mentions are grouped per turn (`mention:<turnId>`) or per shared BYOK provider (`byok.shared:<providerId>`), while task updates (`turn.finished`) merge per Chat (`turn:<sessionId>`). When a new update arrives for an existing group, the row moves back to the top as unread, moves the latest actor to the front, and increments its update counter.
