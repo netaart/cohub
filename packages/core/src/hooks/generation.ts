@@ -4,7 +4,6 @@ import {
   PROMPT_HOOK_BLOCK_EXIT_CODE,
   type GenerationHookContext,
   type GenerationHookInput,
-  type HookAudience,
   type PromptHookAsk,
   type PromptHookRun,
   type PromptHookScope,
@@ -28,8 +27,8 @@ export type GenerationHooksOutcome = {
 };
 
 export type GenerationHooksRunInput = {
-  context: Omit<GenerationHookContext, keyof HookAudience> & { sessionId: string };
-  prepare(): Promise<{ env: HookAudience["env"]; request: GenerationHookInput["request"]; quoteUsd: number | null; turn: TurnSpend | null; answers: ReadonlyMap<string, NonNullable<GenerationHookInput["ask"]>> }>;
+  context: Omit<GenerationHookContext, "locale"> & { sessionId: string };
+  prepare(): Promise<{ request: GenerationHookInput["request"]; quoteUsd: number | null; turn: TurnSpend | null; answers: ReadonlyMap<string, NonNullable<GenerationHookInput["ask"]>> }>;
 };
 
 export type GenerationHooksRunner = { run(input: GenerationHooksRunInput): Promise<GenerationHooksOutcome | null> };
@@ -53,7 +52,7 @@ export function createGenerationHooksService(deps: PromptHooksServiceDependencie
         ...platformDefinitions.filter(matches).map((definition) => ({ scope: "platform" as const, definition })),
       ];
       if (!hooks.length) return null;
-      const [{ env, request, quoteUsd, turn, answers }, locale] = await Promise.all([prepare(), deps.readLocale(context.userId)]);
+      const [{ request, quoteUsd, turn, answers }, locale] = await Promise.all([prepare(), deps.readLocale(context.userId)]);
 
       const taskRunId = randomUUID();
       const startedAt = Date.now();
@@ -73,7 +72,7 @@ export function createGenerationHooksService(deps: PromptHooksServiceDependencie
         const { path } = definition;
         const withOutput = scope === "space";
         const ask = answers.get(path);
-        const input = JSON.stringify({ event: GENERATION_HOOK_EVENT, context: { ...context, locale, env }, request, quoteUsd, turn, ...(ask ? { ask } : {}) } satisfies GenerationHookInput);
+        const input = JSON.stringify({ event: GENERATION_HOOK_EVENT, context: { ...context, locale }, request, quoteUsd, turn, ...(ask ? { ask } : {}) } satisfies GenerationHookInput);
         const hookStartedAt = Date.now();
         const execution: PromptHookExecution = Buffer.byteLength(input) > PROMPT_HOOK_INPUT_MAX_BYTES
           ? { exitCode: null, stdout: "", stderr: "", error: `hook input exceeds ${PROMPT_HOOK_INPUT_MAX_BYTES} bytes` }

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { AskError, canonicalJson, consumeGenerationPermits, findGenerationPermits, releaseGenerationPermits, spendRefusedPermits } from "@cohub/core/asks";
+import type { PromptEnv } from "@cohub/core/sessions";
 import type { Ask } from "@cohub/protocol";
 import type { GenerationContentBlock } from "@cohub/protocol/generation";
 import type { RequestSource } from "@cohub/protocol/provenance";
@@ -9,7 +10,7 @@ import { db } from "../db/index.js";
 import { generationReserveUsd, quoteGeneration } from "../generation-billing.js";
 import { generationHooks } from "../prompt-hooks.js";
 import type { GenerationEstimate } from "./estimate.js";
-import { readCallingTurn } from "./calling-turn.js";
+import { readTurnSpend } from "./turn-spend.js";
 
 export class GenerationGateError extends Error {
   constructor(readonly status: 403 | 409 | 429, readonly code: "generation_blocked" | "generation_needs_confirmation" | "generation_permit_used" | "too_many_asks", message: string, readonly ask?: Ask) {
@@ -30,7 +31,7 @@ export type GenerationGateInput = {
   count: number;
   estimate: GenerationEstimate;
   requestSource: RequestSource | null;
-  caller: { turnId: string; toolCallId: string | null; reachable: boolean } | null;
+  caller: { turnId: string; toolCallId: string | null; reachable: boolean; env: PromptEnv } | null;
   openSession?: () => Promise<void>;
 };
 
@@ -63,19 +64,19 @@ export async function gateGeneration(input: GenerationGateInput): Promise<Genera
   let digest = "";
   let quoteUsd: number | null = null;
   const outcome = await generationHooks.run({
-    context: { spaceId: input.spaceId, sessionId, turnId: input.caller?.turnId ?? null, userId: input.userId, source: input.requestSource?.via ?? "api", canAsk: input.caller?.reachable ?? true },
+    context: { spaceId: input.spaceId, sessionId, turnId: input.caller?.turnId ?? null, userId: input.userId, source: input.requestSource?.via ?? "api", canAsk: input.caller?.reachable ?? true, env: input.caller?.env ?? {} },
     prepare: async () => {
       const request = { model: input.model, parameters: input.parameters, count: input.count, content: hookContent(input.content) };
       digest = sha256(canonicalJson({ userId: input.userId, ...request }));
       const [quote, turn, permits] = await Promise.all([
         quoteGate(input),
-        input.caller ? readCallingTurn(db, input.caller.turnId) : null,
+        input.caller ? readTurnSpend(db, input.caller.turnId) : null,
         findGenerationPermits(db, { sessionId, digest }),
       ]);
       quoteUsd = quote;
       const answers = new Map([...permits].flatMap(([path, permit]) =>
         permit.quoteUsd === null || (quote !== null && quote <= permit.quoteUsd) ? [[path, permit.ask] as const] : []));
-      return { request, quoteUsd: quote, turn: turn?.spend ?? null, env: turn?.env ?? null, answers };
+      return { request, quoteUsd: quote, turn, answers };
     },
   });
   if (!outcome) return { permit: null, quoteUsd: null };

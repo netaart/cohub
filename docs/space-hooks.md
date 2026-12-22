@@ -381,7 +381,7 @@ The script reads JSON on stdin:
 ```json
 {
   "event": "session.prompt.submit",
-  "context": { "spaceId": "…", "sessionId": "…", "userId": "…", "source": "web_app", "harness": "cohub", "credential": "platform", "locale": "zh-CN", "env": null },
+  "context": { "spaceId": "…", "sessionId": "…", "userId": "…", "source": "web_app", "harness": "cohub", "credential": "platform", "locale": "zh-CN", "env": {} },
   "request": { "content": [{ "type": "text", "text": "…" }], "model": "…", "provider": "cohub", "thinkingLevel": null },
   "submissionId": "…"
 }
@@ -391,7 +391,7 @@ The script reads JSON on stdin:
 answer.
 
 `context.locale` is the language the user reads Cohub in, or null when unknown, and `context.env` is
-the environment the client sent with the prompt, or null. A hook words its `ask` or block reason by
+the environment the client sent with the prompt. A hook words its `ask` or block reason by
 them: `const text = messages[context.locale] ?? messages.en`. A client with its own language or units
 says so in `env`. Both come from the client, so never authorize by them.
 
@@ -580,7 +580,7 @@ The script reads JSON on stdin:
 ```json
 {
   "event": "generation.submit",
-  "context": { "spaceId": "…", "sessionId": "…", "turnId": "…", "userId": "…", "source": "bash", "canAsk": true, "locale": "zh-CN", "env": null },
+  "context": { "spaceId": "…", "sessionId": "…", "turnId": "…", "userId": "…", "source": "bash", "canAsk": true, "locale": "zh-CN", "env": {} },
   "request": { "model": "seedance-2-0", "parameters": { "duration": 10 }, "count": 1, "content": [{ "type": "text", "text": "…" }] },
   "quoteUsd": 2.4,
   "turn": { "modelUsd": 0.31, "generationUsd": 1.2, "pendingUsd": 2.4 }

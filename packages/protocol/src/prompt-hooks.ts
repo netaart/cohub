@@ -36,11 +36,11 @@ export type PromptHookRequest = {
 };
 
 /** What a hook can word its question by. */
-export type HookAudience = {
+type HookAudience = {
   /** The language the user reads Cohub in, or null when unknown. */
   locale: string | null;
-  /** The environment the client sent with the prompt, or null without one. */
-  env: Record<string, string> | null;
+  /** The environment the client sent with the prompt. */
+  env: Record<string, string>;
 };
 
 export type PromptHookContext = HookAudience & {

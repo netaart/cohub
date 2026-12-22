@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import { and, eq } from "drizzle-orm";
 import { sessionTurns } from "@cohub/db";
-import { readRuntimeRecovery } from "@cohub/core/sessions";
+import { readRuntimeRecovery, type PromptEnv } from "@cohub/core/sessions";
 import { isOutsideSource } from "@cohub/protocol";
 import { db } from "./db/index.js";
 import { getExecutionPrincipal } from "./lib/middleware.js";
@@ -31,13 +31,15 @@ export async function readCallerTurn(c: Context, sessionId?: string) {
   const [turn] = await db.select({ meta: sessionTurns.meta, status: sessionTurns.status }).from(sessionTurns)
     .where(and(eq(sessionTurns.id, execution.turnId), eq(sessionTurns.sessionId, execution.sessionId))).limit(1);
   if (!turn) return null;
+  const meta = record(turn.meta);
   const source = getRequestSource(c);
   return {
     spaceId: execution.spaceId,
     sessionId: execution.sessionId,
     turnId: execution.turnId,
     toolCallId: turn.status === "running" && source?.turnId === execution.turnId ? source.toolCallId ?? null : null,
-    reachable: reachable(record(turn.meta)),
+    reachable: reachable(meta),
+    env: record(meta.env) as PromptEnv,
   };
 }
 
