@@ -24,12 +24,29 @@ type Conn interface {
 // SessionFunc serves one bridged session and returns when it ends.
 type SessionFunc func(ctx context.Context, conn Conn, remote string)
 
+// Socket is a peer WebSocket whose messages keep their type. It opens for the
+// peer once accepted.
+type Socket interface {
+	// Context ends when the peer goes away.
+	Context() context.Context
+	Accept(subprotocol string) error
+	ReadMessage(ctx context.Context) (websocket.MessageType, []byte, error)
+	WriteMessage(ctx context.Context, kind websocket.MessageType, data []byte) error
+	Close(code websocket.StatusCode, reason string) error
+}
+
+// SocketFunc serves one Socket and returns when it ends; an error before it
+// accepted refuses the peer.
+type SocketFunc func(ctx context.Context, socket Socket) error
+
 // Router resolves the Space a peer stream addresses. A nil result refuses the
 // stream with the given status and message; scopes come from the peer's relay
 // token, already checked by the relay and checked again here.
 type Router interface {
 	HTTP(space string, scope []string, pin *Pin, method, path string) (http.Handler, int, string)
 	Session(space string, scope []string, path string) (SessionFunc, string)
+	// Socket resolves a WebSocket addressed to the machine rather than a Space.
+	Socket(scope []string, path string, header http.Header) (SocketFunc, string)
 }
 
 type Options struct {
@@ -290,7 +307,7 @@ func (c *connection) handleBinary(data []byte) {
 		}
 	case KindSocketText, KindSocketBinary:
 		if socket := c.socket(id); socket != nil {
-			socket.push(payload)
+			socket.push(kind, payload)
 		}
 	}
 }

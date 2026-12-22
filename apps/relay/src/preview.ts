@@ -1,5 +1,5 @@
 import { PREVIEW_RELAY_PARAM, type RelayScope } from "@cohub/protocol/relay";
-import { bearer, verifyRelayToken } from "./auth.js";
+import { bearer, signRelayToken, verifyRelayToken } from "./auth.js";
 import type { Env } from "./index.js";
 import { TUNNEL_HEADERS } from "./tunnel.js";
 
@@ -52,30 +52,83 @@ function previewResponse(response: Response, extra: Record<string, string> = {})
   return new Response(response.body, { status: response.status, headers });
 }
 
-/** A signed port preview can bootstrap only its own disposable host, never the relay's API origin. */
-export async function portPreview(request: Request, env: Env, url: URL) {
-  if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405 });
-  if (request.headers.has("upgrade") || request.headers.has("service-worker")) return new Response(null, { status: 403 });
+const HOP_BY_HOP = ["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"];
+/** What the browser's request says about its way here, which a page could otherwise make up. */
+const EDGE_HEADERS = /^(host|forwarded|x-real-ip|true-client-ip|cdn-loop|(x-forwarded|cf|x-cohub)-.*)$/;
+/** `clear-site-data` and `alt-svc` reach beyond this port's origin. */
+const DROPPED_RESPONSE = [...HOP_BY_HOP, "alt-svc", "clear-site-data", "set-cookie"];
+const SAFE_METHODS = ["GET", "HEAD", "OPTIONS"];
+/** How long a browser that opened a port keeps it open; its link must be opened sooner. */
+const PORT_SESSION_SECONDS = 24 * 60 * 60;
+
+const isPortCookie = (cookie: string) => cookie.trim().startsWith(`${PORT_COOKIE}=`);
+
+function portRequestHeaders(request: Request, url: URL) {
+  const headers = new Headers();
+  for (const [name, value] of request.headers) {
+    if (name !== "cookie" && !HOP_BY_HOP.includes(name) && !EDGE_HEADERS.test(name)) headers.set(name, value);
+  }
+  const cookies = request.headers.get("cookie")?.split(";").filter((cookie) => !isPortCookie(cookie)).join(";").trim();
+  if (cookies) headers.set("cookie", cookies);
+  const client = request.headers.get("cf-connecting-ip");
+  if (client) headers.set("x-forwarded-for", client);
+  headers.set("x-forwarded-host", url.host);
+  headers.set("x-forwarded-proto", url.protocol.slice(0, -1));
+  return headers;
+}
+
+/** The cookie that opens a port goes along with any request to it, so other sites may not write or open sockets with it. */
+function fromAnotherSite(request: Request, url: URL) {
+  const site = request.headers.get("sec-fetch-site");
+  if (site) return site !== "same-origin" && site !== "none";
+  const origin = request.headers.get("origin");
+  return origin !== null && origin !== url.origin;
+}
+
+async function portClaims(token: string | null | undefined, env: Env, url: URL) {
+  const claims = await verifyRelayToken(token ?? null, env.RELAY_TOKEN_SECRET);
+  return claims?.kind === "preview" && claims.host === url.host && "port" in claims.target ? { ...claims, port: claims.target.port } : null;
+}
+
+/** One port of a machine on its own origin, open to a browser that opened its signed link: a plain reverse proxy, WebSockets included. */
+export async function portTunnel(request: Request, env: Env, url: URL) {
   const token = url.searchParams.get(PORT_PARAM);
-  const claims = await verifyRelayToken(token ?? readCookie(request, PORT_COOKIE) ?? null, env.RELAY_TOKEN_SECRET);
-  if (claims?.kind !== "preview" || claims.host !== url.host || !("port" in claims.target)) {
-    return new Response("Preview expired. Reopen it in Cohub.", { status: 401 });
-  }
-  if (token) {
+  const opened = token === null ? null : await portClaims(token, env, url);
+  const claims = opened ?? await portClaims(readCookie(request, PORT_COOKIE), env, url);
+  if (!claims) return new Response("This link has expired. Open the port again in Cohub.", { status: 401 });
+  if (token !== null) {
     url.searchParams.delete(PORT_PARAM);
-    return new Response(null, { status: 302, headers: {
-      "cache-control": "private, no-store", "referrer-policy": "no-referrer", location: url.toString(),
-      "set-cookie": `${PORT_COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=None; Partitioned; Max-Age=${secondsLeft(claims.exp)}`,
-    } });
+    const headers = new Headers({ "cache-control": "private, no-store", "referrer-policy": "no-referrer", location: url.toString() });
+    if (opened) {
+      const { sub, mid, host, target } = opened;
+      const session = await signRelayToken({ kind: "preview", sub, mid, host, target }, PORT_SESSION_SECONDS, env.RELAY_TOKEN_SECRET);
+      headers.set("set-cookie", `${PORT_COOKIE}=${session}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${PORT_SESSION_SECONDS}`);
+    }
+    return new Response(null, { status: 302, headers });
   }
-  const response = await read(request, env, claims.mid, `/ports/${claims.target.port}${url.pathname}${url.search}`, "preview:port");
-  const location = response.headers.get("location");
-  if (location && response.status >= 300 && response.status < 400) {
-    const next = new URL(location, url);
-    if (next.origin !== url.origin) return new Response("External redirect blocked", { status: 502 });
-    return previewResponse(response, { location: next.href });
+  const socket = request.headers.get("upgrade")?.toLowerCase() === "websocket";
+  if ((socket || !SAFE_METHODS.includes(request.method)) && fromAnotherSite(request, url)) {
+    return new Response("Cross-site request blocked", { status: 403 });
   }
-  return previewResponse(response);
+  const headers = portRequestHeaders(request, url);
+  headers.set(TUNNEL_HEADERS.role, socket ? "socket" : "http");
+  headers.set(TUNNEL_HEADERS.scope, JSON.stringify(["preview:port"] satisfies RelayScope[]));
+  headers.set(TUNNEL_HEADERS.space, "");
+  if (socket) headers.set("upgrade", "websocket");
+  const response = await env.MACHINE.get(env.MACHINE.idFromName(claims.mid)).fetch(new Request(`https://tunnel/ports/${claims.port}${url.pathname}${url.search}`, {
+    method: request.method, headers, signal: request.signal, redirect: "manual",
+    body: request.method === "GET" || request.method === "HEAD" ? null : request.body,
+  }));
+  if (response.status === 101) return response;
+  const outgoing = new Headers();
+  for (const [name, value] of response.headers) {
+    if (!DROPPED_RESPONSE.includes(name)) outgoing.append(name, value);
+  }
+  for (const cookie of response.headers.getSetCookie()) {
+    // Without its Domain, a cookie stays on this port's origin instead of reaching every other one beside it.
+    if (!isPortCookie(cookie)) outgoing.append("set-cookie", cookie.split(";").filter((part) => !/^\s*domain\s*=/i.test(part)).join(";"));
+  }
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers: outgoing });
 }
 
 const SPACE_PATH = /^\/m\/([0-9a-f-]{36})\/(.*)$/;

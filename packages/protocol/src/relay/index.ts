@@ -122,8 +122,9 @@ export type RelayFrame =
   | { t: "herr"; id: string; message: string }
   | { t: "hcancel"; id: string }
   | { t: "ack"; id: string; n: number }
-  | { t: "wopen"; id: string; space: string; scope: RelayScope[]; path: string }
-  | { t: "wopened"; id: string }
+  /** With an empty `space` it opens a WebSocket to one of the machine's ports, and `headers` are the browser's. */
+  | { t: "wopen"; id: string; space: string; scope: RelayScope[]; path: string; headers?: Record<string, string> }
+  | { t: "wopened"; id: string; protocol?: string }
   | { t: "werr"; id: string; message: string }
   | { t: "wclose"; id: string; code?: number; reason?: string };
 

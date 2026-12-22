@@ -69,11 +69,15 @@ func (c *connection) serveHTTP(stream *httpStream, handler http.Handler, frame F
 	}
 	if length, err := strconv.ParseInt(frame.Headers["content-length"], 10, 64); err == nil && length >= 0 {
 		request.ContentLength = length
+	} else if stream.body != nil {
+		request.ContentLength = -1
 	}
 	writer := &responseWriter{c: c, stream: stream, header: http.Header{}}
 	defer func() {
 		if recovered := recover(); recovered != nil {
-			c.logger.Error("relay request handler panicked", slog.Any("panic", recovered), slog.String("path", request.URL.Path))
+			if recovered != http.ErrAbortHandler {
+				c.logger.Error("relay request handler panicked", slog.Any("panic", recovered), slog.String("path", request.URL.Path))
+			}
 			if writer.wroteHeader {
 				_ = c.sendJSON(Frame{T: "herr", ID: stream.id, Message: "request failed"})
 			} else {
@@ -117,7 +121,8 @@ type responseWriter struct {
 func (w *responseWriter) Header() http.Header { return w.header }
 
 func (w *responseWriter) WriteHeader(status int) {
-	if w.wroteHeader {
+	// The relay carries only the final response.
+	if w.wroteHeader || status < http.StatusOK {
 		return
 	}
 	w.wroteHeader = true

@@ -1,6 +1,6 @@
 import { MACHINE_RUN_STATE_HEADER, RELAY_PROTOCOL, relayScopesAllow, type RelayScope } from "@cohub/protocol/relay";
 import { bearer, verifyRelayToken } from "./auth.js";
-import { portPreview, ports, spacePreview } from "./preview.js";
+import { ports, portTunnel, spacePreview } from "./preview.js";
 import { transfer, TRANSFER_PATH } from "./transfer.js";
 import { display, DISPLAY_PATH } from "./display.js";
 import { MachineTunnel, TUNNEL_HEADERS } from "./tunnel.js";
@@ -231,7 +231,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (env.PREVIEW_HOST && url.host === env.PREVIEW_HOST) return spacePreview(request, env, url);
-    if (url.hostname.endsWith(".localhost") || (env.RELAY_HOST && url.hostname.endsWith(`-${env.RELAY_HOST}`))) return portPreview(request, env, url);
+    if (url.hostname.endsWith(".localhost") || (env.RELAY_HOST && url.hostname.endsWith(`-${env.RELAY_HOST}`))) return portTunnel(request, env, url);
     const portsMatch = /^\/machines\/([0-9a-f-]{36})\/ports$/.exec(url.pathname);
     if (portsMatch) return ports(request, env, portsMatch[1] as string);
     if (url.pathname === "/healthz") return json(200, { ok: true, protocol: RELAY_PROTOCOL });

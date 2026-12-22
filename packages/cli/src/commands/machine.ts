@@ -381,19 +381,19 @@ export function registerMachine(program: Command): void {
 
   cmd
     .command("allow-port <port>")
-    .description("Let the owner preview a local HTTP server on this computer through the relay")
+    .description("Let the owner open a local server on this computer from anywhere, over HTTP and WebSocket")
     .option("-m, --machine <name>", "Another of your machines")
     .action((value: string, options: { machine?: string }) => updatePort(value, true, options.machine));
 
   cmd
     .command("disallow-port <port>")
-    .description("Stop allowing previews of this local port")
+    .description("Close this local port")
     .option("-m, --machine <name>", "Another of your machines")
     .action((value: string, options: { machine?: string }) => updatePort(value, false, options.machine));
 
   cmd
     .command("ports <name>")
-    .description("List a machine's allowed HTTP ports and private 10-minute preview links")
+    .description("List a machine's allowed ports and private links to open within 10 minutes")
     .option("--json", "JSON output")
     .action(async (name: string, options: { json?: boolean }) => {
       const result = await createClient().machines.ports(name).catch(handleHttp);

@@ -78,7 +78,7 @@ export type Machines = { machines: Machine[]; shared: SharedMachine[] };
 /** Addresses accepted by `run`, without account details, Spaces or command history. */
 export type MachineDiscovery = { machines: Pick<MachineFields, "name" | "online">[] };
 
-/** A read-only HTTP preview of a port on a machine, private to its owner. */
+/** A link that opens a port of a machine, private to its owner. */
 export type MachinePort = { port: number; url: string; expiresIn: number };
 
 export type MachineTransferTicket = { url: string; token: string; expiresAt: string };

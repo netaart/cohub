@@ -27,7 +27,7 @@ only verifies them.
 | Kind | Claims | Used for |
 | --- | --- | --- |
 | `machine` | `sub` machine id | `GET /machine` (WebSocket); the API issues it for the machine's credential |
-| `preview` | `sub` user, `mid`, `host`, `target` | open one Space binding on the preview host, or one HTTP port on its own origin |
+| `preview` | `sub` user, `mid`, `host`, `target` | open one Space binding on the preview host, or one port on its own origin |
 | `peer` | `sub` actor, `mid` machine id, `space`, `scope`, `run?` | `/spaces/:space/files`, `/spaces/:space/session`; with an empty `space`, `/machines/:mid/folders`, and with `run`, `/machines/:mid/runs/:run/output` |
 | `control` | `sub` machine id | `POST /internal/machines/:id/evict`, `/reconnect`, `/sync` and `/runs`, from the API |
 
@@ -72,9 +72,23 @@ was given leaves the API to serve the file, so the two never redirect in circles
 Set `RELAY_PREVIEW_HOST` on the API to the preview host whose `/m/*` reaches the Worker. On any other preview
 host, or when it is unset, the API serves machine Spaces itself.
 
-Owners can list allowed ports (`ports:read`) and open a 10-minute preview at the root of a fresh origin.
-Keep the bootstrap URL private. The machine checks its allowlist on every request and dials the
-loopback address (127.0.0.1, then ::1) directly. GET and HEAD only; no WebSocket upgrades, credentials, upstream cookies or external redirects.
+Owners can list allowed ports (`ports:read`) and open each at the root of its own origin, which stays the
+same for a machine's port, so an app keeps its cookies and storage. The link works for 10 minutes; keep it
+private. The browser that opens it keeps the port open for 24 hours, with a cookie the relay signs
+(`__Host-cohub-preview`) and never passes on.
+
+A port is a plain reverse proxy: any method, header, cookie, body and response, streamed and still encoded,
+and WebSockets with their subprotocol. The machine checks its allowlist on every request, dials the loopback
+address (127.0.0.1, then ::1) and closes what is open on a port once it is no longer allowed. A body can be as
+large as the Cloudflare plan takes, and a response must start within 120 seconds.
+
+- The local server sees `Host: localhost:<port>`, the page's own `Origin` and `Referer` changed to match, and
+  the public host in `X-Forwarded-Host`, `X-Forwarded-Proto` and `X-Forwarded-For`. A framework that compares
+  `Origin` with `X-Forwarded-Host` instead of `Host` (Next.js Server Actions) needs the public host in its allowed origins.
+- The port cookie goes along with every request, so unsafe methods and WebSockets are only taken from the
+  port's own pages (`Sec-Fetch-Site`, or `Origin` without it).
+- `Set-Cookie` loses its `Domain`, and `Clear-Site-Data` and `Alt-Svc` are dropped: they would reach the other
+  hosts beside this one.
 File transfers use a 60-second ticket for one path and method (`transfer:read` or `transfer:write`).
 Changing what a machine allows (`settings:write`, POST `/machines/:mid/settings`) and listing any of its folders
 (`folders:browse`) are the API's to ask, for the machine's owner only.
@@ -94,7 +108,7 @@ carry heads and control; binary frames `[kind u8][idLen u8][id][payload]` carry 
 | relay → machine | `registered {proto, window}` on connect |
 | relay → machine | `hreq {id, space, scope, method, path, headers, stream?, pin?}`, body chunks, `hreqend`, `hcancel` |
 | machine → relay | `hres {id, status, headers}`, response chunks, `hend` / `herr`, `hack {id, n}` |
-| relay → machine | `wopen {id, space, scope, path}`; `wopened` / `werr` back; socket frames and `wclose` both ways |
+| relay → machine | `wopen {id, space, scope, path, headers?}`; `wopened {protocol?}` / `werr` back; socket frames and `wclose` both ways. Without a `space` it opens a port's WebSocket |
 | relay → machine | `ack {id, n}` |
 | relay → machine | `sync`: fetch the Spaces to serve again |
 | relay → machine | `runs`: sync runs with the API now |

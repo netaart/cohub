@@ -34,6 +34,7 @@ export const TUNNEL_HEADERS = {
 } as const;
 
 const HEAD_TIMEOUT_MS = 120_000;
+const OPEN_TIMEOUT_MS = 30_000;
 const MAX_PENDING = 256;
 const MAX_PEERS = 256;
 const PRE_OPEN_MAX = 4 * 1024 * 1024;
@@ -42,6 +43,8 @@ const HOP_BY_HOP = new Set(["connection", "keep-alive", "transfer-encoding", "co
 
 type MachineAttachment = { role: "machine"; machineId: string; connectionId: string; instance?: string; replaced?: boolean };
 type Attachment = MachineAttachment | { role: "peer"; id: string; opened: boolean };
+
+type OpenResult = { protocol?: string; error?: undefined } | { status: number; error: string };
 
 type HeadResult = { status: number; headers: RelayHeaders; error?: undefined } | { status: number; error: string };
 
@@ -65,6 +68,10 @@ function json(status: number, body: unknown): Response {
 
 const offline = () => json(503, { error: "This machine is offline" });
 
+function machineHeaders(request: Request): Record<string, string> {
+  return Object.fromEntries([...request.headers].filter(([name]) => !name.startsWith("x-cohub-")));
+}
+
 function closeCode(code: number | undefined): number {
   if (code === undefined) return 1000;
   if ((code >= 1000 && code <= 1003) || (code >= 1007 && code <= 1014) || (code >= 3000 && code <= 4999)) return code;
@@ -81,6 +88,8 @@ function closeReason(reason: string | undefined): string {
 export class MachineTunnel extends DurableObject<Env> {
   private pending = new Map<string, PendingRequest>();
   private queues = new Map<string, { frames: Uint8Array[]; bytes: number }>();
+  /** Sockets to a port, whose upgrade waits for what the machine's server answers. */
+  private opening = new Map<string, (result: OpenResult) => void>();
   private keepalive: ReturnType<typeof setInterval> | null = null;
   private counter = 0;
   /** Reports reach the API in the order they happened: connected, then what it serves, then disconnected. */
@@ -94,6 +103,7 @@ export class MachineTunnel extends DurableObject<Env> {
     const space = request.headers.get(TUNNEL_HEADERS.space) ?? "";
     const scope = JSON.parse(request.headers.get(TUNNEL_HEADERS.scope) ?? "[]") as RelayScope[];
     if (role === "session") return this.acceptPeer(space, scope);
+    if (role === "socket") return this.openSocket(request, scope);
     const pin = request.headers.get(TUNNEL_HEADERS.pin);
     if (role === "http") return this.forwardHttp(request, space, scope, pin ? (JSON.parse(pin) as RelayPin) : undefined);
     return json(400, { error: "Unknown tunnel role" });
@@ -256,6 +266,35 @@ export class MachineTunnel extends DurableObject<Env> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
+  private async openSocket(request: Request, scope: RelayScope[]): Promise<Response> {
+    const machine = this.machineSocket();
+    if (!machine) return offline();
+    if (this.ctx.getWebSockets("peer").length >= MAX_PEERS) return json(503, { error: "Too many sessions on this machine" });
+    const id = this.nextId("w");
+    const [client, server] = Object.values(new WebSocketPair()) as [WebSocket, WebSocket];
+    this.ctx.acceptWebSocket(server, ["peer", `p:${id}`]);
+    server.serializeAttachment({ role: "peer", id, opened: false } satisfies Attachment);
+    const url = new URL(request.url);
+    const opened = await new Promise<OpenResult>((resolve) => {
+      const timer = setTimeout(() => resolve({ status: 504, error: "The machine did not respond in time" }), OPEN_TIMEOUT_MS);
+      this.opening.set(id, (result) => {
+        clearTimeout(timer);
+        resolve(result);
+      });
+      request.signal.addEventListener("abort", () => resolve({ status: 499, error: "The peer went away" }));
+      if (!this.send(machine, { t: "wopen", id, space: "", scope, path: `${url.pathname}${url.search}`, headers: machineHeaders(request) })) {
+        resolve({ status: 503, error: "This machine is offline" });
+      }
+    });
+    this.opening.delete(id);
+    if (opened.error !== undefined) {
+      this.send(machine, { t: "wclose", id, code: 1001 });
+      server.close(1011, closeReason(opened.error));
+      return json(opened.status, { error: opened.error });
+    }
+    return new Response(null, { status: 101, webSocket: client, headers: opened.protocol ? { "sec-websocket-protocol": opened.protocol } : {} });
+  }
+
   /** Holds the object awake while a peer's messages wait for `wopened`: they live only in memory. */
   private syncKeepalive() {
     if (this.queues.size > 0 && !this.keepalive) {
@@ -342,9 +381,11 @@ export class MachineTunnel extends DurableObject<Env> {
         peer.serializeAttachment({ role: "peer", id: frame.id, opened: true } satisfies Attachment);
         for (const queued of this.queues.get(frame.id)?.frames ?? []) this.send(machine, queued);
         this.forgetQueue(frame.id);
+        this.opening.get(frame.id)?.({ protocol: frame.protocol });
         return;
       }
       case "werr":
+        this.opening.get(frame.id)?.({ status: 502, error: frame.message });
         this.forgetQueue(frame.id);
         this.peerSocket(frame.id)?.close(1011, closeReason(frame.message));
         return;
@@ -382,6 +423,7 @@ export class MachineTunnel extends DurableObject<Env> {
       entry.wakeBody?.();
     }
     this.pending.clear();
+    for (const open of this.opening.values()) open({ status: 502, error: reason });
     for (const peer of this.ctx.getWebSockets("peer")) {
       try {
         peer.close(1012, reason);
@@ -400,10 +442,7 @@ export class MachineTunnel extends DurableObject<Env> {
 
     const url = new URL(request.url);
     const id = this.nextId("h");
-    const headers: Record<string, string> = {};
-    for (const [name, value] of request.headers) {
-      if (!name.startsWith("x-cohub-")) headers[name] = value;
-    }
+    const headers = machineHeaders(request);
     const streaming = request.body !== null;
     let resolveHead: (result: HeadResult) => void = () => {};
     const head = new Promise<HeadResult>((resolve) => {
@@ -505,7 +544,8 @@ export class MachineTunnel extends DurableObject<Env> {
     }
     const empty = result.status === 204 || result.status === 304 || request.method === "HEAD";
     try {
-      return new Response(empty ? null : body, { status: result.status, headers: responseHeaders });
+      // A body the machine sent encoded passes as it is, not encoded once more.
+      return new Response(empty ? null : body, { status: result.status, headers: responseHeaders, encodeBody: responseHeaders.has("content-encoding") ? "manual" : "automatic" });
     } catch {
       cancel();
       return json(502, { error: "The machine answered with a status this relay cannot represent" });

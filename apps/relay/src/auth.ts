@@ -1,5 +1,5 @@
-import { RELAY_AUDIENCE, RELAY_SCOPES, type RelayClaims, type RelayScope } from "@cohub/protocol/relay";
-import { jwtVerify } from "jose";
+import { RELAY_AUDIENCE, RELAY_SCOPES, type RelayClaims, type RelayPreviewClaims, type RelayScope } from "@cohub/protocol/relay";
+import { jwtVerify, SignJWT } from "jose";
 
 const keys = new Map<string, Uint8Array>();
 
@@ -58,6 +58,10 @@ export async function verifyRelayToken(token: string | null, secret: string | un
   } catch {
     return null;
   }
+}
+
+export function signRelayToken({ sub, ...claims }: Omit<RelayPreviewClaims, "aud" | "exp">, ttlSeconds: number, secret = ""): Promise<string> {
+  return new SignJWT(claims).setProtectedHeader({ alg: "HS256", typ: "JWT" }).setSubject(sub).setAudience(RELAY_AUDIENCE).setExpirationTime(`${ttlSeconds}s`).sign(signingKey(secret));
 }
 
 export function bearer(request: Request): string | null {

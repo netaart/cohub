@@ -110,6 +110,10 @@ func (r testRouter) Session(space string, scope []string, path string) (SessionF
 	return r.session, ""
 }
 
+func (r testRouter) Socket([]string, string, http.Header) (SocketFunc, string) {
+	return nil, "no sockets"
+}
+
 func startClient(t *testing.T, relay *fakeRelay, router Router) (context.CancelFunc, chan error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)

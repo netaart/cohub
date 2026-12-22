@@ -43,12 +43,14 @@ type Frame struct {
 	Pin     *Pin              `json:"pin,omitempty"`
 	N       int64             `json:"n,omitempty"`
 	Message string            `json:"message,omitempty"`
-	Code    int               `json:"code,omitempty"`
-	Reason  string            `json:"reason,omitempty"`
-	Proto   int               `json:"proto,omitempty"`
-	Window  int64             `json:"window,omitempty"`
-	Spaces  []Serving         `json:"spaces,omitempty"`
-	Events  []Event           `json:"events,omitempty"`
+	// Protocol is the subprotocol the machine's server chose for a WebSocket.
+	Protocol string    `json:"protocol,omitempty"`
+	Code     int       `json:"code,omitempty"`
+	Reason   string    `json:"reason,omitempty"`
+	Proto    int       `json:"proto,omitempty"`
+	Window   int64     `json:"window,omitempty"`
+	Spaces   []Serving `json:"spaces,omitempty"`
+	Events   []Event   `json:"events,omitempty"`
 }
 
 // Event is a watcher batch of one Space, which the relay hands to Cohub.

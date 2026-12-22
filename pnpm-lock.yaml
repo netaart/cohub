@@ -618,12 +618,18 @@ importers:
       '@types/node':
         specifier: 'catalog:'
         version: 26.6.6
+      '@types/ws':
+        specifier: ^8.18.2
+        version: 8.18.2
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
       wrangler:
         specifier: 'catalog:'
         version: 4.165.0(@cloudflare/workers-types@5.20261120.1)(@types/node@26.6.6)
+      ws:
+        specifier: ^8.23.0
+        version: 8.23.0
 
   apps/web:
     dependencies:
