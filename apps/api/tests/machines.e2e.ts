@@ -51,7 +51,7 @@ mock.module("../src/realtime-events.js", { exports: { dispatchTaskCreated: async
 const machines = await import("../src/machines.js");
 const router = (await import("../src/routes/machines.route.js")).default;
 const { machinePorts } = await import("../src/machine-ports.js");
-const { machineSpacePreviewToken } = await import("../src/machine-preview.js");
+const { machineSpacePreviewToken, relayPortPreview } = await import("../src/machine-preview.js");
 const { createPreviewRouter } = await import("../src/routes/preview-router.js");
 const { createPreviewSessionToken, hasPreviewSessionPermission, verifyPreviewSessionToken } = await import("../src/preview-sessions.js");
 const { localFileUrls } = await import("../src/local-file-urls.js");
@@ -198,6 +198,11 @@ test("a paired machine serves Spaces and runs commands that the agent, the web a
   } finally {
     site.close();
   }
+
+  // In production a port preview sits beside the relay, not below it, and reaches the Worker the same way.
+  const beside = relayPortPreview({ ...relay, url: "https://relay.example.org" }, OWNER, machine.id, port).origin;
+  assert.match(beside, /^https:\/\/p-[0-9a-f-]{36}-relay\.example\.org$/);
+  assert.equal(await (await worker.fetch(`${beside}/`)).text(), "Preview expired. Reopen it in Cohub.");
 
   // Every preview starts at the API on /s/, which sends a machine Space's to the relay on /m/, on the same origin.
   const file = `${apiUrl}/s/${spaceId}/hello.txt`;

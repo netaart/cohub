@@ -212,7 +212,7 @@ export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
     if (env.PREVIEW_HOST && url.host === env.PREVIEW_HOST) return spacePreview(request, env, url);
-    if (/^p-[0-9a-f-]{36}\./.test(url.hostname)) return portPreview(request, env, url);
+    if (/^p-[0-9a-f-]{36}[-.]/.test(url.hostname)) return portPreview(request, env, url);
     const portsMatch = /^\/machines\/([0-9a-f-]{36})\/ports$/.exec(url.pathname);
     if (portsMatch) return ports(request, env, portsMatch[1] as string);
     if (url.pathname === "/healthz") return json(200, { ok: true, protocol: RELAY_PROTOCOL });

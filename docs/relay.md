@@ -53,10 +53,10 @@ since the link itself is the credential.
 
 ## Previews and machine tools
 
-See [Relay deployment](../deploy/relay/README.md) for the Actions workflow and DNS setup.
-Route `RELAY_URL`, its wildcard subdomains (port previews) and `/m/*` of the preview host to this Worker,
-with HTTPS and certificates covering each. For example, `relay.example.org` and `*.relay.example.org`. Use a dedicated domain that
-does not receive parent-domain application cookies. A workers.dev URL alone is not sufficient. Locally
+See [Relay deployment](../deploy/relay/README.md) for the Actions workflow.
+Route `RELAY_URL`, port previews and `/m/*` of the preview host to this Worker over HTTPS. Port previews sit
+beside the relay: with `relay.example.org` they are `p-<uuid>-relay.example.org`, routed as `*-relay.example.org/*`,
+so `*.example.org` DNS and TLS cover both. Use a dedicated domain that does not receive parent-domain application cookies. A workers.dev URL alone is not sufficient. Locally
 `127.0.0.1` uses `p-<uuid>.localhost` on the same port. Include the preview host in any embedding CSP.
 
 Every Space preview starts at the API, `<preview host>/s/:spaceId/<path>`, which checks the preview session.

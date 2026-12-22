@@ -6,12 +6,15 @@ import { config } from "./config.js";
 import { db } from "./db/index.js";
 import { PREVIEW_SESSION_TTL_SECONDS } from "./preview-sessions.js";
 
-/** Each port preview gets its own origin: apps expect to own the root path and must not share storage. */
+/**
+ * Each port preview gets its own origin: apps expect to own the root path and must not share storage.
+ * `p-<uuid>-relay.example.org` sits beside the relay, so `*.example.org` DNS and TLS cover it.
+ */
 export function relayPortPreview(relay: RelayConfig, userId: string, machineId: string, port: number) {
   const url = new URL(relay.url);
-  const domain = url.hostname === "127.0.0.1" || url.hostname === "[::1]" ? "localhost" : url.hostname;
-  url.hostname = `p-${randomUUID()}.${domain}`;
-  if (!url.hostname.startsWith("p-")) throw new Error("RELAY_URL needs a DNS hostname with wildcard preview routing");
+  const local = ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname);
+  url.hostname = `p-${randomUUID()}${local ? ".localhost" : `-${url.hostname}`}`;
+  if (!url.hostname.startsWith("p-")) throw new Error("RELAY_URL needs a DNS hostname");
   const { token } = signRelayToken(relay.secret, {
     kind: "preview", sub: userId, mid: machineId, host: url.host, target: { port },
   }, PREVIEW_SESSION_TTL_SECONDS);
