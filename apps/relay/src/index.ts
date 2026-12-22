@@ -1,6 +1,6 @@
 import { MACHINE_RUN_STATE_HEADER, RELAY_PROTOCOL, relayScopesAllow, type RelayScope } from "@cohub/protocol/relay";
 import { bearer, verifyRelayToken } from "./auth.js";
-import { ports, preview } from "./preview.js";
+import { portPreview, ports, spacePreview } from "./preview.js";
 import { transfer, TRANSFER_PATH } from "./transfer.js";
 import { display, DISPLAY_PATH } from "./display.js";
 import { MachineTunnel, TUNNEL_HEADERS } from "./tunnel.js";
@@ -12,6 +12,8 @@ export type Env = {
   RELAY_TOKEN_SECRET?: string;
   /** Where the relay reports machines connecting, what they serve and disconnecting; unset in isolated tests. */
   API_URL?: string;
+  /** The host of Space previews, whose `/s/*` is routed here in front of the API. */
+  PREVIEW_HOST?: string;
 };
 
 const SPACE_PATH = /^\/spaces\/([0-9a-f-]{36})\/(files|session)$/;
@@ -207,9 +209,14 @@ async function peerRequest(request: Request, env: Env, url: URL, spaceId: string
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
+  async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     const url = new URL(request.url);
-    if (/^p-[0-9a-f-]{36}\./.test(url.hostname)) return preview(request, env, url);
+    if (env.PREVIEW_HOST && url.host === env.PREVIEW_HOST) {
+      // Every Space's previews pass here, so a fault must leave them to the API.
+      ctx.passThroughOnException();
+      return spacePreview(request, env, url);
+    }
+    if (/^p-[0-9a-f-]{36}\./.test(url.hostname)) return portPreview(request, env, url);
     const portsMatch = /^\/machines\/([0-9a-f-]{36})\/ports$/.exec(url.pathname);
     if (portsMatch) return ports(request, env, portsMatch[1] as string);
     if (url.pathname === "/healthz") return json(200, { ok: true, protocol: RELAY_PROTOCOL });

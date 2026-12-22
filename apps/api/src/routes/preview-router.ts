@@ -1,5 +1,6 @@
 import { createReadStream } from "node:fs";
 import { Readable } from "node:stream";
+import { PREVIEW_RELAY_PARAM } from "@cohub/protocol/relay";
 import { Hono, type Context } from "hono";
 import { setCookie } from "hono/cookie";
 import { fileRangeResponse } from "../lib/file-range.js";
@@ -22,7 +23,7 @@ export type PreviewRouterDependencies = {
     spaceId: string,
   ) => boolean;
   requireValidId: (value: string | null | undefined) => boolean;
-  machineSpacePreview?: typeof import("../machine-preview.js").machineSpacePreview;
+  machineSpacePreviewToken?: typeof import("../machine-preview.js").machineSpacePreviewToken;
   resolveSpaceFileDownload: typeof resolveSpaceFileDownload;
   spaceFsJsonError: typeof spaceFsJsonError;
   streamSpaceFile: typeof streamSpaceFile;
@@ -123,15 +124,18 @@ export function createPreviewRouter(dependencies: PreviewRouterDependencies) {
     if (querySession) setPreviewSessionCookie(context, queryToken, querySession);
 
     try {
-      const ttl = Math.min(dependencies.previewSessionTtlSeconds, session.exp - Math.floor(Date.now() / 1000));
-      if (ttl <= 0) return context.json({ message: "unauthorized" }, 401);
-      const preview = await dependencies.machineSpacePreview?.(session.userUuid, spaceId, ttl);
-      if (preview) {
+      // The relay takes this redirect; when it is not in front of this host, the retry reaches here and is served below.
+      const ttl = session.exp - Math.floor(Date.now() / 1000);
+      const relayToken = context.req.query(PREVIEW_RELAY_PARAM) === undefined && ttl > 0
+        ? await dependencies.machineSpacePreviewToken?.(session.userUuid, spaceId, context.req.header("host") ?? "", ttl)
+        : null;
+      if (relayToken) {
         const url = new URL(context.req.url);
-        url.searchParams.set("token", preview.token);
+        url.searchParams.delete("token");
+        url.searchParams.set(PREVIEW_RELAY_PARAM, relayToken);
         context.header("Cache-Control", "private, no-store");
         context.header("Referrer-Policy", "no-referrer");
-        return context.redirect(`${preview.origin}${url.pathname}${url.search}`, 302);
+        return context.redirect(`${url.pathname}${url.search}`, 302);
       }
       const download = await dependencies.resolveSpaceFileDownload(spaceId, path, {
         visibility: "full",

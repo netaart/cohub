@@ -32,7 +32,7 @@ const previewSession = createSpacePreviewSessionController({
 
 function handleFrameMessage(event: MessageEvent) {
 	if (event.source !== frame?.contentWindow) return;
-	if (event.origin !== previewSession.origin) return;
+	if (event.origin !== previewOrigin) return;
 	const action = parseNewChatBackgroundAction(event.data);
 	if (action) emitSpaceConfigBackgroundAction(action);
 }

@@ -65,10 +65,7 @@ export function createSpacePreviewSessionController(
 			if (current !== loadVersion || !isSameTarget(options.getTarget(), target))
 				return;
 			error = null;
-			src = buildPreviewSrc(
-				{ ...target, origin: session.origin ?? target.origin },
-				session.token,
-			);
+			src = buildPreviewSrc(target, session.token);
 			timer = setTimeout(
 				() => void load(),
 				Math.max(30_000, session.expiresAt - Date.now() - 60_000),
@@ -103,9 +100,6 @@ export function createSpacePreviewSessionController(
 	}
 
 	return {
-		get origin() {
-			return src ? new URL(src).origin : null;
-		},
 		get src() {
 			return src;
 		},

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { authzDenied, requireValidId, useAuth } from "../../lib/middleware.js";
 import { hasPermission } from "../../permissions.js";
-import { spacePreviewCredential } from "../../machine-preview.js";
+import { createPreviewSessionToken, PREVIEW_SESSION_TTL_SECONDS } from "../../preview-sessions.js";
 
 const router = new Hono();
 
@@ -12,8 +12,8 @@ router.post("/:id/preview-session", async (c) => {
   if (!spaceId || !requireValidId(spaceId)) return c.json({ message: "space not found" }, 404);
   // The preview token outlives this request, so offline App access cannot mint it.
   if (!(await hasPermission(user, "file.view", { spaceId }, { offlineAccess: false }))) return authzDenied(c);
-  c.header("Cache-Control", "private, no-store");
-  return c.json(await spacePreviewCredential(user.uuid, spaceId));
+  const token = createPreviewSessionToken({ userUuid: user.uuid, spaceId });
+  return c.json({ token, expiresIn: PREVIEW_SESSION_TTL_SECONDS });
 });
 
 export default router;

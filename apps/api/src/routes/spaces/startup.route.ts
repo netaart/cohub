@@ -6,7 +6,10 @@ import {
 import { Hono, type Context } from "hono";
 import { authzDenied, requireValidId, useAuth } from "../../lib/middleware.js";
 import { hasPermission } from "../../permissions.js";
-import { spacePreviewCredential } from "../../machine-preview.js";
+import {
+  createPreviewSessionToken,
+  PREVIEW_SESSION_TTL_SECONDS,
+} from "../../preview-sessions.js";
 import { readSpaceFile, spaceFsJsonError } from "../../space-fs-backend.js";
 import { resolveSpeechVoiceId } from "../../speech.js";
 
@@ -62,7 +65,10 @@ router.get("/:id/startup", async (c) => {
       revision: { mtimeMs: file.mtimeMs, size: file.size },
       // The preview token outlives this request, so offline App access cannot mint it.
       previewSession: needsSpacePreview && await hasPermission(user, "file.view", { spaceId }, { offlineAccess: false })
-        ? await spacePreviewCredential(user.uuid, spaceId)
+        ? {
+            token: createPreviewSessionToken({ userUuid: user.uuid, spaceId }),
+            expiresIn: PREVIEW_SESSION_TTL_SECONDS,
+          }
         : null,
       speechVoice,
     });

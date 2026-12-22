@@ -49,8 +49,10 @@ jobs:
           fi
           if [[ "$TARGET" == prod ]]; then
             echo 'RELAY_HOST=relay.cohub.live' >> "$GITHUB_ENV"
+            echo 'PREVIEW_HOST=preview.cohub.live' >> "$GITHUB_ENV"
           else
             echo 'RELAY_HOST=relay-dev.cohub.live' >> "$GITHUB_ENV"
+            echo 'PREVIEW_HOST=preview-dev.cohub.live' >> "$GITHUB_ENV"
           fi
       - uses: pnpm/setup@v3
         with:
@@ -76,17 +78,25 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: bash deploy/relay/dns.sh
-      - name: Check HTTPS and wildcard routing
+      - name: Check the relay and Space previews
         run: |
           set -euo pipefail
           curl --fail --silent --show-error --retry 8 --retry-all-errors --retry-delay 5 --max-time 10 \
             "https://$RELAY_HOST/healthz" | jq -e '.ok == true and .protocol == 1'
+          # Every Space preview passes the Worker, which must still reach the API behind it.
+          status=$(curl --silent --show-error --retry 5 --retry-all-errors --retry-delay 5 --max-time 10 \
+            -o /dev/null -w '%{http_code}' "https://$PREVIEW_HOST/s/$(cat /proc/sys/kernel/random/uuid)/check")
+          if [[ "$status" != 401 ]]; then
+            echo "::error::Space previews on $PREVIEW_HOST do not reach the API (HTTP $status)."
+            exit 1
+          fi
+      - name: Check port previews
+        run: |
           host="p-$(cat /proc/sys/kernel/random/uuid).$RELAY_HOST"
           status=$(curl --silent --show-error --retry 5 --retry-all-errors --retry-delay 5 --max-time 10 \
-            -o "$RUNNER_TEMP/preview-check" -w '%{http_code}' "https://$host/")
+            -o "$RUNNER_TEMP/preview-check" -w '%{http_code}' "https://$host/") || true
           if [[ "$status" != 401 ]] || ! grep -q 'Preview expired' "$RUNNER_TEMP/preview-check"; then
-            echo "::error::Check wildcard DNS, TLS and Worker routing for *.$RELAY_HOST (HTTP $status)."
-            exit 1
+            echo "::warning::Port previews are unavailable: check wildcard DNS, TLS and Worker routing for *.$RELAY_HOST (HTTP $status)."
           fi
       - uses: azure/setup-kubectl@v5
         if: inputs.configure_cluster

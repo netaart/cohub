@@ -1,5 +1,5 @@
 import { signRelayToken } from "@cohub/sandbox-client";
-import { relayPreview } from "./machine-preview.js";
+import { relayPortPreview } from "./machine-preview.js";
 import { findOwned, MachineRequestError, requireRelay } from "./machines.js";
 
 export async function machinePorts(userId: string, name: string) {
@@ -18,7 +18,7 @@ export async function machinePorts(userId: string, name: string) {
     throw new MachineRequestError(502, "Invalid port list from machine");
   }
   return { ports: allowed.map((port: number) => {
-    const preview = relayPreview(relay, userId, machine.id, { port });
+    const preview = relayPortPreview(relay, userId, machine.id, port);
     const url = new URL(preview.origin);
     url.searchParams.set("__cohub_preview", preview.token);
     return { port, url: url.href, expiresIn: preview.expiresIn };

@@ -3,7 +3,6 @@ import type { SpacePreviewSessionCredential } from "@cohub/protocol";
 const REFRESH_SKEW_MS = 60_000;
 
 export type CachedSpacePreviewSession = {
-	origin?: string;
 	token: string;
 	expiresAt: number;
 };
@@ -30,7 +29,6 @@ export function createSpacePreviewSessionCache(now = () => Date.now()) {
 		const token = credential.token.trim();
 		if (!token || !Number.isFinite(credential.expiresIn)) return null;
 		const session = {
-			...(credential.origin ? { origin: credential.origin } : {}),
 			token,
 			expiresAt: now() + Math.max(0, credential.expiresIn) * 1_000,
 		};

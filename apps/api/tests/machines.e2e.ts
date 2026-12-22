@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -10,11 +11,12 @@ import { after, before, mock, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import * as schema from "@cohub/db";
 import { MACHINE_RUN_STATE_HEADER } from "@cohub/protocol";
-import { disconnectSandboxWsClient, resolveSandboxConnectionOptions, startSandboxWsClient, waitForSandboxConnection } from "@cohub/sandbox-client";
+import { disconnectSandboxWsClient, resolveSandboxConnectionOptions, signRelayToken, startSandboxWsClient, waitForSandboxConnection } from "@cohub/sandbox-client";
 import { serve } from "@hono/node-server";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { Hono } from "hono";
+import { getCookie } from "hono/cookie";
 import { createTestDatabase } from "../../../scripts/test/database.mjs";
 import { FakeRedis } from "./machines-fake-redis.js";
 
@@ -49,7 +51,9 @@ mock.module("../src/realtime-events.js", { exports: { dispatchTaskCreated: async
 const machines = await import("../src/machines.js");
 const router = (await import("../src/routes/machines.route.js")).default;
 const { machinePorts } = await import("../src/machine-ports.js");
-const { machineSpacePreview, relayPreview } = await import("../src/machine-preview.js");
+const { machineSpacePreviewToken } = await import("../src/machine-preview.js");
+const { createPreviewRouter } = await import("../src/routes/preview-router.js");
+const { createPreviewSessionToken, hasPreviewSessionPermission, verifyPreviewSessionToken } = await import("../src/preview-sessions.js");
 const { localFileUrls } = await import("../src/local-file-urls.js");
 const { machineRunOutputLink, runOnMachine, stopMachineRun } = await import("../src/machine-runs.js");
 const { unstable_startWorker } = (await import(createRequire(new URL("../../relay/package.json", import.meta.url)).resolve("wrangler"))) as typeof import("wrangler");
@@ -99,14 +103,25 @@ before(async () => {
   writeFileSync(join(root, "hello.txt"), "hello from the machine");
   execFileSync("go", ["build", "-o", join(work, "sandboxd"), "."], { cwd: fileURLToPath(new URL("../../sandbox", import.meta.url)), stdio: "inherit" });
 
-  const app = new Hono().route("/api/machines", router);
+  const app = new Hono().route("/api/machines", router).route("/", createPreviewRouter({
+    getPreviewSessionPrincipal: (c) => verifyPreviewSessionToken(getCookie(c, "__preview_session") ?? ""),
+    hasPreviewSessionPermission,
+    machineSpacePreviewToken,
+    previewHostnames: () => ["127.0.0.1"],
+    previewSessionTtlSeconds: 600,
+    requireValidId: Boolean,
+    resolveSpaceFileDownload: async () => ({ kind: "local", name: "a", size: 8, mimeType: "text/plain", open: () => new Blob(["from api"]).stream() }),
+    spaceFsJsonError: () => ({ status: 500, body: { code: "FILE_ERROR", message: "file error" } }),
+    streamSpaceFile: async () => { throw new Error("unexpected cloud read"); },
+    verifyPreviewSessionToken,
+  }));
   api = serve({ fetch: app.fetch, port: 0, hostname: "127.0.0.1" });
   await new Promise<void>((resolve) => api.once("listening", resolve));
   apiUrl = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
 
   worker = await unstable_startWorker({
     config: fileURLToPath(new URL("../../relay/wrangler.toml", import.meta.url)),
-    bindings: { RELAY_TOKEN_SECRET: { type: "plain_text", value: relay.secret }, API_URL: { type: "plain_text", value: apiUrl } },
+    bindings: { RELAY_TOKEN_SECRET: { type: "plain_text", value: relay.secret }, API_URL: { type: "plain_text", value: apiUrl }, PREVIEW_HOST: { type: "plain_text", value: new URL(apiUrl).host } },
     dev: { server: { port: 0 }, inspector: false, logLevel: "none" },
   });
   relay.url = (await worker.url).toString();
@@ -175,24 +190,38 @@ test("a paired machine serves Spaces and runs commands that the agent, the web a
     const reply = await worker.fetch(asset, { headers: { cookie } });
     assert.equal(reply.headers.get("set-cookie"), null);
     assert.equal(await reply.text(), "/assets/main.js?q=1 no-cookie");
+    assert.equal(await (await worker.fetch(new URL("/tree?token=app", url).href, { headers: { cookie } })).text(), "/tree?token=app no-cookie");
     configure([]);
     assert.equal((await worker.fetch(asset, { headers: { cookie } })).status, 403);
   } finally {
     site.close();
   }
 
-  const preview = await machineSpacePreview(OWNER, spaceId);
-  assert.ok(preview);
-  const file = `${preview.origin}/s/${spaceId}/hello.txt`;
-  const cookie = await openPreview(`${file}?token=${preview.token}`);
+  // The preview host keeps one origin: the API redirects to it with a relay token, and the relay answers from the machine.
+  const file = `${apiUrl}/s/${spaceId}/hello.txt`;
+  const cookies = (response: { headers: { getSetCookie(): string[] } }) => response.headers.getSetCookie().map((value) => value.split(";")[0]).join("; ");
+  const opened = await worker.fetch(`${file}?token=${createPreviewSessionToken({ userUuid: OWNER, spaceId })}`, { redirect: "manual" });
+  assert.equal(opened.status, 302);
+  const session = cookies(opened);
+  const next = new URL(opened.headers.get("location") as string, file);
+  assert.equal(next.origin, apiUrl);
+  const served = await worker.fetch(next.href, { headers: { cookie: session } });
+  assert.equal(await served.text(), "hello from the machine");
+  const cookie = cookies(served);
+  assert.match(served.headers.get("set-cookie") ?? "", new RegExp(`Path=/s/${spaceId}/;`));
   const partial = await worker.fetch(file, { headers: { cookie, range: "bytes=0-4" } });
-  assert.equal(partial.status, 206);
-  assert.equal(await partial.text(), "hello");
-  assert.equal((await worker.fetch(`${preview.origin}/s/other/hello.txt`, { headers: { cookie } })).status, 403);
-  const stale = relayPreview(relay, OWNER, machine.id, { space: spaceId, binding: "old-binding" });
-  const other = `${stale.origin}/s/${spaceId}/hello.txt`;
-  assert.equal((await worker.fetch(other, { headers: { cookie } })).status, 401);
-  assert.equal((await worker.fetch(other, { headers: { cookie: await openPreview(`${other}?token=${stale.token}`) } })).status, 403);
+  assert.deepEqual([partial.status, await partial.text()], [206, "hello"]);
+  // Without the relay in front of it, the API serves the file rather than redirecting again.
+  assert.equal(await (await fetch(next, { headers: { cookie: session } })).text(), "from api");
+  // A relay token opens only its own Space, and one for an earlier folder asks the API again.
+  assert.equal((await worker.fetch(`${apiUrl}/s/${randomUUID()}/hello.txt`, { headers: { cookie } })).status, 401);
+  const stale = signRelayToken(relay.secret, { kind: "preview", sub: OWNER, mid: machine.id, host: new URL(apiUrl).host, target: { space: spaceId, binding: "old" } }, 60).token;
+  const again = await worker.fetch(file, { headers: { cookie: `${session}; __Secure-cohub-preview=${stale}` }, redirect: "manual" });
+  assert.equal(new URL(again.headers.get("location") as string, file).pathname, `/s/${spaceId}/hello.txt`);
+  // A Space no machine serves stays with the API.
+  const cloudSpace = await localSpace(OWNER, "Cloud");
+  const cloud = await worker.fetch(`${apiUrl}/s/${cloudSpace}/a.txt?token=${createPreviewSessionToken({ userUuid: OWNER, spaceId: cloudSpace })}`);
+  assert.equal(await cloud.text(), "from api");
 
   const options = resolveSandboxConnectionOptions({ spaceId, sandbox: { ...sandbox, machineId: sandbox.machine_id }, signingKey: "unused", relay });
   await startSandboxWsClient({ spaceId, wsUrl: options.wsUrl, identity: "machines-e2e", headers: options.headers });
