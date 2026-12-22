@@ -13,7 +13,11 @@ import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
 import { authStore } from "#lib/stores/auth.svelte.ts";
 import CopyCommand from "./CopyCommand.svelte";
-import { machinePresence, machineUserLabel } from "./format.ts";
+import {
+	machinePlatform,
+	machinePresence,
+	machineUserLabel,
+} from "./format.ts";
 import MachineDisplay from "./MachineDisplay.svelte";
 import MachinePorts from "./MachinePorts.svelte";
 import MachineRuns from "./MachineRuns.svelte";
@@ -44,7 +48,7 @@ const draftValid = $derived(MACHINE_NAME_PATTERN.test(draft));
 const details = $derived(
 	[
 		machine.hostname !== machine.name && machine.hostname,
-		`${machine.os}/${machine.arch}`,
+		machinePlatform(machine),
 		machinePresence(machine, locale),
 	]
 		.filter(Boolean)

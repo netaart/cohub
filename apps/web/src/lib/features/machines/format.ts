@@ -19,3 +19,12 @@ export function machinePresence(
 			)
 		: m.machines_never_connected({}, { locale });
 }
+
+const OS_NAMES: Record<string, string> = {
+	darwin: "macOS",
+	linux: "Linux",
+	windows: "Windows",
+};
+
+export const machinePlatform = ({ os, arch }: Pick<Machine, "os" | "arch">) =>
+	`${OS_NAMES[os] ?? os} ${arch}`;

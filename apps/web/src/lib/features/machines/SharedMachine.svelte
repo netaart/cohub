@@ -7,7 +7,7 @@ import * as account from "#lib/features/settings/account-data.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
-import { machineUserLabel } from "./format.ts";
+import { machinePlatform, machineUserLabel } from "./format.ts";
 import MachineRuns from "./MachineRuns.svelte";
 import MachineSpaces from "./MachineSpaces.svelte";
 import MachineTitle from "./MachineTitle.svelte";
@@ -53,7 +53,7 @@ async function leave() {
 			<MachineTitle {machine} {locale} />
 			<p class="mt-1 flex min-w-0 items-center gap-1.5 text-[12px] text-text-tertiary">
 				<UserAvatar name={machine.owner.displayName} avatarUrl={machine.owner.avatarUrl} seed={machine.owner.id} size="xxs" />
-				<span class="truncate">{m.machines_shared_by({ user: machineUserLabel(machine.owner) }, { locale })} · {machine.os}/{machine.arch}</span>
+				<span class="truncate">{m.machines_shared_by({ user: machineUserLabel(machine.owner) }, { locale })} · {machinePlatform(machine)}</span>
 			</p>
 		</div>
 		<button
