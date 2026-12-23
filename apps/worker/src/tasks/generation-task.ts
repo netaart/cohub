@@ -35,6 +35,7 @@ import { config } from "../config.js";
 import { normalizeGenerationError, withGenerationRetry } from "../generation-errors.js";
 import { countOutputMedia, recordGenerationFailure, recordGenerationSuccess, type GenerationUsageRecord } from "../generation-usage-stats.js";
 import { modelCategoryFromDeclaration, normalizeUsageAttribution } from "@cohub/protocol/model-usage";
+import { generationSubmissions } from "../generation-submissions.js";
 import { createGenerationTaskFetch } from "../generation-task-fetch.js";
 import { redisCommandClient } from "../redis.js";
 import { enqueueTask } from "./enqueue.js";
@@ -282,6 +283,7 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
   if (!userId) throw new Error("Invalid generation task payload: userId is required");
   const data = parseGenerationTaskData(payload.data);
   const taskRunId = context?.taskRunId ?? String(job.id ?? "");
+  const rerun = job.attemptsMade > 0 || job.attemptsStarted > 1;
   let delivered = false;
   let usage: GenerationUsageRecord | null = null;
   let gatewayRequests = 0;
@@ -323,6 +325,8 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
         });
     if (billingDecision.status === "blocked") throw new BillingAccessBlockedError(billingDecision);
 
+    const previousSubmission = rerun ? await generationSubmissions.load(taskRunId) : null;
+    if (previousSubmission) console.info("[Generation] resuming a submitted task", { taskRunId, model: data.model });
     const client = createGenerationClient({
       models: [declaration],
       includeBuiltinModels: false,
@@ -330,6 +334,12 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
       fetch: createGenerationTaskFetch(taskRunId, {
         baseUrl: config.generationBaseUrl,
         onGatewayRequest: () => { gatewayRequests += 1; },
+        submissions: {
+          previous: previousSubmission,
+          save: (submission) => generationSubmissions.save(taskRunId, submission).catch((error) => {
+            console.warn("[Generation] failed to save a submission; a requeued task would submit again", { taskRunId, error });
+          }),
+        },
       }),
       ...(config.generationBaseUrl ? { baseUrl: config.generationBaseUrl } : {}),
     });
@@ -362,7 +372,7 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
     const providerUsage = usage;
     usage = null;
     const { billing, charged } = await recordGenerationUsageBilling({
-      retryOnly: job.attemptsMade > 0 || job.attemptsStarted > 1,
+      retryOnly: rerun,
       userId,
       taskRunId,
       model: data.model,
@@ -418,6 +428,9 @@ const runGenerationTask: TaskHandler = async (job: Job, context) => {
     return taskResult;
   } catch (error) {
     await recordFailedAttempt();
+    await generationSubmissions.clear(taskRunId).catch((clearError) => {
+      console.warn("[Generation] failed to clear a submission", { taskRunId, error: clearError });
+    });
     // Quota covers results the user receives; a task that never persisted its output gets it back.
     if (!delivered) {
       await refundGenerationQuota({ billing: billingOperations, taskRunId, userId, quota: data.pricing.quota, error: (message, details) => console.error(message, details) });

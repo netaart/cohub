@@ -97,7 +97,7 @@ cohub -s <space-id> generate -m meshy \
 
 - **本地输入处理：** 默认情况下，本地 `--image`、`--video`、`--audio` 和 `--3d` 文件会先上传到一个未公开列出的 URL，任务中只记录 URL 引用而不塞入大段 base64。需要避免上传时加 `--inline`（注意：部分模型强制要求公网 URL，会拒绝 base64 输入）。如果 `<role>=<value>` 整体本身就是磁盘上存在的文件路径，CLI 会按文件路径而非角色前缀处理。
 - **保存到 Space 文件（`-o, --output`）：** 在 Cohub Sandbox 或 Local Runtime 内执行时，指定 `-o` 可把生成产物直接写入工作区。单产物写入指定文件路径（若该路径是已存在目录则放入目录内）；多产物在目标是目录或无扩展名时直接写入该目录，若目标带文件扩展名则会在同级创建 `<stem>-outputs/` 目录保存。
-- **同步等待与 `--async`：** 默认模式会打印 `taskRunId` 并轮询直到任务完成（SDK 的 `client.generations.wait()` 默认每 1.5 秒轮询一次、总超时 30 分钟，可用 `--timeout-ms` 覆盖）。加 `--async` 会在入队后立刻返回 `taskRunId`（以及预占金额，如有），后续可随时查询进度与产物：
+- **同步等待与 `--async`：** 默认模式会打印 `taskRunId` 并轮询直到任务完成（SDK 的 `client.generations.wait()` 默认每 1.5 秒轮询一次、总超时 30 分钟，模型自身的 `max_wait` 更长时随之延长，可用 `--timeout-ms` 覆盖）。加 `--async` 会在入队后立刻返回 `taskRunId`（以及预占金额，如有），后续可随时查询进度与产物：
 
 ```bash
 cohub tasks get <taskRunId> --json

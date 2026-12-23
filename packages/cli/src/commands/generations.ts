@@ -388,7 +388,7 @@ export function registerGenerations(program: Command): void {
     .option("--async", "Queue the generation task and return immediately")
     .option("--estimate", "Print the estimated cost without generating or uploading anything")
     .option("-n, --count <n>", "Run the request as this many independent generations, each billed on its own")
-    .option("--timeout-ms <ms>", "Maximum time to wait in synchronous mode")
+    .option("--timeout-ms <ms>", "Maximum time to wait in synchronous mode (default: 30 minutes, or the model's own limit when longer)")
     .option("--json", "Output as JSON")
     .addHelpText("after", `
 
@@ -605,8 +605,6 @@ Examples:
 const needsConfirmation = (submitError: unknown) =>
   isHttpErrorCode(submitError, "generation_needs_confirmation") ? (submitError.body as { ask?: Ask } | undefined)?.ask ?? null : null;
 
-const DEFAULT_WAIT_MS = 30 * 60 * 1000;
-
 type GenerationOutcome =
   | ({ taskRunId: string; outputMedia?: OutputMedia[] } & GenerationTaskResult)
   | { taskRunId: string; error: string };
@@ -632,7 +630,7 @@ async function waitForGenerations(
 
   const spin = spinner();
   const startedAt = Date.now();
-  const deadline = startedAt + (parseTimeoutMs(opts.timeoutMs) ?? DEFAULT_WAIT_MS);
+  const timeoutMs = parseTimeoutMs(opts.timeoutMs);
   let finished = 0;
   const progress = () => `Generating ${finished}/${total}... ${formatElapsed(Date.now() - startedAt)}`;
   if (!jsonRequested(opts)) {
@@ -643,7 +641,7 @@ async function waitForGenerations(
   for (const taskRunId of taskRunIds) {
     try {
       const result = await client.generations.wait(taskRunId, {
-        timeoutMs: Math.max(1, deadline - Date.now()),
+        timeoutMs: timeoutMs && Math.max(1, startedAt + timeoutMs - Date.now()),
         onPoll: () => spin.update(progress()),
       });
       outcomes.push({ taskRunId, ...result });

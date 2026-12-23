@@ -97,7 +97,7 @@ cohub -s <space-id> generate -m meshy \
 
 - **Local input handling:** By default, local `--image`, `--video`, `--audio`, and `--3d` files upload to an unlisted public URL before the task is created so tasks store URL references instead of large base64 payloads. Pass `--inline` to embed them as base64 inside the task instead (note that some providers require public URLs and reject base64). If a literal `<role>=<value>` matches an existing file on disk, the CLI treats it as a file path rather than a role prefix.
 - **Saving to Space files (`-o, --output`):** Inside a Cohub Sandbox or Local Runtime, passing `-o` writes generated files directly into your Space workspace. A single output writes to the exact path (unless that path is an existing directory). Multiple outputs write into `<path>` when it is a directory or has no extension, or into a sibling `<stem>-outputs/` directory when `<path>` looks like a filename.
-- **Synchronous vs `--async`:** By default, `cohub generate` prints the `taskRunId` and polls until completion (SDK `client.generations.wait()` polls every 1.5 seconds with a 30-minute default timeout unless `--timeout-ms` is set). Pass `--async` to return immediately with the `taskRunId` (and any reserve hold amount), then check status or retrieve outputs later:
+- **Synchronous vs `--async`:** By default, `cohub generate` prints the `taskRunId` and polls until completion (SDK `client.generations.wait()` polls every 1.5 seconds and by default waits 30 minutes, or longer when the model's own `max_wait` is longer; `--timeout-ms` overrides it). Pass `--async` to return immediately with the `taskRunId` (and any reserve hold amount), then check status or retrieve outputs later:
 
 ```bash
 cohub tasks get <taskRunId> --json
