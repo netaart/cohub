@@ -1,14 +1,20 @@
 import { CohubClient, CohubHttpClient, readRequestSourceFromEnv, type CohubClientOptions } from "@neta-art/cohub";
-import { resolveAccessToken } from "./auth.js";
+import { isSignedOut, resolveAccessToken } from "./auth.js";
 import { resolveLocalWorkspace } from "./runtime/local-workspace.js";
 
 type TokenRequest = Parameters<NonNullable<CohubClientOptions["getAccessToken"]>>[0];
 type UnauthorizedContext = Parameters<NonNullable<CohubClientOptions["onUnauthorized"]>>[0];
 
-const clientOptions = (options?: { ignoreExecutionToken?: boolean }) => {
+type ClientOptions = {
+  ignoreExecutionToken?: boolean;
+  allowAnonymous?: boolean;
+};
+
+const clientOptions = (options?: ClientOptions) => {
   let failedRefresh: { rejectedToken: string | null; error: unknown } | null = null;
   return {
     getAccessToken: async ({ forceRefresh = false, rejectedToken = null }: TokenRequest = {}) => {
+      if (options?.allowAnonymous && isSignedOut()) return null;
       try {
         return await resolveAccessToken({ forceRefresh, ignoreExecutionToken: options?.ignoreExecutionToken });
       } catch (error) {
@@ -27,7 +33,7 @@ const clientOptions = (options?: { ignoreExecutionToken?: boolean }) => {
   };
 };
 
-export function createClient(options?: { ignoreExecutionToken?: boolean }): CohubHttpClient {
+export function createClient(options?: ClientOptions): CohubHttpClient {
   return new CohubHttpClient(clientOptions(options));
 }
 

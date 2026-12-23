@@ -218,6 +218,9 @@ export const authSource = (): AuthSource => {
   return null;
 };
 
+/** A login the server ended is not signed out: it needs a new sign-in. */
+export const isSignedOut = () => authSource() === null && readLastAuthClear() === null;
+
 export async function resolveAccessToken(options?: {
   forceRefresh?: boolean;
   ignoreExecutionToken?: boolean;

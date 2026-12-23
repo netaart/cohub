@@ -153,7 +153,7 @@ async function lookupSpaceRef(value: string): Promise<string> {
   if (!ref) throw new SpaceTargetError(`Invalid space '${value}'`, SPACE_REF_HINT);
   if (ref.kind === "id") return ref.id;
   if (ref.kind === "owned" && ref.slug === HOME_SPACE_SLUG) return resolveHomeSpace();
-  const spaces = createClient().spaces;
+  const spaces = createClient({ allowAnonymous: ref.kind === "public" }).spaces;
   try {
     const space = ref.kind === "owned"
       ? await spaces.getOwnedBySlug(ref.slug)

@@ -54,6 +54,8 @@ A non-positive or non-integer value fails schema validation: an invalid user fil
 
 Inspect the configured value and its source with `cohub -s <space> models ls` or `GET /api/models?spaceId=<spaceId>`. Each model reports `contextWindow`, `contextWindowSource` (`platform`, `mod`, `user`, or `default`), and `contextWindowSourceRef` (for example the mod mount slug). A prompt value belongs to its session, so it shows on each Turn's meta instead: `contextWindow` with `contextWindowSource: "prompt"`.
 
+`GET /api/models` also answers without a token, with the platform catalog only: no user file, no BYOK providers, no hidden models. For every caller it returns an allowlist of model fields (`toPublicModelCatalogEntry`; `toPublicGenerationDeclaration` does the same for generation declarations), so connection declarations and unknown extensions never leave the server. A new model field that clients need must be added there.
+
 Allowed fields are `id`, `name`, `reasoning`, `defaultThinkingLevel`, `thinkingLevelMap`, `hidden`, `input`, `contextWindow`, and `maxTokens`. `thinkingLevelMap` merges its supplied entries; arrays such as `input` replace the previous array. Explicit `false` and thinking-level `null` values are preserved. An empty `models` list leaves the catalog intact.
 
 `cost` defines actual per-token prices used by the SDK to calculate usage charges, including raw completion billing. Platform prices always come from trusted platform configuration. User catalog prices are discarded, including zero prices and stale copied prices. User-owned connections may define their own prices.

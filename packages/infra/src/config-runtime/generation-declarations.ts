@@ -49,9 +49,28 @@ export type ListGenerationModelsResponse = {
   models: PublicGenerationDeclaration[];
 };
 
+const PUBLIC_DECLARATION_FIELDS: Record<keyof PublicGenerationDeclaration, true> = {
+  schema: true,
+  model: true,
+  title: true,
+  category: true,
+  pricing: true,
+  description: true,
+  hidden: true,
+  allowUnknownParameters: true,
+  content: true,
+  parameters: true,
+  operations: true,
+  meta: true,
+  examples: true,
+  systemOneExamples: true,
+  decisionsExamples: true,
+};
+
 export function toPublicGenerationDeclaration(declaration: GenerationModelDeclaration): PublicGenerationDeclaration {
-  const { adapter: _adapter, ...publicDeclaration } = declaration;
-  return publicDeclaration;
+  return Object.fromEntries(
+    Object.entries(declaration).filter(([field]) => Object.hasOwn(PUBLIC_DECLARATION_FIELDS, field)),
+  ) as PublicGenerationDeclaration;
 }
 
 export function createGenerationDeclarationLoader(input: {
@@ -113,7 +132,7 @@ export function createGenerationDeclarationLoader(input: {
     }
   }
 
-  async function loadGenerationDeclarations(userId: string): Promise<GenerationModelDeclaration[]> {
+  async function loadGenerationDeclarations(userId: string | null): Promise<GenerationModelDeclaration[]> {
     const platformGenerations = await loadCachedGenerations({
       redisKey: PLATFORM_GENERATIONS_REDIS_KEY,
       dir: platformGenerationsDir(),
@@ -121,11 +140,13 @@ export function createGenerationDeclarationLoader(input: {
     });
     if (!platformGenerations) throw new Error("Generation declarations directory not found");
 
-    const userGenerations = await loadCachedGenerations({
-      redisKey: getUserGenerationsRedisKey(userId),
-      dir: userGenerationsDir(userId),
-      allowMissing: true,
-    });
+    const userGenerations = userId
+      ? await loadCachedGenerations({
+          redisKey: getUserGenerationsRedisKey(userId),
+          dir: userGenerationsDir(userId),
+          allowMissing: true,
+        })
+      : null;
 
     return mergeGenerationsConfigs(platformGenerations, userGenerations).declarations;
   }

@@ -546,6 +546,20 @@ export function flattenModelsCatalog(config: ModelsConfig | null | undefined): M
   return entries;
 }
 
+/** Connection fields and unknown extensions never leave the server. */
+const PUBLIC_MODEL_FIELDS = new Set([
+  ...MODEL_PARAMETER_FIELDS,
+  "cost", "promptCache", "serviceTiers", "defaultServiceTier", "credential",
+  "contextWindowLimit", "contextWindowSource", "contextWindowSourceRef",
+]);
+
+export function toPublicModelCatalogEntry(entry: ModelCatalogEntry): ModelCatalogEntry {
+  return {
+    ...entry,
+    model: Object.fromEntries(Object.entries(entry.model).filter(([field]) => PUBLIC_MODEL_FIELDS.has(field))),
+  };
+}
+
 export function findRuntimeModelCredential(
   configs: Array<ModelsConfig | null | undefined>,
   provider: string,

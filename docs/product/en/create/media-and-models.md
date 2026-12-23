@@ -8,7 +8,7 @@ This page explains how to inspect available LLM and multimodal models with their
 
 ## List models and pricing
 
-Use `cohub models ls` (alias `list`) to inspect the models available to your account and their current unit prices.
+Use `cohub models ls` (alias `list`) to inspect the models available to your account and their current unit prices. It also works signed out: you then see the public platform catalog, without BYOK providers, personal overrides or personal offers.
 
 ```bash
 # List visible LLM models (platform and connected BYOK providers)
@@ -37,7 +37,7 @@ cohub models show seedance-2-0-fast --json
 - **Offers and quotas:** Personal subscription discounts and campaigns appear in the `Offer` column (for example `-50% until 2026-12-04 00:00 UTC` or `free`). Discounts never stack—the lowest multiplier wins. When a generation model is covered by a usage quota (such as daily video seconds), `cohub models show <model>` prints the quota token type and parameter, and `GET /api/billing/quotas` returns your current quota balance.
 - **Hidden models:** Models marked `hidden: true` are excluded from `cohub models ls` (mirroring the web model picker), and LLM providers with no visible models are omitted. There is no CLI flag on `cohub models ls` to list hidden models; if you know a model ID, you can still inspect a multimodal declaration with `cohub models show <model>` (subject to active generation policy) or pass `-m <model>` directly.
 
-Pass `--json` on `cohub models ls` or `cohub models show` to preserve raw `pricing`, `offer`, `quota`, and `model.cost` objects. Programmatically, use `GET /api/models` (`?modelType=multimodal` for generation models, `?modelType=decision` for decision models) or `client.models.list()`, `client.models.listMultimodal()`, `client.models.listDecision()`, and `client.models.status()` in `@neta-art/cohub`.
+Pass `--json` on `cohub models ls` or `cohub models show` to preserve raw `pricing`, `offer`, `quota`, and `model.cost` objects. Programmatically, use `GET /api/models` (`?modelType=multimodal` for generation models, `?modelType=decision` for decision models) or `client.models.list()`, `client.models.listMultimodal()`, `client.models.listDecision()`, and `client.models.status()` in `@neta-art/cohub`. The model lists need no token: without one they return the public platform catalog, leaving out hidden models. An invalid or expired token is still a 401, and so is a `spaceId` that is not public. `client.models.status()` requires sign-in.
 
 ## Multimodal generation (`cohub generate`)
 

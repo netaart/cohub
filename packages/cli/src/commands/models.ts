@@ -10,6 +10,7 @@ import {
   type DecisionModel,
   type PublicGenerationDeclaration,
 } from "@neta-art/cohub";
+import { isSignedOut } from "../auth.js";
 import { createClient } from "../client.js";
 import { explicitSpace, failSpaceTarget, resolveSpaceRef } from "../space.js";
 import { table, json as outJson, jsonRequested, error, handleHttp, type Row } from "../output.js";
@@ -146,6 +147,12 @@ export function filterHiddenLlmModels<T extends { model: Record<string, unknown>
   return visible;
 }
 
+async function readCatalog<T>(read: (models: ReturnType<typeof createClient>["models"]) => Promise<T>): Promise<T> {
+  const catalog = await read(createClient({ allowAnonymous: true }).models);
+  if (isSignedOut()) process.stderr.write("  Not signed in; showing public models. Run `cohub auth login` to see yours.\n");
+  return catalog;
+}
+
 function filterHiddenDecisionModels(models: readonly DecisionModel[]): DecisionModel[] {
   return models.filter((model) => !model.hidden || model.default);
 }
@@ -268,10 +275,9 @@ Examples:
           return error("Invalid category", `Use one of: ${GENERATION_CATEGORIES.join(", ")}`);
         }
       }
-      const client = createClient();
       try {
         if (opts.modelType === "decision") {
-          const { models } = await client.models.listDecision();
+          const { models } = await readCatalog((models) => models.listDecision());
           if (!Array.isArray(models)) return error("Decision models unavailable", "This server cannot list decision models yet");
           const visible = filterHiddenDecisionModels(models);
           if (jsonRequested(opts)) return outJson({ models: visible });
@@ -280,7 +286,7 @@ Examples:
         }
 
         if (opts.modelType === "multimodal") {
-          const response = await client.models.listMultimodal();
+          const response = await readCatalog((models) => models.listMultimodal());
           const policy = parseGenerationPolicyFromEnv(process.env);
           const allowedModelIds = getAllowedGenerationModelIds(policy);
           const filtered = filterGenerationDeclarationsByPolicy(response.models, policy);
@@ -311,7 +317,7 @@ Examples:
 
         const spaceRef = explicitSpace(command);
         const spaceId = spaceRef ? await resolveSpaceRef(spaceRef).catch(failSpaceTarget) : undefined;
-        const catalog = await client.models.list({ spaceId });
+        const catalog = await readCatalog((models) => models.list({ spaceId }));
         const visibleCatalog = filterHiddenLlmModels(catalog);
         if (jsonRequested(opts)) return outJson(visibleCatalog);
         if (Object.keys(visibleCatalog).length === 0) return console.log("  (empty)");
@@ -345,9 +351,8 @@ Examples:
     .argument("<model>", "Multimodal model ID")
     .option("--json", "Output as JSON")
     .action(async (modelId: string, opts: { json?: boolean }) => {
-      const client = createClient();
       try {
-        const response = await client.models.listMultimodal();
+        const response = await readCatalog((models) => models.listMultimodal());
         const models = filterGenerationDeclarationsByPolicy(response.models, parseGenerationPolicyFromEnv(process.env));
         const model = models.find((item) => item.model === modelId);
         if (!model) {

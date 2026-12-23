@@ -10,6 +10,8 @@ POST /api/generations
 POST /api/generations/estimate
 ```
 
+The model list needs no token; without one it returns the platform declarations that are not hidden.
+
 `POST /api/generations` accepts:
 
 ```ts

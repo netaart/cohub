@@ -8,7 +8,7 @@ seoDescription: 查阅 Cohub 的 LLM 与多模态模型目录及计费单价，�
 
 ## 查看模型目录与计费单价
 
-使用 `cohub models ls`（别名 `list`）查看可用模型和单价，使用 `cohub models show <model>` 查看单个多模态模型的完整输入、角色、参数和示例。
+使用 `cohub models ls`（别名 `list`）查看可用模型和单价，使用 `cohub models show <model>` 查看单个多模态模型的完整输入、角色、参数和示例。未登录也能使用，此时看到的是平台公开目录，不含 BYOK 供应商、个人覆盖配置和个人优惠。
 
 ```bash
 # 查看可见的 LLM 模型（包含平台模型与已绑定的 BYOK 供应商）
@@ -37,7 +37,7 @@ cohub models show seedance-2-0-fast --json
 - **优惠与配额：** 个人订阅折扣与活动优惠会显示在 `Offer` 列（如 `-50% until 2026-12-04 00:00 UTC` 或 `free`）。折扣不叠加，取最低倍率生效。若某多模态模型受配额规则覆盖（例如每日视频秒数），`cohub models show <model>` 会展示对应配额令牌与计数参数，也可通过 `GET /api/billing/quotas` 查询当前配额余额。
 - **隐藏模型：** 标记为 `hidden: true` 的 LLM 或多模态模型默认不会出现在 `cohub models ls` 中（与网页端模型选择器保持一致），没有可见模型的 LLM 供应商也会被省略。`cohub models ls` 不提供显示隐藏模型的参数；如果你已知模型 ID，仍可用 `cohub models show <model>` 查看多模态模型声明（受当前生成策略约束），或在调用时通过 `-m <model>` 直接指定。
 
-加上 `--json` 可输出原始 `pricing`、`offer`、`quota` 与 `model.cost` 结构。编程访问可调用 `GET /api/models`（多模态加 `?modelType=multimodal`，决策模型加 `?modelType=decision`），或在 `@neta-art/cohub` 中使用 `client.models.list()`、`client.models.listMultimodal()`、`client.models.listDecision()` 和 `client.models.status()`。
+加上 `--json` 可输出原始 `pricing`、`offer`、`quota` 与 `model.cost` 结构。编程访问可调用 `GET /api/models`（多模态加 `?modelType=multimodal`，决策模型加 `?modelType=decision`），或在 `@neta-art/cohub` 中使用 `client.models.list()`、`client.models.listMultimodal()`、`client.models.listDecision()` 和 `client.models.status()`。模型列表无需 token：不带 token 时返回平台公开目录，且不含隐藏模型；token 无效或过期仍返回 401，`spaceId` 指向非公开 Space 时同样返回 401。`client.models.status()` 需要登录。
 
 ## 多模态生成（`cohub generate`）
 
