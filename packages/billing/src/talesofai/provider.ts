@@ -3066,7 +3066,6 @@ export function createTalesofaiBillingOperations(
     redeemCode,
 
     async hasPaid(input) {
-      await ensureCustomer({ userId: input.userId });
       const { facts } = await sdk.admin.customers.getPurchaseFacts({
         external_user_id: input.userId,
         business_key: businessKey,
