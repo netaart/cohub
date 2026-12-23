@@ -20,7 +20,7 @@ export type {
   ModelQuotaOffer,
 } from "@cohub/protocol";
 import type { ChatSystemMessage, ModelOffer, PromptCacheControl, SystemPromptInput, WorkspaceUsage } from "@cohub/protocol";
-import type { UsageAttributionRanking, UsageAttributionSubject } from "@cohub/protocol/model-usage";
+import type { UsageAttributionRanking, UsageAttributionSubject, UsageChargeModel, UsageChargePricing } from "@cohub/protocol/model-usage";
 export type {
   AppModelUsageStats,
   ModelCategory,
@@ -30,6 +30,8 @@ export type {
   UsageAttributionKind,
   UsageAttributionRanking,
   UsageAttributionSubject,
+  UsageChargeModel,
+  UsageChargePricing,
 } from "@cohub/protocol/model-usage";
 import type { AppRecord } from "./apis/apps.js";
 export type { SessionArchiveFilter, SessionStats, ExecutionStats, TurnMetrics, RequestMetric } from "@cohub/protocol/model";
@@ -638,6 +640,9 @@ export type BillingBalanceActivity = {
   /** Usage paid entirely from a quota balance, in its raw units; `amountUsd` is then 0. */
   quota?: { tokenType: string; units: number } | null;
   attribution?: UsageAttributionSubject | null;
+  model?: UsageChargeModel | null;
+  pricing?: UsageChargePricing | null;
+  counterparty?: string | null;
 };
 
 export type BillingBalanceActivityFilter = "usage" | "grant" | "refund";

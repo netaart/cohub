@@ -22,7 +22,9 @@ export function billingActivity(filter: BillingActivityFilter) {
 	let feed = billingActivityFeeds.get(filter);
 	if (!feed) {
 		const name =
-			filter === "all" ? "billing-activity" : `billing-activity:${filter}`;
+			filter === "all"
+				? "billing-activity-v2"
+				: `billing-activity-v2:${filter}`;
 		feed = new ActivityFeed(name, (cursor) =>
 			sdk.billing
 				.getBalanceActivities({

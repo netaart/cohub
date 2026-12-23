@@ -90,6 +90,15 @@ export type UsageAttributionSubject = UsageAttribution & {
   spaceId: string | null;
 };
 
+export type UsageChargeModel = { provider: string | null; id: string };
+
+export type UsageChargePricing = {
+  /** Null for usage a quota fully covered: no money moved and the list price is not recorded. */
+  listUsd: number | null;
+  multiplier: number | null;
+  quota: { covered: number; requested: number } | null;
+};
+
 export type UsageAttributionRanking = ModelUsageTotals & {
   attribution: UsageAttributionSubject | null;
   chargedUsd: number | null;

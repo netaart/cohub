@@ -19,10 +19,8 @@ import {
 	giftActivityKind,
 	type LedgerRun,
 	ledgerDays,
-	quotedName,
 	runPricing,
 	transferActivityKind,
-	usageSubject,
 } from "./ledger.ts";
 import { onBillingChange } from "./refresh.ts";
 
@@ -89,11 +87,11 @@ function title(item: BillingBalanceActivity) {
 
 function detail(item: BillingBalanceActivity) {
 	const gift = giftActivityKind(item);
-	if (gift === "sent") return item.description?.match(/"(.+)"$/)?.[1] ?? null;
+	if (gift === "sent" || transferActivityKind(item))
+		return item.counterparty ?? null;
 	if (gift === "received") return item.description;
 	if (gift) return null;
-	if (transferActivityKind(item)) return quotedName(item.description);
-	if (item.kind === "usage") return usageSubject(item);
+	if (item.kind === "usage") return item.model?.id ?? null;
 	return item.description;
 }
 

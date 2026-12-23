@@ -13,9 +13,8 @@ import {
   type PricingPayer,
 } from "@cohub/billing";
 import type { Job } from "bullmq";
-import { chargedBy } from "@cohub/core/model-usage";
+import { chargedBy, pricedReason } from "@cohub/core/model-usage";
 import { parseGenerationReserveHold, refundGenerationQuota } from "@cohub/core/generation-billing";
-import { pricedReason } from "@cohub/core/usage-pricing";
 import { generationReserveHolds } from "../generation-billing.js";
 import { createGenerationClient, GenerationConfigError } from "@neta-art/generation";
 import { createGenerationDeclarationLoader } from "@cohub/infra/config-runtime/generation-declarations";

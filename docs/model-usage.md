@@ -51,8 +51,9 @@ schedule, hook or channel) replaces what its caller carried. The claim never gra
 Billing has no metadata on usage, so charges tag the ledger `reason` as
 `actor_user_id=…; attribution=<kind>:<id>[@<version>]; ` (URI-encoded). Billing rejects reasons over
 1,024 characters, so an attribution that does not fit is left out of the ledger row; usage stats keep it.
-The API strips the tags from activity descriptions and returns `actorUserId` and a named
-`attribution` per row. Reasons are not part of billing idempotency, so retries are unaffected.
+`packages/core/src/model-usage/reason.ts` reads everything a money charge's reason carries, so a
+change to the wording at a charge's call site must be matched there. The API strips the tags from activity descriptions and returns
+`actorUserId`, a named `attribution`, `model`, `pricing` and `counterparty` per row. Reasons are not part of billing idempotency, so retries are unaffected.
 
 ## Where it shows
 

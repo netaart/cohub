@@ -112,12 +112,15 @@ async function resolveSubjects(db: Executor, subjects: Array<{ kind: string; id:
   };
 }
 
-export async function readLedgerTags<T extends { description: string | null }>(db: Executor, items: T[], view?: SpaceAttributionView) {
+export async function readLedgerTags<T extends { description: string | null; quota?: { units: number } | null }>(db: Executor, items: T[], view?: SpaceAttributionView) {
   const parsed = items.map((item) => ({ item, tags: readUsageReason(item.description) }));
   const subject = await resolveSubjects(db, parsed.flatMap(({ tags }) => tags.attribution ? [tags.attribution] : []), view);
   return parsed.map(({ item, tags }) => ({
     ...item,
     description: tags.text,
+    model: tags.model,
+    pricing: item.quota ? { listUsd: null, multiplier: null, quota: { covered: item.quota.units, requested: item.quota.units } } : tags.pricing,
+    counterparty: tags.counterparty,
     actorUserId: tags.actorUserId ?? null,
     attribution: tags.attribution ? subject(tags.attribution) : null,
   }));

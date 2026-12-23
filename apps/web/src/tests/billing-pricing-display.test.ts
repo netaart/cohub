@@ -1,55 +1,43 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import {
-	runPricing,
-	usagePricing,
-	usageSubject,
-} from "../lib/features/billing/ledger.ts";
+import type { BillingBalanceActivity } from "@neta-art/cohub";
+import { runPricing } from "../lib/features/billing/ledger.ts";
 import {
 	liveOffer,
 	multiplierLabel,
 	offerDeadline,
 } from "../lib/model-pricing.ts";
 
-const usage = (description: string, amountUsd = -1) => ({
-	id: description,
+const usage = (overrides: Partial<BillingBalanceActivity>) => ({
+	id: crypto.randomUUID(),
 	kind: "usage" as const,
 	tokenType: "usd_micro_cent",
 	title: "",
-	description,
+	description: null,
 	usageType: "generation.video",
 	sourceType: null,
 	sourceId: null,
 	operationId: null,
-	amountUsd,
+	amountUsd: -1,
 	status: "covered" as const,
 	createdAt: "2026-11-21T00:00:00.000Z",
+	...overrides,
 });
 
-test("ledger reads the pricing suffix and keeps the subject clean", () => {
-	const item = usage("Generation h3 [list=5;x=0.5;quota=6/10]");
-	assert.equal(usageSubject(item), "h3");
-	assert.deepEqual(usagePricing(item), {
-		listUsd: 5,
-		multiplier: 0.5,
-		quota: { covered: 6, requested: 10 },
-	});
-	assert.equal(usagePricing(usage("Generation h3")), null);
-	assert.deepEqual(runPricing([item, usage("Generation h3 [list=1;x=0.5]")]), {
-		listUsd: -6,
-		multiplier: 0.5,
-		quota: null,
-	});
-	assert.equal(runPricing([item, usage("Generation h3")]), null);
-	const covered = {
-		...usage("Generation h3", 0),
-		quota: { tokenType: "video_second", units: 10 },
-	};
-	assert.deepEqual(runPricing([covered]), {
-		listUsd: null,
-		multiplier: null,
-		quota: { covered: 10, requested: 10 },
-	});
+test("a run shares a discount, totals its list price and shows a quota only on its own", () => {
+	const quota = { covered: 6, requested: 10 };
+	const item = usage({ pricing: { listUsd: 5, multiplier: 0.5, quota } });
+	const plain = usage({ pricing: null });
+	const covered = { listUsd: null, multiplier: null, quota };
+	assert.deepEqual(
+		runPricing([
+			item,
+			usage({ pricing: { listUsd: 1, multiplier: 0.5, quota: null } }),
+		]),
+		{ listUsd: -6, multiplier: 0.5, quota: null },
+	);
+	assert.equal(runPricing([item, plain]), null);
+	assert.deepEqual(runPricing([usage({ pricing: covered })]), covered);
 });
 
 test("offers expire on the client and count down in their final day", () => {

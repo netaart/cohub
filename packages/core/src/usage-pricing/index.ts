@@ -9,12 +9,12 @@ import {
   type BillingOperations,
   type BillingUsageGateInput,
   type PricingConfig,
-  type PricingDiscount,
   type PricingQuote,
   type PricingSubject,
 } from "@cohub/billing";
 import { createPlatformConfigFile } from "@cohub/infra/config-runtime/platform-config-file";
 import { parse } from "yaml";
+import { pricedReason } from "../model-usage/reason.js";
 
 export const PRICING_CONFIG_PATH = "platform/.cohub/billing/pricing.yaml";
 
@@ -70,18 +70,6 @@ export function createUsagePricing(input: {
   }
 
   return { loadConfig, quote, freeze };
-}
-
-/** Appends the pricing facts the balance ledger renders; list-price usage keeps its plain reason. */
-export function pricedReason(
-  reason: string,
-  input: { officialUsd: number; discount: PricingDiscount; quota?: { covered: number; requested: number } | null },
-): string {
-  const parts: string[] = [];
-  if (input.discount.multiplier < 1) parts.push(`x=${input.discount.multiplier}`);
-  if (input.quota && input.quota.covered > 0) parts.push(`quota=${input.quota.covered}/${input.quota.requested}`);
-  if (parts.length === 0) return reason;
-  return `${reason} [list=${Number(input.officialUsd.toFixed(8))};${parts.join(";")}]`;
 }
 
 /** Prices a metered usage after the fact (LLM turns, raw completions, decisions) for either payer. */

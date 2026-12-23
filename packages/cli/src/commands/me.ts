@@ -1,7 +1,7 @@
-import { type BillingBalanceActivityFilter, isSessionInitiator, isSessionSourceKey, SESSION_INITIATORS, SESSION_SOURCE_KEYS } from "@neta-art/cohub";
+import { type BillingBalanceActivity, type BillingBalanceActivityFilter, isSessionInitiator, isSessionSourceKey, SESSION_INITIATORS, SESSION_SOURCE_KEYS } from "@neta-art/cohub";
 import type { Command } from "commander";
 import { createClient } from "../client.js";
-import { ATTRIBUTION_COLUMN, printAttributionRankings } from "../model-usage.js";
+import { activityDetail, ATTRIBUTION_COLUMN, printAttributionRankings } from "../model-usage.js";
 import { formatLocalDateTime, handleHttp, json as outJson, jsonRequested, table } from "../output.js";
 import { SESSION_INITIATOR_COLUMN, SESSION_STATUS_COLUMN, sessionArchiveFilter } from "../session-status.js";
 
@@ -139,7 +139,7 @@ export function registerMe(program: Command): void {
         if (jsonRequested(opts)) return outJson(activities);
         table(activities.items, [
           { key: "title", label: "Activity" },
-          { key: "description", label: "Detail" },
+          { key: "description", label: "Detail", format: (_, row) => activityDetail(row as BillingBalanceActivity) },
           { key: "amountUsd", label: "Amount (USD)" },
           ATTRIBUTION_COLUMN,
           { key: "createdAt", label: "Date" },

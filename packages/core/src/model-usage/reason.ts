@@ -1,4 +1,4 @@
-import { normalizeUsageAttribution, type UsageAttribution } from "@cohub/protocol/model-usage";
+import { normalizeUsageAttribution, type UsageAttribution, type UsageChargeModel, type UsageChargePricing } from "@cohub/protocol/model-usage";
 
 export type UsageReasonTags = {
   actorUserId?: string | null;
@@ -7,6 +7,16 @@ export type UsageReasonTags = {
 
 const REASON_MAX_LENGTH = 1024;
 const TAG = /^(actor_user_id|attribution)=([^;]*); /;
+const PRICING = / \[list=([\d.e-]+)(?:;x=([\d.e-]+))?(?:;quota=(\d+)\/(\d+))?\]$/;
+const MODEL = /^(?:(?:LLM usage|Raw LLM completion|Decision call) ([^/\s]+)\/|Generation )(.+)$/;
+const COUNTERPARTY = /^(?:Transfer to Space wallet|Returned from Space wallet|Gift to) "(.+)"$/s;
+
+export type UsageReason = UsageReasonTags & {
+  text: string | null;
+  model: UsageChargeModel | null;
+  pricing: UsageChargePricing | null;
+  counterparty: string | null;
+};
 
 const decode = (value: string) => {
   try {
@@ -26,7 +36,7 @@ function decodeAttribution(value: string): UsageAttribution | null {
   return normalizeUsageAttribution({ kind: match[1], id: decode(match[2] ?? ""), versionId: match[3] ? decode(match[3]) : undefined });
 }
 
-/** Attribution is dropped when it does not fit: billing rejects longer reasons, which would lose the charge. */
+/** Billing rejects longer reasons, so an attribution that does not fit is dropped to keep the charge. */
 export function tagUsageReason(tags: UsageReasonTags, reason: string | null | undefined): string {
   const text = reason ?? "";
   const actor = tags.actorUserId ? `actor_user_id=${encodeURIComponent(tags.actorUserId)}; ` : "";
@@ -35,7 +45,30 @@ export function tagUsageReason(tags: UsageReasonTags, reason: string | null | un
   return `${actor}${fits ? attribution : ""}${text}`.slice(0, REASON_MAX_LENGTH);
 }
 
-export function readUsageReason(reason: string | null | undefined): UsageReasonTags & { text: string | null } {
+/** Appends the pricing facts the balance ledger renders; list-price usage keeps its plain reason. */
+export function pricedReason(
+  reason: string,
+  input: { officialUsd: number; discount: { multiplier: number }; quota?: { covered: number; requested: number } | null },
+): string {
+  const parts: string[] = [];
+  if (input.discount.multiplier < 1) parts.push(`x=${input.discount.multiplier}`);
+  if (input.quota && input.quota.covered > 0) parts.push(`quota=${input.quota.covered}/${input.quota.requested}`);
+  if (parts.length === 0) return reason;
+  return `${reason} [list=${Number(input.officialUsd.toFixed(8))};${parts.join(";")}]`;
+}
+
+function readPricing(text: string): UsageChargePricing | null {
+  const match = PRICING.exec(text);
+  if (!match) return null;
+  const [covered, requested] = [Number(match[3]), Number(match[4])];
+  return {
+    listUsd: Number(match[1]),
+    multiplier: match[2] === undefined ? null : Number(match[2]),
+    quota: covered > 0 && requested > 0 ? { covered, requested } : null,
+  };
+}
+
+export function readUsageReason(reason: string | null | undefined): UsageReason {
   const tags: UsageReasonTags = {};
   let rest = reason ?? "";
   for (let match = TAG.exec(rest); match; match = TAG.exec(rest)) {
@@ -44,5 +77,12 @@ export function readUsageReason(reason: string | null | undefined): UsageReasonT
     else tags.attribution = decodeAttribution(value);
     rest = rest.slice(match[0].length);
   }
-  return { ...tags, text: reason == null ? null : rest };
+  const model = MODEL.exec(rest.replace(PRICING, ""));
+  return {
+    ...tags,
+    text: reason == null ? null : rest,
+    model: model?.[2] ? { provider: model[1] ?? null, id: model[2] } : null,
+    pricing: readPricing(rest),
+    counterparty: COUNTERPARTY.exec(rest)?.[1] ?? null,
+  };
 }
