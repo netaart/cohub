@@ -140,3 +140,12 @@ for (const lost of ["controls", "peers"] as const) test(`a Turn that lost its co
   } });
   assert.deepEqual([asked, ended], [2, 1]);
 });
+
+test("a stop that arrives before the Turn began keeps it from running", { timeout: 20_000 }, async (t) => {
+  const { executions, results, turn, exchange } = await stack(t);
+  const recover = results.recover.bind(results), stop = new AbortController();
+  results.recover = async (...args) => { stop.abort(); await new Promise((resolve) => setTimeout(resolve, 200)); return recover(...args); };
+  const input = turn("continue");
+  await assert.rejects(exchange(input, new Map(), { signal: stop.signal }, (event) => { assert.fail(`ran after the stop: ${event.type}`); }), /Stopped before/);
+  assert.equal(executions.size, 0);
+});

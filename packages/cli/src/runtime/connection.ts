@@ -769,7 +769,7 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
       }
       // Only a request that provably ran nothing may run now; any other is answered from what was saved.
       const fresh = !known && (unstarted.has(requestId) || (!frame.resumeOnly && !seen.has(requestId)));
-      const controller = new AbortController();
+      const controller = unstarted.get(requestId) ?? new AbortController();
       if (fresh) unstarted.set(requestId, controller);
       seen.add(requestId);
       if (seen.size > 4096) {
@@ -829,7 +829,13 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         if (resolvedTurnIds?.includes(entry.turnId) || (entry.result && settledTurnIds?.includes(entry.turnId))) await retire(entry);
       }
       if (disconnected.signal.aborted) return;
-      unstarted.delete(requestId);
+      // The same request may have been sent again while this one prepared; only one of them starts the Turn.
+      const started = executions.get(frame.input.turnId);
+      if (started) {
+        await deliver(requestId, { identity: started, execution: started, journal: started.journal, persisted }, context);
+        return;
+      }
+      if (!unstarted.delete(requestId)) return;
       if (controller.signal.aborted) {
         send({ type: "runtime.event", requestId, event: { type: "turn.error", message: "Stopped before the local harness received this message" } });
         return;
