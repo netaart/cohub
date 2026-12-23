@@ -52,7 +52,7 @@ A transfer moves **purchased** personal balance into a wallet. It needs no Cohub
 | Step | Account | Billing identity |
 | --- | --- | --- |
 | Debit | personal | usage type `space_wallet.transfer`, source `cohub:swt:<spaceId>:<id>`, operation `swt:<spaceId>:<id>:debit`, reason `Transfer to Space wallet "<name>"` |
-| Credit | wallet | same source, operation `swt:<spaceId>:<id>:credit:<n>` per denomination, reason `actor_user_id=…; Contribution from @user` |
+| Credit | wallet | same source, operation `swt:<spaceId>:<id>:credit:<n>` per denomination, reason `actor_user_id=…; [attribution=app:<id>@<version>; ]Contribution from @user` |
 | Refund | personal | consume reversal of the debit, operation `swt:<spaceId>:<id>:refund`, reason `Returned from Space wallet "<name>"` |
 
 - **Transferable balance** is `min(remaining one-time purchased credits, lifetime purchased − net transferred, net balance)`. Billing spends free credits first, so the second bound keeps free credits from leaking into wallets; bonus credits bundled with a purchase count as purchased. Subscription credits are not transferable.
@@ -61,11 +61,20 @@ A transfer moves **purchased** personal balance into a wallet. It needs no Cohub
 - Retrying with the same request UUID resumes the same transfer; a different amount under that ID is rejected. `GET /transfers/:id` derives `completed | processing | refunded | none` from Billing.
 - If every attempt fails, the job logs `Space wallet transfer unrecovered` at error level with `spaceId`, `transferId` and `userId`; re-enqueue the job with those values once Billing is healthy. It is safe to repeat. There is no standing sweep.
 
+## Funding source
+
+Funding started from the **Fund** button on a published App records that App and its live version. The client sends `appId`, and the API keeps it only when the App is published in the wallet's Space; otherwise the payment proceeds without a source. The `/fund` page, the wallet page and the CLI record none.
+
+- **Balance transfers** tag each credit's reason with `attribution=app:<id>@<version>`. The App travels in the recovery job, so credits landed by recovery keep it; resuming a request ID from another App tags only the credits still to land. Activity returns it as `attribution`.
+- **Online orders** store `app_id` and `app_version_id` in the billing order `meta`. Activity rows do not show it: that would need an order lookup per row.
+
+The source is declared, not verified: a funder can credit their own money to another App of the same Space. Use it to inform the Space, never for public rankings, payouts or permissions. Contributions made before this was recorded have no source.
+
 ## Orders, activity and UI
 
-Recharge passes the contributor, Space, and request UUID in billing order `meta`, with a stable provider idempotency key. Checkout returns to the page it started from (`returnPath`, same-origin only) with `wallet_order`/`wallet_space`; a global handler confirms the order and strips the parameters. Confirmation queries billing orders by business, customer and those Meta fields, then validates their ownership. There is no local order mapping. A missing order is not treated as settled; retry checkout creation with the same request UUID after an interrupted response.
+Recharge passes the contributor, Space, and request UUID in billing order `meta`, with a stable provider idempotency key. Checkout returns to the page it started from (`returnPath`, same-origin only) with `wallet_order`/`wallet_space`; a global handler confirms the order and strips the parameters. Confirmation queries billing orders by business, customer and those Meta fields, then validates their ownership. There is no local order mapping. A missing order is not treated as settled; retry checkout creation with the same request UUID after an interrupted response. A retry returns the original order as it stands, keeping the App and version it was created with.
 
-Activity uses provider-paginated raw credit transactions: each page fetches only that provider page, not all history. Consume and historical-overage settlement entries show actual funded debits; unbacked debt is not a balance movement and is not listed separately. One usage operation can appear as several grant-bucket entries with the same operation/source ID; adjacent denomination grants of one transfer are merged into a single row. `actorUserId` and `attribution` are parsed from the reason tags (transfers and Space-funded usage); online orders show no actor. Avoid per-row order/message requests just to render a name. The personal activity view labels transfer debits and refunds by their usage type, which a reversal inherits from its debit, and shows the Space name the API returns as `counterparty`.
+Activity uses provider-paginated raw credit transactions: each page fetches only that provider page, not all history. Consume and historical-overage settlement entries show actual funded debits; unbacked debt is not a balance movement and is not listed separately. One usage operation can appear as several grant-bucket entries with the same operation/source ID; adjacent denomination grants of one transfer from the same App are merged into a single row. `actorUserId` and `attribution` are parsed from the reason tags (transfers and Space-funded usage); online orders show no actor. Avoid per-row order/message requests just to render a name. The personal activity view labels transfer debits and refunds by their usage type, which a reversal inherits from its debit, and shows the Space name the API returns as `counterparty`.
 
 The page uses user-scoped server-data snapshots and refreshes on focus/visibility, every 30 seconds while visible (usage has no event), and on the `space.wallet.updated` Space event, published when a transfer settles or an order confirms. URL outcome parameters never establish payment success. No webhook consumer is added.
 
@@ -79,9 +88,9 @@ Routes under `/api/spaces/:id/wallet`. *View* requires authentication and `space
 | GET | `/catalog` | view | Supported recharge products |
 | GET | `/activities?page=1` | view | Provider ledger activity |
 | GET | `/funding` | fund | Space identity, tiers, checkout availability, caller's transferable balance |
-| POST | `/orders` | fund | `{ id: UUID, productKey, returnPath? }`; reuse `id` on retries |
+| POST | `/orders` | fund | `{ id: UUID, productKey, returnPath?, appId? }`; reuse `id` on retries |
 | GET | `/orders/:orderId` | fund | Confirmation by contributor's request UUID |
-| POST | `/transfers` | fund, user session | `{ id: UUID, amountUsd }`; reuse `id` on retries |
+| POST | `/transfers` | fund, user session | `{ id: UUID, amountUsd, appId? }`; reuse `id` on retries |
 | GET | `/transfers/:id` | fund | Transfer state derived from Billing |
 
 Public funding is toggled with `PATCH /api/spaces/:id/profile { fundingEnabled }` (`space.edit`).

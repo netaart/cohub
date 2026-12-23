@@ -212,6 +212,6 @@ const totalViewsTitle = $derived(
 
 {#if fundDialog && space}
 	{#await fundDialog then { default: SpaceFundDialog }}
-		<SpaceFundDialog open={fundOpen} spaceId={space.id} signInPath={fundOpen ? fundSignInPath() : undefined} onClose={() => (fundOpen = false)} />
+		<SpaceFundDialog open={fundOpen} spaceId={space.id} appId={app.id} signInPath={fundOpen ? fundSignInPath() : undefined} onClose={() => (fundOpen = false)} />
 	{/await}
 {/if}

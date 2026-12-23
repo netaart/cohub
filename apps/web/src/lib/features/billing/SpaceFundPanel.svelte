@@ -31,11 +31,13 @@ import {
 
 const {
 	spaceId,
+	appId,
 	identity = "row",
 	signInPath,
 	onFunded,
 }: {
 	spaceId: string;
+	appId?: string;
 	identity?: "row" | "heading" | "none";
 	signInPath?: string;
 	onFunded?: () => void;
@@ -165,7 +167,7 @@ async function payFromBalance(value: number) {
 	const ref = String(value);
 	const id = takeRequestId("transfer", spaceId, ref);
 	try {
-		const status = await api.transfer({ id, amountUsd: value });
+		const status = await api.transfer({ id, amountUsd: value, appId });
 		if (status.state !== "processing")
 			clearRequestId("transfer", spaceId, ref);
 		result = status;
@@ -210,23 +212,25 @@ async function watch(id: string, value: number) {
 }
 
 async function payOnline(item: SpaceWalletFundingTier) {
-	let id = takeRequestId("checkout", spaceId, item.productKey);
+	const ref = appId ? `${item.productKey}:${appId}` : item.productKey;
+	let id = takeRequestId("checkout", spaceId, ref);
 	const previous = await api.confirmOrder(id).catch(() => null);
 	if (previous && (previous.settled || !previous.pending)) {
-		clearRequestId("checkout", spaceId, item.productKey);
-		id = takeRequestId("checkout", spaceId, item.productKey);
+		clearRequestId("checkout", spaceId, ref);
+		id = takeRequestId("checkout", spaceId, ref);
 	}
 	try {
 		const { checkout } = await api.createOrder({
 			id,
 			productKey: item.productKey,
 			returnPath: currentReturnPath(),
+			appId,
 		});
 		const url = checkout.checkoutUsable && checkout.checkoutUrl
 			? new URL(checkout.checkoutUrl)
 			: null;
 		if (!url || (url.protocol !== "https:" && url.protocol !== "http:")) {
-			if (checkout.orderId) clearRequestId("checkout", spaceId, item.productKey);
+			if (checkout.orderId) clearRequestId("checkout", spaceId, ref);
 			throw new Error("Checkout unavailable");
 		}
 		window.location.assign(url.toString());

@@ -1,7 +1,7 @@
 import { isUuidLike } from "./identifiers.js";
 import { stripControlChars } from "./provenance.js";
 
-/** Derived on the server from verified identity only; never read from request input. */
+/** Usage derives it from verified identity only; wallet funding declares its App (docs/space-wallet.md). */
 export const USAGE_ATTRIBUTION_KINDS = ["app", "app_action", "schedule", "hook", "channel"] as const;
 export type UsageAttributionKind = (typeof USAGE_ATTRIBUTION_KINDS)[number];
 

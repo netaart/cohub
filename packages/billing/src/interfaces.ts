@@ -415,7 +415,7 @@ export type BillingSubscriptionHistoryList = BillingUserRef & {
 
 export type BillingCheckoutInput = BillingUserRef & {
   purchaseId?: string;
-  walletCheckout?: { id: string; actorUserId: string; spaceId: string };
+  walletCheckout?: { id: string; actorUserId: string; spaceId: string; app?: { id: string; versionId?: string } };
   productKey: string;
   returnUrl?: string;
   promotionCode?: string;

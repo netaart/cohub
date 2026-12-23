@@ -508,6 +508,7 @@ const funding = await wallet.funding();
 const tier = funding.tiers[0];
 
 // Pay from purchased personal balance. Reuse the ID to retry an uncertain request.
+// Either path takes an optional `appId` to credit a published App of this Space.
 const transfer = await wallet.transfer({ id: crypto.randomUUID(), amountUsd: tier.amountUsd });
 // transfer.state: "completed" | "processing" | "refunded"; poll wallet.getTransfer(transfer.id).
 

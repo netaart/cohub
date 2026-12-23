@@ -1,4 +1,4 @@
-import type { UsageAttributionSubject } from "./model-usage.js";
+import type { UsageAttribution, UsageAttributionSubject } from "./model-usage.js";
 
 export type SpaceWalletSummary = {
   spaceId: string;
@@ -59,5 +59,6 @@ export type SpaceWalletTransferRecoverJobData = {
   spaceName: string;
   userId: string;
   actorName: string;
+  attribution?: UsageAttribution;
   trace?: Record<string, unknown>;
 };

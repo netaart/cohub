@@ -2282,16 +2282,25 @@ export function createTalesofaiBillingOperations(
     ])).digest("hex"),
   });
 
+  const walletOrderIdentity = (checkout: NonNullable<BillingCheckoutInput["walletCheckout"]>) => ({
+    space_id: checkout.spaceId,
+    actor_user_id: checkout.actorUserId,
+    wallet_checkout_id: checkout.id,
+  });
+
   const findIdentifiedCheckout = async (
     input: BillingCheckoutInput,
     kind: "order" | "subscription",
   ): Promise<BillingCheckoutResult | null> => {
-    if (!input.purchaseId || input.walletCheckout) return null;
+    const identity = input.walletCheckout
+      ? walletOrderIdentity(input.walletCheckout)
+      : input.purchaseId ? { cohub_purchase_id: input.purchaseId } : null;
+    if (!identity) return null;
     await ensureCustomer({ userId: input.userId });
     const query = {
       business_key: businessKey,
       external_user_id: input.userId,
-      meta_contains: { cohub_purchase_id: input.purchaseId },
+      meta_contains: identity,
       include_count: false as const,
       limit: 2,
     };
@@ -2305,7 +2314,7 @@ export function createTalesofaiBillingOperations(
     if (!resource) return null;
     if (resource.external_user_id !== input.userId
       || resource.product_key_snapshot !== input.productKey
-      || resource.meta?.cohub_purchase_fingerprint !== purchaseMeta(input).cohub_purchase_fingerprint) {
+      || (!input.walletCheckout && resource.meta?.cohub_purchase_fingerprint !== purchaseMeta(input).cohub_purchase_fingerprint)) {
       throw billingApiError(409, "Purchase intent differs from the original request", "purchase_intent_mismatch");
     }
     if (kind === "order") {
@@ -2457,7 +2466,11 @@ export function createTalesofaiBillingOperations(
       billing_reason: "purchase",
       ...checkoutRedirects(input.returnUrl, input.productKey, input.purchaseId),
       ...(input.walletCheckout ? {
-        meta: { space_id: input.walletCheckout.spaceId, actor_user_id: input.walletCheckout.actorUserId, wallet_checkout_id: input.walletCheckout.id },
+        meta: {
+          ...walletOrderIdentity(input.walletCheckout),
+          ...(input.walletCheckout.app ? { app_id: input.walletCheckout.app.id } : {}),
+          ...(input.walletCheckout.app?.versionId ? { app_version_id: input.walletCheckout.app.versionId } : {}),
+        },
       } : input.purchaseId ? { meta: purchaseMeta(input) } : {}),
       ...(discount?.createSelector ?? {}),
     }, input.walletCheckout ? { idempotencyKey: `space-wallet:${input.walletCheckout.id}` } : input.purchaseId ? { idempotencyKey: `cohub:order:${input.userId}:${input.purchaseId}` } : undefined);

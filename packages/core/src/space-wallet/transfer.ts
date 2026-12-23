@@ -12,7 +12,8 @@ import {
   type BalanceTransferGuard as Guard,
   type BalanceTransferRedis,
 } from "../balance-transfer.js";
-import { spaceWalletCustomerId, walletActorReason } from "./customer.js";
+import { tagUsageReason } from "../model-usage/reason.js";
+import { spaceWalletCustomerId } from "./customer.js";
 import { SPACE_WALLET_TRANSFER_BENEFIT_PREFIX, SPACE_WALLET_TRANSFER_USAGE_TYPE } from "./transfer-policy.js";
 
 export { transferableUsd } from "../balance-transfer.js";
@@ -130,7 +131,7 @@ export function createSpaceWalletTransfers(input: {
           benefitKey: piece.key,
           sourceId: ops.sourceId,
           operationId: ops.credit(done.count + offset),
-          reason: walletActorReason(transfer.userId, `Contribution from ${transfer.actorName}`),
+          reason: tagUsageReason({ actorUserId: transfer.userId, attribution: transfer.attribution }, `Contribution from ${transfer.actorName}`),
         });
       } catch (error) {
         if (isPermanent(error)) return refund(transfer, consumption.amountUsd, guard);

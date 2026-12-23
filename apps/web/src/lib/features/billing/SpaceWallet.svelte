@@ -192,7 +192,7 @@ onMount(() => {
                 {#if item.actorUserId}
                   <UserIdentity name={profile?.displayName ?? item.actorUserId.slice(0, 8)} avatarUrl={profile?.avatarUrl} username={profile?.username} seed={item.actorUserId} size="xxs" class="min-w-0" nameClass="truncate" />
                 {/if}
-                {#if item.kind === "usage" && item.attribution}
+                {#if item.attribution}
                   <span class="min-w-0 truncate" title={attributionKindLabel(item.attribution.kind, locale)}>· {attributionName(item.attribution, locale)}</span>
                 {/if}
               </div>

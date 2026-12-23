@@ -7,11 +7,13 @@ import SpaceFundPanel from "./SpaceFundPanel.svelte";
 const {
 	open,
 	spaceId,
+	appId,
 	signInPath,
 	onClose,
 }: {
 	open: boolean;
 	spaceId: string;
+	appId?: string;
 	signInPath?: string;
 	onClose: () => void;
 } = $props();
@@ -21,6 +23,6 @@ const locale = $derived(getLocale());
 
 <Dialog {open} {onClose} title={m.wallet_fund({}, { locale })} maxWidth="440px" maxHeight="88vh">
 	<div class="p-4 sm:p-5">
-		<SpaceFundPanel {spaceId} {signInPath} />
+		<SpaceFundPanel {spaceId} {appId} {signInPath} />
 	</div>
 </Dialog>

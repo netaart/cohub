@@ -41,7 +41,8 @@ charged; its cost is an estimate at platform prices (see [model credentials](mod
 | `hook` | `<spaceId>:<path>` of the hook file | Hook prompts and `run:` commands |
 | `channel` | Space channel id | Channel messages |
 
-Attribution is derived on the server from verified identity only, never from request headers.
+Attribution is derived on the server from verified identity only, never from request headers. Space wallet
+funding reuses the ledger tag for an App the client declares; see [funding source](space-wallet.md#funding-source).
 It is stored on the Turn (`meta.attribution`), generation task data and run-command task data, and
 rides in a dedicated execution-grant claim, so everything a Turn or command does — `cohub
 generate`, prompts to other Sessions, background commands, completions, decisions — inherits it.
