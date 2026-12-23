@@ -42,9 +42,6 @@ type machineConfig struct {
 	// user allowed Cohub to serve. Cohub assigns Spaces; the machine decides.
 	Roots []string `json:"roots"`
 	Ports []int    `json:"ports,omitempty"`
-	// PortKeys are part of each port's address and go with the port, so an old
-	// address stays closed when the port is allowed again.
-	PortKeys map[int]string `json:"portKeys,omitempty"`
 }
 
 var errFolderMissing = errors.New("does not exist on this computer")
@@ -271,12 +268,10 @@ type machineRouter struct {
 	// config gives the allowed folders, for listing them to the machine's owner.
 	config func() machineConfig
 	// change applies a setting the machine's owner made from Cohub.
-	change func(settingsChange) (settingsResult, error)
-	// addresses gives the allowed ports with their keys.
-	addresses func() ([]portAddress, error)
-	display   *machineDisplay
-	runs      *machineRuns
-	ports     openPorts
+	change  func(settingsChange) (settingsResult, error)
+	display *machineDisplay
+	runs    *machineRuns
+	ports   openPorts
 }
 
 func (r *machineRouter) space(id string) *machineSpace {
@@ -597,10 +592,7 @@ func (m *machine) watchConfig(ctx context.Context) {
 			}
 			if filepath.Clean(event.Name) == filepath.Clean(m.configPath) && event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename) != 0 {
 				m.requestSync()
-				if _, err := m.portAddresses(); err != nil {
-					m.logger.Warn("cannot update the port keys", slog.String("error", err.Error()))
-				}
-				m.router.ports.keep(m.currentConfig())
+				m.router.ports.keep(m.currentConfig().Ports)
 			}
 		case _, ok := <-watcher.Errors:
 			if !ok {
@@ -1011,7 +1003,6 @@ func runMachine(logger *slog.Logger, configPath string) int {
 	}
 	m.router.config = m.currentConfig
 	m.router.change = m.changeSettings
-	m.router.addresses = m.portAddresses
 	m.router.display = &machineDisplay{configPath: configPath, machineID: config.MachineID, logger: logger, spec: "auto"}
 	dir, err := runsDir(config.APIURL, config.MachineID)
 	reportRuns := func(reportCtx context.Context, report runsReport) (runsOrders, error) {

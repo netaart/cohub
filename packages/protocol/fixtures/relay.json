@@ -154,7 +154,7 @@
       "id": "w2",
       "space": "",
       "scope": [
-        "preview:port"
+        "ports:public"
       ],
       "path": "/ports/5173/?token=a",
       "headers": {

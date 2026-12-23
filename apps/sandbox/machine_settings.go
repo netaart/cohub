@@ -1,12 +1,10 @@
 package main
 
 import (
-	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -77,47 +75,24 @@ func (m *machine) changeSettings(change settingsChange) (settingsResult, error) 
 		if config.checkRoot(result.Folder) == nil {
 			return result, nil
 		}
-		return result, updateMachineConfig(m.configPath, map[string]any{"roots": append(config.Roots, result.Folder)})
+		return result, updateMachineConfig(m.configPath, "roots", append(config.Roots, result.Folder))
 	case validPort(change.AllowPort):
 		if slices.Contains(result.Ports, change.AllowPort) {
 			return result, nil
 		}
 		result.Ports = append(result.Ports, change.AllowPort)
 		slices.Sort(result.Ports)
-		delete(config.PortKeys, change.AllowPort)
 	case validPort(change.DisallowPort):
 		result.Ports = slices.DeleteFunc(result.Ports, func(port int) bool { return port == change.DisallowPort })
-		delete(config.PortKeys, change.DisallowPort)
 	default:
 		return result, errInvalidSetting
 	}
-	return result, updateMachineConfig(m.configPath, map[string]any{"ports": result.Ports, "portKeys": config.PortKeys})
+	return result, updateMachineConfig(m.configPath, "ports", result.Ports)
 }
 
-// portAddresses gives every allowed port a key, and drops those of other ports.
-func (m *machine) portAddresses() ([]portAddress, error) {
-	m.settingsMu.Lock()
-	defer m.settingsMu.Unlock()
-	config, err := loadMachineConfig(m.configPath)
-	if err != nil {
-		return nil, err
-	}
-	addresses, keys := []portAddress{}, map[int]string{}
-	for _, port := range config.Ports {
-		if keys[port] = config.PortKeys[port]; keys[port] == "" {
-			keys[port] = rand.Text()
-		}
-		addresses = append(addresses, portAddress{Port: port, Key: keys[port]})
-	}
-	if maps.Equal(keys, config.PortKeys) {
-		return addresses, nil
-	}
-	return addresses, updateMachineConfig(m.configPath, map[string]any{"portKeys": keys})
-}
-
-// updateMachineConfig replaces values of machine.json in one step, keeping
+// updateMachineConfig replaces one value of machine.json in one step, keeping
 // everything else a newer CLI may have written there.
-func updateMachineConfig(path string, values map[string]any) error {
+func updateMachineConfig(path, key string, value any) error {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -126,10 +101,8 @@ func updateMachineConfig(path string, values map[string]any) error {
 	if err := json.Unmarshal(data, &config); err != nil {
 		return err
 	}
-	for key, value := range values {
-		if config[key], err = json.Marshal(value); err != nil {
-			return err
-		}
+	if config[key], err = json.Marshal(value); err != nil {
+		return err
 	}
 	if data, err = json.MarshalIndent(config, "", "  "); err != nil {
 		return err

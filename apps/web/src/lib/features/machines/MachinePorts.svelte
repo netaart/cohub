@@ -24,7 +24,6 @@ $effect(() => {
 	if (!open) return;
 	const machine = name;
 	let active = true;
-	let refresh: ReturnType<typeof setTimeout>;
 	loading = true;
 	async function load() {
 		try {
@@ -32,9 +31,6 @@ $effect(() => {
 			if (!active) return;
 			links = ports;
 			failure = null;
-			const expiresIn = ports[0]?.expiresIn;
-			if (expiresIn)
-				refresh = setTimeout(load, Math.max(30, expiresIn - 60) * 1000);
 		} catch {
 			if (active) failure = "list";
 		} finally {
@@ -45,7 +41,6 @@ $effect(() => {
 	void load();
 	return () => {
 		active = false;
-		clearTimeout(refresh);
 	};
 });
 
@@ -112,7 +107,7 @@ async function change(value: number, allow: boolean) {
 			</button>
 		</form>
 		{#if failure}
-			<p role="alert" class="text-[12px] leading-5 text-error-soft">{failure === "list" ? m.machines_ports_failed({}, { locale }) : m.machines_ports_change_failed({ name }, { locale })}</p>
+			<p role="alert" class="text-[12px] leading-5 text-error-soft">{failure === "list" ? m.machines_ports_failed({ name }, { locale }) : m.machines_ports_change_failed({ name }, { locale })}</p>
 		{/if}
 	</div>
 {/if}

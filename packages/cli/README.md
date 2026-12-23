@@ -237,7 +237,7 @@ cohub machine service status    # automatic startup, set up by `up`; install / u
 cohub machine cp ./scene.blend gpu:~/projects/   # one file into an allowed folder, no overwrite
 cohub machine cp gpu:~/projects/result.mp4 ./
 cohub machine allow-port 5173 -m gpu   # here without -m; disallow-port to revoke
-cohub machine ports gpu         # links to its allowed ports (HTTP and WebSocket), valid until you close them
+cohub machine ports gpu         # public addresses of its allowed ports (HTTP and WebSocket)
 cohub machine display disable   # on the computer: stop screen access, on since pairing; enable to allow it again
 cohub machine display snapshot gpu ./screen.jpg
 cohub machine display click gpu 0.5 0.5

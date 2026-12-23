@@ -92,7 +92,7 @@ func TestTextFramesRoundTrip(t *testing.T) {
 		}
 		switch frame.T {
 		case "hreq", "wopen":
-			if frame.ID == "" || len(frame.Scope) == 0 || (frame.Space == "") != (frame.Scope[0] == "preview:port") || frame.Path == "" {
+			if frame.ID == "" || len(frame.Scope) == 0 || (frame.Space == "") != (frame.Scope[0] == "ports:public") || frame.Path == "" {
 				t.Fatalf("lost routing fields of %s: %+v", raw, frame)
 			}
 			continue

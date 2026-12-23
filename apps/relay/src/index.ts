@@ -1,18 +1,20 @@
 import { MACHINE_RUN_STATE_HEADER, RELAY_PROTOCOL, relayScopesAllow, type RelayScope } from "@cohub/protocol/relay";
 import { bearer, verifyRelayToken } from "./auth.js";
-import { ports, portTunnel, spacePreview } from "./preview.js";
+import { PortAddress, ports, portTunnel } from "./ports.js";
+import { spacePreview } from "./preview.js";
 import { transfer, TRANSFER_PATH } from "./transfer.js";
 import { display, DISPLAY_PATH } from "./display.js";
 import { MachineTunnel, TUNNEL_HEADERS } from "./tunnel.js";
 
-export { MachineTunnel };
+export { MachineTunnel, PortAddress };
 
 export type Env = {
   MACHINE: DurableObjectNamespace<MachineTunnel>;
+  PORT_ADDRESS: DurableObjectNamespace<PortAddress>;
   RELAY_TOKEN_SECRET?: string;
   /** Where the relay reports machines connecting, what they serve and disconnecting; unset in isolated tests. */
   API_URL?: string;
-  /** This relay's own host, beside which port previews sit as `<label>-<host>`; locally they are `<label>.localhost`. */
+  /** This relay's own host, beside which open ports sit as `<label>-<host>`; locally they are `<label>.localhost`. */
   RELAY_HOST?: string;
   /** The host of Space previews, whose `/m/*` is routed here; the API serves the rest of it. */
   PREVIEW_HOST?: string;

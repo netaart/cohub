@@ -54,11 +54,11 @@ since the link itself is the credential.
 ## Previews and machine tools
 
 See [Relay deployment](../deploy/relay/README.md) for the Actions workflow.
-Route `RELAY_URL`, port previews and `/m/*` of the preview host to this Worker over HTTPS. Port previews sit
-beside the relay under six random characters, such as `k3f9a2-relay.example.org` for `relay.example.org`:
+Route `RELAY_URL`, open ports and `/m/*` of the preview host to this Worker over HTTPS. Open ports sit
+beside the relay under ten random characters, such as `k3f9a2m7qx-relay.example.org` for `relay.example.org`:
 set the Worker's `RELAY_HOST` and route `*-relay.example.org/*`, and `*.example.org` DNS and TLS cover both.
 Use a dedicated domain that does not receive parent-domain application cookies. A workers.dev URL alone is
-not sufficient. Locally they are `k3f9a2.localhost` on the relay's port. Include the preview host in any
+not sufficient. Locally they are `k3f9a2m7qx.localhost` on the relay's port. Include the preview host in any
 embedding CSP.
 
 Every Space preview starts at the API, `<preview host>/s/:spaceId/<path>`, which checks the preview session.
@@ -72,14 +72,11 @@ was given leaves the API to serve the file, so the two never redirect in circles
 Set `RELAY_PREVIEW_HOST` on the API to the preview host whose `/m/*` reaches the Worker. On any other preview
 host, or when it is unset, the API serves machine Spaces itself.
 
-Owners can list allowed ports (`ports:read`) and open each at the root of its own origin, which stays the
-same for a machine's port, so an app keeps its cookies and storage. Its link works until the port is closed,
-for anyone who has it, so keep it private. The browser that opens it keeps it in a cookie
-(`__Host-cohub-preview`, at most 400 days) that the relay never passes on.
-
-The link carries a random key that the machine makes for the port, keeps in `machine.json` (`portKeys`) and
-checks on every request. Closing the port deletes the key, so opening it again gives a new link and the old one
-stays closed. A machine whose sandboxd has no port keys gets links that work for 10 minutes.
+A port a machine's owner allows is public: its address opens it for anyone, with no Cohub sign-in, until the
+port is closed. The owner lists the ports and their addresses (`GET /machines/:mid/ports`, `ports:public`).
+The relay derives an address from the machine and port and keeps which port it leads to in a `PortAddress`
+object, so a port has the same address each time and an address never moves to another port. A sandboxd that
+opened ports only to their owner refuses `ports:public`, and its ports stay closed until it is updated.
 
 A port is a plain reverse proxy: any method, header, cookie, body and response, streamed and still encoded,
 and WebSockets with their subprotocol. The machine checks its allowlist on every request, dials the loopback
@@ -89,8 +86,6 @@ large as the Cloudflare plan takes, and a response must start within 120 seconds
 - The local server sees `Host: localhost:<port>`, the page's own `Origin` and `Referer` changed to match, and
   the public host in `X-Forwarded-Host`, `X-Forwarded-Proto` and `X-Forwarded-For`. A framework that compares
   `Origin` with `X-Forwarded-Host` instead of `Host` (Next.js Server Actions) needs the public host in its allowed origins.
-- The port cookie goes along with every request, so unsafe methods and WebSockets are only taken from the
-  port's own pages (`Sec-Fetch-Site`, or `Origin` without it).
 - `Set-Cookie` loses its `Domain`, and `Clear-Site-Data` and `Alt-Svc` are dropped: they would reach the other
   hosts beside this one.
 File transfers use a 60-second ticket for one path and method (`transfer:read` or `transfer:write`).

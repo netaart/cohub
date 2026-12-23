@@ -417,7 +417,7 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
     assert.ok(((await listing.json()) as { folders: { name: string }[] }).folders.some((folder) => folder.name === "picked"));
   });
 
-  it("opens an allowed port like any tunnel, to the browser that opened its link", async () => {
+  it("opens an allowed port to anyone at its address, like any tunnel", async () => {
     let release = () => {};
     const site = createServer(async (request, response) => {
       if (request.url === "/gzip") {
@@ -451,33 +451,17 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
     const port = (site.address() as AddressInfo).port;
     writeConfig([root, otherRoot], [port]);
 
-    const host = `abc123.localhost:${base.port}`;
+    const list = async (scope: RelayScope = "ports:public") => fetch(new URL(`/machines/${machineId}/ports`, base), { headers: { authorization: `Bearer ${peerToken([scope], "")}` } });
+    const [address] = (await (await list()).json()) as { port: number; label: string }[];
+    assert.ok(address);
+    assert.deepEqual([address.port, /^[a-z0-9]{10}$/.test(address.label)], [port, true]);
+    const host = `${address.label}.localhost:${base.port}`;
     const origin = `http://${host}`;
-    const portKey = async () => {
-      const response = await fetch(new URL(`/machines/${machineId}/ports`, base), { headers: { authorization: `Bearer ${peerToken(["ports:read"], "")}` } });
-      const [address] = (await response.json()) as { port: number; key: string }[];
-      assert.equal(address?.port, port);
-      return address.key;
-    };
-    const key = await portKey();
-    const link = (target: { port: number; key?: string } = { port, key }, on = host, ttl = 1e9) => `${origin}/start?a=1&__cohub_preview=${signRelayToken(SECRET, { kind: "preview", sub: "user-1", mid: machineId, host: on, target }, ttl).token}`;
-    const open = async (url: string) => {
-      const response = await worker.fetch(url, { redirect: "manual" });
-      assert.deepEqual([response.status, response.headers.get("location")], [302, `${origin}/start?a=1`]);
-      return response.headers.get("set-cookie") ?? "";
-    };
+    const cookie = "mine=2";
     try {
-      assert.equal((await worker.fetch(`${origin}/`)).status, 401);
-      assert.equal((await worker.fetch(link(undefined, "other1.localhost"), { redirect: "manual" })).status, 401);
-      const session = await open(link());
-      assert.match(session, /; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000$/);
-      const cookie = `${session.split(";")[0]}; mine=2`;
-      assert.match(await open(link(undefined, host, 600)), /; Max-Age=(600|59\d)$/, "a cookie outlives no link");
-      for (const target of [{ port }, { port, key: "guessed" }]) {
-        assert.equal((await worker.fetch(`${origin}/`, { headers: { cookie: (await open(link(target))).split(";")[0] as string } })).status, 403);
-      }
-      const expired = `${origin}/again?__cohub_preview=expired`;
-      assert.equal((await worker.fetch(expired, { headers: { cookie }, redirect: "manual" })).headers.get("location"), `${origin}/again`);
+      assert.equal((await list("files:read")).status, 401);
+      assert.equal((await worker.fetch(`http://aaaaaaaaaa.localhost:${base.port}/`)).status, 404);
+      assert.equal((await worker.fetch(`${origin}/`)).status, 201, "the address is all a visitor needs");
 
       const upload = await worker.fetch(`${origin}/api/fs/list?x=a%2Fb`, { method: "POST", headers: { cookie, origin, authorization: "app-token" }, body: large });
       assert.equal(upload.status, 201);
@@ -487,12 +471,11 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
       });
       assert.deepEqual(upload.headers.getSetCookie(), ["app=1; Path=/", "theme=dark"]);
       assert.deepEqual([upload.headers.get("x-app"), upload.headers.get("clear-site-data"), upload.headers.get("content-security-policy")], ["yes", null, null]);
-      for (const method of ["PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      for (const method of ["PUT", "PATCH", "DELETE", "OPTIONS", "PROPFIND"]) {
         assert.equal((await worker.fetch(`${origin}/`, { method, headers: { cookie } })).status, method === "DELETE" ? 204 : 201, method);
       }
-      for (const [name, value] of [["origin", "https://evil.test"], ["origin", "null"], ["sec-fetch-site", "same-site"]] as const) {
-        assert.equal((await worker.fetch(`${origin}/`, { method: "POST", headers: { cookie, [name]: value } })).status, 403);
-      }
+      const foreign = await worker.fetch(`${origin}/`, { method: "POST", headers: { origin: "https://other.test", "sec-fetch-site": "cross-site" } });
+      assert.equal(((await foreign.json()) as { origin: string }).origin, "https://other.test", "the app decides about other sites");
 
       const packed = await new Promise<Buffer>((resolve, reject) => {
         get({ host: base.hostname, port: base.port, path: "/gzip", headers: { host, cookie, "accept-encoding": "gzip" } }, async (response) => {
@@ -513,8 +496,9 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
         socket.on("error", () => undefined).terminate();
         return response.statusCode;
       };
-      assert.equal(await refused(dial({ origin })), 401);
-      assert.equal(await refused(dial({ cookie, origin: "https://evil.test" })), 403);
+      const outside = dial({ origin: "https://other.test" });
+      assert.match(String((await once(outside, "message"))[0]), /https:\/\/other\.test undefined$/);
+      outside.close();
       const socket = dial({ cookie, origin });
       const inbox: [string, boolean][] = [];
       const message = async () => {
@@ -544,13 +528,10 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
       await assert.rejects(live.pipeTo(new WritableStream()));
       assert.equal((await worker.fetch(`${origin}/`, { headers: { cookie } })).status, 403);
       assert.equal(await refused(dial({ cookie, origin })), 502);
-
+      assert.deepEqual(await (await list()).json(), []);
       writeConfig([root, otherRoot], [port]);
-      const again = await portKey();
-      assert.notEqual(again, key);
-      assert.equal((await worker.fetch(`${origin}/`, { headers: { cookie } })).status, 403, "the old address stays closed");
-      const reopened = (await open(link({ port, key: again }))).split(";")[0] as string;
-      assert.equal((await worker.fetch(`${origin}/`, { headers: { cookie: reopened } })).status, 201);
+      assert.deepEqual(await (await list()).json(), [address], "a port keeps its address");
+      assert.equal((await worker.fetch(`${origin}/`)).status, 201);
     } finally {
       release();
       sockets.close();

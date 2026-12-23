@@ -263,11 +263,11 @@ func TestMachineSocketKeepsMessageTypes(t *testing.T) {
 		}
 	}})
 	conn := relay.accept()
-	send(t, conn, Frame{T: "wopen", ID: "w1", Scope: []string{"preview:port"}, Path: "/ports/1/"})
+	send(t, conn, Frame{T: "wopen", ID: "w1", Scope: []string{"ports:public"}, Path: "/ports/1/"})
 	if got := next(t, conn); got.frame["t"] != "werr" || got.frame["message"] != "no cookie" {
 		t.Fatalf("got %v", got.frame)
 	}
-	send(t, conn, Frame{T: "wopen", ID: "w2", Scope: []string{"preview:port"}, Path: "/ports/1/", Headers: map[string]string{"cookie": "a=1"}})
+	send(t, conn, Frame{T: "wopen", ID: "w2", Scope: []string{"ports:public"}, Path: "/ports/1/", Headers: map[string]string{"cookie": "a=1"}})
 	if got := next(t, conn); got.frame["t"] != "wopened" || got.frame["protocol"] != "chat" {
 		t.Fatalf("got %v", got.frame)
 	}

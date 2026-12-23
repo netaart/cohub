@@ -51,8 +51,8 @@ mock.module("../src/realtime-events.js", { exports: { dispatchTaskCreated: async
 const machines = await import("../src/machines.js");
 const settings = await import("../src/machine-settings.js");
 const router = (await import("../src/routes/machines.route.js")).default;
-const { machinePorts } = await import("../src/machine-ports.js");
-const { machineSpacePreviewToken, relayPortPreview } = await import("../src/machine-preview.js");
+const { machinePorts, portUrl } = await import("../src/machine-ports.js");
+const { machineSpacePreviewToken } = await import("../src/machine-preview.js");
 const { createPreviewRouter } = await import("../src/routes/preview-router.js");
 const { createPreviewSessionToken, hasPreviewSessionPermission, verifyPreviewSessionToken } = await import("../src/preview-sessions.js");
 const { localFileUrls } = await import("../src/local-file-urls.js");
@@ -184,40 +184,30 @@ test("a paired machine serves Spaces and runs commands that the agent, the web a
     return row?.status === "ready" ? row : null;
   }, "the Space to be served");
 
-  const openPreview = async (url: string) => {
-    const start = await worker.fetch(url, { redirect: "manual" });
-    assert.equal(start.status, 302);
-    assert.equal(new URL(start.headers.get("location") as string).search, "");
-    const cookie = start.headers.get("set-cookie")?.split(";")[0];
-    assert.ok(cookie);
-    return cookie;
-  };
   try {
     const { ports } = await machinePorts(OWNER, machine.name);
-    assert.deepEqual(ports.map(({ port, expiresIn }) => ({ port, expiresIn })), [{ port, expiresIn: null }]);
+    assert.deepEqual(ports.map((entry) => entry.port), [port]);
     const url = ports[0]?.url as string;
-    const cookie = await openPreview(url);
     const asset = new URL("/assets/main.js?q=1", url).href;
-    const reply = await worker.fetch(asset, { headers: { cookie } });
+    const reply = await worker.fetch(asset);
     assert.equal(reply.headers.get("set-cookie"), "from-site=yes");
     assert.equal(await reply.text(), "GET /assets/main.js?q=1 no-cookie");
-    assert.equal(await (await worker.fetch(new URL("/tree?token=app", url).href, { method: "POST", headers: { cookie: `${cookie}; from-site=yes` } })).text(), "POST /tree?token=app from-site=yes");
-    assert.equal(new URL((await machinePorts(OWNER, machine.name)).ports[0]?.url as string).origin, new URL(url).origin);
+    assert.equal(await (await worker.fetch(new URL("/tree?token=app", url).href, { method: "POST", headers: { cookie: "from-site=yes" } })).text(), "POST /tree?token=app from-site=yes");
     await settings.setMachinePort(OWNER, machine.name, String(port), false);
+    assert.equal((await worker.fetch(asset)).status, 403);
     await settings.setMachinePort(OWNER, machine.name, String(port), true);
-    assert.equal((await worker.fetch(asset, { headers: { cookie } })).status, 403);
-    const reopened = await openPreview((await machinePorts(OWNER, machine.name)).ports[0]?.url as string);
-    assert.equal((await worker.fetch(asset, { headers: { cookie: reopened } })).status, 200);
+    assert.deepEqual((await machinePorts(OWNER, machine.name)).ports, ports);
+    assert.equal((await worker.fetch(asset)).status, 200);
     configure([]);
-    assert.equal((await worker.fetch(asset, { headers: { cookie: reopened } })).status, 403);
+    assert.equal((await worker.fetch(asset)).status, 403);
   } finally {
     site.close();
   }
 
-  // In production a port preview sits beside the relay, not below it, and reaches the Worker the same way.
-  const beside = relayPortPreview({ ...relay, url: "https://relay.example.org" }, OWNER, machine.id, port).origin;
-  assert.match(beside, /^https:\/\/[a-z0-9]{6}-relay\.example\.org$/);
-  assert.equal(await (await worker.fetch(`${beside}/`)).text(), "Open this port from Cohub.");
+  // In production a port sits beside the relay, not below it, and reaches the Worker the same way.
+  const beside = portUrl("https://relay.example.org", "k3f9a2m7qx");
+  assert.equal(beside, "https://k3f9a2m7qx-relay.example.org/");
+  assert.equal(await (await worker.fetch(beside)).text(), "Nothing is open at this address");
 
   // Every preview starts at the API on /s/, which sends a machine Space's to the relay on /m/, on the same origin.
   const file = `${apiUrl}/s/${spaceId}/hello.txt`;

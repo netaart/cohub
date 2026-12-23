@@ -56,8 +56,8 @@ commands reach: they run as the user, unconfined.
 | `GET /api/me/machines` | user | `{ machines, shared }`: theirs with every Space and recent run on them and their grants; shared ones as `<owner>/<name>` with the user's own Spaces and runs on them |
 | `GET /api/me/machines/discover` | user, authorized Chat agent | machine names and availability only |
 | `POST /api/me/machines/:name/transfer` `{ path, method, machineId? }` | owner, grantee, authorized agent | a single-path `GET` or create-only `PUT` ticket for the relay |
-| `GET /api/me/machines/:name/ports` | owner | links to its allowed ports, each on its own origin |
-| `PUT`, `DELETE /api/me/machines/:name/ports/:port` | owner | allow a port, or stop allowing it: the links left |
+| `GET /api/me/machines/:name/ports` | owner | the public addresses of its allowed ports, each its own origin |
+| `PUT`, `DELETE /api/me/machines/:name/ports/:port` | owner | allow a port, or stop allowing it: the ports left |
 | `POST /api/me/machines/:name/display/:action` | owner | ticket for a snapshot or input, subject to a local grant |
 | `POST /api/me/machines/pairings` | user | a pairing code |
 | `PATCH /api/me/machines/:name` `{ name }` | owner | rename |
@@ -112,7 +112,7 @@ reading grants, folders or command history. Library → Machines starts commands
 `cohub machine cp` (`upload`, `download`) transfers one regular file through the relay, without needing a Space.
 Allowed roots apply in both directions. Uploads publish only after checking the size, without replacing a file.
 
-Owners open allowed ports in their browser as through any tunnel (`allowPort`, `ports`; see [relay.md](relay.md)), and may take primary-screen snapshots, click and
+Owners open ports to the internet as through any tunnel (`allowPort`, `ports`; see [relay.md](relay.md)), and may take primary-screen snapshots, click and
 type (`displaySnapshot`, `displayInput`). Pairing turns the screen on, unless with `--no-display` or from a
 Chat's command; it is recorded in `machine.json.display.json` beside the pairing it belongs to, and only
 `display enable` / `disable` on the computer change it. These controls gate the tools, not unconfined shell

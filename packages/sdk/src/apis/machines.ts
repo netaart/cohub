@@ -81,7 +81,7 @@ export class MachinesApi {
     return this.transport.request<{ path: string }>(`${path(name)}/folders`, { ...json({ path: folder }), method: "PUT" });
   }
 
-  /** Links to the ports your machine allows. Each opens a full HTTP and WebSocket tunnel to whoever has it, until the port is closed. */
+  /** The ports your machine allows, each open to anyone at its public address over HTTP and WebSocket until it is closed. */
   ports(name: string) {
     return this.transport.request<{ ports: MachinePort[] }>(`${path(name)}/ports`);
   }

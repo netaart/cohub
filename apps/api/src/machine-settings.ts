@@ -27,11 +27,14 @@ async function changeSettings(userId: string, machine: MachineRow, change: Setti
   throw new MachineRequestError(503, `Could not reach ${machine.name}; try again`);
 }
 
+export const updateNeeded = (name: string) =>
+  new MachineRequestError(409, `Update Cohub on ${name}: run \`npm install -g @neta-art/cohub-cli@latest\` there, then \`cohub machine down\` and \`cohub machine up\``);
+
 async function changeOwned(userId: string, name: string, change: SettingsChange): Promise<Settings> {
   const machine = await findOwned(userId, name);
   if (!machine.connectionId) throw new MachineRequestError(409, `${name} is offline; start it with \`cohub machine up\``);
   const settings = await changeSettings(userId, machine, change);
-  if (!settings) throw new MachineRequestError(409, `Update Cohub on ${name}: run \`npm install -g @neta-art/cohub-cli@latest\` there, then \`cohub machine down\` and \`cohub machine up\``);
+  if (!settings) throw updateNeeded(name);
   return settings;
 }
 

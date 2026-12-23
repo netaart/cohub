@@ -78,11 +78,8 @@ export type Machines = { machines: Machine[]; shared: SharedMachine[] };
 /** Addresses accepted by `run`, without account details, Spaces or command history. */
 export type MachineDiscovery = { machines: Pick<MachineFields, "name" | "online">[] };
 
-/**
- * A port of a machine. Whoever has its `url` can open it until the port is closed, which `expiresIn: null` says;
- * a number is the seconds left on a machine whose Cohub is older.
- */
-export type MachinePort = { port: number; url: string; expiresIn: number | null };
+/** A local port of a machine, open to anyone at its public `url` until it is closed; `expiresIn` stays for older clients. */
+export type MachinePort = { port: number; url: string; expiresIn: null };
 
 export type MachineTransferTicket = { url: string; token: string; expiresAt: string };
 

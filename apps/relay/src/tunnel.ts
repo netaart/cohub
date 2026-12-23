@@ -441,7 +441,7 @@ export class MachineTunnel extends DurableObject<Env> {
   private async forwardHttp(request: Request, space: string, scope: RelayScope[], pin: RelayPin | undefined): Promise<Response> {
     const machine = this.machineSocket();
     if (!machine) return offline();
-    const port = scope.includes("preview:port");
+    const port = scope.includes("ports:public");
     if (this.pending.size >= MAX_PENDING || port && [...this.pending.values()].filter((entry) => entry.port).length >= MAX_PORT_STREAMS) return json(503, { error: "Too many requests to this machine" });
 
     const url = new URL(request.url);

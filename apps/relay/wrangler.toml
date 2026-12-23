@@ -14,9 +14,17 @@ compatibility_flags = ["enable_request_signal", "request_signal_passthrough"]
 name = "MACHINE"
 class_name = "MachineTunnel"
 
+[[durable_objects.bindings]]
+name = "PORT_ADDRESS"
+class_name = "PortAddress"
+
 [[migrations]]
 tag = "v1"
 new_sqlite_classes = ["MachineTunnel"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["PortAddress"]
 
 # The default config is local-only. Deploy a named environment via relay-deploy-cloudflare.yml.
 [env.dev]
@@ -27,7 +35,7 @@ routes = [
   { pattern = "preview-dev.cohub.live/m/*", zone_name = "cohub.live" },
 ]
 vars = { API_URL = "https://api-dev.cohub.live", RELAY_HOST = "relay-dev.cohub.live", PREVIEW_HOST = "preview-dev.cohub.live" }
-durable_objects.bindings = [{ name = "MACHINE", class_name = "MachineTunnel" }]
+durable_objects.bindings = [{ name = "MACHINE", class_name = "MachineTunnel" }, { name = "PORT_ADDRESS", class_name = "PortAddress" }]
 
 [env.prod]
 name = "cohub-relay"
@@ -37,4 +45,4 @@ routes = [
   { pattern = "preview.cohub.live/m/*", zone_name = "cohub.live" },
 ]
 vars = { API_URL = "https://api.cohub.live", RELAY_HOST = "relay.cohub.live", PREVIEW_HOST = "preview.cohub.live" }
-durable_objects.bindings = [{ name = "MACHINE", class_name = "MachineTunnel" }]
+durable_objects.bindings = [{ name = "MACHINE", class_name = "MachineTunnel" }, { name = "PORT_ADDRESS", class_name = "PortAddress" }]

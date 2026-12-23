@@ -1,11 +1,9 @@
 import { PREVIEW_RELAY_PARAM, type RelayScope } from "@cohub/protocol/relay";
-import { bearer, verifyRelayToken } from "./auth.js";
+import { verifyRelayToken } from "./auth.js";
 import type { Env } from "./index.js";
 import { TUNNEL_HEADERS } from "./tunnel.js";
 
-const PORT_COOKIE = "__Host-cohub-preview";
 const SPACE_COOKIE = "__Secure-cohub-preview";
-const PORT_PARAM = "__cohub_preview";
 const SAFE_RESPONSE = ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"];
 const PREVIEW_POLICY = "sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-modals";
 
@@ -24,16 +22,6 @@ function read(request: Request, env: Env, mid: string, path: string, scope: Rela
   }));
 }
 
-export async function ports(request: Request, env: Env, mid: string) {
-  if (request.method !== "GET") return new Response(null, { status: 405 });
-  const claims = await verifyRelayToken(bearer(request), env.RELAY_TOKEN_SECRET);
-  if (claims?.kind !== "peer" || claims.mid !== mid || claims.space !== "" || !claims.scope.includes("ports:read")) {
-    return new Response(null, { status: 403 });
-  }
-  const response = await read(request, env, mid, "/ports", "ports:read");
-  return new Response(response.body, { status: response.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
-}
-
 const secondsLeft = (exp: number) => exp - Math.floor(Date.now() / 1000);
 
 function readCookie(request: Request, name: string) {
@@ -50,82 +38,6 @@ function previewResponse(response: Response, extra: Record<string, string> = {})
     if (value !== null) headers.set(name, value);
   }
   return new Response(response.body, { status: response.status, headers });
-}
-
-const HOP_BY_HOP = ["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "proxy-connection", "te", "trailer", "transfer-encoding", "upgrade"];
-/** What the browser's request says about its way here, which a page could otherwise make up. */
-const EDGE_HEADERS = /^(host|forwarded|x-real-ip|true-client-ip|cdn-loop|(x-forwarded|cf|x-cohub)-.*)$/;
-/** `clear-site-data` and `alt-svc` reach beyond this port's origin. */
-const DROPPED_RESPONSE = [...HOP_BY_HOP, "alt-svc", "clear-site-data", "set-cookie"];
-const SAFE_METHODS = ["GET", "HEAD", "OPTIONS"];
-/** 400 days, the longest browsers keep a cookie. */
-const MAX_COOKIE_SECONDS = 400 * 24 * 60 * 60;
-
-const isPortCookie = (cookie: string) => cookie.trim().startsWith(`${PORT_COOKIE}=`);
-
-function portRequestHeaders(request: Request, url: URL) {
-  const headers = new Headers();
-  for (const [name, value] of request.headers) {
-    if (name !== "cookie" && !HOP_BY_HOP.includes(name) && !EDGE_HEADERS.test(name)) headers.set(name, value);
-  }
-  const cookies = request.headers.get("cookie")?.split(";").filter((cookie) => !isPortCookie(cookie)).join(";").trim();
-  if (cookies) headers.set("cookie", cookies);
-  const client = request.headers.get("cf-connecting-ip");
-  if (client) headers.set("x-forwarded-for", client);
-  headers.set("x-forwarded-host", url.host);
-  headers.set("x-forwarded-proto", url.protocol.slice(0, -1));
-  return headers;
-}
-
-/** The cookie that opens a port goes along with any request to it, so other sites may not write or open sockets with it. */
-function fromAnotherSite(request: Request, url: URL) {
-  const site = request.headers.get("sec-fetch-site");
-  if (site) return site !== "same-origin" && site !== "none";
-  const origin = request.headers.get("origin");
-  return origin !== null && origin !== url.origin;
-}
-
-async function portClaims(token: string | null | undefined, env: Env, url: URL) {
-  const claims = await verifyRelayToken(token ?? null, env.RELAY_TOKEN_SECRET);
-  return claims?.kind === "preview" && claims.host === url.host && "port" in claims.target ? { mid: claims.mid, exp: claims.exp, ...claims.target } : null;
-}
-
-/** One port of a machine on its own origin, open to a browser that opened its link: a plain reverse proxy, WebSockets included. */
-export async function portTunnel(request: Request, env: Env, url: URL) {
-  const token = url.searchParams.get(PORT_PARAM);
-  const opened = token === null ? null : await portClaims(token, env, url);
-  const claims = opened ?? await portClaims(readCookie(request, PORT_COOKIE), env, url);
-  if (!claims) return new Response("Open this port from Cohub.", { status: 401 });
-  if (token !== null) {
-    url.searchParams.delete(PORT_PARAM);
-    const headers = new Headers({ "cache-control": "private, no-store", "referrer-policy": "no-referrer", location: url.toString() });
-    if (opened) headers.set("set-cookie", `${PORT_COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${Math.min(secondsLeft(opened.exp), MAX_COOKIE_SECONDS)}`);
-    return new Response(null, { status: 302, headers });
-  }
-  const socket = request.headers.get("upgrade")?.toLowerCase() === "websocket";
-  if ((socket || !SAFE_METHODS.includes(request.method)) && fromAnotherSite(request, url)) {
-    return new Response("Cross-site request blocked", { status: 403 });
-  }
-  const headers = portRequestHeaders(request, url);
-  headers.set(TUNNEL_HEADERS.role, socket ? "socket" : "http");
-  headers.set(TUNNEL_HEADERS.scope, JSON.stringify(["preview:port"] satisfies RelayScope[]));
-  headers.set(TUNNEL_HEADERS.space, "");
-  if (socket) headers.set("upgrade", "websocket");
-  const target = claims.key === undefined ? claims.port : `${claims.port}/${claims.key}`;
-  const response = await env.MACHINE.get(env.MACHINE.idFromName(claims.mid)).fetch(new Request(`https://tunnel/ports/${target}${url.pathname}${url.search}`, {
-    method: request.method, headers, signal: request.signal, redirect: "manual",
-    body: request.method === "GET" || request.method === "HEAD" ? null : request.body,
-  }));
-  if (response.status === 101) return response;
-  const outgoing = new Headers();
-  for (const [name, value] of response.headers) {
-    if (!DROPPED_RESPONSE.includes(name)) outgoing.append(name, value);
-  }
-  for (const cookie of response.headers.getSetCookie()) {
-    // Without its Domain, a cookie stays on this port's origin instead of reaching every other one beside it.
-    if (!isPortCookie(cookie)) outgoing.append("set-cookie", cookie.split(";").filter((part) => !/^\s*domain\s*=/i.test(part)).join(";"));
-  }
-  return new Response(response.body, { status: response.status, statusText: response.statusText, headers: outgoing });
 }
 
 const SPACE_PATH = /^\/m\/([0-9a-f-]{36})\/(.*)$/;

@@ -11,7 +11,7 @@ import { startMachineHarnesses } from "./harnesses.js";
  * What `cohub machine up` keeps on the machine; sandboxd reads it with `--machine --config`.
  * `roots` are the folders this computer's user allowed; sandboxd serves nothing outside them.
  */
-export type MachineConfig = { apiUrl: string; machineId: string; name: string; credential: string; roots: string[]; ports?: number[]; portKeys?: Record<string, string> };
+export type MachineConfig = { apiUrl: string; machineId: string; name: string; credential: string; roots: string[]; ports?: number[] };
 
 export const machineConfigPath = () => endpointConfigPath("machine");
 const pidPath = () => endpointConfigPath("machine", "pid");
