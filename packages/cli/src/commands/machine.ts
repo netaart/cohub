@@ -245,9 +245,13 @@ async function updatePort(value: string, allow: boolean, name: string | undefine
   }
   const config = requireLocalMachine();
   const ports = new Set(config.ports);
-  if (allow) ports.add(port);
-  else ports.delete(port);
-  writeMachineConfig({ ...config, ports: [...ports].sort((a, b) => a - b) });
+  if (ports.has(port) !== allow) {
+    if (allow) ports.add(port);
+    else ports.delete(port);
+    // sandboxd makes a new key for the port, so its old address stays closed.
+    const { [port]: _, ...portKeys } = config.portKeys ?? {};
+    writeMachineConfig({ ...config, ports: [...ports].sort((a, b) => a - b), portKeys });
+  }
   ok(done);
 }
 
@@ -393,7 +397,7 @@ export function registerMachine(program: Command): void {
 
   cmd
     .command("ports <name>")
-    .description("List a machine's allowed ports and private links to open within 10 minutes")
+    .description("List a machine's allowed ports and their links, which work until the port is closed")
     .option("--json", "JSON output")
     .action(async (name: string, options: { json?: boolean }) => {
       const result = await createClient().machines.ports(name).catch(handleHttp);

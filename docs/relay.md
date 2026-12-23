@@ -73,9 +73,13 @@ Set `RELAY_PREVIEW_HOST` on the API to the preview host whose `/m/*` reaches the
 host, or when it is unset, the API serves machine Spaces itself.
 
 Owners can list allowed ports (`ports:read`) and open each at the root of its own origin, which stays the
-same for a machine's port, so an app keeps its cookies and storage. The link works for 10 minutes; keep it
-private. The browser that opens it keeps the port open for 24 hours, with a cookie the relay signs
-(`__Host-cohub-preview`), never passes on and never extends.
+same for a machine's port, so an app keeps its cookies and storage. Its link works until the port is closed,
+for anyone who has it, so keep it private. The browser that opens it keeps it in a cookie
+(`__Host-cohub-preview`, at most 400 days) that the relay never passes on.
+
+The link carries a random key that the machine makes for the port, keeps in `machine.json` (`portKeys`) and
+checks on every request. Closing the port deletes the key, so opening it again gives a new link and the old one
+stays closed. A machine whose sandboxd has no port keys gets links that work for 10 minutes.
 
 A port is a plain reverse proxy: any method, header, cookie, body and response, streamed and still encoded,
 and WebSockets with their subprotocol. The machine checks its allowlist on every request, dials the loopback

@@ -78,8 +78,11 @@ export type Machines = { machines: Machine[]; shared: SharedMachine[] };
 /** Addresses accepted by `run`, without account details, Spaces or command history. */
 export type MachineDiscovery = { machines: Pick<MachineFields, "name" | "online">[] };
 
-/** A link that opens a port of a machine, private to its owner. */
-export type MachinePort = { port: number; url: string; expiresIn: number };
+/**
+ * A port of a machine. Whoever has its `url` can open it until the port is closed, which `expiresIn: null` says;
+ * a number is the seconds left on a machine whose Cohub is older.
+ */
+export type MachinePort = { port: number; url: string; expiresIn: number | null };
 
 export type MachineTransferTicket = { url: string; token: string; expiresAt: string };
 

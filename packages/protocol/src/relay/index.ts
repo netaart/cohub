@@ -87,7 +87,8 @@ export type RelayPin = { path: string; version?: string };
 
 /** Carries a machine Space's preview token from the API to the relay on the preview host. Its presence keeps the API from redirecting again. */
 export const PREVIEW_RELAY_PARAM = "__cohub_relay";
-export type PreviewTarget = { space: string; binding: string } | { port: number };
+/** A port's `key` is what the machine keeps for it until it is closed; machines without port keys send none. */
+export type PreviewTarget = { space: string; binding: string } | { port: number; key?: string };
 export type RelayPreviewClaims = {
   aud: typeof RELAY_AUDIENCE;
   kind: "preview";
@@ -95,8 +96,6 @@ export type RelayPreviewClaims = {
   mid: string;
   host: string;
   target: PreviewTarget;
-  /** On the token the relay gives a browser that opened a port's link; it opens the port, but no new session. */
-  session?: true;
   exp: number;
 };
 

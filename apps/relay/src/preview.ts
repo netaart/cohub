@@ -1,5 +1,5 @@
 import { PREVIEW_RELAY_PARAM, type RelayScope } from "@cohub/protocol/relay";
-import { bearer, signRelayToken, verifyRelayToken } from "./auth.js";
+import { bearer, verifyRelayToken } from "./auth.js";
 import type { Env } from "./index.js";
 import { TUNNEL_HEADERS } from "./tunnel.js";
 
@@ -58,8 +58,8 @@ const EDGE_HEADERS = /^(host|forwarded|x-real-ip|true-client-ip|cdn-loop|(x-forw
 /** `clear-site-data` and `alt-svc` reach beyond this port's origin. */
 const DROPPED_RESPONSE = [...HOP_BY_HOP, "alt-svc", "clear-site-data", "set-cookie"];
 const SAFE_METHODS = ["GET", "HEAD", "OPTIONS"];
-/** How long a browser that opened a port keeps it open; its link must be opened sooner. */
-const PORT_SESSION_SECONDS = 24 * 60 * 60;
+/** 400 days, the longest browsers keep a cookie. */
+const MAX_COOKIE_SECONDS = 400 * 24 * 60 * 60;
 
 const isPortCookie = (cookie: string) => cookie.trim().startsWith(`${PORT_COOKIE}=`);
 
@@ -87,24 +87,19 @@ function fromAnotherSite(request: Request, url: URL) {
 
 async function portClaims(token: string | null | undefined, env: Env, url: URL) {
   const claims = await verifyRelayToken(token ?? null, env.RELAY_TOKEN_SECRET);
-  return claims?.kind === "preview" && claims.host === url.host && "port" in claims.target ? { ...claims, port: claims.target.port } : null;
+  return claims?.kind === "preview" && claims.host === url.host && "port" in claims.target ? { mid: claims.mid, exp: claims.exp, ...claims.target } : null;
 }
 
-/** One port of a machine on its own origin, open to a browser that opened its signed link: a plain reverse proxy, WebSockets included. */
+/** One port of a machine on its own origin, open to a browser that opened its link: a plain reverse proxy, WebSockets included. */
 export async function portTunnel(request: Request, env: Env, url: URL) {
   const token = url.searchParams.get(PORT_PARAM);
-  const link = token === null ? null : await portClaims(token, env, url);
-  const opened = link?.session ? null : link;
+  const opened = token === null ? null : await portClaims(token, env, url);
   const claims = opened ?? await portClaims(readCookie(request, PORT_COOKIE), env, url);
-  if (!claims) return new Response("This link has expired. Open the port again in Cohub.", { status: 401 });
+  if (!claims) return new Response("Open this port from Cohub.", { status: 401 });
   if (token !== null) {
     url.searchParams.delete(PORT_PARAM);
     const headers = new Headers({ "cache-control": "private, no-store", "referrer-policy": "no-referrer", location: url.toString() });
-    if (opened) {
-      const { sub, mid, host, target } = opened;
-      const session = await signRelayToken({ kind: "preview", sub, mid, host, target, session: true }, PORT_SESSION_SECONDS, env.RELAY_TOKEN_SECRET);
-      headers.set("set-cookie", `${PORT_COOKIE}=${session}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${PORT_SESSION_SECONDS}`);
-    }
+    if (opened) headers.set("set-cookie", `${PORT_COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${Math.min(secondsLeft(opened.exp), MAX_COOKIE_SECONDS)}`);
     return new Response(null, { status: 302, headers });
   }
   const socket = request.headers.get("upgrade")?.toLowerCase() === "websocket";
@@ -116,7 +111,8 @@ export async function portTunnel(request: Request, env: Env, url: URL) {
   headers.set(TUNNEL_HEADERS.scope, JSON.stringify(["preview:port"] satisfies RelayScope[]));
   headers.set(TUNNEL_HEADERS.space, "");
   if (socket) headers.set("upgrade", "websocket");
-  const response = await env.MACHINE.get(env.MACHINE.idFromName(claims.mid)).fetch(new Request(`https://tunnel/ports/${claims.port}${url.pathname}${url.search}`, {
+  const target = claims.key === undefined ? claims.port : `${claims.port}/${claims.key}`;
+  const response = await env.MACHINE.get(env.MACHINE.idFromName(claims.mid)).fetch(new Request(`https://tunnel/ports/${target}${url.pathname}${url.search}`, {
     method: request.method, headers, signal: request.signal, redirect: "manual",
     body: request.method === "GET" || request.method === "HEAD" ? null : request.body,
   }));

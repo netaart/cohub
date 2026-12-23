@@ -13,7 +13,7 @@ import (
 )
 
 func portRouter(port int) *machineRouter {
-	return &machineRouter{config: func() machineConfig { return machineConfig{Ports: []int{port}} }}
+	return &machineRouter{config: func() machineConfig { return machineConfig{Ports: []int{port}, PortKeys: map[int]string{port: "key"}} }}
 }
 
 func TestPortReachesEitherLoopbackAddress(t *testing.T) {
@@ -40,7 +40,7 @@ func TestPortReachesEitherLoopbackAddress(t *testing.T) {
 			request := httptest.NewRequest(http.MethodGet, "/", nil)
 			query := request.URL.Query()
 			query.Set("to", to)
-			handler, _, message := portRouter(port).proxyPort([]string{"preview:port"}, "/ports/"+value+"/?"+query.Encode())
+			handler, _, message := portRouter(port).proxyPort([]string{"preview:port"}, "/ports/"+value+"/key/?"+query.Encode())
 			if handler == nil {
 				t.Fatal(message)
 			}
@@ -70,7 +70,7 @@ func TestPortForwardsRequestsWhole(t *testing.T) {
 	defer server.Close()
 	port := server.Listener.Addr().(*net.TCPAddr).Port
 	value := strconv.Itoa(port)
-	handler, _, message := portRouter(port).proxyPort([]string{"preview:port"}, "/ports/"+value+"/api/a%2Fb?q=1")
+	handler, _, message := portRouter(port).proxyPort([]string{"preview:port"}, "/ports/"+value+"/key/api/a%2Fb?q=1")
 	if handler == nil {
 		t.Fatal(message)
 	}
@@ -86,7 +86,15 @@ func TestPortForwardsRequestsWhole(t *testing.T) {
 	if !bytes.Equal(response.Body.Bytes(), packed.Bytes()) || len(response.Header().Values("Set-Cookie")) != 2 {
 		t.Errorf("the response changed: %v", response.Header())
 	}
-	if handler, status, _ := portRouter(port).proxyPort([]string{"ports:read"}, "/ports/"+value+"/"); handler != nil || status != http.StatusForbidden {
+	if handler, status, _ := portRouter(port).proxyPort([]string{"ports:read"}, "/ports/"+value+"/key/"); handler != nil || status != http.StatusForbidden {
 		t.Errorf("another scope reached the port: %d", status)
+	}
+	for _, path := range []string{"", "/", "/other/", "/api"} {
+		handler, _, _ := portRouter(port).proxyPort([]string{"preview:port"}, "/ports/"+value+path)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/", nil))
+		if response.Code != http.StatusForbidden {
+			t.Errorf("%q: status = %d without the port's key", path, response.Code)
+		}
 	}
 }

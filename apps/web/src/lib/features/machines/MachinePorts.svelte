@@ -32,9 +32,9 @@ $effect(() => {
 			if (!active) return;
 			links = ports;
 			failure = null;
-			const first = ports[0];
-			if (first)
-				refresh = setTimeout(load, Math.max(30, first.expiresIn - 60) * 1000);
+			const expiresIn = ports[0]?.expiresIn;
+			if (expiresIn)
+				refresh = setTimeout(load, Math.max(30, expiresIn - 60) * 1000);
 		} catch {
 			if (active) failure = "list";
 		} finally {

@@ -96,6 +96,55 @@ func TestOwnerChangesSettings(t *testing.T) {
 	}
 }
 
+func TestPortKeysGoWithTheirPort(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "machine.json")
+	write := func(ports, keys string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(`{"apiUrl":"https://example.test","credential":"chm_test","ports":`+ports+`,"portKeys":`+keys+`}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	m := &machine{configPath: path, logger: slog.Default()}
+	key := func(port int) string {
+		t.Helper()
+		addresses, err := m.portAddresses()
+		if err != nil || len(addresses) != len(m.currentConfig().PortKeys) {
+			t.Fatalf("addresses = %v, config = %+v, err = %v", addresses, m.currentConfig(), err)
+		}
+		for _, address := range addresses {
+			if address.Port == port {
+				return address.Key
+			}
+		}
+		return ""
+	}
+	change := func(change settingsChange) {
+		t.Helper()
+		if _, err := m.changeSettings(change); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`[3000]`, `{"3000":"kept","5173":"orphan"}`)
+	change(settingsChange{AllowPort: 5173})
+	first := key(5173)
+	if len(first) < 20 || key(5173) != first || key(3000) != "kept" {
+		t.Fatalf("keys = %v", m.currentConfig().PortKeys)
+	}
+	change(settingsChange{AllowPort: 5173})
+	if key(5173) != first {
+		t.Fatal("allowing an open port changed its key")
+	}
+	change(settingsChange{DisallowPort: 5173})
+	change(settingsChange{AllowPort: 5173})
+	if again := key(5173); again == "" || again == first {
+		t.Fatalf("key = %q after the port was closed", again)
+	}
+	write(`[]`, `{"3000":"orphan"}`)
+	if key(3000) != "" || len(m.currentConfig().PortKeys) != 0 {
+		t.Fatal("kept the key of a closed port")
+	}
+}
+
 func TestOwnerBrowsesFoldersOthersMayNot(t *testing.T) {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {

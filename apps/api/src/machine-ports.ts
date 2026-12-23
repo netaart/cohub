@@ -1,7 +1,12 @@
 import type { MachinePort } from "@cohub/protocol";
 import { signRelayToken } from "@cohub/sandbox-client";
+import * as z from "zod";
 import { relayPortPreview } from "./machine-preview.js";
 import { findOwned, MachineRequestError, requireRelay } from "./machines.js";
+
+const port = z.number().int().min(1).max(65535);
+/** Bare numbers come from machines without port keys. */
+const PortAddresses = z.array(z.union([z.object({ port, key: z.string().min(1) }), port.transform((port) => ({ port, key: undefined }))]));
 
 export async function machinePorts(userId: string, name: string): Promise<{ ports: MachinePort[] }> {
   const relay = requireRelay();
@@ -14,12 +19,10 @@ export async function machinePorts(userId: string, name: string): Promise<{ port
     headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(10_000), redirect: "error",
   }).catch(() => null);
   if (!response?.ok) throw new MachineRequestError(503, `Cannot list ports on ${name}. Check that it is online and up to date`);
-  const allowed: unknown = await response.json().catch(() => null);
-  if (!Array.isArray(allowed) || !allowed.every((port) => Number.isInteger(port) && port >= 1 && port <= 65535)) {
-    throw new MachineRequestError(502, "Invalid port list from machine");
-  }
-  return { ports: allowed.map((port: number) => {
-    const preview = relayPortPreview(relay, userId, machine.id, port);
+  const addresses = PortAddresses.safeParse(await response.json().catch(() => null));
+  if (!addresses.success) throw new MachineRequestError(502, "Invalid port list from machine");
+  return { ports: addresses.data.map(({ port, key }) => {
+    const preview = relayPortPreview(relay, userId, machine.id, port, key);
     const url = new URL(preview.origin);
     url.searchParams.set("__cohub_preview", preview.token);
     return { port, url: url.href, expiresIn: preview.expiresIn };

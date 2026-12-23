@@ -453,17 +453,29 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
 
     const host = `abc123.localhost:${base.port}`;
     const origin = `http://${host}`;
-    const link = (claims: { host?: string; port?: number } = {}) => `${origin}/start?a=1&__cohub_preview=${sign({ kind: "preview", sub: "user-1", mid: machineId, host: claims.host ?? host, target: { port: claims.port ?? port } })}`;
+    const portKey = async () => {
+      const response = await fetch(new URL(`/machines/${machineId}/ports`, base), { headers: { authorization: `Bearer ${peerToken(["ports:read"], "")}` } });
+      const [address] = (await response.json()) as { port: number; key: string }[];
+      assert.equal(address?.port, port);
+      return address.key;
+    };
+    const key = await portKey();
+    const link = (target: { port: number; key?: string } = { port, key }, on = host, ttl = 1e9) => `${origin}/start?a=1&__cohub_preview=${signRelayToken(SECRET, { kind: "preview", sub: "user-1", mid: machineId, host: on, target }, ttl).token}`;
+    const open = async (url: string) => {
+      const response = await worker.fetch(url, { redirect: "manual" });
+      assert.deepEqual([response.status, response.headers.get("location")], [302, `${origin}/start?a=1`]);
+      return response.headers.get("set-cookie") ?? "";
+    };
     try {
       assert.equal((await worker.fetch(`${origin}/`)).status, 401);
-      assert.equal((await worker.fetch(link({ host: "other1.localhost" }), { redirect: "manual" })).status, 401);
-      const opened = await worker.fetch(link(), { redirect: "manual" });
-      assert.deepEqual([opened.status, opened.headers.get("location")], [302, `${origin}/start?a=1`]);
-      const session = opened.headers.get("set-cookie") ?? "";
-      assert.match(session, /; Secure; HttpOnly; SameSite=Lax; Max-Age=86400$/);
+      assert.equal((await worker.fetch(link(undefined, "other1.localhost"), { redirect: "manual" })).status, 401);
+      const session = await open(link());
+      assert.match(session, /; Secure; HttpOnly; SameSite=Lax; Max-Age=34560000$/);
       const cookie = `${session.split(";")[0]}; mine=2`;
-      const renewed = await worker.fetch(`${origin}/?__cohub_preview=${session.split(";")[0]?.split("=")[1]}`, { redirect: "manual" });
-      assert.deepEqual([renewed.status, renewed.headers.get("set-cookie")], [401, null], "a session opens no longer one");
+      assert.match(await open(link(undefined, host, 600)), /; Max-Age=(600|59\d)$/, "a cookie outlives no link");
+      for (const target of [{ port }, { port, key: "guessed" }]) {
+        assert.equal((await worker.fetch(`${origin}/`, { headers: { cookie: (await open(link(target))).split(";")[0] as string } })).status, 403);
+      }
       const expired = `${origin}/again?__cohub_preview=expired`;
       assert.equal((await worker.fetch(expired, { headers: { cookie }, redirect: "manual" })).headers.get("location"), `${origin}/again`);
 
@@ -532,6 +544,13 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
       await assert.rejects(live.pipeTo(new WritableStream()));
       assert.equal((await worker.fetch(`${origin}/`, { headers: { cookie } })).status, 403);
       assert.equal(await refused(dial({ cookie, origin })), 502);
+
+      writeConfig([root, otherRoot], [port]);
+      const again = await portKey();
+      assert.notEqual(again, key);
+      assert.equal((await worker.fetch(`${origin}/`, { headers: { cookie } })).status, 403, "the old address stays closed");
+      const reopened = (await open(link({ port, key: again }))).split(";")[0] as string;
+      assert.equal((await worker.fetch(`${origin}/`, { headers: { cookie: reopened } })).status, 201);
     } finally {
       release();
       sockets.close();

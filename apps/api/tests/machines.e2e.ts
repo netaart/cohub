@@ -194,7 +194,7 @@ test("a paired machine serves Spaces and runs commands that the agent, the web a
   };
   try {
     const { ports } = await machinePorts(OWNER, machine.name);
-    assert.deepEqual(ports.map((entry) => entry.port), [port]);
+    assert.deepEqual(ports.map(({ port, expiresIn }) => ({ port, expiresIn })), [{ port, expiresIn: null }]);
     const url = ports[0]?.url as string;
     const cookie = await openPreview(url);
     const asset = new URL("/assets/main.js?q=1", url).href;
@@ -203,8 +203,13 @@ test("a paired machine serves Spaces and runs commands that the agent, the web a
     assert.equal(await reply.text(), "GET /assets/main.js?q=1 no-cookie");
     assert.equal(await (await worker.fetch(new URL("/tree?token=app", url).href, { method: "POST", headers: { cookie: `${cookie}; from-site=yes` } })).text(), "POST /tree?token=app from-site=yes");
     assert.equal(new URL((await machinePorts(OWNER, machine.name)).ports[0]?.url as string).origin, new URL(url).origin);
-    configure([]);
+    await settings.setMachinePort(OWNER, machine.name, String(port), false);
+    await settings.setMachinePort(OWNER, machine.name, String(port), true);
     assert.equal((await worker.fetch(asset, { headers: { cookie } })).status, 403);
+    const reopened = await openPreview((await machinePorts(OWNER, machine.name)).ports[0]?.url as string);
+    assert.equal((await worker.fetch(asset, { headers: { cookie: reopened } })).status, 200);
+    configure([]);
+    assert.equal((await worker.fetch(asset, { headers: { cookie: reopened } })).status, 403);
   } finally {
     site.close();
   }
@@ -212,7 +217,7 @@ test("a paired machine serves Spaces and runs commands that the agent, the web a
   // In production a port preview sits beside the relay, not below it, and reaches the Worker the same way.
   const beside = relayPortPreview({ ...relay, url: "https://relay.example.org" }, OWNER, machine.id, port).origin;
   assert.match(beside, /^https:\/\/[a-z0-9]{6}-relay\.example\.org$/);
-  assert.equal(await (await worker.fetch(`${beside}/`)).text(), "This link has expired. Open the port again in Cohub.");
+  assert.equal(await (await worker.fetch(`${beside}/`)).text(), "Open this port from Cohub.");
 
   // Every preview starts at the API on /s/, which sends a machine Space's to the relay on /m/, on the same origin.
   const file = `${apiUrl}/s/${spaceId}/hello.txt`;

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -53,6 +54,17 @@ func dialLoopback(ctx context.Context, network, addr string) (net.Conn, error) {
 	return conn, err
 }
 
+// portAddress is an allowed port and the key a request to it must bring.
+type portAddress struct {
+	Port int    `json:"port"`
+	Key  string `json:"key"`
+}
+
+func (c machineConfig) opens(address portAddress) bool {
+	key := c.PortKeys[address.Port]
+	return key != "" && slices.Contains(c.Ports, address.Port) && subtle.ConstantTimeCompare([]byte(key), []byte(address.Key)) == 1
+}
+
 // openPorts holds every open stream to a local port, to end those of a port
 // this computer stops allowing.
 type openPorts struct {
@@ -61,13 +73,13 @@ type openPorts struct {
 }
 
 type portStream struct {
-	port   int
+	portAddress
 	cancel context.CancelFunc
 }
 
-func (o *openPorts) add(ctx context.Context, port int) (context.Context, func()) {
+func (o *openPorts) add(ctx context.Context, address portAddress) (context.Context, func()) {
 	ctx, cancel := context.WithCancel(ctx)
-	stream := &portStream{port: port, cancel: cancel}
+	stream := &portStream{portAddress: address, cancel: cancel}
 	o.mu.Lock()
 	if o.streams == nil {
 		o.streams = map[*portStream]struct{}{}
@@ -82,11 +94,11 @@ func (o *openPorts) add(ctx context.Context, port int) (context.Context, func())
 	}
 }
 
-func (o *openPorts) keep(allowed []int) {
+func (o *openPorts) keep(config machineConfig) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	for stream := range o.streams {
-		if !slices.Contains(allowed, stream.port) {
+		if !config.opens(stream.portAddress) {
 			stream.cancel()
 		}
 	}
@@ -96,38 +108,44 @@ func (r *machineRouter) listPorts(scope []string, method string) (http.Handler, 
 	if method != http.MethodGet {
 		return nil, http.StatusMethodNotAllowed, "Method not allowed"
 	}
-	if r.config == nil || !slices.Contains(scope, "ports:read") {
+	if r.addresses == nil || !slices.Contains(scope, "ports:read") {
 		return nil, http.StatusForbidden, "The relay token does not allow ports:read"
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		addresses, err := r.addresses()
+		if err != nil {
+			http.Error(w, "This computer cannot keep its port keys: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(append([]int{}, r.config().Ports...))
+		_ = json.NewEncoder(w).Encode(addresses)
 	}), 0, ""
 }
 
-// portTarget is the local URL that `/ports/<port>/<path>` names.
-func (r *machineRouter) portTarget(scope []string, path string) (*url.URL, int, int, string) {
+// portTarget is the local URL that `/ports/<port>/<key>/<path>` names.
+func (r *machineRouter) portTarget(scope []string, path string) (*url.URL, portAddress, int, string) {
 	if r.config == nil || !slices.Contains(scope, "preview:port") {
-		return nil, 0, http.StatusForbidden, "The relay token does not allow preview:port"
+		return nil, portAddress{}, http.StatusForbidden, "The relay token does not allow preview:port"
 	}
-	value, tail, ok := strings.Cut(strings.TrimPrefix(path, "/ports/"), "/")
+	value, rest, _ := strings.Cut(strings.TrimPrefix(path, "/ports/"), "/")
 	port, err := strconv.Atoi(value)
-	if !ok || err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != value {
-		return nil, 0, http.StatusBadRequest, "Invalid port"
+	if err != nil || !validPort(port) || strconv.Itoa(port) != value {
+		return nil, portAddress{}, http.StatusBadRequest, "Invalid port"
 	}
+	key, tail, _ := strings.Cut(rest, "/")
 	target, err := url.ParseRequestURI("/" + tail)
 	if err != nil {
-		return nil, 0, http.StatusBadRequest, "Invalid path"
+		return nil, portAddress{}, http.StatusBadRequest, "Invalid path"
 	}
 	target.Scheme, target.Host = "http", "localhost:"+value
-	return target, port, 0, ""
+	return target, portAddress{Port: port, Key: key}, 0, ""
 }
 
-const portNotAllowed = "This computer does not allow this port"
+const portNotAllowed = "This address was closed. Open the port again in Cohub"
 
 // proxyPort forwards a request to an allowed port on this computer.
 func (r *machineRouter) proxyPort(scope []string, path string) (http.Handler, int, string) {
-	target, port, status, message := r.portTarget(scope, path)
+	target, address, status, message := r.portTarget(scope, path)
 	if target == nil {
 		return nil, status, message
 	}
@@ -148,13 +166,13 @@ func (r *machineRouter) proxyPort(scope []string, path string) (http.Handler, in
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, _ error) {
-			http.Error(w, fmt.Sprintf("Nothing answers on port %d of this computer", port), http.StatusBadGateway)
+			http.Error(w, fmt.Sprintf("Nothing answers on port %d of this computer", address.Port), http.StatusBadGateway)
 		},
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-		ctx, done := r.ports.add(request.Context(), port)
+		ctx, done := r.ports.add(request.Context(), address)
 		defer done()
-		if !slices.Contains(r.config().Ports, port) {
+		if !r.config().opens(address) {
 			http.Error(w, portNotAllowed, http.StatusForbidden)
 			return
 		}
@@ -194,15 +212,15 @@ func localRedirect(header http.Header, target *url.URL) {
 
 // Socket bridges a WebSocket to an allowed port on this computer.
 func (r *machineRouter) Socket(scope []string, path string, header http.Header) (tunnel.SocketFunc, string) {
-	target, port, _, message := r.portTarget(scope, path)
+	target, address, _, message := r.portTarget(scope, path)
 	if target == nil {
 		return nil, message
 	}
 	target.Scheme = "ws"
 	return func(ctx context.Context, peer tunnel.Socket) error {
-		ctx, done := r.ports.add(ctx, port)
+		ctx, done := r.ports.add(ctx, address)
 		defer done()
-		if !slices.Contains(r.config().Ports, port) {
+		if !r.config().opens(address) {
 			return errors.New(portNotAllowed)
 		}
 		var protocols []string
@@ -226,7 +244,7 @@ func (r *machineRouter) Socket(scope []string, path string, header http.Header) 
 			Subprotocols: protocols,
 		})
 		if err != nil {
-			return fmt.Errorf("port %d of this computer refused the WebSocket: %w", port, err)
+			return fmt.Errorf("port %d of this computer refused the WebSocket: %w", address.Port, err)
 		}
 		defer local.CloseNow()
 		local.SetReadLimit(portMessageLimit)

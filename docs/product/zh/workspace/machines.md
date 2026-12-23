@@ -95,7 +95,7 @@ cohub machine cp gpu:~/projects/result.mp4 ./
 
 这两项只对机主开放。
 
-- **端口：** 像使用内网穿透（tunnel）一样，从任何地方打开电脑 `localhost` 上的服务，例如带热更新的开发服务、文件管理器或管理后台。在 **资源库 → 机器** 选择 **端口**，输入端口（例如 `5173`）后打开。CLI 中可用 `cohub machine allow-port 5173 -m <机器>` 和 `cohub machine ports <机器>`。支持所有 HTTP 请求和 WebSocket。每个端口的网址固定，应用的登录状态会保留。链接需在 10 分钟内打开，之后在该浏览器中 24 小时有效；打开链接的人能做该应用允许的任何事，请勿转发。点端口旁的 ✕，或用 `cohub machine disallow-port` 会立即关闭它。
+- **端口：** 像使用内网穿透（tunnel）一样，从任何地方打开电脑 `localhost` 上的服务，例如带热更新的开发服务、文件管理器或管理后台。在 **资源库 → 机器** 选择 **端口**，输入端口（例如 `5173`）后打开。CLI 中可用 `cohub machine allow-port 5173 -m <机器>` 和 `cohub machine ports <机器>`。支持所有 HTTP 请求和 WebSocket。每个端口的网址固定，应用的登录状态会保留。链接长期有效，直到你关闭该端口；拿到链接的人能做该应用允许的任何事，请勿转发。点端口旁的 ✕，或用 `cohub machine disallow-port` 会立即关闭它，重新打开后会得到新链接。
 - **查看屏幕：** 配对后默认开启，除非配对时加了 `--no-display`。可以刷新主屏快照、点击位置或向当前焦点输入文字。需要系统允许截屏和输入：macOS 上请在系统设置中允许「屏幕录制」和「辅助功能」，Linux 需要 X11 会话。只有在那台电脑上才能更改：`cohub machine display disable` 关闭，`cohub machine display enable` 开启。此前配对的电脑保持关闭，需要在那台电脑上开启。
 
 ## 共享机器

@@ -136,9 +136,16 @@ test("up pairs a signed-in computer, keeps its credential private, and serves in
 test("port previews need a local opt-in and can be revoked", async () => {
   await run("allow-port", "5173");
   await run("allow-port", "5173");
-  assert.deepEqual(JSON.parse(readFileSync(machineConfigPath(), "utf8")).ports, [5173]);
+  const config = JSON.parse(readFileSync(machineConfigPath(), "utf8"));
+  assert.deepEqual(config.ports, [5173]);
+  writeFileSync(machineConfigPath(), JSON.stringify({ ...config, portKeys: { 3000: "orphan", 5173: "key" } }));
+  await run("allow-port", "5173");
+  assert.equal(JSON.parse(readFileSync(machineConfigPath(), "utf8")).portKeys[5173], "key");
   await run("disallow-port", "5173");
-  assert.deepEqual(JSON.parse(readFileSync(machineConfigPath(), "utf8")).ports, []);
+  await run("allow-port", "3000");
+  await run("disallow-port", "3000");
+  const closed = JSON.parse(readFileSync(machineConfigPath(), "utf8"));
+  assert.deepEqual([closed.ports, closed.portKeys], [[], {}]);
 });
 
 test("serve allows a folder on this computer and makes it a new local Space", async () => {
