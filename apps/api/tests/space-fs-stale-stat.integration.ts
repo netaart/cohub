@@ -41,8 +41,8 @@ const mocks = [
   mock.module("../src/config.js", { exports: { config: { spaceStorageRoot: storageRoot } } }),
   mock.module("../src/space-fs-cdn-cache.js", { exports: {
     buildPreparingFile: () => {}, buildUrlFileResponse: () => {}, ensureFsCdnManifest: () => {},
-    enqueueFsCdnWarmForMeta: () => {}, getFreshFsCdnManifests: () => {}, shouldUseFsCdnForMeta: () => false,
-    waitForFsCdnManifests: () => {},
+    enqueueFsCdnWarmForMeta: () => {}, getFreshFsCdnManifests: async () => new Map(), shouldUseFsCdnForMeta: () => false,
+    waitForFsCdnManifests: async () => ({ ready: new Map(), pending: [] }),
   } }),
 ];
 after(async () => {
@@ -50,7 +50,7 @@ after(async () => {
   await rm(storageRoot, { recursive: true, force: true });
 });
 
-const { readSpaceFile, writeSpaceFile } = await import("../src/space-fs.js");
+const { readSpaceFile, readSpaceFiles, writeSpaceFile } = await import("../src/space-fs.js");
 
 test("reads reopen stale NFS handles a bounded number of times", async () => {
   await mkdir(workspace, { recursive: true });
@@ -65,6 +65,19 @@ test("reads reopen stale NFS handles a bounded number of times", async () => {
   await assert.rejects(readSpaceFile(spaceId, "tasks.json"), { status: 413 });
   staleHandleReads = 0;
   onStaleRead = async () => {};
+});
+
+test("batch reads survive a file deleted behind stale attributes", async () => {
+  const gone = join(workspace, "gone.json");
+  await mkdir(workspace, { recursive: true });
+  await writeFile(join(workspace, "kept.json"), "{}");
+  await writeFile(gone, "{}");
+  stale.set(gone, await realStat(gone));
+  await rm(gone);
+
+  const { files, errors } = await readSpaceFiles(spaceId, ["gone.json", "kept.json"]);
+  assert.deepEqual(files.map((file) => file.path), ["kept.json"]);
+  assert.deepEqual(errors.map(({ path, code }) => [path, code]), [["gone.json", "path_not_found"]]);
 });
 
 test("file versions ignore stale path attributes", async () => {

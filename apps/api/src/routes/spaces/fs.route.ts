@@ -691,7 +691,7 @@ router.post("/uploads", async (c) => {
     return c.json({ uploadId, expiresAt, entries: planned });
   } catch (error) {
     if (error instanceof UploadRateLimitError) return uploadRateLimitedResponse(c, error);
-    if (error instanceof SpaceFsError || (error instanceof Error && error.name === "SandboxOfflineError")) {
+    if (error instanceof SpaceFsError || (error instanceof Error && (error.name === "SandboxOfflineError" || "errno" in error))) {
       const mapped = spaceFsJsonError(error);
       return c.json(mapped.body, mapped.status as never);
     }

@@ -67,6 +67,7 @@ router.post("/:id/webhooks/:name", webhookBodyLimit, async (c) => {
     definitions = (await loadSpaceHookDefinitionsForApi(spaceId)).definitions;
   } catch (error) {
     const failure = spaceFsJsonError(error);
+    if (failure.status >= 500) return c.json({ message: "failed to load webhook" }, failure.status as never);
     return c.json(failure.body, failure.status as never);
   }
 
