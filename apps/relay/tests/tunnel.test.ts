@@ -460,7 +460,9 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
     const cookie = "mine=2";
     try {
       assert.equal((await list("files:read")).status, 401);
-      assert.equal((await worker.fetch(`http://aaaaaaaaaa.localhost:${base.port}/`)).status, 404);
+      for (const other of ["aaaaaaaaaa", `${address.label}-more`, `more.${address.label}`]) {
+        assert.equal((await worker.fetch(`http://${other}.localhost:${base.port}/`)).status, 404, other);
+      }
       assert.equal((await worker.fetch(`${origin}/`)).status, 201, "the address is all a visitor needs");
 
       const upload = await worker.fetch(`${origin}/api/fs/list?x=a%2Fb`, { method: "POST", headers: { cookie, origin, authorization: "app-token" }, body: large });

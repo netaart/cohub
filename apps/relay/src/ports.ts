@@ -22,7 +22,7 @@ export class PortAddress extends DurableObject<Env> {
 const LABEL_CHARACTERS = "abcdefghijklmnopqrstuvwxyz0123456789";
 /** The address is all that guards a port, so it must be too long to find by trying. */
 const LABEL_LENGTH = 10;
-const LABEL_HOST = new RegExp(`^([a-z0-9]{${LABEL_LENGTH}})[.-]`);
+const LABEL = new RegExp(`^[a-z0-9]{${LABEL_LENGTH}}$`);
 
 /** The same for a machine's port each time, so an app keeps its sign-in and settings. */
 async function addressLabel(env: Env, mid: string, port: number): Promise<string> {
@@ -37,8 +37,8 @@ async function addressLabel(env: Env, mid: string, port: number): Promise<string
 const targets = new Map<string, PortTarget>();
 
 async function addressTarget(env: Env, hostname: string): Promise<PortTarget | undefined> {
-  const label = LABEL_HOST.exec(hostname)?.[1];
-  if (!label) return undefined;
+  const label = hostname.slice(0, LABEL_LENGTH);
+  if (!LABEL.test(label) || ![".localhost", `-${env.RELAY_HOST}`].includes(hostname.slice(LABEL_LENGTH))) return undefined;
   const target = targets.get(label) ?? await env.PORT_ADDRESS.get(env.PORT_ADDRESS.idFromName(label)).target();
   if (target) targets.set(label, target);
   return target;
