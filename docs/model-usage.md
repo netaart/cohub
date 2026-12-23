@@ -49,7 +49,8 @@ Replies inherit the caller Turn's. The nearest subject wins: a context that star
 schedule, hook or channel) replaces what its caller carried. The claim never grants permissions.
 
 Billing has no metadata on usage, so charges tag the ledger `reason` as
-`actor_user_id=…; attribution=<kind>:<id>[@<version>]; ` (URI-encoded, within 1,024 characters).
+`actor_user_id=…; attribution=<kind>:<id>[@<version>]; ` (URI-encoded). Billing rejects reasons over
+1,024 characters, so an attribution that does not fit is left out of the ledger row; usage stats keep it.
 The API strips the tags from activity descriptions and returns `actorUserId` and a named
 `attribution` per row. Reasons are not part of billing idempotency, so retries are unaffected.
 

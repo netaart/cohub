@@ -26,12 +26,13 @@ function decodeAttribution(value: string): UsageAttribution | null {
   return normalizeUsageAttribution({ kind: match[1], id: decode(match[2] ?? ""), versionId: match[3] ? decode(match[3]) : undefined });
 }
 
+/** Attribution is dropped when it does not fit: billing rejects longer reasons, which would lose the charge. */
 export function tagUsageReason(tags: UsageReasonTags, reason: string | null | undefined): string {
-  const prefix = [
-    tags.actorUserId ? `actor_user_id=${encodeURIComponent(tags.actorUserId)}; ` : "",
-    tags.attribution ? `attribution=${encodeAttribution(tags.attribution)}; ` : "",
-  ].join("");
-  return prefix + (reason ?? "").slice(0, Math.max(0, REASON_MAX_LENGTH - prefix.length));
+  const text = reason ?? "";
+  const actor = tags.actorUserId ? `actor_user_id=${encodeURIComponent(tags.actorUserId)}; ` : "";
+  const attribution = tags.attribution ? `attribution=${encodeAttribution(tags.attribution)}; ` : "";
+  const fits = actor.length + attribution.length + text.length <= REASON_MAX_LENGTH;
+  return `${actor}${fits ? attribution : ""}${text}`.slice(0, REASON_MAX_LENGTH);
 }
 
 export function readUsageReason(reason: string | null | undefined): UsageReasonTags & { text: string | null } {
