@@ -8,7 +8,7 @@ import { env } from "../env.js";
 import { logger } from "../logger.js";
 import { getActiveTraceIdentifiers } from "@cohub/infra/tracing";
 import { getSpaceSandbox } from "../api.js";
-import { persistAssistantMessage, persistBatchUserMessages } from "../persistence.js";
+import { persistAssistantMessage, persistBatchUserMessages, persistedRuntimeOrdinals, runtimeMessageKey } from "../persistence.js";
 import { persistTurnRequests } from "../metrics.js";
 import { createRuntimeStream } from "../stream/runtime-stream.js";
 import { loadRuntimeContext } from "./context-store.js";
@@ -110,8 +110,9 @@ export async function executeRemoteHarnessTurn(input: {
     requestId: traceIdentifiers.requestId,
     traceId: traceIdentifiers.traceId,
   });
-  const stream = createRuntimeStream({ spaceId: input.spaceId, sessionId: input.sessionId, turnId: user.turnId, userMessageId }, sendOutput, (error) => logger.warn("[Runtime] stream delivery failed; persistence continues", error));
-  const committed = new Set<number>();
+  const stream = createRuntimeStream({ spaceId: input.spaceId, sessionId: input.sessionId, turnId: user.turnId, userMessageId }, sendOutput, (error) => logger.warn("[Runtime] stream delivery failed; persistence continues", error), input.recovery ? Date.now() : 0);
+  const committed = new Set(input.recovery ? await persistedRuntimeOrdinals(user.turnId) : []);
+  let durableDelivery = false;
   let finalRevision: string | null = null;
   // A Turn result is never lost to pricing: without the catalog its messages record tokens only.
   let platform: Promise<ModelsConfig | null> | null = null;
@@ -131,6 +132,7 @@ export async function executeRemoteHarnessTurn(input: {
     await exchangeRuntimeTurn({
       input: command, recovery: input.recovery, onRunning: input.onRunning, requestId: input.recovery ? undefined : user.turnId,
       ...(input.recovery ? { reconnectMs: 1000, ackMs: 8000, handshakeMs: 5000 } : {}),
+      persisted: () => durableDelivery ? [...committed] : undefined,
       signal: input.abortSignal, headers: env.WORKER_SECRET ? { "x-worker-secret": env.WORKER_SECRET } : undefined,
       onAcknowledgementError: (error) => logger.warn("[Runtime] local acknowledgement failed; durable turn retained", { turnId: user.turnId, error }),
       endpoint: async () => {
@@ -142,12 +144,13 @@ export async function executeRemoteHarnessTurn(input: {
         const endpoint = new URL(current.endpoint);
         if (!["ws:", "wss:"].includes(endpoint.protocol) || endpoint.pathname !== `/internal/runtime-relay/${input.spaceId}` || endpoint.username || endpoint.password) throw new Error("Invalid Runtime endpoint");
         endpoint.searchParams.set("connection", current.connectionId);
+        durableDelivery = current.client?.durableDelivery === true;
         return endpoint.toString();
       },
       event: async (event, send, requestId) => {
         input.leaseSignal?.throwIfAborted();
-        if (input.recovery && !["message.commit", "turn.end"].includes(event.type)) throw new Error("Recovery cannot execute or request context");
         if (event.type === "context.required") {
+          if (input.recovery) throw new Error("Recovery cannot execute or request context");
           send({ type: "session.context", requestId, context: await loadRuntimeContext({ spaceId: input.spaceId, sessionId: input.sessionId, beforeSequence, harness: input.harness, pendingTurnIds: event.pendingTurnIds }) });
           return;
         }
@@ -156,7 +159,8 @@ export async function executeRemoteHarnessTurn(input: {
           return;
         }
         if (event.type !== "message.commit" && event.type !== "turn.end") return;
-        if (event.type === "message.commit" && (committed.has(event.message.ordinal) || finalRevision)) return;
+        const confirm = () => { if (durableDelivery && event.type === "message.commit") send({ type: "turn.committed", requestId, ordinal: event.message.ordinal }); };
+        if (event.type === "message.commit" && (committed.has(event.message.ordinal) || finalRevision)) { confirm(); return; }
         if (event.type === "turn.end" && event.archive && (event.archive.turnId !== user.turnId || event.archive.sessionId !== input.sessionId || event.archive.harness !== input.harness)) throw new Error("Runtime archive identity mismatch");
         if (!finalRevision) {
           const [current] = await db.select({ meta: sessionTurns.meta }).from(sessionTurns).where(eq(sessionTurns.id, user.turnId)).limit(1);
@@ -169,11 +173,12 @@ export async function executeRemoteHarnessTurn(input: {
               spaceId: input.spaceId, spaceSessionId: input.sessionId, userMessageId,
               event: { type: "turn_end", message: nativeAssistant(event, user.turnId, input.harness, event.type === "turn.end", await platformCatalog()), toolResults: [] },
               userId: input.actorUserId, turnId: user.turnId, messageOrdinal: event.message.ordinal,
-              idempotencyKey: `runtime:${user.turnId}:${event.message.ordinal}:${event.type}`,
+              idempotencyKey: runtimeMessageKey(user.turnId, event.message.ordinal, event.type),
             });
           }
           committed.add(event.message.ordinal);
           await stream.commit(event.message.ordinal);
+          confirm();
           if (event.type === "turn.end") {
             const completedContext = await loadRuntimeContext({ spaceId: input.spaceId, sessionId: input.sessionId, throughTurnId: user.turnId, headOnly: true });
             finalRevision = completedContext.revision;

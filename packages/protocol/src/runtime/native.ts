@@ -211,6 +211,11 @@ export const runtimeAskSettledSchema = z.object({
 }).strict();
 export type RuntimeAskSettled = z.infer<typeof runtimeAskSettledSchema>;
 export const RUNTIME_ASK_CHANNEL = "pubsub:runtime:ask_settled";
+export const runtimeTurnSettledSchema = z.object({
+  type: z.literal("runtime.turn.settled"), spaceId: id, sessionId: id, turnId: id, resolved: z.boolean(),
+}).strict();
+export type RuntimeTurnSettled = z.infer<typeof runtimeTurnSettledSchema>;
+export const RUNTIME_TURN_SETTLED_CHANNEL = "pubsub:runtime:turn_settled";
 export const runtimeApprovalsKey = (spaceId: string, sessionId: string) => `runtime:approvals:${spaceId}:${sessionId}`;
 
 export const NATIVE_SYNC_SOURCE = "native_client" as const;

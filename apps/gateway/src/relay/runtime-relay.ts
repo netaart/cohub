@@ -2,7 +2,7 @@ import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import type { WebSocket } from "ws";
 import { createLogger } from "@cohub/infra/logging";
-import { isUuid, RUNTIME_CONTROL_FEATURES, RUNTIME_HANDOFF_GRACE_MS, RUNTIME_NOT_FORWARDED_CLOSE, type RuntimeCatalogRefresh, type RuntimeApprovalDecision, type RuntimeAskSettled, type RuntimeNativeTaskStop, RUNTIME_MAX_FRAME_BYTES, runtimeClientFrameSchema, runtimeCommandSchema, type RuntimePendingExecution, type RuntimeRegistration, type RuntimeTraceContext } from "@cohub/protocol";
+import { isUuid, RUNTIME_CONTROL_FEATURES, RUNTIME_HANDOFF_GRACE_MS, RUNTIME_NOT_FORWARDED_CLOSE, type RuntimeCatalogRefresh, type RuntimeApprovalDecision, type RuntimeAskSettled, type RuntimeTurnSettled, type RuntimeNativeTaskStop, RUNTIME_MAX_FRAME_BYTES, runtimeClientFrameSchema, runtimeCommandSchema, type RuntimePendingExecution, type RuntimeRegistration, type RuntimeTraceContext } from "@cohub/protocol";
 
 const logger = createLogger({ serviceName: "cohub-gateway" });
 
@@ -92,6 +92,7 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
     let token = "";
     let authorizedAt = 0;
     let lastHeartbeat = Date.now();
+    let receivedBytes = 0;
     let ticking = false;
     let closed = false;
     let queuedBytes = 0;
@@ -162,6 +163,9 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
     // heartbeat-timeout check still guards against a dead transport.
     const heartbeat = setInterval(() => {
       if (!current || closed) return;
+      // A large frame on a slow uplink holds back the heartbeats behind it; arriving bytes prove the link too.
+      const { bytesRead = 0 } = request?.socket ?? {};
+      if (bytesRead > receivedBytes) { receivedBytes = bytesRead; lastHeartbeat = Date.now(); }
       if (Date.now() - lastHeartbeat > interval * 3) {
         logger.warn("runtime.control.heartbeat_timeout", {
           spaceId: current.spaceId,
@@ -187,6 +191,7 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
       });
     }, interval);
     socket.on("message", (data) => {
+      lastHeartbeat = Date.now();
       const bytes = Buffer.byteLength(data as Buffer);
       queuedBytes += bytes;
       if (queuedBytes > RUNTIME_MAX_FRAME_BYTES * 2) { socket.terminate(); return; }
@@ -253,7 +258,7 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
             token = frame.token;
             authorizedAt = Date.now();
             logger.debug("runtime.control.auth_refreshed", { spaceId: current.spaceId, runtimeId: current.record.runtimeId });
-          } else if (frame.type === "runtime.heartbeat") lastHeartbeat = Date.now();
+          } else if (frame.type === "runtime.heartbeat") return;
           else if (frame.type === "runtime.handoff") {
             await deps.handoff?.(current.spaceId, current.record);
             handingOff = true;
@@ -298,7 +303,13 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
             }
           } else {
             const peer = peers.get(frame.requestId);
-            if (peer) send(peer, frame);
+            if (!peer || peer.readyState !== peer.OPEN) return;
+            try { send(peer, frame); }
+            catch (error) {
+              if (!current.record.client?.durableDelivery) throw error;
+              logger.warn("runtime.peer.backpressure", { spaceId: current.spaceId, runtimeId: current.record.runtimeId, requestId: frame.requestId, bufferedBytes: peer.bufferedAmount });
+              peer.close(1013, "Runtime peer is too slow");
+            }
           }
         }
       }).catch((error) => {
@@ -421,7 +432,7 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
       if (!requestId) return;
       registration.peers.delete(requestId);
       if (!acknowledged) {
-        try { send(registration.socket, { type: "turn.abort", requestId }); } catch { /* Local watchdog aborts on disconnect. */ }
+        try { send(registration.socket, { type: registration.record.client?.durableDelivery ? "turn.detach" : "turn.abort", requestId }); } catch { /* The control connection is gone too. */ }
         if (startedExecution) {
           const task = deps.recover?.(spaceId, registration.record.ownerUserId, startedExecution);
           if (task) void task.catch((error) => logger.warn("runtime.recovery_wakeup_failed", { spaceId, runtimeId: registration.record.runtimeId, execution: startedExecution, error }));
@@ -452,7 +463,7 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
     }
   }
   /** Forward a person's approval decision or answer to the Space's Runtime if it is connected here. */
-  function decide(input: RuntimeApprovalDecision | RuntimeAskSettled): boolean {
+  function decide(input: RuntimeApprovalDecision | RuntimeAskSettled | RuntimeTurnSettled): boolean {
     const registration = registrations.get(input.spaceId);
     if (!registration) return false;
     try { send(registration.socket, input); return true; }
@@ -460,6 +471,11 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
       logger.warn("runtime.decision_failed", { type: input.type, spaceId: input.spaceId, turnId: input.turnId, error });
       return false;
     }
+  }
+  function settle(input: RuntimeTurnSettled): boolean {
+    const client = registrations.get(input.spaceId)?.record.client;
+    if (client?.durableDelivery) return decide(input);
+    return input.resolved && stop({ spaceId: input.spaceId, sessionId: input.sessionId, turnId: input.turnId });
   }
   /** Tell every Runtime this pod is going away, so its logs name the cause and it reconnects at once. */
   async function closeAll() {
@@ -474,5 +490,5 @@ export function createRuntimeRelay(deps: RuntimeRelayDependencies) {
     const registration = registrations.get(frame.spaceId);
     if (registration?.record.connectionId === frame.connectionId && registration.record.client?.catalogRefresh) send(registration.socket, frame);
   }
-  return { control, peer, stop, stopTask, decide, refreshCatalog, closeAll };
+  return { control, peer, stop, stopTask, decide, settle, refreshCatalog, closeAll };
 }

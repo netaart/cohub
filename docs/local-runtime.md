@@ -651,7 +651,7 @@ bridge is restarted with fresh credentials. It cannot use the new managed-pipe b
 until the updated binary is published (or selected with `COHUB_SANDBOXD_BIN`).
 
 新 sandboxd 发布前保留兼容路径，不修改为尚未发布的版本号。后台运行不承诺开机自启；
-OS 级托管与断网继续执行任务属于后续阶段，当前仍保留断连中止及结果对账的安全边界。
+OS 级托管属于后续阶段。断网或服务端重启不会中止本地任务：任务继续执行，重连后从断点续传。
 
 Opening the local model picker shows the existing catalog immediately and asks the connected Runtime to rediscover just that Harness. Multiple clients opening the same picker within 30 seconds share a refresh; a change reaches them through `space.runtime.changed`. `cohub runtime refresh-models codex` requests the same background refresh and exits nonzero if unavailable. Older Runtimes continue using their published catalog.
 
@@ -799,7 +799,7 @@ between has proof that nothing ran: recovery answers `notStarted`, and
 the Turn simply fails without asking for a stop confirmation, so its message can be sent again, and
 `runtime down` is not held by it. A Turn that fails before it starts drops its mark once the failure is sent. Without the mark the outcome stays unknown, as before. The receipt also records the process group of a
 harness Cohub started (not on Windows). A harness a lost Runtime left running finishes on its own; once a
-manager confirms the stop, the next Turn of that Session stops the group first, but only while its leader is
+manager confirms the stop, the group is stopped (at the latest by the Session's next Turn), but only while its leader is
 provably the recorded process: still running and started no later than the record, in the same boot. A group
 whose leader has exited, or whose id may have been reused, is left alone.
 
@@ -808,6 +808,35 @@ a heartbeat. After that, transport uncertainty is surfaced on the active Session
 bounded queue retries can still recover a saved result; an explicit missing-result response
 keeps the Session in attention until Runtime reconnects or a manager confirms it stopped.
 Never infer that a disconnected execution has stopped.
+
+### Delivery
+
+Live, resumed and recovered Turns share one path. The Runtime appends every finished message to the Turn's
+journal (`journals/<turn-id>.jsonl`, beside its small receipt) and sends from there, so neither a lost
+connection nor a lost process loses it. Only a journal that holds `turn.end` is a result: after a crash the
+finished messages are still delivered, and the Turn stays unconfirmed. If the native file later shows the Turn's
+end, only what the journal lacks is appended, under new ordinals.
+
+- **Resume.** `turn.start` and `turn.recover` carry `persistedOrdinals`, the messages the server already has. The
+  Runtime sends only the others; a set rather than a position, because Codex can finish messages out of order.
+- **Flow control.** The server answers each persisted message with `turn.committed`. The Runtime keeps at most 4 MiB
+  unconfirmed, so a large result never fills a send buffer or delays heartbeats and other Turns.
+- **Deadlines** follow progress: a recovery waits 8 seconds for the next event, not for the whole result.
+- **Streaming** is best effort. A stream that joins late, or fell behind a slow link, continues from a snapshot of the
+  messages being written.
+- **Isolation.** Losing one request's server side (`turn.detach`) never stops the local Turn or the connection it shares.
+- **Settling.** When a manager confirms a stop, or a Runtime reports a Turn the server already finished, the server
+  answers `runtime.turn.settled`. A finished Turn's receipt is released. A confirmed stop also ends the local process;
+  its result stays on the machine until the Session's next Turn, no longer reported and no longer holding `runtime down`
+  or a background update.
+
+A Runtime announces this with `client.durableDelivery`; older Runtimes and servers keep replaying whole results.
+A single message over 32 MiB cannot be delivered: the Turn asks for attention and the message stays on the machine.
+Release Gateway first, then Agent, then the CLI.
+
+实时、续传和恢复共用一条发送路径：每条完成的消息先写入该 Turn 的日志，再从日志发送。服务端告知已落库的消息，
+Runtime 只补发缺少的部分，并逐条确认，未确认数据最多 4 MiB。断线后从断点继续，半条消息以快照接续；
+确认停止会同时终止本地进程，且不再上报。
 
 ## Boundaries
 

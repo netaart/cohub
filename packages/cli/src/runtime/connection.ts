@@ -13,6 +13,7 @@ import {
   runtimeNativeTaskStopSchema,
   runtimeApprovalDecisionSchema,
   runtimeAskSettledSchema,
+  runtimeTurnSettledSchema,
   type RuntimeNativeStop,
   type RuntimeNativeTaskStop,
   type RuntimeApprovalDecision,
@@ -26,8 +27,10 @@ import {
 } from "@neta-art/cohub";
 import { describeError } from "../network-error.js";
 import { CLI_VERSION } from "../version.js";
+import { LiveMessages, TurnDelivery } from "./delivery.js";
 import { executeTurn, type Executor, type HarnessResult } from "./native/execution.js";
-import { ContextRequiredError, NOT_STARTED } from "./native/results.js";
+import type { TurnJournal } from "./native/journal.js";
+import { ContextRequiredError, NOT_STARTED, type RecoveredResult } from "./native/results.js";
 import { SizeLimitError } from "./native/transcript.js";
 import { record } from "./json-rpc.js";
 import { array } from "./harnesses/process.js";
@@ -39,7 +42,10 @@ import {
 } from "./diagnostics.js";
 
 const LIMITS_PUBLISH_DELAY_MS = 2_000;
-const NOT_STARTED_ERROR = { type: "turn.error", notStarted: true, message: "The local harness never received this message; nothing ran" } as const;
+type TurnError = Extract<RuntimeExecutionEvent, { type: "turn.error" }>;
+const NOT_STARTED_ERROR: TurnError = { type: "turn.error", notStarted: true, message: "The local harness never received this message; nothing ran" };
+const UNAVAILABLE_ERROR: TurnError = { type: "turn.error", uncertain: true, message: "Result unavailable; files retained" };
+class ContextUnavailableError extends Error {}
 
 export type Execution = {
   controller: AbortController;
@@ -49,11 +55,11 @@ export type Execution = {
   harness: LocalHarness;
   requestId?: string | null;
   traceContext?: RuntimeDiagnosticContext["traceContext"];
+  journal: TurnJournal;
+  live: LiveMessages;
+  delivery: TurnDelivery | null;
   result?: HarnessResult;
-  /** Started on a transport that has since closed; it keeps running and replays on a later one. */
-  detached?: boolean;
-  /** Only replays a saved result for its connection; it does no local work and ends with that connection. */
-  recovery?: boolean;
+  failure?: TurnError;
 };
 
 export type RuntimeConnectionOptions = {
@@ -91,6 +97,7 @@ export async function serveRuntime(options: RuntimeConnectionOptions) {
   // instead of waiting for in-flight turns to finish.
   const executions = options.executions ?? new Map<string, Execution>();
   const seen = new Set<string>();
+  const unstarted = new Map<string, AbortController>();
   const announce: Announce = { current: null };
   const catalog: Catalog = { current: options.capabilities, publish: null };
   const uploads = new AbortController();
@@ -150,6 +157,7 @@ export async function serveRuntime(options: RuntimeConnectionOptions) {
           attempt,
           executions,
           seen,
+          unstarted,
           announce,
           catalog,
           refreshCatalog,
@@ -202,6 +210,7 @@ type ConnectOptions = RuntimeConnectionOptions & {
   attempt: number;
   executions: Map<string, Execution>;
   seen: Set<string>;
+  unstarted: Map<string, AbortController>;
   /** Reports a detached execution's saved result on whichever connection is ready when it settles. */
   announce: Announce;
   /** The latest catalog; `publish` brings the ready connection's registration up to date. */
@@ -213,10 +222,10 @@ type Catalog = { current: RuntimeCapabilities; publish: (() => void) | null };
 
 type PendingExecution = { sessionId: string; turnId: string; harness: LocalHarness };
 type Announce = { current: ((execution: PendingExecution) => void) | null };
+type Attached = PendingExecution & { delivery: TurnDelivery; execution: Execution | null; recovery: boolean };
 
 function withoutReceipts(frame: unknown): unknown {
   const value = record(frame), event = record(value.event);
-  if (event.type === "turn.end") return { ...value, event: { ...event, requests: undefined } };
   if (event.type !== "ingest") return frame;
   const input = record(event.input);
   const turns = array(input.turns).map((turn) => { const entry = record(turn); return entry.result ? { ...entry, result: { ...record(entry.result), requests: undefined } } : turn; });
@@ -289,10 +298,10 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
   const runtimeUrl = new URL(options.url);
   runtimeUrl.searchParams.set("runtimeId", options.runtimeId);
   const socket = new WebSocket(runtimeUrl.toString());
-  const active = options.executions;
-  const seen = options.seen;
+  const { executions, seen, unstarted } = options;
+  const deliveries = new Map<string, Attached>();
   const disconnected = new AbortController();
-  const contexts = new Map<string, (context: RuntimeContext) => void>();
+  const contexts = new Map<string, { ask: () => void; resolve: (context: RuntimeContext) => void }>();
   let lastHeartbeat = Date.now();
   let openedAt = 0;
   let readyAt = 0;
@@ -307,7 +316,7 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
   let nativeChannelReady = false;
   let handoffPending: { resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
 
-  const send = (frame: unknown) => {
+  const transmit = (data: string) => {
     if (socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > RUNTIME_MAX_FRAME_BYTES) {
       log("warn", "runtime.frame_send_unavailable", {
         readyState: socket.readyState,
@@ -315,6 +324,9 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
       }, { connectionId });
       throw new Error("Runtime connection unavailable");
     }
+    socket.send(data);
+  };
+  const send = (frame: unknown) => {
     let data = JSON.stringify(frame);
     let bytes = Buffer.byteLength(data);
     if (bytes > RUNTIME_MAX_FRAME_BYTES) {
@@ -323,13 +335,17 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
     }
     if (bytes > RUNTIME_MAX_FRAME_BYTES) {
       const identity = frameIdentity(frame);
-      const execution = identity.requestId ? active.get(identity.requestId) : undefined;
-      log("error", "runtime.frame_too_large", { bytes, maxBytes: RUNTIME_MAX_FRAME_BYTES, ...identity }, execution ? executionContext(connectionId, execution) : { connectionId });
+      log("error", "runtime.frame_too_large", { bytes, maxBytes: RUNTIME_MAX_FRAME_BYTES, ...identity }, { connectionId });
       throw new SizeLimitError("Runtime frame exceeds transfer limit");
     }
-    socket.send(data);
+    transmit(data);
   };
   const closeTransport = () => socket.close();
+  const retire = async (execution: Execution) => {
+    execution.controller.abort();
+    await execution.promise;
+    executions.delete(execution.turnId);
+  };
   /** What the Gateway holds for this connection. */
   let registered: RuntimeCapabilities | null = null;
   let capabilitiesFrame = false;
@@ -367,7 +383,7 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
     limitsTimer = setTimeout(publishLimits, LIMITS_PUBLISH_DELAY_MS);
   });
   const shutdown = () => {
-    for (const execution of active.values()) execution.controller.abort();
+    for (const execution of executions.values()) execution.controller.abort();
     closeTransport();
   };
   const sendNative = (event: NativeRuntimeEvent) => new Promise<unknown>((resolve, reject) => {
@@ -398,7 +414,7 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
     if (heartbeatAgeMs > 30_000) {
       log("error", "runtime.heartbeat_timeout", {
         ageMs: heartbeatAgeMs,
-        activeExecutions: active.size,
+        activeExecutions: executions.size,
         readyState: socket.readyState,
         bufferedBytes: socket.bufferedAmount,
       }, { connectionId });
@@ -407,7 +423,7 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
       if (heartbeatAgeMs > 45_000) handleClose({ code: 1006, reason: "Runtime heartbeat timed out", wasClean: false }, true);
     } else if (connectionId) {
       try {
-        send({ type: "runtime.heartbeat" });
+        if (socket.bufferedAmount <= RUNTIME_MAX_FRAME_BYTES) send({ type: "runtime.heartbeat" });
       } catch (error) {
         log("warn", "runtime.heartbeat_send_failed", {
           error: serializeDiagnosticError(error),
@@ -442,14 +458,42 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
       // The next ready connection reports every pending receipt.
     }
   };
-  /** Replays a saved result, or answers explicitly that none is available; never leaves the server waiting. */
-  const replaySaved = async (requestId: string, input: PendingExecution & { spaceId: string }, context: RuntimeDiagnosticContext, executionRequestId?: string) => {
-    let saved: Awaited<ReturnType<typeof options.executor.results.recover>> = null;
-    try { saved = await options.executor.results.recover(input, executionRequestId); }
-    catch (error) { log("error", "runtime.recovery_failed", { error: serializeDiagnosticError(error) }, context); }
-    if (saved === NOT_STARTED) send({ type: "runtime.event", requestId, event: NOT_STARTED_ERROR });
-    else if (saved) for (const event of saved.events) send({ type: "runtime.event", requestId, event });
-    else send({ type: "runtime.event", requestId, event: { type: "turn.error", uncertain: true, message: "Result unavailable; files retained" } });
+  const detach = (requestId: string) => {
+    const attached = deliveries.get(requestId);
+    if (!attached) return;
+    deliveries.delete(requestId);
+    attached.delivery.stop();
+    const { execution } = attached;
+    if (execution?.delivery !== attached.delivery) return;
+    execution.delivery = null;
+    if (execution.failure) executions.delete(execution.turnId);
+  };
+  const deliver = async (requestId: string, source: { identity: PendingExecution; execution?: Execution; journal: TurnJournal; persisted?: number[]; recovery?: boolean }, context: RuntimeDiagnosticContext) => {
+    const { identity: { sessionId, turnId, harness }, execution = null, journal, persisted, recovery = false } = source;
+    for (const [id, other] of deliveries) if (other.turnId === turnId) detach(id);
+    const live = persisted || !recovery ? execution?.live : undefined;
+    const delivery = new TurnDelivery({ requestId, journal, live, persisted, signal: disconnected.signal, send: transmit, backlog: () => socket.bufferedAmount });
+    deliveries.set(requestId, { sessionId, turnId, harness, delivery, execution, recovery });
+    if (execution) execution.delivery = delivery;
+    let failure: TurnError;
+    try {
+      if (await delivery.run()) return;
+      await execution?.promise;
+      failure = execution?.failure ?? UNAVAILABLE_ERROR;
+    } catch (error) {
+      if (deliveries.get(requestId)?.delivery !== delivery || disconnected.signal.aborted) return;
+      log("error", "runtime.delivery_failed", { error: serializeDiagnosticError(error) }, context);
+      failure = { type: "turn.error", uncertain: true, message: describeError(error) };
+    }
+    if (deliveries.get(requestId)?.delivery !== delivery) return;
+    detach(requestId);
+    send({ type: "runtime.event", requestId, event: failure });
+    if (execution?.failure && !failure.uncertain) await options.executor.results.undispatch({ sessionId, turnId }).catch(() => undefined);
+  };
+  const deliverSaved = async (requestId: string, identity: PendingExecution, saved: RecoveredResult | typeof NOT_STARTED | null, request: { persisted?: number[]; recovery?: boolean }, context: RuntimeDiagnosticContext) => {
+    if (!saved) send({ type: "runtime.event", requestId, event: UNAVAILABLE_ERROR });
+    else if (saved === NOT_STARTED) send({ type: "runtime.event", requestId, event: NOT_STARTED_ERROR });
+    else await deliver(requestId, { identity, journal: saved.journal, ...request }, context);
   };
   let closeHandled = false;
   let resolveClosed = () => {};
@@ -473,7 +517,7 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
       readyMs: readyAt ? now - readyAt : null,
       lastInboundAgeMs: now - lastHeartbeat,
       bufferedBytes: socket.bufferedAmount,
-      activeExecutions: active.size,
+      activeExecutions: executions.size,
       fatal,
       conflict,
     }, { connectionId });
@@ -488,22 +532,13 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
     if (options.catalog.publish === publishCatalog) options.catalog.publish = null;
     offLimits();
     clearTimeout(limitsTimer);
-    for (const [requestId, execution] of active) {
+    for (const requestId of [...deliveries.keys()]) detach(requestId);
+    for (const execution of executions.values()) {
+      const context = executionContext(connectionId, execution);
       if (executionMustStop) {
-        log("error", "runtime.execution_transport_invalidated", { code: event.code, reason: event.reason }, executionContext(connectionId, execution));
+        log("error", "runtime.execution_transport_invalidated", { code: event.code, reason: event.reason }, context);
         execution.controller.abort();
-      } else if (execution.recovery) {
-        // The server re-asks on the next connection; a stale waiter must not hold a slot or its request id.
-        execution.controller.abort();
-      } else if (!execution.detached) {
-        execution.detached = true;
-        log("warn", "runtime.execution_transport_detached", { code: event.code, reason: event.reason }, executionContext(connectionId, execution));
-        // The server may have stopped asking by the time this finishes; a saved result is announced again.
-        void execution.promise.finally(() => {
-          if (!execution.result || active.get(requestId) !== execution) return;
-          options.announce.current?.({ sessionId: execution.sessionId, turnId: execution.turnId, harness: execution.harness });
-        });
-      }
+      } else if (!execution.result) log("warn", "runtime.execution_transport_detached", { code: event.code, reason: event.reason }, context);
     }
     resolveClosed();
   };
@@ -536,7 +571,7 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         spaceId: options.spaceId,
         token: currentToken,
         capabilities: registered,
-        client: { name: "cli", version: CLI_VERSION, ...(options.refreshCapabilities ? { catalogRefresh: true } : {}), ...(options.onNativeTaskStop ? { taskStop: true } : {}) },
+        client: { name: "cli", version: CLI_VERSION, ...(options.refreshCapabilities ? { catalogRefresh: true } : {}), ...(options.onNativeTaskStop ? { taskStop: true } : {}), durableDelivery: true },
       });
     } catch (error) {
       log("error", "runtime.hello_failed", { error: serializeDiagnosticError(error) });
@@ -566,7 +601,7 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         log("info", "runtime.ready", {
           connectionId,
           durationMs: readyAt - connectedAt,
-          detachedExecutions: [...active.values()].filter((entry) => entry.detached).length,
+          detachedExecutions: executions.size,
         }, { connectionId });
         nativeChannelReady = true;
         capabilitiesFrame = frame.features?.includes("capabilities") === true;
@@ -580,13 +615,13 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         turnRunningFrame = frame.features?.includes("turnRunning") === true;
         publishLimits();
         let recoveryBatch = 0;
-        for await (const executions of options.executor.results.pendingBatches()) {
+        for await (const pending of options.executor.results.pendingBatches()) {
           recoveryBatch += 1;
           log("info", "runtime.recovery_batch_sent", {
             batch: recoveryBatch,
-            count: executions.length,
+            count: pending.length,
           }, { connectionId });
-          send({ type: "runtime.recovery", executions });
+          send({ type: "runtime.recovery", executions: pending });
         }
         return;
       }
@@ -608,8 +643,8 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         const stop = runtimeNativeStopSchema.safeParse(raw);
         if (!stop.success) { log("warn", "runtime.protocol.invalid_native_stop", { error: stop.error.message }, { connectionId }); return; }
         if (stop.data.spaceId !== options.spaceId) return;
-        // A detached execution lost the exchange that carries its turn.abort.
-        for (const entry of active.values()) if (entry.detached && entry.sessionId === stop.data.sessionId && entry.turnId === stop.data.turnId) entry.controller.abort();
+        const execution = executions.get(stop.data.turnId);
+        if (execution?.sessionId === stop.data.sessionId) execution.controller.abort();
         options.onNativeStop?.(stop.data);
         return;
       }
@@ -631,6 +666,22 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         if (settled.data.spaceId === options.spaceId) options.onAskSettled?.(settled.data);
         return;
       }
+      if (raw.type === "runtime.turn.settled") {
+        const settled = runtimeTurnSettledSchema.safeParse(raw);
+        if (!settled.success) { log("warn", "runtime.protocol.invalid_turn_settled", { error: settled.error.message }, { connectionId }); return; }
+        const { spaceId, sessionId, turnId, resolved } = settled.data;
+        if (spaceId !== options.spaceId) return;
+        const execution = executions.get(turnId);
+        if (execution && !execution.result && !resolved) return;
+        try {
+          if (execution) await retire(execution);
+          await options.executor.results.settle(sessionId, turnId, resolved);
+          log("info", "runtime.turn_settled", { resolved }, { connectionId, sessionId, turnId });
+        } catch (error) {
+          log("warn", "runtime.turn_settle_failed", { error: serializeDiagnosticError(error) }, { connectionId, sessionId, turnId });
+        }
+        return;
+      }
       if (raw.type === "runtime.native.result") {
         const result = raw as { requestId?: string; result?: unknown; error?: string };
         const pending = result.requestId ? nativePending.get(result.requestId) : null;
@@ -645,105 +696,55 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         log("debug", "runtime.context_received", {
           messageCount: frame.context.messages.length,
         }, { connectionId });
-        contexts.get(frame.requestId)?.(frame.context);
+        contexts.get(frame.requestId)?.resolve(frame.context);
         contexts.delete(frame.requestId);
         return;
       }
       if (frame.type === "turn.abort") {
         log("info", "runtime.turn_abort_received", undefined, { connectionId, requestId: frame.requestId });
-        active.get(frame.requestId)?.controller.abort();
+        const attached = deliveries.get(frame.requestId);
+        if (attached?.recovery) detach(frame.requestId);
+        else (attached?.execution?.controller ?? unstarted.get(frame.requestId))?.abort();
         return;
       }
+      if (frame.type === "turn.detach") { detach(frame.requestId); return; }
+      if (frame.type === "turn.committed") { deliveries.get(frame.requestId)?.delivery.committed(frame.ordinal); return; }
       if (frame.type === "turn.ack") {
-        const execution = active.get(frame.requestId);
-        if (!execution) return;
-        const context = executionContext(connectionId, execution);
+        const attached = deliveries.get(frame.requestId);
+        if (!attached) return;
+        const context = executionContext(connectionId, attached.execution ?? attached);
+        let answer: RuntimeExecutionEvent = { type: "turn.acknowledged" };
         try {
-          await execution.promise;
-          if (!execution.result) throw new Error("Runtime result is not available");
-          await options.executor.results.acknowledge(execution.sessionId, frame.turnId);
+          await attached.execution?.promise;
+          await options.executor.results.acknowledge(attached.sessionId, frame.turnId);
+          log("info", "runtime.turn_acknowledged", { revision: frame.revision }, context);
         } catch (error) {
-          log("error", "runtime.turn_ack_failed", {
-            revision: frame.revision,
-            error: serializeDiagnosticError(error),
-          }, context);
           // Keep the receipt; the next reconciliation can retry acknowledgement.
-          active.delete(frame.requestId);
-          send({ type: "runtime.event", requestId: frame.requestId, event: { type: "turn.error", message: "Local acknowledgement failed; result retained" } });
-          return;
+          log("error", "runtime.turn_ack_failed", { revision: frame.revision, error: serializeDiagnosticError(error) }, context);
+          answer = { type: "turn.error", message: "Local acknowledgement failed; result retained" };
         }
-        log("info", "runtime.turn_acknowledged", { revision: frame.revision }, context);
-        active.delete(frame.requestId);
-        send({ type: "runtime.event", requestId: frame.requestId, event: { type: "turn.acknowledged" } });
+        detach(frame.requestId);
+        executions.delete(attached.turnId);
+        send({ type: "runtime.event", requestId: frame.requestId, event: answer });
         return;
       }
       if (frame.type === "turn.recover") {
-        const identity = frame.execution;
+        const { requestId, execution: identity, persistedOrdinals: persisted } = frame;
         if (identity.spaceId !== options.spaceId) throw new Error("Invalid Runtime target");
-        const context = executionContext(connectionId, {
-          ...identity,
-          requestId: frame.traceContext?.requestId,
-          traceContext: frame.traceContext,
-        });
-        log("info", "runtime.recovery_requested", undefined, context);
-        const previous = active.get(frame.requestId);
-        if (previous) {
-          if (previous.sessionId !== identity.sessionId || previous.turnId !== identity.turnId || previous.harness !== identity.harness) throw new Error("Runtime recovery identity changed");
-          await previous.promise;
-          await replaySaved(frame.requestId, identity, context);
+        const context = executionContext(connectionId, { ...identity, requestId: frame.traceContext?.requestId, traceContext: frame.traceContext });
+        const execution = executions.get(identity.turnId);
+        log("info", "runtime.recovery_requested", { running: Boolean(execution && !execution.result), persisted: persisted?.length }, context);
+        if (execution && !execution.result && execution.sessionId === identity.sessionId && execution.harness === identity.harness) {
+          if (turnRunningFrame) send({ type: "runtime.event", requestId, event: { type: "turn.running" } });
+          await deliver(requestId, { identity, execution, journal: execution.journal, persisted, recovery: true }, context);
           return;
         }
-        const running = [...active].find(([, entry]) => entry.turnId === identity.turnId && entry.sessionId === identity.sessionId && entry.harness === identity.harness);
-        const recovery: Execution = {
-          ...identity,
-          requestId: frame.traceContext?.requestId,
-          traceContext: frame.traceContext,
-          controller: new AbortController(),
-          promise: Promise.resolve(),
-          recovery: true,
-        };
-        active.set(frame.requestId, recovery);
-        recovery.promise = (async () => {
-          try {
-            if (running) {
-              // A detached execution was not superseded by this host; wait for its result instead of discarding it.
-              if (running[1].detached) {
-                log("info", "runtime.recovery_waiting_detached", { runningRequestId: running[0] }, context);
-                if (turnRunningFrame && !running[1].result) send({ type: "runtime.event", requestId: frame.requestId, event: { type: "turn.running" } });
-                // A recovery the server gave up on must not hold an execution slot until the Turn ends.
-                const stopped = recovery.controller.signal;
-                await Promise.race([running[1].promise, new Promise<void>((resolve) => stopped.addEventListener("abort", () => resolve(), { once: true }))]);
-                stopped.throwIfAborted();
-              } else {
-                running[1].controller.abort();
-                await running[1].promise;
-              }
-              if (active.get(running[0]) === running[1]) active.delete(running[0]);
-            }
-            const saved = await options.executor.results.recover(identity);
-            recovery.controller.signal.throwIfAborted();
-            if (saved === NOT_STARTED) {
-              send({ type: "runtime.event", requestId: frame.requestId, event: NOT_STARTED_ERROR });
-              if (active.get(frame.requestId) === recovery) active.delete(frame.requestId);
-              return;
-            }
-            const last = saved?.events.at(-1);
-            if (!saved || last?.type !== "turn.end") throw new Error("No confirmed result");
-            recovery.result = { session: saved.session, event: last };
-            for (const event of saved.events) send({ type: "runtime.event", requestId: frame.requestId, event });
-          } catch (error) {
-            if (!recovery.controller.signal.aborted) {
-              log("error", "runtime.recovery_failed", { error: serializeDiagnosticError(error) }, context);
-              // Original files and receipts remain available for reconciliation.
-              try {
-                send({ type: "runtime.event", requestId: frame.requestId, event: { type: "turn.error", uncertain: true, message: "Result unavailable; files retained" } });
-              } catch {
-                // The next connection can read the same result.
-              }
-            }
-            if (active.get(frame.requestId) === recovery) active.delete(frame.requestId);
-          }
-        })();
+        const saved = await options.executor.results.recover(identity).catch((error: unknown) => {
+          // Original files and receipts remain available for reconciliation.
+          log("error", "runtime.recovery_failed", { error: serializeDiagnosticError(error) }, context);
+          return null;
+        });
+        await deliverSaved(requestId, identity, saved, { persisted, recovery: true }, context);
         return;
       }
 
@@ -753,12 +754,39 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
         requestId: frame.requestId,
         resumeOnly: frame.resumeOnly === true,
       }, context);
-      const previous = active.get(frame.requestId);
-      if (previous) {
-        if (previous.sessionId !== frame.input.sessionId || previous.turnId !== frame.input.turnId || previous.harness !== frame.input.harness) throw new Error("Runtime execution identity changed");
-        log("info", "runtime.execution_resumed", { detached: previous.detached === true, settled: Boolean(previous.result) }, executionContext(connectionId, frame.input));
-        await previous.promise;
-        await replaySaved(frame.requestId, frame.input, context, frame.requestId);
+      const { requestId, persistedOrdinals: persisted } = frame;
+      const known = executions.get(frame.input.turnId);
+      const waiting = contexts.get(requestId);
+      waiting?.ask();
+      if (waiting && !known) return;
+      if (known) {
+        if (known.sessionId !== frame.input.sessionId || known.harness !== frame.input.harness) throw new Error("Runtime execution identity changed");
+        log("info", "runtime.execution_resumed", { settled: Boolean(known.result), persisted: persisted?.length }, context);
+        if (!known.result) {
+          await deliver(requestId, { identity: frame.input, execution: known, journal: known.journal, persisted }, context);
+          return;
+        }
+      }
+      // Only a request that provably ran nothing may run now; any other is answered from what was saved.
+      const fresh = !known && (unstarted.has(requestId) || (!frame.resumeOnly && !seen.has(requestId)));
+      const controller = new AbortController();
+      if (fresh) unstarted.set(requestId, controller);
+      seen.add(requestId);
+      if (seen.size > 4096) {
+        const oldest = seen.values().next().value;
+        if (oldest) seen.delete(oldest);
+      }
+      let saved: RecoveredResult | typeof NOT_STARTED | null;
+      try { saved = await options.executor.results.recover(frame.input, requestId); }
+      catch (error) {
+        log("error", "runtime.recovery_failed", { error: serializeDiagnosticError(error) }, context);
+        unstarted.delete(requestId);
+        send({ type: "runtime.event", requestId, event: UNAVAILABLE_ERROR });
+        return;
+      }
+      if (!fresh || (saved && saved !== NOT_STARTED)) {
+        unstarted.delete(requestId);
+        await deliverSaved(requestId, frame.input, saved, { persisted }, context);
         return;
       }
       const requestContext = async (executionSignal: AbortSignal) => {
@@ -771,116 +799,90 @@ async function connect(options: ConnectOptions): Promise<ConnectOutcome> {
             clearTimeout(timeout);
             contexts.delete(frame.requestId);
             signal.removeEventListener("abort", abort);
-            reject(new Error("Runtime context request aborted"));
+            reject(new ContextUnavailableError("Runtime context request aborted"));
           };
           const timeout = setTimeout(abort, 60_000);
           signal.addEventListener("abort", abort, { once: true });
-          contexts.set(frame.requestId, (nextContext) => {
+          const ask = () => {
+            try { send({ type: "runtime.event", requestId: frame.requestId, event: { type: "context.required", pendingTurnIds } }); }
+            catch { abort(); }
+          };
+          contexts.set(frame.requestId, { ask, resolve: (nextContext) => {
             clearTimeout(timeout);
             signal.removeEventListener("abort", abort);
             resolve(nextContext);
-          });
-          try {
-            send({ type: "runtime.event", requestId: frame.requestId, event: { type: "context.required", pendingTurnIds } });
-          } catch {
-            abort();
-          }
+          } });
+          ask();
           if (signal.aborted) abort();
         });
       };
-      if ([...active.values()].some((entry) => entry.sessionId === frame.input.sessionId) && !frame.input.context.complete) frame.input.context = await requestContext(options.signal);
-      const repeated = seen.has(frame.requestId);
-      for (const [requestId, entry] of active) {
-        if (entry.sessionId !== frame.input.sessionId) continue;
-        const resolved = frame.input.context.resolvedTurnIds?.includes(entry.turnId);
-        const settled = entry.result && frame.input.context.settledTurnIds?.includes(entry.turnId);
-        if (!resolved && !settled) continue;
-        entry.controller.abort();
-        await entry.promise;
-        active.delete(requestId);
+      const sameSession = () => [...executions.values()].filter((entry) => entry.sessionId === frame.input.sessionId);
+      if (sameSession().length && !frame.input.context.complete) {
+        try { frame.input.context = await requestContext(controller.signal); }
+        catch (error) {
+          if (disconnected.signal.aborted) return;
+          if (!controller.signal.aborted) throw error;
+        }
       }
-      if ([...active.values()].some((entry) => entry.sessionId === frame.input.sessionId) || active.size >= 8) {
-        log("warn", "runtime.turn_rejected_busy", { activeExecutions: active.size }, context);
-        send({ type: "runtime.event", requestId: frame.requestId, event: { type: "turn.error", message: "Local Runtime is busy" } });
+      for (const entry of sameSession()) {
+        const { resolvedTurnIds, settledTurnIds } = frame.input.context;
+        if (resolvedTurnIds?.includes(entry.turnId) || (entry.result && settledTurnIds?.includes(entry.turnId))) await retire(entry);
+      }
+      if (disconnected.signal.aborted) return;
+      unstarted.delete(requestId);
+      if (controller.signal.aborted) {
+        send({ type: "runtime.event", requestId, event: { type: "turn.error", message: "Stopped before the local harness received this message" } });
         return;
       }
-      seen.add(frame.requestId);
-      if (seen.size > 4096) {
-        const oldest = seen.values().next().value;
-        if (oldest) seen.delete(oldest);
+      if (sameSession().length || executions.size >= 8) {
+        log("warn", "runtime.turn_rejected_busy", { activeExecutions: executions.size }, context);
+        send({ type: "runtime.event", requestId, event: { type: "turn.error", message: "Local Runtime is busy" } });
+        return;
       }
-      const controller = new AbortController();
+      const { sessionId, turnId, harness } = frame.input;
+      const { results } = options.executor;
       const execution: Execution = {
-        controller,
-        sessionId: frame.input.sessionId,
-        turnId: frame.input.turnId,
-        harness: frame.input.harness,
+        controller, sessionId, turnId, harness,
         requestId: frame.input.requestId,
         traceContext: frame.input.traceContext,
+        journal: results.journal(turnId),
+        live: new LiveMessages(),
+        delivery: null,
         promise: Promise.resolve(),
       };
-      active.set(frame.requestId, execution);
-      const durableEvents: RuntimeExecutionEvent[] = [];
-      const emit = (value: RuntimeExecutionEvent) => {
-        if (value.type === "message.commit") durableEvents.push(value);
-        // Streaming is best-effort. A detached transport must not cancel local model or tool work;
-        // durable commits and the final result are replayed after reconnect.
-        if (disconnected.signal.aborted || socket.readyState !== WebSocket.OPEN || socket.bufferedAmount > RUNTIME_MAX_FRAME_BYTES) return;
-        try {
-          send({ type: "runtime.event", requestId: frame.requestId, event: value });
-        } catch (error) {
-          if (!disconnected.signal.aborted && socket.readyState === WebSocket.OPEN) throw error;
-        }
+      executions.set(turnId, execution);
+      const emit = (event: RuntimeExecutionEvent) => {
+        execution.live.apply(event);
+        if (event.type === "message.commit") void execution.journal.append(event);
+        else execution.delivery?.stream(event);
       };
       execution.promise = (async () => {
+        let result: HarnessResult | undefined;
         try {
-          const saved = await options.executor.results.recover(frame.input, frame.requestId);
-          if (saved === NOT_STARTED && (frame.resumeOnly || repeated)) {
-            emit(NOT_STARTED_ERROR);
-            active.delete(frame.requestId);
-            return;
-          }
-          if (saved && saved !== NOT_STARTED) {
-            const last = saved.events.at(-1);
-            if (last?.type !== "turn.end") throw new Error("Incomplete saved Runtime result");
-            execution.result = { session: saved.session, event: last };
-            for (const event of saved.events) emit(event);
-            return;
-          }
-          if (frame.resumeOnly || repeated) {
-            emit({ type: "turn.error", message: "Execution outcome is unknown; native files retained, no replay", uncertain: true });
-            active.delete(frame.requestId);
-            return;
-          }
-          const run = () => executeTurn(options.executor, frame.input, emit, controller.signal, frame.requestId, context);
           // Preparation can request context, then fall back once from native archive to DB.
           // These retries precede started(), so they never replay model or tool work.
-          for (let retry = 0; ; retry += 1) {
-            try {
-              execution.result = await run();
-              break;
-            } catch (error) {
+          for (let retry = 0; !result; retry += 1) {
+            try { result = await executeTurn(options.executor, frame.input, emit, controller.signal, requestId, context); }
+            catch (error) {
               if (!(error instanceof ContextRequiredError) || retry >= 2) throw error;
               frame.input.context = await requestContext(controller.signal);
             }
           }
-          await options.executor.results.record(execution.result.session, frame.input, frame.requestId, [...durableEvents, execution.result.event], execution.result.uncertainCleanup);
-          if (execution.result.uncertainCleanup) {
-            log("warn", "runtime.turn_cleanup_pending", { cleanup: execution.result.uncertainCleanup.error }, context);
-          }
-          emit(execution.result.event);
+          await results.record(result.session, frame.input, requestId, [result.event], result.uncertainCleanup);
+          execution.result = result;
+          if (result.uncertainCleanup) log("warn", "runtime.turn_cleanup_pending", { cleanup: result.uncertainCleanup.error }, context);
         } catch (error) {
-          const uncertain = Boolean(execution.result) || frame.resumeOnly === true || error instanceof ProcessCleanupUncertainError;
+          const uncertain = Boolean(result) || error instanceof ProcessCleanupUncertainError;
+          if (error instanceof ContextUnavailableError && !controller.signal.aborted) unstarted.set(requestId, controller);
           log("error", "runtime.turn_failed", { uncertain, error: serializeDiagnosticError(error) }, context);
-          try {
-            emit({ type: "turn.error", message: describeError(error), uncertain });
-            if (!uncertain && socket.readyState === WebSocket.OPEN) await options.executor.results.undispatch(frame.input).catch(() => undefined);
-          } catch {
-            // Native files remain for recovery.
-          }
-          active.delete(frame.requestId);
+          execution.failure = { type: "turn.error", message: describeError(error), uncertain };
+          await execution.journal.seal();
         }
+        if (execution.delivery || executions.get(turnId) !== execution) return;
+        if (execution.failure) executions.delete(turnId);
+        else options.announce.current?.({ sessionId, turnId, harness });
       })();
+      await deliver(requestId, { identity: execution, execution, journal: execution.journal, persisted }, context);
     })().catch((error) => {
       log("error", "runtime.protocol_error", { error: serializeDiagnosticError(error) }, { connectionId });
       closeTransport();

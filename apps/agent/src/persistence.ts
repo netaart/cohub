@@ -1,5 +1,5 @@
 import { resolveWalletMessageEligibility } from "@cohub/core/space-wallet";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, like, sql } from "drizzle-orm";
 import type { ContentBlock, Usage } from "@cohub/protocol/core";
 import type { PersistMessageInput, SessionTurnStatus, TurnSuspension } from "@cohub/protocol/model";
 import type { AgentTurnAbortEvent } from "@cohub/protocol";
@@ -226,6 +226,14 @@ export async function persistUserMessage(input: { spaceId: string; sessionId: st
   if (!persisted.created) return { ok: true, message: record, created: false };
   await publishMessagePersisted(input.spaceId, record);
   return { ok: true, message: record };
+}
+
+export const runtimeMessageKey = (turnId: string, ordinal: number | "%", type: "message.commit" | "turn.end") => `runtime:${turnId}:${ordinal}:${type}`;
+
+export async function persistedRuntimeOrdinals(turnId: string): Promise<number[]> {
+  const rows = await db.select({ key: sessionMessages.idempotencyKey }).from(sessionMessages)
+    .where(and(eq(sessionMessages.turnId, turnId), like(sessionMessages.idempotencyKey, runtimeMessageKey(turnId, "%", "message.commit"))));
+  return rows.map((row) => Number(row.key?.split(":")[2]));
 }
 
 const EMPTY_ASSISTANT_MESSAGE_ERROR = "LLM returned an empty assistant message after streaming completed.";

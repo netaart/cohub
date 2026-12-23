@@ -23,6 +23,8 @@ mock.module("../runtime/context-store.js", { exports: { loadRuntimeContext: asyn
   contexts.push(input); return { revision: input.throughTurnId ? "completed" : "previous", throughTurnId: input.throughTurnId ?? null, messages: [] };
 }, loadSystemPrompt: async () => null } });
 mock.module("../persistence.js", { exports: {
+  persistedRuntimeOrdinals: async () => [],
+  runtimeMessageKey: (turnId: string, ordinal: number, type: string) => `runtime:${turnId}:${ordinal}:${type}`,
   persistBatchUserMessages: async ({ batch }: { batch: ClaimedTurnBatch }) => {
     const { buildUserMessagesForBatch } = await import("../batch.js"); users.push(...buildUserMessagesForBatch(batch));
   },

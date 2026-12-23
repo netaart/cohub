@@ -218,6 +218,8 @@ export const runtimeClientSchema = z.object({
   version: z.string().min(1).max(64),
   catalogRefresh: z.literal(true).optional(),
   taskStop: z.literal(true).optional(),
+  /** Resumes a Turn from what the server persisted, and understands `turn.committed`, `turn.detach` and `runtime.turn.settled`. */
+  durableDelivery: z.literal(true).optional(),
 });
 export type RuntimeClient = z.infer<typeof runtimeClientSchema>;
 
@@ -383,9 +385,12 @@ const runtimeContextSchema = z.object({ complete: z.boolean().optional(), revisi
   stopReason: z.string().nullable().optional(), errorMessage: z.string().nullable().optional(), meta: z.record(z.string(), z.unknown()).nullable().optional(),
 })), archive: harnessArchiveSchema.nullable().optional(), resolvedTurnIds: z.array(id).max(LOCAL_HARNESSES.length).optional(), settledTurnIds: z.array(id).max(LOCAL_HARNESSES.length).optional() });
 
+/** Ordinals of the Turn's messages the server already holds. Present only when it also confirms each later one with `turn.committed`. */
+const persistedOrdinals = z.array(ordinal).max(100_000).optional();
+
 export const runtimeCommandSchema = z.discriminatedUnion("type", [
-  z.object({ type: z.literal("turn.recover"), requestId: id, execution: z.object({ spaceId: id, sessionId: id, turnId: id, harness: localHarnessSchema }), traceContext: runtimeTraceContextSchema.optional() }),
-  z.object({ type: z.literal("turn.start"), requestId: id, resumeOnly: z.boolean().optional(), input: z.object({
+  z.object({ type: z.literal("turn.recover"), requestId: id, persistedOrdinals, execution: z.object({ spaceId: id, sessionId: id, turnId: id, harness: localHarnessSchema }), traceContext: runtimeTraceContextSchema.optional() }),
+  z.object({ type: z.literal("turn.start"), requestId: id, resumeOnly: z.boolean().optional(), persistedOrdinals, input: z.object({
     spaceId: id, sessionId: id, turnId: id, userMessageId: id, harness: localHarnessSchema,
     messages: z.array(z.object({ turnId: id, userMessageId: id, userId: z.string().nullable(), content })).min(1).max(RUNTIME_MAX_BATCH_MESSAGES),
     context: runtimeContextSchema,
@@ -402,6 +407,8 @@ export const runtimeCommandSchema = z.discriminatedUnion("type", [
   }, "Runtime batch owner or message identity mismatch") }),
   z.object({ type: z.literal("session.context"), requestId: id, context: runtimeContextSchema }),
   z.object({ type: z.literal("turn.abort"), requestId: id }),
+  z.object({ type: z.literal("turn.detach"), requestId: id }),
+  z.object({ type: z.literal("turn.committed"), requestId: id, ordinal }),
   z.object({ type: z.literal("turn.ack"), requestId: id, revision: z.string(), turnId: id }),
 ]);
 export type RuntimeCommand = z.infer<typeof runtimeCommandSchema>;

@@ -1,5 +1,5 @@
 import { createAgentTurnsQueue, enqueueRuntimeRecovery } from "@cohub/infra/agent-queue";
-import { AGENT_TURN_ABORT_CHANNEL, TASK_RUN_STOP_CHANNEL, type TaskRunStopEvent, RUNTIME_APPROVAL_CHANNEL, RUNTIME_ASK_CHANNEL, RUNTIME_HANDOFF_GRACE_MS, runtimeHandoffKey, RUNTIME_CATALOG_REFRESH_CHANNEL, runtimeCatalogRefreshSchema, runtimeApprovalDecisionSchema, runtimeAskSettledSchema, runtimeRegistrationKey, type RuntimeRegistration } from "@cohub/protocol";
+import { AGENT_TURN_ABORT_CHANNEL, TASK_RUN_STOP_CHANNEL, type TaskRunStopEvent, RUNTIME_APPROVAL_CHANNEL, RUNTIME_ASK_CHANNEL, RUNTIME_TURN_SETTLED_CHANNEL, RUNTIME_HANDOFF_GRACE_MS, runtimeHandoffKey, RUNTIME_CATALOG_REFRESH_CHANNEL, runtimeCatalogRefreshSchema, runtimeApprovalDecisionSchema, runtimeAskSettledSchema, runtimeTurnSettledSchema, runtimeRegistrationKey, type RuntimeRegistration } from "@cohub/protocol";
 import { createLogger } from "@cohub/infra/logging";
 import { authorizeLocalSandbox } from "../api-client.js";
 import { gatewayConfig } from "../config.js";
@@ -73,7 +73,7 @@ export async function startRuntimeStopSubscriber() {
   const client = createPubSubRedisClient();
   stopSubscriber = client;
   if (client.status === "wait") await client.connect();
-  await client.subscribe(AGENT_TURN_ABORT_CHANNEL, TASK_RUN_STOP_CHANNEL, RUNTIME_APPROVAL_CHANNEL, RUNTIME_ASK_CHANNEL, RUNTIME_CATALOG_REFRESH_CHANNEL);
+  await client.subscribe(AGENT_TURN_ABORT_CHANNEL, TASK_RUN_STOP_CHANNEL, RUNTIME_APPROVAL_CHANNEL, RUNTIME_ASK_CHANNEL, RUNTIME_TURN_SETTLED_CHANNEL, RUNTIME_CATALOG_REFRESH_CHANNEL);
   client.on("message", (channel, message) => {
     if (channel === TASK_RUN_STOP_CHANNEL) {
       try {
@@ -85,6 +85,11 @@ export async function startRuntimeStopSubscriber() {
     if (channel === RUNTIME_CATALOG_REFRESH_CHANNEL) {
       try { relay.refreshCatalog(runtimeCatalogRefreshSchema.parse(JSON.parse(message))); }
       catch (error) { logger.warn("runtime.catalog.refresh_failed", { error }); }
+      return;
+    }
+    if (channel === RUNTIME_TURN_SETTLED_CHANNEL) {
+      try { relay.settle(runtimeTurnSettledSchema.parse(JSON.parse(message))); }
+      catch (error) { logger.warn("runtime.turn.settled_invalid", { error }); }
       return;
     }
     if (channel === RUNTIME_APPROVAL_CHANNEL || channel === RUNTIME_ASK_CHANNEL) {

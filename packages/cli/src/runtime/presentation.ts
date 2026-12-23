@@ -22,7 +22,7 @@ const messages: Record<string, string> = {
   "runtime.turn_failed": "Turn failed; local files retained",
   "runtime.turn_cleanup_pending": "Turn result saved; tool cleanup still unconfirmed",
   "runtime.connection_failed": "Connection attempt failed; retrying",
-  "runtime.execution_transport_detached": "Execution continues locally; result replays after reconnect",
+  "runtime.execution_transport_detached": "Execution continues locally; progress resumes after reconnect",
   "runtime.execution_transport_invalidated": "Execution interrupted; outcome needs reconciliation",
   "archive.upload_pending": "Archive upload pending; local data retained",
   "native.sync_pending": "Native sync pending; the native file is the record and is retried",

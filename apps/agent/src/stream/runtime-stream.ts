@@ -7,6 +7,7 @@ export function createRuntimeStream(
   identity: { spaceId: string; sessionId: string; turnId: string; userMessageId: string },
   publish: (event: SessionStreamEvent) => Promise<void>,
   onError: (error: unknown) => void = () => {},
+  baseSequence = 0,
 ) {
   const messages = new Map<number, { sequence: number; blocks: Map<number, ContentBlock>; dirty: boolean; replace: boolean; resync: boolean }>();
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -43,7 +44,7 @@ export function createRuntimeStream(
   }
   function apply(event: RuntimeExecutionEvent) {
     if (event.type === "message.start") {
-      if (!messages.has(event.ordinal)) messages.set(event.ordinal, { sequence: 0, blocks: new Map(), dirty: false, replace: false, resync: false });
+      if (!messages.has(event.ordinal)) messages.set(event.ordinal, { sequence: baseSequence, blocks: new Map(), dirty: false, replace: false, resync: baseSequence > 0 });
       return;
     }
     if (event.type !== "text.delta" && event.type !== "content.replace") return;
