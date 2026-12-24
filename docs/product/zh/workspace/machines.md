@@ -96,7 +96,7 @@ cohub machine cp gpu:~/projects/result.mp4 ./
 只有机主能开启这两项。
 
 - **端口：** 像使用内网穿透（tunnel）一样，从任何地方打开电脑 `localhost` 上的服务，例如带热更新的开发服务、文件管理器或管理后台。在 **资源库 → 机器** 选择 **端口**，输入端口（例如 `5173`）后打开。CLI 中可用 `cohub machine allow-port 5173 -m <机器>` 和 `cohub machine ports <机器>`。支持所有 HTTP 请求和 WebSocket。每个端口有自己的公网网址，固定不变，在你关闭端口之前一直有效：任何人拿到网址都能直接访问，无需登录 Cohub，所以只公开自带登录或可以公开的服务。点端口旁的 ✕，或用 `cohub machine disallow-port` 会立即关闭它。
-- **查看屏幕：** 配对后默认开启，除非配对时加了 `--no-display`。可以刷新主屏快照、点击位置或向当前焦点输入文字。需要系统允许截屏和输入：macOS 上请在系统设置中允许「屏幕录制」和「辅助功能」，Linux 需要 X11 会话。只有在那台电脑上才能更改：`cohub machine display disable` 关闭，`cohub machine display enable` 开启。此前配对的电脑保持关闭，需要在那台电脑上开启。
+- **查看屏幕：** 配对后默认开启，除非配对时加了 `--no-display`。可以刷新主屏快照、点击位置或向当前焦点输入文字。需要系统允许截屏和输入：macOS 上请在系统设置中允许「屏幕录制」和「辅助功能」，Linux 需要 X11 会话，或 niri、Sway、Hyprland 等 Wayland 合成器（暂不支持 Wayland 下的 GNOME 和 KDE）。只有在那台电脑上才能更改：`cohub machine display disable` 关闭，`cohub machine display enable` 开启。此前配对的电脑保持关闭，需要在那台电脑上开启。
 
 ## 共享机器
 

@@ -545,10 +545,10 @@ Both need Android 14 and phone control, set up once by pairing with Wireless deb
 人在 Web 端通过 WebRTC 查看和操作，Agent 以计划（act）操作。两者都需要 Android 14 和“手机操作”，只需与无线调试配对一次。详见 [Displays](displays.md#android)。
 
 On a computer, `cohub runtime up --display` shares its screen the same way (macOS, Windows, or Linux with
-X11; asking first unless `--yes`), and `--display xvfb[:WxH]` gives a headless Linux machine a
+X11 or a wlroots-style Wayland compositor; asking first unless `--yes`), and `--display xvfb[:WxH]` gives a headless Linux machine a
 virtual screen that programs started in the Space draw on.
 
-在电脑上，`cohub runtime up --display` 以同样方式共享屏幕（macOS、Windows，或使用 X11 的 Linux；除非传入 `--yes`，否则会先询问），
+在电脑上，`cohub runtime up --display` 以同样方式共享屏幕（macOS、Windows，或使用 X11、niri / Sway / Hyprland 等 Wayland 合成器的 Linux；除非传入 `--yes`，否则会先询问），
 `--display xvfb[:WxH]` 则为无界面的 Linux 机器启动一块虚拟屏，Space 中启动的程序都画在上面。
 
 ## Direct access / 本机直连

@@ -16,10 +16,11 @@ export async function requestDisplay(transport: HttpTransport, machine: DisplayT
     method: input ? "POST" : "GET", headers, body: input ? JSON.stringify(input) : undefined, redirect: "error", signal,
   });
   if (!response.ok) {
+    const reason = response.headers.get("content-type")?.startsWith("text/plain") ? (await response.text()).trim().slice(0, 300) : "";
     const message = response.status === 403 ? "Screen control is off. Run `cohub machine display enable` on that computer"
       : response.status === 400 ? "Check coordinates (0..1) or text (1..4096 characters)"
       : response.status === 409 ? "Screen is busy; try again"
-      : "Screen unavailable. Check the machine, desktop session and permissions";
+      : reason || "Screen unavailable. Check the machine, desktop session and permissions";
     throw new HttpError(message, response.status, null);
   }
   return response;

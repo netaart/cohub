@@ -368,7 +368,7 @@ cohub spaces displays act --actions actions.json
 cohub spaces displays record start
 ```
 
-坐标是最近一次 `capture` 的像素。屏幕提供元素树时，`tree` 给出的名称和引用更精确。macOS 上运行 Runtime 的终端需要「屏幕录制」权限，操作屏幕还需要「辅助功能」权限；Linux 需要 X11 会话。
+坐标是最近一次 `capture` 的像素。屏幕提供元素树时，`tree` 给出的名称和引用更精确。macOS 上运行 Runtime 的终端需要「屏幕录制」权限，操作屏幕还需要「辅助功能」权限；Linux 需要 X11 会话，或 niri、Sway、Hyprland 等 Wayland 合成器。
 
 `cohub desktop open` 在发起当前对话的 Cohub 桌面里打开文件或 App，也可以调用 App 暴露的方法：
 

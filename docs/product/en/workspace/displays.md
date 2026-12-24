@@ -14,7 +14,7 @@ A Space can receive live displays from three runtime environments. Media streams
 | --- | --- | --- | --- |
 | **Android phone (with phone control)** | Space Runtime menu → **Set up phone control** (one-time setup on Android 14+) | Shares the phone screen with no per-session recording prompt; injects touch, key, and accessibility actions | Yes — `cohub spaces displays start` creates an isolated **agent screen** while you keep using your phone |
 | **Android phone (without phone control)** | Space Runtime menu → **Share screen** | Prompts for full-screen recording consent each session; input runs through Android Accessibility | No — only the phone's own screen; no app launching or clipboard paste |
-| **Local desktop** | `cohub runtime up --display` (default `auto` when a screen is available) or `--display xvfb:1920x1080`; or toggle from the desktop app | Streams the main display (macOS), primary monitor (Windows), or `$DISPLAY` (Linux) | Yes, on Linux/headless hosts via `xvfb[:WIDTHxHEIGHT]` (default `1280x800`) |
+| **Local desktop** | `cohub runtime up --display` (default `auto` when a screen is available) or `--display xvfb:1920x1080`; or toggle from the desktop app | Streams the main display (macOS), primary monitor (Windows), or the desktop session (Linux: X11, niri, Sway, Hyprland) | Yes, on Linux/headless hosts via `xvfb[:WIDTHxHEIGHT]` (default `1280x800`) |
 | **Cloud Sandbox** | Space header screen button → **Start virtual screen**, or `cohub spaces displays start` | Streams an on-demand Xvfb virtual screen (default `1280x800`) with an AT-SPI accessibility bus | Yes — nothing runs until started; processes launched afterward inherit `DISPLAY` |
 
 ### Android phone
@@ -28,7 +28,7 @@ A Space can receive live displays from three runtime environments. Media streams
 Start a Local Runtime with display sharing enabled:
 
 ```bash
-# Auto-detect the local screen (main display on macOS, primary monitor on Windows, $DISPLAY on Linux)
+# Auto-detect the local screen (main display on macOS, primary monitor on Windows, the desktop session on Linux)
 cohub runtime up --display
 
 # Start a headless virtual display at a specific resolution (Linux with Xvfb)
@@ -41,6 +41,7 @@ cohub runtime up --no-display
 - **macOS permissions:** Live viewing and screenshots require **System Settings → Privacy & Security → Screen Recording** for the terminal or app running the Runtime. Interactive input and reading the front window's element tree also require **Accessibility**. After granting permissions, restart the Runtime.
 - **Linux accessibility:** Element trees read over AT-SPI (`AT_SPI_BUS_ADDRESS` or the desktop session's `org.a11y.Bus`). Start Chrome with `--force-renderer-accessibility` if agents need to read its UI tree (for web pages inside a Sandbox browser, `agent-browser` over CDP is more precise).
 - **Video encoders:** Live streaming uses native ScreenCaptureKit + VideoToolbox on macOS 12.3+, Media Foundation on Windows (Windows N editions fall back to `ffmpeg`), and `ffmpeg` (`libx264` / `h264_videotoolbox`) elsewhere. If no encoder is installed on a desktop, agents can still capture screenshots, read element trees, and send input; only live video viewing needs an encoder.
+- **Linux on Wayland:** Works with niri, Sway, Hyprland and other compositors that offer the wlroots protocols, not with GNOME or KDE. Agents take screenshots and send mouse and keyboard input; live video, recording and element trees are not available yet. `--display wayland:DP-1` shares another monitor. niri does not run its own shortcuts from remote keys.
 - **Desktop app toggle:** Desktop apps can toggle screen sharing for one Space at a time without restarting the Runtime, prompting for consent each time.
 
 ### Cloud Sandbox virtual display
