@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -84,7 +85,11 @@ func readDisplayInput(body io.Reader) (display.InputBatch, bool) {
 
 func (d *machineDisplay) serve(w http.ResponseWriter, r *http.Request) {
 	const disabled = "Screen control is off. Run `cohub machine display enable` on this computer"
-	const unavailable = "Screen unavailable. Check the desktop session and screen capture permissions"
+	const unavailable = "Screen unavailable"
+	fail := func(status int, message string, err error) {
+		d.logger.Warn("screen request failed", slog.String("action", r.URL.Path), slog.String("error", err.Error()))
+		http.Error(w, message+": "+err.Error(), status)
+	}
 	if !d.enabled() {
 		http.Error(w, disabled, http.StatusForbidden)
 		return
@@ -110,7 +115,7 @@ func (d *machineDisplay) serve(w http.ResponseWriter, r *http.Request) {
 	joinDesktop(r.Context())
 	dial, err := display.DialerFor(d.spec, d.logger)
 	if err != nil {
-		http.Error(w, unavailable, http.StatusServiceUnavailable)
+		fail(http.StatusServiceUnavailable, unavailable, err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
@@ -129,7 +134,7 @@ func (d *machineDisplay) serve(w http.ResponseWriter, r *http.Request) {
 	select {
 	case batch.Display = <-ready:
 	case <-ctx.Done():
-		http.Error(w, unavailable, http.StatusServiceUnavailable)
+		fail(http.StatusServiceUnavailable, unavailable, errors.New("the desktop session shared no screen in time"))
 		return
 	}
 	if !d.enabled() {
@@ -138,7 +143,7 @@ func (d *machineDisplay) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Method == http.MethodPost {
 		if err := hub.Input(ctx, batch, display.InputLive); err != nil {
-			http.Error(w, "Could not send input. Check accessibility permissions", http.StatusBadGateway)
+			fail(http.StatusBadGateway, "Could not send input", err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -146,7 +151,7 @@ func (d *machineDisplay) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	shot, err := hub.Capture(ctx, display.CaptureParams{Display: batch.Display, MaxSize: 1920, Quality: 85})
 	if err != nil {
-		http.Error(w, unavailable, http.StatusServiceUnavailable)
+		fail(http.StatusServiceUnavailable, unavailable, err)
 		return
 	}
 	if !d.enabled() {
@@ -155,7 +160,7 @@ func (d *machineDisplay) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	image, err := base64.StdEncoding.DecodeString(shot.Data)
 	if err != nil {
-		http.Error(w, unavailable, http.StatusBadGateway)
+		fail(http.StatusBadGateway, unavailable, err)
 		return
 	}
 	w.Header().Set("Content-Type", shot.MimeType)

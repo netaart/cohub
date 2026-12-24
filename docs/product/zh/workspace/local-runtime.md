@@ -69,7 +69,7 @@ cohub runtime up -d --yes
 其他启动行为：
 
 - **后台无感升级：** 后台 Runtime 检测到新版 CLI 安装（除非设置 `COHUB_CLI_AUTO_UPDATE=0`），或收到新版 `cohub runtime up` / 桌面应用的升级请求时，会等待空闲（无进行中的 Turn、原生运行、历史导入、文件桥命令、未确认结果或按需屏幕共享），拉起新版本监督器就绪后再交接同一个 Runtime ID，Space 不会掉线。前台 Runtime 不会被自动替换。
-- **屏幕共享参数：** 传 `--display [screen]` 可共享电脑屏幕（支持 macOS、Windows 和 X11 环境的 Linux；未传 `--yes` 时会先询问），或在无界面 Linux 上用 `--display xvfb[:WIDTHxHEIGHT]` 启动虚拟屏；传 `--no-display` 可关闭并跳过确认。
+- **屏幕共享参数：** 传 `--display [screen]` 可共享电脑屏幕（支持 macOS、Windows，以及使用 X11、niri、Sway 或 Hyprland 的 Linux；未传 `--yes` 时会先询问），或在无界面 Linux 上用 `--display xvfb[:WIDTHxHEIGHT]` 启动虚拟屏；传 `--no-display` 可关闭并跳过确认。
 - **自带 `cohub` 到 `PATH`：** Runtime 会把自己的 CLI 启动器（`~/.cache/cohub/cli/<hash>/cohub`）追加到 `PATH` 末尾，确保工具总能调用 `cohub`，同时不覆盖本机 `PATH` 中原本排在前面的 `cohub`。
 
 ## 本地 Harness、审批模式与 Fast 档位

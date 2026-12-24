@@ -3,6 +3,7 @@
 package display
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"log/slog"
@@ -23,15 +24,19 @@ func platformDialer(spec string, logger *slog.Logger) (Dialer, error) {
 	kind, arg, _ := strings.Cut(spec, ":")
 	switch kind {
 	case "auto":
-		if os.Getenv("WAYLAND_DISPLAY") != "" && os.Getenv("DISPLAY") == "" {
-			return nil, fmt.Errorf("Wayland sessions are not supported yet; log in with an X11 session")
+		// A Wayland session sets DISPLAY too, for the X11 apps in it, but that
+		// one shows neither its screen nor the other apps.
+		if os.Getenv("WAYLAND_DISPLAY") != "" {
+			return waylandDialer("", logger)
 		}
 		if os.Getenv("DISPLAY") == "" {
-			return nil, fmt.Errorf("no X11 display: DISPLAY is not set")
+			return nil, fmt.Errorf("no desktop session: neither WAYLAND_DISPLAY nor DISPLAY is set")
 		}
 		return x11Dialer("", hostName(), logger), nil
 	case "x11":
 		return x11Dialer(arg, hostName(), logger), nil
+	case "wayland":
+		return waylandDialer(arg, logger)
 	case "xvfb":
 		dial, _, err := startVirtual(arg, logger)
 		return dial, err
@@ -44,11 +49,24 @@ func x11Dialer(display, name string, logger *slog.Logger) Dialer {
 	return screenDialer("x11", func() (Screen, error) { return openX11(display, name) }, logger)
 }
 
+// waylandDialer opens the session once up front, so a compositor that cannot
+// share its screen says so right away.
+func waylandDialer(output string, logger *slog.Logger) (Dialer, error) {
+	display := cmp.Or(os.Getenv("WAYLAND_DISPLAY"), "wayland-0")
+	open := func() (Screen, error) { return openWayland(display, output, hostName()) }
+	screen, err := open()
+	if err != nil {
+		return nil, err
+	}
+	_ = screen.Close()
+	return screenDialer("wayland", open, logger), nil
+}
+
 // virtualAvailable offers virtual screens to headless machines only, so a
 // desktop session keeps its DISPLAY.
 func virtualAvailable() bool {
 	_, err := exec.LookPath("Xvfb")
-	return err == nil && os.Getenv("DISPLAY") == ""
+	return err == nil && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
 }
 
 func startVirtual(size string, logger *slog.Logger) (Dialer, func(), error) {
