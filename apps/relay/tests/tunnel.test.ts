@@ -182,7 +182,7 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
     worker = await unstable_startWorker({
       config: fileURLToPath(new URL("../wrangler.toml", import.meta.url)),
       bindings: { RELAY_TOKEN_SECRET: { type: "plain_text", value: SECRET }, API_URL: { type: "plain_text", value: api.url } },
-      dev: { server: { port: 0 }, inspector: false, logLevel: "none" },
+      dev: { server: { port: 0 }, persist: false, inspector: false, logLevel: "none" },
     });
     base = await worker.url;
 
