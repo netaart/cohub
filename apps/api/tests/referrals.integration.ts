@@ -32,8 +32,8 @@ const invite = async (inviter: string, count: number) => {
   const results = await Promise.all(invitees.map((invitee) => claimReferral(code, user(invitee))));
   return { code, invitees, results };
 };
-const pay = (userId: string, paidAmountUsd: number, paidAt = new Date()) =>
-  qualifyReferralPayment({ userId, paidAt, productKey: "addon", paidAmountUsd });
+const pay = (userId: string, paidAmountUsd: number, paidAt = new Date(), productKey = "addon") =>
+  qualifyReferralPayment({ userId, paidAt, productKey, paidAmountUsd });
 const statusOf = async (invitee: string) =>
   (await getReferralDashboard(invitee)).received?.status;
 
@@ -96,4 +96,19 @@ test("only a first payment made between claiming and the deadline qualifies", as
   // A delivery retried after the deadline still counts the payment made before it.
   await pay(delayed, 10, new Date(now - 2 * 60_000));
   assert.equal(await statusOf(delayed), "qualified");
+});
+
+test("gift card shell orders do not settle referrals, while a later self-payment still qualifies", async () => {
+  const { invitees } = await invite("gift-guard", 2);
+  const [giftOnly = "", giftThenSelf = ""] = invitees;
+  const paidAt = new Date();
+
+  await pay(giftOnly, 10, paidAt, "studio_credit_gift_usd10_v1");
+  await pay(giftOnly, 500, new Date(paidAt.getTime() + 1000), "studio_credit_gift_usd500_v1");
+  assert.equal(await statusOf(giftOnly), "pending");
+
+  await pay(giftThenSelf, 10, paidAt, "studio_credit_gift_usd10_v1");
+  assert.equal(await statusOf(giftThenSelf), "pending");
+  await pay(giftThenSelf, 10, new Date(paidAt.getTime() + 2000), "studio_credits_pack_1000_v1");
+  assert.equal(await statusOf(giftThenSelf), "qualified");
 });

@@ -158,6 +158,7 @@ export async function qualifyReferralPayment(payment: BillingPayment) {
     db,
     inviteeUserId: payment.userId,
     paidAt: payment.paidAt,
+    productKey: payment.productKey,
     amountUsd: () => billingOperations.getPaymentAmountUsd(payment),
   });
   if (referral?.status !== "qualified") return referral;

@@ -1,5 +1,6 @@
 export {
   expireReferralClaims,
+  isReferralQualifyingProductKey,
   referralClaimExpiresAt,
   REFERRAL_CLAIM,
 } from "./claims.js";

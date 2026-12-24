@@ -3,7 +3,7 @@ import type { BillingOperations } from "@cohub/billing";
 import { referrals, type ReferralStatus } from "@cohub/db";
 import { and, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 import type { PostgresJsDatabase } from "drizzle-orm/postgres-js";
-import { REFERRAL_CLAIM } from "./claims.js";
+import { isReferralQualifyingProductKey, REFERRAL_CLAIM } from "./claims.js";
 
 export const REFERRAL_REWARD_LEASE_MS = 5 * 60_000;
 export const REFERRAL_REWARD_RETRY_COOLDOWN_MS = 5 * 60_000;
@@ -28,6 +28,7 @@ export type QualifyReferralInput = {
   db: ReferralsDb;
   inviteeUserId: string;
   paidAt: Date;
+  productKey: string;
   amountUsd: () => Promise<number>;
 };
 
@@ -264,9 +265,10 @@ export async function rewardQualifiedReferral(
   return updated ?? (await loadReferralById(db, current.id));
 }
 
-/** Settle the invitee's referral on their first payment: qualified at or above the minimum, otherwise ineligible. */
+/** Settle the invitee's referral on their first qualifying self-payment: qualified at or above the minimum, otherwise ineligible. */
 export async function qualifyReferral(input: QualifyReferralInput): Promise<ReferralRow | null> {
-  const { db, inviteeUserId, paidAt, amountUsd } = input;
+  const { db, inviteeUserId, paidAt, productKey, amountUsd } = input;
+  if (!isReferralQualifyingProductKey(productKey)) return loadReferralByInvitee(db, inviteeUserId);
   const current = await loadReferralByInvitee(db, inviteeUserId);
   if (!current?.expiresAt || !UNSETTLED_STATUSES.includes(current.status) || paidAt >= current.expiresAt) return current;
 

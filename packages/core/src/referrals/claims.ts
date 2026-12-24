@@ -9,6 +9,11 @@ export const REFERRAL_CLAIM = {
   minFirstPaymentUsd: 8,
 } as const;
 
+const NON_QUALIFYING_GIFT_PRODUCT_KEY_PREFIX = "studio_credit_gift_";
+
+export const isReferralQualifyingProductKey = (productKey: string): boolean =>
+  !productKey.startsWith(NON_QUALIFYING_GIFT_PRODUCT_KEY_PREFIX);
+
 export const referralClaimExpiresAt = (claimedAt: Date) =>
   new Date(claimedAt.getTime() + REFERRAL_CLAIM.paymentWindowDays * DAY_MS);
 
