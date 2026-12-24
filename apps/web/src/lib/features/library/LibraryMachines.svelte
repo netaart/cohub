@@ -63,7 +63,7 @@ function navigate(href: string) {
 		{#if showList}
 			<MachinesList {machines} {shared} selectedId={null} loading={false} {locale} variant="page" />
 		{:else}
-			<div class="mx-auto w-full max-w-2xl px-4 pb-12 sm:px-6 {showBack ? 'pt-4' : 'pt-6 sm:pt-10'}">
+			<div class="mx-auto w-full px-4 pb-12 sm:px-8 {selected || account.machines.loading ? 'max-w-5xl' : 'max-w-2xl'} {showBack ? 'pt-4' : 'pt-6 sm:pt-8'}">
 				{#if showBack}
 					<a href={MACHINES_HREF} class="-ml-1.5 mb-3 inline-flex h-8 items-center gap-1 rounded-[5px] px-1.5 text-[12px] text-text-tertiary hover:bg-bg-hover hover:text-text-secondary">
 						<ArrowLeft class="h-3.5 w-3.5" />{m.library_machines({}, { locale })}

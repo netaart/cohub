@@ -44,7 +44,7 @@ cohub machine serve ./project            # a new Space named after the folder
 cohub machine serve ./project -s <space> # an existing local Space
 ```
 
-Each folder serves one Space. A folder linked by `cohub runtime up` keeps its Space; stop that Runtime with `cohub runtime down` first. The Space shows as **Serving** in Library → Machines while the machine is online; **Can't open folder** shows the reason, such as a folder that was moved or one the computer has not allowed.
+Each folder serves one Space. A folder linked by `cohub runtime up` keeps its Space; stop that Runtime with `cohub runtime down` first. In Library → Machines the Space has a green dot (**Serving**) while the machine is online; **Can't open folder** shows the reason, such as a folder that was moved or one the computer has not allowed.
 
 A computer serves only folders allowed on it. As its owner, you allow a folder by serving it, from the page or with `cohub machine serve`, also from another device with `-m <machine>`. People you share the computer with can only use folders you already allowed. This limits which folders Cohub opens as Spaces; commands the agent runs are not confined to them.
 
@@ -78,11 +78,11 @@ The command runs on that computer, in the home folder of the user it runs Cohub 
 
 With `--async`, `cohub run` prints the Task Run ID and returns. `cohub tasks get <id>` shows how it ended and `cohub tasks stop <id>` stops it. A command an agent runs from a Chat shows among that Space's tasks, and the Chat hears when it ends.
 
-In **Library → Machines**, enter `ls` and choose **Run**. Select a command to see all of it with its output, or stop it there. `cohub machine ls` lists names and availability for your machines and those shared with you. An authorized Chat agent can use it too. The computer keeps logs for the last 100 runs, up to 1 GiB each. Cohub keeps the last 64 KiB for when the computer is offline.
+Open the machine in **Library → Machines**, enter `ls` under **Commands** and choose **Run**. Select a command to see all of it with its output. You can also stop it, or put it back in the field to use again. `cohub machine ls` lists names and availability for your machines and those shared with you. An authorized Chat agent can use it too. The computer keeps logs for the last 100 runs, up to 1 GiB each. Cohub keeps the last 64 KiB for when the computer is offline.
 
 ## Transfer a file
 
-No Space is needed. Choose **Transfer a file** or use the CLI. The folder must be allowed; if it is not yet, the page offers to allow it:
+No Space is needed. Choose **Transfer a file**, where you can browse to the folder to upload to, or use the CLI. The folder must be allowed; if it is not yet, the page offers to allow it:
 
 ```bash
 cohub machine cp ./scene.blend gpu:~/projects/
@@ -95,8 +95,8 @@ Copy one regular file at a time. Existing files are never replaced. Use absolute
 
 Only the owner can turn these on.
 
-- **Ports:** open a server on the computer's `localhost` from anywhere, as through a tunnel: a dev server with hot reload, a file manager, an admin page. In **Library → Machines**, choose **Ports**, enter a port such as `5173` and open it. In the CLI, use `cohub machine allow-port 5173 -m <machine>` and `cohub machine ports <machine>`. All HTTP requests and WebSockets work. Each port has its own public address, which stays the same and works until you close the port: anyone with it can open the port without signing in to Cohub, so open only what has its own login or may be public. The ✕ beside a port or `cohub machine disallow-port` closes it at once.
-- **View screen:** on from pairing, unless you passed `--no-display`. Refresh the primary screen snapshot, click a point or type into the focused field. The system must allow capture and input: on macOS, allow Screen Recording and Accessibility in System Settings; Linux needs an X11 session or a Wayland compositor such as niri, Sway or Hyprland (not GNOME or KDE on Wayland). Only the computer itself can change this, with `cohub machine display disable` and `cohub machine display enable`. Computers paired before this was on by default stay off until you enable it there.
+- **Ports:** open a server on the computer's `localhost` from anywhere, as through a tunnel: a dev server with hot reload, a file manager, an admin page. In **Library → Machines**, enter a port such as `5173` under **Public ports**, choose **Make public** and open the address it lists. In the CLI, use `cohub machine allow-port 5173 -m <machine>` and `cohub machine ports <machine>`. All HTTP requests and WebSockets work. Each port has its own public address, which stays the same and works until you close the port: anyone with it can open the port without signing in to Cohub, so open only what has its own login or may be public. Closing it in the port's ⋯ menu or with `cohub machine disallow-port` works at once.
+- **View screen:** on from pairing, unless you passed `--no-display`. Opening the machine shows its primary screen. It updates every few seconds, faster after you click or type, and pauses while the page is out of sight or untouched for two minutes. Click on the picture, type into the focused field, or view it full screen. The system must allow capture and input: on macOS, allow Screen Recording and Accessibility in System Settings; Linux needs an X11 session or a Wayland compositor such as niri, Sway or Hyprland (not GNOME or KDE on Wayland). Only the computer itself can change this, with `cohub machine display disable` and `cohub machine display enable`. Computers paired before this was on by default stay off until you enable it there.
 
 ## Share a machine
 
@@ -105,7 +105,7 @@ cohub machine share <machine> @alex     # asks first; --yes skips the question
 cohub machine unshare <machine> @alex
 ```
 
-You can also choose **Share** on the machine in Library → Machines. Sharing needs a username, set in General settings: the people you share with see the machine as `<your username>/<machine>`.
+You can also open the machine in Library → Machines and choose **Share** in its ⋯ menu. Sharing needs a username, set in General settings: the people you share with see the machine as `<your username>/<machine>`.
 
 They find it under **Shared with you** in Library → Machines and in `cohub machine`. They can serve folders it allows as their own Spaces, with **New Space from a folder** or `cohub machine serve -m <owner>/<machine> <path>`, and run commands on it with `cohub run -m <owner>/<machine>`. Their commands run as your user on that computer, with your user's access to all of its files, not only the allowed folders, including your Cohub sign-in and the machine's config; anyone they let prompt in their Spaces can also run commands on it. Share a machine only with people you would give that access.
 

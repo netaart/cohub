@@ -125,7 +125,7 @@ before(async () => {
   worker = await unstable_startWorker({
     config: fileURLToPath(new URL("../../relay/wrangler.toml", import.meta.url)),
     bindings: { RELAY_TOKEN_SECRET: { type: "plain_text", value: relay.secret }, API_URL: { type: "plain_text", value: apiUrl }, PREVIEW_HOST: { type: "plain_text", value: new URL(apiUrl).host }, RELAY_HOST: { type: "plain_text", value: "relay.example.org" } },
-    dev: { server: { port: 0 }, inspector: false, logLevel: "none" },
+    dev: { server: { port: 0 }, persist: false, inspector: false, logLevel: "none" },
   });
   relay.url = (await worker.url).toString();
 });

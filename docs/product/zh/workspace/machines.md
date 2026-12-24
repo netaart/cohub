@@ -44,7 +44,7 @@ cohub machine serve ./project            # 以文件夹命名的新 Space
 cohub machine serve ./project -s <space> # 已有的本地 Space
 ```
 
-每个文件夹提供一个 Space。已用 `cohub runtime up` 关联的文件夹沿用原来的 Space，需先用 `cohub runtime down` 停止该 Runtime。机器在线时，该 Space 在资源库 → 机器中显示为 **已提供**；**无法打开文件夹** 会附上原因，例如文件夹已被移动，或这台电脑尚未允许它。
+每个文件夹提供一个 Space。已用 `cohub runtime up` 关联的文件夹沿用原来的 Space，需先用 `cohub runtime down` 停止该 Runtime。机器在线时，该 Space 在资源库 → 机器中显示绿点（**已提供**）；**无法打开文件夹** 会附上原因，例如文件夹已被移动，或这台电脑尚未允许它。
 
 电脑只提供允许过的文件夹。你是机主，用某个文件夹提供 Space 就等于允许它，无论是在页面上，还是用 `cohub machine serve`（在其他设备上加 `-m <机器>`）。共享给他人后，对方只能使用你已经允许的文件夹。这限制的是 Cohub 把哪些文件夹作为 Space 打开；Agent 运行的命令并不局限于这些文件夹。
 
@@ -78,11 +78,11 @@ cohub run -m <机器> --async -- make render
 
 加上 `--async` 时，`cohub run` 打印任务 ID 后立即返回。用 `cohub tasks get <id>` 查看结果，用 `cohub tasks stop <id>` 停止它。Agent 在对话中运行的命令会出现在该 Space 的任务里，命令结束时会通知该对话。
 
-在 **资源库 → 机器** 的命令框里输入 `ls`，选择 **运行**。点开一条命令，可以查看完整的命令和输出，也可以停止它。`cohub machine ls` 列出自己和他人共享的机器及在线状态，获得授权的 Chat Agent 也可使用。机器保留最近 100 次命令的日志，每次最多 1 GiB；Cohub 保留最后 64 KiB，电脑离线时显示这部分。
+在 **资源库 → 机器** 中打开机器，在 **命令** 里输入 `ls`，选择 **运行**。点开一条命令，可以查看完整的命令和输出；也可以停止它，或把它填回命令框再次使用。`cohub machine ls` 列出自己和他人共享的机器及在线状态，获得授权的 Chat Agent 也可使用。机器保留最近 100 次命令的日志，每次最多 1 GiB；Cohub 保留最后 64 KiB，电脑离线时显示这部分。
 
 ## 传输文件
 
-无需创建 Space。选择 **传输文件**，或使用 CLI。所在的文件夹需要先被允许；如果还没有，页面上可以直接允许：
+无需创建 Space。选择 **传输文件**，上传时可直接浏览并选中目标文件夹；也可以使用 CLI。所在的文件夹需要先被允许；如果还没有，页面上可以直接允许：
 
 ```bash
 cohub machine cp ./scene.blend gpu:~/projects/
@@ -95,8 +95,8 @@ cohub machine cp gpu:~/projects/result.mp4 ./
 
 只有机主能开启这两项。
 
-- **端口：** 像使用内网穿透（tunnel）一样，从任何地方打开电脑 `localhost` 上的服务，例如带热更新的开发服务、文件管理器或管理后台。在 **资源库 → 机器** 选择 **端口**，输入端口（例如 `5173`）后打开。CLI 中可用 `cohub machine allow-port 5173 -m <机器>` 和 `cohub machine ports <机器>`。支持所有 HTTP 请求和 WebSocket。每个端口有自己的公网网址，固定不变，在你关闭端口之前一直有效：任何人拿到网址都能直接访问，无需登录 Cohub，所以只公开自带登录或可以公开的服务。点端口旁的 ✕，或用 `cohub machine disallow-port` 会立即关闭它。
-- **查看屏幕：** 配对后默认开启，除非配对时加了 `--no-display`。可以刷新主屏快照、点击位置或向当前焦点输入文字。需要系统允许截屏和输入：macOS 上请在系统设置中允许「屏幕录制」和「辅助功能」，Linux 需要 X11 会话，或 niri、Sway、Hyprland 等 Wayland 合成器（暂不支持 Wayland 下的 GNOME 和 KDE）。只有在那台电脑上才能更改：`cohub machine display disable` 关闭，`cohub machine display enable` 开启。此前配对的电脑保持关闭，需要在那台电脑上开启。
+- **端口：** 像使用内网穿透（tunnel）一样，从任何地方打开电脑 `localhost` 上的服务，例如带热更新的开发服务、文件管理器或管理后台。在 **资源库 → 机器** 的 **公开端口** 中输入端口（例如 `5173`），选择 **公开**，再打开列出的网址。CLI 中可用 `cohub machine allow-port 5173 -m <机器>` 和 `cohub machine ports <机器>`。支持所有 HTTP 请求和 WebSocket。每个端口有自己的公网网址，固定不变，在你关闭端口之前一直有效：任何人拿到网址都能直接访问，无需登录 Cohub，所以只公开自带登录或可以公开的服务。在端口的 ⋯ 菜单中选择关闭，或用 `cohub machine disallow-port` 会立即关闭它。
+- **查看屏幕：** 配对后默认开启，除非配对时加了 `--no-display`。打开机器就会显示主屏，每隔几秒更新，点击或输入后更新得更快；页面不可见或两分钟没有操作时暂停。可以点击画面、向当前焦点输入文字，或全屏查看。需要系统允许截屏和输入：macOS 上请在系统设置中允许「屏幕录制」和「辅助功能」，Linux 需要 X11 会话，或 niri、Sway、Hyprland 等 Wayland 合成器（暂不支持 Wayland 下的 GNOME 和 KDE）。只有在那台电脑上才能更改：`cohub machine display disable` 关闭，`cohub machine display enable` 开启。此前配对的电脑保持关闭，需要在那台电脑上开启。
 
 ## 共享机器
 
@@ -105,7 +105,7 @@ cohub machine share <机器> @alex     # 会先请你确认；--yes 跳过确认
 cohub machine unshare <机器> @alex
 ```
 
-也可以在资源库 → 机器中对该机器选择 **共享**。共享需要用户名，请先在「通用」设置中设定：对方看到的机器名为 `<你的用户名>/<机器>`。
+也可以在资源库 → 机器中打开该机器的 ⋯ 菜单，选择 **共享**。共享需要用户名，请先在「通用」设置中设定：对方看到的机器名为 `<你的用户名>/<机器>`。
 
 对方会在资源库 → 机器的 **共享给你的** 和 `cohub machine` 中看到它。他们可以把它允许的文件夹作为自己的 Space 提供（用 **从文件夹新建 Space** 或 `cohub machine serve -m <所有者>/<机器> <路径>`），也可以用 `cohub run -m <所有者>/<机器>` 在上面运行命令。他们的命令以你在那台电脑上的用户身份执行，可访问该用户的全部文件（不限于允许的文件夹），包括你的 Cohub 登录信息与机器配置；对方允许在其 Space 中对话的人也可以在上面运行命令。只与你愿意给予这种访问权限的人共享。
 

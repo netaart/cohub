@@ -1,32 +1,40 @@
 <script lang="ts">
 import { HttpError } from "@neta-art/cohub";
-import { Download, Upload } from "lucide-svelte";
+import { ArrowUpDown, Download, Upload } from "lucide-svelte";
 import { onDestroy } from "svelte";
+import Dialog from "#lib/components/Dialog.svelte";
+import Segmented from "#lib/components/Segmented.svelte";
 import Spinner from "#lib/components/Spinner.svelte";
 import { saveFile } from "#lib/downloads.svelte.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
+import FolderBrowser from "./FolderBrowser.svelte";
 
 const {
 	machine,
 	locale,
 	owned = false,
+	disabled = false,
 }: {
 	machine: { id: string; name: string };
 	locale: Locale;
+	disabled?: boolean;
 	/** The owner may allow a folder a transfer was refused in. */
 	owned?: boolean;
 } = $props();
 const id = $props.id();
 let open = $state(false);
+let mode = $state<"upload" | "download">("upload");
 let path = $state("");
+let folder = $state("");
+let file = $state.raw<File>();
+let fileName = $state("");
 let picker = $state<HTMLInputElement>();
-let input = $state<HTMLInputElement>();
 let pending = $state<AbortController>();
 let uploaded = $state("");
 let error = $state("");
-let refused = $state<{ folder: string; file?: File } | null>(null);
+let refused = $state<string | null>(null);
 
 onDestroy(() => pending?.abort());
 
@@ -38,14 +46,13 @@ function clear() {
 
 async function allow() {
 	if (!refused || pending) return;
-	const { folder, file } = refused;
 	try {
-		await sdk.machines.allowFolder(machine.name, folder);
+		await sdk.machines.allowFolder(machine.name, refused);
 	} catch {
 		error = m.machines_allow_failed({ name: machine.name }, { locale });
 		return;
 	}
-	await transfer(file);
+	await transfer();
 }
 
 /** `~/a.txt` is in `~`, `/a.txt` in `/` and `C:\\a.txt` in `C:\\`. */
@@ -64,16 +71,31 @@ function failure(cause: unknown) {
 	return m.machines_transfer_failed({}, { locale });
 }
 
-async function transfer(file?: File) {
-	if (pending) return;
+function pick(next: File) {
 	clear();
-	const target = file && /[\\/]$/.test(path) ? path + file.name : path;
+	file = next;
+	fileName = next.name;
+}
+
+function destination() {
+	const base = folder.trim();
+	const separator = base.includes("\\") ? "\\" : "/";
+	return (/[\\/]$/.test(base) ? base : base + separator) + fileName.trim();
+}
+
+async function transfer() {
+	const upload = mode === "upload" ? file : undefined;
+	if (pending || (mode === "upload" && !upload)) return;
+	clear();
+	const target = upload ? destination() : path.trim();
 	const controller = new AbortController();
 	pending = controller;
 	try {
-		if (file) {
-			await sdk.machines.upload(machine, target, file, controller.signal);
+		if (upload) {
+			await sdk.machines.upload(machine, target, upload, controller.signal);
 			uploaded = target;
+			file = undefined;
+			fileName = "";
 		} else {
 			const response = await sdk.machines.download(
 				machine,
@@ -91,47 +113,60 @@ async function transfer(file?: File) {
 		if (controller.signal.aborted) return;
 		error = failure(cause);
 		if (owned && cause instanceof HttpError && cause.status === 403)
-			refused = { folder: parentFolder(target), file };
+			refused = parentFolder(target);
 	} finally {
 		pending = undefined;
 	}
 }
 </script>
 
-<button type="button" class="secondary-key h-10 px-3 text-[12px] sm:h-8" aria-expanded={open} aria-controls={id} onclick={() => (open = !open)}>
-	{#if pending && !open}<Spinner class="text-[12px]" />{/if}{m.machines_transfer({}, { locale })}
+<button type="button" class="secondary-key h-10 px-3 text-[12px] sm:h-8" aria-haspopup="dialog" {disabled} onclick={() => (open = true)}>
+	{#if pending && !open}<Spinner class="text-[12px]" />{:else}<ArrowUpDown class="hidden h-3.5 w-3.5 sm:block" aria-hidden="true" />{/if}{m.machines_transfer({}, { locale })}
 </button>
-{#if open}
-	<form {id} class="order-last mt-1 min-w-0 basis-full text-[12px]" aria-label={m.machines_transfer({}, { locale })} onsubmit={(event) => { event.preventDefault(); void transfer(); }}>
-		<label for="{id}-path" class="block font-medium text-text-secondary break-all">{m.machines_transfer_path({ name: machine.name }, { locale })}</label>
-		<input
-			id="{id}-path" name="path" type="text" required bind:this={input} bind:value={path} disabled={!!pending}
-			class="mt-1.5 h-10 w-full min-w-0 rounded-[5px] border border-border-subtle bg-bg-input px-2.5 font-mono text-[16px] text-text-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand/50 sm:h-8 sm:text-[13px]"
-			placeholder="~/Downloads/report.pdf" autocorrect="off" autocapitalize="none" spellcheck="false" aria-describedby="{id}-hint" oninput={clear}
+
+<Dialog {open} onClose={() => (open = false)} title={m.machines_transfer({}, { locale })} maxHeight="85vh">
+	<form method="post" class="p-4 text-[12px]" onsubmit={(event) => { event.preventDefault(); void transfer(); }}>
+		<Segmented
+			label={m.machines_transfer({}, { locale })}
+			value={mode}
+			options={[
+				{ value: "upload", label: m.common_upload({}, { locale }), disabled: !!pending },
+				{ value: "download", label: m.download({}, { locale }), disabled: !!pending },
+			]}
+			onchange={(value) => { mode = value; clear(); }}
 		/>
-		<p id="{id}-hint" class="mt-1.5 leading-5 text-text-tertiary">{m.machines_transfer_hint({}, { locale })}</p>
-		<div class="mt-2 flex flex-wrap items-center gap-2">
-			<button type="submit" class="secondary-key h-10 gap-1.5 px-3 sm:h-8" disabled={!!pending}>
-				<Download class="h-3.5 w-3.5" aria-hidden="true" />{m.download({}, { locale })}
-			</button>
+		{#if mode === "upload"}
 			<input type="file" hidden bind:this={picker} onchange={({ currentTarget }) => {
-				const file = currentTarget.files?.[0];
+				const next = currentTarget.files?.[0];
 				currentTarget.value = "";
-				if (file) void transfer(file);
+				if (next) pick(next);
 			}} />
-			<button type="button" class="secondary-key h-10 gap-1.5 px-3 sm:h-8" disabled={!!pending} onclick={() => { if (input?.reportValidity()) picker?.click(); }}>
-				<Upload class="h-3.5 w-3.5" aria-hidden="true" />{m.common_upload({}, { locale })}
-			</button>
-			{#if pending}
-				<button type="button" class="secondary-key h-10 gap-1.5 px-3 sm:h-8" onclick={() => pending?.abort()}>
-					<Spinner class="text-[12px]" />{m.common_cancel({}, { locale })}
-				</button>
-			{/if}
-		</div>
-		{#if error}<p role="alert" class="mt-2 leading-5 text-error-soft">{error}</p>{/if}
-		{#if refused}
-			<button type="button" class="secondary-key mt-2 h-10 max-w-full px-3 sm:h-8" disabled={!!pending} onclick={() => void allow()}><span class="truncate">{m.machines_transfer_allow({ folder: refused.folder }, { locale })}</span></button>
+			<label for="{id}-name" class="mt-4 block text-text-secondary">{m.machines_transfer_name({}, { locale })}</label>
+			<div class="mt-1.5 flex gap-2">
+				{#if file}
+					<input id="{id}-name" type="text" required pattern="[^\/\\]+" bind:value={fileName} disabled={!!pending} oninput={clear} autocomplete="off" spellcheck="false" class="h-10 w-full min-w-0 rounded-[6px] border border-border-subtle bg-bg-input px-2.5 text-[16px] text-text-primary outline-none transition-colors placeholder:text-text-placeholder focus:border-brand/50 disabled:opacity-50 sm:h-8 sm:text-[13px]" />
+				{/if}
+				<button id={file ? undefined : `${id}-name`} type="button" class="secondary-key h-10 shrink-0 px-3 sm:h-8 {file ? '' : 'w-full'}" disabled={!!pending} onclick={() => picker?.click()}>{m.machines_transfer_choose({}, { locale })}</button>
+			</div>
+			<label for="{id}-folder" class="mt-4 block text-text-secondary break-all">{m.machines_transfer_folder({ name: machine.name }, { locale })}</label>
+			<input id="{id}-folder" type="text" required bind:value={folder} disabled={!!pending} oninput={clear} placeholder="~/Downloads" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="mt-1.5 mb-2 h-10 w-full min-w-0 rounded-[6px] border border-border-subtle bg-bg-input px-2.5 font-mono text-[16px] text-text-primary outline-none transition-colors placeholder:text-text-placeholder focus:border-brand/50 disabled:opacity-50 sm:h-8 sm:text-[13px]" />
+			<FolderBrowser name={machine.name} {locale} {owned} disabled={!!pending} onopen={(next) => { if (next) { folder = next; clear(); } }} />
+		{:else}
+			<label for="{id}-path" class="mt-4 block text-text-secondary break-all">{m.machines_transfer_path({ name: machine.name }, { locale })}</label>
+			<input id="{id}-path" type="text" required bind:value={path} disabled={!!pending} oninput={clear} placeholder="~/Downloads/report.pdf" autocomplete="off" autocorrect="off" autocapitalize="none" spellcheck="false" class="mt-1.5 h-10 w-full min-w-0 rounded-[6px] border border-border-subtle bg-bg-input px-2.5 font-mono text-[16px] text-text-primary outline-none transition-colors placeholder:text-text-placeholder focus:border-brand/50 disabled:opacity-50 sm:h-8 sm:text-[13px]" />
 		{/if}
-		{#if uploaded}<p role="status" class="mt-2 leading-5 text-text-secondary break-all">{m.machines_transfer_uploaded({ path: uploaded }, { locale })}</p>{/if}
+		{#if error}<p role="alert" class="mt-3 leading-5 text-error-soft">{error}</p>{/if}
+		{#if uploaded}<p role="status" class="mt-3 leading-5 text-text-secondary break-all">{m.machines_transfer_uploaded({ path: uploaded }, { locale })}</p>{/if}
+		<div class="mt-4 flex flex-wrap items-center justify-end gap-2">
+			{#if refused}
+				<button type="button" class="secondary-key mr-auto h-10 max-w-full px-3 sm:h-8" disabled={!!pending} onclick={() => void allow()}><span class="truncate">{m.machines_transfer_allow({ folder: refused }, { locale })}</span></button>
+			{/if}
+			{#if pending}
+				<button type="button" class="secondary-key h-10 px-3 sm:h-8" onclick={() => pending?.abort()}>{m.common_cancel({}, { locale })}</button>
+			{/if}
+			<button type="submit" class="primary-key h-10 px-3 sm:h-8" disabled={!!pending || (mode === "upload" && !file)}>
+				{#if pending}<Spinner class="text-[12px]" />{:else if mode === "upload"}<Upload class="h-3.5 w-3.5" aria-hidden="true" />{:else}<Download class="h-3.5 w-3.5" aria-hidden="true" />{/if}{mode === "upload" ? m.common_upload({}, { locale }) : m.download({}, { locale })}
+			</button>
+		</div>
 	</form>
-{/if}
+</Dialog>

@@ -1,8 +1,11 @@
 <script lang="ts">
 import type { MachineRun } from "@neta-art/cohub";
-import { X } from "lucide-svelte";
+import { ChevronRight, Copy, RotateCcw, Square } from "lucide-svelte";
+import { copyTextToClipboard } from "#lib/clipboard.ts";
 import Spinner from "#lib/components/Spinner.svelte";
+import { MENU_SEPARATOR } from "#lib/context-menu/menu.ts";
 import * as account from "#lib/features/settings/account-data.ts";
+import { haptic } from "#lib/haptics.ts";
 import { formatTimeAgo } from "#lib/i18n/format.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -11,6 +14,7 @@ import { authStore } from "#lib/stores/auth.svelte.ts";
 import CopyCommand from "./CopyCommand.svelte";
 import { machineUserLabel } from "./format.ts";
 import MachineCommand from "./MachineCommand.svelte";
+import MachineRow from "./MachineRow.svelte";
 import RunOutput from "./RunOutput.svelte";
 
 const {
@@ -24,6 +28,7 @@ const {
 type RunRow = MachineRun | Pick<MachineRun, "id" | "command">;
 let runs = $derived<RunRow[]>(machine.runs);
 
+let composer = $state<MachineCommand>();
 let open = $state<string | null>(null);
 let stopping = $state<string | null>(null);
 
@@ -74,49 +79,89 @@ async function stop(run: RunRow) {
 		stopping = null;
 	}
 }
+
+function menu(run: RunRow) {
+	return {
+		title: run.command,
+		items: [
+			machine.online && {
+				id: "reuse",
+				label: m.machines_run_reuse({}, { locale }),
+				icon: RotateCcw,
+				run: () => composer?.fill(run.command),
+			},
+			{
+				id: "copy",
+				label: m.machines_copy_command({}, { locale }),
+				icon: Copy,
+				run: () => {
+					copyTextToClipboard(run.command).then(
+						() => haptic("confirm"),
+						() => haptic("reject"),
+					);
+				},
+			},
+			MENU_SEPARATOR,
+			active(run) && {
+				id: "stop",
+				label: m.machines_run_stop({}, { locale }),
+				icon: Square,
+				danger: true,
+				disabled: stopping === run.id,
+				run: () => void stop(run),
+			},
+		],
+	};
+}
 </script>
 
-<section class="border-t border-border-subtle py-5">
-	<h2 class="mb-3 text-[13px] font-medium text-text-primary">{m.machines_runs({}, { locale })}</h2>
-	<MachineCommand {machine} {locale} onstarted={started} />
-	<ul class="mt-1.5 space-y-1 empty:hidden">
-		{#each runs as run (run.id)}
-			{@const status = runStatus(run)}
-			<li>
-				<div class="flex min-w-0 items-start gap-2">
-					<button
-						type="button"
-						class="-mx-1.5 min-w-0 flex-1 rounded-[5px] px-1.5 py-1 text-left transition-colors hover:bg-bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand/50"
-						aria-expanded={open === run.id}
-						onclick={() => (open = open === run.id ? null : run.id)}
-					>
-						<span class="block truncate font-mono text-[12px] text-text-primary" title={run.command}>{run.command}</span>
-						{#if "user" in run}
-							{@const theirs = run.user.id !== authStore.userUuid}
-							<span class="block truncate text-[11px] text-text-tertiary">{theirs ? `${machineUserLabel(run.user)} · ` : ""}{formatTimeAgo(run.createdAt, locale)}</span>
-						{/if}
-					</button>
-					<span class="tag mt-1.5" data-tone={status.tone}>{status.label}</span>
-					{#if active(run)}
+	<MachineCommand bind:this={composer} {machine} {locale} onstarted={started} />
+	{#if runs.length > 0}
+		<ul class="mt-2">
+			{#each runs as run (run.id)}
+				{@const status = runStatus(run)}
+				{@const expanded = open === run.id}
+				<li>
+					<MachineRow {locale} menu={() => menu(run)}>
 						<button
 							type="button"
-							class="flex h-10 w-10 shrink-0 items-center justify-center rounded-[5px] text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand/50 disabled:opacity-40 sm:h-8 sm:w-8"
-							disabled={stopping === run.id}
-							aria-label={m.machines_run_stop({}, { locale })}
-							title={m.machines_run_stop({}, { locale })}
-							onclick={() => void stop(run)}
+							class="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-left outline-none sm:min-h-10"
+							aria-expanded={expanded}
+							onclick={() => (open = expanded ? null : run.id)}
 						>
-							{#if stopping === run.id}<Spinner class="text-[12px]" />{:else}<X class="h-3.5 w-3.5" />{/if}
+							<ChevronRight class="h-3.5 w-3.5 shrink-0 text-text-tertiary transition-transform duration-150 ease-out motion-reduce:transition-none {expanded ? 'rotate-90' : ''}" aria-hidden="true" />
+							<span class="min-w-0 flex-1 truncate font-mono text-[12px] text-text-primary" title={run.command}>{run.command}</span>
+							{#if "status" in run && run.status === "exited" && run.exitCode === 0}
+								<span class="sr-only">{status.label}</span>
+							{:else}
+								<span class="tag" data-tone={status.tone}>{status.label}</span>
+							{/if}
+							{#if "user" in run}
+								{@const theirs = run.user.id !== authStore.userUuid}
+								<span class="max-w-[45%] shrink-0 truncate text-[12px] text-text-tertiary">{theirs ? `${machineUserLabel(run.user)} · ` : ""}{formatTimeAgo(run.createdAt, locale)}</span>
+							{/if}
 						</button>
-					{:else}
-						<span class="w-10 shrink-0 sm:w-8" aria-hidden="true"></span>
+						{#snippet action()}
+							{#if active(run)}
+								<button type="button" class="tool-key is-danger [--tool-key-size:40px] sm:[--tool-key-size:32px]" disabled={stopping === run.id} aria-label={m.machines_run_stop({}, { locale })} title={m.machines_run_stop({}, { locale })} onclick={() => void stop(run)}>
+									{#if stopping === run.id}<Spinner class="text-[12px]" />{:else}<Square class="h-3 w-3" fill="currentColor" aria-hidden="true" />{/if}
+								</button>
+							{:else}
+								<button type="button" class="tool-key [--tool-key-size:40px] sm:[--tool-key-size:32px]" disabled={!machine.online} aria-label={m.machines_run_reuse({}, { locale })} title={m.machines_run_reuse({}, { locale })} onclick={() => composer?.fill(run.command)}>
+									<RotateCcw class="h-3.5 w-3.5" aria-hidden="true" />
+								</button>
+							{/if}
+						{/snippet}
+					</MachineRow>
+					{#if expanded}
+						<div class="pt-1 pb-3 pl-5.5">
+							<CopyCommand command={run.command} {locale} wrap />
+							<RunOutput taskRunId={run.id} {locale} />
+						</div>
 					{/if}
-				</div>
-				{#if open === run.id}
-					<div class="mt-1.5"><CopyCommand command={run.command} {locale} wrap /></div>
-					<RunOutput taskRunId={run.id} {locale} />
-				{/if}
-			</li>
-		{/each}
-	</ul>
-</section>
+				</li>
+			{/each}
+		</ul>
+	{:else}
+		<p class="mt-2 text-[12px] leading-5 text-text-tertiary">{m.machines_runs_empty({}, { locale })}</p>
+	{/if}
