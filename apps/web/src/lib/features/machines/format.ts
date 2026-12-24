@@ -45,3 +45,6 @@ const OS_NAMES: Record<string, string> = {
 
 export const machinePlatform = ({ os, arch }: Pick<Machine, "os" | "arch">) =>
 	`${OS_NAMES[os] ?? os} ${arch}`;
+
+export const folderName = (path: string) =>
+	path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
