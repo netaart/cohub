@@ -37,15 +37,13 @@ export function parseRuntimeDisplay(
   env: NodeJS.ProcessEnv = process.env,
 ): string | undefined {
   if (value === false) return undefined;
-  if (value === undefined && platform !== "darwin" && platform !== "win32" && (platform !== "linux" || !env.DISPLAY)) return undefined;
+  if (value === undefined && platform !== "darwin" && platform !== "win32" && (platform !== "linux" || !env.DISPLAY && !env.WAYLAND_DISPLAY)) return undefined;
   const spec = value === undefined || value === true ? "auto" : value.trim();
-  if (!/^(auto|macos|windows|x11(:[\w.:-]+)?|xvfb(:\d{3,4}x\d{3,4})?)$/.test(spec)) {
-    throw new Error("Display must be auto, macos, windows, x11[:display] or xvfb[:WIDTHxHEIGHT]");
+  if (!/^(auto|macos|windows|x11(:[\w.:-]+)?|wayland(:[\w.-]+)?|xvfb(:\d{3,4}x\d{3,4})?)$/.test(spec)) {
+    throw new Error("Display must be auto, macos, windows, x11[:display], wayland[:output] or xvfb[:WIDTHxHEIGHT]");
   }
-  if (platform === "linux" && spec === "auto" && !env.DISPLAY) {
-    throw new Error(env.WAYLAND_DISPLAY
-      ? "Wayland sessions cannot be shared yet: log in with an X11 session, or use --display xvfb for a virtual screen"
-      : "No X11 session to share (DISPLAY is unset): use --display xvfb for a virtual screen");
+  if (platform === "linux" && spec === "auto" && !env.DISPLAY && !env.WAYLAND_DISPLAY) {
+    throw new Error("No desktop session to share (DISPLAY and WAYLAND_DISPLAY are unset): use --display xvfb for a virtual screen");
   }
   return spec;
 }

@@ -69,7 +69,7 @@ Foreground and detached (`-d` / `--detach`) runs share the same supervisor, whic
 Additional startup behavior:
 
 - **Zero-downtime background upgrades:** a detached Runtime detects a newer CLI install (unless `COHUB_CLI_AUTO_UPDATE=0`) or an upgrade request from a newer `cohub runtime up` or the desktop app, waits until it is idle (no active Turn, native run, import, bridge command, unconfirmed result, or on-request screen share), starts the new supervisor, and hands over the same Runtime ID without taking the Space offline. Foreground Runtimes are never replaced automatically.
-- **Screen sharing flags:** pass `--display [screen]` to share a computer display (macOS, Windows, or Linux X11; prompts unless `--yes`) or `--display xvfb[:WIDTHxHEIGHT]` for a headless Linux virtual display. Pass `--no-display` to disable screen sharing and skip confirmation.
+- **Screen sharing flags:** pass `--display [screen]` to share a computer display (macOS, Windows, or Linux on X11, niri, Sway or Hyprland; prompts unless `--yes`) or `--display xvfb[:WIDTHxHEIGHT]` for a headless Linux virtual display. Pass `--no-display` to disable screen sharing and skip confirmation.
 - **Bundled `cohub` on `PATH`:** the Runtime appends a launcher (`~/.cache/cohub/cli/<hash>/cohub`) to the end of `PATH` so tools can always invoke `cohub`, while any `cohub` installed earlier on `PATH` keeps precedence.
 
 ## Local Harnesses, approval modes, and Fast tier

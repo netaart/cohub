@@ -14,7 +14,7 @@ Space 可以接入来自三种运行环境的实时屏幕。视频流经由 WebR
 | --- | --- | --- | --- |
 | **Android 手机（已开启手机操作）** | Space 的 Runtime 菜单 → **设置手机操作**（Android 14+ 一次性配对） | 共享手机屏幕时无需每次弹窗授权；可注入触摸、按键与无障碍操作 | 支持——`cohub spaces displays start` 会创建独立的 **Agent 的屏幕**，不影响你正常使用手机 |
 | **Android 手机（未开启手机操作）** | Space 的 Runtime 菜单 → **共享屏幕** | 每次共享都会请求全屏录制授权；通过 Android 无障碍服务执行输入 | 不支持——仅限手机当前屏幕，不能拉起应用或粘贴剪贴板 |
-| **本机桌面** | `cohub runtime up --display`（有屏幕时默认 `auto`）或 `--display xvfb:1920x1080`；也可在桌面端随时开关 | 串流主显示器（macOS / Windows）或 `$DISPLAY`（Linux） | Linux 或无显示器主机可通过 `xvfb[:WIDTHxHEIGHT]`（默认 `1280x800`）提供虚拟屏幕 |
+| **本机桌面** | `cohub runtime up --display`（有屏幕时默认 `auto`）或 `--display xvfb:1920x1080`；也可在桌面端随时开关 | 串流主显示器（macOS / Windows）或桌面会话（Linux：X11、niri、Sway、Hyprland） | Linux 或无显示器主机可通过 `xvfb[:WIDTHxHEIGHT]`（默认 `1280x800`）提供虚拟屏幕 |
 | **云端 Sandbox** | Space 顶栏屏幕按钮 → **启动虚拟屏幕**，或运行 `cohub spaces displays start` | 按需启动 Xvfb 虚拟屏幕（默认 `1280x800`）并挂载 AT-SPI 无障碍总线 | 支持——未启动时不占资源，启动后再运行的图形程序会自动继承 `DISPLAY` |
 
 ### Android 手机
@@ -28,7 +28,7 @@ Space 可以接入来自三种运行环境的实时屏幕。视频流经由 WebR
 通过 Local Runtime 启动并共享本机屏幕：
 
 ```bash
-# 自动检测本机屏幕（macOS 主屏、Windows 主显示器、Linux $DISPLAY）
+# 自动检测本机屏幕（macOS 主屏、Windows 主显示器、Linux 桌面会话）
 cohub runtime up --display
 
 # 在 Linux 上以指定分辨率启动无头虚拟屏幕（需安装 Xvfb）
@@ -41,6 +41,7 @@ cohub runtime up --no-display
 - **macOS 权限：** 实时查看与截图需要在**系统设置 → 隐私与安全性 → 屏幕录制**中允许运行 Runtime 的终端或应用；交互输入与读取前台窗口控件树还需要在**辅助功能**中授权。授予权限后请重启 Runtime。
 - **Linux 无障碍：** 控件树通过 AT-SPI 读取（`AT_SPI_BUS_ADDRESS` 或桌面会话的 `org.a11y.Bus`）。如需让 Agent 读取 Chrome 界面树，启动 Chrome 时需加 `--force-renderer-accessibility`（针对 Sandbox 浏览器内的网页内容，通过 CDP 使用 `agent-browser` 更精准）。
 - **视频编码器：** macOS 12.3+ 使用系统原生 ScreenCaptureKit + VideoToolbox；Windows 使用 Media Foundation（Windows N 版本回退到 `ffmpeg`）；其他环境使用 `ffmpeg`（`libx264` / `h264_videotoolbox`）。如果桌面端未安装视频编码器，Agent 仍可正常截图、读取控件树和发送输入，只有实时视频流需要编码器。
+- **Linux Wayland：** 支持 niri、Sway、Hyprland 等提供 wlroots 协议的合成器，不支持 GNOME 和 KDE。Agent 可以截图并发送鼠标和键盘输入；暂不支持实时画面、录像和控件树。`--display wayland:DP-1` 可共享另一块显示器。远程按键不会触发 niri 自己的快捷键。
 - **桌面端快捷开关：** 桌面应用可以在不重启 Runtime 的情况下随时开关屏幕共享（每次开启都会弹窗确认），同一时间只共享给一个 Space。
 
 ### 云端 Sandbox 虚拟屏幕

@@ -70,8 +70,8 @@ always types the viewer's own clipboard.
 | `COHUB_DISPLAY` | Provider |
 | --- | --- |
 | unset | none |
-| `auto` | this computer's screen: the main display on macOS, the primary monitor on Windows, `$DISPLAY` on Linux |
-| `macos` / `windows` / `x11[:<display>]` | the same, explicitly |
+| `auto` | this computer's screen: the main display on macOS, the primary monitor on Windows, the Wayland session or else `$DISPLAY` on Linux |
+| `macos` / `windows` / `x11[:<display>]` / `wayland[:<output>]` | the same, explicitly; `wayland:DP-1` picks another monitor |
 | `xvfb[:<W>x<H>]` | a virtual screen (1280×800 by default) from start; see [Virtual screens](#virtual-screens) for one on request |
 | `unix:<path>` | a provider socket (the Android app, which may also start an agent screen) |
 | `test` | the built-in test pattern, the reference provider |
@@ -249,7 +249,16 @@ needs one.
   `screencapture` otherwise.
 - **Linux (X11)** — a pure Go X11 client (`jezek/xgb`): XTest for input, buttons 4–7 for scrolling,
   a spare keycode remapped per character so any Unicode text types regardless of keyboard layout;
-  `GetImage` for stills, `x11grab` for video. Wayland sessions are not supported yet.
+  `GetImage` for stills, `x11grab` for video.
+- **Linux (Wayland)** — a small Wayland client in Go (`wayland_conn.go`: the Go libraries for it ship
+  none of the three protocols below) for compositors that offer the wlroots protocols, such as niri,
+  Sway and Hyprland: `wlr-screencopy` for stills, `wlr-virtual-pointer` and `virtual-keyboard` for
+  input. GNOME and KDE offer none of them, and say so when shared. A Wayland session sets `DISPLAY` as
+  well, for XWayland, whose root window shows nothing, so `WAYLAND_DISPLAY` goes first. One monitor is
+  shared: the one at the layout's origin, unless named. Typing uploads a US keymap with the characters
+  it lacks on spare codes, a batch at a time, so any text types whatever the layout. niri runs none of
+  its own shortcuts from a virtual keyboard. No live video, element tree or window list yet: Wayland
+  tells apps, and so AT-SPI, nothing about where their windows are.
 - **Windows** — Win32 through `golang.org/x/sys/windows` (no cgo), on the primary monitor in physical
   pixels (sandboxd turns on per-monitor DPI awareness, Windows 10 1703+): `SendInput` for absolute
   pointer, wheel and keys (virtual-key codes for named keys and shortcuts, Unicode events for text in

@@ -368,7 +368,7 @@ cohub spaces displays act --actions actions.json
 cohub spaces displays record start
 ```
 
-Coordinates are pixels of your latest `capture`. Where a display has an element tree, names and refs from `tree` are more precise. On macOS the terminal running the Runtime needs Screen Recording, and Accessibility to control the screen; Linux needs an X11 session.
+Coordinates are pixels of your latest `capture`. Where a display has an element tree, names and refs from `tree` are more precise. On macOS the terminal running the Runtime needs Screen Recording, and Accessibility to control the screen; Linux needs an X11 session or a Wayland compositor such as niri, Sway or Hyprland.
 
 `cohub desktop open` shows a file or App in the Cohub desktop that started the current Chat, and can call a method the App exposes:
 
