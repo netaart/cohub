@@ -154,9 +154,11 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
     const child = spawn(binary, ["--machine", "--config", config], { env: { ...process.env, HOME: work }, stdio: ["ignore", "pipe", "inherit"] });
     const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
     const connected = new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error("sandboxd never connected to the relay")), 30_000);
+      let output = "";
+      const timer = setTimeout(() => reject(new Error(`sandboxd never connected to the relay:\n${output}`)), 30_000);
       child.stdout?.on("data", (data: Buffer) => {
-        if (data.toString().includes("relay tunnel connected")) {
+        output += data;
+        if (output.includes("relay tunnel connected")) {
           clearTimeout(timer);
           resolve();
         }
