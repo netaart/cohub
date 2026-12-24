@@ -150,6 +150,23 @@
       "id": "w1"
     },
     {
+      "t": "wopen",
+      "id": "w2",
+      "space": "",
+      "scope": [
+        "ports:public"
+      ],
+      "path": "/ports/5173/?token=a",
+      "headers": {
+        "sec-websocket-protocol": "vite-hmr"
+      }
+    },
+    {
+      "t": "wopened",
+      "id": "w2",
+      "protocol": "vite-hmr"
+    },
+    {
       "t": "werr",
       "id": "w1",
       "message": "unknown space"

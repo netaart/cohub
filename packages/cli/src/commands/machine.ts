@@ -240,15 +240,16 @@ async function updatePort(value: string, allow: boolean, name: string | undefine
   const done = `${allow ? "Allowed" : "No longer allowed"}: http://localhost:${port}`;
   if (name) {
     const { machines } = createClient();
-    await (allow ? machines.allowPort(name, port) : machines.disallowPort(name, port)).catch(handleHttp);
-    return ok(`${done} on ${name}`);
+    const { ports } = await (allow ? machines.allowPort(name, port) : machines.disallowPort(name, port)).catch(handleHttp);
+    const address = ports.find((item) => item.port === port)?.url;
+    return ok(`${done} on ${name}${address ? `, public at ${address}` : ""}`);
   }
   const config = requireLocalMachine();
   const ports = new Set(config.ports);
   if (allow) ports.add(port);
   else ports.delete(port);
   writeMachineConfig({ ...config, ports: [...ports].sort((a, b) => a - b) });
-  ok(done);
+  ok(allow ? `${done}. See its public address with \`cohub machine ports ${config.name}\`` : done);
 }
 
 export function registerMachine(program: Command): void {
@@ -381,19 +382,19 @@ export function registerMachine(program: Command): void {
 
   cmd
     .command("allow-port <port>")
-    .description("Let the owner preview a local HTTP server on this computer through the relay")
+    .description("Open a local server on this computer to anyone with its public address, over HTTP and WebSocket")
     .option("-m, --machine <name>", "Another of your machines")
     .action((value: string, options: { machine?: string }) => updatePort(value, true, options.machine));
 
   cmd
     .command("disallow-port <port>")
-    .description("Stop allowing previews of this local port")
+    .description("Close this local port")
     .option("-m, --machine <name>", "Another of your machines")
     .action((value: string, options: { machine?: string }) => updatePort(value, false, options.machine));
 
   cmd
     .command("ports <name>")
-    .description("List a machine's allowed HTTP ports and private 10-minute preview links")
+    .description("List a machine's allowed ports and their public addresses")
     .option("--json", "JSON output")
     .action(async (name: string, options: { json?: boolean }) => {
       const result = await createClient().machines.ports(name).catch(handleHttp);

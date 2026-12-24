@@ -1,13 +1,15 @@
 import assert from "node:assert/strict";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import { createServer, get, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, before, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { MACHINE_CREDENTIAL_HEADER, MACHINE_RUN_STATE_HEADER, RELAY_CALLBACK_HEADER, type RelayEvent, type RelayScope, type RelayServing } from "@cohub/protocol/relay";
 import {
   disconnectSandboxWsClient,
@@ -20,6 +22,7 @@ import {
   waitForSandboxConnection,
 } from "@cohub/sandbox-client";
 import { unstable_startWorker } from "wrangler";
+import { WebSocket, WebSocketServer } from "ws";
 
 const SECRET = "relay-test-secret";
 const CREDENTIAL = `chm_${randomBytes(32).toString("base64url")}`;
@@ -134,8 +137,8 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
   const otherRoot = join(work, "other");
   const large = randomBytes(3 * 1024 * 1024 + 17);
 
-  function writeConfig(roots: string[]) {
-    writeFileSync(`${config}.tmp`, JSON.stringify({ apiUrl: api.url, machineId, name: "test", credential: CREDENTIAL, roots }));
+  function writeConfig(roots: string[], ports: number[] = []) {
+    writeFileSync(`${config}.tmp`, JSON.stringify({ apiUrl: api.url, machineId, name: "test", credential: CREDENTIAL, roots, ports }));
     renameSync(`${config}.tmp`, config);
   }
 
@@ -412,6 +415,131 @@ describe("machine tunnel through the relay", { skip: hasGo() ? false : "go is no
     browse.searchParams.set("path", work);
     const listing = await fetch(browse, { headers: { authorization: `Bearer ${peerToken(["folders:browse", "folders:read"], "")}` } });
     assert.ok(((await listing.json()) as { folders: { name: string }[] }).folders.some((folder) => folder.name === "picked"));
+  });
+
+  it("opens an allowed port to anyone at its address, like any tunnel", async () => {
+    let release = () => {};
+    const site = createServer(async (request, response) => {
+      if (request.url === "/gzip") {
+        response.writeHead(200, { "content-type": "text/plain", "content-encoding": "gzip" });
+        return void response.end(gzipSync("packed"));
+      }
+      if (request.url === "/stream") {
+        response.writeHead(200, { "content-type": "text/event-stream" });
+        response.write("data: 1\n\n");
+        release = () => response.end("data: 2\n\n");
+        return;
+      }
+      const hash = createHash("sha256");
+      let size = 0;
+      for await (const chunk of request) {
+        hash.update(chunk);
+        size += chunk.length;
+      }
+      response.writeHead(request.method === "DELETE" ? 204 : 201, {
+        "set-cookie": ["app=1; Domain=example.org; Path=/", "theme=dark"], "clear-site-data": "\"cookies\"", "x-app": "yes",
+      });
+      const { host, origin, cookie, authorization } = request.headers;
+      response.end(JSON.stringify({ method: request.method, url: request.url, host, origin, cookie, authorization, forwarded: request.headers["x-forwarded-host"], size, sha: hash.digest("hex") }));
+    });
+    const sockets = new WebSocketServer({ server: site, handleProtocols: (offered) => offered.has("second") ? "second" : false });
+    sockets.on("connection", (socket, request) => {
+      socket.send(`${request.url} ${request.headers.origin} ${request.headers.cookie}`);
+      socket.on("message", (data, binary) => String(data) === "bye" ? socket.close(4321, "done") : socket.send(data, { binary }));
+    });
+    await new Promise<void>((resolve) => site.listen(0, "127.0.0.1", resolve));
+    const port = (site.address() as AddressInfo).port;
+    writeConfig([root, otherRoot], [port]);
+
+    const list = async (scope: RelayScope = "ports:public") => fetch(new URL(`/machines/${machineId}/ports`, base), { headers: { authorization: `Bearer ${peerToken([scope], "")}` } });
+    const [address] = (await (await list()).json()) as { port: number; label: string }[];
+    assert.ok(address);
+    assert.deepEqual([address.port, /^[a-z0-9]{10}$/.test(address.label)], [port, true]);
+    const host = `${address.label}.localhost:${base.port}`;
+    const origin = `http://${host}`;
+    const cookie = "mine=2";
+    try {
+      assert.equal((await list("files:read")).status, 401);
+      for (const other of ["aaaaaaaaaa", `${address.label}-more`, `more.${address.label}`]) {
+        assert.equal((await worker.fetch(`http://${other}.localhost:${base.port}/`)).status, 404, other);
+      }
+      assert.equal((await worker.fetch(`${origin}/`)).status, 201, "the address is all a visitor needs");
+
+      const upload = await worker.fetch(`${origin}/api/fs/list?x=a%2Fb`, { method: "POST", headers: { cookie, origin, authorization: "app-token" }, body: large });
+      assert.equal(upload.status, 201);
+      assert.deepEqual(await upload.json(), {
+        method: "POST", url: "/api/fs/list?x=a%2Fb", host: `localhost:${port}`, origin: `http://localhost:${port}`, cookie: "mine=2", authorization: "app-token",
+        forwarded: host, size: large.length, sha: createHash("sha256").update(large).digest("hex"),
+      });
+      assert.deepEqual(upload.headers.getSetCookie(), ["app=1; Path=/", "theme=dark"]);
+      assert.deepEqual([upload.headers.get("x-app"), upload.headers.get("clear-site-data"), upload.headers.get("content-security-policy")], ["yes", null, null]);
+      for (const method of ["PUT", "PATCH", "DELETE", "OPTIONS", "PROPFIND"]) {
+        assert.equal((await worker.fetch(`${origin}/`, { method, headers: { cookie } })).status, method === "DELETE" ? 204 : 201, method);
+      }
+      const foreign = await worker.fetch(`${origin}/`, { method: "POST", headers: { origin: "https://other.test", "sec-fetch-site": "cross-site" } });
+      assert.equal(((await foreign.json()) as { origin: string }).origin, "https://other.test", "the app decides about other sites");
+
+      const packed = await new Promise<Buffer>((resolve, reject) => {
+        get({ host: base.hostname, port: base.port, path: "/gzip", headers: { host, cookie, "accept-encoding": "gzip" } }, async (response) => {
+          assert.equal(response.headers["content-encoding"], "gzip");
+          resolve(Buffer.concat(await response.toArray()));
+        }).on("error", reject);
+      });
+      assert.deepEqual(packed, gzipSync("packed"));
+      const events = ((await worker.fetch(`${origin}/stream`, { headers: { cookie } })).body as ReadableStream<Uint8Array>).getReader();
+      assert.equal(Buffer.from((await events.read()).value as Uint8Array).toString(), "data: 1\n\n");
+      release();
+      assert.equal(Buffer.from((await events.read()).value as Uint8Array).toString(), "data: 2\n\n");
+
+      const dial = (headers: Record<string, string>) => new WebSocket(`ws://${base.host}/live?q=1`, ["first", "second"], { headers: { host, ...headers } });
+      const refused = async (socket: WebSocket) => {
+        const [, response] = (await once(socket, "unexpected-response")) as [unknown, IncomingMessage];
+        response.resume();
+        socket.on("error", () => undefined).terminate();
+        return response.statusCode;
+      };
+      const outside = dial({ origin: "https://other.test" });
+      assert.match(String((await once(outside, "message"))[0]), /https:\/\/other\.test undefined$/);
+      outside.close();
+      const socket = dial({ cookie, origin });
+      const inbox: [string, boolean][] = [];
+      const message = async () => {
+        while (!inbox.length) await once(socket, "message");
+        return inbox.shift();
+      };
+      socket.on("message", (data, binary) => inbox.push([data.toString(), binary]));
+      await once(socket, "open");
+      assert.equal(socket.protocol, "second");
+      assert.deepEqual(await message(), [`/live?q=1 http://localhost:${port} mine=2`, false]);
+      socket.send("text");
+      assert.deepEqual(await message(), ["text", false]);
+      socket.send(Buffer.from("bytes"));
+      assert.deepEqual(await message(), ["bytes", true]);
+      socket.send("bye");
+      const [code, reason] = (await once(socket, "close")) as [number, Buffer];
+      assert.deepEqual([code, reason.toString()], [4321, "done"]);
+
+      const cut = dial({ cookie, origin });
+      await once(cut, "open");
+      // The local Worker runtime is slow to end the connection of a socket that never sent anything, a session's too.
+      cut.send("text");
+      await once(cut, "message");
+      const live = (await worker.fetch(`${origin}/stream`, { headers: { cookie } })).body as ReadableStream<Uint8Array>;
+      writeConfig([root, otherRoot]);
+      await once(cut, "close");
+      await assert.rejects(live.pipeTo(new WritableStream()));
+      assert.equal((await worker.fetch(`${origin}/`, { headers: { cookie } })).status, 403);
+      assert.equal(await refused(dial({ cookie, origin })), 502);
+      assert.deepEqual(await (await list()).json(), []);
+      writeConfig([root, otherRoot], [port]);
+      assert.deepEqual(await (await list()).json(), [address], "a port keeps its address");
+      assert.equal((await worker.fetch(`${origin}/`)).status, 201);
+    } finally {
+      release();
+      sockets.close();
+      site.closeAllConnections();
+      site.close();
+    }
   });
 
   it("streams a pinned machine transfer without Space access or overwrite", async () => {

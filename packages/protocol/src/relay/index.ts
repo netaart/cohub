@@ -40,7 +40,7 @@ export const RELAY_CLOSE = {
  * `folders:read` lists the folders a machine allows, and `runs:read` reads a run's output; they belong
  * to a token for the machine, not a Space.
  */
-export const RELAY_SCOPES = ["preview:space", "preview:port", "ports:read", "files:read", "files:write", "session", "display:read", "display:input", "folders:read", "folders:browse", "settings:write", "runs:read", "transfer:read", "transfer:write"] as const;
+export const RELAY_SCOPES = ["preview:space", "ports:public", "files:read", "files:write", "session", "display:read", "display:input", "folders:read", "folders:browse", "settings:write", "runs:read", "transfer:read", "transfer:write"] as const;
 export type RelayScope = (typeof RELAY_SCOPES)[number];
 
 export type RelayMachineClaims = {
@@ -87,7 +87,7 @@ export type RelayPin = { path: string; version?: string };
 
 /** Carries a machine Space's preview token from the API to the relay on the preview host. Its presence keeps the API from redirecting again. */
 export const PREVIEW_RELAY_PARAM = "__cohub_relay";
-export type PreviewTarget = { space: string; binding: string } | { port: number };
+export type PreviewTarget = { space: string; binding: string };
 export type RelayPreviewClaims = {
   aud: typeof RELAY_AUDIENCE;
   kind: "preview";
@@ -122,8 +122,9 @@ export type RelayFrame =
   | { t: "herr"; id: string; message: string }
   | { t: "hcancel"; id: string }
   | { t: "ack"; id: string; n: number }
-  | { t: "wopen"; id: string; space: string; scope: RelayScope[]; path: string }
-  | { t: "wopened"; id: string }
+  /** With an empty `space` it opens a WebSocket to one of the machine's ports, and `headers` are the browser's. */
+  | { t: "wopen"; id: string; space: string; scope: RelayScope[]; path: string; headers?: Record<string, string> }
+  | { t: "wopened"; id: string; protocol?: string }
   | { t: "werr"; id: string; message: string }
   | { t: "wclose"; id: string; code?: number; reason?: string };
 

@@ -1,7 +1,8 @@
 <script lang="ts">
 import type { MachinePort } from "@neta-art/cohub";
-import { ExternalLink, X } from "lucide-svelte";
+import { Check, Copy, ExternalLink, X } from "lucide-svelte";
 import Spinner from "#lib/components/Spinner.svelte";
+import { copyWithFeedback } from "#lib/copy-feedback.ts";
 import type { Locale } from "#lib/i18n/locale.ts";
 import { m } from "#lib/paraglide/messages.js";
 import { sdk } from "#lib/sdk.ts";
@@ -24,7 +25,6 @@ $effect(() => {
 	if (!open) return;
 	const machine = name;
 	let active = true;
-	let refresh: ReturnType<typeof setTimeout>;
 	loading = true;
 	async function load() {
 		try {
@@ -32,9 +32,6 @@ $effect(() => {
 			if (!active) return;
 			links = ports;
 			failure = null;
-			const first = ports[0];
-			if (first)
-				refresh = setTimeout(load, Math.max(30, first.expiresIn - 60) * 1000);
 		} catch {
 			if (active) failure = "list";
 		} finally {
@@ -45,7 +42,6 @@ $effect(() => {
 	void load();
 	return () => {
 		active = false;
-		clearTimeout(refresh);
 	};
 });
 
@@ -80,6 +76,17 @@ async function change(value: number, allow: boolean) {
 						<a class="flex h-10 items-center gap-1.5 rounded-l-[5px] pr-2 pl-3 font-mono text-[12px] text-text-primary transition-colors hover:bg-bg-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand/50 sm:h-8" href={link.url} target="_blank" rel="noopener noreferrer" title={m.machines_ports_open({ port: String(link.port) }, { locale })}>{link.port}<ExternalLink class="h-3.5 w-3.5 text-text-tertiary" aria-hidden="true" /></a>
 						<button
 							type="button"
+							class="copy-feedback flex h-10 w-10 items-center justify-center text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand/50 sm:h-8 sm:w-8"
+							data-copy-label={m.port_copy_url({}, { locale })}
+							aria-label={m.port_copy_url({}, { locale })}
+							title={m.port_copy_url({}, { locale })}
+							onclick={(event) => void copyWithFeedback(event.currentTarget, link.url)}
+						>
+							<Copy class="h-3.5 w-3.5" aria-hidden="true" />
+							<Check class="h-3.5 w-3.5 text-status-running" aria-hidden="true" />
+						</button>
+						<button
+							type="button"
 							class="flex h-10 w-10 items-center justify-center rounded-r-[5px] text-text-tertiary transition-colors hover:bg-bg-hover hover:text-text-secondary focus-visible:outline focus-visible:outline-2 focus-visible:outline-brand/50 disabled:opacity-40 sm:h-8 sm:w-8"
 							disabled={changing !== null}
 							aria-label={m.machines_ports_remove({ port: String(link.port) }, { locale })}
@@ -112,7 +119,7 @@ async function change(value: number, allow: boolean) {
 			</button>
 		</form>
 		{#if failure}
-			<p role="alert" class="text-[12px] leading-5 text-error-soft">{failure === "list" ? m.machines_ports_failed({}, { locale }) : m.machines_ports_change_failed({ name }, { locale })}</p>
+			<p role="alert" class="text-[12px] leading-5 text-error-soft">{failure === "list" ? m.machines_ports_failed({ name }, { locale }) : m.machines_ports_change_failed({ name }, { locale })}</p>
 		{/if}
 	</div>
 {/if}

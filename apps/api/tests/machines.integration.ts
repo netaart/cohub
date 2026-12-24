@@ -453,7 +453,7 @@ test("only a machine's owner allows its ports and folders, and allows a folder b
   const changes: unknown[] = [];
   let status = 200;
   answer = (path, init) => {
-    if (path.endsWith("/ports")) return Response.json([5173]);
+    if (path.endsWith("/ports")) return Response.json([{ port: 5173, label: "k3f9a2m7qx" }]);
     if (!path.endsWith("/settings")) return Response.json({ ok: true });
     changes.push(JSON.parse(String(init.body)));
     return Response.json(status === 200 ? { ports: [5173], folder: "/data/real" } : { message: "/data/link does not exist on this computer" }, { status });
@@ -469,8 +469,8 @@ test("only a machine's owner allows its ports and folders, and allows a folder b
   assert.deepEqual(changes, []);
 
   assert.equal((await request(user("allow-owner"), "PUT", "/machines/gpu/ports/0")).status, 400);
-  const ports = await (await request(user("allow-owner"), "PUT", "/machines/gpu/ports/5173")).json() as { ports: { port: number }[] };
-  assert.deepEqual(ports.ports.map((item) => item.port), [5173]);
+  const ports = await (await request(user("allow-owner"), "PUT", "/machines/gpu/ports/5173")).json();
+  assert.deepEqual(ports, { ports: [{ port: 5173, url: "https://k3f9a2m7qx-relay.test/", expiresIn: null }] });
   assert.deepEqual(await (await request(user("allow-owner"), "PUT", "/machines/gpu/folders", { path: "/data/link" })).json(), { path: "/data/real" });
   const mine = await localSpace("allow-owner");
   assert.equal((await request(user("allow-owner"), "PUT", `/machines/gpu/spaces/${mine}`, { root: "/data/link" })).status, 200);

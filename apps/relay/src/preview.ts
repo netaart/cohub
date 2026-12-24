@@ -1,11 +1,9 @@
 import { PREVIEW_RELAY_PARAM, type RelayScope } from "@cohub/protocol/relay";
-import { bearer, verifyRelayToken } from "./auth.js";
+import { verifyRelayToken } from "./auth.js";
 import type { Env } from "./index.js";
 import { TUNNEL_HEADERS } from "./tunnel.js";
 
-const PORT_COOKIE = "__Host-cohub-preview";
 const SPACE_COOKIE = "__Secure-cohub-preview";
-const PORT_PARAM = "__cohub_preview";
 const SAFE_RESPONSE = ["content-type", "content-length", "content-range", "accept-ranges", "etag", "last-modified"];
 const PREVIEW_POLICY = "sandbox allow-scripts allow-same-origin allow-forms allow-popups allow-downloads allow-modals";
 
@@ -24,16 +22,6 @@ function read(request: Request, env: Env, mid: string, path: string, scope: Rela
   }));
 }
 
-export async function ports(request: Request, env: Env, mid: string) {
-  if (request.method !== "GET") return new Response(null, { status: 405 });
-  const claims = await verifyRelayToken(bearer(request), env.RELAY_TOKEN_SECRET);
-  if (claims?.kind !== "peer" || claims.mid !== mid || claims.space !== "" || !claims.scope.includes("ports:read")) {
-    return new Response(null, { status: 403 });
-  }
-  const response = await read(request, env, mid, "/ports", "ports:read");
-  return new Response(response.body, { status: response.status, headers: { "content-type": "application/json", "cache-control": "no-store" } });
-}
-
 const secondsLeft = (exp: number) => exp - Math.floor(Date.now() / 1000);
 
 function readCookie(request: Request, name: string) {
@@ -50,32 +38,6 @@ function previewResponse(response: Response, extra: Record<string, string> = {})
     if (value !== null) headers.set(name, value);
   }
   return new Response(response.body, { status: response.status, headers });
-}
-
-/** A signed port preview can bootstrap only its own disposable host, never the relay's API origin. */
-export async function portPreview(request: Request, env: Env, url: URL) {
-  if (request.method !== "GET" && request.method !== "HEAD") return new Response(null, { status: 405 });
-  if (request.headers.has("upgrade") || request.headers.has("service-worker")) return new Response(null, { status: 403 });
-  const token = url.searchParams.get(PORT_PARAM);
-  const claims = await verifyRelayToken(token ?? readCookie(request, PORT_COOKIE) ?? null, env.RELAY_TOKEN_SECRET);
-  if (claims?.kind !== "preview" || claims.host !== url.host || !("port" in claims.target)) {
-    return new Response("Preview expired. Reopen it in Cohub.", { status: 401 });
-  }
-  if (token) {
-    url.searchParams.delete(PORT_PARAM);
-    return new Response(null, { status: 302, headers: {
-      "cache-control": "private, no-store", "referrer-policy": "no-referrer", location: url.toString(),
-      "set-cookie": `${PORT_COOKIE}=${token}; Path=/; Secure; HttpOnly; SameSite=None; Partitioned; Max-Age=${secondsLeft(claims.exp)}`,
-    } });
-  }
-  const response = await read(request, env, claims.mid, `/ports/${claims.target.port}${url.pathname}${url.search}`, "preview:port");
-  const location = response.headers.get("location");
-  if (location && response.status >= 300 && response.status < 400) {
-    const next = new URL(location, url);
-    if (next.origin !== url.origin) return new Response("External redirect blocked", { status: 502 });
-    return previewResponse(response, { location: next.href });
-  }
-  return previewResponse(response);
 }
 
 const SPACE_PATH = /^\/m\/([0-9a-f-]{36})\/(.*)$/;

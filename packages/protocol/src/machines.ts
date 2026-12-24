@@ -78,8 +78,8 @@ export type Machines = { machines: Machine[]; shared: SharedMachine[] };
 /** Addresses accepted by `run`, without account details, Spaces or command history. */
 export type MachineDiscovery = { machines: Pick<MachineFields, "name" | "online">[] };
 
-/** A read-only HTTP preview of a port on a machine, private to its owner. */
-export type MachinePort = { port: number; url: string; expiresIn: number };
+/** A local port of a machine, open to anyone at its public `url` until it is closed; `expiresIn` stays for older clients. */
+export type MachinePort = { port: number; url: string; expiresIn: null };
 
 export type MachineTransferTicket = { url: string; token: string; expiresAt: string };
 

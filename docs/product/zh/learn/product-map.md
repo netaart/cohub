@@ -30,7 +30,7 @@ Cohub 按屏幕尺寸划分顶层导航入口：
 | **定时任务** | `/scheduled` | 跨 Space 的定时 prompt / cron job 列表 |
 | **通知**（Inbox） | `/inbox` | 账户通知与跨 Space 动态 |
 | **连接**（Connections） | `/connections` | 你接入的第三方账号与机器人（Discord、飞书/Lark、QQ、微信）；接入的机器人可以添加为 Space 的渠道 |
-| **机器**（Machines） | `/machines` | 你配对的电脑与他人共享给你的电脑：把文件夹作为 Space 提供、运行命令、传输文件、预览端口 |
+| **机器**（Machines） | `/machines` | 你配对的电脑与他人共享给你的电脑：把文件夹作为 Space 提供、运行命令、传输文件、打开端口 |
 
 ## 进入单个 Space 后
 

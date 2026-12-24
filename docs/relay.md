@@ -27,7 +27,7 @@ only verifies them.
 | Kind | Claims | Used for |
 | --- | --- | --- |
 | `machine` | `sub` machine id | `GET /machine` (WebSocket); the API issues it for the machine's credential |
-| `preview` | `sub` user, `mid`, `host`, `target` | open one Space binding on the preview host, or one HTTP port on its own origin |
+| `preview` | `sub` user, `mid`, `host`, `target` | open one Space binding on the preview host, or one port on its own origin |
 | `peer` | `sub` actor, `mid` machine id, `space`, `scope`, `run?` | `/spaces/:space/files`, `/spaces/:space/session`; with an empty `space`, `/machines/:mid/folders`, and with `run`, `/machines/:mid/runs/:run/output` |
 | `control` | `sub` machine id | `POST /internal/machines/:id/evict`, `/reconnect`, `/sync` and `/runs`, from the API |
 
@@ -54,11 +54,11 @@ since the link itself is the credential.
 ## Previews and machine tools
 
 See [Relay deployment](../deploy/relay/README.md) for the Actions workflow.
-Route `RELAY_URL`, port previews and `/m/*` of the preview host to this Worker over HTTPS. Port previews sit
-beside the relay under six random characters, such as `k3f9a2-relay.example.org` for `relay.example.org`:
+Route `RELAY_URL`, open ports and `/m/*` of the preview host to this Worker over HTTPS. Open ports sit
+beside the relay under ten random characters, such as `k3f9a2m7qx-relay.example.org` for `relay.example.org`:
 set the Worker's `RELAY_HOST` and route `*-relay.example.org/*`, and `*.example.org` DNS and TLS cover both.
 Use a dedicated domain that does not receive parent-domain application cookies. A workers.dev URL alone is
-not sufficient. Locally they are `k3f9a2.localhost` on the relay's port. Include the preview host in any
+not sufficient. Locally they are `k3f9a2m7qx.localhost` on the relay's port. Include the preview host in any
 embedding CSP.
 
 Every Space preview starts at the API, `<preview host>/s/:spaceId/<path>`, which checks the preview session.
@@ -72,9 +72,22 @@ was given leaves the API to serve the file, so the two never redirect in circles
 Set `RELAY_PREVIEW_HOST` on the API to the preview host whose `/m/*` reaches the Worker. On any other preview
 host, or when it is unset, the API serves machine Spaces itself.
 
-Owners can list allowed ports (`ports:read`) and open a 10-minute preview at the root of a fresh origin.
-Keep the bootstrap URL private. The machine checks its allowlist on every request and dials the
-loopback address (127.0.0.1, then ::1) directly. GET and HEAD only; no WebSocket upgrades, credentials, upstream cookies or external redirects.
+A port a machine's owner allows is public: its address opens it for anyone, with no Cohub sign-in, until the
+port is closed. The owner lists the ports and their addresses (`GET /machines/:mid/ports`, `ports:public`).
+The relay derives an address from the machine and port and keeps which port it leads to in a `PortAddress`
+object, so a port has the same address each time and an address never moves to another port. A sandboxd that
+opened ports only to their owner refuses `ports:public`, and its ports stay closed until it is updated.
+
+A port is a plain reverse proxy: any method, header, cookie, body and response, streamed and still encoded,
+and WebSockets with their subprotocol. The machine checks its allowlist on every request, dials the loopback
+address (127.0.0.1, then ::1) and closes what is open on a port once it is no longer allowed. A body can be as
+large as the Cloudflare plan takes, and a response must start within 120 seconds.
+
+- The local server sees `Host: localhost:<port>`, the page's own `Origin` and `Referer` changed to match, and
+  the public host in `X-Forwarded-Host`, `X-Forwarded-Proto` and `X-Forwarded-For`. A framework that compares
+  `Origin` with `X-Forwarded-Host` instead of `Host` (Next.js Server Actions) needs the public host in its allowed origins.
+- `Set-Cookie` loses its `Domain`, and `Clear-Site-Data` and `Alt-Svc` are dropped: they would reach the other
+  hosts beside this one.
 File transfers use a 60-second ticket for one path and method (`transfer:read` or `transfer:write`).
 Changing what a machine allows (`settings:write`, POST `/machines/:mid/settings`) and listing any of its folders
 (`folders:browse`) are the API's to ask, for the machine's owner only.
@@ -94,7 +107,7 @@ carry heads and control; binary frames `[kind u8][idLen u8][id][payload]` carry 
 | relay → machine | `registered {proto, window}` on connect |
 | relay → machine | `hreq {id, space, scope, method, path, headers, stream?, pin?}`, body chunks, `hreqend`, `hcancel` |
 | machine → relay | `hres {id, status, headers}`, response chunks, `hend` / `herr`, `hack {id, n}` |
-| relay → machine | `wopen {id, space, scope, path}`; `wopened` / `werr` back; socket frames and `wclose` both ways |
+| relay → machine | `wopen {id, space, scope, path, headers?}`; `wopened {protocol?}` / `werr` back; socket frames and `wclose` both ways. Without a `space` it opens a port's WebSocket |
 | relay → machine | `ack {id, n}` |
 | relay → machine | `sync`: fetch the Spaces to serve again |
 | relay → machine | `runs`: sync runs with the API now |

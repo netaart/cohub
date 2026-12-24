@@ -91,11 +91,11 @@ cohub machine cp gpu:~/projects/result.mp4 ./
 
 Copy one regular file at a time. Existing files are never replaced. Use absolute paths or `~/` on the machine, with a trailing `/` to upload into a directory. Bytes go through the relay. Single uploads are subject to the Cloudflare plan's request size limit.
 
-## Preview ports and control the screen
+## Open ports and control the screen
 
-Both are for the owner only.
+Only the owner can turn these on.
 
-- **Preview ports:** in **Library → Machines**, choose **Preview ports**, enter a port such as `5173` and open it. In the CLI, use `cohub machine allow-port 5173 -m <machine>` and `cohub machine ports <machine>`. Keep the 10-minute links private. Only HTTP GET and HEAD to `localhost` are supported, not WebSockets, POST or hot reload. Add only trusted development servers, and remove a port with the ✕ beside it or `cohub machine disallow-port`.
+- **Ports:** open a server on the computer's `localhost` from anywhere, as through a tunnel: a dev server with hot reload, a file manager, an admin page. In **Library → Machines**, choose **Ports**, enter a port such as `5173` and open it. In the CLI, use `cohub machine allow-port 5173 -m <machine>` and `cohub machine ports <machine>`. All HTTP requests and WebSockets work. Each port has its own public address, which stays the same and works until you close the port: anyone with it can open the port without signing in to Cohub, so open only what has its own login or may be public. The ✕ beside a port or `cohub machine disallow-port` closes it at once.
 - **View screen:** on from pairing, unless you passed `--no-display`. Refresh the primary screen snapshot, click a point or type into the focused field. The system must allow capture and input: on macOS, allow Screen Recording and Accessibility in System Settings; Linux needs an X11 session. Only the computer itself can change this, with `cohub machine display disable` and `cohub machine display enable`. Computers paired before this was on by default stay off until you enable it there.
 
 ## Share a machine

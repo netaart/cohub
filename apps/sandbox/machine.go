@@ -271,6 +271,7 @@ type machineRouter struct {
 	change  func(settingsChange) (settingsResult, error)
 	display *machineDisplay
 	runs    *machineRuns
+	ports   openPorts
 }
 
 func (r *machineRouter) space(id string) *machineSpace {
@@ -284,8 +285,11 @@ func (r *machineRouter) HTTP(space string, scope []string, pin *tunnel.Pin, meth
 		if strings.HasPrefix(path, "/display/") && r.display != nil && pin == nil {
 			return r.display.route(scope, method, path)
 		}
-		if path == "/ports" || strings.HasPrefix(path, "/ports/") {
-			return r.previewPort(scope, method, path)
+		if path == "/ports" {
+			return r.listPorts(scope, method)
+		}
+		if strings.HasPrefix(path, "/ports/") {
+			return r.proxyPort(scope, path)
 		}
 		if path == "/settings" {
 			return r.settings(scope, pin, method)
@@ -565,8 +569,8 @@ func (m *machine) syncLoop(ctx context.Context) {
 	}
 }
 
-// watchConfig serves again when machine.json changes, so a folder allowed
-// on this computer is served at once rather than at the next sync.
+// watchConfig applies machine.json when it changes, so a folder allowed on
+// this computer is served, or a port no longer allowed is closed, at once.
 func (m *machine) watchConfig(ctx context.Context) {
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
@@ -588,6 +592,7 @@ func (m *machine) watchConfig(ctx context.Context) {
 			}
 			if filepath.Clean(event.Name) == filepath.Clean(m.configPath) && event.Op&(fsnotify.Create|fsnotify.Write|fsnotify.Rename) != 0 {
 				m.requestSync()
+				m.router.ports.keep(m.currentConfig().Ports)
 			}
 		case _, ok := <-watcher.Errors:
 			if !ok {
