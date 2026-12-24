@@ -165,14 +165,17 @@ func (r *machineRouter) proxyPort(scope []string, path string) (http.Handler, in
 }
 
 // localOrigin makes the page's own origin the local one, to match Host: many
-// servers refuse a request whose two differ.
+// servers refuse a request whose two differ. WebDAV names where a file goes in
+// Destination, which must be on the server itself.
 func localOrigin(header http.Header, host string) {
 	public := header.Get("X-Forwarded-Proto") + "://" + header.Get("X-Forwarded-Host")
 	if header.Get("Origin") == public {
 		header.Set("Origin", "http://"+host)
 	}
-	if rest, ok := strings.CutPrefix(header.Get("Referer"), public+"/"); ok {
-		header.Set("Referer", "http://"+host+"/"+rest)
+	for _, name := range []string{"Referer", "Destination"} {
+		if rest, ok := strings.CutPrefix(header.Get(name), public+"/"); ok {
+			header.Set(name, "http://"+host+"/"+rest)
+		}
 	}
 }
 

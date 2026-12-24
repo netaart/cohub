@@ -64,7 +64,7 @@ func TestPortForwardsRequestsWhole(t *testing.T) {
 		w.Header().Add("Set-Cookie", "a=1")
 		w.Header().Add("Set-Cookie", "b=2")
 		w.Header().Set("Content-Encoding", "gzip")
-		w.Header().Set("X-Seen", strings.Join([]string{r.Method, r.URL.RequestURI(), r.Host, r.Header.Get("Origin"), r.Header.Get("X-Forwarded-Host"), r.Header.Get("Authorization"), string(body)}, " "))
+		w.Header().Set("X-Seen", strings.Join([]string{r.Method, r.URL.RequestURI(), r.Host, r.Header.Get("Origin"), r.Header.Get("Destination"), r.Header.Get("X-Forwarded-Host"), r.Header.Get("Authorization"), string(body)}, " "))
 		_, _ = w.Write(packed.Bytes())
 	}))
 	defer server.Close()
@@ -75,12 +75,12 @@ func TestPortForwardsRequestsWhole(t *testing.T) {
 		t.Fatal(message)
 	}
 	request := httptest.NewRequest(http.MethodPost, "/", io.MultiReader(strings.NewReader("body")))
-	for key, header := range map[string]string{"Origin": "https://abc123-relay.test", "X-Forwarded-Host": "abc123-relay.test", "X-Forwarded-Proto": "https", "Authorization": "Bearer app", "Accept-Encoding": "gzip"} {
+	for key, header := range map[string]string{"Origin": "https://abc123-relay.test", "Destination": "https://abc123-relay.test/b%20c", "X-Forwarded-Host": "abc123-relay.test", "X-Forwarded-Proto": "https", "Authorization": "Bearer app", "Accept-Encoding": "gzip"} {
 		request.Header.Set(key, header)
 	}
 	response := httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	if want := "POST /api/a%2Fb?q=1 localhost:" + value + " http://localhost:" + value + " abc123-relay.test Bearer app body"; response.Header().Get("X-Seen") != want {
+	if want := "POST /api/a%2Fb?q=1 localhost:" + value + " http://localhost:" + value + " http://localhost:" + value + "/b%20c abc123-relay.test Bearer app body"; response.Header().Get("X-Seen") != want {
 		t.Errorf("the server saw %q, want %q", response.Header().Get("X-Seen"), want)
 	}
 	if !bytes.Equal(response.Body.Bytes(), packed.Bytes()) || len(response.Header().Values("Set-Cookie")) != 2 {
