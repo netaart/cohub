@@ -82,7 +82,7 @@ jobs:
         run: |
           url="https://$(openssl rand -hex 3)-$RELAY_HOST/"
           for _ in {1..8}; do
-            if curl --silent --show-error --max-time 10 "$url" | grep -q 'Preview expired'; then exit 0; fi
+            if curl --silent --show-error --max-time 10 "$url" | grep -q 'Nothing is open at this address'; then exit 0; fi
             sleep 5
           done
           echo "::error::*-$RELAY_HOST does not reach the relay."
