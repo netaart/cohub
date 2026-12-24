@@ -13,6 +13,7 @@ import {
 } from "@cohub/infra/config-runtime/models";
 
 export type CohubModel<TApi extends Api = Api> = Model<TApi> & {
+  cacheRetention?: ModelDef["cacheRetention"];
   defaultThinkingLevel?: ModelThinkingLevel;
   requestProfile?: ModelRequestProfile;
   imageUrlInput?: boolean;
@@ -75,6 +76,7 @@ export class CohubModelRegistry {
           defaultThinkingLevel: modelDef.defaultThinkingLevel,
           thinkingLevelMap: modelDef.thinkingLevelMap,
           input: modelDef.input ?? ["text"],
+          cacheRetention: modelDef.cacheRetention,
           cost: normalizeModelCost(modelDef.cost),
           contextWindow: modelDef.contextWindow ?? DEFAULT_CONTEXT_WINDOW,
           contextWindowLimit: modelDef.contextWindowLimit,

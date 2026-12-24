@@ -18,7 +18,7 @@ import {
 import type { ImageToTextConfig } from "@cohub/infra/config-runtime/model-tasks";
 import type { CompletionModelRegistry, RuntimeLlmModel } from "./completion-registry.js";
 import { prepareCompletionImagesForModel, type ImageToTextCall } from "./image-to-text.js";
-import { cacheRetentionFor, promptCachePayloadHook } from "@cohub/model-runtime/prompt-cache";
+import { cacheRetentionFor, promptCachePayloadHook, stableUuid } from "@cohub/model-runtime/prompt-cache";
 import { createModelsFromRegistry, streamSimpleWithModels } from "./pi-models-adapter.js";
 import { completionFetch } from "./completion-fetch.js";
 import { planCompletionCache } from "./completion-cache.js";
@@ -249,6 +249,8 @@ export async function* streamCompletionEvents(input: RunCompletionInput): AsyncG
       ...(["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"].includes(input.model.api)
         ? { fetch: completionFetch } : {}),
       sessionId: cache.sessionId,
+      // Explicit promptCacheKey values are space-scoped and can coincide across users.
+      affinityId: stableUuid("completion-affinity", input.userId, cache.sessionId),
       disableContinuation: true,
       ...(input.model.api === "openai-codex-responses" ? { transport: "sse" as const } : {}),
       cacheRetention: cacheRetentionFor(input.cacheControl),

@@ -25,6 +25,12 @@ counts, token counts, `media_count`, official cost (`cost_*_usd`), and what was 
 tracking, so sums report whether they are complete. Billing `usage_type` is not stored: it
 follows from the category and operation and keeps its existing values, which pricing rules match.
 
+## Session routing and prompt caching
+
+For `cohub` models with platform credentials, `X-Session-Affinity` defaults to an opaque routing hint per Space and Chat, including tool follow-ups. Raw completions scope it to the caller and space-specific cache session. Use a distinct `promptCacheKey` per save; otherwise the system prompt and opening message influence routing. Explicit headers win. The hint grants no access to history or tool results.
+
+For `anthropic-messages` Chat and raw completion models, `cacheRetention` in `models.json` accepts `"none"`, `"short"` (5m), `"long"` (1h where supported), or `{ "longFromTokens": 100000 }`. The latter selects long retention for sessions at or above the estimated token threshold and short otherwise. Explicit request options take precedence. Omit the policy to retain SDK behavior.
+
 ## Cost and charges
 
 `cost_*_usd` is what the call costs at official prices; `charged_*_usd` is what Cohub took from a
