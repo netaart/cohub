@@ -4,12 +4,12 @@ import type { ModelCacheRetention } from "@cohub/infra/config-runtime/models";
 
 export type RetentionModel = Model<Api> & { cacheRetention?: ModelCacheRetention };
 
-function withRetention<T extends StreamOptions>(model: RetentionModel, context: TranscriptContext, options?: T) {
+function cacheRequest(model: RetentionModel, context: TranscriptContext, options?: StreamOptions): [TranscriptContext, StreamOptions?] {
   const policy = model.cacheRetention;
-  if (options?.cacheRetention !== undefined || policy === undefined) return options;
-  const retention = typeof policy === "string" ? policy
-    : options?.sessionId && estimateContextTokens(context).tokens >= policy.longFromTokens ? "long" : "short";
-  return { ...options, cacheRetention: retention };
+  if (policy === undefined) return [context, options];
+  const cacheRetention = options?.cacheRetention ?? (typeof policy === "string" ? policy
+    : options?.sessionId && estimateContextTokens(context).tokens >= policy.longFromTokens ? "long" : "short");
+  return [cacheRetention === "none" ? context : stableTextBlocks(context), { ...options, cacheRetention }];
 }
 
 // Keep a text-only user message in block form after the trailing breakpoint moves on.
@@ -22,7 +22,7 @@ function stableTextBlocks(context: TranscriptContext): TranscriptContext {
 export function withCacheRetention(streams: ProviderStreams): ProviderStreams {
   return {
     ...streams,
-    stream: (model, context, options) => streams.stream(model, stableTextBlocks(context), withRetention(model, context, options)),
-    streamSimple: (model, context, options) => streams.streamSimple(model, stableTextBlocks(context), withRetention(model, context, options)),
+    stream: (model, context, options) => streams.stream(model, ...cacheRequest(model, context, options)),
+    streamSimple: (model, context, options) => streams.streamSimple(model, ...cacheRequest(model, context, options)),
   };
 }

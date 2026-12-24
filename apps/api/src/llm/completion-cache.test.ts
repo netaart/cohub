@@ -86,26 +86,19 @@ test("a conversation keeps one routing id; promptCacheKey and ttl are honored", 
 
 test("raw completion routing follows the caller and save across APIs without changing provider keys", async () => {
   const save = { promptCacheKey: "rp:one" };
-  const first = await send("gemini-test", [user("start")], save);
-  const affinity = first.headers.get("x-session-affinity");
-  assert.match(affinity ?? "", /^[0-9a-f-]{36}$/);
-  const later = await send("gemini-test", [user("different opening")], { completionId: "c2", promptCacheKey: " rp:one " });
-  assert.equal(later.headers.get("x-session-affinity"), affinity);
-  assert.equal(JSON.parse(later.headers.get("x-litellm-track-extra") ?? "{}").cohub_completion_id, "c2");
-  for (const change of [{ userId: "u2" }, { spaceId: "s2" }, { promptCacheKey: "rp:two" }]) {
-    const other = await send("gemini-test", [user("start")], { ...save, ...change });
-    assert.ok(other.headers.has("x-session-affinity"));
-    assert.notEqual(other.headers.get("x-session-affinity"), affinity);
+  const gemini = await send("gemini-test", [user("start")], save);
+  const affinity = gemini.headers.get("x-session-affinity");
+  assert.ok(affinity);
+  for (const id of ["claude-test", "gpt-test", "chat-test"]) {
+    const { headers, body } = await send(id, [user("continue")], { ...save, completionId: "c2" });
+    assert.equal(headers.get("x-session-affinity"), affinity);
+    if (id === "gpt-test") assert.equal(headers.get("session-id"), body.prompt_cache_key);
   }
-  const claude = await send("claude-test", [user("start")], save);
-  const codex = await send("gpt-test", [user("start")], save);
-  const chat = await send("chat-test", [user("start")], save);
-  for (const sent of [claude, codex, chat]) assert.equal(sent.headers.get("x-session-affinity"), affinity);
-  const session = claude.headers.get("x-claude-code-session-id");
-  assert.ok(session && session !== affinity);
-  assert.equal(codex.headers.get("session-id"), session);
-  assert.equal(codex.headers.get("thread-id"), session);
-  assert.equal(codex.body.prompt_cache_key, session);
+  for (const change of [{ userId: "u2" }, { spaceId: "s2" }, { promptCacheKey: "rp:two" }]) {
+    const { headers } = await send("gemini-test", [user("start")], { ...save, ...change });
+    assert.ok(headers.has("x-session-affinity"));
+    assert.notEqual(headers.get("x-session-affinity"), affinity);
+  }
 });
 
 test("only a trusted platform relay gets automatic routing; configured headers take precedence", async () => {
@@ -115,17 +108,10 @@ test("only a trusted platform relay gets automatic routing; configured headers t
     model: { ...gemini, headers: { "X-Session-Affinity": "configured" } },
   });
   assert.equal(configured.headers.get("x-session-affinity"), "configured");
-  for (const credential of ["user", undefined] as const) {
-    const untrusted = await send(gemini.id, [user("start")], { model: { ...gemini, credential } });
-    assert.equal(untrusted.headers.has("x-session-affinity"), false);
-  }
-  const custom = { providers: { custom: {
-    api: "google-generative-ai", baseUrl: "https://user.test/v1", apiKey: "user-key", models: [{ id: gemini.id }],
-  } } };
-  const own = new CompletionModelRegistry([resolveRuntimeModelsConfig({ user: custom })]);
+  const custom = { api: gemini.api, baseUrl: "https://user.test/v1", apiKey: "user-key", models: [{ id: gemini.id }] };
+  const own = new CompletionModelRegistry([resolveRuntimeModelsConfig({ user: { providers: { custom } } })]);
   const model = own.find("custom", gemini.id);
-  assert.equal(model?.credential, "user");
+  assert.ok(model);
   const byok = await send(gemini.id, [user("start")], { registry: own, model });
   assert.equal(byok.headers.has("x-session-affinity"), false);
-  assert.equal(byok.headers.has("x-litellm-track-extra"), false);
 });

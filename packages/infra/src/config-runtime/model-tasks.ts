@@ -61,7 +61,6 @@ export type ModelTaskModelConfigOverride = {
   hidden?: boolean;
   input?: Array<"text" | "image">;
   cost?: Partial<ModelCost>;
-  cacheRetention?: ModelDef["cacheRetention"];
   contextWindow?: number;
   maxTokens?: number;
   requestProfile?: ModelDef["requestProfile"];

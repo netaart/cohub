@@ -29,7 +29,7 @@ function finiteOrZero(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
-function toRuntimeModel(config: ImageToTextConfig): Model<Api> & Pick<ImageToTextConfig["model"], "requestProfile" | "imageUrlInput" | "cacheRetention"> {
+function toRuntimeModel(config: ImageToTextConfig): Model<Api> & Pick<ImageToTextConfig["model"], "requestProfile" | "imageUrlInput"> {
   const model = config.model;
   return {
     id: model.id,
@@ -49,7 +49,6 @@ function toRuntimeModel(config: ImageToTextConfig): Model<Api> & Pick<ImageToTex
     maxTokens: model.maxTokens ?? 2_048,
     headers: model.headers,
     compat: model.compat as Model<Api>["compat"],
-    cacheRetention: model.cacheRetention,
     requestProfile: model.requestProfile,
     imageUrlInput: model.imageUrlInput,
   };

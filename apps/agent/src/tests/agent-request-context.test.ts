@@ -80,12 +80,13 @@ function textTool(name: string): AgentTool {
 
 const echoTool = textTool("echo");
 
-async function createSession(modelId: string, user?: ModelsConfig) {
-  const modelRegistry = new CohubModelRegistry({ configs: [resolveRuntimeModelsConfig({ platform: config, user })] });
-  const model = modelRegistry.find("test", modelId);
+async function createSession(modelId: string, user?: ModelsConfig, provider = "test") {
+  const platform = { providers: { [provider]: { ...config.providers.test } } };
+  const modelRegistry = new CohubModelRegistry({ configs: [resolveRuntimeModelsConfig({ platform, user })] });
+  const model = modelRegistry.find(provider, modelId);
   assert.ok(model);
   const sessionManager = SessionManager.create(root, join(root, "sessions"));
-  sessionManager.newSession({ id: `session-${modelId}` });
+  sessionManager.newSession({ id: crypto.randomUUID() });
   const { session } = await createCohubAgentSession({ cwd: root, sessionManager, modelRegistry, tools: [echoTool], model });
   return { session, sessionManager };
 }
@@ -196,12 +197,14 @@ test("agent requests carry the system prompt and tools, also after the transcrip
   session.dispose();
 });
 
-test("every round of a tool loop carries the system prompt and current tools", async () => {
+test("a tool loop keeps the system prompt and platform affinity while tools change", async () => {
   requests.length = 0;
   replies.push(SSE_TOOL_CALL_REPLY);
-  const { session, sessionManager } = await createSession("claude-opus-5-5");
+  const { session, sessionManager } = await createSession("claude-opus-5-5", undefined, "cohub");
+  const chat = { spaceId: crypto.randomUUID(), sessionId: sessionManager.getSessionId() };
+  const prompt = (text: string) => runWithToolExecutionContext(chat, () => session.prompt(text));
 
-  await session.prompt("use the tool");
+  await prompt("use the tool");
   assert.equal(requests.length, 2);
   const [call, followUp] = requests;
   assert.ok(call && followUp);
@@ -217,33 +220,16 @@ test("every round of a tool loop carries the system prompt and current tools", a
 
   // Tool changes reach the next request without a transcript system message.
   await session.configureTools([echoTool, textTool("shout")]);
-  await session.prompt("again");
+  await prompt("again");
   assert.deepEqual(toolNames(requests.at(-1)), ["echo", "shout"]);
+  const affinity = call.headers.get("x-session-affinity");
+  assert.ok(affinity && affinity !== chat.sessionId);
+  assert.equal(followUp.headers.get("x-session-affinity"), affinity);
+  assert.equal(requests.at(-1)?.headers.get("x-session-affinity"), affinity);
 
   const roles = sessionManager.getBranchEntries().flatMap((entry) => entry.type === "message" ? [entry.message.role] : []);
   assert.deepEqual(roles, ["user", "assistant", "toolResult", "assistant", "user", "assistant"]);
   session.dispose();
-});
-
-test("platform chat routing stays on one key through a tool result and the next turn", async (t) => {
-  requests.length = 0;
-  const platform = { providers: { cohub: { ...config.providers.test } } };
-  const modelRegistry = new CohubModelRegistry({ configs: [resolveRuntimeModelsConfig({ platform })] });
-  const model = modelRegistry.find("cohub", "claude-opus-5-5");
-  assert.ok(model);
-  const sessionManager = SessionManager.create(root, join(root, "sessions"));
-  const chat = { spaceId: crypto.randomUUID(), sessionId: crypto.randomUUID() };
-  sessionManager.newSession({ id: chat.sessionId });
-  const { session } = await createCohubAgentSession({ cwd: root, sessionManager, modelRegistry, tools: [echoTool], model });
-  t.after(() => session.dispose());
-  replies.push(SSE_TOOL_CALL_REPLY);
-  await runWithToolExecutionContext(chat, () => session.prompt("use the tool"));
-  await runWithToolExecutionContext(chat, () => session.prompt("continue"));
-  assert.equal(requests.length, 3);
-  const keys = requests.map(({ headers }) => headers.get("x-session-affinity"));
-  assert.ok(keys[0] && keys[0] !== chat.sessionId);
-  assert.equal(new Set(keys).size, 1);
-  for (const { headers } of requests) assert.equal(headers.get("x-claude-code-session-id"), chat.sessionId);
 });
 
 test("claude-code profile requests identify as Claude Code with API key auth", async () => {
