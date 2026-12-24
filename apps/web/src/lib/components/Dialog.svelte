@@ -3,6 +3,7 @@ import { X } from "lucide-svelte";
 import { portal } from "#lib/actions/portal.ts";
 import { dismissOnBack } from "#lib/back-layers.svelte.ts";
 import { getLocale } from "#lib/i18n/locale.svelte.ts";
+import { isComposingKeyboardEvent } from "#lib/keyboard.ts";
 import { useNarrowShell } from "#lib/layout/compact-shell.svelte.ts";
 import { overlay } from "#lib/motion.ts";
 import { m } from "#lib/paraglide/messages.js";
@@ -38,6 +39,31 @@ dismissOnBack(
 	() => onClose(),
 );
 const sheet = $derived(mobile && useNarrowShell());
+
+/** Holds the keyboard while open: Escape closes, and focus goes back where it was. */
+function holdKeyboard(node: HTMLElement) {
+	const returnTo = document.activeElement;
+	if (!node.contains(returnTo)) node.focus({ preventScroll: true });
+
+	// Focus drops to the body when the focused control is disabled or removed.
+	const owns = (focused: Element | null) =>
+		focused === document.body || node.contains(focused);
+	const onKeydown = (event: KeyboardEvent) => {
+		if (event.key !== "Escape" || event.defaultPrevented) return;
+		if (isComposingKeyboardEvent(event)) return;
+		const top = [...document.querySelectorAll(".modal-portal")].at(-1);
+		if (top !== node || !owns(document.activeElement)) return;
+		event.preventDefault();
+		onClose();
+	};
+	window.addEventListener("keydown", onKeydown);
+	return () => {
+		window.removeEventListener("keydown", onKeydown);
+		if (!owns(document.activeElement)) return;
+		if (returnTo instanceof HTMLElement && returnTo.isConnected)
+			returnTo.focus({ preventScroll: true });
+	};
+}
 const clampedMaxHeight = $derived(
 	maxHeight === "none"
 		? "calc(100dvh - 1.5rem)"
@@ -48,9 +74,12 @@ const clampedMaxHeight = $derived(
 {#if open}
   <div
     use:portal
-    class="modal-portal fixed inset-0 z-[var(--z-dialog)] flex justify-center {sheet ? 'items-end' : 'items-center p-4'}"
+    {@attach holdKeyboard}
+    class="modal-portal fixed inset-0 z-[var(--z-dialog)] flex justify-center outline-none {sheet ? 'items-end' : 'items-center p-4'}"
     role="dialog"
     aria-modal="true"
+    aria-label={title}
+    tabindex="-1"
   >
     <div
       class="dialog-backdrop absolute inset-0"
