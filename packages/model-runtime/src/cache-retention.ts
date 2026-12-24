@@ -19,7 +19,7 @@ function stableTextBlocks(context: TranscriptContext): TranscriptContext {
     ? { ...m, content: [{ type: "text", text: m.content }] } : m) };
 }
 
-export function withAnthropicCacheRetention(streams: ProviderStreams): ProviderStreams {
+export function withCacheRetention(streams: ProviderStreams): ProviderStreams {
   return {
     ...streams,
     stream: (model, context, options) => streams.stream(model, stableTextBlocks(context), withRetention(model, context, options)),

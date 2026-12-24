@@ -12,6 +12,7 @@ import {
   CLAUDE_CODE_VERSION,
 } from "@cohub/model-runtime/request-profile/claude-code";
 import { SessionManager } from "../runtime/local-session-manager.js";
+import { runWithToolExecutionContext } from "../tool-context.js";
 import { CohubModelRegistry, type CohubModel } from "../runtime/model-registry.js";
 
 process.env.DATABASE_URL ??= "postgres://localhost/cohub_test";
@@ -222,6 +223,27 @@ test("every round of a tool loop carries the system prompt and current tools", a
   const roles = sessionManager.getBranchEntries().flatMap((entry) => entry.type === "message" ? [entry.message.role] : []);
   assert.deepEqual(roles, ["user", "assistant", "toolResult", "assistant", "user", "assistant"]);
   session.dispose();
+});
+
+test("platform chat routing stays on one key through a tool result and the next turn", async (t) => {
+  requests.length = 0;
+  const platform = { providers: { cohub: { ...config.providers.test } } };
+  const modelRegistry = new CohubModelRegistry({ configs: [resolveRuntimeModelsConfig({ platform })] });
+  const model = modelRegistry.find("cohub", "claude-opus-5-5");
+  assert.ok(model);
+  const sessionManager = SessionManager.create(root, join(root, "sessions"));
+  const chat = { spaceId: crypto.randomUUID(), sessionId: crypto.randomUUID() };
+  sessionManager.newSession({ id: chat.sessionId });
+  const { session } = await createCohubAgentSession({ cwd: root, sessionManager, modelRegistry, tools: [echoTool], model });
+  t.after(() => session.dispose());
+  replies.push(SSE_TOOL_CALL_REPLY);
+  await runWithToolExecutionContext(chat, () => session.prompt("use the tool"));
+  await runWithToolExecutionContext(chat, () => session.prompt("continue"));
+  assert.equal(requests.length, 3);
+  const keys = requests.map(({ headers }) => headers.get("x-session-affinity"));
+  assert.ok(keys[0] && keys[0] !== chat.sessionId);
+  assert.equal(new Set(keys).size, 1);
+  for (const { headers } of requests) assert.equal(headers.get("x-claude-code-session-id"), chat.sessionId);
 });
 
 test("claude-code profile requests identify as Claude Code with API key auth", async () => {

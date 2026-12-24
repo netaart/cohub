@@ -23,9 +23,10 @@ import { openAIResponsesApi } from "@earendil-works/pi-ai/api/openai-responses.l
 import { piMessagesApi } from "@earendil-works/pi-ai/api/pi-messages.lazy";
 import { usageLimitResetAt } from "./byok/index.js";
 import { withImageInputs, type ImageInputOptions } from "./image-content.js";
-import { withAnthropicCacheRetention, type RetentionModel } from "./cache-retention.js";
+import { withCacheRetention, type RetentionModel } from "./cache-retention.js";
 import { withoutMessageThreads } from "./message-threads.js";
 import { withRequestProfiles } from "./request-profile/index.js";
+import { withSessionAffinity, type SessionAffinityOptions } from "./session-affinity.js";
 
 /** Auth + catalog surface shared by completion registries. */
 export type PiModelAuthSource = {
@@ -73,7 +74,7 @@ function withByokReports(streams: ProviderStreams, provider: string, byok: ByokA
 }
 
 const PI_API_STREAMS = {
-  "anthropic-messages": withAnthropicCacheRetention(withoutMessageThreads(anthropicMessagesApi())),
+  "anthropic-messages": withCacheRetention(withoutMessageThreads(anthropicMessagesApi())),
   "azure-openai-responses": azureOpenAIResponsesApi(),
   "bedrock-converse-stream": bedrockConverseStreamApi(),
   "google-generative-ai": googleGenerativeAIApi(),
@@ -86,7 +87,7 @@ const PI_API_STREAMS = {
 } satisfies Partial<Record<Api, ProviderStreams>>;
 
 const API_STREAMS: Partial<Record<Api, ProviderStreams>> = Object.fromEntries(
-  Object.entries(PI_API_STREAMS).map(([api, streams]) => [api, withImageInputs(withRequestProfiles(streams))]),
+  Object.entries(PI_API_STREAMS).map(([api, streams]) => [api, withImageInputs(withSessionAffinity(withRequestProfiles(streams)))]),
 );
 
 type ModelsCacheEntry = {
@@ -214,7 +215,7 @@ export function streamSimpleWithModels(
   models: Models,
   model: Model<Api>,
   context: Parameters<Models["streamSimple"]>[1],
-  options?: SimpleStreamOptions & ImageInputOptions & { threadId?: string },
+  options?: SimpleStreamOptions & ImageInputOptions & SessionAffinityOptions & { threadId?: string },
 ) {
   return models.streamSimple(model, context, options);
 }

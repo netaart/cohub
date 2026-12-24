@@ -25,6 +25,12 @@ counts, token counts, `media_count`, official cost (`cost_*_usd`), and what was 
 tracking, so sums report whether they are complete. Billing `usage_type` is not stored: it
 follows from the category and operation and keeps its existing values, which pricing rules match.
 
+## Session routing
+
+For `cohub` models using platform credentials, the shared adapter adds `X-Session-Affinity` unless the header is already configured. A Chat uses its Space and Session across turns and tool calls. A raw completion uses its caller and space-scoped cache session, so identical `promptCacheKey` values in different users' saves do not share a routing key. Without an explicit key, the existing cache heuristic depends on the system prompt and opening message. Use a stable, distinct `promptCacheKey` per save when those can change or coincide.
+
+This opaque UUID is a relay hint, not permission to read history or deliver tool results. It does not change provider session IDs, prompt cache keys, or tracking metadata. Relay rules determine whether the hint affects channel selection. Cohub does not add this header for user credentials or other providers.
+
 ## Anthropic prompt caching
 
 In a `models.json` model entry with `api: "anthropic-messages"`, `cacheRetention` accepts `"none"`, `"short"` (5 minutes), `"long"` (1 hour), or `{ "longFromTokens": 100000 }`. Use `200000` for a 200k threshold. Omit the field to keep Pi's default (`PI_CACHE_RETENTION=long` selects long; otherwise short). An explicit request option, including `none` during compaction, takes precedence. Platform model policies belong to the platform catalog.

@@ -3,7 +3,7 @@ import { createAssistantMessageEventStream, type Api, type AssistantMessageEvent
 import { context } from "@opentelemetry/api";
 import { sumStatsUsage, type ChatSampling } from "@cohub/protocol/model";
 import type { PromptCacheControl } from "@cohub/protocol";
-import { cacheRetentionFor, promptCachePayloadHook } from "@cohub/model-runtime/prompt-cache";
+import { cacheRetentionFor, promptCachePayloadHook, stableUuid } from "@cohub/model-runtime/prompt-cache";
 import type { Usage } from "@cohub/protocol/core";
 import { createRequestMetric, persistRequestMetric } from "../metrics.js";
 import { logger } from "../logger.js";
@@ -243,6 +243,9 @@ export function createStreamFn(getRuntime: () => StreamRuntime, shouldOmit: (mes
             ...(chatTurn.cacheControl ? { cacheRetention: cacheRetentionFor(chatTurn.cacheControl) } : {}),
           } : {}),
           threadId: runtime.threadId,
+          affinityId: toolCtx?.spaceId && toolCtx.sessionId
+            ? stableUuid("chat-affinity", toolCtx.spaceId, toolCtx.sessionId)
+            : undefined,
           imageInputCache: toolCtx?.imageInputCache,
           headers: model.provider === "cohub"
             ? mergeHeaders(streamHeaders, {
