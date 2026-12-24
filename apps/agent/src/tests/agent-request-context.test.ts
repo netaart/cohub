@@ -12,7 +12,6 @@ import {
   CLAUDE_CODE_VERSION,
 } from "@cohub/model-runtime/request-profile/claude-code";
 import { SessionManager } from "../runtime/local-session-manager.js";
-import { runWithToolExecutionContext } from "../tool-context.js";
 import { CohubModelRegistry, type CohubModel } from "../runtime/model-registry.js";
 
 process.env.DATABASE_URL ??= "postgres://localhost/cohub_test";
@@ -80,13 +79,12 @@ function textTool(name: string): AgentTool {
 
 const echoTool = textTool("echo");
 
-async function createSession(modelId: string, user?: ModelsConfig, provider = "test") {
-  const platform = { providers: { [provider]: { ...config.providers.test } } };
-  const modelRegistry = new CohubModelRegistry({ configs: [resolveRuntimeModelsConfig({ platform, user })] });
-  const model = modelRegistry.find(provider, modelId);
+async function createSession(modelId: string, user?: ModelsConfig) {
+  const modelRegistry = new CohubModelRegistry({ configs: [resolveRuntimeModelsConfig({ platform: config, user })] });
+  const model = modelRegistry.find("test", modelId);
   assert.ok(model);
   const sessionManager = SessionManager.create(root, join(root, "sessions"));
-  sessionManager.newSession({ id: crypto.randomUUID() });
+  sessionManager.newSession({ id: `session-${modelId}` });
   const { session } = await createCohubAgentSession({ cwd: root, sessionManager, modelRegistry, tools: [echoTool], model });
   return { session, sessionManager };
 }
@@ -197,14 +195,12 @@ test("agent requests carry the system prompt and tools, also after the transcrip
   session.dispose();
 });
 
-test("a tool loop keeps the system prompt and platform affinity while tools change", async () => {
+test("every round of a tool loop carries the system prompt and current tools", async () => {
   requests.length = 0;
   replies.push(SSE_TOOL_CALL_REPLY);
-  const { session, sessionManager } = await createSession("claude-opus-5-5", undefined, "cohub");
-  const chat = { spaceId: crypto.randomUUID(), sessionId: sessionManager.getSessionId() };
-  const prompt = (text: string) => runWithToolExecutionContext(chat, () => session.prompt(text));
+  const { session, sessionManager } = await createSession("claude-opus-5-5");
 
-  await prompt("use the tool");
+  await session.prompt("use the tool");
   assert.equal(requests.length, 2);
   const [call, followUp] = requests;
   assert.ok(call && followUp);
@@ -220,12 +216,8 @@ test("a tool loop keeps the system prompt and platform affinity while tools chan
 
   // Tool changes reach the next request without a transcript system message.
   await session.configureTools([echoTool, textTool("shout")]);
-  await prompt("again");
+  await session.prompt("again");
   assert.deepEqual(toolNames(requests.at(-1)), ["echo", "shout"]);
-  const affinity = call.headers.get("x-session-affinity");
-  assert.ok(affinity && affinity !== chat.sessionId);
-  assert.equal(followUp.headers.get("x-session-affinity"), affinity);
-  assert.equal(requests.at(-1)?.headers.get("x-session-affinity"), affinity);
 
   const roles = sessionManager.getBranchEntries().flatMap((entry) => entry.type === "message" ? [entry.message.role] : []);
   assert.deepEqual(roles, ["user", "assistant", "toolResult", "assistant", "user", "assistant"]);

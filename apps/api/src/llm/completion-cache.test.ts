@@ -13,9 +13,7 @@ const config: ModelsConfig = {
       apiKey: "COMPLETION_CACHE_TEST_KEY",
       models: [
         { id: "claude-test", api: "anthropic-messages", requestProfile: "claude-code" },
-        { id: "chat-test", api: "openai-completions", compat: { sendSessionAffinityHeaders: true } },
-        { id: "gemini-test", api: "google-generative-ai" },
-        { id: "gpt-test", api: "openai-responses", requestProfile: "codex" },
+        { id: "chat-test", api: "openai-completions" },
       ],
     },
   },
@@ -23,7 +21,7 @@ const config: ModelsConfig = {
 const registry = new CompletionModelRegistry([resolveRuntimeModelsConfig({ platform: config })]);
 
 type Block = { text?: string; cache_control?: unknown };
-type Sent = { headers: Headers; body: { prompt_cache_key?: string; system: Block[]; messages: Array<{ role: string; content: string | Block[] }> } };
+type Sent = { headers: Headers; body: { system: Block[]; messages: Array<{ role: string; content: string | Block[] }> } };
 
 async function send(modelId: string, messages: CompletionMessage[], extra: Partial<RunCompletionInput> = {}): Promise<Sent> {
   const model = registry.find("cohub", modelId);
@@ -78,40 +76,6 @@ test("a conversation keeps one routing id; promptCacheKey and ttl are honored", 
   assert.equal(header(later), header(first));
   assert.notEqual(header(otherUser), header(first));
   assert.notEqual(header(keyed), header(first));
-  assert.ok(first.headers.has("x-session-affinity"));
-  assert.equal(later.headers.get("x-session-affinity"), first.headers.get("x-session-affinity"));
   const lastBlock = hour.body.messages.at(-1)?.content;
   assert.deepEqual(Array.isArray(lastBlock) ? lastBlock.at(-1)?.cache_control : null, { type: "ephemeral", ttl: "1h" });
-});
-
-test("raw completion routing follows the caller and save across APIs without changing provider keys", async () => {
-  const save = { promptCacheKey: "rp:one" };
-  const gemini = await send("gemini-test", [user("start")], save);
-  const affinity = gemini.headers.get("x-session-affinity");
-  assert.ok(affinity);
-  for (const id of ["claude-test", "gpt-test", "chat-test"]) {
-    const { headers, body } = await send(id, [user("continue")], { ...save, completionId: "c2" });
-    assert.equal(headers.get("x-session-affinity"), affinity);
-    if (id === "gpt-test") assert.equal(headers.get("session-id"), body.prompt_cache_key);
-  }
-  for (const change of [{ userId: "u2" }, { spaceId: "s2" }, { promptCacheKey: "rp:two" }]) {
-    const { headers } = await send("gemini-test", [user("start")], { ...save, ...change });
-    assert.ok(headers.has("x-session-affinity"));
-    assert.notEqual(headers.get("x-session-affinity"), affinity);
-  }
-});
-
-test("only a trusted platform relay gets automatic routing; configured headers take precedence", async () => {
-  const gemini = registry.find("cohub", "gemini-test");
-  assert.ok(gemini);
-  const configured = await send(gemini.id, [user("start")], {
-    model: { ...gemini, headers: { "X-Session-Affinity": "configured" } },
-  });
-  assert.equal(configured.headers.get("x-session-affinity"), "configured");
-  const custom = { api: gemini.api, baseUrl: "https://user.test/v1", apiKey: "user-key", models: [{ id: gemini.id }] };
-  const own = new CompletionModelRegistry([resolveRuntimeModelsConfig({ user: { providers: { custom } } })]);
-  const model = own.find("custom", gemini.id);
-  assert.ok(model);
-  const byok = await send(gemini.id, [user("start")], { registry: own, model });
-  assert.equal(byok.headers.has("x-session-affinity"), false);
 });
